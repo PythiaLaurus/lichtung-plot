@@ -807,6 +807,35 @@ impl Placements {
         Ok(placements)
     }
 
+    /// Add one occupied facet without remounting existing declarations.
+    /// The batch is sorted into physical traversal order after its last cell.
+    pub(super) fn append_facet(
+        &mut self,
+        cell: Arc<crate::layout::FacetCell>,
+        footprint: Footprint,
+        plot: PlotDescription,
+    ) -> crate::Result<()> {
+        use crate::layout::fit::reserve_growth;
+        let index = self.owners.len();
+        let positions = Arc::make_mut(self.facets.as_mut().expect("facet root"));
+        super::reserve_canvas_range_map(&mut positions.slots, 1, "facet addresses")?;
+        if positions.slots.insert(cell.clone(), index).is_some() {
+            return Err(Error::Data(format!("duplicate facet {cell:?}").into()));
+        }
+        reserve_growth(&mut positions.cells, 1, "facet strips")?;
+        reserve_growth(&mut positions.authored, 1, "facet ordinals")?;
+        positions
+            .cells
+            .push(Arc::new(super::strip::FacetSlot::new(cell)));
+        positions.authored.push(index);
+        self.rows = self.rows.max(footprint.row + 1);
+        self.columns = self.columns.max(footprint.column + 1);
+        reserve_growth(&mut self.owners, 1, "facet owners")?;
+        let owner = self.new_owner(index, footprint, Payload::Plot(plot), None)?;
+        self.owners.push(Some(owner));
+        Ok(())
+    }
+
     /// Move existing owners, including their instance IDs. Both anchor lookup
     /// and scientific traversal require compact physical row-major slots.
     pub(super) fn reorder_facets(

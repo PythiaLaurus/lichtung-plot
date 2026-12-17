@@ -2,6 +2,12 @@
 
 use std::sync::Arc;
 
+mod members;
+pub use members::FacetMarginMode;
+pub(crate) use members::{Dimensions, Members};
+mod variables;
+pub use variables::{FacetDimension, FacetVars};
+
 use crate::{
     data::{KeyValues, RawKey},
     layout::{FacetCell, FacetKey, FacetOrder},
@@ -89,8 +95,8 @@ impl FacetSpace {
 /// categorical dimension. Mixed grid and wrap layouts are not representable,
 /// and numeric axes are fixed unless [`Self::scales`] selects otherwise.
 #[derive(Debug, Clone)]
-pub struct FacetSpec {
-    layout: Arc<FacetLayout>,
+pub struct FacetSpec<R = CategoryValues, C = CategoryValues> {
+    layout: Arc<FacetLayout<R, C>>,
     row_order: Option<Arc<FacetOrder>>,
     column_order: Option<Arc<FacetOrder>>,
     scales: FacetScales,
@@ -100,17 +106,11 @@ pub struct FacetSpec {
 }
 
 #[derive(Debug, Clone)]
-enum FacetLayout {
-    Row(CategoryValues),
-    Column(CategoryValues),
-    Grid {
-        row: CategoryValues,
-        column: CategoryValues,
-    },
-    Wrap {
-        values: CategoryValues,
-        columns: usize,
-    },
+enum FacetLayout<R, C> {
+    Row(R),
+    Column(C),
+    Grid { row: R, column: C },
+    Wrap { values: C, columns: usize },
 }
 
 fn has_facet_key(values: &CategoryValues, key: &RawKey) -> bool {
@@ -123,8 +123,8 @@ fn has_facet_key(values: &CategoryValues, key: &RawKey) -> bool {
     }
 }
 
-impl FacetSpec {
-    fn new(layout: FacetLayout) -> Self {
+impl<R: FacetDimension, C: FacetDimension> FacetSpec<R, C> {
+    fn new(layout: FacetLayout<R, C>) -> Self {
         Self {
             layout: Arc::new(layout),
             row_order: None,
@@ -134,10 +134,6 @@ impl FacetSpec {
             axes: FacetAxes::All,
             empty: FacetEmpty::Drop,
         }
-    }
-
-    pub(crate) fn same_binding(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.layout, &other.layout)
     }
 
     /// Display every original row key exactly once, in the requested order.
@@ -174,6 +170,10 @@ impl FacetSpec {
             .map(|order| order.keys.as_slice())
     }
 
+    pub(crate) fn into_orders(self) -> [Option<FacetOrder>; 2] {
+        [self.row_order, self.column_order].map(|order| order.map(Arc::unwrap_or_clone))
+    }
+
     /// Map first-observation dictionary codes to display ranks, without
     /// moving input rows or inventing unobserved intersections.
     pub(crate) fn display_ranks(&self) -> [Option<&[usize]>; 2] {
@@ -181,36 +181,10 @@ impl FacetSpec {
             .map(|order| order.as_ref().map(|order| order.ranks.as_slice()))
     }
 
-    /// Split the plot into rows by one categorical dimension.
-    #[must_use]
-    pub fn row(values: CategoryValues) -> Self {
-        Self::new(FacetLayout::Row(values))
-    }
-
-    /// Split the plot into columns by one categorical dimension.
-    #[must_use]
-    pub fn column(values: CategoryValues) -> Self {
-        Self::new(FacetLayout::Column(values))
-    }
-
     /// Split the plot into a row-by-column grid.
-    pub fn grid(row: CategoryValues, column: CategoryValues) -> Result<Self, Error> {
-        if row.name() == column.name() {
-            return Err(Error::Data(
-                "facet grid row and column must use different columns".into(),
-            ));
-        }
+    pub fn grid(row: R, column: C) -> Result<Self, Error> {
+        variables::distinct_fields(row.fields().iter().chain(column.fields()))?;
         Ok(Self::new(FacetLayout::Grid { row, column }))
-    }
-
-    /// Wrap one categorical dimension into a positive number of columns.
-    pub fn wrap(values: CategoryValues, columns: usize) -> Result<Self, Error> {
-        if columns == 0 {
-            return Err(Error::Data(
-                "facet wrap columns must be greater than zero".into(),
-            ));
-        }
-        Ok(Self::new(FacetLayout::Wrap { values, columns }))
     }
 
     /// Retain or omit empty grid intersections. Wrap padding is never a panel.
@@ -223,16 +197,6 @@ impl FacetSpec {
     /// Policy for empty grid intersections, initially [`FacetEmpty::Drop`].
     pub const fn get_empty(&self) -> FacetEmpty {
         self.empty
-    }
-
-    /// A layout destination can exist without being a scientific source.
-    pub(crate) fn contains_panel(&self, cell: &FacetCell) -> bool {
-        match (&*self.layout, self.empty) {
-            (FacetLayout::Grid { row, column }, FacetEmpty::Keep) => cell
-                .raw_grid()
-                .is_some_and(|(r, c)| has_facet_key(row, r) && has_facet_key(column, c)),
-            _ => self.contains_cell(cell),
-        }
     }
 
     /// Set track sizing without changing which axes share a domain.
@@ -266,6 +230,80 @@ impl FacetSpec {
         self
     }
 
+    pub(crate) const fn scale_policy(&self) -> FacetScales {
+        self.scales
+    }
+
+    pub(crate) fn row_values(&self) -> Option<&R> {
+        match self.layout.as_ref() {
+            FacetLayout::Row(values) | FacetLayout::Grid { row: values, .. } => Some(values),
+            FacetLayout::Column(_) | FacetLayout::Wrap { .. } => None,
+        }
+    }
+
+    pub(crate) fn column_values(&self) -> Option<&C> {
+        match self.layout.as_ref() {
+            FacetLayout::Column(values) | FacetLayout::Grid { column: values, .. } => Some(values),
+            FacetLayout::Row(_) | FacetLayout::Wrap { .. } => None,
+        }
+    }
+
+    pub(crate) fn wrap_values(&self) -> Option<&C> {
+        match self.layout.as_ref() {
+            FacetLayout::Wrap { values, .. } => Some(values),
+            FacetLayout::Row(_) | FacetLayout::Column(_) | FacetLayout::Grid { .. } => None,
+        }
+    }
+
+    pub(crate) fn wrap_columns(&self) -> Option<usize> {
+        match self.layout.as_ref() {
+            FacetLayout::Wrap { columns, .. } => Some(*columns),
+            FacetLayout::Row(_) | FacetLayout::Column(_) | FacetLayout::Grid { .. } => None,
+        }
+    }
+}
+
+impl<R: FacetDimension> FacetSpec<R, CategoryValues> {
+    /// Split the plot into rows by one side of categorical fields.
+    #[must_use]
+    pub fn row(values: R) -> Self {
+        Self::new(FacetLayout::Row(values))
+    }
+}
+
+impl<C: FacetDimension> FacetSpec<CategoryValues, C> {
+    /// Split the plot into columns by one side of categorical fields.
+    #[must_use]
+    pub fn column(values: C) -> Self {
+        Self::new(FacetLayout::Column(values))
+    }
+
+    /// Wrap one side of categorical fields into a positive number of columns.
+    pub fn wrap(values: C, columns: usize) -> Result<Self, Error> {
+        if columns == 0 {
+            return Err(Error::Data(
+                "facet wrap columns must be greater than zero".into(),
+            ));
+        }
+        Ok(Self::new(FacetLayout::Wrap { values, columns }))
+    }
+}
+
+impl FacetSpec {
+    pub(crate) fn same_binding(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.layout, &other.layout)
+    }
+
+    /// A layout destination can exist without being a scientific source.
+    pub(crate) fn contains_panel(&self, cell: &FacetCell) -> bool {
+        match (&*self.layout, self.empty) {
+            (FacetLayout::Grid { row, column }, FacetEmpty::Keep) => cell
+                .raw_grid()
+                .is_some_and(|(r, c)| has_facet_key(row, r) && has_facet_key(column, c)),
+            _ => self.contains_cell(cell),
+        }
+    }
+
     /// Independent observations of a row and a column do not imply a populated cell.
     pub(crate) fn contains_cell(&self, cell: &FacetCell) -> bool {
         match self.layout.as_ref() {
@@ -294,38 +332,6 @@ impl FacetSpec {
         })
     }
 
-    pub(crate) const fn scale_policy(&self) -> FacetScales {
-        self.scales
-    }
-
-    pub(crate) fn row_values(&self) -> Option<&CategoryValues> {
-        match self.layout.as_ref() {
-            FacetLayout::Row(values) | FacetLayout::Grid { row: values, .. } => Some(values),
-            FacetLayout::Column(_) | FacetLayout::Wrap { .. } => None,
-        }
-    }
-
-    pub(crate) fn column_values(&self) -> Option<&CategoryValues> {
-        match self.layout.as_ref() {
-            FacetLayout::Column(values) | FacetLayout::Grid { column: values, .. } => Some(values),
-            FacetLayout::Row(_) | FacetLayout::Wrap { .. } => None,
-        }
-    }
-
-    pub(crate) fn wrap_values(&self) -> Option<&CategoryValues> {
-        match self.layout.as_ref() {
-            FacetLayout::Wrap { values, .. } => Some(values),
-            FacetLayout::Row(_) | FacetLayout::Column(_) | FacetLayout::Grid { .. } => None,
-        }
-    }
-
-    pub(crate) fn wrap_columns(&self) -> Option<usize> {
-        match self.layout.as_ref() {
-            FacetLayout::Wrap { columns, .. } => Some(*columns),
-            FacetLayout::Row(_) | FacetLayout::Column(_) | FacetLayout::Grid { .. } => None,
-        }
-    }
-
     pub(crate) fn values(&self) -> impl Iterator<Item = &CategoryValues> {
         [self.row_values(), self.column_values(), self.wrap_values()]
             .into_iter()
@@ -335,13 +341,31 @@ impl FacetSpec {
 
 fn resolve_order(
     name: &str,
-    values: Option<&CategoryValues>,
+    values: Option<&impl FacetDimension>,
     keys: impl IntoIterator<Item = impl Into<FacetKey>>,
 ) -> crate::Result<Arc<FacetOrder>> {
-    use crate::data::source::{collect_source, copy_source_string, source_arc};
+    use crate::data::source::source_arc;
     let values = values.ok_or_else(|| {
         Error::Data(format!("{name} is not available for this facet layout").into())
     })?;
+    let levels = match values.fields() {
+        [values] => single_levels(values)?,
+        fields => variables::nested_levels(fields)?,
+    };
+    if levels.is_empty() {
+        return Err(Error::Data(
+            format!("{name} requires observed facet keys").into(),
+        ));
+    }
+    source_arc(FacetOrder::resolve(
+        name,
+        levels.iter(),
+        keys.into_iter().map(|key| Ok(key.into())),
+    )?)
+}
+
+fn single_levels(values: &CategoryValues) -> crate::Result<Vec<FacetKey>> {
+    use crate::data::source::{collect_source, copy_source_string};
     // with_key_values checks a bijection. Both dictionaries therefore have
     // the same first-observation ordinals, even for a non-string projection.
     let levels = match values.key_values() {
@@ -354,14 +378,5 @@ fn resolve_order(
             collect_source(v.levels().iter().map(|key| Ok(FacetKey::raw(key.clone()))))?
         }
     };
-    if levels.is_empty() {
-        return Err(Error::Data(
-            format!("{name} requires observed facet keys").into(),
-        ));
-    }
-    source_arc(FacetOrder::resolve(
-        name,
-        levels.iter(),
-        keys.into_iter().map(|key| Ok(key.into())),
-    )?)
+    Ok(levels)
 }

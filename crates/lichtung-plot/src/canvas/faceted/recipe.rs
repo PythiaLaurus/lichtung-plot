@@ -310,6 +310,11 @@ impl PanelEdits {
 
 impl Faceted {
     pub(crate) fn capture_recipe(&self, context: &mut Capture) -> Result<Value> {
+        if self.mapping.is_some() {
+            return Err(invalid(
+                "faceted.draw: a function cannot be captured as a portable panel recipe",
+            ));
+        }
         let positions = self.positions();
         positions.validate_targets()?;
         self.canvas.root_size.validate()?;

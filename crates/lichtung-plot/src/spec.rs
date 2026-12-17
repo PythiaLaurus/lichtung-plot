@@ -21,7 +21,11 @@ pub use estimate::{
     AxisScale, Bounds, CoefficientInput, EstimateStatus, InteractionStyle, LinePathStyle,
     PointShape, QqLine, RegressionBand, SignificanceMarkStyle, TextWeight,
 };
-pub use facet::{FacetAxes, FacetEmpty, FacetScales, FacetSpace, FacetSpec};
+pub(crate) use facet::{Dimensions as FacetDimensions, Members as FacetMembers};
+pub use facet::{
+    FacetAxes, FacetDimension, FacetEmpty, FacetMarginMode, FacetScales, FacetSpace, FacetSpec,
+    FacetVars,
+};
 pub use output::{PngCompression, PngOptions, PngSizing};
 pub use ticks::{
     TickContext, TickGeneration, TickPositions, TickRequirement, TickSingleton, TickSpace,

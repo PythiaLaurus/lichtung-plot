@@ -1,5 +1,6 @@
 //! Independently owned scientific plots mounted at exact facet addresses.
 
+mod mapping;
 mod order;
 pub(crate) mod recipe;
 
@@ -93,6 +94,7 @@ impl<S: FacetPlotSource + ?Sized> FacetPlotSource for &S {
 pub struct Faceted {
     pub(crate) canvas: Canvas,
     layout: FacetLayout,
+    mapping: Option<Arc<mapping::Mapping>>,
     scales: FacetScales,
     row_order: Option<Arc<Vec<FacetKey>>>,
     column_order: Option<Arc<Vec<FacetKey>>>,
@@ -255,33 +257,40 @@ impl Plot {
         panels: impl IntoIterator<Item = (K, S)>,
         layout: FacetLayout,
     ) -> Result<Faceted> {
+        Self::collect_facets(panels.into_iter().map(Ok), layout)
+    }
+
+    fn collect_facets<K: Into<FacetCell>, S: FacetPlotSource>(
+        panels: impl Iterator<Item = Result<(K, S)>>,
+        layout: FacetLayout,
+    ) -> Result<Faceted> {
         let mut rows = HashMap::new();
         let mut columns = HashMap::new();
         let mut positions = FacetPositions::default();
-        let mut panels =
-            collect_source(panels.into_iter().enumerate().map(|(i, (key, source))| {
-                let cell = Arc::new(key.into());
-                let (row, col) = match (layout, cell.grid_levels()) {
-                    (FacetLayout::Grid, Some((r, c))) => (
-                        dimension_index(&mut rows, r)?,
-                        dimension_index(&mut columns, c)?,
-                    ),
-                    (FacetLayout::Row, None) => (i, 0),
-                    (FacetLayout::Column, None) => (0, i),
-                    (FacetLayout::Wrap(n), None) => (i / n.get(), i % n.get()),
-                    _ => {
-                        return Err(Error::Data(
-                            format!("facet {cell:?} does not match {layout:?} layout").into(),
-                        ))
-                    }
-                };
-                super::reserve_canvas_range_map(&mut positions.slots, 1, "facet addresses")?;
-                if positions.slots.insert(cell.clone(), i).is_some() {
-                    return Err(Error::Data(format!("duplicate facet {cell:?}").into()));
+        let mut panels = collect_source(panels.enumerate().map(|(i, item)| {
+            let (key, source) = item?;
+            let cell = Arc::new(key.into());
+            let (row, col) = match (layout, cell.grid_levels()) {
+                (FacetLayout::Grid, Some((r, c))) => (
+                    dimension_index(&mut rows, r)?,
+                    dimension_index(&mut columns, c)?,
+                ),
+                (FacetLayout::Row, None) => (i, 0),
+                (FacetLayout::Column, None) => (0, i),
+                (FacetLayout::Wrap(n), None) => (i / n.get(), i % n.get()),
+                _ => {
+                    return Err(Error::Data(
+                        format!("facet {cell:?} does not match {layout:?} layout").into(),
+                    ))
                 }
-                let plot = child_plot(&cell, source)?;
-                Ok((cell, row, col, plot))
-            }))?;
+            };
+            super::reserve_canvas_range_map(&mut positions.slots, 1, "facet addresses")?;
+            if positions.slots.insert(cell.clone(), i).is_some() {
+                return Err(Error::Data(format!("duplicate facet {cell:?}").into()));
+            }
+            let plot = child_plot(&cell, source)?;
+            Ok((cell, row, col, plot))
+        }))?;
         let count = panels.len();
         if count == 0 {
             return Err(Error::Data(
@@ -322,6 +331,7 @@ impl Plot {
         Faceted {
             canvas,
             layout,
+            mapping: None,
             scales: FacetScales::Fixed,
             row_order: None,
             column_order: None,
@@ -411,6 +421,19 @@ impl Faceted {
     /// Replace one plot with a fresh occurrence at the same address.
     pub fn replace_panel(mut self, path: &PanelPath, source: impl FacetPlotSource) -> Result<Self> {
         let index = self.index(path)?;
+        if let Some(mapping) = &mut self.mapping {
+            Arc::make_mut(mapping).detach(
+                self.canvas
+                    .placements
+                    .facet_cell(index)
+                    .expect("occupied facet"),
+            )?;
+        }
+        self.replace_child(index, source)?;
+        Ok(self)
+    }
+
+    fn replace_child(&mut self, index: usize, source: impl FacetPlotSource) -> Result<()> {
         let placements = Arc::make_mut(&mut self.canvas.placements);
         let cell = placements.facet_cell(index).expect("resolved facet");
         let mut plot = child_plot(cell, source)?;
@@ -423,8 +446,7 @@ impl Faceted {
             let (old, edits) = placements.facet_edit(index);
             edits.reattach(old, &mut plot, &cell)?;
         }
-        placements.replace_facet(index, plot)?;
-        Ok(self)
+        placements.replace_facet(index, plot)
     }
 
     fn positions(&self) -> &FacetPositions {

@@ -181,6 +181,11 @@ impl PanelInputs {
         self.bind(DataSelector::Named(alias.into()), Column::Id(values))
     }
 
+    /// Explicit identities on this parent input, before gathering.
+    pub fn get_source_rows(&self) -> Option<&SourceRows> {
+        self.ids.as_ref()
+    }
+
     /// Set or replace the unique observation IDs before projecting.
     pub fn source_rows(mut self, rows: SourceRows) -> Result<Self> {
         if let Some(first) = self.columns.first() {

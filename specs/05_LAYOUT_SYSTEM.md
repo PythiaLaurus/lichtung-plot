@@ -172,6 +172,37 @@ Facet layout reports list only occupied coordinates; ordinary Canvas grids
 still report empty and covered cells. Duplicate cells and shape errors fail on acquisition,
 before scientific preparation, text measurement or numeric callbacks.
 
+`Plot::facet_map(spec, inputs, draw)` groups the original observations of
+`data::PanelInputs` by their actual facet columns. A numeric iterator binds
+each column by name. A function accepting `&data::PanelData` returns a
+native plot; `data::PanelDraw::function` captures the same declaration for
+reuse. The projection is restricted to the bound fields and the actual
+member slots, in input order. Lengths, field identities and grouping keys
+are checked before any panel function runs. A bad returned owner stops
+acquisition at that panel. An arbitrary function cannot be recovered from
+a rendered example; portable capture diagnoses `faceted.draw`.
+
+One side of the spec can be a single `CategoryValues` or
+`layout::FacetVars::nested` containing two or more actual fields, ordered
+from outermost to innermost. Only the latter produces a nested key. Fields
+are distinct by original identity across both sides. Column, row, wrap and
+grid use the same occupied layout and original addressing as `facet_series`.
+
+`Faceted::facet_margins(over)` adds subtotals by original field key.
+The default `FacetMarginMode::Nested` folds each named field and all inner
+fields of its own side. `facet_margins_with(over, FacetMarginMode::Independent)`
+folds only the selected fields. Each nonempty combination of folds groups the
+original input again; a slot contributes exactly once to its target, never
+through a previously computed statistic. Only a fully folded key denotes
+a grand total. Repeating a request does not regenerate existing panels.
+
+An initial draw runs once per occupied combination. Adding totals appends
+new tracks after the current side order and retains existing mounts and
+edits. Rebinding parent `source_rows` regenerates derived children from the
+new projection. A child replaced by `replace_panel` owns independent rows.
+Changing display order, themes, scales or size, measuring, rendering,
+mounting and replaying frozen output do not call the function again.
+
 `Faceted::row_order(keys)` (Row or Grid) and `column_order(keys)` (Column,
 Wrap or Grid) each require a complete permutation of the distinct original
 `FacetKey` levels for that side. Wrap orders all keys before folding. Grid

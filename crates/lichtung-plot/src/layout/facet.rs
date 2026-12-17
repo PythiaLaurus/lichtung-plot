@@ -255,7 +255,7 @@ impl<R: Into<FacetKey>, C: Into<FacetKey>> From<(R, C)> for FacetCell {
 
 /// The authored keys and their inverse permutation. Row partitions supply
 /// dictionary levels; independent panels supply a level per acquisition.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct FacetOrder {
     pub(crate) keys: Vec<FacetKey>,
     pub(crate) ranks: Vec<usize>,
