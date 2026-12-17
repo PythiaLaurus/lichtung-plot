@@ -247,6 +247,7 @@ pub(crate) struct Scope {
     pub(crate) numeric_owner: crate::numeric::context::OwnerInfo,
     pub(crate) axis_numeric_owner: crate::numeric::context::OwnerInfo,
     pub(crate) rows: RowSelection,
+    pub(crate) facet_shrink: Option<bool>,
     pub(crate) render_name: Option<String>,
     pub(crate) temporal_axes: [Option<crate::coordinates::time::PreparedTemporalAxis>; 2],
     pub(crate) scales: EffectiveScaleOverrides,
@@ -329,6 +330,7 @@ impl Scope {
             numeric_owner,
             axis_numeric_owner,
             rows,
+            facet_shrink: source.facet_shrink,
             render_name,
             temporal_axes: [None, None],
             scales: EffectiveScaleOverrides::default(),
@@ -753,6 +755,7 @@ impl<'src> PlotRegistryBuilder<'src> {
             numeric_owner,
             axis_numeric_owner,
             rows,
+            facet_shrink: source.facet_shrink,
             render_name,
             temporal_axes: [None, None],
             scales: EffectiveScaleOverrides::default(),
@@ -864,6 +867,31 @@ pub(crate) enum PreparedFamily {
 }
 
 impl PreparedFamily {
+    /// Physical position seeds, before padding or viewport selection. The
+    /// producer owns the correspondence: e.g. Q-Q observations are on y and
+    /// histogram observations are already inside the x edges. Supplied
+    /// estimate axes have their own availability and exponent-space policy.
+    pub(crate) fn statistical_extent(&self, side: usize) -> Option<(f64, f64)> {
+        use crate::plots::PlotKind;
+        match self {
+            Self::Histogram(marks) => Some(marks.source_ranges[side]),
+            Self::Density(marks) => Some(marks.mark_ranges()[side]),
+            Self::Qq(marks) => Some(marks.mark_ranges()[side]),
+            Self::Regression(marks) => Some(marks.mark_ranges[side]),
+            Self::Bars { kind, marks, .. } => {
+                let horizontal = matches!(
+                    kind,
+                    PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
+                );
+                (side == usize::from(!horizontal)).then(|| marks.training_range())
+            }
+            Self::Distribution { marks, .. } if side == 1 => Some(marks.range()),
+            Self::Interaction(marks) if side == 1 => Some(marks.range),
+            Self::Waterfall(marks) if side == 0 => Some(marks.range),
+            _ => None,
+        }
+    }
+
     pub(crate) const fn as_ref(&self) -> FamilyRef<'_> {
         match self {
             Self::Scatter(marks) => FamilyRef::Scatter(marks),

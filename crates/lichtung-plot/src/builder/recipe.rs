@@ -370,6 +370,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("interaction_styles", false, extras::interaction_schema),
     grammar::optional::<Vec<crate::elements::GuideSpec>>("guides"),
     grammar::custom("facet", false, extras::facet_schema),
+    grammar::optional::<bool>("facet_shrink"),
     grammar::custom("histogram_composite", false, extras::histogram_schema),
     grammar::custom("point_layers", false, extras::point_layers_schema),
     grammar::custom("bar_point_layers", false, extras::bar_points_schema),
@@ -540,6 +541,10 @@ impl Blueprint {
             )));
         }
         let panel_themes = panel_themes::read(fields, path)?;
+        let facet_shrink = fields
+            .get("facet_shrink")
+            .map(|value| bool::decode(value, None))
+            .transpose()?;
         let root_size = field(fields, "size", Some(RootRequest::Natural))?;
         let raw_overlay = field(fields, "raw_overlay", Some(RawOverlay::default()))?;
         let regression_band = field(fields, "regression_band", Some(RegressionBand::default()))?;
@@ -669,6 +674,7 @@ impl Blueprint {
                 description.title = title;
                 description.subtitle = subtitle;
                 description.root_size = root_size;
+                description.facet_shrink = facet_shrink;
                 description.raw_overlay = raw_overlay;
                 description.regression_band = regression_band;
                 description.line_path_style = line_path_style;
@@ -1598,6 +1604,9 @@ impl PlotDescription {
             &self.legend_composition,
             &LegendComposition::default(),
         );
+        if let Some(value) = self.facet_shrink {
+            fields.insert("facet_shrink", value.encode());
+        }
         if let Some(value) = self.interaction_connectors {
             fields.insert("interaction_connectors", value.encode());
         }

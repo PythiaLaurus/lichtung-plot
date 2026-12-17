@@ -420,6 +420,33 @@ share one domain. FreeX/FreeY/Free resolve selected dimensions per panel. A free
 estimate axis with only NotEstimable rows requires explicit limits; it cannot
 borrow a sibling range. Categorical shared axes require matching raw identity/order.
 
+`Plot<K>::facet_shrink(bool)` selects position training independently of
+`FacetSpec`. `get_facet_shrink()` returns `None` until declared, preserving
+each family's existing range rules. A declared host policy applies to the
+primary and participating scientific layers, each on its own selected rows;
+otherwise a layer retains its own policy.
+
+Train once per prepared occurrence, before display padding and range sharing.
+`true` uses outputs, intervals and required geometry. `false` additionally
+unions pre-statistic values of the **same quantity** on that axis. Neither
+mode changes membership, grouping, resampling, statistics, non-position
+scales or tick policy. Resolve explicit windows and sharing as below. Raw
+training uses physical values before the display transform; reversing an
+axis does not exchange roles. A scale must admit the required geometry.
+
+- Ordinary sample bars use means, both interval endpoints, zero and actual
+  point layers. Stacks use signed segment spans. Raw mode includes the
+  selected observations before averaging or summing, on y for vertical bars
+  and x for horizontal bars. Unpainted samples add no ink or pick targets.
+- Histogram bin edges and KDE supports already enclose their measurement
+  samples. Counts, probabilities and density amplitudes never take sample
+  magnitudes. Q-Q observations train y, not theoretical x. Regression
+  observations, fitted endpoints and any band all contribute.
+- Whiskers and fliers cover the box sample. Sampled violin and raincloud
+  supports contain the observations. Supplied geometry, estimates and bounds
+  have no implicit sample. Waterfall positions are cumulative levels, not
+  individual changes. Identity marks retain their native domains.
+
 Matrix/Marginal do not support generic facets. Supplied Histogram/Raincloud
 geometry rejects them at runtime. A Plot with `FacetSpec` can occupy a
 Canvas anchor. Its domain coordination is local to the mounted partition;

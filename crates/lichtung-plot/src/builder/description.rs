@@ -1601,6 +1601,8 @@ pub(crate) struct PlotDescription {
     pub(super) legend_composition: crate::guides::LegendComposition,
     pub(crate) raw_overlay: RawOverlay,
     pub(crate) regression_band: RegressionBand,
+    /// None preserves the original per-family position training policy.
+    pub(crate) facet_shrink: Option<bool>,
     pub(super) line_path_style: LinePathStyle,
     pub(crate) interaction_connectors: Option<bool>,
     pub(crate) payload: Arc<SharedPayload>,
@@ -1824,6 +1826,7 @@ impl PlotDescription {
         primary.significance_mark_style = self.significance_mark_style;
         primary.raw_overlay = self.raw_overlay;
         primary.regression_band = self.regression_band;
+        primary.facet_shrink = self.facet_shrink;
         primary.line_path_style = self.line_path_style;
         primary.interaction_connectors = self.interaction_connectors;
         primary.inherit_panel_projection(self);
@@ -1976,6 +1979,7 @@ impl PlotDescription {
             legend_composition: crate::guides::LegendComposition::Combined,
             raw_overlay: RawOverlay::default(),
             regression_band: RegressionBand::default(),
+            facet_shrink: None,
             line_path_style: LinePathStyle::default(),
             interaction_connectors: None,
             payload: Arc::new(SharedPayload {

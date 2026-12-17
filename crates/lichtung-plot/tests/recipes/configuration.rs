@@ -275,3 +275,30 @@ fn full_text_limits_nesting_before_publishing() -> lichtung_plot::Result<()> {
     assert_eq!(std::fs::read(&path)?, original);
     Ok(())
 }
+
+#[test]
+fn facet_shrink_survives_full_rebinding_without_a_facet_spec() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{plots::BarInput, stats::ErrorBar, CategoryValues};
+    let category = CategoryValues::new("category", ["A", "A"])?;
+    let plot = Plot::horizontal_bar(
+        category.clone(),
+        BarInput::samples(NumericValues::new("v", [0., 2.])).error_bar(ErrorBar::hidden()),
+    )
+    .facet_shrink(false);
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("samples.toml");
+    plot.recipe(&path)?;
+    let replacement = NumericValues::new("v", [-10., 12.]);
+    let bindings = Bindings::new()
+        .bind("category", &category)?
+        .bind("value", &replacement)?;
+    let RecipeFigure::HorizontalBar(rebound) = Recipe::read(path)?.build_with(&bindings)? else {
+        panic!("horizontal bar")
+    };
+    assert_eq!(rebound.get_facet_shrink(), Some(false));
+    let ticks = rebound.x_ticks(vec![(-10., Text::new("low")), (12., Text::new("high"))]);
+    ticks.clone().preflight()?;
+    let error = ticks.facet_shrink(true).preflight().unwrap_err();
+    assert!(error.to_string().contains("outside resolved range"));
+    Ok(())
+}

@@ -467,9 +467,9 @@ pub(crate) fn prepare_plot_registration(
                 PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
             );
             let (ranges, categories) = if horizontal {
-                ([marks.value_range, slots], [None, Some(categories)])
+                ([marks.training_range(), slots], [None, Some(categories)])
             } else {
-                ([slots, marks.value_range], [Some(categories), None])
+                ([slots, marks.training_range()], [Some(categories), None])
             };
             panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), categories)?);
             Ok(PreparedFamily::Bars {
@@ -550,6 +550,7 @@ pub(crate) fn prepare_plot_registration(
 #[derive(Default)]
 struct ReferenceAxisConfig<'a, 'src> {
     estimate_fallback: Option<(f64, f64)>,
+    explicit_training: bool,
     // Only range-group members defer numeric tick bounds to the parent.
     members: [Option<&'a crate::orchestrator::registration::CanvasAxisMember>; 2],
     labels: Option<&'a crate::formatting::Labels>,
@@ -578,6 +579,7 @@ pub(crate) fn prepare_panel_axes(
         }
     }
     let config = ReferenceAxisConfig {
+        explicit_training: panel.scope.facet_shrink.is_some(),
         members: panel.canvas_axes.each_ref().map(Option::as_ref),
         labels: Some(&panel.policy.labels),
         scientific_overlays: &panel.scientific_overlays,
@@ -1202,9 +1204,9 @@ pub(crate) fn prepare_registered(
                         PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
                     );
                     let (ranges, categories) = if horizontal {
-                        ([marks.value_range, slots], [None, Some(categories)])
+                        ([marks.training_range(), slots], [None, Some(categories)])
                     } else {
-                        ([slots, marks.value_range], [Some(categories), None])
+                        ([slots, marks.training_range()], [Some(categories), None])
                     };
                     panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), categories)?);
                     PreparedFamily::Bars {
@@ -1241,6 +1243,7 @@ pub(crate) fn prepare_registered(
                 Some(facet),
                 Some(&family),
                 Some(ReferenceAxisConfig {
+                    explicit_training: panel.scope.facet_shrink.is_some(),
                     members: panel.canvas_axes.each_ref().map(Option::as_ref),
                     estimate_fallback,
                     scientific_overlays: &panel.scientific_overlays,
@@ -1598,7 +1601,7 @@ fn prepare(
         | PlotKind::HorizontalBar
         | PlotKind::StackedHorizontalBar => {
             let marks = marks!(reference, PreparedFamily::Bars { marks, .. } => marks, "bar axes require prepared semantics");
-            let range = marks.value_range;
+            let range = marks.training_range();
             let horizontal = matches!(
                 chart.kind(),
                 PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar
@@ -1770,8 +1773,25 @@ fn prepare(
         }
     };
     let ReferenceAxisConfig {
-        members, labels, ..
+        members,
+        labels,
+        explicit_training,
+        ..
     } = reference_config.unwrap_or_default();
+    // On a nonlinear scale, linear padding can cross the scale boundary.
+    // Always start with the retained unpadded physical quantity, never the
+    // display seed of this panel or of another member of its range group.
+    if explicit_training {
+        for (side, input) in inputs.iter().enumerate() {
+            if !input.spec.scale.is_nonlinear() {
+                continue;
+            }
+            if let Some(extent) = family.and_then(|marks| marks.statistical_extent(side)) {
+                let axis = if side == 0 { "x-axis" } else { "y-axis" };
+                ranges[side] = input.physical_range(extent, axis)?;
+            }
+        }
+    }
     let logarithmic =
         chart.kind() == PlotKind::Forest && chart.axis_scale_spec() == AxisScale::Log10;
     let provenance = inputs.map(|input| {

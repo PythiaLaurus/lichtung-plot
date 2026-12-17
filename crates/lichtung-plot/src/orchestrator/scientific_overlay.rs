@@ -338,6 +338,9 @@ fn build_overlay_scope(
         numeric_owner,
         axis_numeric_owner,
         rows,
+        // A host switch covers every participating layer without editing
+        // the independent declaration or its selected rows.
+        facet_shrink: host_scope.facet_shrink.or(source.facet_shrink),
         render_name: host_scope.render_name.clone(),
         temporal_axes,
         scales: host_scope.scales.for_added_slot(entry_slot, source),
@@ -857,6 +860,17 @@ fn extract_raw_bounds(
         if kinds[side].is_categorical() {
             continue;
         }
+        if panel.scope.facet_shrink.is_some() {
+            // The destination scale owns the margin. A donor's linear padding
+            // can be invalid on a logarithmic host even for positive marks.
+            *slot = panel
+                .family
+                .as_ref()
+                .and_then(|family| family.statistical_extent(side));
+            if slot.is_some() {
+                continue;
+            }
+        }
         let pair: Option<(f64, f64)> = match panel.family.as_ref() {
             Some(PreparedFamily::Density(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
             Some(PreparedFamily::Qq(marks)) => marks.ranges(windows).ok().map(|r| r[side]),
@@ -1231,11 +1245,7 @@ pub(crate) fn overlay_axis_bounds(
         OverlayBounds::Automatic => ov.raw_bounds[side],
         OverlayBounds::Observed => match &ov.registration.family {
             PreparedFamily::Line { marks, .. } => Some(marks.mark_ranges[side]),
-            PreparedFamily::Regression(marks) => Some(marks.mark_ranges[side]),
-            PreparedFamily::Histogram(marks) => Some(marks.source_ranges[side]),
-            PreparedFamily::Qq(marks) => Some(marks.mark_ranges()[side]),
-            PreparedFamily::Density(marks) => Some(marks.mark_ranges()[side]),
-            _ => ov.raw_bounds[side],
+            family => family.statistical_extent(side).or(ov.raw_bounds[side]),
         },
     };
     if let Some((lo, hi)) = bounds {

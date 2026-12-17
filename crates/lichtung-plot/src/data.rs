@@ -381,6 +381,10 @@ impl<'src, 'op> PlotData<'src, 'op> {
         )
     }
 
+    pub(crate) fn facet_shrink(self) -> Option<bool> {
+        self.scope.facet_shrink
+    }
+
     pub(crate) fn source_facet_path(self) -> Option<crate::layout::PanelPath> {
         self.scope.source_facet_path(self.source)
     }

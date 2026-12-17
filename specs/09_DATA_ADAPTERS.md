@@ -547,6 +547,11 @@ the prior physical slots or rendered labels. `plot.facet.space` selects `"equal"
 retains the policy only. Rebinding trains the new windows and recomputes
 their physical track weights, independently of `scales` and display order.
 
+Full native Plot recipes store an explicitly declared `plot.facet_shrink`
+as a boolean, including `false`, with or without `plot.facet`. Omission keeps
+the family default. Rebuild trains on the rebound observations according to
+`02_RENDERING_CONTRACT.md`; the setting is not a style or saved numeric range.
+
 For independent plots, each Rust adapter implements `layout::FacetPlotSource`
 on `PlotAdapter` and re-exports `Faceted`. `Plot::facet_series` and
 `Faceted::replace_panel` take the already-bound native plot by move or

@@ -374,6 +374,8 @@ pub(crate) struct PreparedBars {
     pub(crate) bars: Vec<PreparedBar>,
     /// Numeric value range including zero and CI/stack extents.
     pub(crate) value_range: (f64, f64),
+    /// Additional position training only; unpainted samples have no ink.
+    sample_range: Option<(f64, f64)>,
     /// Supplemental points at resolved category/series centers.
     pub(crate) points: Vec<PreparedBarPoint>,
     /// Significance labels attached to exact bar/category anchors.
@@ -381,6 +383,27 @@ pub(crate) struct PreparedBars {
 }
 
 impl PreparedBars {
+    fn new(
+        bars: Vec<PreparedBar>,
+        sample_range: Option<(f64, f64)>,
+        explicit_training: bool,
+    ) -> crate::Result<Self> {
+        Ok(Self {
+            series: Vec::new(),
+            value_range: value_range(&bars, explicit_training)?,
+            sample_range,
+            bars,
+            points: Vec::new(),
+            significance: Vec::new(),
+        })
+    }
+
+    pub(crate) fn training_range(&self) -> (f64, f64) {
+        let (lo, hi) = self.value_range;
+        self.sample_range
+            .map_or((lo, hi), |(min, max)| (lo.min(min), hi.max(max)))
+    }
+
     pub(crate) fn alpha_guide(
         &self,
         chart: &crate::builder::PlotDescription,
@@ -1100,6 +1123,7 @@ fn prepare_core(
 
     let categories = crate::data::strict_strings(data, x_col, "bar")?;
     let values = crate::data::strict_finite_f64(data, y_col, "bar")?;
+    let sample_range = sample_range(chart, data, mode, &values)?;
 
     let channels = crate::data::collective_channels(
         data,
@@ -1145,7 +1169,7 @@ fn prepare_core(
             series: chart.legend_group_values(),
         })
     };
-    let (mut prepared, mut categories, series, hues) = match mode {
+    let (bars, mut categories, series, hues) = match mode {
         BarMode::Single => prepare_single(categories, hues, values, hue_order, summary()?),
         BarMode::Grouped => {
             let groups = channels
@@ -1176,6 +1200,7 @@ fn prepare_core(
             )
         }
     }?;
+    let mut prepared = PreparedBars::new(bars, sample_range, data.facet_shrink().is_some())?;
     apply_category_order(
         &mut prepared,
         &mut categories,
@@ -1394,7 +1419,7 @@ fn apply_precomputed_bounds(
         bar.interval = Some((lower[row], upper[row]));
     }
 
-    prepared.value_range = value_range(&prepared.bars)?;
+    prepared.value_range = value_range(&prepared.bars, data.facet_shrink().is_some())?;
     Ok(())
 }
 
@@ -1773,7 +1798,7 @@ fn prepare_single(
     values: Vec<f64>,
     mut hue_levels: Vec<String>,
     summary: BarSummaryInput<'_>,
-) -> Result<(PreparedBars, Vec<String>, Vec<String>, Vec<String>), Error> {
+) -> Result<(Vec<PreparedBar>, Vec<String>, Vec<String>, Vec<String>), Error> {
     let mut category_levels = Vec::new();
     let mut groups: Vec<SingleBarCell<'_>> = Vec::new();
     for (row, (category, value)) in categories.into_iter().zip(values).enumerate() {
@@ -1847,19 +1872,7 @@ fn prepare_single(
         });
     }
 
-    let value_range = value_range(&bars)?;
-    Ok((
-        PreparedBars {
-            series: Vec::new(),
-            value_range,
-            bars,
-            points: Vec::new(),
-            significance: Vec::new(),
-        },
-        category_levels,
-        Vec::new(),
-        hue_levels,
-    ))
+    Ok((bars, category_levels, Vec::new(), hue_levels))
 }
 
 #[expect(
@@ -1874,7 +1887,7 @@ fn prepare_grouped(
     series_order: Vec<String>,
     hue_order: Vec<String>,
     summary: BarSummaryInput<'_>,
-) -> Result<(PreparedBars, Vec<String>, Vec<String>, Vec<String>), Error> {
+) -> Result<(Vec<PreparedBar>, Vec<String>, Vec<String>, Vec<String>), Error> {
     if categories.len() != series.len() || categories.len() != values.len() {
         return Err(Error::Data(
             "bar: category/value/series length mismatch".into(),
@@ -1965,20 +1978,7 @@ fn prepare_grouped(
         });
     }
 
-    let value_range = value_range(&bars)?;
-
-    Ok((
-        PreparedBars {
-            series: Vec::new(),
-            value_range,
-            bars,
-            points: Vec::new(),
-            significance: Vec::new(),
-        },
-        category_levels,
-        series_levels,
-        hue_levels,
-    ))
+    Ok((bars, category_levels, series_levels, hue_levels))
 }
 
 #[expect(
@@ -1997,7 +1997,7 @@ fn prepare_stacked(
     series_order: Vec<String>,
     hue_order: Vec<String>,
     capture: bool,
-) -> Result<(PreparedBars, Vec<String>, Vec<String>, Vec<String>), Error> {
+) -> Result<(Vec<PreparedBar>, Vec<String>, Vec<String>, Vec<String>), Error> {
     if categories.len() != series.len() || categories.len() != values.len() {
         return Err(Error::Data(
             "bar: category/value/series length mismatch".into(),
@@ -2134,19 +2134,7 @@ fn prepare_stacked(
         }
     }
 
-    let value_range = value_range(&bars)?;
-    Ok((
-        PreparedBars {
-            series: Vec::new(),
-            value_range,
-            bars,
-            points: Vec::new(),
-            significance: Vec::new(),
-        },
-        category_levels,
-        series_levels,
-        hue_levels,
-    ))
+    Ok((bars, category_levels, series_levels, hue_levels))
 }
 
 fn prepare_hue_key<'a>(
@@ -2505,7 +2493,24 @@ impl SplitMix64 {
     }
 }
 
-fn value_range(bars: &[PreparedBar]) -> Result<(f64, f64), Error> {
+/// The selected value channel is the same quantity in either orientation,
+/// before grouping into means or signed sums. Estimates have no raw sample.
+fn sample_range(
+    chart: &PlotDescription,
+    data: PlotData<'_, '_>,
+    mode: BarMode,
+    values: &[f64],
+) -> crate::Result<Option<(f64, f64)>> {
+    if data.facet_shrink() == Some(false)
+        && (mode == BarMode::Stacked || chart.bar_input().is_some_and(BarInput::is_samples))
+    {
+        Ok(Some(crate::data::min_max(values.iter().copied(), "bar")?))
+    } else {
+        Ok(None)
+    }
+}
+
+fn value_range(bars: &[PreparedBar], explicit_training: bool) -> Result<(f64, f64), Error> {
     let mut range = (0.0_f64, 0.0_f64);
     for bar in bars {
         let (low, high) = bar.interval.unwrap_or((bar.end, bar.end));
@@ -2516,6 +2521,11 @@ fn value_range(bars: &[PreparedBar]) -> Result<(f64, f64), Error> {
             return Err(Error::Data(
                 "bar: derived statistics or geometry are not finite".into(),
             ));
+        }
+        // A percentile interval need not contain its mean. Only the
+        // undeclared legacy policy lets it stand in for the bar end.
+        if explicit_training {
+            range = (range.0.min(bar.end), range.1.max(bar.end));
         }
         range = (
             range.0.min(bar.start).min(low),

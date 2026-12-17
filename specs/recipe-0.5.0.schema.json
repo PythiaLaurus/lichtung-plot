@@ -35951,6 +35951,9 @@
         "facet": {
           "$ref": "#/$defs/FacetDeclaration"
         },
+        "facet_shrink": {
+          "$ref": "#/$defs/bool"
+        },
         "fill_alpha": {
           "$ref": "#/$defs/AlphaDeclaration"
         },

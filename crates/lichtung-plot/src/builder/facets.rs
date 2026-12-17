@@ -11,6 +11,24 @@ use crate::spec::{AxisScale, FacetScales, FacetSpec, PlotKind, PlotMeasureContex
 mod generation_tests;
 
 impl<K: crate::kind::Marker> Plot<K> {
+    /// Train automatic position ranges on statistical outputs, intervals and
+    /// required geometry (`true`). With `false`, also include observations of
+    /// the same quantity, e.g. the samples behind a bar mean.
+    ///
+    /// Applies equally to an individual plot and each of its facets. Explicit
+    /// limits still take precedence and never filter statistical inputs.
+    #[must_use]
+    pub fn facet_shrink(mut self, shrink: bool) -> Self {
+        self.description.facet_shrink = Some(shrink);
+        self
+    }
+
+    /// Return the declared training policy, or `None` for family defaults.
+    #[must_use]
+    pub fn get_facet_shrink(&self) -> Option<bool> {
+        self.description.facet_shrink
+    }
+
     /// Apply one complete generic-facet layout.
     #[must_use]
     pub fn facet(mut self, facet: FacetSpec) -> Self
