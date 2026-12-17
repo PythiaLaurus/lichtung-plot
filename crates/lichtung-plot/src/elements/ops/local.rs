@@ -68,6 +68,7 @@ pub(crate) struct LocalTree<'a> {
     pub(crate) index: &'a LocalIndex,
     pub(crate) mount: ElementMount,
     pub(crate) owner: OccurrenceIdentity,
+    pub(crate) order: usize,
 }
 
 pub(crate) struct LocalNode<'a> {
@@ -77,6 +78,33 @@ pub(crate) struct LocalNode<'a> {
 }
 
 impl<'a> LocalTree<'a> {
+    pub(super) fn component(
+        desc: &'a crate::builder::PlotDescription,
+        root: &InstanceId,
+        ancestors: &crate::elements::AncestorChain,
+        placement: &InstanceId,
+        declaring_panel: &crate::layout::PanelPath,
+        reference: &ElementRef,
+    ) -> Result<Option<Self>> {
+        let Some(id) = reference.component_root() else {
+            return Ok(None);
+        };
+        super::check_reference_owner(root, ancestors, placement, declaring_panel, reference)?;
+        if reference.is_occurrence_restricted() {
+            return Err(stale_ref_error(reference));
+        }
+        let (order, rail) = desc
+            .element_component(id)
+            .ok_or_else(|| stale_ref_error(reference))?;
+        let owner = OccurrenceIdentity {
+            root: root.clone(),
+            ancestors: ancestors.clone(),
+            placement: placement.clone(),
+            declaring_panel: declaring_panel.clone(),
+        };
+        Ok(Some(rail.source.tree(owner, order)))
+    }
+
     fn reference(&self, el: &Element, parent: Option<&Element>) -> ElementRef {
         ElementScope {
             root: &self.owner.root,
@@ -85,7 +113,7 @@ impl<'a> LocalTree<'a> {
             declaring_panel: &self.owner.declaring_panel,
             active_panel: &self.owner.declaring_panel,
         }
-        .element(self.mount, parent.map(|p| &p.id), el)
+        .element(self.mount.clone(), parent.map(|p| &p.id), el)
     }
 
     pub(crate) fn query(&self, query: &ElementQuery) -> Result<Vec<ElementRef>> {
@@ -124,7 +152,7 @@ impl<'a> LocalTree<'a> {
         let mut element = self.root;
         let mut parent = None;
         let mut grandparent = None;
-        let mut order = 0;
+        let mut order = self.order;
         if r.parent_id().is_some() {
             let edges = self.index.edges(self.root)?;
             let leaf = edges.get(r.instance()).ok_or_else(stale)?;

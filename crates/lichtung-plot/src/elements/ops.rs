@@ -1314,6 +1314,23 @@ fn unknown_key_error(msg: impl Into<String>) -> Error {
     )
 }
 
+fn check_reference_owner(
+    root: &InstanceId,
+    ancestors: &AncestorChain,
+    placement: &InstanceId,
+    declaring_panel: &PanelPath,
+    reference: &ElementRef,
+) -> Result<()> {
+    if reference.root_id() != root
+        || reference.ancestors() != ancestors
+        || reference.placement_id() != placement
+        || reference.declaring_panel() != declaring_panel
+    {
+        return Err(stale_ref_error(reference));
+    }
+    Ok(())
+}
+
 /// Resolve a live `ElementRef` against `desc` (verifying root, ancestors, placement, parent, instance, role, side, declaring panel, and panel validity).
 pub(crate) fn resolve_ref(
     desc: &PlotDescription,
@@ -1323,13 +1340,7 @@ pub(crate) fn resolve_ref(
     declaring_panel: &PanelPath,
     reference: &ElementRef,
 ) -> Result<(ResolvedTarget, ElementRef)> {
-    if reference.root_id() != root
-        || reference.ancestors() != ancestors
-        || reference.placement_id() != placement
-        || reference.declaring_panel() != declaring_panel
-    {
-        return Err(stale_ref_error(reference));
-    }
+    check_reference_owner(root, ancestors, placement, declaring_panel, reference)?;
     let rel_steps = reference
         .panel()
         .steps()
@@ -1651,6 +1662,11 @@ pub(crate) fn query_elements(
                     .into(),
             ));
         }
+        if let Some(tree) =
+            local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, parent)?
+        {
+            return tree.query(query);
+        }
         let (target, _) = resolve_ref(desc, root, ancestors, placement, declaring_panel, parent)?;
         let child_panel = parent.panel();
         let obs_rev = Some(primary_obs_revision(desc, placement));
@@ -1796,7 +1812,30 @@ pub(crate) fn query_elements(
     };
 
     candidates.retain(|(r, name)| query.matches(r, name.as_deref()));
-    Ok(candidates.into_iter().map(|(r, _)| r).collect())
+    let mut out = candidates.into_iter().map(|(r, _)| r).collect::<Vec<_>>();
+    if query.parent.is_none()
+        && query.slot.is_none()
+        && query.role != Some(ElementRole::Layer)
+        && panel == declaring_panel
+    {
+        let scope = crate::elements::ElementScope {
+            root,
+            ancestors,
+            placement,
+            declaring_panel,
+            active_panel: panel,
+        };
+        for rail in desc.element_components_spec() {
+            crate::operation::check()?;
+            let el = rail.declaration();
+            let reference = scope.element(rail.source.mount.clone(), None, el);
+            if query.matches(&reference, el.name.as_deref()) {
+                crate::layout::fit::reserve_growth(&mut out, 1, "Plot Element rail roots")?;
+                out.push(reference);
+            }
+        }
+    }
+    Ok(out)
 }
 
 impl ElementQuery {
@@ -2755,6 +2794,11 @@ pub(crate) fn element_info(
     declaring_panel: &PanelPath,
     reference: &ElementRef,
 ) -> Result<ElementInfo> {
+    if let Some(tree) =
+        local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
+    {
+        return Ok(tree.resolve(reference)?.info(reference));
+    }
     let (target, canonical) =
         resolve_ref(desc, root, ancestors, placement, declaring_panel, reference)?;
     validate_selection(desc, placement, &target, reference)?;
@@ -3436,6 +3480,11 @@ pub(crate) fn element_properties(
     declaring_panel: &PanelPath,
     reference: &ElementRef,
 ) -> Result<ElementProperties> {
+    if let Some(tree) =
+        local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
+    {
+        return Ok(tree.resolve(reference)?.properties(reference));
+    }
     let (target, _) = resolve_ref(desc, root, ancestors, placement, declaring_panel, reference)?;
     validate_selection(desc, placement, &target, reference)?;
     Ok(element_properties_resolved(
@@ -3906,6 +3955,13 @@ pub(crate) fn read_element(
         return Err(Error::Data(
             "read_element() requires a declaration-level reference, not a member selection; call .declaration() first"
                 .into(),
+        ));
+    }
+    if let Some(tree) =
+        local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
+    {
+        return Ok(ElementSnapshot::Element(
+            tree.resolve(reference)?.element.try_snapshot()?,
         ));
     }
     let (target, canonical) =

@@ -963,7 +963,7 @@ fn plot_component_rail_fixed_right_track_stays_outside_plot() -> lichtung_plot::
 fn plot_component_rail_preserves_authored_element_identity() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         coordinates::{AxisSide, Transform2D},
-        elements::Layer,
+        elements::{ElementAttachment, ElementQuery, ElementRole, Layer, LayerSlot},
         layout::ComponentOptions,
         Element, NumericValues, Plot, Text,
     };
@@ -980,6 +980,17 @@ fn plot_component_rail_preserves_authored_element_identity() -> lichtung_plot::R
     .size(320, 240)
     .add(Layer::new([original]))?
     .component_with(rail, ComponentOptions::side(AxisSide::Right))?;
+    let roots = plot.elements(ElementQuery::root())?;
+    assert_eq!(roots.len(), 3);
+    assert_eq!(roots[0], plot.element_ref(LayerSlot::Primary)?);
+    assert_eq!(roots[1], plot.element_ref(LayerSlot::Added(0))?);
+    let text = plot.element_ref(ElementQuery::root().role(ElementRole::Text))?;
+    assert_eq!(roots[2], text);
+    let info = plot.element_info(&text)?;
+    assert_eq!(info.attachment(), ElementAttachment::Component);
+    assert_eq!(info.order(), 0);
+    assert!(info.parent().is_none() && info.layer_slot().is_none());
+    assert!(plot.read_element(&text)?.get_element().is_some());
     let frame = plot.render_for_picking()?;
     let refs: Vec<_> = frame
         .elements()
@@ -990,6 +1001,7 @@ fn plot_component_rail_preserves_authored_element_identity() -> lichtung_plot::R
         .collect();
     assert_eq!(refs.len(), 2);
     assert_ne!(refs[0], refs[1]);
+    assert!(refs.contains(&text));
     for (index, reference) in refs.iter().enumerate() {
         let ink = frame
             .output()
@@ -1011,6 +1023,68 @@ fn plot_component_rail_preserves_authored_element_identity() -> lichtung_plot::R
             output.text_metrics(reference)?.visible_bounds(),
             frame.output().text_metrics(reference)?.visible_bounds()
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn plot_rail_members_follow_the_inset_mount_through_ancestor_replacement(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementAttachment, ElementQuery, ElementRole},
+        layout::{BadgeLayout, LayoutRect},
+    };
+    let badge = Element::group([
+        Element::segment(0., 0., 16., 12.)?.visible(true),
+        Element::text("signal").name("reading")?,
+    ])
+    .layout(BadgeLayout)?;
+    let inset = rail_plot()
+        .component_with(&badge, ComponentOptions::side(AxisSide::Right))?
+        .component_with(Text::new("caption"), ComponentOptions::side(AxisSide::Left))?
+        .component_with(&badge, ComponentOptions::side(AxisSide::Top))?;
+    let host = rail_plot().inset(inset, LayoutRect::fraction(0.08, 0.08, 0.86, 0.86)?)?;
+    let child = Canvas::grid(1, 1)?.panel(0, 0, host)?;
+    let page = Canvas::grid(1, 2)?
+        .size(1700, 860)
+        .panel(0, 0, &child)?
+        .panel(0, 1, &child)?;
+    let frame = page.render_for_picking()?;
+    let replaced = page.clone().set_panel(0, 0, child)?;
+    let output = replaced.render()?;
+    for column in 0..2 {
+        let path = PanelPath::from((0, column)).panel(0, 0).inset(0);
+        let roots = page.elements(ElementQuery::root().panel(path.clone()))?;
+        assert_eq!(roots.len(), 3);
+        assert_ne!(roots[1], roots[2]);
+        for (group, order) in [(&roots[1], 0), (&roots[2], 2)] {
+            assert_eq!(page.element_info(group)?.order(), order);
+            let text = page.element_ref(ElementQuery::children(group).name("reading"))?;
+            assert_eq!(text.panel(), &path);
+            let info = page.element_info(&text)?;
+            assert_eq!(info.parent(), Some(group));
+            assert_eq!(info.attachment(), ElementAttachment::Component);
+            assert_eq!(info.order(), 1);
+            let line =
+                page.element_ref(ElementQuery::children(group).role(ElementRole::Segment))?;
+            let member = line.row_slot(0);
+            assert_eq!(page.element_properties(&line)?.visible()?, Some(true));
+            assert_eq!(page.element_info(&member)?.selection(), member.selection());
+            assert!(page.read_element(&member).is_err());
+            assert!(page.elements(ElementQuery::children(&member)).is_err());
+            for r in [&member, &text] {
+                assert!(frame.elements().iter().any(|e| e.reference() == Some(r)));
+                assert!(!frame.output().drawn_element(r)?.is_empty());
+                assert_eq!(replaced.element_info(r).is_ok(), column == 1);
+                assert_eq!(output.drawn_element(r).is_ok(), column == 1);
+            }
+            assert!(frame
+                .output()
+                .text_metrics(&text)?
+                .visible_bounds()
+                .is_some());
+            assert_eq!(output.text_metrics(&text).is_ok(), column == 1);
+        }
     }
     Ok(())
 }
@@ -1201,6 +1275,12 @@ fn plot_component_guide_rails_key_owners_by_rail_and_plot_occurrence() -> lichtu
     )
     .component_with(&group, ComponentOptions::side(AxisSide::Right).gap(6.0)?)?
     .component_with(&group, ComponentOptions::side(AxisSide::Left).gap(7.0)?)?;
+    assert_eq!(
+        plot.elements(lichtung_plot::elements::ElementQuery::root())?
+            .len(),
+        1
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     let first = Canvas::grid(1, 1)?
         .panel(0, 0, &plot)?
         .name_panel(0, 0, "chart")?;

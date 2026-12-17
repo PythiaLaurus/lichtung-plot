@@ -407,7 +407,7 @@ impl AuthoredElementsSnapshot {
             let effective_layer = fitted.as_ref().unwrap_or(layer);
             let emit_res = if capturing_drawn || capturing_picks {
                 emit_authored_layer_captured(
-                    ElementMount::Scientific(LayerSlot::Added(entry.slot)),
+                    &ElementMount::Scientific(LayerSlot::Added(entry.slot)),
                     effective_layer,
                     Some(&layer_scales),
                     &layer_frame,
@@ -1877,7 +1877,7 @@ pub(crate) fn emit_local_authored_layer(
     reason = "captures one standalone local authored layer into DrawOps, DrawnRegistry, and PickCollector"
 )]
 pub(crate) fn emit_local_authored_layer_captured(
-    mount: ElementMount,
+    mount: &ElementMount,
     layer: &AuthoredLayer,
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
@@ -3198,7 +3198,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
     reason = "records lightweight DrawnEntry fragments (and exact picking shapes when enabled) alongside canonical DrawOp emission"
 )]
 fn emit_authored_layer_captured(
-    mount: ElementMount,
+    mount: &ElementMount,
     layer: &AuthoredLayer,
     layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     frame: &FrameContext<'_>,
@@ -3228,7 +3228,7 @@ fn emit_authored_layer_captured(
     let mut drawn_entries = Vec::new();
     for (el_idx, element) in layer.elements.iter().enumerate() {
         emit_element_captured(
-            mount,
+            mount.clone(),
             &layer.id,
             if matches!(mount, ElementMount::Scientific(_)) {
                 std::slice::from_ref(&el_idx)
@@ -3293,7 +3293,7 @@ fn emit_authored_layer_captured(
     reason = "commits one captured layer entry and its child entries to DrawnCollector"
 )]
 fn record_authored_layer_drawn(
-    mount: ElementMount,
+    mount: &ElementMount,
     layer: &AuthoredLayer,
     layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     root_h: f64,
@@ -3306,7 +3306,7 @@ fn record_authored_layer_drawn(
 ) -> Result<()> {
     // Local panels use the layer only for transform and clip emission.
     // Their root is already the first actual Element in drawn_entries.
-    let ElementMount::Scientific(slot) = mount else {
+    let &ElementMount::Scientific(slot) = mount else {
         if let Ok(mut guard) = op.drawn_collector.lock() {
             for entry in drawn_entries {
                 guard.push(entry);
@@ -3757,7 +3757,7 @@ fn emit_element_captured(
         capturing_picks,
         in_local_symbol,
         ops,
-        mount,
+        mount.clone(),
         &path,
         pick_ref,
         drawn_entries,
@@ -3828,7 +3828,7 @@ fn emit_element_captured(
                 if let Some(context) = pick_ref {
                     text::HiddenCapture::new(
                         layer,
-                        mount,
+                        mount.clone(),
                         context,
                         root_h,
                         row_mask,
@@ -3872,7 +3872,7 @@ fn emit_element_captured(
                     child_capturing_picks,
                     top.child_in_local,
                     ops,
-                    mount,
+                    mount.clone(),
                     &path,
                     pick_ref,
                     drawn_entries,
@@ -3883,7 +3883,7 @@ fn emit_element_captured(
                 break;
             }
             emit_leaf_captured(
-                mount,
+                mount.clone(),
                 &top.el.id,
                 &path,
                 child,

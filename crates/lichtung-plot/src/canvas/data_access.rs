@@ -210,12 +210,7 @@ impl Canvas {
             let plot = match current.placements.payload(idx) {
                 Some(Payload::Plot(plot)) => plot,
                 Some(Payload::Element(source)) if tail.is_empty() => {
-                    return Ok(ResolvedPanel::Element(LocalTree {
-                        root: source.root(),
-                        index: &source.index,
-                        mount: source.mount,
-                        owner: base,
-                    }));
+                    return Ok(ResolvedPanel::Element(source.tree(base, 0)));
                 }
                 _ if tail.is_empty() => return Ok(ResolvedPanel::Empty),
                 _ => return Err(Error::Data(format!("no child panel at {panel:?}").into())),
@@ -260,7 +255,10 @@ impl Canvas {
         }
         let resolved = self
             .resolve_plot_path(reference.panel())
-            .map_err(|_| stale_ref_error(reference))?;
+            .map_err(|error| match error {
+                Error::Data(_) => stale_ref_error(reference),
+                other => other,
+            })?;
         if resolved.ancestors != *reference.ancestors()
             || resolved.placement != *reference.placement_id()
             || resolved.declaring_panel != *reference.declaring_panel()
@@ -764,7 +762,9 @@ impl Canvas {
 
     /// Discover all original input roles of the actual independent placements.
     pub fn data_roles(&self) -> Result<Vec<DataRoleInfo>> {
-        self.roles_for(self.scientific_roots(&ElementQuery::root())?)
+        self.roles_for(
+            self.scientific_roots(&ElementQuery::root().role(crate::elements::ElementRole::Layer))?,
+        )
     }
 
     /// Discover original inputs of one actual layer.
@@ -780,7 +780,9 @@ impl Canvas {
     fn roles_for(&self, references: Vec<ElementRef>) -> Result<Vec<DataRoleInfo>> {
         let mut roles = Vec::new();
         for reference in references {
-            roles.extend(self.data_roles_at(&reference)?);
+            if reference.attachment() != ElementAttachment::Component {
+                roles.extend(self.data_roles_at(&reference)?);
+            }
         }
         Ok(roles)
     }
