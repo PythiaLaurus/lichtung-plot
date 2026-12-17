@@ -201,10 +201,9 @@ fn preflight_panels(
 
     let mut preflight = Vec::new();
     crate::data::source::reserve_source(&mut preflight, panels.len())?;
-    for (slot, id) in panels {
+    for ((_, id), &panel) in panels.iter().zip(cells) {
         let factory = root.plot_assignment_factory(measurement, id)?;
         let registered = factory.registered;
-        let panel = cells[slot.0];
         let owner = &registered.scope.address;
         let assignment = factory.assign(
             PlotAllocationInputs {

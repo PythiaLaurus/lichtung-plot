@@ -14,15 +14,14 @@ use crate::Error;
 
 pub(super) fn grid_height(
     root: &Root<'_>,
-    topology: &PreparedFacetTopology,
+    inputs: &super::space::GridInputs<'_>,
     windows: [Option<(f64, f64)>; 2],
-    minima: &[(f64, f64)],
     theme: &crate::text::TextRequestContext<'_, '_>,
     round: &FeedbackRound,
     width: f64,
 ) -> Result<fit::FitOutcome<f64>, Error> {
     theme.text.prepared_font_environment()?;
-    let shape = (topology.rows, topology.columns);
+    let topology = inputs.topology;
     let panels = &topology.producers;
     let owner = topology.address.child(AddressRole::FacetGrid, 0)?;
     let mut gutters = Vec::new();
@@ -35,8 +34,8 @@ pub(super) fn grid_height(
         )?;
         let [left, right, bottom, top] = round.assigned_axis_gutters(&address);
         gutters.push((
-            slot.0 / shape.1,
-            slot.0 % shape.1,
+            slot.0 / topology.columns,
+            slot.0 % topology.columns,
             EdgeSpaceRequirements {
                 left,
                 right,
@@ -48,9 +47,7 @@ pub(super) fn grid_height(
     Ok(
         match tracks::allocate(
             PixelRect::new(0.0, width, 0.0, 0.0),
-            shape,
-            panels,
-            minima,
+            inputs,
             &gutters,
             theme,
             &FitScope::new(&owner, 0),
@@ -89,7 +86,7 @@ pub(crate) fn natural_size(
     data::parent_orders(source, source.kind())?;
     let windows = [source.x_axis_spec(), source.y_axis_spec()]
         .map(|axis| axis.window.map(crate::layout::RawWindow::pair));
-    let minima = topology.body_minima(root, theme)?;
+    let inputs = super::space::GridInputs::new(root, topology, theme, round)?;
     let mut gutters = Vec::new();
     crate::data::source::reserve_source(&mut gutters, panels.len())?;
     let grid_owner = topology.address.child(AddressRole::FacetGrid, 0)?;
@@ -136,9 +133,7 @@ pub(crate) fn natural_size(
     let allocate = |width: Option<f64>, gutters: &[(usize, usize, EdgeSpaceRequirements)]| {
         fit::measured(tracks::allocate(
             PixelRect::new(0.0, width.unwrap_or(0.0), 0.0, 0.0),
-            (topology.rows, topology.columns),
-            panels,
-            &minima,
+            &inputs,
             gutters,
             theme,
             &FitScope::new(&grid_owner, 0),
@@ -166,9 +161,7 @@ pub(crate) fn natural_size(
             allocate(None, &[])?.size
         } else {
             let width = fit::measured(tracks::natural_width(
-                (topology.rows, topology.columns),
-                panels,
-                &minima,
+                &inputs,
                 theme,
                 &FitScope::new(&grid_owner, 0),
                 &tracks::ContentSizing {

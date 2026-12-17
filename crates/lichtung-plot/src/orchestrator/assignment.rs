@@ -461,8 +461,8 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         };
         let pair = |sources: &[crate::orchestrator::registration::PreparedAxisSource; 2]| {
             let mut domains = [
-                self.initial_axis(&sources[0], 0, preflight)?,
-                self.initial_axis(&sources[1], 1, preflight)?,
+                self.registered.initial_axis(&sources[0], 0, preflight)?,
+                self.registered.initial_axis(&sources[1], 1, preflight)?,
             ];
             if coordinate {
                 self.coordinate_pair(&mut domains, consumed)?;
@@ -490,7 +490,9 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             }),
         }
     }
+}
 
+impl PlotRegistration<'_> {
     fn initial_axis(
         &self,
         source: &crate::orchestrator::registration::PreparedAxisSource,
@@ -502,9 +504,9 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             return Ok(domain);
         }
         let authored = if side == 0 {
-            self.registered.source.x_axis_spec()
+            self.source.x_axis_spec()
         } else {
-            self.registered.source.y_axis_spec()
+            self.source.y_axis_spec()
         };
         if preflight {
             domain.provenance = if authored.window.is_some() || authored.temporal_window.is_some() {
@@ -530,7 +532,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         if source.canvas.is_some() {
             return Ok(());
         }
-        let overrides = self.registered.source.local_axis_overrides_spec();
+        let overrides = self.source.local_axis_overrides_spec();
         if overrides.is_empty() {
             return Ok(());
         }
@@ -539,8 +541,8 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         } else {
             crate::coordinates::AxisRef::Y
         };
-        let panel_path = self.registered.scope.local_panel_path();
-        let orig_facet = self.registered.scope.numeric_owner.original_facet.as_ref();
+        let panel_path = self.scope.local_panel_path();
+        let orig_facet = self.scope.numeric_owner.original_facet.as_ref();
         for (target, axis, edit) in overrides {
             if *axis != target_axis || !target.matches_panel(orig_facet, &panel_path) {
                 continue;
@@ -582,11 +584,14 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         Ok(())
     }
 
+    pub(super) fn resolved_forest_x(&self, side: usize) -> bool {
+        side == 0
+            && self.source.kind() == PlotKind::Forest
+            && self.source.axis_scale_spec() == AxisScale::Log10
+    }
+
     fn window_extent(&self, side: usize, range: (f64, f64)) -> Result<DisplayExtent, Error> {
-        let (lower, upper) = if side == 0
-            && self.registered.source.kind() == PlotKind::Forest
-            && self.registered.source.axis_scale_spec() == AxisScale::Log10
-        {
+        let (lower, upper) = if self.resolved_forest_x(side) {
             (
                 crate::numeric::log10(range.0)?,
                 crate::numeric::log10(range.1)?,
@@ -597,6 +602,46 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         Ok(DisplayExtent { lower, upper })
     }
 
+    /// The same entry window is needed before a facet has any pixel assignment.
+    pub(super) fn facet_extent(
+        &self,
+        side: usize,
+        feedback: Option<(f64, f64)>,
+    ) -> Result<(f64, f64), Error> {
+        let source = &self.axes.sources()[side];
+        let mut domain = self.initial_axis(source, side, false)?;
+        if feedback.is_some() || self.resolved_forest_x(side) {
+            self.coordinate_facet_axis(side, feedback, &mut domain)?;
+            self.apply_local_axis_window_to_side(side, source, &mut domain)?;
+        }
+        Ok(domain.extent.pair())
+    }
+
+    fn coordinate_facet_axis(
+        &self,
+        side: usize,
+        feedback: Option<(f64, f64)>,
+        domain: &mut AxisDomainAssignment,
+    ) -> Result<(), Error> {
+        if let Some(range) = feedback {
+            domain.extent = self.window_extent(side, range)?;
+        }
+        // Shared Forest x is already in exponents, including after raw feedback.
+        if self.resolved_forest_x(side)
+            && matches!(
+                self.policy.facet_scales,
+                Some(FacetScales::Fixed | FacetScales::FreeY)
+            )
+        {
+            domain.extent = self.axes.sources()[side]
+                .base_seed
+                .expect("prepared axis display seed");
+        }
+        Ok(())
+    }
+}
+
+impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
     fn coordinate_pair(
         &self,
         domains: &mut [AxisDomainAssignment; 2],
@@ -631,16 +676,8 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                     } else {
                         shared = consumed.feedback_domain(&self.registered.scope.address, kind);
                     }
-                    if let Some(range) = shared {
-                        domains[side].extent = self.window_extent(side, range)?;
-                    }
-                    // The original Forest resolved-x override is applied after
-                    // conversion of its working raw window, including feedback.
-                    if fixed && self.resolved_forest_x(side) {
-                        domains[side].extent = self.registered.axes.sources()[side]
-                            .base_seed
-                            .expect("prepared axis display seed");
-                    }
+                    self.registered
+                        .coordinate_facet_axis(side, shared, &mut domains[side])?;
                 }
             }
             PreparedComposition::Canvas(topology) => {
@@ -664,7 +701,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                     &self.registered.scope.address,
                     FeedbackKind::AutomaticDomainX,
                 ) {
-                    domains[0].extent = self.window_extent(0, range)?;
+                    domains[0].extent = self.registered.window_extent(0, range)?;
                 }
                 if let Some(&group_index) = topology.y_group_index_by_slot.get(&slot) {
                     let range = {
@@ -684,7 +721,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                     &self.registered.scope.address,
                     FeedbackKind::AutomaticDomainY,
                 ) {
-                    domains[1].extent = self.window_extent(1, range)?;
+                    domains[1].extent = self.registered.window_extent(1, range)?;
                 }
                 for (domain, source) in domains.iter_mut().zip(self.registered.axes.sources()) {
                     if let Some(group) = source.tick_group() {
@@ -695,8 +732,10 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         }
         // Apply explicit per-panel `axis_in` local window overrides (`B04` / `B08`).
         let sources = self.registered.axes.sources();
-        self.apply_local_axis_window_to_side(0, &sources[0], &mut domains[0])?;
-        self.apply_local_axis_window_to_side(1, &sources[1], &mut domains[1])?;
+        self.registered
+            .apply_local_axis_window_to_side(0, &sources[0], &mut domains[0])?;
+        self.registered
+            .apply_local_axis_window_to_side(1, &sources[1], &mut domains[1])?;
         Ok(())
     }
 
@@ -720,12 +759,6 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             .expect("prepared sharing member")
     }
 
-    fn resolved_forest_x(&self, side: usize) -> bool {
-        side == 0
-            && self.registered.source.kind() == PlotKind::Forest
-            && self.registered.source.axis_scale_spec() == AxisScale::Log10
-    }
-
     fn attempt_domains(
         &self,
         domains: &mut AxisDomainAssignments,
@@ -746,7 +779,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             let Some(range) = consumed.feedback_domain(&self.registered.scope.address, kind) else {
                 continue;
             };
-            let forest = self.resolved_forest_x(side);
+            let forest = self.registered.resolved_forest_x(side);
             let resolved = forest
                 && match self.composition {
                     PreparedComposition::Single { .. } => false,
@@ -786,7 +819,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 _ if forest => None,
                 _ => Some(pair[side].extent.pair()),
             };
-            let converted = self.window_extent(side, union(working, range))?;
+            let converted = self.registered.window_extent(side, union(working, range))?;
             // The original helper converts the raw working window first, even
             // when the independently resolved Forest x extent then overrides it.
             if !resolved {
@@ -795,8 +828,10 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         }
         // Preserve explicit per-panel `axis_in` window overrides across trial branches.
         let sources = self.registered.axes.sources();
-        self.apply_local_axis_window_to_side(0, &sources[0], &mut pair[0])?;
-        self.apply_local_axis_window_to_side(1, &sources[1], &mut pair[1])?;
+        self.registered
+            .apply_local_axis_window_to_side(0, &sources[0], &mut pair[0])?;
+        self.registered
+            .apply_local_axis_window_to_side(1, &sources[1], &mut pair[1])?;
         Ok(())
     }
 

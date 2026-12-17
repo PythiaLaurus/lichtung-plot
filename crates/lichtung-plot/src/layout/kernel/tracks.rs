@@ -12,6 +12,8 @@ pub(crate) enum TrackSizing {
     Fixed,
     MinMax,
     Weight,
+    /// Whole-axis proportional sizing with hard floors, not surplus weights.
+    Span,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,7 +34,10 @@ impl TrackSpec {
     fn shrinkable(self) -> bool {
         match self.sizing {
             TrackSizing::Legacy => self.flexible,
-            TrackSizing::Natural | TrackSizing::MinMax | TrackSizing::Weight => true,
+            TrackSizing::Natural
+            | TrackSizing::MinMax
+            | TrackSizing::Weight
+            | TrackSizing::Span => true,
             TrackSizing::Fixed => false,
         }
     }
@@ -40,7 +45,10 @@ impl TrackSpec {
     fn raises_span(self) -> bool {
         match self.sizing {
             TrackSizing::Legacy => self.flexible,
-            TrackSizing::Natural | TrackSizing::MinMax | TrackSizing::Weight => true,
+            TrackSizing::Natural
+            | TrackSizing::MinMax
+            | TrackSizing::Weight
+            | TrackSizing::Span => true,
             TrackSizing::Fixed => false,
         }
     }
@@ -306,6 +314,72 @@ fn distribute_equal_capped(total: i128, shares: &[TrackShare]) -> Result<(Vec<i6
     Ok((grants, remaining))
 }
 
+/// Solve size[i] = max(min[i], k * span[i]). Visit the largest lower
+/// bounds on k first. Suffix sums avoid subtracting near-equal weights.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "layout quanta fit the root pixel budget"
+)]
+fn allocate_by_span(
+    specs: &[TrackSpec],
+    mut available: i64,
+    mut sizes: Vec<i64>,
+    mut order: Vec<usize>,
+) -> Result<TrackAllocation, Error> {
+    let mut largest = 0.0_f64;
+    for (index, track) in specs.iter().enumerate() {
+        check_cancellation(index)?;
+        if track.sizing != TrackSizing::Span || track.max.is_some() {
+            return Err(Error::Render(
+                "span tracks require a complete uncapped axis".into(),
+            ));
+        }
+        largest = largest.max(track.weight);
+        sizes[index] = track.min;
+    }
+    let weight = |i: usize| (specs[i].weight / largest).max(f64::MIN_POSITIVE);
+    let bound = |i: usize| specs[i].min as f64 / weight(i);
+    order.sort_unstable_by(|&a, &b| bound(b).total_cmp(&bound(a)).then(a.cmp(&b)));
+    let mut suffix = admitted(order.len())?;
+    let mut sum = 0.;
+    for &i in order.iter().rev() {
+        check_cancellation(suffix.len())?;
+        sum += weight(i);
+        suffix.push(sum);
+    }
+    let mut active = order.as_slice();
+    while let Some((&i, rest)) = active.split_first() {
+        check_cancellation(active.len())?;
+        if available as f64 * (weight(i) / suffix[active.len() - 1]) >= specs[i].min as f64 {
+            break;
+        }
+        available -= specs[i].min;
+        active = rest;
+    }
+    let mut shares = admitted(active.len())?;
+    for &index in active {
+        check_cancellation(shares.len())?;
+        shares.push(TrackShare {
+            index,
+            cap: available,
+            weight: specs[index].weight,
+        });
+    }
+    let (grants, leftover) = distribute_quanta(available, &shares)?;
+    if leftover != 0 {
+        return Err(Error::Render(
+            "span allocation left undistributed quanta".into(),
+        ));
+    }
+    for (&index, grant) in active.iter().zip(grants) {
+        sizes[index] = grant;
+    }
+    Ok(TrackAllocation {
+        sizes,
+        trailing_slack: 0,
+    })
+}
+
 /// Allocate once in canonical order. Excess after all maxima is visible parent
 /// slack, while unsatisfied hard requirements are typed fit misses.
 #[expect(
@@ -338,7 +412,9 @@ pub(crate) fn allocate_tracks(
                 "inconsistent track minimum, preference, or maximum".into(),
             ));
         }
-        if spec.sizing == TrackSizing::Weight && (!spec.weight.is_finite() || spec.weight <= 0.0) {
+        if matches!(spec.sizing, TrackSizing::Weight | TrackSizing::Span)
+            && (!spec.weight.is_finite() || spec.weight <= 0.0)
+        {
             return Err(Error::Render(
                 "Grid track weight must be finite and positive".into(),
             ));
@@ -368,6 +444,9 @@ pub(crate) fn allocate_tracks(
         )));
     }
     let available = checked(remainder)?;
+    if specs.iter().any(|track| track.sizing == TrackSizing::Span) {
+        return allocate_by_span(specs, available, sizes, shrinkable).map(FitOutcome::Measured);
+    }
     if remainder < flexible_preferred {
         let deficit = checked(flexible_preferred - remainder)?;
         let capacity = checked(flexible_preferred - flexible_min)?;
@@ -600,7 +679,7 @@ fn prepare_hard_tracks(
         if track.min < 0
             || track.preferred < track.min
             || track.max.is_some_and(|max| max < track.min)
-            || (track.sizing == TrackSizing::Weight
+            || (matches!(track.sizing, TrackSizing::Weight | TrackSizing::Span)
                 && (!track.weight.is_finite() || track.weight <= 0.0))
         {
             return Err(Error::Render(
@@ -644,7 +723,7 @@ fn prepare_hard_tracks(
         let mut local = LocalTrackCursor::new(local_tracks);
         for (index, track) in tracks.iter_mut().enumerate() {
             let floor = if local.contains(index) { 1 } else { em };
-            if track.is_legacy() {
+            if track.is_legacy() || track.sizing == TrackSizing::Span {
                 track.min = track.min.max(1);
                 track.preferred = track.preferred.max(track.min).max(floor);
                 track.flexible = true;
@@ -801,6 +880,26 @@ mod tests {
             fill: false,
             address,
         }
+    }
+
+    #[test]
+    fn span_tracks_pin_hard_floors_then_round_in_physical_order() {
+        let tracks = [(12, 1.), (1, 3.), (1, 3.), (1, 2.)].map(|(min, weight)| TrackSpec {
+            min,
+            preferred: 20,
+            max: None,
+            flexible: true,
+            sizing: TrackSizing::Span,
+            weight,
+        });
+        let allocate =
+            |total| allocate_tracks(&tracks, total, [1, 1], 2, true, &FitScope::root()).unwrap();
+        // 12 pinned; 17 left for 3:3:2. One residual quantum goes to the first 3.
+        let FitOutcome::Measured(plan) = allocate(37) else {
+            panic!("hard floors fit")
+        };
+        assert_eq!(plan.sizes, [12, 7, 6, 4]);
+        assert!(matches!(allocate(22), FitOutcome::Miss(_)));
     }
 
     #[test]

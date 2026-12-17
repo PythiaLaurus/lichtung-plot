@@ -7,7 +7,7 @@ use super::plan::{MeasuredOwnedPlan, MeasuredRootContent};
 #[cfg(test)]
 use super::registration::PlotOccurrenceId;
 use super::registration::RowSelection;
-use super::root::{GridSlot, PreparedFacetTopology, Root};
+use super::root::{PreparedFacetTopology, Root};
 #[cfg(test)]
 use crate::builder::Plot;
 use crate::builder::PlotDescription;
@@ -23,6 +23,7 @@ mod legend;
 mod planning;
 mod rendering;
 mod sizing;
+mod space;
 mod tracks;
 pub(crate) use sizing::natural_size;
 
@@ -318,7 +319,6 @@ pub(crate) fn prepare_discrete_guide(
 pub(crate) struct OwnedFacetPlan {
     owner: crate::layout::PanelPath,
     grid: crate::layout::PixelRect,
-    cells: Vec<crate::layout::PixelRect>,
     shared_axis_origin: (f64, f64),
     children: Vec<OwnedFacetChild>,
     shared_titles: Vec<rendering::SharedTitle>,
@@ -326,7 +326,7 @@ pub(crate) struct OwnedFacetPlan {
 }
 
 pub(super) struct OwnedFacetChild {
-    slot: GridSlot,
+    cell: crate::layout::PixelRect,
     plot: std::sync::Arc<crate::decorations::plan::MeasuredPlotPlan>,
     strips: Vec<rendering::FacetStripText>,
     strip_layer: String,
@@ -345,13 +345,38 @@ impl PreparedFacetTopology {
         crate::data::source::reserve_source(&mut minima, panels.len())?;
         for (_, id) in panels {
             let registered = root.plot(id)?;
-            minima.push(crate::layout::interior::intrinsic_body_minimum(
+            crate::operation::check()?;
+            let theme = &TextRequestContext::new(&registered.appearance, theme.text);
+            let mut minimum = crate::layout::interior::intrinsic_body_minimum(
                 registered,
                 crate::builder::RootFrameDomainInput::Prepared,
                 root.plot_intrinsic(&registered.scope.id)?,
                 operation,
-                &TextRequestContext::new(&registered.appearance, theme.text),
-            )?);
+                theme,
+            )?;
+            if registered
+                .source
+                .facet_spec()
+                .is_some_and(|spec| spec.get_space().columns())
+            {
+                // A short scientific window must still fit the strip's
+                // longest unbreakable run, including its horizontal padding.
+                let cell = registered
+                    .scope
+                    .numeric_owner
+                    .facet
+                    .as_ref()
+                    .expect("prepared facet occurrence");
+                let (hard, _) = rendering::strip_widths(registered.source, cell, theme)?;
+                minimum.0 = minimum.0.max(crate::theme::composition::hard(
+                    &theme
+                        .facet_strip_lengths()?
+                        .padding
+                        .horizontal()
+                        .add_pixels(hard)?,
+                )?);
+            }
+            minima.push(minimum);
         }
         Ok(minima)
     }
@@ -412,7 +437,7 @@ impl OwnedFacetPlan {
                 &child.plot,
                 &[],
                 registered.source,
-                Rect::from_panel(self.cells[child.slot.0], height)?,
+                Rect::from_panel(child.cell, height)?,
                 height,
             )?;
             if index != 0 || self.parent_guide.is_none() {
@@ -486,7 +511,7 @@ impl OwnedFacetPlan {
         round.observe_canvas(&canvas_layout)?;
         theme.text.prepared_font_environment()?;
         data::parent_orders(source, kind)?;
-        let minima = topology.body_minima(root, theme)?;
+        let inputs = space::GridInputs::new(root, topology, theme, round)?;
         let provisional_content = content_sizing.then_some(tracks::ContentSizing {
             root,
             windows: [source.x_axis_spec(), source.y_axis_spec()]
@@ -497,9 +522,7 @@ impl OwnedFacetPlan {
         });
         let provisional = fit::measured(tracks::allocate(
             outer,
-            (topology.rows, topology.columns),
-            panels,
-            &minima,
+            &inputs,
             &[],
             theme,
             &parent.child(crate::layout::AddressRole::FacetGrid, 0)?,
@@ -550,7 +573,7 @@ impl OwnedFacetPlan {
         let owner = topology
             .address
             .child(crate::decorations::legend::address_role(position), 0)?;
-        let mut minimum = topology.grid_minimum(&minima, theme)?;
+        let mut minimum = topology.grid_minimum(&inputs.minima, theme)?;
         // The guide and grid share one containing frame. Reserve the consumed
         // column/row gutters before measuring flow, not after fixing its width.
         let grid_owner = topology
@@ -644,7 +667,7 @@ impl OwnedFacetPlan {
                                 guide.allocation_width() + gap
                             };
                         let height = match sizing::grid_height(
-                            root, topology, windows, &minima, theme, round, grid_width,
+                            root, &inputs, windows, theme, round, grid_width,
                         )? {
                             FitOutcome::Measured(height) => height,
                             FitOutcome::Miss(reason) => {
@@ -687,9 +710,8 @@ impl OwnedFacetPlan {
                     if content_sizing {
                         let height = fit::measured(sizing::grid_height(
                             root,
-                            topology,
+                            &inputs,
                             windows,
-                            &minima,
                             theme,
                             round,
                             canvas_layout.panel_box.width(),
@@ -771,22 +793,20 @@ impl OwnedFacetPlan {
                     source,
                     root,
                     &measurement,
-                    panels,
+                    &inputs,
                     windows,
                     outer,
-                    (topology.rows, topology.columns),
                     theme,
                     round,
                     &preflight,
                     &provisional,
-                    &minima,
                     outside,
                     discrete_guide,
                     &scope,
                     children,
                     content_sizing,
                 )?;
-                let (mut children, grid) = match measured {
+                let mut children = match measured {
                     FitOutcome::Measured(value) => value,
                     FitOutcome::Miss(failure) => {
                         round.record_failure(failure)?;
@@ -805,8 +825,8 @@ impl OwnedFacetPlan {
                 }
                 let mut strip_text = Vec::new();
                 crate::render::backend::reserve_text_records(&mut strip_text, panels.len())?;
-                for (index, (slot, _)) in panels.iter().enumerate() {
-                    let registered = &root.plots[children[index].plot.plot_id.slot];
+                for child in &children {
+                    let registered = &root.plots[child.plot.plot_id.slot];
                     strip_text.push(rendering::plan_facet_strip(
                         registered.source,
                         registered
@@ -816,7 +836,7 @@ impl OwnedFacetPlan {
                             .as_ref()
                             .expect("prepared facet occurrence"),
                         &registered.scope.address,
-                        grid.cells[slot.0],
+                        child.cell,
                         &TextRequestContext::new(&registered.appearance, theme.text),
                     )?);
                 }
@@ -917,7 +937,6 @@ impl OwnedFacetPlan {
                 let plan = Self {
                     owner: topology.owner.clone(),
                     grid: outer,
-                    cells: grid.cells,
                     shared_axis_origin,
                     children,
                     shared_titles: shared_axis_text,

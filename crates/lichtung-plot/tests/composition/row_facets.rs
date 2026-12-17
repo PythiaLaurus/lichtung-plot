@@ -252,3 +252,89 @@ fn derived_theme_measures_only_its_strip_and_clears_to_the_mounted_parent() -> R
     assert!(host(&cleared)?.encode(svg.clone())? == before.encode(svg)?);
     Ok(())
 }
+
+#[test]
+fn sparse_span_tracks_use_the_widest_scaled_window_in_display_order() -> Result<()> {
+    use lichtung_plot::{coordinates::AxisScale, layout::FacetSpace};
+    let split = FacetSpec::grid(
+        C::new("site", ["N", "N", "N", "N", "S", "S"])?,
+        C::new("rep", ["a", "a", "b", "b", "a", "a"])?,
+    )?
+    .column_order(["b", "a"])?
+    .scales(FacetScales::Free);
+    assert_eq!(split.get_space(), FacetSpace::Equal);
+    let mut edited = Plot::scatter(
+        N::new("x", [2., 8., 2., 8000., 2., 80.]),
+        N::new("y", [0., 2., 0., 1., 0., 6.]),
+    )
+    .facet(split.space(FacetSpace::ByBoth));
+    for (key, upper) in [(("N", "a"), 10.), (("N", "b"), 10000.), (("S", "a"), 100.)] {
+        edited = edited.axis_in(
+            ViewTarget::facet(key),
+            AxisRef::X,
+            AxisOptions::new()
+                .scale(AxisScale::Log10)
+                .limits(1., upper)?
+                .reversed(key.0 == "S"),
+        )?;
+    }
+    let nested = Canvas::grid(1, 1)?
+        .panel(0, 0, edited)?
+        .name_panel(0, 0, "study")?;
+    let host = Canvas::grid(1, 1)?.panel(0, 0, nested)?.size(1800, 1240);
+    let frame = host.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let path = |key: (&str, &str)| PanelPath::from((0, 0)).panel_named("study").facet(key);
+    let area = |key| report.rect(&RectRef::plot_area(path(key)));
+    let na = area(("N", "a"))?;
+    let nb = area(("N", "b"))?;
+    let sa = area(("S", "a"))?;
+    assert!(area(("S", "b")).is_err());
+    assert!(nb.left() < na.left() && na.top() < sa.top());
+    // Column a spans max(1,2) decades, b spans four. Row N's largest
+    // automatic range is one third of S's; the hole contributes nothing.
+    let q = 1. / 1024.;
+    assert!((na.left() - sa.left()).abs() < q && (na.width() - sa.width()).abs() < q);
+    assert!((nb.width() - 2. * na.width()).abs() <= 2. * q);
+    assert!((sa.height() - 3. * na.height()).abs() <= 3. * q);
+    let panel = path(("S", "a"));
+    let at = |x| frame.project_in(&panel, (x, 1.));
+    assert!(at(2.)?.unwrap().0 > at(80.)?.unwrap().0);
+    Ok(())
+}
+
+#[test]
+fn natural_facet_space_compares_exact_durations_across_temporal_origins() -> Result<()> {
+    use lichtung_plot::{data::TimeValues, layout::FacetSpace};
+    let epoch = 1_800_000_000_000_000_123_i128;
+    // Below the epoch's float precision, then above the exact display
+    // threshold where both prepared projections normalize to [0, 1].
+    for delta in [5, 10_000_000_000_000_000] {
+        let plot = Plot::scatter(
+            TimeValues::unix_ns(
+                "clock",
+                [
+                    Some(epoch),
+                    Some(epoch + delta),
+                    Some(-epoch),
+                    Some(-epoch + 2 * delta),
+                ],
+            )?,
+            N::new("y", [1., 2., 3., 4.]),
+        )
+        .facet(
+            FacetSpec::column(C::new("site", ["A", "A", "B", "B"])?)
+                .scales(FacetScales::FreeX)
+                .space(FacetSpace::ByXSpan),
+        );
+        let out = plot.render()?;
+        let report = out.layout_report()?;
+        let width = |site: &str| {
+            report
+                .rect(&RectRef::plot_area(PanelPath::root().facet(site)))
+                .map(lichtung_plot::layout::Rect::width)
+        };
+        assert!((width("B")? - 2. * width("A")?).abs() <= 2. / 1024.);
+    }
+    Ok(())
+}
