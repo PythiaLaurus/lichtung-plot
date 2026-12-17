@@ -4501,9 +4501,9 @@ class Canvas:
         panels: Iterable[tuple[SupportsIndex, SupportsIndex] | str | PanelPath],
         *,
         box: Literal["plot_area", "allocated"] = "plot_area",
-        edges: Literal["both", "start", "end", "center"] = "both",
+        edges: Literal["both", "start", "end", "center", "baseline"] = "both",
     ) -> Canvas:
-        """Align selected physical plot-area or allocated panel edges or centers."""
+        """Align selected physical edges, centers, or Y text baselines of direct panels."""
         self._owner.align(axis, panels, box=box, edges=edges)
         return self
 

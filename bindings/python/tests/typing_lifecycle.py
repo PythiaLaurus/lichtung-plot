@@ -569,6 +569,12 @@ def owner_contract(destination: str) -> None:
         canvas.align(AxisRef.x(), ["overview", (0, 1)], box="allocated", edges="center"),
         Canvas,
     )
+    assert_type(
+        canvas.align(
+            AxisRef.y(), ["overview", (0, 1)], box="allocated", edges="baseline"
+        ),
+        Canvas,
+    )
     groups = canvas.alignments()
     assert_type(groups, tuple[AlignmentGroup, ...])
     if groups:
@@ -576,7 +582,7 @@ def owner_contract(destination: str) -> None:
         assert_type(group.axis, Literal["x", "y"])
         assert_type(group.panels, tuple[PanelPath, ...])
         assert_type(group.box, Literal["plot_area", "allocated"])
-        assert_type(group.edges, Literal["both", "start", "end", "center"])
+        assert_type(group.edges, Literal["both", "start", "end", "center", "baseline"])
     assert_type(canvas.clear_alignment("x"), Canvas)
     assert_type(canvas.clear_alignment(AxisRef.y()), Canvas)
     assert_type(canvas.clear_alignments(), Canvas)

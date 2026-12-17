@@ -86,7 +86,7 @@ class AlignmentGroup(_NamedTuple):
     axis: _Literal["x", "y"]
     panels: tuple[PanelPath, ...]
     box: _Literal["plot_area", "allocated"]
-    edges: _Literal["both", "start", "end", "center"]
+    edges: _Literal["both", "start", "end", "center", "baseline"]
 
 class PaintRole(_Enum):
     ROOT_SURFACE = "root_surface"
