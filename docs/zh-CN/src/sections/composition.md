@@ -44,12 +44,14 @@ Shared 图例保留原始身份／画笔兼容要求，使用 Canvas 的组合�
 
 Python 用 `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")`，
 Rust 用 `Canvas::align(AxisRef::X, ["upper", "lower"])?`，对齐同一 Canvas 层级上直接
-兄弟 Plot 实际科学绘图区的两端。面板选择器接受名称、`(row, column)` 锚点或
-`PanelPath`；`alignments()` 按声明顺序读回 `(axis, tuple[PanelPath, ...])` 分组，
+兄弟 Plot 实际科学绘图区的两端。Python 的 `edges` 还接受 `"start"`、`"end"`、`"center"`；
+起边／末边采用物理 CSS 左／右或上／下，不随科学轴反向改变。面板选择器接受名称、
+`(row, column)` 锚点或 `PanelPath`；`alignments()` 按声明顺序读回不可变
+`layout.AlignmentGroup` 值（`axis`、规范 `panels`、`box`、`edges`），
 `clear_alignments()` 与 `clear_alignment(axis)` 返回同一 `Canvas`。对齐只改变几何，
 各成员保留自己的科学域、刻度、变换与标签，`range_group`／`scale_group` 仍执行各自
-的科学检查。目前仅暴露默认的 `plot_area`／`both` 选项值；非法选择器、重复地址、
-少于两个成员以及非 Plot 或跨层级目标都会失败且不改原配置。
+的科学检查。`box` 目前仅接受 `"plot_area"`；非法选择器、重复地址、少于两个成员以及
+非 Plot 或跨层级目标都会失败且不改原配置。
 
 应在插入前配置精确类型的子图。Canvas 克隆共享不可变放置数据，编辑时分离；未改变的
 原生 Plot 载荷仍共享，但不会与外部子图形成实时别名。需要借用式、失败安全编辑时，使用

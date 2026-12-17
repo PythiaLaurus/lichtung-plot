@@ -53,7 +53,7 @@ from .guides import (
     LegendRef,
     LegendSymbol,
 )
-from .layout import BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
+from .layout import AlignmentGroup, BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
@@ -4414,15 +4414,18 @@ class Canvas:
         panels: Iterable[tuple[SupportsIndex, SupportsIndex] | str | PanelPath],
         *,
         box: Literal["plot_area"] = "plot_area",
-        edges: Literal["both"] = "both",
+        edges: Literal["both", "start", "end", "center"] = "both",
     ) -> Canvas:
-        """Align both actual plot-area edges of direct sibling Plots on this level."""
+        """Align selected physical plot-area edges or centers of direct sibling Plots."""
         self._owner.align(axis, panels, box=box, edges=edges)
         return self
 
-    def alignments(self) -> tuple[tuple[Literal["x", "y"], tuple[PanelPath, ...]], ...]:
+    def alignments(self) -> tuple[AlignmentGroup, ...]:
         """Read declared plot-area alignment groups in declaration order."""
-        return tuple((axis, tuple(panels)) for axis, panels in self._owner.alignments())
+        return tuple(
+            AlignmentGroup(axis, tuple(panels), box, edges)
+            for axis, panels, box, edges in self._owner.alignments()
+        )
 
     def clear_alignments(self) -> Canvas:
         """Remove all declared plot-area alignment groups."""
