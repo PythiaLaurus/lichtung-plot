@@ -1748,6 +1748,15 @@ impl<K: crate::kind::Marker> Plot<K> {
             &mut payload.element_components,
             &mut payload.component_order,
         )?;
+        payload
+            .element_component_orders
+            .try_reserve(1)
+            .map_err(|e| {
+                crate::Error::Render(format!("Plot Element component index allocation: {e}").into())
+            })?;
+        payload
+            .element_component_orders
+            .insert(source.root().id.clone(), payload.component_order.len());
         let index = payload.element_components.len();
         payload
             .element_components

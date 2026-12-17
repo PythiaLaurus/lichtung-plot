@@ -105,11 +105,12 @@ impl OccurrenceIdentity {
 }
 
 /// Only scientific declarations participate in Plot layer order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum ElementMount {
     Scientific(LayerSlot),
     Panel,
-    Component,
+    /// Birth of the installed root, shared by all descendants of this rail.
+    Component(InstanceId),
 }
 
 /// Borrowed occurrence shared by declaration queries and same-pass capture.
@@ -424,7 +425,7 @@ impl ElementRef {
     pub const fn layer_slot(&self) -> Option<LayerSlot> {
         match self.mount {
             ElementMount::Scientific(slot) => Some(slot),
-            ElementMount::Panel | ElementMount::Component => None,
+            ElementMount::Panel | ElementMount::Component(_) => None,
         }
     }
 
@@ -432,7 +433,14 @@ impl ElementRef {
         match self.mount {
             ElementMount::Scientific(_) => ElementAttachment::Scientific,
             ElementMount::Panel => ElementAttachment::Panel,
-            ElementMount::Component => ElementAttachment::Component,
+            ElementMount::Component(_) => ElementAttachment::Component,
+        }
+    }
+
+    pub(crate) fn component_root(&self) -> Option<&InstanceId> {
+        match &self.mount {
+            ElementMount::Component(id) => Some(id),
+            _ => None,
         }
     }
 
@@ -1282,7 +1290,7 @@ pub struct ElementQuery {
 }
 
 impl ElementQuery {
-    /// Query the actual scientific layer roots.
+    /// Query the actual declaration roots in one panel.
     pub fn root() -> Self {
         Self::default()
     }

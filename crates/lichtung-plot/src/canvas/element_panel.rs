@@ -7,7 +7,7 @@ use crate::data::InstanceId;
 use crate::elements::drawn::{
     clip_op_rect, compute_clipped_ink_bounds, compute_clipped_text_logical_bounds,
 };
-use crate::elements::ops::local::LocalIndex;
+use crate::elements::ops::local::{LocalIndex, LocalTree};
 use crate::elements::{AuthoredLayer, Element, ElementKind, ElementMount, ElementScope};
 use crate::font::canonical::OperationContext;
 use crate::layout::fit::{self, FitOutcome, FitScope};
@@ -49,7 +49,7 @@ fn check_component_stack() -> Result<()> {
 pub(crate) struct ElementPanelSource {
     pub(crate) layer: AuthoredLayer,
     pub(crate) mount: ElementMount,
-    pub(super) index: LocalIndex,
+    index: LocalIndex,
     viewport: Option<Rect>,
 }
 
@@ -185,7 +185,7 @@ pub(crate) fn validate_plot_rail_element(el: &Element) -> Result<()> {
 }
 
 impl ElementPanelSource {
-    pub(super) fn root(&self) -> &Element {
+    pub(crate) fn root(&self) -> &Element {
         &self.layer.elements[0]
     }
 
@@ -193,26 +193,39 @@ impl ElementPanelSource {
         matches!(self.root().kind, ElementKind::Text { .. }) || self.root().has_component_layout()
     }
 
-    fn from_validated(el: Element, mount: ElementMount) -> Self {
-        let viewport = el.viewport;
-        let layer = local_element_layer(el.with_fresh_identity());
+    pub(crate) fn tree(
+        &self,
+        owner: crate::elements::OccurrenceIdentity,
+        order: usize,
+    ) -> LocalTree<'_> {
+        LocalTree {
+            root: self.root(),
+            index: &self.index,
+            mount: self.mount.clone(),
+            owner,
+            order,
+        }
+    }
+
+    fn from_validated(el: Element, mount: impl FnOnce(&Element) -> ElementMount) -> Self {
+        let el = el.with_fresh_identity();
         Self {
-            layer,
-            mount,
+            viewport: el.viewport,
+            mount: mount(&el),
+            layer: local_element_layer(el),
             index: LocalIndex::default(),
-            viewport,
         }
     }
 
     pub(crate) fn new(el: Element) -> Result<Self> {
         el.visit_text(&mut crate::Text::validate_content)?;
         validate_component_declaration(&el)?;
-        Ok(Self::from_validated(el, ElementMount::Panel))
+        Ok(Self::from_validated(el, |_| ElementMount::Panel))
     }
 
     /// Wrap one already validated Plot rail declaration with fresh attachment identity.
     pub(crate) fn from_attached_rail(el: Element) -> Self {
-        Self::from_validated(el, ElementMount::Component)
+        Self::from_validated(el, |root| ElementMount::Component(root.id.clone()))
     }
 }
 
@@ -1806,7 +1819,7 @@ fn emit_responsive_panel_plan(
     if matches!(plan.ink(), InkExtent::Empty) {
         if let Some(context) = pick_ref {
             capture_empty_local_text(
-                source.mount,
+                source.mount.clone(),
                 &source.layer,
                 context,
                 root_size.1,
@@ -1832,7 +1845,7 @@ fn emit_responsive_panel_plan(
         ops.push(DrawOp::BeginRectClip(vp_clip));
     }
     emit_local_authored_layer_captured(
-        source.mount,
+        &source.mount,
         &source.layer,
         &frame,
         vp_clip,
@@ -2089,7 +2102,7 @@ impl ElementPanelPlan {
         };
         let Some(bounds) = bounds_opt else {
             capture_empty_local_text(
-                source.mount,
+                source.mount.clone(),
                 &source.layer,
                 pick_ref,
                 root_size.1,
@@ -2131,7 +2144,7 @@ impl ElementPanelPlan {
         }
         let capturing_picks = operation.pick_collector.is_some();
         emit_local_authored_layer_captured(
-            source.mount,
+            &source.mount,
             &source.layer,
             &frame,
             vp_clip,
