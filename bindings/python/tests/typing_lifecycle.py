@@ -5,7 +5,7 @@ from typing_extensions import assert_type
 from datetime import date, datetime, timedelta
 from io import BytesIO
 
-from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
+from lichtung_plot import Canvas, Color, Element, Layer, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, CompositionPlan, ImageAsset, Placement
 from lichtung_plot.coordinates import (
     Axis, AxisOptions, AxisRef, AxisSide, AxisWindow2D, CategoryLabelSelection, DataCoordinate,
@@ -261,7 +261,22 @@ def axis_panel_contract(
         ), Scatter
     )
     assert_type(chart.component(fixed_image, box=(0.0, 0.0, 12.0, 8.0), image_rendering="auto"), Scatter)
-    assert_type(chart.component(Placement(rail, box=(0.0, 0.0, 12.0, 8.0))), Scatter)
+    placement = Placement(rail, box=(0.0, 0.0, 12.0, 8.0))
+    assert_type(chart.component(placement), Scatter)
+    layer = Layer([Element.point()], x=[3.0], y=[4.0])
+    assert_type(chart.component(layer, box=(0.0, 0.0, 12.0, 8.0)), Scatter)
+    assert_type(chart.component(Canvas.grid(1, 1), at=point), Scatter)
+    assert_type(
+        chart.component(scatter(x=[0.0, 1.0], y=[0.0, 1.0]), box=(0.0, 0.0, 12.0, 8.0)),
+        Scatter,
+    )
+    assert_type(chart.component("badge.svg", at=point), Scatter)
+    chart.component(placement, at=point)  # type: ignore[call-overload]
+    chart.component(rail, at=point, box=(0.0, 0.0, 12.0, 8.0))  # type: ignore[call-overload]
+    chart.component(rail, side=side, at=point)  # type: ignore[call-overload]
+    chart.component(chart.element_ref("marker"), at=point)  # type: ignore[call-overload]
+    boundary = frozen_output.layout_report().boundaries[0]
+    chart.component(rail, at=point, boundary=boundary)  # type: ignore[call-overload]
     components = chart.get_components()
     assert_type(components, tuple[PlotComponent, ...])
     item = components[0]
@@ -309,9 +324,9 @@ def axis_panel_contract(
     assert_type(chart.component(frozen_output, side="right"), Scatter)
     assert_type(chart.component(composite, side=side, gap=2.0), Scatter)
     assert_type(chart.component(fragment, side="bottom"), Scatter)
-    chart.component(rail, side="up")  # type: ignore[arg-type]
-    chart.component(rail, gap="4")  # type: ignore[arg-type]
-    chart.component(axis, gap="4")  # type: ignore[arg-type]
+    chart.component(rail, side="up")  # type: ignore[call-overload]
+    chart.component(rail, gap="4")  # type: ignore[call-overload]
+    chart.component(axis, gap="4")  # type: ignore[call-overload]
     Axis.from_panel(PanelPath.root().panel("hero"), AxisRef.x())
     Axis.from_panel("hero", "z")  # type: ignore[arg-type]
     Axis.from_panel(1, "x")  # type: ignore[arg-type]
