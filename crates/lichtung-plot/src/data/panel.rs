@@ -141,6 +141,7 @@ struct Binding {
 pub struct PanelInputs {
     alignment: DataSourceRef,
     columns: Vec<Binding>,
+    count: Option<usize>,
     ids: Option<SourceRows>,
 }
 
@@ -149,6 +150,7 @@ impl Default for PanelInputs {
         Self {
             alignment: DataSourceRef::capture(),
             columns: Vec::new(),
+            count: None,
             ids: None,
         }
     }
@@ -159,6 +161,27 @@ impl PanelInputs {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Establish a parent observation domain without exposing any columns.
+    /// Draw-specific input fields can then be attached independently.
+    #[must_use]
+    pub fn observations(count: usize) -> Self {
+        Self {
+            count: Some(count),
+            ..Self::new()
+        }
+    }
+
+    fn align(&mut self, len: usize, field: &str, rebind: bool) -> Result<()> {
+        if let Some(expected) = self.count {
+            check_length(expected, len, field)?;
+        }
+        if rebind || self.count.is_none() {
+            self.alignment = DataSourceRef::capture();
+        }
+        self.count = Some(len);
+        Ok(())
     }
 
     /// Bind a numeric alias or a positional X, Y or Value role.
@@ -188,10 +211,7 @@ impl PanelInputs {
 
     /// Set or replace the unique observation IDs before projecting.
     pub fn source_rows(mut self, rows: SourceRows) -> Result<Self> {
-        if let Some(first) = self.columns.first() {
-            check_length(first.column.len(), rows.len(), "source_rows")?;
-        }
-        self.alignment = DataSourceRef::capture();
+        self.align(rows.len(), "source_rows", true)?;
         self.ids = Some(rows);
         Ok(self)
     }
@@ -232,17 +252,13 @@ impl PanelInputs {
                 .into(),
             ));
         }
-        if self.columns.is_empty() && self.ids.is_none() {
-            self.alignment = DataSourceRef::capture();
-        } else {
-            check_length(
-                self.len(),
-                column.len(),
-                alias
-                    .as_deref()
-                    .unwrap_or_else(|| role.expect("fixed role").as_str()),
-            )?;
-        }
+        self.align(
+            column.len(),
+            alias
+                .as_deref()
+                .unwrap_or_else(|| role.expect("fixed role").as_str()),
+            false,
+        )?;
         self.columns.push(Binding {
             role,
             alias,
@@ -253,10 +269,7 @@ impl PanelInputs {
 
     /// Number of aligned parent observations.
     pub fn len(&self) -> usize {
-        self.columns.first().map_or_else(
-            || self.ids.as_ref().map_or(0, SourceRows::len),
-            |b| b.column.len(),
-        )
+        self.count.unwrap_or(0)
     }
 
     /// Whether there are no observations.

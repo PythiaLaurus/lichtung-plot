@@ -178,7 +178,9 @@ before scientific preparation, text measurement or numeric callbacks.
 
 `Plot::facet_map(spec, inputs, draw)` groups the original observations of
 `data::PanelInputs` by their actual facet columns. A numeric iterator binds
-each column by name. A function accepting `&data::PanelData` returns a
+each column by name. `PanelInputs::observations(n)` supplies only the aligned
+observation count; the projection still has its real slots and optional IDs
+without adding any synthetic data field. A function accepting `&data::PanelData` returns a
 native plot; `data::PanelDraw::function` captures the same declaration for
 reuse. The projection is restricted to the bound fields and the actual
 member slots, in input order. Lengths, field identities and grouping keys
