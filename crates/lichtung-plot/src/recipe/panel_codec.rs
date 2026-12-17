@@ -204,6 +204,34 @@ enum DrawSource {
     },
 }
 
+/// Regional drawings always consume rows, not a flattened wide collection.
+#[derive(Clone, Copy)]
+pub(crate) enum Projection {
+    Value,
+    Pair,
+    Either,
+}
+
+impl Projection {
+    pub(crate) fn schema(self, ctx: &mut Schema) -> serde_json::Value {
+        let roles: &[&str] = match self {
+            Self::Value => &["value", "data"],
+            Self::Pair => &["x", "y", "data"],
+            Self::Either => &["value", "x", "y", "data"],
+        };
+        grammar::with(
+            DrawBlueprint::schema(ctx),
+            json!({"properties":{
+                "fields":{"items":{
+                    "if":{"properties":{"kind":{"const":"estimate_status"}}},
+                    "else":{"properties":{"values":DataReference::vector_schema(ctx)}}
+                }},
+                "bind":grammar::dictionary(grammar::choices(roles))
+            }}),
+        )
+    }
+}
+
 impl DrawBlueprint {
     pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
         ctx.named("PanelDraw", |ctx| {
@@ -222,7 +250,8 @@ impl DrawBlueprint {
             grammar::record_fields(item, INDEPENDENT).map_err(|e| e.with_prefix(path))?;
             let path = format!("{path}.plot");
             super::panel::validate_child(plot).map_err(|e| e.with_prefix(&path))?;
-            let blueprint = PlotBlueprint::read(plot, &path, fallback, inputs)?;
+            let blueprint = PlotBlueprint::read(plot, &path, fallback, inputs)
+                .map_err(|e| e.with_prefix(&path))?;
             return Ok(Self(DrawSource::Plot(Box::new(blueprint))));
         }
         let group = Group::new(
@@ -232,7 +261,8 @@ impl DrawBlueprint {
             domain.observations(),
             fallback,
             &mut inputs.bindings,
-        )?;
+        )
+        .map_err(|e| e.with_prefix(path))?;
         let draw = read_draw(group.fields).map_err(|e| e.with_prefix(path))?;
         let fallback = group.binding().map(str::to_owned);
         let fields = read_fields(
@@ -246,12 +276,16 @@ impl DrawBlueprint {
         Ok(Self(DrawSource::Projected { draw, fields }))
     }
 
-    pub(crate) fn require_univariate(&self, path: &str) -> Result<()> {
+    pub(crate) fn require_projection(&self, projection: Projection, path: &str) -> Result<()> {
         if let DrawSource::Projected { draw, .. } = &self.0 {
             for (name, role) in draw.recipe_bindings() {
-                if !matches!(role, PanelRole::Value | PanelRole::Data) {
+                if matches!(
+                    (projection, role),
+                    (Projection::Value, PanelRole::X | PanelRole::Y)
+                        | (Projection::Pair, PanelRole::Value)
+                ) {
                     return Err(invalid(format!(
-                        "{path}.bind: {name:?} requires value or data on a univariate projection"
+                        "{path}.bind: {name:?} cannot use {role:?} on this projection"
                     )));
                 }
             }
@@ -288,9 +322,11 @@ impl DrawBlueprint {
         if let Some(plot) = draw.get_plot() {
             let path = format!("{path}.plot");
             let child = plot.description();
-            let value = ctx.owner(owner, |ctx| {
-                ctx.with_nested_plot(|ctx| child.capture_recipe(ctx, &path))
-            })?;
+            let value = ctx
+                .owner(owner, |ctx| {
+                    ctx.with_nested_plot(|ctx| child.capture_recipe(ctx, &path))
+                })
+                .map_err(|e| e.with_prefix(&path))?;
             table.insert("plot", value);
             return Ok(table.into());
         }
@@ -553,7 +589,10 @@ fn read_fields(
     };
     let mut seen = HashSet::new();
     let mut result = Vec::new();
-    for (index, item) in array_items(fields)?.enumerate() {
+    for (index, item) in array_items(fields)
+        .map_err(|e| e.with_prefix(&format!("{path}.fields")))?
+        .enumerate()
+    {
         crate::operation::check()?;
         let path = format!("{path}.fields[{index}]");
         let group = Group::new(
@@ -563,10 +602,11 @@ fn read_fields(
             domain.observations(),
             fallback,
             &mut inputs.bindings,
-        )?;
+        )
+        .map_err(|e| e.with_prefix(&path))?;
         let mut group = domain.scope(group);
-        let kind: Kind = field(group.fields, "kind", None)?;
-        let key = field(group.fields, "key", None)?;
+        let kind: Kind = field(group.fields, "kind", None).map_err(|e| e.with_prefix(&path))?;
+        let key = field(group.fields, "key", None).map_err(|e| e.with_prefix(&path))?;
         super::capture::check_portable_key(&key).map_err(|e| e.with_prefix(&path))?;
         let (is_role, target) = match (group.fields.get("role"), group.fields.get("alias")) {
             (None, Some(alias)) => (false, alias),

@@ -1749,8 +1749,9 @@ returns the selected declaration before local edits (none for native and
 blank cells), and `get_panel` snapshots the edited mount. Layout, publication
 and repeated Canvas placement never regenerate children. Only native retained KDE cells train bandwidths
 and produce Matrix density results. Each generated child contributes its own
-scientific results. Full capture rejects regional rules until their binding
-format is available, naming the rule for process-local functions.
+scientific results. [Full capture](09_DATA_ADAPTERS.md#matrix-full-recipes)
+keeps the rules, including temporarily shadowed ones, and diagnoses any
+process-local function at its declaration path.
 
 Marginal and Matrix density results belong to their actual top/right and
 diagonal regions, respectively. Each result retains only the actual variable's

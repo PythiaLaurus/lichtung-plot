@@ -542,8 +542,7 @@ impl Plot<crate::kind::Any> {
     #[doc(hidden)]
     #[must_use]
     pub fn requires_mapped_family(&self) -> bool {
-        let config = &self.description.payload;
-        config.has_mounted_strips() || config.matrix_regions.is_some()
+        self.description.payload.has_mounted_panels()
     }
 
     /// Recover the exact marker of an erased plot without preparing it.

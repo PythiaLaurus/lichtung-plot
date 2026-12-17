@@ -1685,6 +1685,41 @@ to compatible original cells on the receiver, without changing its data or
 order. Clearing the slot removes its entry. Independent plots in a `Faceted`
 root use their own ordinary `theme` field instead.
 
+### Matrix Full Recipes
+
+The optional `plot.matrix` table adds regional rules to the ordered
+`input.columns` or `input.pairs` selection. Its presence requires at least
+one rule and builds `RecipeFigure::MappedMatrix`, still of `PlotKind::Matrix`.
+Omit it for the native `RecipeFigure::Matrix`.
+
+```toml
+[plot.matrix]
+diagonal = { mark = "pair" }
+upper = { mark = "blank" }
+pairs = [{ x = 7, y = "7", mark = "pair" }]
+edits = [{ x = "7", y = 7, theme = { preset = "science" } }]
+```
+
+Each `diagonal`, `off_diagonal`, `lower`, `upper` or `pairs` record declares
+exactly one `mark` (`"pair"` or `"blank"`) or `draw`. Each pair uses both
+original keys, never positions or display labels. Apply the native selection
+order in `02_RENDERING_CONTRACT.md` after rebinding both axes and the corner
+mask. Preserve shadowed and empty regional rules. Explicit pairs must be
+occupied, even when their mark would match the default.
+
+Resolve each independent `draw.plot` once with its own inputs. For a
+`draw.recipe`, bind the attached fields to the parent observation domain
+once, then project all rows, including their aligned IDs, into each effective
+child. Equal-key draws use `value`, unequal-key draws use `x` and `y`; both
+allow `data`. The `"pair"` mark selects the general bivariate rule even on
+equal keys. A function fails capture at its draw path without evaluation.
+
+`edits` is a sparse list keyed by `x` and `y` with the same physical controls,
+overlays and element edits as [Marginal](#marginal-full-recipes). Apply edits
+only after the new rules have selected actual mounts, including blanks.
+Reject duplicate addresses within either list and edits without a live
+mount. Never substitute a captured cell for its producer.
+
 ### Marginal Full Recipes
 
 A Full `kind="marginal"` Plot keeps the paired `input.xy` measurements.

@@ -300,13 +300,14 @@ impl PlotDescription {
                         .matrix_variables()
                         .expect("resolved Matrix")
                         .cell(x, y)?;
-                    &mut current
+                    let panel = current
                         .payload_mut()
                         .matrix_regions
                         .as_mut()
                         .and_then(|r| r.cells.get_mut(&(y, x)))
-                        .ok_or_else(|| Error::Data("no mounted Matrix child".into()))?
-                        .child
+                        .ok_or_else(|| Error::Data("no mounted Matrix child".into()))?;
+                    if matches!(inset_slots.steps(), [PanelStep::Matrix(_,_)]) { panel.record(edit); }
+                    &mut panel.child
                 }
                 PanelStep::Marginal(region) => {
                     let strip = crate::plots::marginal::MarginalStrip::from_region(*region);

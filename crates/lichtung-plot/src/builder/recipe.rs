@@ -31,7 +31,9 @@ mod admission;
 mod extras;
 pub(crate) use extras::{capture_status, read_status, status_schema, StatusSupply};
 mod marginal;
+mod matrix;
 mod matrix_numbers;
+mod mounted;
 mod opacity;
 pub(crate) mod overrides;
 mod panel_themes;
@@ -305,6 +307,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Theme>("theme"),
     grammar::optional::<Theme>("default_theme"),
     grammar::custom("marginal", false, marginal::schema),
+    grammar::custom("matrix", false, matrix::schema),
     grammar::custom("panel_themes", false, panel_themes::schema),
     grammar::optional::<RootRequest>("size"),
     grammar::optional::<Text>("title"),
@@ -430,6 +433,7 @@ pub(crate) struct Blueprint {
     binding: Option<String>,
     input: BuildInput,
     configure: ConfigurePlot,
+    matrix: Option<Box<matrix::Plan>>,
 }
 
 impl Blueprint {
@@ -673,6 +677,8 @@ impl Blueprint {
             inputs,
         )?;
         let strips = marginal::read(fields.get("marginal"), path, &domain, fallback, inputs)?;
+        let matrix =
+            matrix::read(fields.get("matrix"), path, &domain, fallback, inputs)?.map(Box::new);
         let configure = Box::new(
             move |description: &mut PlotDescription, resolver: &mut Resolver<'_>| {
                 description.title = title;
@@ -784,6 +790,7 @@ impl Blueprint {
             binding,
             input,
             configure,
+            matrix,
         })
     }
 
@@ -814,6 +821,9 @@ impl Blueprint {
         let payload = description.payload_mut();
         payload.labels = std::mem::take(&mut payload.labels)
             .with_captured_aliases_from(&resolver.take_captured_labels());
+        if let Some(matrix) = self.matrix {
+            matrix.install(&mut description, resolver)?;
+        }
         description.validate_mounted_configuration(self.kind, cell)?;
         Ok(description)
     }
@@ -1492,9 +1502,6 @@ impl PlotDescription {
         path: &str,
         key_from_overlay: bool,
     ) -> Result<Value> {
-        if let Some(regions) = &self.payload.matrix_regions {
-            return Err(regions.rules.export_error(path));
-        }
         if self.payload.axis_order == super::AxisOrder::Transposed {
             return Err(Error::Data(
                 format!("{path}: transposed scientific axes cannot be exported").into(),
@@ -1813,6 +1820,7 @@ impl PlotDescription {
         extras::capture(self, context, path, &mut fields)?;
         overrides::capture_plot_v04(self, context, path, &mut fields)?;
         marginal::capture(self, context, path, &mut fields)?;
+        matrix::capture(self, context, path, &mut fields)?;
         let axes = encode_axes(&payload.axes)?;
         if axes
             .as_inline_table()

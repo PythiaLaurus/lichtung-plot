@@ -1795,9 +1795,12 @@ impl SharedPayload {
         self.strips.iter().any(Option::is_some)
     }
 
+    pub(crate) fn has_mounted_panels(&self) -> bool {
+        self.has_mounted_strips() || self.matrix_regions.is_some()
+    }
+
     pub(crate) fn has_recursive_contents(&self) -> bool {
-        self.has_mounted_strips()
-            || self.matrix_regions.is_some()
+        self.has_mounted_panels()
             || !self.insets.is_empty()
             || self
                 .floating_components

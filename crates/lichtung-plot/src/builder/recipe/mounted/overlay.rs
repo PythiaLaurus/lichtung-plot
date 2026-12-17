@@ -2,7 +2,7 @@
 //! assigned before any partial layer deletions.
 use super::{
     array_items, collect_source, field, grammar, invalid, overrides, Array, Blueprint, Capture,
-    Codec, InlineTable, Inputs, Item, LayerSlot, Resolver, Result, Schema, StripPanel, Value,
+    Codec, InlineTable, Inputs, Item, LayerSlot, MountedPanel, Resolver, Result, Schema, Value,
 };
 use crate::{
     builder::recipe::paths,
@@ -122,9 +122,9 @@ pub(super) fn read(
 }
 
 impl Attachment {
-    pub(super) fn install(
+    pub(super) fn install<D>(
         mut self,
-        panel: &mut StripPanel,
+        panel: &mut MountedPanel<D>,
         resolver: &mut Resolver<'_>,
     ) -> Result<()> {
         let source = resolver.with_nested_plot(|r| self.source.build_description(r))?;
@@ -154,9 +154,10 @@ impl Attachment {
     }
 }
 
-pub(super) fn capture(
-    panel: &StripPanel,
+pub(super) fn capture<D>(
+    panel: &MountedPanel<D>,
     path: &str,
+    owner: &str,
     ctx: &mut Capture,
     fields: &mut InlineTable,
 ) -> Result<()> {
@@ -196,7 +197,7 @@ pub(super) fn capture(
         if !removed.is_empty() {
             row.insert("removed_slots", removed.encode());
         }
-        let owner = format!("{}_overlay_{slot}", panel.binding.strip.field());
+        let owner = format!("{owner}_overlay_{slot}");
         row.insert(
             "plot",
             ctx.owner(&owner, |ctx| {

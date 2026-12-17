@@ -7715,7 +7715,7 @@ fn override_rows_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value
                     "side": grammar::choices(&["lower", "upper", "left", "right"]),
                     "element_path": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
                     "panel": {},
-                    "row_id": { "type": "integer", "minimum": 0 },
+                    "row_id": ctx.reference::<usize>(),
                     "row_slot": { "type": "integer", "minimum": 0 },
                     "group": { "type": "array", "minItems": 1 },
                     "member": { "type": "object" }

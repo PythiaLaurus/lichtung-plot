@@ -124,28 +124,30 @@ impl Rules {
         }
     }
 
-    pub(crate) fn export_error(&self, path: &str) -> Error {
-        let declarations = [
+    pub(crate) fn regional(&self) -> [(&'static str, &Option<MatrixMark>); 4] {
+        [
             ("diagonal", &self.diagonal),
             ("off_diagonal", &self.off_diagonal),
             ("lower", &self.lower),
             ("upper", &self.upper),
         ]
-        .into_iter()
-        .filter_map(|(name, mark)| Some((name.to_owned(), mark.as_ref()?)))
-        .chain(
-            self.pairs
-                .values()
-                .map(|([x, y], m)| (format!("pair_mark({x:?},{y:?})"), m)),
-        );
-        for (name, mark) in declarations {
-            if let MatrixMark::Draw(draw) = mark {
-                if draw.kind() == PanelDrawKind::Function {
-                    return Error::Data(format!("{path}.matrix.{name}.draw: a process-local function cannot be exported").into());
-                }
-            }
+    }
+
+    fn draw_path(&self, draw: &PanelDraw, pair_order: &[(usize,usize)]) -> String {
+        let owns = |mark: &MatrixMark| matches!(mark, MatrixMark::Draw(d) if std::ptr::eq(d, draw));
+        if let Some((name, _)) = self
+            .regional()
+            .into_iter()
+            .find(|(_, mark)| mark.as_ref().is_some_and(owns))
+        {
+            return format!("{name}.draw");
         }
-        Error::Data(format!("{path}.matrix: regional declarations cannot be exported").into())
+        let index = if pair_order.is_empty() {
+            self.pairs.values().position(|(_,mark)| owns(mark))
+        } else {
+            pair_order.iter().position(|key| owns(&self.pairs[key].1))
+        }.expect("selected rule");
+        format!("pairs[{index}].draw")
     }
 }
 
@@ -316,12 +318,17 @@ impl Regions {
         chart: &PlotDescription,
         rules: Rules,
         members_changed: bool,
+        owner: &str,
+        pair_order: &[(usize,usize)],
     ) -> Result<Self> {
         let grid = chart.matrix_variables().expect("Matrix");
-        grid.validate()?;
-        chart.validate_value_alignment()?;
-        for ([x, y], _) in rules.pairs.values() {
-            grid.cell(x, y)?;
+        grid.validate().map_err(|e| e.with_prefix(owner))?;
+        chart
+            .validate_value_alignment()
+            .map_err(|e| e.with_prefix(owner))?;
+        for (i, ([x, y], _)) in rules.pairs.values().enumerate() {
+            grid.cell(x, y)
+                .map_err(|e| e.with_prefix(&format!("{owner}.pairs[{i}]")))?;
         }
         let previous = chart.payload.matrix_regions.as_deref();
         let mut regions = Self {
@@ -355,7 +362,9 @@ impl Regions {
                 let [a, b] = [x, y].map(|i| grid.variables()[i].key.clone());
                 let path = PanelPath::root().matrix(a, b);
                 let cell = mount(chart, draw, input, &path, [x, y], old).map_err(|e| {
-                    let mut error = e.with_prefix(&format!("matrix at {path:?}"));
+                    let rule =
+                        draw.map_or_else(|| "blank".to_owned(), |d| regions.rules.draw_path(d, pair_order));
+                    let mut error = e.with_prefix(&format!("{owner}.{rule} at {path:?}"));
                     if let Error::Data(d) = &mut error {
                         *d = d.clone().with_context(d.context().clone().with_panel(path));
                     }

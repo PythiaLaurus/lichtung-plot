@@ -29,7 +29,7 @@ impl<K: MatrixFamily> Plot<K> {
             &mut rules,
             self.description.matrix_variables().expect("Matrix"),
         )?;
-        let regions = Regions::bind(&self.description, rules, members_changed)?;
+        let regions = Regions::bind(&self.description, rules, members_changed, "matrix", &[])?;
         self.description.payload_mut().matrix_regions = Some(Box::new(regions));
         Ok(Plot {
             description: self.description,

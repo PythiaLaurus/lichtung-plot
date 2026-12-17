@@ -27,8 +27,11 @@ macro_rules! families {
 
         impl RecipeFigure {
             pub(crate) fn from_description(description:crate::builder::PlotDescription) -> Self {
+                let plot = Plot::<kind::Any>::from_recipe_description(description);
+                let mapped = plot.requires_mapped_family();
+                let description = plot.into_description();
                 match description.kind() {
-                    $($(PlotKind::$family if description.payload.has_mounted_strips() =>
+                    $($(PlotKind::$family if mapped =>
                         Self::$mapped(Plot::from_recipe_description(description)),)?
                       PlotKind::$family=>Self::$family(Plot::from_recipe_description(description)),)+
                 }
@@ -257,6 +260,6 @@ families! {
     Interaction=>"interaction", Coefficient=>"coefficient", Forest=>"forest", Dumbbell=>"dumbbell",
     Heatmap=>"heatmap", Bar=>"bar", HorizontalBar=>"horizontal_bar", StackedBar=>"stacked_bar",
     StackedHorizontalBar=>"stacked_horizontal_bar", Boxplot=>"boxplot", Violin=>"violin", Raincloud=>"raincloud",
-    Regression=>"regression", Marginal=>"marginal" [MappedMarginal], Matrix=>"matrix", Beeswarm=>"beeswarm", Waterfall=>"waterfall",
+    Regression=>"regression", Marginal=>"marginal" [MappedMarginal], Matrix=>"matrix" [MappedMatrix], Beeswarm=>"beeswarm", Waterfall=>"waterfall",
     Drawing=>"drawing",
 }

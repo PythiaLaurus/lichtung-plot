@@ -1,5 +1,6 @@
 //! The native marker capabilities also govern hand-authored recipes.
 
+use super::matrix_numbers;
 use crate::kind::Capability;
 use crate::{recipe::codec::invalid, spec::PlotKind, Result};
 use toml_edit::Item;
@@ -116,7 +117,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),
         (kind == PlotKind::Marginal, &["marginal"]),
-        (kind == PlotKind::Matrix, &[super::matrix_numbers::FIELD]),
+        (kind == PlotKind::Matrix, &[matrix_numbers::FIELD, "matrix"]),
         (
             kind == PlotKind::Drawing,
             &["drawing_axes", "drawing_editable"][..],

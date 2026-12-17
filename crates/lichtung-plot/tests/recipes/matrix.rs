@@ -1,0 +1,95 @@
+use lichtung_plot::{
+    data::{DataRole, PanelData, RawKey},
+    elements::{ElementEdit, ElementQuery, LayerSlot},
+    layout::PanelPath,
+    plots::{MatrixMark, PlotKind},
+    recipe::{Bindings, Recipe, RecipeFigure},
+    NumericValues as N, Plot, Result,
+};
+
+#[test]
+fn rediscovery_moves_an_edited_pair_across_the_corner_by_key() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("regions.toml");
+    std::fs::write(
+        &file,
+        r#"
+recipe_version="0.5.0"
+bindings.data={}
+[plot]
+kind="matrix"
+input.pairs={binding="data",x_vars={keys=["B","A"]},y_vars={numeric_only=true},corner=true}
+matrix.diagonal.mark="pair"
+matrix.lower.mark="blank"
+[plot.matrix.off_diagonal.draw]
+bind={u="x",v="y"}
+recipe={recipe_version="0.5.0",bindings={u={},v={}},plot={kind="scatter",input.xy={x={binding="u"},y={binding="v"}}}}
+"#,
+    )?;
+    let a = N::new("A", [1., 2.]);
+    let b = N::new("B", [3., 4.]);
+    let first = vec![a.clone(), b.clone()];
+    let RecipeFigure::MappedMatrix(plot) = Recipe::read(&file)?.build_with([("data", &first)])?
+    else {
+        panic!()
+    };
+    let aa = PanelPath::root().matrix("A", "A");
+    assert!(plot.get_panel(&aa).is_err());
+    let bb = PanelPath::root().matrix("B", "B");
+    let query = ElementQuery::root().panel(bb).slot(LayerSlot::Primary);
+    let layer = plot.element_ref(query.clone())?;
+    let mut recipe = plot
+        .edit_elements([layer], ElementEdit::point_size(7.)?)?
+        .get_recipe()?;
+    for values in [
+        vec![b.clone(), a.clone()],
+        vec![N::new("C", [5., 6.]), b, a],
+    ] {
+        let RecipeFigure::MappedMatrix(plot) = recipe.build_with([("data", &values)])? else {
+            panic!()
+        };
+        assert_eq!(
+            plot.element_properties(&plot.element_ref(query.clone())?)?
+                .point_size()?,
+            Some(7.)
+        );
+        assert_eq!(plot.get_panel(&aa)?.kind(), PlotKind::Scatter);
+        assert_eq!(
+            plot.get_panel(&PanelPath::root().matrix("B", "A"))?.kind(),
+            PlotKind::Drawing
+        );
+        recipe = plot.get_recipe()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn typed_pair_has_an_independent_source_and_exposes_the_shadowed_rule() -> Result<()> {
+    let a = N::new("a", [1., 2.]).with_field_key(RawKey::from(7), "a");
+    let vars = vec![a, N::new("7", [3., 4.])];
+    let x = N::new("p", [1., 2., 3.]);
+    let plot = Plot::matrix(vars.clone())
+        .lower(MatrixMark::Blank)?
+        .pair_mark(7, "7", Plot::line(x.clone(), x.clone()))?;
+    let recipe = plot.get_recipe()?;
+    let mut bindings = Bindings::new().bind("variables", &vars)?;
+    for b in recipe.bindings().iter().filter(|b| b.name() != "variables") {
+        bindings = bindings.bind(b.name(), x.clone())?;
+    }
+    let figure = recipe.build_with(&bindings)?;
+    assert_eq!(figure.kind(), Some(PlotKind::Matrix));
+    let RecipeFigure::MappedMatrix(plot) = figure else {
+        panic!()
+    };
+    let cell = PanelPath::root().matrix(7, "7");
+    assert_eq!(
+        plot.get_panel(&cell)?.data(DataRole::X)?.numeric()?.len(),
+        3
+    );
+    let plot = plot.clear_pair_mark(7, "7")?;
+    assert_eq!(plot.get_panel(&cell)?.kind(), PlotKind::Drawing);
+    let opaque = plot.pair_mark(7, "7", |s: &PanelData| Ok(Plot::scatter(s.x()?, s.y()?)))?;
+    let err = opaque.get_recipe().err().unwrap().to_string();
+    assert!(err.contains("plot.matrix.pairs[0].draw"), "{err}");
+    Ok(())
+}
