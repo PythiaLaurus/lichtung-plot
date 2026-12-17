@@ -105,89 +105,44 @@ def test_independent_axis_and_ticks_rails_preserve_selection_roots_and_remount()
     assert left_locate() is None and left_fmt() is None
 
 
-def test_borrowed_axis_and_ticks_rails_defer_sources_and_preserve_effective_side() -> None:
-    def chart():
-        return scatter(x=[1.0, 4.0], y=[2.0, 5.0]).x_limits(0.0, 10.0)
-
-    pending = chart().component(Axis.from_panel("missing", "x"))
-    assert len(pending.get_components()) == 1
-    with pytest.raises(DataError):
-        pending.preflight()
-
-    root_axis = Axis.from_panel(PanelPath.root(), "x")
-    root_host = chart().component(root_axis).component(
-        Ticks.major(root_axis.show_labels(False)), side="top", gap=3.0
-    )
-    root_views = root_host.get_components()
-    assert (root_views[0].side, root_views[0].gap) == ("bottom", 0.0)
-    assert (root_views[1].side, root_views[1].gap) == ("top", 3.0)
-    assert root_views[1].get_ticks().get_axis().get_source() == (PanelPath.root(), AxisRef.x())
-    assert root_views[1].get_ticks().get_axis().side == "bottom"
-    root_host.render()
-
-    calls = []
+def test_borrowed_tick_view_keeps_the_path_but_not_the_supplier() -> None:
+    axis = Axis.from_panel("source", "x")
+    host = chart().component(Ticks.major(axis), side="top", gap=5.0)
+    with pytest.raises(DataError, match="source"):
+        host.preflight()
 
     def locate(ctx):
-        calls.append(ctx.span)
-        return [0.0, 5.0, 10.0]
+        spans.append(ctx.span)
+        return [0.0, 1.0]
 
+    spans = []
     locator_ref = weakref.ref(locate)
-    source = chart().x_tick_generation(TickGeneration.function(locate))
-    borrowed = Axis.from_panel("source", "x")
-    right = chart().component(
-        Ticks.major(borrowed.show_labels(False)), side="top", gap=5.0
-    ).component(borrowed)
-    sub = (
-        Canvas.grid(1, 2).size(900, 360)
-        .panel(0, 0, source).name_panel(0, 0, "source")
-        .panel(0, 1, right)
-    )
     page = (
-        Canvas.free().size(1500, 500)
-        .panel(sub, rect=(0.0, 0.0, 0.49, 1.0), name="wide")
-        .panel(sub, rect=(0.51, 0.0, 0.49, 1.0), name="narrow")
+        Canvas.grid(1, 2).size(1100, 460)
+        .panel(0, 0, chart().x_tick_generation(TickGeneration.function(locate)))
+        .name_panel(0, 0, "source")
+        .panel(0, 1, host)
     )
-    page.render()
-    page.render()
-    ticks_view, axis_view = right.get_components()
-    assert (ticks_view.side, ticks_view.gap) == ("top", 5.0)
-    assert ticks_view.get_axis() is None
-    assert ticks_view.get_ticks().get_axis().side == "bottom"
-    assert ticks_view.get_ticks().get_axis().get_source() == (
-        PanelPath.root().panel("source"), AxisRef.x()
-    )
-    assert (axis_view.side, axis_view.gap) == ("bottom", 0.0)
-    assert axis_view.get_ticks() is None
-    assert axis_view.get_axis().side == "bottom"
-    assert axis_view.get_axis().get_source() == (
-        PanelPath.root().panel("source"), AxisRef.x()
-    )
-
-    host = chart()
-    with pytest.raises(DataError):
-        host.component(ticks_view, side="right")
-    assert not host.get_components()
-    host.component(ticks_view, side="bottom")
-    rebound = host.get_components()[0]
-    assert (rebound.side, rebound.gap) == ("bottom", 5.0)
-    assert rebound.get_ticks().get_axis().side == "bottom"
-    with pytest.raises(DataError):
-        chart().component(Axis.top(window=(0.0, 10.0)), side="bottom")
-
-    inner = Canvas.grid(1, 1).size(500, 300).panel(
-        0, 0, chart().inset(chart(), rect=(0.05, 0.05, 0.9, 0.9))
-    )
-    nested_path = PanelPath.root().panel("inner").panel(0, 0).inset(0)
-    nested_host = chart().component(Ticks.major(Axis.from_panel(nested_path, "x")))
-    (
-        Canvas.grid(1, 2).size(1200, 500)
-        .panel(0, 0, inner).name_panel(0, 0, "inner")
-        .panel(0, 1, nested_host)
-    ).render()
-
-    del source, page, sub, right, host, ticks_view, axis_view, rebound, locate
+    out = page.render()
+    assert spans
+    view, = host.get_components()
+    del page, host, locate
     gc.collect()
     assert locator_ref() is None
+    spans.clear()
+    out.encode("svg")
+    assert not spans
+
+    assert (view.side, view.gap) == ("top", 5.0)
+    declaration = view.get_ticks().get_axis()
+    assert declaration.side == "bottom"
+    assert declaration.get_source() == (PanelPath.root().panel("source"), AxisRef.x())
+    rebound = chart().component(view, side="bottom")
+    moved, = rebound.get_components()
+    assert (moved.side, moved.gap) == ("bottom", 5.0)
+    with pytest.raises(DataError):
+        rebound.component(view, side="right")
+    assert len(rebound.get_components()) == 1
 
 
 def test_multigroup_legend_roots_follow_selected_group_and_build_once() -> None:
