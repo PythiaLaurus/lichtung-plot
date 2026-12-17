@@ -7,7 +7,12 @@ use crate::elements::ops;
 impl Canvas {
     /// Validate the whole staged batch. Resolve an implicit supplier at most
     /// once per Canvas level, without enrolling any deferred training host.
-    fn validate_scientific_placements(&self, depth: usize, changed: &[&Vec<usize>]) -> Result<()> {
+    /// Returns whether this level lost any placement frames.
+    fn validate_scientific_placements(
+        &self,
+        depth: usize,
+        changed: &[&Vec<usize>],
+    ) -> Result<bool> {
         let mut retired = Vec::new();
         let mut unique = None;
         for path in changed.iter().filter(|path| path.len() == depth + 1) {
@@ -52,28 +57,78 @@ impl Canvas {
         if !retired.is_empty() {
             self.validate_free_panel_dependents(&retired)?;
         }
+        Ok(!retired.is_empty())
+    }
+
+    // A direct Plot's non-root rectangle paths are relative to this Canvas,
+    // just like Canvas placements. Inset floats instead belong to their Plot.
+    // Inspect only surviving consumers in the staged level.
+    fn check_nested_frames(&self, after: &Self) -> Result<()> {
+        let canvas = after.placements.free_placements().map(|(_, _, pin)| pin);
+        let floats = after
+            .placements
+            .plots()
+            .flatten()
+            .flat_map(crate::builder::PlotDescription::floating_components_spec);
+        for placement in canvas.chain(floats) {
+            crate::operation::check()?;
+            if placement.empty_scientific_panel() {
+                continue;
+            }
+            let mut check = Ok(());
+            placement.visit_target_rect_refs(&mut |target| {
+                if let Some(path) = target.panel_path() {
+                    if check.is_ok() {
+                        check = self.check_nested_frame(after, path);
+                    }
+                }
+            });
+            check?;
+        }
         Ok(())
     }
 
     fn check_nested_frame(&self, after: &Self, path: &crate::layout::PanelPath) -> Result<()> {
-        if path.steps().len() < 2 {
-            return Ok(());
+        let steps = path.steps();
+        if steps.len() < 2 {
+            return Ok(()); // Direct targets are covered by validate_free_panel_dependents.
         }
-        let retired = match after.resolve_panel_path(path) {
-            Ok(ResolvedPanel::Plot(plot)) => {
-                !plot.layout_panel && plot.plot.added_layers_spec().is_empty()
-            }
-            Ok(_) | Err(Error::Data(_)) => false,
-            Err(error) => return Err(error),
-        };
-        if retired {
-            if let ResolvedPanel::Plot(plot) = self.resolve_panel_path(path)? {
-                if !plot.plot.added_layers_spec().is_empty() {
+        // Element edits preserve panel addresses. Stop at the first unchanged
+        // mount, even if several mounts share the same declaration.
+        let (mut before, mut staged) = (self, after);
+        for (depth, step) in steps.iter().enumerate() {
+            crate::operation::check()?;
+            let index = match staged.placements.resolve_step(step) {
+                Ok(index) => index,
+                Err(Error::Data(_)) => return Ok(()),
+                Err(error) => return Err(error),
+            };
+            if depth + 1 == steps.len() {
+                let Some(order) = staged.placements.free_order(index) else {
+                    return Ok(());
+                };
+                let retired = |canvas: &Self| {
+                    canvas.placements.free_owners()[order]
+                        .placement()
+                        .is_some_and(crate::composition::Placement::empty_scientific_panel)
+                };
+                if retired(staged) && !retired(before) {
                     return Err(Error::Data(
                         format!("cannot retire {path:?}: required by a placement target").into(),
                     ));
                 }
+                break;
             }
+            let (Some(old), Some(new)) = (
+                before.placements.canvas(index),
+                staged.placements.canvas(index),
+            ) else {
+                break;
+            };
+            if std::sync::Arc::ptr_eq(&old.placements, &new.placements) {
+                break;
+            }
+            (before, staged) = (old, new);
         }
         Ok(())
     }
@@ -115,24 +170,24 @@ impl Canvas {
     ) -> Result<()> {
         let paths: Vec<_> = paths.into_iter().collect();
         let mut stack = vec![(self, staged, 0, paths.as_slice())];
+        // Depth-first traversal keeps the current ancestor chain. A level
+        // needs its rectangle targets checked at most once per transaction,
+        // and only if a descendant actually retired a frame.
+        let mut ancestors: Vec<Option<(&Self, &Self)>> = Vec::new();
         while let Some((before, after, depth, changed)) = stack.pop() {
             crate::operation::check()?;
             after.validate_alignments()?;
-            after.validate_scientific_placements(depth, changed)?;
+            ancestors.truncate(depth);
+            if after.validate_scientific_placements(depth, changed)? {
+                for ancestor in ancestors.iter_mut().rev() {
+                    let Some((old, new)) = ancestor.take() else {
+                        break;
+                    };
+                    old.check_nested_frames(new)?;
+                }
+            }
             for (_, owner, placement) in after.placements.free_placements() {
                 crate::operation::check()?;
-                if placement.empty_scientific_panel() {
-                    continue;
-                }
-                let mut check = Ok(());
-                placement.visit_target_rect_refs(&mut |target| {
-                    if let Some(path) = target.panel_path() {
-                        if check.is_ok() {
-                            check = before.check_nested_frame(after, path);
-                        }
-                    }
-                });
-                check?;
                 let Some(reference) = placement.live_element_ref() else {
                     continue;
                 };
@@ -171,6 +226,10 @@ impl Canvas {
             }
             for branch in changed.chunk_by(|a, b| a[depth] == b[depth]) {
                 if branch[0].len() > depth + 1 {
+                    if ancestors.len() == depth {
+                        super::reserve_growth(&mut ancestors, 1, "Canvas frame dependencies")?;
+                        ancestors.push(Some((before, after)));
+                    }
                     let index = branch[0][depth];
                     super::reserve_growth(&mut stack, 1, "Canvas edit dependencies")?;
                     stack.push((

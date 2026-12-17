@@ -1082,6 +1082,44 @@ fn scientific_placement_frame_and_secondary_dependencies_follow_child_edits(
 }
 
 #[test]
+fn plot_floating_target_protects_only_its_nested_scientific_frame() -> lichtung_plot::Result<()> {
+    use lichtung_plot::Layer;
+
+    let marks = Layer::new([Element::point()])
+        .x(NumericValues::new("x", [0., 2., 4.]))?
+        .y(NumericValues::new("y", [0., 3., 8.]))?;
+    let branch = Canvas::free()
+        .size(930, 640)
+        .panel_placement(("spot", Pin::boxed(marks, (140., 90., 270., 280.))?))?;
+    let path = PanelPath::from("branch").panel_named("spot");
+    let chart = scatter().component(Pin::boxed(
+        Element::rect(0., 0., 20., 12.)?.name("badge")?,
+        RectRef::panel(path.clone()),
+    )?)?;
+    let bounds = LayoutRect::fraction(0., 0., 0.9, 0.9)?;
+    let page = Canvas::free()
+        .size(1150, 790)
+        .panel_at(&branch, ("branch", bounds))?
+        .panel_at(&branch, ("other", bounds))?
+        .panel_at(chart, ("owner", LayoutRect::fraction(0., 0., 1., 1.)?))?;
+    let root = page.element_ref(ElementQuery::root().panel(path.clone()))?;
+    let other =
+        page.element_ref(ElementQuery::root().panel(PanelPath::from("other").panel_named("spot")))?;
+    let badge = page.element_ref(ElementQuery::root().panel("owner".into()).name("badge"))?;
+    let frame = page.render_for_picking()?;
+    let rect = RectRef::panel(path);
+    let original = frame.output().layout_report()?.rect(&rect)?;
+    assert!(!frame.output().drawn_element(&badge)?.is_empty());
+    assert!(page.clone().remove_elements([root.clone()]).is_err());
+    let short = page.remove_elements([other])?;
+    assert_eq!(short.render()?.layout_report()?.rect(&rect)?, original);
+    let empty = short.remove_elements([root.clone(), badge.clone()])?;
+    assert!(empty.element_info(&root).is_err() && empty.element_info(&badge).is_err());
+    empty.render()?;
+    Ok(())
+}
+
+#[test]
 fn scientific_placement_primary_rows_keep_their_family_on_both_paths() -> lichtung_plot::Result<()>
 {
     use lichtung_plot::{data::SourceRows, elements::ElementEdit};
