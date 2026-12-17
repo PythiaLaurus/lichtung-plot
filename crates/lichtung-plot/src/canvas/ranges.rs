@@ -685,31 +685,33 @@ pub(super) fn reconcile_ranges(
     // Secondaries with no observations can fall back to either primary.
     for group in &groups {
         if matches!(group.axis, AxisRef::X | AxisRef::Y) {
-            // Top contributes a real scientific axis, but is not a sibling
-            // Canvas cell. Its allocation and tick span are owned by Joint.
+            // A strip contributes to its measurement group, but shares
+            // Joint's allocation and tick span. Register both siblings once,
+            // even when their respective groups resolve in opposite order.
+            let side = usize::from(group.axis == AxisRef::Y);
             let mut contributors = Cow::Borrowed(group.members.as_slice());
-            if group.axis == AxisRef::X {
-                for id in &group.members {
-                    if registry.panels[id.slot].source.payload.strips[0].is_some() {
-                        crate::orchestrator::insets::prepare_children(
-                            id.slot, registry, operation, insets,
-                        )?;
-                        let top = insets.top_id(id)?;
-                        let owner = "Canvas linked x contributors";
-                        if let Cow::Borrowed(members) = contributors {
-                            contributors =
-                                Cow::Owned(super::copy_occurrence_members(members, owner)?);
-                        }
-                        fit::reserve_growth(contributors.to_mut(), 1, owner)?;
-                        contributors.to_mut().push(top.clone());
-                    }
+            for id in &group.members {
+                if registry.panels[id.slot].source.payload.strips[side].is_none() {
+                    continue;
                 }
+                if insets.roots_for(id).is_empty() {
+                    crate::orchestrator::insets::prepare_children(
+                        id.slot, registry, operation, insets,
+                    )?;
+                }
+                let child = insets.strip_id(id, side)?;
+                let owner = "Canvas linked contributors";
+                if let Cow::Borrowed(members) = contributors {
+                    contributors = Cow::Owned(super::copy_occurrence_members(members, owner)?);
+                }
+                fit::reserve_growth(contributors.to_mut(), 1, owner)?;
+                contributors.to_mut().push(child.clone());
             }
             let panels = &mut registry.panels;
             reconcile_primary(panels, group, &contributors, &mut resolved.ticks)
                 .map_err(|err| super::range_context(panels, &contributors, &group.axis, err))?;
-            for top in &contributors[group.members.len()..] {
-                crate::plots::shared_x::finish_panel(&mut panels[top.slot], operation)?;
+            for child in &contributors[group.members.len()..] {
+                crate::plots::shared_x::finish_panel(&mut panels[child.slot], operation)?;
             }
         }
     }
@@ -804,20 +806,13 @@ impl NumericWindow {
                 declare(raw, panel.scope.panel_path())?;
             }
         }
-        if side == 0 {
-            if let Some(top) = &source.payload.strips[0] {
-                let (x, ..) = top
+        if let Some(child) = &source.payload.strips[side] {
+            let (axis, ..) =
+                child
                     .child
-                    .effective_primary_axis_spec(0, None, &PanelPath::root());
-                if let Some(raw) = x.window {
-                    declare(
-                        raw,
-                        panel
-                            .scope
-                            .panel_path()
-                            .marginal(crate::layout::MarginalRegion::Top),
-                    )?;
-                }
+                    .effective_primary_axis_spec(side, None, &PanelPath::root());
+            if let Some(raw) = axis.window {
+                declare(raw, panel.scope.panel_path().marginal(child.strip.region()))?;
             }
         }
         Ok(())
@@ -935,15 +930,15 @@ fn reconcile_primary(
             policy,
             panels,
         )?;
-        for top in &members[group.members.len()..] {
-            panels[top.slot]
+        for child in &members[group.members.len()..] {
+            panels[child.slot]
                 .axes
                 .as_mut()
-                .expect("prepared Top")
-                .sources_mut()[0]
+                .expect("prepared strip")
+                .sources_mut()[side]
                 .canvas
                 .as_mut()
-                .expect("linked x member")
+                .expect("linked measurement member")
                 .ticks = Some(Arc::clone(&shared));
         }
         ticks.push(shared);

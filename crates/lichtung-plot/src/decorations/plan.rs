@@ -1135,9 +1135,17 @@ fn plan_plot_attempt(
             },
         )?;
     }
-    let domain_target = |axis| match axis {
-        ClearanceAxis::X => registered.policy.linked_x_owner.as_ref().unwrap_or(address),
-        ClearanceAxis::Y => address,
+    let domain_target = |axis| {
+        let side = match axis {
+            ClearanceAxis::X => 0,
+            ClearanceAxis::Y => 1,
+        };
+        registered
+            .policy
+            .linked_axis
+            .as_ref()
+            .filter(|link| link.side == side)
+            .map_or(address, |link| &link.owner)
     };
     let planned_x_limits = round
         .feedback_domain(
@@ -1151,7 +1159,10 @@ fn plan_plot_attempt(
                 .map_or(range, |base| (base.0.min(range.0), base.1.max(range.1)))
         });
     let planned_y_limits = round
-        .feedback_domain(address, FeedbackKind::AutomaticDomainY)
+        .feedback_domain(
+            domain_target(ClearanceAxis::Y),
+            FeedbackKind::AutomaticDomainY,
+        )
         .map(|range| {
             plot.y_axis_spec()
                 .window

@@ -85,7 +85,7 @@ impl HueGroup {
 pub(crate) struct PreparedMarginal {
     groups: Vec<HueGroup>,
     curves: MarginalCurves,
-    pub(crate) top_minimum: std::sync::OnceLock<(f64, f64)>,
+    pub(crate) strip_minima: [std::sync::OnceLock<(f64, f64)>; 2],
 }
 
 impl PreparedMarginal {
@@ -266,15 +266,22 @@ pub(crate) fn intrinsic_body_minimum(
         }
     }
     let (out_x, out_y) = density_ink(registered, theme)?;
-    if let Some(&(width, _)) = prepared.top_minimum.get() {
+    if let Some(&(width, _)) = prepared.strip_minima[0].get() {
         central.0 = central.0.max(width);
+    }
+    if let Some(&(_, height)) = prepared.strip_minima[1].get() {
+        central.1 = central.1.max(height);
     }
     // Each filled KDE strip has a positive extent even when its paint is
     // transparent. Its stroke is measured by the same canonical geometry as
     // selection, not inferred from the nominal line width.
     Ok((
-        central.0 + theme.marginal_gaps()?.column + (1.0 / 1024.0_f64).max(2.0 * out_x),
-        central.1 + theme.marginal_gaps()?.row + top_minimum(registered, out_y),
+        central.0
+            + theme.marginal_gaps()?.column
+            + strip_minimum(registered, MarginalStrip::Right, out_x),
+        central.1
+            + theme.marginal_gaps()?.row
+            + strip_minimum(registered, MarginalStrip::Top, out_y),
     ))
 }
 
@@ -300,15 +307,19 @@ fn density_ink(
     )
 }
 
-fn top_minimum(
+fn strip_minimum(
     registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
+    strip: MarginalStrip,
     outset: f64,
 ) -> f64 {
     if let Some(crate::orchestrator::registration::FamilyRef::Marginal(marks)) =
         registered.map(|r| r.family.as_ref())
     {
-        if let Some(&(_, height)) = marks.top_minimum.get() {
-            return height;
+        if let Some(&(width, height)) = marks.strip_minima[strip.side()].get() {
+            return match strip {
+                MarginalStrip::Top => height,
+                MarginalStrip::Right => width,
+            };
         }
     }
     (2. * outset).max(1. / 1024.)
@@ -343,8 +354,7 @@ fn display_maximum(densities: &[Vec<f64>]) -> f64 {
 struct MarginalGroupPayload {
     point_batches: Vec<(Vec<Point2D>, crate::render::backend::PointStyle)>,
     source_rows: Vec<usize>,
-    top: Vec<Point2D>,
-    right: Vec<Point2D>,
+    polygons: [Vec<Point2D>; 2],
     fill: FillStyle,
 }
 
@@ -407,9 +417,8 @@ fn measure_linked_panel(
 #[derive(Debug)]
 pub(crate) struct MarginalPayload {
     joint: MarginalRegionProjection,
-    top: Option<MarginalRegionProjection>,
-    right: MarginalRegionProjection,
-    pub(crate) top_track: PixelRect,
+    native: [Option<MarginalRegionProjection>; 2],
+    pub(crate) tracks: [PixelRect; 2],
     ticks: Vec<[Point2D; 2]>,
     tick_style: Option<crate::render::backend::LineStyle>,
     groups: Vec<MarginalGroupPayload>,
@@ -421,9 +430,12 @@ impl MarginalPayload {
         &self,
     ) -> impl Iterator<Item = (layout::MarginalRegion, &MarginalRegionProjection)> {
         use layout::MarginalRegion;
-        std::iter::once((MarginalRegion::Joint, &self.joint))
-            .chain(self.top.as_ref().map(|p| (MarginalRegion::Top, p)))
-            .chain(std::iter::once((MarginalRegion::Right, &self.right)))
+        std::iter::once((MarginalRegion::Joint, &self.joint)).chain(
+            self.native
+                .iter()
+                .enumerate()
+                .filter_map(|(side, p)| p.as_ref().map(|p| (MarginalStrip::ALL[side].region(), p))),
+        )
     }
 
     pub(crate) fn layout_regions(
@@ -511,10 +523,13 @@ impl MarginalPayload {
                     })
                 },
             )?;
-            if let Some(panel) = &self.top {
+            for (side, path) in [&top, &right].into_iter().enumerate() {
+                let Some(panel) = &self.native[side] else {
+                    continue;
+                };
                 with_paint(
                     backend,
-                    &top,
+                    path,
                     PaintRole::Primary,
                     Some(LayerSlot::Primary),
                     |backend| {
@@ -522,29 +537,13 @@ impl MarginalPayload {
                             with_mark_tag(
                                 backend,
                                 &PrimaryMarkTag::role(ElementRole::DensityFill)
-                                    .with_panel(top.clone()),
-                                |b| b.draw_polygon(&group.top, &group.fill),
+                                    .with_panel(path.clone()),
+                                |b| b.draw_polygon(&group.polygons[side], &group.fill),
                             )
                         })
                     },
                 )?;
             }
-            with_paint(
-                backend,
-                &right,
-                PaintRole::Primary,
-                Some(LayerSlot::Primary),
-                |backend| {
-                    with_clip(backend, self.right.projection.panel_box(), |backend| {
-                        with_mark_tag(
-                            backend,
-                            &PrimaryMarkTag::role(ElementRole::DensityFill)
-                                .with_panel(right.clone()),
-                            |b| b.draw_polygon(&group.right, &group.fill),
-                        )
-                    })
-                },
-            )?;
         }
         Ok(())
     }
@@ -568,8 +567,8 @@ pub(crate) fn natural_body_preference(
         registered, 1,
     ));
     let central = (
-        (hard.0 - gaps.column - (2.0 * ink.0).max(1.0 / 1024.0)).max(axes.0),
-        (hard.1 - gaps.row - top_minimum(registered, ink.1)).max(axes.1),
+        (hard.0 - gaps.column - strip_minimum(registered, MarginalStrip::Right, ink.0)).max(axes.0),
+        (hard.1 - gaps.row - strip_minimum(registered, MarginalStrip::Top, ink.1)).max(axes.1),
     );
     let preference = layout::interior::preference::mark_preference(
         registered.expect("prepared Marginal preference"),
@@ -585,8 +584,20 @@ pub(crate) fn natural_body_preference(
         Ok(quanta as f64 / 1024.0)
     };
     Ok((
-        width + quarter(preference.body_quanta.0)?.max(2.0 * ink.0) + gaps.column,
-        height + quarter(preference.body_quanta.1)?.max(top_minimum(registered, ink.1)) + gaps.row,
+        width
+            + quarter(preference.body_quanta.0)?.max(strip_minimum(
+                registered,
+                MarginalStrip::Right,
+                ink.0,
+            ))
+            + gaps.column,
+        height
+            + quarter(preference.body_quanta.1)?.max(strip_minimum(
+                registered,
+                MarginalStrip::Top,
+                ink.1,
+            ))
+            + gaps.row,
     ))
 }
 
@@ -601,8 +612,8 @@ pub(crate) fn natural_body_height(
     let gaps = theme.marginal_gaps()?;
     let hard = intrinsic_body_minimum(chart, registered, intrinsic, operation, theme)?;
     let ink = density_ink(registered, theme)?;
-    let right_hard = (2.0 * ink.0).max(1.0 / 1024.0);
-    let top_hard = top_minimum(registered, ink.1);
+    let right_hard = strip_minimum(registered, MarginalStrip::Right, ink.0);
+    let top_hard = strip_minimum(registered, MarginalStrip::Top, ink.1);
     let axes = crate::orchestrator::root::coordinate_intrinsic(
         intrinsic,
         &crate::orchestrator::root::intrinsic_inputs(registered, theme, operation)?,
@@ -690,8 +701,8 @@ pub(crate) fn linked_regions(
         ).into());
     }
     let ink = density_ink(Some(registered), theme)?;
-    let right_hard = (2.0 * ink.0).max(1.0 / 1024.0);
-    let top_hard = top_minimum(Some(registered), ink.1);
+    let right_hard = strip_minimum(Some(registered), MarginalStrip::Right, ink.0);
+    let top_hard = strip_minimum(Some(registered), MarginalStrip::Top, ink.1);
     let axes_hard = crate::orchestrator::root::coordinate_intrinsic(
         intrinsic,
         &crate::orchestrator::root::intrinsic_inputs(Some(registered), theme, operation)?,
@@ -793,7 +804,7 @@ pub(crate) fn measure(
     // source. Regenerating endpoints on each expanded boundary would recreate
     // the same clipped outline and could never discharge that feedback.
     let curves = &prepared.curves;
-    let native_top = chart.payload.strips[0].is_none();
+    let native = chart.payload.strips.each_ref().map(Option::is_none);
 
     // --- Build Layout for the central scatter ---
     let axes = registered
@@ -881,7 +892,7 @@ pub(crate) fn measure(
         layout.x_axis.ticks.len() + layout.y_axis.ticks.len(),
     )?;
     if tick_style.is_some() {
-        if native_top {
+        if native[0] {
             for tick in &layout.x_axis.ticks {
                 let (x_px, _) = proj.project(tick.position, y_low);
                 if x_px >= central_x0 && x_px <= central_x1 {
@@ -894,67 +905,50 @@ pub(crate) fn measure(
         }
         // Right KDE panel: y-axis ticks along the left edge (x = right_x0).
         // Positions match the central scatter's y-axis ticks.
-        for tick in &layout.y_axis.ticks {
-            let (_, y_px) = proj.project(x_low, tick.position);
-            if y_px >= central_y0 && y_px <= central_y1 {
-                ticks.push([
-                    Point2D::new(right_x0, y_px),
-                    Point2D::new(right_x0 - tick_len, y_px),
-                ]);
+        if native[1] {
+            for tick in &layout.y_axis.ticks {
+                let (_, y_px) = proj.project(x_low, tick.position);
+                if y_px >= central_y0 && y_px <= central_y1 {
+                    ticks.push([
+                        Point2D::new(right_x0, y_px),
+                        Point2D::new(right_x0 - tick_len, y_px),
+                    ]);
+                }
             }
         }
     }
-
-    let x_densities = &curves.x_densities;
-    let y_densities = &curves.y_densities;
-
-    let x_dens_max = display_maximum(x_densities);
-    let y_dens_max = display_maximum(y_densities);
-    if (native_top && (!x_dens_max.is_finite() || x_dens_max <= 0.0))
-        || !y_dens_max.is_finite()
-        || y_dens_max <= 0.0
-    {
-        return Err(context
-            .fit_scope()
-            .failure(
-                crate::layout::fit::FitKind::SpecializedGeometry,
-                "marginal KDE has no positive representable density in a required linked strip",
-            )
-            .into());
+    let maxima = [0, 1].map(|side| display_maximum(curves.region(side).1));
+    let tracks = [top_panel, right_panel];
+    let mut panels = [None, None];
+    for strip in MarginalStrip::ALL {
+        let side = strip.side();
+        if !native[side] {
+            continue;
+        }
+        if !maxima[side].is_finite() || maxima[side] <= 0. {
+            return Err(context
+                .fit_scope()
+                .failure(
+                    layout::fit::FitKind::SpecializedGeometry,
+                    "marginal KDE has no positive representable density in a required linked strip",
+                )
+                .into());
+        }
+        use crate::orchestrator::assignment::AxisPairScope;
+        let (scope, role) = match strip {
+            MarginalStrip::Top => (AxisPairScope::MarginalTop, layout::AddressRole::MarginalTop),
+            MarginalStrip::Right => (
+                AxisPairScope::MarginalRight,
+                layout::AddressRole::MarginalRight,
+            ),
+        };
+        let mut window = ranges;
+        window[1 - side] = context.axis_pair(scope)?.axes[1 - side]
+            .domain
+            .extent
+            .pair();
+        panels[side] = Some(measure_linked_panel(tracks[side], window, role, context)?);
     }
-
-    let top = native_top
-        .then(|| {
-            measure_linked_panel(
-                top_panel,
-                [
-                    ranges[0],
-                    context
-                        .axis_pair(crate::orchestrator::assignment::AxisPairScope::MarginalTop)?
-                        .axes[1]
-                        .domain
-                        .extent
-                        .pair(),
-                ],
-                layout::AddressRole::MarginalTop,
-                context,
-            )
-        })
-        .transpose()?;
-    let right = measure_linked_panel(
-        right_panel,
-        [
-            context
-                .axis_pair(crate::orchestrator::assignment::AxisPairScope::MarginalRight)?
-                .axes[0]
-                .domain
-                .extent
-                .pair(),
-            ranges[1],
-        ],
-        layout::AddressRole::MarginalRight,
-        context,
-    )?;
     let mut selected = Vec::new();
     crate::data::source::reserve_source(&mut selected, groups.len())?;
     let (colors, accents) = prepared.resolved_colors(
@@ -1041,24 +1035,24 @@ pub(crate) fn measure(
             polygon.push(point(*grid.last().expect("evaluated grid"), 0.));
             Ok(polygon)
         };
-        let top_poly = if let Some(panel) = &top {
-            strip_polygon(
+        let mut polygons = [Vec::new(), Vec::new()];
+        for (side, panel) in panels.iter().enumerate() {
+            let Some(panel) = panel else {
+                continue;
+            };
+            let (edge, span, outset) = if side == 0 {
+                (top_y0, top_panel.height(), ink.1)
+            } else {
+                (right_x0, right_panel.width(), ink.0)
+            };
+            polygons[side] = strip_polygon(
                 panel,
-                0,
-                top_y0 + ink.1 + 2. / 1024.,
-                top_panel.height() - 2. * ink.1 - 4. / 1024.,
-                x_dens_max,
-            )?
-        } else {
-            Vec::new()
-        };
-        let right_poly = strip_polygon(
-            &right,
-            1,
-            right_x0 + ink.0 + 2. / 1024.,
-            right_panel.width() - 2. * ink.0 - 4. / 1024.,
-            y_dens_max,
-        )?;
+                side,
+                edge + outset + 2. / 1024.,
+                span - 2. * outset - 4. / 1024.,
+                maxima[side],
+            )?;
+        }
         let fill = fill_style(
             group.fill_alpha,
             theme
@@ -1073,8 +1067,7 @@ pub(crate) fn measure(
             source_rows: crate::data::source::collect_source(
                 group.alphas.iter().map(|alpha| Ok(alpha.source_row)),
             )?,
-            top: top_poly,
-            right: right_poly,
+            polygons,
             fill,
         });
     }
@@ -1090,18 +1083,13 @@ pub(crate) fn measure(
     } else {
         [None; 2]
     };
-    for (side, panel) in top
-        .iter()
-        .map(|p| (0, p))
-        .chain(std::iter::once((1, &right)))
-    {
+    for (side, panel) in panels.iter().enumerate() {
+        let Some(panel) = panel else {
+            continue;
+        };
         let mut full = crate::render::geometry::GeometrySnapshot::new();
         for group in &selected {
-            full.polygon(
-                if side == 0 { &group.top } else { &group.right },
-                &group.fill,
-                None,
-            )?;
+            full.polygon(&group.polygons[side], &group.fill, None)?;
         }
         if let Some(bounds) = full
             .bounds()
@@ -1140,9 +1128,8 @@ pub(crate) fn measure(
     }
     let payload = MarginalPayload {
         joint,
-        top,
-        right,
-        top_track: top_panel,
+        native: panels,
+        tracks,
         ticks,
         tick_style,
         groups: selected,
@@ -1158,10 +1145,11 @@ pub(crate) fn measure(
         for (points, style) in &group.point_batches {
             geometry.scatter(points, style, central_panel)?;
         }
-        if native_top {
-            geometry.polygon(&group.top, &group.fill, Some(top_panel))?;
+        for (side, track) in tracks.into_iter().enumerate() {
+            if native[side] {
+                geometry.polygon(&group.polygons[side], &group.fill, Some(track))?;
+            }
         }
-        geometry.polygon(&group.right, &group.fill, Some(right_panel))?;
     }
     let mut result = PlotRenderResult::new(
         layout,
@@ -1197,8 +1185,8 @@ pub(crate) fn prepare(
     data: crate::data::PlotData<'_, '_>,
     plot_id: &PlotOccurrenceId,
 ) -> Result<(PreparedMarginal, PreparedAxesOwner, Vec<String>), Error> {
-    let native_top = chart.payload.strips[0].is_none();
-    let (mut groups, hues) = build_groups(chart, data, [native_top, true])?;
+    let native = chart.payload.strips.each_ref().map(Option::is_none);
+    let (mut groups, hues) = build_groups(chart, data, native)?;
     let fill_alpha = chart.prepare_collective_alpha(
         AlphaTarget::Fill,
         AlphaUnitKind::Series,
@@ -1248,12 +1236,8 @@ pub(crate) fn prepare(
             std::sync::OnceLock::new(),
         )
     });
-    let strip_density = [
-        native_top.then_some(MarginalStrip::Top),
-        Some(MarginalStrip::Right),
-    ]
-    .map(|strip| {
-        strip.map(|strip| {
+    let strip_density = MarginalStrip::ALL.map(|strip| {
+        native[strip.side()].then(|| {
             axis_source(
                 AxisSlot::MarginalStripDensity(strip),
                 DisplayExtent {
@@ -1270,7 +1254,7 @@ pub(crate) fn prepare(
         PreparedMarginal {
             groups,
             curves: MarginalCurves::default(),
-            top_minimum: std::sync::OnceLock::new(),
+            strip_minima: Default::default(),
         },
         PreparedAxesOwner::Marginal {
             central,
@@ -1294,7 +1278,11 @@ fn render_curves(groups: &[HueGroup], ranges: [(f64, f64); 2]) -> Result<Margina
     } else {
         (Vec::new(), Vec::new())
     };
-    let (y_grid, y_densities) = region_curves(groups, ranges[1], 1)?;
+    let (y_grid, y_densities) = if groups.iter().any(|group| group.bandwidths[1].is_some()) {
+        region_curves(groups, ranges[1], 1)?
+    } else {
+        (Vec::new(), Vec::new())
+    };
     Ok(MarginalCurves {
         x_grid,
         y_grid,

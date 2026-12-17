@@ -11,7 +11,9 @@ pub(crate) use axes::{
     PreparedAxes, PreparedAxesOwner, PreparedAxisSource, PreparedCategorySource, PrimaryInput,
 };
 pub(crate) use colors::{CategoricalBinding, CategoricalDomainSource};
-pub(crate) use policy::{ContinuousMaterialization, FacetEdges, GutterOwner, PlotScopePolicy};
+pub(crate) use policy::{
+    ContinuousMaterialization, FacetEdges, GutterOwner, LinkedAxis, PlotScopePolicy,
+};
 
 #[derive(Debug, Clone)]
 pub(crate) struct RootIdentity(pub(crate) std::sync::Arc<()>);

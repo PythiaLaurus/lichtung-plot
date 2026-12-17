@@ -1,10 +1,14 @@
 //! Occurrence policy is separate from authored intent and prepared axis storage.
 
+pub(crate) struct LinkedAxis {
+    pub(crate) side: usize,
+    pub(crate) owner: crate::layout::ComponentAddress,
+    pub(crate) local: Option<(crate::layout::AuthoredAxisSpec, bool)>,
+}
+
 pub(crate) struct PlotScopePolicy {
     /// A mounted measurement axis publishes clearance to its actual owner.
-    pub(crate) linked_x_owner: Option<crate::layout::ComponentAddress>,
-    /// Local direction override for a linked track outside a Canvas range group.
-    pub(crate) linked_x_override: Option<Box<(crate::layout::AuthoredAxisSpec, bool)>>,
+    pub(crate) linked_axis: Option<Box<LinkedAxis>>,
     pub(crate) labels: crate::formatting::Labels,
     pub(crate) significance_indices: Vec<usize>,
     pub(crate) tick_marks: [bool; 2],
@@ -68,8 +72,7 @@ impl PlotScopePolicy {
             crate::decorations::legend::discrete::scoped::GuideUse::Local
         };
         Self {
-            linked_x_owner: None,
-            linked_x_override: None,
+            linked_axis: None,
             labels: source.get_labels().clone(),
             significance_indices: source
                 .significance_annotations()
