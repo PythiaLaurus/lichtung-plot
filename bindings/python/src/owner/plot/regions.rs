@@ -3,6 +3,7 @@
 use std::sync::{Arc, OnceLock};
 
 use lichtung_plot::{
+    coordinates::AxisRef,
     kind::{MappedMarginal, MarginalFamily},
     layout::{MarginalRegion, PanelPath},
     Plot,
@@ -15,7 +16,7 @@ use pyo3::{
 
 use super::{native_snapshot, NativePlot, PlotRoots, PyPlotOwner};
 use crate::{
-    callbacks::{self, CallbackHolder},
+    callbacks::{self, CallbackHolder, CallbackRoots},
     input::{self, Config, InputRoots},
     owner::{faceted, CallbackSlot, DrawnPanel},
 };
@@ -48,6 +49,26 @@ impl RegionBinding {
 }
 
 impl PlotRoots {
+    pub(super) fn install_host_axis(
+        &mut self,
+        py: Python<'_>,
+        path: &PanelPath,
+        axis: &AxisRef,
+        extra: &CallbackRoots,
+        projection: Option<&CallbackRoots>,
+    ) -> PyResult<()> {
+        let host = self
+            .roots_at_mut_or_insert(path)?
+            .host_axes
+            .get_or_insert_with(Box::default);
+        host.extra.extend(callbacks::clone_roots(py, extra)?);
+        if let Some(scale) = projection {
+            host.projection
+                .insert(axis.clone(), callbacks::clone_roots(py, scale)?);
+        }
+        Ok(())
+    }
+
     fn replace_region(
         &mut self,
         path: PanelPath,
@@ -55,6 +76,9 @@ impl PlotRoots {
         inputs: InputRoots,
         factory: Option<Py<CallbackHolder>>,
     ) -> PyResult<()> {
+        if let Some(old) = self.roots_at_mut(&path)? {
+            child.root.host_axes = old.host_axes.take();
+        }
         self.insets.retain(|entry| {
             !entry
                 .key
@@ -108,6 +132,20 @@ impl PlotRoots {
                 }
             }
         }
+        // On a detached snapshot the host's overrides become local to its
+        // physical axes, so a later local replacement retires those pins.
+        if let Some(axes) = roots.root.host_axes.take() {
+            roots.root.extra.extend(axes.extra);
+            for (axis, pins) in axes.projection {
+                let retired = roots.prepare_axis_scale_override()?;
+                roots.replace_axis_scale_override(
+                    axis,
+                    lichtung_plot::elements::ViewTarget::Each,
+                    pins,
+                    retired,
+                );
+            }
+        }
         Ok((roots, inputs))
     }
 }
@@ -135,9 +173,24 @@ fn edit(
     }
     let config = input::defaults(Config::restored(plot)?, &staged.inputs, vec![]);
     staged.native = Some(Arc::new(NativePlot::MappedMarginal(config)));
+    commit(slf, &baseline, staged)
+}
+
+pub(super) fn is_mounted(native: &NativePlot, path: &PanelPath) -> bool {
+    match native {
+        NativePlot::MappedMarginal(c) => c.native.get_panel(path).is_ok(),
+        _ => false,
+    }
+}
+
+pub(super) fn commit(
+    slf: &Bound<'_, PyPlotOwner>,
+    baseline: &Arc<NativePlot>,
+    mut staged: PyPlotOwner,
+) -> PyResult<()> {
     {
         let mut owner = slf.try_borrow_mut()?;
-        if !Arc::ptr_eq(&baseline, &native_snapshot(owner.native.as_ref())?) {
+        if !Arc::ptr_eq(baseline, &native_snapshot(owner.native.as_ref())?) {
             return Err(PyRuntimeError::new_err(
                 "plot changed during regional construction; the stale edit was not committed",
             ));

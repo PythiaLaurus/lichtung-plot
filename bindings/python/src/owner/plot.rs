@@ -1001,6 +1001,27 @@ impl PyPlotOwner {
     ) -> PyResult<()> {
         let (extra, projection) = roots.into_split_roots();
         let incoming = Arc::new(edit(expected.as_ref().clone())?);
+        if let core::elements::ViewTarget::Members(paths) = &target {
+            if matches!(incoming.as_ref(), NativePlot::MappedMarginal(_))
+                && (!extra.is_empty() || scale_present)
+                && paths
+                    .first()
+                    .is_some_and(|p| regions::is_mounted(&incoming, p))
+            {
+                let mut staged = Self::copy(slf)?;
+                for path in paths.iter().collect::<std::collections::HashSet<_>>() {
+                    staged.roots.install_host_axis(
+                        slf.py(),
+                        path,
+                        &axis,
+                        &extra,
+                        scale_present.then_some(&projection),
+                    )?;
+                }
+                staged.native = Some(incoming);
+                return regions::commit(slf, expected, staged);
+            }
+        }
         let mut incoming_extra = Some(extra);
         let mut incoming_projection = Some(projection);
         let mut retired = None;

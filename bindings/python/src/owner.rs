@@ -499,7 +499,42 @@ struct PlotRoots {
 }
 
 #[derive(Default)]
+struct PanelAxisRoots {
+    extra: CallbackRoots,
+    projection: HashMap<AxisRef, CallbackRoots>,
+}
+
+impl PanelAxisRoots {
+    fn clone_refs(&self, py: Python<'_>) -> PyResult<Self> {
+        let mut projection = HashMap::new();
+        projection
+            .try_reserve(self.projection.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for (axis, roots) in &self.projection {
+            projection.insert(axis.clone(), clone_roots(py, roots)?);
+        }
+        Ok(Self {
+            extra: clone_roots(py, &self.extra)?,
+            projection,
+        })
+    }
+
+    fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in self
+            .extra
+            .iter()
+            .chain(self.projection.values().flat_map(Vec::as_slice))
+        {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
 struct PlotScopeRoots {
+    // Physical controls installed by the host survive a new child drawing.
+    host_axes: Option<Box<PanelAxisRoots>>,
     slots: [CallbackRoots; 20],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
@@ -1240,6 +1275,11 @@ impl PlotRoots {
 
 impl PlotScopeRoots {
     fn clone_into(&self, py: Python<'_>, target: &mut Self) -> PyResult<()> {
+        target.host_axes = self
+            .host_axes
+            .as_ref()
+            .map(|a| a.clone_refs(py).map(Box::new))
+            .transpose()?;
         for (source, target) in self.slots.iter().zip(&mut target.slots) {
             *target = clone_roots(py, source)?;
         }
@@ -1307,8 +1347,8 @@ impl PlotScopeRoots {
             .chain(self.layer_point_color.values())
             .chain(self.layer_extra.values())
             .chain(std::iter::once(&self.extra))
-            .chain(std::iter::once(&self.projection_extra))
-            .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
+            .chain(self.host_axes.iter().map(|a| &a.extra))
+            .chain(self.extra_projection_groups())
             .chain(self.components.iter().flat_map(ComponentRoots::root_groups))
             .chain(self.legend_content.iter())
     }
@@ -1354,6 +1394,7 @@ impl PlotScopeRoots {
 
     fn extra_projection_groups(&self) -> impl Iterator<Item = &CallbackRoots> {
         std::iter::once(&self.projection_extra)
+            .chain(self.host_axes.iter().flat_map(|a| a.projection.values()))
             .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
     }
 
@@ -1376,6 +1417,7 @@ impl PlotScopeRoots {
             .chain(self.layer_point_color.values())
             .chain(self.layer_extra.values())
             .chain(std::iter::once(&self.extra))
+            .chain(self.host_axes.iter().map(|a| &a.extra))
             .chain(
                 self.components
                     .iter()
@@ -1390,6 +1432,7 @@ impl PlotScopeRoots {
             .chain(self.matrix.values())
             .chain(self.dynamic.values())
             .chain(std::iter::once(&self.extra))
+            .chain(self.host_axes.iter().map(|a| &a.extra))
             .chain(
                 self.components
                     .iter()

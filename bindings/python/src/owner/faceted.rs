@@ -23,7 +23,8 @@ use pyo3::{
 use super::{
     annotations,
     components::{self, Owner as _},
-    native_snapshot, CallbackSlot, NativePlot, PlotRoots, PlotScopeRoots, PyPlotOwner, RootCapture,
+    native_snapshot, CallbackSlot, NativePlot, PanelAxisRoots, PlotRoots, PlotScopeRoots,
+    PyPlotOwner, RootCapture,
 };
 use crate::{
     callbacks::{self, CallbackRoots},
@@ -46,39 +47,6 @@ struct FacetedPanelRoots {
     inputs: input::InputRoots,
 }
 
-#[derive(Default)]
-struct FacetedPanelAxisRoots {
-    extra: CallbackRoots,
-    projection: HashMap<AxisRef, CallbackRoots>,
-}
-
-impl FacetedPanelAxisRoots {
-    fn clone_refs(&self, py: Python<'_>) -> PyResult<Self> {
-        let mut projection = HashMap::new();
-        projection
-            .try_reserve(self.projection.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for (axis, roots) in &self.projection {
-            projection.insert(axis.clone(), callbacks::clone_roots(py, roots)?);
-        }
-        Ok(Self {
-            extra: callbacks::clone_roots(py, &self.extra)?,
-            projection,
-        })
-    }
-
-    fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
-        for root in self
-            .extra
-            .iter()
-            .chain(self.projection.values().flat_map(Vec::as_slice))
-        {
-            visit.call(root)?;
-        }
-        Ok(())
-    }
-}
-
 struct FacetedAxisRootUpdate {
     path: PanelPath,
     extra: CallbackRoots,
@@ -90,7 +58,7 @@ struct FacetedAxisRootUpdate {
 pub(crate) struct PyFacetedOwner {
     native: Option<Arc<Faceted>>,
     panels: HashMap<PanelPath, FacetedPanelRoots>,
-    axis_overrides: HashMap<PanelPath, FacetedPanelAxisRoots>,
+    axis_overrides: HashMap<PanelPath, PanelAxisRoots>,
     mapping: Option<mapping::Roots>,
 }
 
@@ -904,7 +872,7 @@ impl PyFacetedOwner {
                     if !owner.axis_overrides.contains_key(&update.path) {
                         owner
                             .axis_overrides
-                            .insert(update.path.clone(), FacetedPanelAxisRoots::default());
+                            .insert(update.path.clone(), PanelAxisRoots::default());
                         inserted.push(update.path.clone());
                     }
                 }
