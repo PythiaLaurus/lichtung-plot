@@ -10711,6 +10711,40 @@ fn push_plot_captured_legend(
     reserve_captured_legend(panels, owner, legend)
 }
 
+fn capture_facet_legends(
+    topology: &crate::orchestrator::root::PreparedFacetTopology,
+    grid: &crate::orchestrator::facets::OwnedFacetPlan,
+    panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
+) -> crate::Result<()> {
+    use crate::decorations::legend::FrozenLegend;
+    if let Some(slot) = &topology.parent_guide {
+        // An outside guide belongs to the frame; an inside guide was
+        // measured in one real child but still describes the whole Plot.
+        let Some(placement) = grid.guide_placement.or_else(|| {
+            grid.plots()
+                .find_map(|p| p.legend.as_ref().map(|g| g.legend.placement()))
+        }) else {
+            return Ok(());
+        };
+        let legend = FrozenLegend::from_live(&slot.descriptor, placement)?;
+        reserve_captured_legend(panels, topology.owner.clone(), &legend)?;
+        for plot in grid.plots() {
+            crate::operation::check()?;
+            reserve_captured_legend(panels, plot.panel_path.clone(), &legend)?;
+        }
+    } else {
+        // Native Heatmap and Beeswarm bodies carry independent guides.
+        for plot in grid.plots() {
+            crate::operation::check()?;
+            if let Some((descriptor, placement)) = native_plot_legend(plot) {
+                let legend = FrozenLegend::from_live(&descriptor, placement)?;
+                reserve_captured_legend(panels, plot.panel_path.clone(), &legend)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn capture_plot_insets(
     plan: &MeasuredOwnedPlan,
     panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
@@ -10832,6 +10866,11 @@ fn capture_level_legends(
 ) -> crate::Result<()> {
     use crate::decorations::legend::FrozenLegend;
     capture_route_legends(contents, topology, panels)?;
+    for mount in &level_content.facets {
+        let partition = row_facets::topology(topology.slots[mount.slot].as_ref())
+            .expect("measured row partition");
+        capture_facet_legends(partition, &mount.grid, panels)?;
+    }
     for panel in &level_content.plots {
         crate::operation::checkpoint()?;
         if !topology
@@ -10847,6 +10886,43 @@ fn capture_level_legends(
         capture_plot_insets(plan, panels, &panel.plot.plot_id)?;
     }
     Ok(())
+}
+
+fn measured_levels<'a>(
+    root: &Root<'_>,
+    content: &'a OwnedCanvasPlan,
+) -> crate::Result<Vec<Option<&'a OwnedCanvasPlan>>> {
+    let level_count = root
+        .nested_canvases
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| Error::Render("Canvas legend capture level count overflowed".into()))?;
+    let mut contents: Vec<Option<&OwnedCanvasPlan>> = Vec::new();
+    crate::layout::fit::reserve(&mut contents, level_count, "captured legend levels")?;
+    crate::operation::checkpoint()?;
+    contents.resize(level_count, None);
+    let mut stack = Vec::new();
+    crate::layout::fit::reserve(&mut stack, 1, "captured legend level stack")?;
+    stack.push(content);
+    while let Some(level) = stack.pop() {
+        crate::operation::checkpoint()?;
+        let Some(slot) = contents.get_mut(level.level_id) else {
+            return Err(Error::Render(
+                "Canvas legend capture level is outside its tree".into(),
+            ));
+        };
+        if slot.replace(level).is_some() {
+            return Err(Error::Render(
+                "Canvas legend capture level is duplicated".into(),
+            ));
+        }
+        for nested in level.nested.iter().flatten() {
+            crate::operation::checkpoint()?;
+            crate::layout::fit::reserve_growth(&mut stack, 1, "captured legend level stack")?;
+            stack.push(&*nested.content);
+        }
+    }
+    Ok(contents)
 }
 
 /// Collect the callback-free final legends owned by this native output; the
@@ -10879,38 +10955,7 @@ pub(crate) fn captured_legends(
                     "Canvas legend capture requires a Canvas root".into(),
                 ));
             };
-            let level_count = root.nested_canvases.len().checked_add(1).ok_or_else(|| {
-                Error::Render("Canvas legend capture level count overflowed".into())
-            })?;
-            let mut contents: Vec<Option<&OwnedCanvasPlan>> = Vec::new();
-            crate::layout::fit::reserve(&mut contents, level_count, "captured legend levels")?;
-            crate::operation::checkpoint()?;
-            contents.resize(level_count, None);
-            let mut stack = Vec::new();
-            crate::layout::fit::reserve(&mut stack, 1, "captured legend level stack")?;
-            stack.push(content.as_ref());
-            while let Some(level) = stack.pop() {
-                crate::operation::checkpoint()?;
-                let Some(slot) = contents.get_mut(level.level_id) else {
-                    return Err(Error::Render(
-                        "Canvas legend capture level is outside its tree".into(),
-                    ));
-                };
-                if slot.replace(level).is_some() {
-                    return Err(Error::Render(
-                        "Canvas legend capture level is duplicated".into(),
-                    ));
-                }
-                for nested in level.nested.iter().flatten() {
-                    crate::operation::checkpoint()?;
-                    crate::layout::fit::reserve_growth(
-                        &mut stack,
-                        1,
-                        "captured legend level stack",
-                    )?;
-                    stack.push(&*nested.content);
-                }
-            }
+            let contents = measured_levels(root, content)?;
             shared = shared.or(capture_shared_legend(root_topology, content)?);
             for (level_id, entry) in contents.iter().enumerate() {
                 crate::operation::checkpoint()?;
@@ -10940,6 +10985,12 @@ pub(crate) fn captured_legends(
                 };
                 capture_level_legends(plan, &contents, level_content, topology, &mut panels)?;
             }
+        }
+        (MeasuredRootContent::Facets(grid), RootSource::Plot(_)) => {
+            let PreparedComposition::Facets(topology) = &root.composition else {
+                unreachable!("measured row partition")
+            };
+            capture_facet_legends(topology, grid, &mut panels)?;
         }
         (MeasuredRootContent::Single { plot, .. }, RootSource::Plot(_)) => {
             if let Some((descriptor, placement)) = native_plot_legend(plot) {

@@ -338,6 +338,7 @@ pub(crate) struct OwnedFacetPlan {
     empty: Vec<empty::MeasuredCell>,
     shared_titles: Vec<rendering::SharedTitle>,
     parent_guide: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
+    pub(crate) guide_placement: Option<crate::decorations::legend::GuidePlacement>,
 }
 
 pub(super) struct OwnedFacetChild {
@@ -990,6 +991,9 @@ impl OwnedFacetPlan {
                     children,
                     empty,
                     shared_titles: shared_axis_text,
+                    guide_placement: outside_legend
+                        .as_ref()
+                        .map(|guide| guide.legend.placement()),
                     parent_guide,
                 };
                 plan.observe_arranged(

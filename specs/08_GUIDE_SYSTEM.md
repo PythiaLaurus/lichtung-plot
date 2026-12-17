@@ -220,6 +220,14 @@ claimed by both an ancestor and a descendant destination fails before callbacks
 and reports both destination addresses. Cross-level Shared combination remains
 unsupported and explicitly rejected.
 
+Frozen `Output` retains the accepted guide of a row-faceted Plot at the
+partition's path (root for a standalone Plot) and at each occupied child
+as an alias. A copy is always the entire merged legend, including authored
+edits, even when a child contributes only a subset. Heatmap and Beeswarm
+instead have individual native guides: address each one with the exact
+occupied path. An empty intersection supplies neither kind. Aliases share
+a detached descriptor and copying does not rerun formatters or symbol builds.
+
 ## Placing the Shared legend
 
 Rust `guides::Legend::shared()` moves the **whole effective Shared guide**
