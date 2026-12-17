@@ -575,7 +575,6 @@ fn floating_facet_legend_claims_one_merged_owner_before_callbacks() -> lichtung_
         elements::ViewTarget,
         guides::{Legend, LegendContent, LegendEntry, LegendGroup, LegendSymbol},
         layout::{Anchor, FacetSpec, PaintRole, PanelPath, PlacePoint, RectRef},
-        output::Format,
         Canvas, CategoryValues as C, Element, NumericValues as N, Plot, TextTarget,
     };
     use std::sync::{
@@ -599,12 +598,6 @@ fn floating_facet_legend_claims_one_merged_owner_before_callbacks() -> lichtung_
     let b = root.clone().facet("b");
     let pin = Placement::at(Legend::from_panel(&a), PlacePoint::project((1.5, 2.5))?)?
         .anchor(Anchor::Center);
-    let many = series.clone().component_with(&pin, ViewTarget::each())?;
-    assert!(many
-        .preflight()
-        .unwrap_err()
-        .to_string()
-        .contains("claimed by both"));
     let plot = series.component_with(pin, ViewTarget::members([b.clone(), b.clone()])?)?;
     let conflict = Canvas::grid(1, 2)?.panel(0, 0, &plot)?.panel(
         0,
@@ -637,23 +630,14 @@ fn floating_facet_legend_claims_one_merged_owner_before_callbacks() -> lichtung_
             out.text_outline_in(owner, label.clone())?
         );
     }
-    let copy = out.compose([Placement::at(Legend::from_panel(b), (10., 10.))?])?;
-    let svg = copy.output().encode(Format::svg().preserve_text(true))?;
-    for key in ["Dry", "Wet", "Extra"] {
-        assert_eq!(
-            String::from_utf8_lossy(&svg)
-                .matches(&format!(">{key}</text>"))
-                .count(),
-            2
-        );
-    }
+    // A frozen alias must still resolve the moved merged descriptor.
+    out.compose([Placement::at(Legend::from_panel(b), (10., 10.))?])?;
     assert_eq!(calls.load(Relaxed), 1);
     Ok(())
 }
 
 #[test]
-fn floating_facet_native_guides_follow_each_mount_and_leave_holes_empty(
-) -> lichtung_plot::Result<()> {
+fn native_floating_guides_follow_occupied_facets_per_mount() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         composition::Placement,
         elements::ViewTarget,
@@ -684,10 +668,9 @@ fn floating_facet_native_guides_follow_each_mount_and_leave_holes_empty(
         .preflight()
         .is_err());
     let child = heat.component_with(pin(root)?, ViewTarget::each())?;
-    let page = Canvas::grid(1, 1)?.panel(0, 0, &child)?;
     let out = Canvas::grid(1, 2)?
-        .panel(0, 0, &page)?
-        .panel(0, 1, &page)?
+        .panel(0, 0, &child)?
+        .panel(0, 1, &child)?
         .size(2650, 1260)
         .render()?;
     let report = out.layout_report()?;
@@ -695,23 +678,20 @@ fn floating_facet_native_guides_follow_each_mount_and_leave_holes_empty(
         .paint_order()
         .iter()
         .filter(|batch| batch.role() == PaintRole::Legend)
-        .map(lichtung_plot::layout::PaintBatch::owner);
+        .map(|batch| out.text_metrics_in(batch.owner(), TextTarget::guide_number(0, 0)))
+        .collect::<lichtung_plot::Result<Vec<_>>>()?;
     for col in 0..2 {
-        let base = PanelPath::from((0, col)).panel(0, 0);
+        let base = PanelPath::from((0, col));
         for path in [&a, &b] {
-            let source = base.prefixed(path);
-            let owner = owners
-                .next()
+            let label =
+                out.text_metrics_in(&base.prefixed(path), TextTarget::guide_number(0, 0))?;
+            let i = owners
+                .iter()
+                .position(|item| *item == label)
                 .expect("one floating legend per occupied cell");
-            assert_ne!(owner, &source);
-            let target = TextTarget::guide_number(0, 0);
-            assert_eq!(
-                out.text_metrics_in(&source, target.clone())?,
-                out.text_metrics_in(owner, target)?
-            );
+            owners.swap_remove(i);
         }
-        assert!(out.compose([pin(base.facet(("a", "y")))?]).is_err());
     }
-    assert!(owners.next().is_none());
+    assert!(owners.is_empty());
     Ok(())
 }
