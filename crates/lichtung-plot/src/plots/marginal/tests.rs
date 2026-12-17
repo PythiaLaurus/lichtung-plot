@@ -143,3 +143,48 @@ fn only_consumed_distributions_train_scott_support() -> crate::Result<()> {
         },
     )
 }
+
+#[test]
+fn top_binds_paired_slots_and_only_its_declared_fields() -> crate::Result<()> {
+    use crate::data::{DataRole, PanelData, PanelDraw, SourceRows};
+    use crate::elements::{ElementQuery, LayerSlot};
+    use crate::{plots::HistogramInput, spec::HistogramBins, NumericValues};
+    let path = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
+    let chart = Plot::marginal(
+        NumericValues::new("t", [1., 44., 3., 4.]),
+        NumericValues::new("v", [2., f64::NAN, 0., 1.]),
+    )
+    .source_rows(SourceRows::new([10, 11, 12, 13])?);
+    let draw = PanelDraw::function(|s: &PanelData| {
+        assert_eq!(s.slots(), &[0, 2, 3]);
+        assert!(s.y().is_err());
+        assert_eq!(
+            s.numeric("w")?.iter().collect::<Vec<_>>(),
+            [Some(3.), Some(1.), None]
+        );
+        Ok(Plot::histogram(HistogramInput::samples(s.value()?)).bins(HistogramBins::Count(2)))
+    });
+    let invalid = draw
+        .clone()
+        .numeric("w", NumericValues::new("mass", [1.; 3]));
+    assert!(TopPanel::bind(chart.description(), invalid).is_err());
+    let draw = draw.numeric(
+        "w",
+        NumericValues::nullable("mass", [Some(3.), None, Some(1.), None]),
+    );
+    let top = TopPanel::bind(chart.description(), draw)?;
+    let mut desc = chart.into_description();
+    desc.payload_mut().marginal_top = Some(top);
+    let chart: Plot = Plot::from_recipe_description(desc);
+    let layer = chart.element_ref(ElementQuery::root().slot(LayerSlot::Primary).panel(path))?;
+    let samples = chart.read_element(&layer)?.values(DataRole::Samples)?;
+    assert_eq!(samples.source_rows().unwrap().as_slice(), &[10, 12, 13]);
+    assert_eq!(samples.numeric()?.source_slot(1), Some(2));
+    assert!(chart
+        .get_recipe()
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("marginal.top.draw"));
+    Ok(())
+}

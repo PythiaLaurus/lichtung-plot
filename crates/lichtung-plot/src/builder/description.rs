@@ -1660,6 +1660,7 @@ pub(crate) struct SharedPayload {
     pub(crate) panel_rows: Option<Arc<crate::data::PanelRows>>,
     /// Inset children in original declaration order, snapshotted at attach time.
     pub(crate) insets: Vec<PlotInset>,
+    pub(crate) marginal_top: Option<Box<crate::plots::marginal::TopPanel>>,
     /// A split already consumed by selecting an enclosing overlay's source
     /// facet. Indexed by original input slot, independent of the new host.
     pub(crate) overlay_row_mask: Option<Arc<[bool]>>,
@@ -1836,6 +1837,7 @@ impl PlotDescription {
         dst.domain_revisions.clone_from(&src.domain_revisions);
         dst.source_rows.clone_from(&src.source_rows);
         dst.panel_rows.clone_from(&src.panel_rows);
+        dst.marginal_top.clone_from(&src.marginal_top);
         dst.overlay_row_mask.clone_from(&src.overlay_row_mask);
         dst.series.clone_from(&src.series);
         dst.hue.clone_from(&src.hue);
@@ -1992,6 +1994,7 @@ impl PlotDescription {
                 source_rows: None,
                 panel_rows: None,
                 insets: Vec::new(),
+                marginal_top: None,
                 overlay_row_mask: None,
                 series: None,
                 hue: None,

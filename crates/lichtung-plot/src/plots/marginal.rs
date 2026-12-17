@@ -43,6 +43,8 @@ use crate::Error;
 #[cfg(test)]
 use crate::Plot;
 
+mod mount;
+pub(crate) use mount::TopPanel;
 pub(crate) mod result;
 
 const MARGINAL_KDE_CUT: f64 = 3.0;

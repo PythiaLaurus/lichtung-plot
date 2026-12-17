@@ -1488,6 +1488,16 @@ impl PlotDescription {
         path: &str,
         key_from_overlay: bool,
     ) -> Result<Value> {
+        if let Some(top) = &self.payload.marginal_top {
+            let reason = if top.draw.get_recipe().is_some() {
+                "regional recipe bindings cannot be exported"
+            } else {
+                "a process-local function cannot be exported"
+            };
+            return Err(Error::Data(
+                format!("{path}.marginal.top.draw: {reason}").into(),
+            ));
+        }
         if !self.insets_spec().is_empty() {
             return Err(crate::Error::Data(
                 format!("{path}: Plot inset children cannot be exported in a portable recipe")

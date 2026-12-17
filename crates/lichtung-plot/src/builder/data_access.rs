@@ -23,6 +23,7 @@ use DataRole as Role;
 /// Only the first inset step can follow a facet. Never compact its slot.
 #[derive(Default, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct InsetPath {
+    pub(crate) marginal_top: bool,
     pub(crate) facet: Option<crate::layout::FacetCell>,
     pub(crate) slots: Vec<usize>,
 }
@@ -164,6 +165,15 @@ impl PlotDescription {
         base: &OccurrenceIdentity,
         steps: &[PanelStep],
     ) -> Result<ResolvedInsetPath<'a>> {
+        if let ([PanelStep::Marginal(crate::layout::MarginalRegion::Top), rest @ ..], Some(top)) =
+            (steps, self.payload.marginal_top.as_ref())
+        {
+            let mut resolved = top
+                .child
+                .resolve_inset_path(&base.marginal_top(&top.identity)?, rest)?;
+            resolved.inset_slots.marginal_top = true;
+            return Ok(resolved);
+        }
         let mut plot = self;
         let (mut remaining, facet) = match steps {
             [PanelStep::Facet(cell), PanelStep::Inset(_), ..] => {
@@ -256,6 +266,7 @@ impl PlotDescription {
             },
             canonical_panel,
             inset_slots: InsetPath {
+                marginal_top: false,
                 facet: facet.cloned(),
                 slots: inset_slots,
             },
@@ -286,7 +297,16 @@ impl PlotDescription {
         &'a mut self,
         inset_slots: &InsetPath,
     ) -> Result<&'a mut PlotDescription> {
-        let mut current = self;
+        let mut current = if inset_slots.marginal_top {
+            &mut self
+                .payload_mut()
+                .marginal_top
+                .as_mut()
+                .ok_or_else(|| Error::Data("no mounted Marginal Top child".into()))?
+                .child
+        } else {
+            self
+        };
         for (depth, &slot) in inset_slots.slots.iter().enumerate() {
             let payload = std::sync::Arc::make_mut(&mut current.payload);
             let inset = payload.insets.get_mut(slot).ok_or_else(|| {

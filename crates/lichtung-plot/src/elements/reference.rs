@@ -79,6 +79,15 @@ impl OccurrenceIdentity {
         }
     }
 
+    pub(crate) fn marginal_top(&self, mount: &InstanceId) -> Result<Self> {
+        self.child(
+            self.declaring_panel
+                .clone()
+                .marginal(crate::layout::MarginalRegion::Top),
+            mount,
+        )
+    }
+
     pub(crate) fn inset_child(&self, slot: usize, mount: &InstanceId) -> Result<Self> {
         self.child(self.declaring_panel.clone().inset(slot), mount)
     }
