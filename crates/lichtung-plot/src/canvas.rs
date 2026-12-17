@@ -9085,8 +9085,8 @@ impl Canvas {
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
         crate::orchestrator::RenderStack::CanvasChild.check()?;
-        let mut clipped = FreePanelBackend::new(backend, nested.outer);
         let owner = scope.prefix_path();
+        let mut clipped = FreePanelBackend::scoped(backend, &owner, nested.outer)?;
         with_paint(
             &mut clipped,
             &owner,
@@ -9352,7 +9352,7 @@ impl Canvas {
                         "accepted Canvas free panel is missing its allocated box".into(),
                     ));
                 };
-                let mut clipped = FreePanelBackend::new(backend, free_box);
+                let mut clipped = FreePanelBackend::scoped(backend, &owner, free_box)?;
                 if let Some(nested) = content.nested.get(index).and_then(Option::as_ref) {
                     let child_scope = scope.child_scope(index).ok_or_else(|| {
                         Error::Render("nested Canvas render owner has no prepared level".into())
@@ -9694,6 +9694,17 @@ pub(crate) struct FreePanelBackend<'a> {
 }
 
 impl<'a> FreePanelBackend<'a> {
+    /// Only mounts enclose insertion gaps. Individual placements and inset
+    /// connectors use the same clipping backend for their own batch alone.
+    pub(crate) fn scoped(
+        inner: &'a mut dyn Backend,
+        owner: &PanelPath,
+        clip: PixelRect,
+    ) -> Result<Self, Error> {
+        inner.register_paint_clip(owner, clip)?;
+        Ok(Self::new(inner, clip))
+    }
+
     pub(crate) fn new(inner: &'a mut dyn Backend, clip: PixelRect) -> Self {
         Self {
             inner,
@@ -9826,6 +9837,10 @@ impl Backend for FreePanelBackend<'_> {
     ) -> Result<(), Error> {
         self.inner
             .draw_canonical_scatter_with_pick_owners(scatter, owners)
+    }
+
+    fn register_paint_clip(&mut self, owner: &PanelPath, clip: PixelRect) -> Result<(), Error> {
+        self.inner.register_paint_clip(owner, clip)
     }
 
     fn begin_paint_batch(&mut self, reference: &crate::layout::PaintBatchRef) -> Result<(), Error> {

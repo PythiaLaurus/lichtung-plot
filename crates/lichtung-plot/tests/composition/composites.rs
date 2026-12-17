@@ -141,6 +141,89 @@ fn actual_native_boundary_orders_insertions_without_inheriting_the_scientific_cl
 }
 
 #[test]
+fn nested_boundaries_restore_only_the_common_mounts() -> lichtung_plot::Result<()> {
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    );
+    let inner = Canvas::grid(1, 1)?.panel(0, 0, &plot)?;
+    let child = Canvas::grid(1, 3)?
+        .panel(0, 0, plot)?
+        .reserve(0, 1, (60., 40.))?
+        .panel(0, 2, inner)?;
+    let base = Canvas::grid(1, 2)?
+        .size(1200, 400)
+        .panel(0, 0, child)?
+        .render()?;
+    let report = base.layout_report()?;
+    let child = PanelPath::from((0, 0));
+    let inner = child.clone().panel(0, 2);
+    let plot = inner.clone().panel(0, 0);
+    let gaps = report.boundaries();
+    let before = |owner: &PanelPath, role| {
+        gaps.iter()
+            .find(|gap| {
+                gap.ahead()
+                    .is_some_and(|batch| batch.owner() == owner && batch.role() == role)
+            })
+            .expect("closed gap before the requested batch")
+    };
+    let cross = before(&inner, PaintRole::PanelSurface);
+    let local = before(&plot, PaintRole::Primary);
+    let left = child.clone().panel(0, 0);
+    assert_eq!(cross.behind().unwrap().owner(), &left);
+    assert_eq!(local.behind().unwrap().role(), PaintRole::Grid);
+    assert_eq!(cross.owner(), &child);
+    assert_eq!(local.owner(), &plot);
+    let first = gaps.first().unwrap();
+    let last = gaps.last().unwrap();
+    assert!(first.owner().is_root() && first.behind().is_none());
+    assert!(last.owner().is_root() && last.ahead().is_none());
+
+    let blue = [0, 0, 255, 255];
+    let green = [0, 255, 0, 255];
+    let flood = |color| {
+        Placement::boxed(image(1, 1, color), (-40., -40., 1300., 500.))
+            .map(|item| item.fit(ObjectFit::Fill))
+    };
+    let expand = ComposeOptions {
+        expand_canvas: true,
+    };
+    let composed = base.compose_with_options(
+        [
+            flood(green)?.at_boundary(local.clone()),
+            flood(green)?.at_boundary(cross.clone()),
+        ],
+        expand,
+    )?;
+    assert_eq!(
+        (composed.width(), composed.height()),
+        (base.width(), base.height())
+    );
+    let extended = composed.compose_with_options(
+        [
+            flood(blue)?.at_boundary(cross.clone()),
+            Placement::at(image(10, 10, blue), (-10., 0.))?.at_boundary(last.clone()),
+        ],
+        expand,
+    )?;
+    assert_eq!(extended.base_origin_in_output(), (10., 0.));
+    let pixels = extended.pixels()?;
+    let left = report.rect(&RectRef::panel(left))?;
+    let right = report.rect(&RectRef::panel(&inner))?;
+    let outer = report.rect(&RectRef::panel(&child))?;
+    let y = right.top() + right.height() / 2.;
+    let between = (left.left() + left.width() + right.left()) / 2.;
+    assert_eq!(sample(&pixels, between + 10., y), blue);
+    assert!(color_near(&pixels, (right.left() + 15., y), green));
+    assert_eq!(
+        sample(&pixels, outer.left() + outer.width() + 25., y),
+        [255; 4]
+    );
+    Ok(())
+}
+
+#[test]
 fn unknown_svg_ink_needs_the_final_union_of_visible_placements() -> lichtung_plot::Result<()> {
     let base = image(40, 30, [255; 4]);
     let blur = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="14"><defs><filter id="blur"><feGaussianBlur stdDeviation="2"/></filter></defs><circle cx="9" cy="7" r="4" filter="url(#blur)"/></svg>"#)?;

@@ -4921,10 +4921,12 @@ actually draw. Their identities are assigned while capturing native producers.
 Clip rectangles describe the real scopes of a batch; equal rectangles do not
 identify equal layers. The four native emission buffers retain their actual
 paper/grid/body order. `boundaries` contains adjacent unique semantic references
-only at closed scopes, including actual root end gaps. Combined drawing groups
-remain closed. Empty batches and repeated ambiguous batch identities do not
-create imaginary stable gaps. No public selector addresses the byte offsets,
-backend commands or SVG identifiers.
+only at closed scopes. The owner of an interior gap is the longest common
+canonical path of the two batches, including the panel itself when both
+belong to it. The first and last gaps belong to the root. Combined drawing
+groups remain closed. Empty batches and repeated ambiguous batch identities
+do not create imaginary stable gaps. No public selector addresses the byte
+offsets, backend commands or SVG identifiers.
 
 Painted bounds are reliable enclosing rectangles derived from the accepted
 primitive and glyph geometry, with the actual rectangular clipping. They are
@@ -5355,10 +5357,17 @@ declaration codec. `GridLines` remains a Plot component.
 `compose(base, items)` and the receiver's `compose(items)` use the same
 operation. They freeze any editable base once, resolve targets against its
 actual report, and prepare only new independent items. A closed native
-boundary selects a real adjacent pair in the original emission program.
-Placements at the same boundary retain declaration order. Each item has its
-own viewport and clip; it does not inherit the scientific clip of a nearby
-batch. A flat PNG or SVG base has only its viewport and top-level stacking.
+boundary selects a real adjacent pair and its common owner in the original
+emission program. Revalidate the complete reference against the receiving
+base. Placements at the same boundary retain declaration order across calls.
+In first-base coordinates, intersect each item's own clips with the enclosing
+mount clips on the common owner path, including that owner. Capture these
+clips where nested Canvases, free panels and insets are mounted, even when
+the serializer reopens them separately for each batch. An allocation alone
+does not impose a clip. Neither a neighboring batch's local clip nor a
+scientific data clip shared by both batches is an enclosing mount. The same
+effective clip governs replay, visible ink and expansion. A flat PNG or SVG
+base has only its viewport and top-level stacking.
 
 Every chain retains the first base's top-left CSS origin. Expanding a
 viewport translates it in the result, and `base_origin_in_output` records

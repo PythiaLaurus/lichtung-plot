@@ -654,6 +654,17 @@ pub trait Backend {
         self.draw_canonical_scatter(scatter)
     }
 
+    /// Record an enclosing mount clip, independent of the local drawing
+    /// scopes opened and closed inside each batch.
+    #[doc(hidden)]
+    fn register_paint_clip(
+        &mut self,
+        _owner: &crate::layout::PanelPath,
+        _clip: PixelRect,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// Begin a semantic batch in the actual native capture.
     #[doc(hidden)]
     fn begin_paint_batch(

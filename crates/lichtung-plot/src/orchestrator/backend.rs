@@ -367,6 +367,7 @@ pub(super) struct TextPlanningBackend<'v, 'env, 'a, 'b> {
     open_layout_scopes: Vec<OpenLayoutScope>,
     captured_layout_scopes: Vec<u32>,
     paint_captures: Vec<paint::PaintCapture>,
+    paint_clips: std::collections::HashMap<crate::layout::PanelPath, crate::layout::Rect>,
     active_paint: Option<paint::PaintCapture>,
     final_stage: &'a mut crate::layout::kernel::FinalStage<'b>,
 }
@@ -387,6 +388,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             open_layout_scopes: Vec::new(),
             captured_layout_scopes: Vec::new(),
             paint_captures: Vec::new(),
+            paint_clips: std::collections::HashMap::new(),
             active_paint: None,
             final_stage,
         }
@@ -556,7 +558,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
                     report.as_ref().map(crate::layout::LayoutReport::viewport),
                 )?;
                 if let Some(report) = &mut report {
-                    report.accept_paint(batches)?;
+                    report.accept_paint(batches, &self.paint_clips)?;
                 }
                 Ok(())
             },
@@ -738,6 +740,28 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         self.calls.push(PlannedCall::InlineImage(image.clone()));
         Ok(())
     }
+    fn register_paint_clip(
+        &mut self,
+        owner: &crate::layout::PanelPath,
+        clip: PixelRect,
+    ) -> Result<(), Error> {
+        let canonical =
+            CanonicalBox::from_bottom_up(backend::validate_clip_region(clip)?, self.height)?;
+        let rect = crate::layout::Rect::from_canonical(canonical)?;
+        // A nested Canvas mounted as a free panel has both wrappers.
+        if let Some(prior) = self.paint_clips.get_mut(owner) {
+            *prior = prior
+                .intersection(rect)
+                .ok_or_else(|| Error::Render("inconsistent paint mount clips".into()))?;
+        } else {
+            self.paint_clips.try_reserve(1).map_err(|error| {
+                Error::Render(format!("paint clip reservation: {error}").into())
+            })?;
+            self.paint_clips.insert(owner.try_clone()?, rect);
+        }
+        Ok(())
+    }
+
     fn begin_paint_batch(&mut self, reference: &crate::layout::PaintBatchRef) -> Result<(), Error> {
         if self.active_paint.is_some() {
             return Err(Error::Render("native paint batches cannot overlap".into()));

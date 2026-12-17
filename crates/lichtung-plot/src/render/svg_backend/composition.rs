@@ -122,8 +122,11 @@ fn emit_item<S: SvgSink>(
     policy: ReplayPolicy<'_>,
 ) -> Result<(), Error> {
     crate::operation::checkpoint()?;
-    if item.clip != extent {
-        open_viewport(output, item.clip);
+    let Some(clip) = item.clip() else {
+        return Ok(());
+    };
+    if clip != extent {
+        open_viewport(output, clip);
     }
     let namespace = format!("__lichtung_composite_{index}_");
     emit_fixed_scoped(
@@ -133,7 +136,7 @@ fn emit_item<S: SvgSink>(
         &namespace,
         policy.nested(),
     )?;
-    if item.clip != extent {
+    if clip != extent {
         let _ = output.write_str("</svg>\n");
     }
     output.check()
@@ -149,7 +152,12 @@ pub(super) fn emit_composition<S: SvgSink>(
         .map_err(|_| Error::Render("composite SVG header emission failed".into()))?;
     let mut items =
         crate::data::source::collect_source(plan.placements.iter().enumerate().map(Ok))?;
-    items.sort_by_key(|(_, item)| (item.cut.is_none(), item.cut));
+    items.sort_by_key(|(_, item)| {
+        (
+            item.cut.is_none(),
+            item.cut.map(|cut| (cut.buffer, cut.offset)),
+        )
+    });
     let native = match &plan.base {
         FrozenBase::Native(base) => {
             let source = base.scene().native_outline_source()?;
