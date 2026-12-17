@@ -289,3 +289,37 @@ fn right_bin_has_physical_count_x_and_joint_y_after_rebinding_both_strips() -> c
     assert_eq!(*calls, [(1, 2.), (1, 10.), (5, 2.), (5, 10.)]);
     Ok(())
 }
+
+#[test]
+fn primary_row_edits_follow_the_strip_into_its_snapshot() -> crate::Result<()> {
+    use crate::elements::{ElementEdit, ElementQuery, LayerSlot};
+    let points = Plot::scatter(N::new("v", [2., 3., 4.]), N::new("s", [55., 60., 72.]))
+        .source_rows(SourceRows::new([usize::MAX, 21, 22])?);
+    let right = PanelPath::root().marginal(MarginalRegion::Right);
+    let plot =
+        Plot::marginal(N::new("x", [1., 2., 3.]), N::new("v", [1., 2., 4.])).right(&points)?;
+    let layer = plot.element_ref(
+        ElementQuery::root()
+            .panel(right.clone())
+            .slot(LayerSlot::Primary),
+    )?;
+    let plot = plot.edit_elements(
+        [layer.row_id(usize::MAX), layer.row_slot(1)],
+        [ElementEdit::visible(false)],
+    )?;
+    let snapshot = plot.get_panel(&right)?;
+    for (frame, panel) in [
+        (plot.render_for_picking()?, right),
+        (snapshot.render_for_picking()?, PanelPath::root()),
+    ] {
+        for (position, visible) in [((55., 2.), false), ((60., 3.), false), ((72., 4.), true)] {
+            let point = frame.project_in(&panel, position)?.unwrap();
+            let hit = frame
+                .hit_test(point)?
+                .iter()
+                .any(|h| h.panel() == &panel && h.source_rows().is_some());
+            assert_eq!(hit, visible, "{panel:?} at {position:?}");
+        }
+    }
+    Ok(())
+}

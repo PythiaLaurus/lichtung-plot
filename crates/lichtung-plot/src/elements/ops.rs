@@ -3471,10 +3471,11 @@ pub(crate) fn element_info(
     })
 }
 
-// A primary has the placement's identity in the public tree, but its
-// occurrence directives are read by the original scientific row source.
+// The public primary root identifies a placement. Scoped edits belong to
+// that mount's own scientific source, also used for measurement and detached
+// snapshots. Keep the facet restriction in OverrideKey::occurrence.
 fn override_instance(desc: &PlotDescription, reference: &ElementRef) -> InstanceId {
-    if reference.is_occurrence_restricted() && reference.instance() == reference.placement_id() {
+    if reference.instance() == reference.placement_id() {
         desc.identity.clone()
     } else {
         reference.instance().clone()
@@ -6766,6 +6767,7 @@ pub(crate) fn replace_element(
             }
             let new_id = fresh.id().clone();
             dead_ids.insert(placement.clone());
+            dead_ids.insert(staged.identity.clone());
             dead_ids.extend(staged.payload.primary_child_ids.all_ids());
             let slot = staged.payload.next_added_slot;
             staged.payload_mut().next_added_slot = slot
@@ -7438,6 +7440,7 @@ pub(crate) fn remove_elements(
                 }
                 remove_primary = true;
                 dead_ids.insert(placement.clone());
+                dead_ids.insert(staged.identity.clone());
                 dead_ids.extend(staged.payload.primary_child_ids.all_ids());
             }
             ResolvedTarget::PrimaryChild { .. } | ResolvedTarget::ScientificChild { .. } => {
