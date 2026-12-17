@@ -6606,6 +6606,9 @@ pub(crate) fn replace_element(
                     .clone()
             };
             let old_el = element_at_path(layer_ref, &path).expect("old element");
+            if staged.panel_root.is_some() {
+                fresh.name.clone_from(&old_el.name);
+            }
             collect_element_subtree_ids(old_el, &mut dead_ids);
             let slot_mut = element_at_path_mut(
                 staged.payload_mut().added_layers[vec_index]
@@ -7001,6 +7004,16 @@ pub(crate) fn remove_elements(
             ));
         }
         resolved.push((t, r));
+    }
+    if staged.panel_root.is_some() && resolved.len() > 1 {
+        for (target, _) in &resolved {
+            let ids = ancestry_ids(&staged, placement, target);
+            if ids.iter().rev().skip(1).any(|id| seen_ids.contains(id)) {
+                return Err(Error::Data(
+                    "cannot remove overlapping ancestor and descendant declarations".into(),
+                ));
+            }
+        }
     }
     components.remove(&mut staged)?;
     if resolved.is_empty() {

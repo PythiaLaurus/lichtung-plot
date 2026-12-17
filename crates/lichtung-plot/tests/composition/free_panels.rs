@@ -446,7 +446,25 @@ fn free_placement_replacement_keeps_external_top_axis() -> lichtung_plot::Result
         .x(NumericValues::new("x", [0.5]))?
         .y(NumericValues::new("y", [0.5]))?
         .point_color(ColorChannel::fixed(Color::rgb(235, 7, 91)))?;
-    let output = page.replace_free_panel("pin", layer)?.render()?;
+    let element = page.element_ref(ElementQuery::root())?;
+    assert!(page
+        .clone()
+        .replace_element(&element, layer.clone())
+        .is_err());
+    assert!(page
+        .clone()
+        .replace_element(&element, Element::text("local"))
+        .is_err());
+    let page = page.replace_free_panel("pin", layer.clone())?;
+    let root = page.element_ref(ElementQuery::root())?;
+    assert!(page.element_info(&element).is_err());
+    let incompatible = Layer::new([Element::point()])
+        .x(lichtung_plot::CategoryValues::new("category", ["only"])?)?
+        .y(NumericValues::new("y", [0.5]))?;
+    assert!(page.clone().replace_element(&root, incompatible).is_err());
+    let edited = page.replace_element(&root, layer)?;
+    assert!(edited.element_info(&root).is_err());
+    let output = edited.render()?;
     let area = output.layout_report()?.rect(&RectRef::panel("pin"))?;
     let pixels = output.pixels()?;
     let y = area.top() + area.height() * 0.5;
@@ -808,5 +826,310 @@ fn scientific_placement_uses_one_live_domain_and_emits_each_original_row_once(
         .unwrap_err()
         .to_string()
         .contains("projection_from"));
+    Ok(())
+}
+
+fn mixed_scientific_sheet() -> lichtung_plot::Result<Canvas> {
+    use lichtung_plot::{data::SourceRows, CategoryValues, Layer};
+    let layer = Layer::new([
+        Element::point().name("dot")?,
+        Element::text("").name("label")?,
+    ])
+    .name("obs")?
+    .x(NumericValues::new("x", [1., 2., 3.]))?
+    .y(NumericValues::new("y", [1., 2., 3.]))?
+    .text(CategoryValues::new("value", ["a", "b", "c"])?)?
+    .source_rows(SourceRows::new([29, 904, 7])?)?;
+    let provider = scatter()
+        .x_limits(0., 4.)
+        .y_limits(0., 4.)
+        .size(400, 300)
+        .render()?;
+    let sheet = Canvas::grid(1, 2)?
+        .panel(0, 0, &layer)?
+        .reserve(0, 1, (320., 240.))?
+        .panel_placement(("slot", Pin::in_slot(&layer, 0, 1)?))?;
+    let slot = sheet.element_ref(ElementQuery::root().panel("slot".into()))?;
+    let caption =
+        sheet.read_element(&sheet.element_ref(ElementQuery::children(&slot).name("label"))?)?;
+    let sheet = sheet.panel_placement((
+        "caption",
+        Pin::at(&caption, (20., 10.))?.projection_from((&provider, PanelPath::root())),
+    ))?;
+    let page = Canvas::grid(2, 1)?
+        .size(1000, 800)
+        .panel(0, 0, &sheet)?
+        .panel(1, 0, &sheet)?
+        .panel_placement(("local", Pin::at(Element::text("local"), (15., 10.))?))?;
+    Ok(page)
+}
+
+#[test]
+fn scientific_placement_edits_keep_original_rows_in_a_mixed_transaction(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::{ElementEdit as Edit, LayerOrder};
+    let page = mixed_scientific_sheet()?;
+    let root = |row, panel| {
+        page.element_ref(ElementQuery::root().panel(PanelPath::from((row, 0)).panel_named(panel)))
+    };
+    let head = root(0, "slot")?;
+    let direct =
+        page.element_ref(ElementQuery::root().panel(PanelPath::from((0, 0)).panel(0, 0)))?;
+    let label = |r| page.element_ref(ElementQuery::children(r).name("label"));
+    let slot_text = label(&head)?;
+    let grid_text = label(&direct)?;
+    let caption = root(0, "caption")?;
+    let twin = root(1, "caption")?;
+    let local = page.element_ref(ElementQuery::root().panel("local".into()))?;
+    let dot = page.element_ref(ElementQuery::children(&head).name("dot"))?;
+    let frozen = page.render()?;
+    let row = caption.row_id(904);
+    let original = frozen.text_metrics(&row)?.page_ink_bounds().unwrap();
+    assert!(page
+        .clone()
+        .edit_elements(
+            [local.clone(), row.clone(), dot.clone()],
+            Edit::text("invalid")
+        )
+        .is_err());
+    assert!(page
+        .clone()
+        .remove_elements([head.clone(), slot_text.clone()])
+        .is_err());
+    let edited = page
+        .clone()
+        .edit_elements(
+            [
+                local,
+                row.clone(),
+                grid_text.row_id(904),
+                slot_text.row_id(904),
+            ],
+            Edit::font_size(32.)?,
+        )?
+        .move_elements([slot_text.clone()], LayerOrder::before(&dot))?;
+    assert_eq!(edited.element_info(&slot_text)?.order(), 0);
+    assert_eq!(page.element_info(&slot_text)?.order(), 1);
+    let frame = edited.render_for_picking()?;
+    for mark in [&caption, &grid_text, &slot_text] {
+        let r = mark.row_id(904);
+        assert_eq!(edited.element_properties(&r)?.font_size()?, Some(32.));
+        assert!(
+            frame
+                .output()
+                .text_metrics(&r)?
+                .page_ink_bounds()
+                .unwrap()
+                .width()
+                > original.width() * 1.5
+        );
+        assert!(frame.elements().iter().any(|p| p.reference() == Some(&r)));
+    }
+    let untouched = frame
+        .output()
+        .text_metrics(twin.row_id(904))?
+        .page_ink_bounds()
+        .unwrap();
+    assert!((untouched.width() - original.width()).abs() < 1e-6);
+    let old = edited.data_roles_at(&head)?[0].reference().clone();
+    edited.data(&old)?;
+    let fresh = edited.replace_element(&slot_text, Element::text("").name("new")?)?;
+    assert!(fresh.element_info(&slot_text).is_err());
+    let label = fresh.element_ref(ElementQuery::children(&head).name("label"))?;
+    fresh.element_info(&label.row_id(904))?;
+    let short = fresh.remove_elements([dot.clone(), grid_text.clone(), caption.clone()])?;
+    assert_eq!(short.element_ref(ElementQuery::children(&head))?, label);
+    assert!(short.element_info(&row).is_err());
+    assert!(short.render()?.drawn_element(&row).is_err());
+    let empty = short.remove_elements([head.clone()])?;
+    assert!(empty.data(&old).is_err());
+    assert!(empty.data_roles_in(head.panel())?.is_empty());
+    empty.render()?;
+    assert_eq!(frozen.text_metrics(&row)?.page_ink_bounds(), Some(original));
+    assert!(!frozen.drawn_element(&slot_text.row_id(904))?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn scientific_placement_reselects_the_domain_and_protects_live_dependents(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{data::SourceRows, elements::ElementEdit as Edit, Layer};
+    let layer = Layer::new([Element::point()])
+        .x(NumericValues::new("x", [0., 0.5, 1.]))?
+        .y(NumericValues::new("y", [1000., 1001., 1004.]))?
+        .source_rows(SourceRows::new([9, 904, 17])?)?;
+    let page = Canvas::free()
+        .size(840, 450)
+        .panel_at(
+            scatter().x_limits(0., 1.),
+            ("base", LayoutRect::pixels(5., 5., 400., 360.)?),
+        )?
+        .panel_placement(("pin", Pin::boxed(&layer, (425., 20., 380., 310.))?))?;
+    let query = || ElementQuery::root().panel("pin".into());
+    let root = page.element_ref(query())?;
+    page.clone().remove_free_panels(["base"])?;
+    let borrowed = page.replace_element(&root, layer.clone().name("donor")?.x_axis(AxisRef::X)?)?;
+    let next = borrowed.element_ref(query())?;
+    assert_ne!(next, root);
+    assert!(borrowed.element_info(&next)?.name().is_none());
+    assert!(borrowed.clone().remove_free_panels(["base"]).is_err());
+    let point = borrowed.element_ref(ElementQuery::children(&next))?;
+    let row = point.row_id(904);
+    let before = borrowed.render_for_picking()?;
+    assert!(before
+        .elements()
+        .iter()
+        .any(|p| p.reference() == Some(&row)));
+    let width = before
+        .output()
+        .drawn_element(&row)?
+        .ink_bounds()
+        .unwrap()
+        .width();
+    let edited = borrowed.edit_elements([row.clone()], Edit::point_size(14.)?)?;
+    assert!(edited.clone().replace_free_panel("pin", &row).is_err());
+    let live = edited.panel_placement(("copy", Pin::at(&row, (50., 70.))?))?;
+    assert!(
+        live.render()?
+            .drawn_element(&row)?
+            .ink_bounds()
+            .unwrap()
+            .width()
+            > width * 2.
+    );
+    assert!(live.clone().replace_element(&next, layer.clone()).is_err());
+    assert!(live
+        .clone()
+        .replace_element(&point, Element::point())
+        .is_err());
+    assert!(live.clone().remove_elements([next.clone()]).is_err());
+    let unlinked = live.remove_free_panels(["copy"])?;
+    let trained = unlinked
+        .clone()
+        .replace_element(&next, layer.clone())?
+        .remove_free_panels(["base"])?;
+    trained.render()?;
+    assert!(trained.element_info(&point).is_err());
+    let empty = unlinked
+        .remove_elements([next])?
+        .remove_free_panels(["base"])?;
+    assert!(empty.elements(query())?.is_empty() && empty.data_roles()?.is_empty());
+    assert!(empty.render_for_picking()?.elements().is_empty());
+    let remounted = empty.replace_free_panel("pin", &layer)?;
+    assert!(remounted.element_info(&point).is_err());
+    remounted.render()?;
+    Ok(())
+}
+
+#[test]
+fn scientific_placement_frame_and_secondary_dependencies_follow_child_edits(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisSide, SecondaryAxis},
+        elements::ElementEdit,
+        Layer,
+    };
+    let layer = Layer::new([Element::point().name("dot")?])
+        .x(NumericValues::new("x", [0., 0.5, 1.]))?
+        .y(NumericValues::new("y", [0., 0.5, 1.]))?;
+    let page = Canvas::free()
+        .size(840, 450)
+        .panel_at(
+            scatter().secondary_axis(SecondaryAxis::independent(AxisSide::Top).limits(0., 1.)?)?,
+            ("base", LayoutRect::pixels(5., 5., 400., 360.)?),
+        )?
+        .panel_placement(("data", Pin::boxed(&layer, (425., 20., 380., 310.))?))?;
+    let head = page.element_ref(ElementQuery::root().panel("data".into()))?;
+    let dot = page.element_ref(ElementQuery::children(&head))?;
+    let tf = Transform2D::data().x_axis(AxisRef::secondary(AxisSide::Top, 0));
+    let missing = Transform2D::data().x_axis(AxisRef::secondary(AxisSide::Top, 1));
+    assert!(page
+        .clone()
+        .edit_elements([dot.clone()], ElementEdit::transform(missing))
+        .is_err());
+    let borrowed = page.edit_elements([dot.clone()], ElementEdit::transform(tf))?;
+    assert!(borrowed.clone().remove_free_panels(["base"]).is_err());
+    borrowed.render()?;
+    let trained = borrowed
+        .replace_element(&dot, Element::point())?
+        .remove_free_panels(["base"])?;
+    let dot = trained.element_ref(ElementQuery::children(&head).name("dot"))?;
+    assert!(trained.clone().remove_elements([dot]).is_err());
+    let slots = Canvas::grid(1, 1)?.reserve(0, 0, (250., 200.))?;
+    let slotted = Canvas::free()
+        .size(520, 420)
+        .panel_at(slots, ("slots", LayoutRect::pixels(5., 5., 400., 360.)?))?
+        .panel_placement(Pin::in_slot(&layer, 0, 0)?.slot_owner("slots")?)?;
+    let placed = slotted.element_ref(ElementQuery::root())?;
+    assert!(slotted.clone().remove_free_panels(["slots"]).is_err());
+    slotted
+        .remove_elements([placed])?
+        .remove_free_panels(["slots"])?
+        .render()?;
+    let path = PanelPath::from((0, 0)).panel_named("data");
+    let nested = Canvas::grid(1, 1)?
+        .panel(0, 0, &trained)?
+        .panel_placement(Pin::boxed(&layer, RectRef::panel(path.clone()))?)?;
+    let mounted = nested.element_ref(ElementQuery::root().panel(path))?;
+    assert!(nested.remove_elements([mounted]).is_err());
+    let page =
+        trained.panel_placement(("dependent", Pin::boxed(&layer, RectRef::panel("data"))?))?;
+    assert!(page.clone().remove_elements([head.clone()]).is_err());
+    let dependent = page.element_ref(ElementQuery::root().panel("dependent".into()))?;
+    let empty = page.remove_elements([head, dependent])?;
+    assert!(empty.render_for_picking()?.elements().is_empty());
+    Ok(())
+}
+
+#[test]
+fn scientific_placement_primary_rows_keep_their_family_on_both_paths() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{data::SourceRows, elements::ElementEdit};
+    let plot = scatter().source_rows(SourceRows::new([71, 904, 28])?);
+    let snapshot = plot.read_element(&plot.element_ref(LayerSlot::Primary)?)?;
+    let base = plot.size(400, 300).render()?;
+    let page = Canvas::free()
+        .size(900, 400)
+        .panel_placement(("a", Pin::boxed(&snapshot, (5., 10., 400., 300.))?))?
+        .panel_placement((
+            "b",
+            Pin::boxed(&snapshot, (450., 10., 400., 300.))?
+                .projection_from((&base, PanelPath::root())),
+        ))?;
+    let root = |name| page.element_ref(ElementQuery::root().panel(PanelPath::from(name)));
+    let a = root("a")?;
+    let b = root("b")?;
+    let left = page.element_ref(ElementQuery::children(&a))?;
+    let right = page.element_ref(ElementQuery::children(&b))?;
+    assert!(page
+        .clone()
+        .remove_elements([a.clone(), right.clone()])
+        .is_err());
+    assert!(page
+        .clone()
+        .replace_element(&right, Element::point())
+        .is_err());
+    let old = page.render()?;
+    let page = page.edit_elements(
+        [left.row_id(904), right.row_id(904)],
+        ElementEdit::point_size(12.)?,
+    )?;
+    let frame = page.render_for_picking()?;
+    for r in [left.row_id(904), right.row_id(904)] {
+        let width = old.drawn_element(&r)?.ink_bounds().unwrap().width();
+        assert!(
+            frame
+                .output()
+                .drawn_element(&r)?
+                .ink_bounds()
+                .unwrap()
+                .width()
+                > width * 2.
+        );
+        assert!(frame.elements().iter().any(|p| p.reference() == Some(&r)));
+    }
+    let retired = page.remove_elements([a, b])?;
+    assert!(retired.data_roles()?.is_empty());
+    assert!(retired.render_for_picking()?.elements().is_empty());
     Ok(())
 }

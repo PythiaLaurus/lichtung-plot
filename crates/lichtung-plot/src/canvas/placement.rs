@@ -252,25 +252,29 @@ fn panel_content_from_snapshot(snapshot: ElementSnapshot) -> crate::Result<Panel
                 super::element_panel::ElementPanelSource::new(el)?,
             ))))
         }
-        other => Ok(PanelContent(Payload::Plot(panel_host(other)?))),
+        other => Ok(PanelContent(Payload::Plot(panel_host(other, true)?))),
     }
 }
 
 /// Prepare a single direct declaration using Drawing's domain machinery.
 /// The public root is chosen before conversion to training content.
-pub(crate) fn panel_host(snapshot: ElementSnapshot) -> crate::Result<PlotDescription> {
+pub(crate) fn panel_host(
+    snapshot: ElementSnapshot,
+    layout_panel: bool,
+) -> crate::Result<PlotDescription> {
     let name = match &snapshot {
         ElementSnapshot::Layer(layer) => layer.get_name(),
         ElementSnapshot::Element(el) => el.get_name(),
     }
     .map(str::to_owned);
-    panel_host_named(snapshot, name)
+    panel_host_named(snapshot, name, layout_panel)
 }
 
 /// On replacement the installation's name, including anonymity, wins.
 pub(super) fn panel_host_named(
     snapshot: ElementSnapshot,
     name: Option<String>,
+    layout_panel: bool,
 ) -> crate::Result<PlotDescription> {
     let root = match &snapshot {
         ElementSnapshot::Layer(_) => PanelRoot::Layer,
@@ -295,7 +299,10 @@ pub(super) fn panel_host_named(
                     layer.elements[0].name = name;
                 }
             }
-            if !layer.from_read_element
+            // A Placement chooses local defaults at preparation time. Baking
+            // them in here would override a subsequent scientific child edit.
+            if layout_panel
+                && !layer.from_read_element
                 && !crate::orchestrator::elements_draw::layer_uses_data_bindings(layer)
                 && layer.transform.is_none()
             {

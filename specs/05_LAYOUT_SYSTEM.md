@@ -2679,12 +2679,39 @@ Installation preserves the declaration's original domain policy. Independent
 layers train under their assigned constraints, or at natural size for explicit
 object-fit. A borrowed projection uses the selected provider's original plot
 rectangle and axes. A placement does not add a projection supplier to its
-enclosing Canvas. Provider errors remain preparation errors. Once the target
+enclosing Canvas. Resolution of an implicit provider and checks that need
+trained ranges or keys occur during preparation. Once the target
 is resolved, the selected plan paints in its reserved position. The same
 viewport and inherited clips apply to picking, text metrics and outlines,
 and frozen fragments, including layer-level row selections. Live references
 use the installed occurrence; a placed reference or frozen fragment creates
 no declaration of its own.
+
+Scientific placement edits use the same transaction as direct grid and
+`LayoutRect` declarations. A property batch can span several nested mounts,
+including local content. Row overrides follow the original input key through
+independent training, a fully borrowed projection, or a single borrowed axis
+with an independently trained companion. The companion calculation does not
+install another copy of the layer. Text measurement, picking and frozen
+fragments observe the same edited declarations and member overrides.
+
+Replacing a layer requires a layer; replacing an element requires an element.
+Fixed scientific role children cannot be replaced, moved or removed. Replacing
+an authored child keeps its sibling position and name (including anonymity)
+and renews just that subtree. Only real siblings can move. After an edit the
+installed declaration determines whether to train or borrow; reading it back
+as a new snapshot must not change that decision. The placement retains its
+target, sizing, fit, projection source and axis choices. Incompatible options
+and statically invalid axis selections reject the transaction without running
+a layout, paint or conversion callback.
+
+Removing a scientific root retires the entire declaration, its inputs, frame
+and projection dependencies. The outer panel address and placement settings
+remain available for `replace_free_panel`. Remounting creates a new identity.
+A surviving live reference to a retired declaration or member, or a surviving
+placement targeting a retired frame, rejects the entire edit. Removing a frame
+and its dependents together is allowed. Previously frozen outputs continue
+to resolve the original occurrences.
 
 Editable Canvas placements of local `Element` content also retain their tree.
 `Canvas::elements` and `element_ref` select the root at the canonical panel

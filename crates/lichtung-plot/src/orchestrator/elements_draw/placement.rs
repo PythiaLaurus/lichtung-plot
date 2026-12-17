@@ -99,7 +99,7 @@ pub(super) fn emit(
         gaps: path_text::gap::Panel::default(),
         panel,
         carriers: &carriers,
-        members: MemberOverrides::default(),
+        members: MemberOverrides::new(source, None),
         primary: None,
         native: &polyline::Sources::new(&partitions),
         installed: std::collections::HashMap::new(),
@@ -122,4 +122,100 @@ pub(super) fn emit(
         operation.pick_collector.is_some(),
         ops,
     )
+}
+
+/// Check declaration-time facts only. Frozen ranges, category key lookup
+/// and conversions still belong to the successful preparation operation.
+pub(crate) fn validate_live_placement_axes(
+    host: &PlotDescription,
+    provider: &PlotDescription,
+    domain: super::StandaloneDomain,
+    axes: &crate::composition::ContentAxes,
+) -> Result<()> {
+    use crate::coordinates::AxisRef;
+    use crate::elements::overlay::{plot_axis_domain_kinds, AxisDomainKind};
+    let entry = &host.added_layers_spec()[0];
+    let defaults = [
+        axes.x.as_ref().unwrap_or(&AxisRef::X),
+        axes.y.as_ref().unwrap_or(&AxisRef::Y),
+    ];
+    let kinds = plot_axis_domain_kinds(provider);
+    let kind = |i: usize, axis: &AxisRef| -> Result<AxisDomainKind> {
+        let AxisRef::Secondary { side, index } = axis else {
+            return Ok(kinds[i]);
+        };
+        if provider.get_secondary_axis_spec(axis).is_none() {
+            return Err(Error::Data(
+                format!("missing secondary axis {side:?}[{index}]").into(),
+            ));
+        }
+        Ok(provider
+            .secondary_axis_temporal_kind(*side, *index)
+            .map_or(AxisDomainKind::Numeric, AxisDomainKind::Temporal))
+    };
+    let layer = entry.as_authored();
+    let base = layer.map(|layer| super::layer_base_transform(layer, true));
+    for (i, default) in defaults.into_iter().enumerate() {
+        if let super::StandaloneDomain::SingleAxis(side) = domain {
+            if (side == crate::layout::AxisSide::Bottom) != (i == 0) {
+                continue;
+            }
+        }
+        let axis = if let Some(base) = &base {
+            let Some(axis) = super::effective_transform_axis(base, i, default) else {
+                continue;
+            };
+            axis
+        } else {
+            default
+        };
+        let selected = kind(i, axis)?;
+        let source = if let Some(layer) = layer {
+            layer
+                .training_coordinate(i == 0)
+                .map(AxisDomainKind::from_axis_values)
+        } else {
+            entry
+                .as_scientific()
+                .map(|sci| plot_axis_domain_kinds(&sci.source)[i])
+        };
+        if let Some(source) = source {
+            if !matches!(selected, AxisDomainKind::None) && !source.compatible_with_host(selected) {
+                return Err(Error::Data(
+                    format!(
+                        "{} data is incompatible with the selected {} axis {axis:?}",
+                        source.describe(),
+                        selected.describe()
+                    )
+                    .into(),
+                ));
+            }
+        }
+    }
+    if let (Some(layer), Some(base)) = (layer, base) {
+        let mut check = |transform: &crate::coordinates::Transform2D| -> Result<()> {
+            for (i, default) in defaults.into_iter().enumerate() {
+                if let Some(axis) = super::effective_transform_axis(transform, i, default) {
+                    kind(i, axis)?;
+                }
+            }
+            Ok(())
+        };
+        if let crate::coordinates::DataClip::Path {
+            transform: Some(tf),
+            ..
+        } = &layer.clip
+        {
+            check(tf)?;
+        }
+        super::walk_authored_projected_elements(
+            &layer.elements,
+            &base,
+            |element, transform, _| {
+                check(transform)?;
+                super::visit_element_auxiliary_transforms(element, transform, &mut check)
+            },
+        )?;
+    }
+    Ok(())
 }
