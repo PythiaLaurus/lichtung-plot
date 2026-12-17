@@ -4034,17 +4034,15 @@ fn emit_element_captured(
             let child = &top.children[child_idx];
             let mut placement_frame = top.child_frame;
             placement_frame.component_plan = None;
-            placement_frame.component_text = None;
             if let Some(plan) = top.layout_plan {
                 let Some((shift, child_plan)) = plan.placement_for_child(child_idx) else {
                     continue;
                 };
-                placement_frame.local_origin.0 += shift.0;
-                placement_frame.local_origin.1 += shift.1;
+                placement_frame.shift_component(shift, &top.eff_tf, top.child_in_local)?;
                 if child.has_component_layout() {
                     placement_frame.component_plan = child_plan.nested_group_plan();
-                } else {
-                    placement_frame.component_text = child_plan.text_plan();
+                } else if let Some(text) = child_plan.text_plan() {
+                    placement_frame = placement_frame.with_component_text(Some(text));
                 }
             }
             let span_start = drawn_entries.len();
@@ -5043,17 +5041,15 @@ fn emit_element(
             let child = &top.children[child_idx];
             let mut placement_frame = top.child_frame;
             placement_frame.component_plan = None;
-            placement_frame.component_text = None;
             if let Some(plan) = top.layout_plan {
                 let Some((shift, child_plan)) = plan.placement_for_child(child_idx) else {
                     continue;
                 };
-                placement_frame.local_origin.0 += shift.0;
-                placement_frame.local_origin.1 += shift.1;
+                placement_frame.shift_component(shift, &top.eff_tf, top.child_in_local)?;
                 if child.has_component_layout() {
                     placement_frame.component_plan = child_plan.nested_group_plan();
-                } else {
-                    placement_frame.component_text = child_plan.text_plan();
+                } else if let Some(text) = child_plan.text_plan() {
+                    placement_frame = placement_frame.with_component_text(Some(text));
                 }
             }
             let viewport_clips = if top.layout_plan.is_some() {

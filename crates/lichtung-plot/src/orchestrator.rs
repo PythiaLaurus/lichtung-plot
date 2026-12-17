@@ -279,7 +279,7 @@ fn finish_selected_interior(
         })?;
         let extra_grid = crate::layout::panel::build_plot_grid_lines(
             source.grid_lines_spec(),
-            |index| source.grid_line_breaks(index),
+            |index| source.grid_line_input(index),
             &resolved,
             axes,
             |_| Some(&result),

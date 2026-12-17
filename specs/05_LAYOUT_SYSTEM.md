@@ -2863,11 +2863,23 @@ space, failing cleanly on insufficient stack instead of aborting. Cross-level
 forwards actual constraints while preserving logical size, baseline, ink,
 clips, origin and full descendant `ComponentChild` miss addresses, and
 returning a direct child group plan without `ctx.finish` remains rejected.
-Declarations are immutable and unchanged by measurement. Plot layers, overlays,
-markers and other old paths, marginal tracks, portable recipes, `PathText`
-children, responsive groups inside ordinary non-layout groups, and text inside
-ordinary non-layout groups reject this declaration explicitly rather than
-treating it as an ordinary group.
+An ordinary group used as a child is a single fixed drawing. Its explicit
+viewport, or otherwise its clipped ink, determines the space it requests.
+Its text leaves retain their own measured lines and relative positions as the
+parent moves the group. Layout offsets are expressed in the parent frame;
+the child's local transform acts on its contents, not on those offsets.
+A direct text child can instead reflow to the width assigned by the parent.
+A path label with its own `Path2D` and an explicit local transform is a
+fixed drawing, whether placed directly or inside an ordinary group. Reuse
+its measured glyphs, curve samples and occupied stations at the selected
+offset. Do not retrace the curve or wrap its text at the new width.
+Host-dependent carriers, visible-only selection, group repetition and
+carrier gaps require a scientific host. Declarations are immutable and
+unchanged by measurement.
+Plot layers, overlays, markers and other old paths, marginal tracks, portable
+recipes and responsive groups inside ordinary non-layout
+groups reject this declaration explicitly rather than treating it as an
+ordinary group.
 
 Python exposes the same native responsive component protocol through
 `Element.group(children).layout(layout)` and `lichtung_plot.layout`: the typing
@@ -3421,7 +3433,11 @@ exclusive targets; `at`/`box` are the short form of `Placement(item, …)` and
 reuse the same real placement options, `box` accepts CSS-pixel rectangles,
 `RectRef` and `BoxTarget`, and a complete `Placement` with `name=` registers its
 own declaration name. Duplicate targets and conflicting options reject even
-when explicitly supplied with their default values.
+when explicitly supplied with their default values. Python snapshots the
+Canvas version before constructing the shorthand `Placement` or converting
+panel target/options, so a reentrant conversion preserves inner edits, rejects
+the stale outer attachment, propagates its original exception unchanged, and
+releases retired callbacks after the mutable owner borrow ends.
 Move/remove targets accept one `str`/`PanelPath` or an ordered iterable; free
 edit selectors accept only `str`/`PanelPath`, and `before`/`after` name a free
 panel while `to` is `"above"` or `"below"`. Replacement accepts the same content
@@ -4124,6 +4140,13 @@ affecting the perpendicular axis. Attaching only `GridLines::minor` preserves
 built-in default major gridlines. Distinct explicit `GridLines` declarations are
 retained and emitted in declaration order without merging.
 
+Major gridlines accept standalone numeric, temporal and categorical `Axis`
+declarations. Temporal positions use the exact origin-relative window and
+the target's parallel span; a locator sees that target's owner. Categorical
+positions cover every distinct key's band center in the declared direction,
+independently of label selection and aliases. Neither path lays out labels.
+Minor gridlines require a numeric axis with enabled minor ticks.
+
 Beeswarm, Waterfall, Drawing and Heatmap accept the same grid sources and
 replacement rules. Even a blank Drawing can receive independent or borrowed
 grids without acquiring a frame, primary axes or gutters. Heatmap's built-in
@@ -4134,8 +4157,7 @@ keep their own source positions on the Heatmap's final plot area, without
 snapping to the target cells or changing their allocation. The usual
 pre-mark paint order means opaque fills can cover the grid.
 
-Supported sources are standalone continuous numeric `Axis` declarations and
-borrowed primary continuous numeric, temporal or categorical panel axes
+Borrowed sources include primary numeric, temporal or categorical panel axes
 (`Axis::from_panel(path, AxisRef::X | AxisRef::Y)`) plus ordinary numeric and
 temporal secondary panel axes (`AxisRef::secondary(side, index)`, converted or
 independent, including inherited rich exact ticks), on standalone `Plot`s and
@@ -4272,7 +4294,8 @@ Deleting a float releases its own target dependencies.
 the side option, while passing an `Element` without an explicit side rejects
 with a diagnostic directing the caller to `component_with`. Supported rail
 elements are local static geometry, real `Element::text` declarations
-(including top-level text, distinct from the bare `Text` type), groups, and
+(including top-level text, distinct from the bare `Text` type), standalone
+local path labels, groups, and
 recursive `Element::group.layout` responsive groups at any nesting depth;
 validation is iterative rather than call-stack recursive. `Plot::component_with`
 also accepts owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and
@@ -4284,8 +4307,8 @@ fill rules and styles, actual measured size, picking, generated rail identity
 and view reattachment. Geometry has no inherent side, so `Plot::component`
 rejects a bare geometry argument with the same missing-side diagnostic; the
 ndarray and Polars adapters accept owned or borrowed geometries through their
-existing forwarding. Images, markers,
-path text, custom callbacks, frozen fragments and faceted target plots are
+existing forwarding. Image elements, markers, host-dependent path labels,
+custom callbacks, frozen elements and faceted target plots are
 rejected explicitly. Nested scientific Canvas boards (including ordinary
 nested plot panels, not faceted plots) are supported without an added rail
 depth limit. Portable recipe capture (Full, Style, and Canvas Layout scopes)
@@ -4719,7 +4742,11 @@ image_rendering=...)` or `plot.component(Placement(...))`.
 The `at`/`box` form constructs one real `composition.Placement` and calls
 the native `Plot::component(Placement(...))` path; `at` and `box` are
 mutually exclusive with each other and with `side`/`gap`, while a complete
-`Placement` accepts no extra placement options. Native placement validation
+`Placement` accepts no extra placement options. Python snapshots the Plot
+version before constructing the shorthand `Placement` or converting rail gap
+and component options, so a reentrant conversion preserves inner edits, rejects
+the stale outer attachment, propagates its original exception unchanged, and
+releases retired callbacks after the mutable owner borrow ends. Native placement validation
 rejects reserved-slot targets, non-empty boundaries, `ElementRef` shorthand,
 faceted, Matrix or Marginal hosts and unsupported declarations with its existing
 errors; the binding performs no Python projection, measurement or callback

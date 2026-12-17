@@ -4,6 +4,7 @@ mod placement;
 
 use std::{cell::RefCell, rc::Rc};
 
+use crate::coordinates::space::{ComponentText, FixedGroupText};
 use crate::coordinates::{Affine2D, DataClip, Transform2D};
 use crate::data::InstanceId;
 use crate::elements::drawn::{
@@ -59,7 +60,7 @@ fn validate_responsive_children(root: &Element) -> Result<()> {
     let mut stack = Vec::new();
     fit::reserve_growth(&mut stack, 1, "responsive component validation stack")?;
     stack.push((root, true));
-    while let Some((el, allow_text)) = stack.pop() {
+    while let Some((el, responsive)) = stack.pop() {
         crate::operation::check()?;
         let ElementKind::Group { children } = &el.kind else {
             return Err(Error::Data(
@@ -69,7 +70,7 @@ fn validate_responsive_children(root: &Element) -> Result<()> {
         for (index, child) in children.iter().enumerate() {
             crate::operation::check()?;
             if child.has_component_layout() {
-                if !allow_text {
+                if !responsive {
                     return Err(Error::Data(
                         format!(
                             "nested responsive Element group layout inside non-layout group at child {index} is not supported"
@@ -87,23 +88,6 @@ fn validate_responsive_children(root: &Element) -> Result<()> {
                 continue;
             }
             match &child.kind {
-                ElementKind::Text { .. } if allow_text => {}
-                ElementKind::Text { .. } => {
-                    return Err(Error::Data(
-                        format!(
-                            "responsive Element group layout does not yet support text child {index} inside a nested group"
-                        )
-                        .into(),
-                    ));
-                }
-                ElementKind::PathText { .. } => {
-                    return Err(Error::Data(
-                        format!(
-                            "responsive Element group layout does not yet support path text child {index}"
-                        )
-                        .into(),
-                    ));
-                }
                 ElementKind::Custom { .. }
                 | ElementKind::Markers { .. }
                 | ElementKind::PixelImage { .. } => {
@@ -154,6 +138,11 @@ pub(crate) fn local_element_layer(el: Element) -> AuthoredLayer {
 }
 
 pub(crate) fn validate_plot_rail_element(el: &Element) -> Result<()> {
+    if !ElementPanelSource::accepts(el)? {
+        return Err(Error::Data(
+            "Plot component rails require standalone local elements".into(),
+        ));
+    }
     validate_component_declaration(el)?;
     validate_rail_kinds(el)
 }
@@ -165,8 +154,7 @@ pub(crate) fn validate_rail_kinds(el: &Element) -> Result<()> {
     while let Some(current) = stack.pop() {
         crate::operation::check()?;
         match &current.kind {
-            ElementKind::PathText { .. }
-            | ElementKind::ImageAsset { .. }
+            ElementKind::ImageAsset { .. }
             | ElementKind::PixelImage { .. }
             | ElementKind::Markers { .. }
             | ElementKind::Custom { .. }
@@ -608,6 +596,8 @@ struct ComponentCacheEntry {
 }
 
 pub(crate) struct ResponsivePanel {
+    // One sparse plan table for all ordinary descendants of this mount.
+    fixed_text: Option<Box<FixedGroupText>>,
     host_id: InstanceId,
     layout: SharedComponentLayout,
     requirements: Requirements,
@@ -1201,13 +1191,19 @@ impl ResponsivePanel {
     }
 }
 
+#[derive(Clone)]
+pub(crate) enum StaticText {
+    Label(ResolvedTextPlan),
+    Drawing(Rc<FixedGroupText>),
+}
+
 /// Post-census natural logical viewport or measured tight local ink of one standalone element.
 #[derive(Clone)]
 pub(crate) enum ElementPanelIntrinsics {
     Static {
         bounds: Option<Rect>,
         clip_to_viewport: bool,
-        text_plan: Option<ResolvedTextPlan>,
+        text_plan: Option<StaticText>,
         baseline: Option<f64>,
     },
     Responsive(Rc<ResponsivePanel>),
@@ -1335,8 +1331,10 @@ fn prepare_responsive_panel(
     request: &TextRequestContext<'_, '_>,
     operation: &OperationContext,
 ) -> Result<ResponsivePanel> {
-    let frame =
+    let fixed_text = RefCell::new(FixedGroupText::new());
+    let mut frame =
         crate::coordinates::space::FrameContext::local_only(LOCAL_MEASURE_SPAN, LOCAL_MEASURE_SPAN);
+    frame.component_text = Some(ComponentText::Measure(&fixed_text));
     let clip = PixelRect::new(0.0, LOCAL_MEASURE_SPAN, 0.0, LOCAL_MEASURE_SPAN);
     let mut stack = Vec::new();
     fit::reserve_growth(&mut stack, 1, "responsive component preparation stack")?;
@@ -1389,7 +1387,8 @@ fn prepare_responsive_panel(
                         .is_none()
                 }
             });
-        let panel = ResponsivePanel {
+        let mut panel = ResponsivePanel {
+            fixed_text: None,
             rigid_at_width,
             host_id: InstanceId::new(),
             layout: finished.layout,
@@ -1403,6 +1402,10 @@ fn prepare_responsive_panel(
             parent.child_requirements.push(child_req);
             parent.child_data.push(entry);
         } else {
+            let plans = fixed_text.into_inner();
+            if !plans.is_empty() {
+                panel.fixed_text = Some(Box::new(plans));
+            }
             return Ok(panel);
         }
     }
@@ -1504,7 +1507,7 @@ fn prepare_static_text(
     Ok(ElementPanelIntrinsics::Static {
         bounds,
         clip_to_viewport,
-        text_plan: Some(plan.without_analysis()),
+        text_plan: Some(StaticText::Label(plan.without_analysis())),
         baseline: metrics.baseline,
     })
 }
@@ -1560,10 +1563,12 @@ impl ElementPanelIntrinsics {
                 baseline: None,
             });
         }
-        let frame = crate::coordinates::space::FrameContext::local_only(
+        let fixed_text = RefCell::new(FixedGroupText::new());
+        let mut frame = crate::coordinates::space::FrameContext::local_only(
             LOCAL_MEASURE_SPAN,
             LOCAL_MEASURE_SPAN,
         );
+        frame.component_text = Some(ComponentText::Measure(&fixed_text));
         let clip = PixelRect::new(0.0, LOCAL_MEASURE_SPAN, 0.0, LOCAL_MEASURE_SPAN);
         let mut ops = Vec::new();
         emit_local_authored_layer(
@@ -1576,10 +1581,11 @@ impl ElementPanelIntrinsics {
             &mut ops,
         )?;
         let bounds = ops_ink_bounds(&ops, request, LOCAL_MEASURE_SPAN)?;
+        let plans = fixed_text.into_inner();
         Ok(Self::Static {
             bounds,
             clip_to_viewport: false,
-            text_plan: None,
+            text_plan: (!plans.is_empty()).then(|| StaticText::Drawing(Rc::new(plans))),
             baseline: None,
         })
     }
@@ -1833,11 +1839,18 @@ impl ElementPanelIntrinsics {
         }
     }
 
-    fn static_text_plan(&self) -> Option<&ResolvedTextPlan> {
-        match self {
-            Self::Static { text_plan, .. } => text_plan.as_ref(),
-            Self::Responsive(_) => None,
-        }
+    fn static_text_plan(&self) -> Option<ComponentText<'_>> {
+        let Self::Static {
+            text_plan: Some(text),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        Some(match text {
+            StaticText::Label(plan) => ComponentText::Leaf(plan),
+            StaticText::Drawing(plans) => ComponentText::Replay(plans),
+        })
     }
 }
 
@@ -1875,10 +1888,11 @@ fn emit_responsive_panel_plan(
     }
     let cell_left = cell.x0;
     let cell_top = root_size.1 - cell.y1;
-    let frame =
+    let mut frame =
         crate::coordinates::space::FrameContext::local_only(LOCAL_MEASURE_SPAN, root_size.1)
             .with_local_shift((cell_left - logical_origin.0, cell_top - logical_origin.1))
             .with_component_plan(Some(plan));
+    frame.component_text = panel.fixed_text.as_deref().map(ComponentText::Replay);
     let vp_clip = PixelRect::new(
         cell_left,
         cell_left + logical_size.0,
@@ -2134,10 +2148,10 @@ impl ElementPanelPlan {
         }
         let cell_left = cell.x0;
         let cell_top = root_size.1 - cell.y1;
-        let frame =
+        let mut frame =
             crate::coordinates::space::FrameContext::local_only(LOCAL_MEASURE_SPAN, root_size.1)
-                .with_local_shift((cell_left - bounds.left(), cell_top - bounds.top()))
-                .with_component_text(intrinsic.static_text_plan());
+                .with_local_shift((cell_left - bounds.left(), cell_top - bounds.top()));
+        frame.component_text = intrinsic.static_text_plan();
         let vp_clip = PixelRect::new(
             cell_left,
             cell_left + bounds.width(),

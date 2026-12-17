@@ -185,6 +185,13 @@ pub struct GridLines {
     minor: bool,
 }
 
+/// Extra validated state needed only for non-numeric or broken standalone rulers.
+#[derive(Clone)]
+pub(crate) enum GridInput {
+    Breaks(Vec<crate::coordinates::AxisInterval>),
+    NonNumeric(std::sync::Arc<AxisSource>),
+}
+
 impl GridLines {
     /// Major gridlines from `axis`. Replaces default major gridlines in the
     /// matching direction without affecting the perpendicular axis.
@@ -218,9 +225,8 @@ impl GridLines {
         self.minor
     }
 
-    /// Validate this gridline declaration by borrowing without cloning options or tick text.
-    /// Returns normalized axis breaks for standalone numeric axes (empty when none are configured).
-    pub(crate) fn validate_component(&self) -> Result<Vec<crate::coordinates::AxisInterval>> {
+    /// Validate before installation, without evaluating tick locators.
+    pub(crate) fn validate_component(&self) -> Result<Option<GridInput>> {
         let options = self.axis.get_options();
         if self.axis.borrowed_ref().is_some() {
             if options.has_borrowed_conflict() {
@@ -231,20 +237,22 @@ impl GridLines {
             if let Some(label) = &options.label {
                 label.validate_content("independent axis title")?;
             }
-            return Ok(Vec::new());
+            return Ok(None);
         }
-        let observed = self.axis.data().map(|data| &data.observed);
-        if matches!(observed, Some(super::Observed::Temporal(_)))
-            || (!options.patch.window_auto && options.temporal_window.is_some())
+        if matches!(
+            self.axis.data().map(|data| &data.observed),
+            Some(super::Observed::Temporal(_) | super::Observed::Categories(_))
+        ) || (!options.patch.window_auto && options.temporal_window.is_some())
         {
-            return Err(Error::Data(
-                "GridLines: temporal axes are not yet supported".into(),
-            ));
-        }
-        if matches!(observed, Some(super::Observed::Categories(_))) {
-            return Err(Error::Data(
-                "GridLines: categorical axes are not yet supported".into(),
-            ));
+            let source = self.axis.clone().admit()?;
+            if self.minor {
+                return Err(Error::Data(
+                    "GridLines::minor requires enabled minor ticks on a numeric axis".into(),
+                ));
+            }
+            return Ok(Some(GridInput::NonNumeric(
+                crate::data::source::source_arc(source)?,
+            )));
         }
         options
             .generation
@@ -308,6 +316,6 @@ impl GridLines {
                 }
             }
         }
-        Ok(breaks)
+        Ok((!breaks.is_empty()).then_some(GridInput::Breaks(breaks)))
     }
 }

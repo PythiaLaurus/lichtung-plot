@@ -370,7 +370,7 @@ pub struct PlotComponent {
 pub(crate) enum PlotComponentKind {
     GridLines {
         declaration: crate::coordinates::GridLines,
-        normalized_breaks: Vec<crate::coordinates::AxisInterval>,
+        input: Option<crate::coordinates::GridInput>,
     },
     Element {
         declaration: Box<crate::Element>,
@@ -747,11 +747,11 @@ impl TryFrom<crate::coordinates::GridLines> for PlotComponent {
     type Error = crate::Error;
 
     fn try_from(value: crate::coordinates::GridLines) -> crate::Result<Self> {
-        let normalized_breaks = value.validate_component()?;
+        let input = value.validate_component()?;
         Ok(Self {
             kind: PlotComponentKind::GridLines {
                 declaration: value,
-                normalized_breaks,
+                input,
             },
         })
     }
@@ -761,11 +761,11 @@ impl TryFrom<&crate::coordinates::GridLines> for PlotComponent {
     type Error = crate::Error;
 
     fn try_from(value: &crate::coordinates::GridLines) -> crate::Result<Self> {
-        let normalized_breaks = value.validate_component()?;
+        let input = value.validate_component()?;
         Ok(Self {
             kind: PlotComponentKind::GridLines {
                 declaration: value.clone(),
-                normalized_breaks,
+                input,
             },
         })
     }
@@ -1412,8 +1412,8 @@ pub(crate) enum ComponentOrder {
 #[derive(Clone, Default)]
 pub(crate) struct PlotGridLines {
     pub(crate) declarations: Vec<crate::coordinates::GridLines>,
-    /// Sparse normalized breaks `(declaration_index, breaks)` for standalone axes with breaks.
-    pub(crate) breaks: Vec<(usize, Vec<crate::coordinates::AxisInterval>)>,
+    /// Sparse validated inputs keyed by declaration order.
+    pub(crate) inputs: Vec<(usize, crate::coordinates::GridInput)>,
 }
 
 #[derive(Clone)]
@@ -2762,16 +2762,12 @@ impl PlotDescription {
             .map_or(&[], |grid| &grid.declarations)
     }
 
-    pub(crate) fn grid_line_breaks(&self, index: usize) -> &[crate::coordinates::AxisInterval] {
-        let Some(grid) = self.payload.grid_lines.as_deref() else {
-            return &[];
-        };
-        if grid.breaks.is_empty() {
-            return &[];
-        }
-        grid.breaks
+    pub(crate) fn grid_line_input(&self, index: usize) -> Option<&crate::coordinates::GridInput> {
+        let inputs = &self.payload.grid_lines.as_deref()?.inputs;
+        let slot = inputs
             .binary_search_by_key(&index, |(entry_index, _)| *entry_index)
-            .map_or(&[], |slot| &grid.breaks[slot].1)
+            .ok()?;
+        Some(&inputs[slot].1)
     }
 
     pub(crate) fn input_ref(&self) -> &PlotInput {

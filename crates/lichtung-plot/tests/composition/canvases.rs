@@ -1443,6 +1443,99 @@ fn plot_component_guide_rails_key_owners_by_rail_and_plot_occurrence() -> lichtu
 }
 
 #[test]
+fn responsive_layout_moves_a_fixed_group_without_reflowing_its_labels() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        coordinates::{Affine2D, Transform2D},
+        layout::{BadgeLayout, Rect},
+    };
+    // The child transform doubles its local anchor, never the parent's
+    // displacement when the stamp moves to the next line.
+    let scaled = Transform2D::local().after(Affine2D::scale(2., 2.)?);
+    let stamp = Element::group([
+        Element::text("I").at((4., 8.), scaled)?,
+        Element::text("Wide").at((8., 36.), Transform2D::local())?,
+    ])
+    .viewport(Rect::new(0., 0., 64., 48.)?);
+    let badge = Element::group([red(0., 0.)?, stamp]).layout(BadgeLayout)?;
+    let page = grid_panel(badge, flat_theme()?)?;
+    let wide = page.clone().width(80).render_for_picking()?;
+    let narrow = page.width(64).render()?;
+    let mut widths = Vec::new();
+    for id in wide.elements().iter().filter_map(|hit| hit.reference()) {
+        let Ok(metrics) = wide.output().text_metrics(id) else {
+            continue;
+        };
+        let a = metrics.page_logical_bounds().unwrap();
+        let b = narrow.text_metrics(id)?.page_logical_bounds().unwrap();
+        assert_px(a.left() - b.left(), 16.);
+        assert_px(b.top() - a.top(), 12.);
+        assert_px(a.width(), b.width());
+        widths.push(b.width());
+    }
+    assert_eq!(widths.len(), 2);
+    assert!(widths[0] < widths[1]);
+    Ok(())
+}
+
+#[test]
+fn local_path_label_keeps_its_curve_when_the_layout_wraps() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::Transform2D,
+        elements::{ElementRole, Path2D},
+        layout::{BadgeLayout, Rect},
+        text::PathAlign,
+    };
+    let curve = Path2D::new()
+        .move_to(0., 36.)?
+        .quad_to(60., 12., 120., 36.)?;
+    let label = Element::pathtext(curve, "Arch")
+        .align(PathAlign::Center)
+        .bend(true);
+    let top = ComponentOptions::side(AxisSide::Top);
+    // An implicit, host-dependent guide is not a local drawing.
+    assert!(rail_plot()
+        .component_with(Element::from(label.clone()), top)
+        .is_err());
+    let local = Element::from(label.transform(Transform2D::local()));
+    let rail = rail_plot()
+        .component_with(local.clone(), top)?
+        .render_for_picking()?;
+    let id = rail
+        .elements()
+        .iter()
+        .find(|e| e.role() == ElementRole::PathText)
+        .unwrap()
+        .reference()
+        .unwrap();
+    let measured = rail.output().text_metrics(id)?;
+    let path = measured.path().unwrap();
+    assert!(path.length() > 120. && !path.units().is_empty());
+    let badge = Element::group([red(0., 0.)?, local.viewport(Rect::new(0., 0., 120., 48.)?)])
+        .layout(BadgeLayout)?;
+    let page = grid_panel(badge, flat_theme()?)?;
+    let wide = page.clone().width(136).render_for_picking()?;
+    let narrow = page.width(120).render()?;
+    let id = wide
+        .elements()
+        .iter()
+        .find(|e| e.role() == ElementRole::PathText)
+        .unwrap()
+        .reference()
+        .unwrap();
+    let a = wide.output().text_metrics(id)?;
+    let b = narrow.text_metrics(id)?;
+    let a = a.path().unwrap();
+    let b = b.path().unwrap();
+    assert_eq!(a.interval(), path.interval());
+    assert_eq!(a.interval(), b.interval());
+    for ((x, y), (u, v)) in a.page_samples().into_iter().zip(b.page_samples()) {
+        assert!((x - u - 16.).abs() < 0.001 && (v - y - 12.).abs() < 0.001);
+    }
+    Ok(())
+}
+
+#[test]
 fn responsive_nested_group_wraps_and_reports_real_miss_chain() -> lichtung_plot::Result<()> {
     use super::assets::sample;
     use lichtung_plot::{

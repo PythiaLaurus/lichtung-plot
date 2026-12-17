@@ -154,8 +154,16 @@ during that synchronous call on the originating thread; stale contexts and
 cross-host or cross-round plans/placements reject explicitly, original Python
 exceptions propagate unchanged, copies and overwrites manage callback roots
 independently, and frozen `Output` or `PickFrame` neither retain nor re-run the
-layout. Non-group elements, nested responsive groups, `PathText`, nested text,
-Plot layers/overlays, `LegendSymbol.build` and recipes reject responsive groups.
+layout. A responsive group can directly contain other responsive groups.
+Place a text child directly in the layout to let it wrap. To keep an icon
+and its labels together, put them in an ordinary group: the layout moves
+that drawing as a unit, using its viewport or its visible ink bounds.
+For a label on a curve, use `Element.pathtext(path, "North", transform="local")`
+with a `Path2D`. The layout moves the curve and its glyphs together, even
+when the label moves to the next row. You can also place it on a Plot rail.
+An ordinary group cannot contain a responsive group.
+Plot layers/overlays, `LegendSymbol.build` and recipes do not support
+responsive layouts.
 
 `coordinates.Ticks.major(axis)` and `Ticks.minor(axis)` capture standalone
 major/minor tick bands (with `show_labels(bool)`) for Canvas panels.
@@ -188,7 +196,12 @@ explicitly rejected in composition (see `specs/05_LAYOUT_SYSTEM.md`).
 gridlines from independent or borrowed axes (`get_axis()` returns the original
 declaration with the same generic type and `is_minor` is read-only). Attach one
 with `plot.component(component)`, which returns the same plot, and read the live
-declarations in order through `plot.get_grid_lines()`. They use the native
+declarations in order through `plot.get_grid_lines()`. Major gridlines accept
+numeric, time and category axes. For example,
+`plot.component(GridLines.major(Axis.bottom(values=dates)))` uses the dates'
+own range without changing the plot's x limits. A category axis draws a line
+at every band center, even when only some labels are shown. Minor gridlines
+require a numeric axis with minor ticks enabled. They use the native
 gridline path, so unsupported targets and types report native errors, callbacks
 stay with real plot/Canvas/readback roots, and tick formatters are never called.
 

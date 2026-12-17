@@ -647,6 +647,27 @@ impl Transform2D {
 /// Host category key-to-axis-coordinate entry (`original key -> host tick/cell center`).
 pub(crate) type HostCategoryMap = [(crate::data::RawKey, f64)];
 
+/// Fixed drawings keep the selected plans by leaf, independent of which
+/// children the parent actually places. Path glyphs and stations are relative
+/// to one pivot, so retain that command (including a suppressed result).
+pub(crate) enum FixedText {
+    Label(crate::layout::ResolvedTextPlan),
+    Path {
+        placed: Option<Box<crate::render::backend::PlacedText>>,
+        height: f64,
+        size: f64,
+    },
+}
+
+pub(crate) type FixedGroupText = std::collections::HashMap<crate::data::InstanceId, FixedText>;
+
+#[derive(Clone, Copy)]
+pub(crate) enum ComponentText<'a> {
+    Leaf(&'a crate::layout::ResolvedTextPlan),
+    Measure(&'a std::cell::RefCell<FixedGroupText>),
+    Replay(&'a FixedGroupText),
+}
+
 /// Resolved top-down CSS-pixel frame context for projecting [`Transform2D`] values.
 #[derive(Clone, Copy)]
 pub(crate) struct FrameContext<'a> {
@@ -674,7 +695,7 @@ pub(crate) struct FrameContext<'a> {
     pub(crate) default_x_axis: Option<&'a AxisRef>,
     pub(crate) default_y_axis: Option<&'a AxisRef>,
     pub(crate) component_plan: Option<&'a crate::layout::ComponentPlan>,
-    pub(crate) component_text: Option<&'a crate::layout::ResolvedTextPlan>,
+    pub(crate) component_text: Option<ComponentText<'a>>,
 }
 
 impl<'a> FrameContext<'a> {
@@ -748,6 +769,36 @@ impl<'a> FrameContext<'a> {
         self
     }
 
+    /// A layout places an already measured drawing. Its offset is a vector
+    /// in the parent's frame, not an input to the child's local transform.
+    pub(crate) fn shift_component(
+        &mut self,
+        mut shift: (f64, f64),
+        parent: &Transform2D,
+        local: bool,
+    ) -> Result<()> {
+        if !local && (parent.is_blended() || !parent.before.is_empty() || !parent.after.is_empty())
+        {
+            let frame = Self::local_only(self.figure_width, self.figure_height);
+            let project = |pt| {
+                parent
+                    .resolve_css(pt, &frame)
+                    .ok_or_else(|| Error::Render("non-finite local component transform".into()))
+            };
+            let (x, y) = project((0., 0.))?;
+            let (u, v) = project(shift)?;
+            shift = (u - x, v - y);
+        }
+        self.local_shift.0 += shift.0;
+        self.local_shift.1 += shift.1;
+        if !self.local_shift.0.is_finite() || !self.local_shift.1.is_finite() {
+            return Err(Error::Render(
+                "local component displacement overflow".into(),
+            ));
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub(crate) fn without_local_shift(mut self) -> Self {
         self.local_shift = (0.0, 0.0);
@@ -780,7 +831,7 @@ impl<'a> FrameContext<'a> {
         mut self,
         plan: Option<&'a crate::layout::ResolvedTextPlan>,
     ) -> Self {
-        self.component_text = plan;
+        self.component_text = plan.map(ComponentText::Leaf);
         self
     }
 

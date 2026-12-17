@@ -108,7 +108,10 @@ Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与�
 `plot.inset(child, *, rect, connectors=False, source_window=None)` 将另一张同精确族 `Plot` 快照到本图最终科学绘图区内，并返回原父 `Plot`。裸 `(left, top, width, height)` 四元组为父绘图区比例；固定 CSS 像素须传 `layout.LayoutRect.pixels(...)`（也可用 `LayoutRect.fraction(...)`）。`connectors=True` 将源区域边框连到插图；省略 `source_window` 时，仅在父子两轴确实对应的情况下由原生基础从子图当次实际窗推断父图标框。传入 `coordinates.AxisWindow2D(x=(lo, hi), y=(lo, hi))` 作为 `source_window`，在父图数据坐标中标出明确区域且不改子图窗口；其数值／日期／时刻／时长端点的有类型解析、只读 `x`/`y` 回读与校验复用原生轴值逻辑（保留纳秒、时区元数据与 fold）。子图地址为 `PanelPath.root().inset(index)`（递归嵌套按声明顺序追加 `.inset(...)`），`PanelPath.inset(index)` 按现有非负整数协议接受 `SupportsIndex`。子图文字度量／轮廓、元素发现／读回／编辑、投影、拾取、嵌套与重复挂载均通过该真实 `PanelPath` 解析。插入时快照子图配置及回调／投影根，不保留外部子 `Plot` 对象；之后修改子图、复制、GC 与可重入输入转换保持隔离和原子性，原 Python 异常原样传播，冻结输出只保留生效自定义投影根。facet、Matrix、Marginal 父子图及配方导出明确拒绝插图；facet/target 与便携配方插图选项暂不暴露。
 
 `Element.group(children).layout(layout)` 可为 Canvas 网格、分割或自由板中的独立局部组合，也可为作为 Plot 组件边轨附加的根 `Element.group` 附加响应组件布局：既可使用内置 `layout.BadgeLayout()`，也可传入任意满足 `layout.ComponentLayout` 类型 `Protocol` 的用户自定义实现。`intrinsic(ctx)` 通过 `ctx.child(i)` 读取子项并返回 `layout.Requirements(hard, preferred, width_dependent)`；`measure(ctx, constraints)` 接收 `layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`，通过 `ctx.child(i)`、`measure_child(i, constraints)`、`place(i, (x, y))`、`finish(size, placements)` 或 `miss`／`miss_child` 返回原生 `layout.ComponentPlan`（保留 `size`、`baseline`、`ink`、`clips`）或带真实地址的 `layout.ComponentFitMiss`。`ctx.check_size(size)` 可在消费放置项前检查尺寸约束。
-上下文仅在当前同步调用与所属线程有效；过期上下文、跨宿主或跨轮次的计划与 placement 会明确拒绝，原始 Python 异常原样传播，复制与替换各自释放回调根，冻结后的 `Output`／`PickFrame` 不保活也不重跑布局。非组元素、嵌套响应组、`PathText`、嵌套文字、Plot 图层／叠加、`LegendSymbol.build` 与配方均显式拒绝响应组。
+上下文仅在当前同步调用与所属线程有效；过期上下文、跨宿主或跨轮次的计划与 placement 会明确拒绝，原始 Python 异常原样传播，复制与替换各自释放回调根，冻结后的 `Output`／`PickFrame` 不保活也不重跑布局。
+响应组可直接嵌套响应组。要让文字随可用宽度换行，直接将文字交给布局。要让图标和标签保持相对位置，可先把它们放进普通组；布局按该组的视口或可见墨迹框整体摆放。
+沿曲线排字时，用 `Element.pathtext(path, "北", transform="local")` 指定一条独立的 `Path2D`。换行时曲线和字形一起移动，也可以把这类标签直接放在 Plot 边轨上。
+普通组内不能再嵌入响应组。Plot 图层／叠加、`LegendSymbol.build` 与配方不支持响应布局。
 
 `coordinates.Ticks.major(axis)` 与 `Ticks.minor(axis)` 捕获可单独放入 Canvas
 面板的主／次刻度带（可用 `show_labels(bool)` 控制标签）。
@@ -132,7 +135,10 @@ Canvas 每次布局重新解析，供方回调仍只由原锚保活，已冻结�
 `coordinates.GridLines.major(axis)` 与 `GridLines.minor(axis)` 从独立轴或借用轴捕获
 Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 只读）。用
 `plot.component(component)` 附加（返回同一 Plot），再通过 `plot.get_grid_lines()`
-按声明顺序读回存活组件。它们走原生网格线通路：不支持的目标与类型报告原生错误，
+按声明顺序读回存活组件。主网格可用数值、时间和类别轴。例如
+`plot.component(GridLines.major(Axis.bottom(values=dates)))` 用日期自身的范围
+定位，不改原图的 x 窗。类别轴在每个类别带中心画线，即使只显示部分标签。
+次网格要求数值轴已启用次刻度。网格线走原生通路：不支持的目标与类型报告原生错误，
 回调由真实 Plot／Canvas／读回根保活，且不调用刻度格式器。
 
 `plot.component(item, *, side=None, gap=None)` 也可附加受支持的本地 `Element`、

@@ -633,6 +633,38 @@ impl PyCanvasOwner {
         result
     }
 
+    fn commit_panel_placement(
+        slf: &Bound<'_, Self>,
+        expected: Arc<Canvas>,
+        placement: PanelPlacement,
+        mut incoming: RootCapture,
+    ) -> PyResult<()> {
+        let mut placement = Some(placement);
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            owner.check_structure_version(&expected)?;
+            drop(expected);
+            let has_projection = !incoming.projection_roots.is_empty();
+            let count = incoming.scoped.len() + usize::from(has_projection);
+            owner
+                .roots
+                .try_reserve(count)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            let canvas = owner.native.as_mut().ok_or_else(cleared_owner)?;
+            let placement = placement
+                .take()
+                .expect("prepared placement is committed once");
+            let path = Arc::make_mut(canvas)
+                .place_panel_placement(placement)
+                .map_err(crate::native_error)?;
+            owner.roots.install(&PanelAnchor::Free(path), &mut incoming);
+            Ok(())
+        })();
+        drop(placement);
+        drop(incoming);
+        result
+    }
+
     fn commit_free_replacement(
         slf: &Bound<'_, Self>,
         expected: Arc<Canvas>,
@@ -1204,16 +1236,18 @@ impl PyCanvasOwner {
         })
     }
 
-    #[pyo3(signature = (target, plot, *, row_span=1, column_span=1, overwrite=false))]
+    #[pyo3(signature = (target, plot, *, row_span, column_span, overwrite=false))]
     fn panel(
         slf: &Bound<'_, Self>,
         target: &Bound<'_, PyAny>,
         plot: &Bound<'_, PyPlotOwner>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] row_span: usize,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] column_span: usize,
+        row_span: &Bound<'_, PyAny>,
+        column_span: &Bound<'_, PyAny>,
         overwrite: bool,
     ) -> PyResult<()> {
         let expected = Self::current_native(slf)?;
+        let row_span = crate::input::numeric_argument::<usize>(row_span)?;
+        let column_span = crate::input::numeric_argument::<usize>(column_span)?;
         let target = PanelTarget::parse(target, row_span, column_span)?;
         let (plot, roots) = plot.try_borrow()?.snapshot_embed(slf.py())?;
         let content = all_families!(call_configs, plot.as_ref(), config => PanelContent::from(&config.native));
@@ -1237,7 +1271,7 @@ impl PyCanvasOwner {
         Self::place_content(slf, expected, target, content, roots, overwrite)
     }
 
-    #[pyo3(signature = (target, title, body, unset, *, row_span=1, column_span=1, overwrite=false))]
+    #[pyo3(signature = (target, title, body, unset, *, row_span, column_span, overwrite=false))]
     #[expect(
         clippy::too_many_arguments,
         reason = "text content and its placement options are independent"
@@ -1248,11 +1282,13 @@ impl PyCanvasOwner {
         title: &Bound<'_, PyAny>,
         body: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] row_span: usize,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] column_span: usize,
+        row_span: &Bound<'_, PyAny>,
+        column_span: &Bound<'_, PyAny>,
         overwrite: bool,
     ) -> PyResult<()> {
         let expected = Self::current_native(slf)?;
+        let row_span = crate::input::numeric_argument::<usize>(row_span)?;
+        let column_span = crate::input::numeric_argument::<usize>(column_span)?;
         let target = PanelTarget::parse(target, row_span, column_span)?;
         let title = values::text_intent(title, unset, unset, unset)?.native;
         let body = values::text_intent(body, unset, unset, unset)?.native;
@@ -1268,22 +1304,24 @@ impl PyCanvasOwner {
         )
     }
 
-    #[pyo3(signature = (target, content, *, row_span=1, column_span=1, overwrite=false))]
+    #[pyo3(signature = (target, content, *, row_span, column_span, overwrite=false))]
     fn panel_native_content(
         slf: &Bound<'_, Self>,
         target: &Bound<'_, PyAny>,
         content: &Bound<'_, PyAny>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] row_span: usize,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] column_span: usize,
+        row_span: &Bound<'_, PyAny>,
+        column_span: &Bound<'_, PyAny>,
         overwrite: bool,
     ) -> PyResult<()> {
         let expected = Self::current_native(slf)?;
+        let row_span = crate::input::numeric_argument::<usize>(row_span)?;
+        let column_span = crate::input::numeric_argument::<usize>(column_span)?;
         let target = PanelTarget::parse(target, row_span, column_span)?;
         let (panel_content, roots) = native_panel_content(slf.py(), content)?;
         Self::place_content(slf, expected, target, panel_content, roots, overwrite)
     }
 
-    #[pyo3(signature=(target, source, *, width=None, height=None, fit, position, image_rendering, row_span=1, column_span=1, overwrite=false))]
+    #[pyo3(signature=(target, source, *, width=None, height=None, fit, position, image_rendering, row_span, column_span, overwrite=false))]
     #[expect(
         clippy::too_many_arguments,
         reason = "fixed content and its independent sizing and grid placement options"
@@ -1292,16 +1330,24 @@ impl PyCanvasOwner {
         slf: &Bound<'_, Self>,
         target: &Bound<'_, PyAny>,
         source: &Bound<'_, PyAny>,
-        #[pyo3(from_py_with=crate::input::numeric_argument)] width: Option<f64>,
-        #[pyo3(from_py_with=crate::input::numeric_argument)] height: Option<f64>,
+        width: Option<&Bound<'_, PyAny>>,
+        height: Option<&Bound<'_, PyAny>>,
         fit: &str,
         position: &Bound<'_, PyAny>,
         image_rendering: &str,
-        #[pyo3(from_py_with=crate::input::numeric_argument)] row_span: usize,
-        #[pyo3(from_py_with=crate::input::numeric_argument)] column_span: usize,
+        row_span: &Bound<'_, PyAny>,
+        column_span: &Bound<'_, PyAny>,
         overwrite: bool,
     ) -> PyResult<()> {
         let expected = Self::current_native(slf)?;
+        let width = width
+            .map(crate::input::numeric_argument::<f64>)
+            .transpose()?;
+        let height = height
+            .map(crate::input::numeric_argument::<f64>)
+            .transpose()?;
+        let row_span = crate::input::numeric_argument::<usize>(row_span)?;
+        let column_span = crate::input::numeric_argument::<usize>(column_span)?;
         let target = PanelTarget::parse(target, row_span, column_span)?;
         let image = values::composition::panel_image(
             source,
@@ -1370,8 +1416,8 @@ impl PyCanvasOwner {
     fn panel_free_fixed(
         slf: &Bound<'_, Self>,
         source: &Bound<'_, PyAny>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f64>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] height: Option<f64>,
+        width: Option<&Bound<'_, PyAny>>,
+        height: Option<&Bound<'_, PyAny>>,
         fit: &str,
         position: &Bound<'_, PyAny>,
         image_rendering: &str,
@@ -1379,6 +1425,12 @@ impl PyCanvasOwner {
         name: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         let expected = Self::current_native(slf)?;
+        let width = width
+            .map(crate::input::numeric_argument::<f64>)
+            .transpose()?;
+        let height = height
+            .map(crate::input::numeric_argument::<f64>)
+            .transpose()?;
         let target = PanelTarget::free(rect, name)?;
         let image = values::composition::panel_image(
             source,
@@ -1405,41 +1457,37 @@ impl PyCanvasOwner {
         placement: &Bound<'_, super::composition::PyPlacement>,
         name: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let name = parse_panel_name(name)?;
         let expected = Self::current_native(slf)?;
+        let name = parse_panel_name(name)?;
         let (native, roots, projection_roots, supplier_projection_roots) =
             placement.try_borrow()?.snapshot_canvas(slf.py())?;
         let placement = match name {
             Some(name) => PanelPlacement::named(name, native).map_err(crate::native_error)?,
             None => PanelPlacement::new(native),
         };
-        let mut incoming = placement_capture(roots, projection_roots, supplier_projection_roots);
-        let result = (|| {
-            let mut owner = slf.try_borrow_mut()?;
-            {
-                let current = owner.native.as_ref().ok_or_else(cleared_owner)?;
-                if !Arc::ptr_eq(current, &expected) {
-                    return Err(PyRuntimeError::new_err(
-                        "canvas changed during configuration preparation; the stale edit was not committed",
-                    ));
-                }
-            }
-            drop(expected);
-            let has_projection = !incoming.projection_roots.is_empty();
-            let count = incoming.scoped.len() + usize::from(has_projection);
-            owner
-                .roots
-                .try_reserve(count)
-                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            let canvas = owner.native.as_mut().ok_or_else(cleared_owner)?;
-            let path = Arc::make_mut(canvas)
-                .place_panel_placement(placement)
-                .map_err(crate::native_error)?;
-            owner.roots.install(&PanelAnchor::Free(path), &mut incoming);
-            Ok(())
-        })();
-        drop(incoming);
-        result
+        let incoming = placement_capture(roots, projection_roots, supplier_projection_roots);
+        Self::commit_panel_placement(slf, expected, placement, incoming)
+    }
+
+    #[pyo3(signature = (prepare, name=None))]
+    fn panel_placement_prepare(
+        slf: &Bound<'_, Self>,
+        prepare: &Bound<'_, PyAny>,
+        name: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let expected = Self::current_native(slf)?;
+        let placement = prepare.call0()?;
+        let name = parse_panel_name(name)?;
+        let (native, roots, projection_roots, supplier_projection_roots) = placement
+            .extract::<PyRef<'_, super::composition::PyPlacement>>()?
+            .snapshot_canvas(py)?;
+        let placement = match name {
+            Some(name) => PanelPlacement::named(name, native).map_err(crate::native_error)?,
+            None => PanelPlacement::new(native),
+        };
+        let incoming = placement_capture(roots, projection_roots, supplier_projection_roots);
+        Self::commit_panel_placement(slf, expected, placement, incoming)
     }
 
     fn name_panel(

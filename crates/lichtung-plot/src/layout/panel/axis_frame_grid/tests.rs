@@ -106,7 +106,7 @@ fn run_grid(
     let resolved = vec![PreparedGridLineSource::Standalone; decls.len()];
     build_plot_grid_lines(
         decls,
-        |_| &[],
+        |_| None,
         &resolved,
         plan,
         |_| None,

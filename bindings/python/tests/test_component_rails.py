@@ -835,6 +835,65 @@ def test_rail_subtree_view_and_axis_survive_mixed_compaction_and_reattach():
     assert locator() is None
 
 
+def test_placement_shorthand_reentry_keeps_inner_edit_and_original_error() -> None:
+    host = chart()
+    calls = []
+
+    class Reentrant:
+        def __float__(self):
+            calls.append("convert")
+            host.title("inner")
+            return 30.0
+
+    with pytest.raises(RuntimeError, match="stale"):
+        host.component(Text("outer"), box=(Reentrant(), 0.0, 250.0, 250.0))
+    assert calls == ["convert"]
+    assert host.get_title() == Text("inner")
+    assert host.get_components() == ()
+
+    with pytest.raises(RuntimeError, match="stale"):
+        host.component(Text("outer"), side="top", gap=Reentrant())
+    assert calls == ["convert", "convert"]
+    assert host.get_title() == Text("inner")
+    assert host.get_components() == ()
+
+    failure = LookupError("original conversion failure")
+
+    class Failing:
+        def __float__(self):
+            host.title("inner error")
+            raise failure
+
+    with pytest.raises(LookupError) as caught:
+        host.component(Text("outer"), at=(0.0, 0.0), width=Failing())
+    assert caught.value is failure
+    assert host.get_title() == Text("inner error")
+    assert host.get_components() == ()
+
+    page = Canvas.grid(1, 1)
+    page.title("seed")
+
+    class CanvasConvert:
+        def __float__(self):
+            page.title("inner")
+            return 30.0
+
+    with pytest.raises(RuntimeError, match="stale"):
+        page.panel(chart(), at=(0.0, 0.0), width=CanvasConvert(), height=30.0)
+    assert page.get_title() == Text("inner")
+    assert page.free_panels() == ()
+
+    class Index:
+        def __index__(self):
+            page.title("span inner")
+            return 1
+
+    with pytest.raises(RuntimeError, match="stale"):
+        page.panel(0, 0, chart(), row_span=Index())
+    assert page.get_title() == Text("span inner")
+    assert page.slots() == ()
+
+
 def test_callback_free_inset_accepts_its_first_layout_after_copy():
     inset = chart().component(Element.text("before").name("slot"), side="top")
     host = chart().size(850, 600).inset(inset, rect=(.1, .1, .8, .8)).copy()

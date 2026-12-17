@@ -268,9 +268,14 @@ group attached as a Plot component rail using built-in
 valid only for that synchronous invocation on the originating thread, produce
 real native plans and addressed fit misses without Python re-simulation,
 preserve original Python exceptions, release on replacement/overwrite and are
-never retained or re-invoked by frozen `Output` or `PickFrame`. Non-groups,
-nested responsive groups, `PathText`, nested text, Plot layers/overlays,
-`LegendSymbol.build` and recipes reject responsive groups explicitly.
+never retained or re-invoked by frozen `Output` or `PickFrame`. A responsive
+group can directly contain another responsive group. Put a label directly in
+the layout to let it wrap, or group it with an icon in an ordinary group to
+keep their positions fixed. An ordinary group cannot host a responsive layout
+on a descendant. A path label on its own `Path2D` with `transform="local"`
+moves as a fixed drawing in a responsive group or on a Plot rail.
+Plot layers/overlays, `LegendSymbol.build`
+and recipes do not support responsive layouts.
 
 `with Theme.context(theme): ...` sets the default for new figures in that
 Python context. Plot and Canvas expose separate `theme` and `default_theme`
@@ -757,7 +762,9 @@ plot gridline components from independent or borrowed axes; `get_axis()` returns
 the original axis declaration with the same generic type and `is_minor` is
 read-only. Attach one with `plot.component(component)`, which returns the same
 plot, and read the live declarations in declaration order as a tuple through
-`plot.get_grid_lines()`. Unsupported types, sources, families and faceted or
+`plot.get_grid_lines()`. Major lines follow numeric, time or category axes,
+including every category band when labels are sparse. Minor lines require a
+numeric axis with enabled minor ticks. Unsupported types, sources, families and faceted or
 non-Cartesian plots report explicit errors; callbacks follow the real plot,
 copy, Canvas placement and readback roots, and gridlines never call tick
 formatters.
