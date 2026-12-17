@@ -76,7 +76,10 @@ before training. A targeted guide keeps the exact declared cell when read
 back as an element. Replacing the underlying plot reattaches these parent
 requests, including native edits, to the new occurrence. An independent
 `get_panel` snapshot omits parent guides and local axis overrides owned by
-the composite. An invalid guide address fails preparation.
+the composite. Guide ownership follows the installed layer slots: removing
+one retires it, and replacing a drawing's primary after a guide was mounted
+does not transfer the new layer to the composite. An invalid guide address
+fails preparation.
 
 `Fixed` requests both primary raw domains, `FreeX` only y, `FreeY` only x
 and `Free` neither. The normal Canvas Domain protocol checks participating

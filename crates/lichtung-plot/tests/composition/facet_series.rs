@@ -178,3 +178,29 @@ fn targeted_edits_follow_the_key_across_replacement_and_mounting() -> Result<()>
         .is_err());
     Ok(())
 }
+
+#[test]
+fn replacing_a_drawing_primary_after_a_guide_keeps_it_on_the_child() -> Result<()> {
+    use lichtung_plot::elements::{GuideSpec, LayerSlot};
+
+    let drawing = Plot::line(N::new("x", [1., 2.]), N::new("y", [2., 3.])).into_drawing();
+    let points = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [3., 2.]));
+    let donor = points.read_element(&points.element_ref(ElementQuery::root())?)?;
+    let path = PanelPath::root().facet("A");
+    let roots = ElementQuery::root().panel(path.clone());
+    let series = Plot::facet_series([("A", drawing)], FacetLayout::row())?
+        .guide(GuideSpec::vertical(1.5).facet("A"));
+    let primary = series.element_ref(roots.clone().slot(LayerSlot::Primary))?;
+    let changed = series.replace_element(&primary, donor)?;
+    let child = changed.get_panel(&path)?;
+    assert_eq!(child.elements(ElementQuery::root())?.len(), 1);
+    child.preflight()?;
+    let remounted = changed.replace_panel(&path, &points)?;
+    assert_eq!(remounted.elements(roots.clone())?.len(), 2);
+    let guide = remounted.elements(roots.clone())?[1].clone();
+    let cleared = remounted
+        .remove_elements([guide])?
+        .replace_panel(&path, child)?;
+    assert_eq!(cleared.elements(roots)?.len(), 1);
+    Ok(())
+}

@@ -103,7 +103,7 @@ impl FacetPositions {
     pub(super) fn validate_axes(&self, index: usize, plot: &PlotDescription) -> Result<()> {
         if let Some(edits) = self.edits.get(&index) {
             let axes = plot.local_axis_overrides_spec();
-            for (target, axis, options) in &axes[axes.len() - edits.axes..] {
+            for (target, axis, options) in &axes[edits.child_axis_count(plot)?..] {
                 crate::builder::validate_axis_in_entry(plot, target, axis, options).map_err(
                     |e| e.with_prefix(&format!("facet {:?} {axis:?}", self.cells[index].cell)),
                 )?;
@@ -124,21 +124,34 @@ impl FacetPositions {
 /// element edits and removals therefore participate in later replacement.
 #[derive(Clone, Default)]
 pub(super) struct PanelEdits {
-    first_guide: Option<usize>,
+    // Slots grow monotonically, but replacing a drawing's primary also
+    // allocates a new slot. Only the exact slots we installed belong here.
+    guide_slots: Vec<usize>,
     axes: usize,
     theme: bool,
 }
 
 impl PanelEdits {
-    fn snapshot(&self, mut plot: PlotDescription) -> PlotDescription {
-        if self.first_guide.is_some() || self.axes != 0 {
+    fn child_axis_count(&self, plot: &PlotDescription) -> Result<usize> {
+        plot.local_axis_overrides_spec()
+            .len()
+            .checked_sub(self.axes)
+            .ok_or_else(|| Error::Data("missing mounted facet axis overrides".into()))
+    }
+
+    fn owns_guide(&self, slot: usize) -> bool {
+        self.guide_slots.binary_search(&slot).is_ok()
+    }
+
+    fn snapshot(&self, mut plot: PlotDescription) -> Result<PlotDescription> {
+        if !self.guide_slots.is_empty() || self.axes != 0 {
+            let child_axes = self.child_axis_count(&plot)?;
             let payload = plot.payload_mut();
-            let axes = &mut payload.local_axis_overrides;
-            axes.truncate(axes.len() - self.axes);
-            if let Some(start) = self.first_guide {
+            payload.local_axis_overrides.truncate(child_axes);
+            if !self.guide_slots.is_empty() {
                 let mut removed = std::collections::HashSet::new();
                 payload.added_layers.retain(|entry| {
-                    if entry.slot < start {
+                    if !self.owns_guide(entry.slot) {
                         return true;
                     }
                     crate::elements::ops::collect_added_content_subtree_ids(
@@ -152,10 +165,10 @@ impl PanelEdits {
                     .retain(|key, _| !removed.contains(&key.instance));
                 payload
                     .layer_draw_order
-                    .retain(|slot| !matches!(slot, LayerSlot::Added(i) if *i >= start));
+                    .retain(|slot| !matches!(slot, LayerSlot::Added(i) if self.owns_guide(*i)));
             }
         }
-        plot
+        Ok(plot)
     }
 
     fn reattach(&mut self, old: &PlotDescription, new: &mut PlotDescription) -> Result<()> {
@@ -166,12 +179,16 @@ impl PanelEdits {
             let axes = old.local_axis_overrides_spec();
             new.payload_mut()
                 .local_axis_overrides
-                .extend_from_slice(&axes[axes.len() - self.axes..]);
+                .extend_from_slice(&axes[self.child_axis_count(old)?..]);
         }
-        if let Some(start) = self.first_guide {
-            self.first_guide = Some(new.payload.next_added_slot);
+        if !self.guide_slots.is_empty() {
+            let mut slots = Vec::new();
             let mut births = HashMap::new();
-            for entry in old.added_layers_spec().iter().filter(|e| e.slot >= start) {
+            for entry in old
+                .added_layers_spec()
+                .iter()
+                .filter(|e| self.owns_guide(e.slot))
+            {
                 crate::operation::check()?;
                 let mut content = entry.content.clone();
                 if let crate::builder::AddedLayerContent::Authored(layer) = &mut content {
@@ -181,8 +198,9 @@ impl PanelEdits {
                 } else {
                     content.refresh_identity();
                 }
-                new.push_added_content(content)?;
+                slots.push(new.push_added_content(content)?);
             }
+            self.guide_slots = slots;
             for (key, record) in &old.payload.element_overrides {
                 if let Some(instance) = births.get(&key.instance) {
                     let mut new_key = key.clone();
@@ -332,7 +350,7 @@ impl Faceted {
         let source = self.canvas.placements.plot(index).expect("resolved plot");
         let mut plot = source.clone();
         if let Some(edits) = self.positions().edits.get(&index) {
-            plot = edits.snapshot(plot);
+            plot = edits.snapshot(plot)?;
         }
         Ok(Plot::from_recipe_description(plot))
     }
@@ -408,9 +426,7 @@ impl Faceted {
 
     fn install_guide(&mut self, index: usize, guide: GuideSpec) {
         self.edit_at(index, |plot, edits| {
-            edits
-                .first_guide
-                .get_or_insert(plot.payload.next_added_slot);
+            edits.guide_slots.push(plot.payload.next_added_slot);
             plot.push_guide(guide);
         });
     }
