@@ -168,6 +168,16 @@ impl PanelPath {
         Some((Self::root().facet(cell.clone()), Self::from_steps(rest)))
     }
 
+    /// Split one leading original inset slot and the remaining suffix.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn split_inset(&self) -> Option<(usize, Self)> {
+        let [PanelStep::Inset(slot), rest @ ..] = self.steps() else {
+            return None;
+        };
+        Some((*slot, Self::from_steps(rest)))
+    }
+
     /// Concatenate this path with a suffix.
     #[doc(hidden)]
     #[must_use]

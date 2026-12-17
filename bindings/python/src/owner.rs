@@ -738,16 +738,10 @@ impl PlotRoots {
         templates
             .try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        let mut unfaceted_roots = HashMap::new();
-        for (slot, declaration) in self.declarations.iter().enumerate() {
+        for declaration in &self.declarations {
             let mut template = PlotForest::default();
             if let Some(source) = &declaration.template {
                 source.as_ref().clone_into(py, &mut template)?;
-            } else {
-                unfaceted_roots
-                    .try_reserve(1)
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                unfaceted_roots.insert(PanelPath::root().inset(slot), slot);
             }
             templates.push(template);
         }
@@ -768,15 +762,25 @@ impl PlotRoots {
                 } else {
                     None
                 }
-            } else if !unfaceted_roots.is_empty() {
-                if let InsetRootKey::Path { prefix: None, base } = &entry.key {
-                    unfaceted_roots
-                        .get(base.as_ref())
-                        .copied()
-                        .map(|slot| (slot, StrippedInsetKey::Root))
-                } else {
-                    None
-                }
+            } else if let InsetRootKey::Path { prefix: None, base } = &entry.key {
+                base.split_inset().and_then(|(slot, rest)| {
+                    if self
+                        .declarations
+                        .get(slot)
+                        .is_none_or(|declaration| declaration.template.is_some())
+                    {
+                        return None;
+                    }
+                    let stripped = if rest.is_root() {
+                        StrippedInsetKey::Root
+                    } else {
+                        StrippedInsetKey::Inset(InsetRootKey::Path {
+                            prefix: None,
+                            base: Arc::new(rest),
+                        })
+                    };
+                    Some((slot, stripped))
+                })
             } else {
                 None
             };

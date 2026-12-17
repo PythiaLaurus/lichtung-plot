@@ -2250,30 +2250,19 @@ owner_api! {
             };
         }
         let incoming = Arc::new(all_families!(inset_all, expected.as_ref().clone())?);
-        let (child_roots, declaration) = if child_forest.entry_count()? == 0 {
-            (
-                PlotRoots::default(),
-                super::PlotInsetDeclaration {
-                    target: None,
-                    template: None,
-                },
-            )
+        let target_for_roots = options.get_target().cloned();
+        let (child_roots, child_template) = if child_forest.entry_count()? == 0 {
+            (PlotRoots::default(), None)
         } else {
-            let target_for_roots = options.get_target().cloned();
             let (selected, parent_has_facets) =
                 inset_occurrence_selection(expected.as_ref(), target_for_roots.as_ref())?;
-            let (roots, template) =
-                child_forest.into_occurrence_roots(py, &selected, slot, parent_has_facets)?;
-            (
-                roots,
-                super::PlotInsetDeclaration {
-                    target: target_for_roots,
-                    template,
-                },
-            )
+            child_forest.into_occurrence_roots(py, &selected, slot, parent_has_facets)?
         };
         let mut incoming_roots = Some(child_roots);
-        let mut declaration = Some(declaration);
+        let mut declaration = Some(super::PlotInsetDeclaration {
+            target: target_for_roots,
+            template: child_template,
+        });
         let mut retired = None;
         let result = (|| {
             let mut owner = slf.try_borrow_mut()?;
