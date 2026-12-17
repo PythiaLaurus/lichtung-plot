@@ -8828,7 +8828,24 @@
           "type": "object"
         },
         "target": {
-          "const": "all"
+          "anyOf": [
+            {
+              "enum": [
+                "all"
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/PanelPath"
+              },
+              "type": "array"
+            }
+          ]
         },
         "vertical": {
           "$ref": "#/$defs/f64"
@@ -44502,9 +44519,68 @@
     },
     "PlotTextAnnotation": {
       "additionalProperties": false,
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "facet"
+                  ]
+                },
+                {
+                  "required": [
+                    "target"
+                  ]
+                }
+              ]
+            },
+            {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "facet"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "target"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
       "properties": {
+        "facet": {
+          "$ref": "#/$defs/FacetCell"
+        },
         "position": {
           "$ref": "#/$defs/TextPosition"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "enum": [
+                "all"
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/PanelPath"
+              },
+              "type": "array"
+            }
+          ]
         },
         "text": {
           "$ref": "#/$defs/TextContent"

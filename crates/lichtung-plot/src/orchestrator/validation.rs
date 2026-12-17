@@ -314,7 +314,7 @@ impl PlotDescription {
         self.validate_category_order_configuration(kind)?;
         self.validate_channel_configuration(kind)?;
         self.validate_interval_configuration(kind)?;
-        self.validate_facet_configuration()?;
+        self.validate_facet_configuration(mounted)?;
         self.validate_supplemental_configuration(kind, mounted)?;
         if self.has_rail_components() && self.has_facets() {
             if !self.element_components_spec().is_empty() {
@@ -629,15 +629,23 @@ impl PlotDescription {
         Ok(())
     }
 
-    fn validate_facet_configuration(&self) -> Result<(), Error> {
+    fn validate_facet_configuration(
+        &self,
+        mounted: Option<&crate::layout::FacetCell>,
+    ) -> Result<(), Error> {
         if self.has_facets() {
             crate::layout::interior::CompositionChildPolicy::Facet.validate_child(self)?;
         }
-        if self.has_facets() && self.has_panel_annotations() {
-            return Err(Error::Data(
-                "panel text annotations are not supported with faceting; each annotation requires one unambiguous chart panel owner"
-                    .into(),
-            ));
+        for entry in self.added_layers_spec() {
+            if entry.content.is_panel_note() {
+                crate::elements::overlay::validate_annotation_target(
+                    self,
+                    entry.content.facet_target(),
+                    mounted,
+                    "panel annotation",
+                )
+                .map_err(|error| error.with_prefix(&format!("added layer {}", entry.slot)))?;
+            }
         }
         for annotation in self.significance_annotations() {
             annotation.validate()?;

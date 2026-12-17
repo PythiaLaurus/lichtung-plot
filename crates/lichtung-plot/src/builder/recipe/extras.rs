@@ -6,7 +6,9 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
     data::{EstimateStatus, EstimateStatusBinding},
-    elements::{BarPointLayer, GuideGeometry, GuideSpec, PointLayer, SignificanceMarkStyle},
+    elements::{
+        BarPointLayer, GuideGeometry, GuideSpec, PointLayer, SignificanceMarkStyle, ViewTarget,
+    },
     layers::PointRoute,
     layout::{FacetBinding, FacetCell},
     plots::{HistogramComposite, HistogramKde, InteractionStyle},
@@ -622,7 +624,7 @@ const GUIDE_FIELDS: &[grammar::Field] = &[
         |_| serde_json::json!({ "type": "string", "enum": ["exclude", "include"] }),
     ),
     grammar::optional::<FacetCell>("facet"),
-    grammar::custom("target", false, |_| serde_json::json!({ "const": "all" })),
+    grammar::custom("target", false, ViewTarget::annotation_schema),
 ];
 
 impl Codec for GuideSpec {
@@ -709,10 +711,8 @@ impl Codec for GuideSpec {
         if self.get_range_effect() == crate::elements::GuideRangeEffect::Include {
             fields.insert("range_effect", "include".into());
         }
-        if let Some(cell) = self.get_facet() {
-            fields.insert("facet", cell.encode());
-        } else if self.is_target_all() {
-            fields.insert("target", "all".into());
+        if let Some(target) = self.get_target() {
+            target.encode_annotation(&mut fields);
         }
         fields.into()
     }
@@ -827,16 +827,8 @@ impl Codec for GuideSpec {
                 _ => return Err(invalid("guide range_effect must be 'exclude' or 'include'")),
             };
         }
-        if fields.contains_key("facet") && fields.contains_key("target") {
-            return Err(invalid("guide cannot specify both facet and target"));
-        }
-        if let Some(facet_item) = fields.get("facet") {
-            value = value.facet(FacetCell::decode(facet_item, None)?);
-        } else if let Some(target_item) = fields.get("target") {
-            if target_item.as_str() != Some("all") {
-                return Err(invalid("guide target must be 'all'"));
-            }
-            value = value.target_all();
+        if let Some(target) = ViewTarget::decode_annotation(fields, "guide")? {
+            value = value.target(target);
         }
         Ok(value)
     }

@@ -81,6 +81,11 @@ impl OverlayBatch {
                 AddedLayerContent::Authored(layer) => {
                     if panel.is_some() {
                         layer.facet_target = None;
+                        if let [element] = layer.elements.as_mut_slice() {
+                            if let ElementKind::Guide { guide } = &mut element.kind {
+                                guide.take_target();
+                            }
+                        }
                     }
                     if let Some(cell) = &options.source_view {
                         if layer.split.is_some()

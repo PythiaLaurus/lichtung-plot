@@ -1172,7 +1172,9 @@ impl Layer {
                 a.validate_panel_placement()?;
                 if a.from_read_element {
                     a.name = None;
-                    a.facet_target = None;
+                    if a.panel_annotation().is_none() {
+                        a.facet_target = None;
+                    }
                     a.split = None;
                     a.split_col = None;
                 }
@@ -1223,6 +1225,16 @@ impl Layer {
     /// The actual declaration address of this owning snapshot.
     pub fn reference(&self) -> &ElementRef {
         &self.reference
+    }
+
+    /// The destination of an attached panel annotation, before occurrence filtering.
+    pub fn get_annotation_target(&self) -> Option<&super::ViewTarget> {
+        if let LayerDeclaration::Authored(layer) = &self.declaration {
+            layer.panel_annotation()?;
+            layer.facet_target.as_ref()
+        } else {
+            None
+        }
     }
 
     /// Whole-layer destination declared on a supplemental point layer.
@@ -1429,13 +1441,15 @@ impl ElementSnapshot {
                     if let Some(dep_err) = &env.dependency_error {
                         return Err(crate::Error::Data(dep_err.clone().into()));
                     }
-                    // Strip host attachment metadata when reusing a read_element snapshot so
-                    // attaching back onto the same host never collides on sibling names or leaks routing.
+                    // A panel note's destination belongs to the note. Other
+                    // leaves shed the enclosing layer's routing on reuse.
                     el.name = None;
                     if let Some(mut base) = env.authored_layer.as_deref().cloned() {
                         base.elements = vec![el];
                         base.name = None;
-                        base.facet_target = None;
+                        if base.panel_annotation().is_none() {
+                            base.facet_target = None;
+                        }
                         base.split = None;
                         base.split_col = None;
                         base.from_read_element = true;

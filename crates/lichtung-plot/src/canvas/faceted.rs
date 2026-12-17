@@ -12,7 +12,7 @@ use crate::{
     data::{source::collect_source, DataRoleInfo, DataSelector, DataValue},
     elements::{
         ElementEdit, ElementInfo, ElementProperties, ElementQuery, ElementRef, ElementSnapshot,
-        GuideSpec, LayerOrder, LayerSlot, PickFrame, ViewTarget,
+        GuideSpec, LayerOrder, LayerSlot, PickFrame, PlotTextAnnotation, ViewTarget,
     },
     kind::Marker,
     layout::{FacetCell, FacetKey, FacetScales, PanelPath},
@@ -95,7 +95,7 @@ pub struct Faceted {
 pub(super) struct FacetPositions {
     pub(super) slots: HashMap<Arc<FacetCell>, usize>,
     pub(super) cells: Vec<Arc<super::strip::FacetSlot>>,
-    missing_guide: Option<FacetCell>,
+    guide_error: Option<String>,
     pub(super) edits: HashMap<usize, PanelEdits>,
 }
 
@@ -113,8 +113,8 @@ impl FacetPositions {
     }
 
     pub(super) fn validate_targets(&self) -> Result<()> {
-        if let Some(cell) = &self.missing_guide {
-            return Err(Error::Data(format!("guide: unknown facet {cell:?}").into()));
+        if let Some(message) = &self.guide_error {
+            return Err(Error::Data(message.clone().into()));
         }
         Ok(())
     }
@@ -126,7 +126,7 @@ impl FacetPositions {
 pub(super) struct PanelEdits {
     // Slots grow monotonically, but replacing a drawing's primary also
     // allocates a new slot. Only the exact slots we installed belong here.
-    guide_slots: Vec<usize>,
+    annotation_slots: Vec<usize>,
     axes: usize,
     theme: bool,
 }
@@ -139,19 +139,19 @@ impl PanelEdits {
             .ok_or_else(|| Error::Data("missing mounted facet axis overrides".into()))
     }
 
-    fn owns_guide(&self, slot: usize) -> bool {
-        self.guide_slots.binary_search(&slot).is_ok()
+    fn owns_annotation(&self, slot: usize) -> bool {
+        self.annotation_slots.binary_search(&slot).is_ok()
     }
 
     fn snapshot(&self, mut plot: PlotDescription) -> Result<PlotDescription> {
-        if !self.guide_slots.is_empty() || self.axes != 0 {
+        if !self.annotation_slots.is_empty() || self.axes != 0 {
             let child_axes = self.child_axis_count(&plot)?;
             let payload = plot.payload_mut();
             payload.local_axis_overrides.truncate(child_axes);
-            if !self.guide_slots.is_empty() {
+            if !self.annotation_slots.is_empty() {
                 let mut removed = std::collections::HashSet::new();
                 payload.added_layers.retain(|entry| {
-                    if !self.owns_guide(entry.slot) {
+                    if !self.owns_annotation(entry.slot) {
                         return true;
                     }
                     crate::elements::ops::collect_added_content_subtree_ids(
@@ -163,15 +163,20 @@ impl PanelEdits {
                 payload
                     .element_overrides
                     .retain(|key, _| !removed.contains(&key.instance));
-                payload
-                    .layer_draw_order
-                    .retain(|slot| !matches!(slot, LayerSlot::Added(i) if self.owns_guide(*i)));
+                payload.layer_draw_order.retain(
+                    |slot| !matches!(slot, LayerSlot::Added(i) if self.owns_annotation(*i)),
+                );
             }
         }
         Ok(plot)
     }
 
-    fn reattach(&mut self, old: &PlotDescription, new: &mut PlotDescription) -> Result<()> {
+    fn reattach(
+        &mut self,
+        old: &PlotDescription,
+        new: &mut PlotDescription,
+        cell: &FacetCell,
+    ) -> Result<()> {
         if self.theme {
             new.payload_mut().theme.clone_from(&old.payload.theme);
         }
@@ -181,13 +186,13 @@ impl PanelEdits {
                 .local_axis_overrides
                 .extend_from_slice(&axes[self.child_axis_count(old)?..]);
         }
-        if !self.guide_slots.is_empty() {
+        if !self.annotation_slots.is_empty() {
             let mut slots = Vec::new();
             let mut births = HashMap::new();
             for entry in old
                 .added_layers_spec()
                 .iter()
-                .filter(|e| self.owns_guide(e.slot))
+                .filter(|e| self.owns_annotation(e.slot))
             {
                 crate::operation::check()?;
                 let mut content = entry.content.clone();
@@ -198,9 +203,9 @@ impl PanelEdits {
                 } else {
                     content.refresh_identity();
                 }
-                slots.push(new.push_added_content(content)?);
+                slots.push(new.push_mounted_content(content, Some(cell))?);
             }
-            self.guide_slots = slots;
+            self.annotation_slots = slots;
             for (key, record) in &old.payload.element_overrides {
                 if let Some(instance) = births.get(&key.instance) {
                     let mut new_key = key.clone();
@@ -344,7 +349,7 @@ impl Faceted {
     }
 
     /// Snapshot the plot at an exact facet address, retaining its actual family.
-    /// Parent-owned guides and axis overrides stay on the composite.
+    /// Parent-owned guides, text annotations and axis overrides stay on the composite.
     pub fn get_panel(&self, path: &PanelPath) -> Result<Plot> {
         let index = self.index(path)?;
         let source = self.canvas.placements.plot(index).expect("resolved plot");
@@ -366,8 +371,9 @@ impl Faceted {
             .as_ref()
             .is_some_and(|f| f.edits.contains_key(&index))
         {
+            let cell = cell.clone();
             let (old, edits) = placements.facet_edit(index);
-            edits.reattach(old, &mut plot)?;
+            edits.reattach(old, &mut plot, &cell)?;
         }
         placements.replace_facet(index, plot)?;
         Ok(self)
@@ -406,29 +412,49 @@ impl Faceted {
 
     /// Install a native guide in the addressed scientific occurrences.
     #[must_use]
-    pub fn guide(mut self, guide: GuideSpec) -> Self {
-        if let Some(cell) = guide.get_facet() {
-            if let Some(&index) = self.positions().slots.get(cell) {
-                self.install_guide(index, guide);
-            } else {
+    pub fn guide(mut self, mut guide: GuideSpec) -> Self {
+        // Resolve every destination before installing any copies. Like other
+        // infallible guide builders, report declaration errors at preparation.
+        let indices = self.annotation_targets(guide.take_target());
+        match indices {
+            Ok(indices) => {
+                for index in indices {
+                    let cell = self.positions().cells[index].cell.as_ref().clone();
+                    self.edit_at(index, |plot, edits| {
+                        edits.annotation_slots.push(plot.payload.next_added_slot);
+                        plot.push_guide(guide.clone().facet(cell));
+                    });
+                }
+            }
+            Err(error) => {
                 let placements = Arc::make_mut(&mut self.canvas.placements);
                 Arc::make_mut(placements.facets.as_mut().expect("facet root"))
-                    .missing_guide
-                    .get_or_insert_with(|| cell.clone());
-            }
-        } else {
-            for index in 0..self.positions().cells.len() {
-                self.install_guide(index, guide.clone());
+                    .guide_error
+                    .get_or_insert_with(|| format!("guide: {error}"));
             }
         }
         self
     }
 
-    fn install_guide(&mut self, index: usize, guide: GuideSpec) {
-        self.edit_at(index, |plot, edits| {
-            edits.guide_slots.push(plot.payload.next_added_slot);
-            plot.push_guide(guide);
-        });
+    fn annotation_targets(&self, target: Option<ViewTarget>) -> Result<Vec<usize>> {
+        self.targets(target.ok_or_else(|| {
+            Error::Data("faceted annotation requires a facet or explicit target".into())
+        })?)
+    }
+
+    /// Attach a parent-owned note to each selected plot. Each installation
+    /// has its own identity and keeps the exact destination when read back.
+    /// Replacing a child preserves the note and its local edits.
+    pub fn text_annotation(mut self, mut note: PlotTextAnnotation) -> Result<Self> {
+        for index in self.annotation_targets(note.take_target())? {
+            crate::operation::check()?;
+            let cell = self.positions().cells[index].cell.as_ref().clone();
+            self.edit_at(index, |plot, edits| {
+                edits.annotation_slots.push(plot.payload.next_added_slot);
+                plot.push_panel_annotation(note.clone().facet(cell));
+            });
+        }
+        Ok(self)
     }
 
     /// Override the selected occurrences' axes, before shared domains are trained.

@@ -4642,7 +4642,7 @@ fn guide_style(
                 "guide target must be 'all'; got {target:?}"
             )));
         }
-        guide = guide.target_all();
+        guide = guide.target(core::elements::ViewTarget::each());
     }
     Ok(guide)
 }

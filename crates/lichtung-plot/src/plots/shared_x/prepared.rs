@@ -2087,9 +2087,10 @@ fn collect_added_layer_numeric_bounds(
     let active_path = facet_cell.map(|c| crate::layout::PanelPath::root().facet(c.clone()));
     let path_ref = active_path.as_ref().unwrap_or(&default_path);
     for entry in chart.added_layers_spec() {
-        if entry.guide().is_some_and(|guide| {
-            !crate::orchestrator::layers::guide_matches_facet(guide, facet_cell)
-        }) {
+        if entry
+            .guide()
+            .is_some_and(|guide| !guide.matches_destination(chart, facet_cell))
+        {
             continue;
         }
         let content = &entry.content;

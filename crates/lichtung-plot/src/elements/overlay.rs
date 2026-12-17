@@ -123,13 +123,38 @@ impl ViewTarget {
 
     /// Target a non-empty list of explicit panel paths.
     pub fn members(paths: impl IntoIterator<Item = PanelPath>) -> Result<Self> {
-        let list: Vec<PanelPath> = paths.into_iter().collect();
+        let list = crate::data::source::collect_source(paths.into_iter().map(Ok))?;
         if list.is_empty() {
             return Err(Error::Data(
                 "ViewTarget::members requires at least one PanelPath".into(),
             ));
         }
         Ok(Self::Members(list))
+    }
+
+    /// Match a validated single-area or facet destination relative to its
+    /// declaration, independently of any containing Canvas path.
+    pub(crate) fn matches_plot_panel(&self, facet: Option<&FacetCell>) -> bool {
+        match self {
+            Self::Each => true,
+            Self::Facet(cell) => Some(cell) == facet,
+            Self::Members(paths) => paths.iter().any(|path| match path.steps() {
+                [] => facet.is_none(),
+                [PanelStep::Facet(cell)] => Some(cell) == facet,
+                _ => false,
+            }),
+        }
+    }
+
+    // A parent-installed annotation carries the exact occupied cell. A
+    // standalone child's root path stays local after the child is mounted.
+    pub(crate) fn matches_annotation(
+        &self,
+        source: &PlotDescription,
+        facet: Option<&FacetCell>,
+    ) -> bool {
+        let local = source.has_facets() || matches!(self, Self::Facet(_));
+        self.matches_plot_panel(facet.filter(|_| local))
     }
 
     /// Test whether this target matches the active panel's original facet cell and path.
@@ -368,6 +393,56 @@ pub(crate) fn validate_view_target_against_host(
             Ok(())
         }
     }
+}
+
+/// Guides and panel text have one destination, rather than a per-row split.
+pub(crate) fn validate_annotation_target(
+    host: &PlotDescription,
+    target: Option<&ViewTarget>,
+    mounted: Option<&FacetCell>,
+    context: &str,
+) -> Result<()> {
+    if let (Some(cell), Some(ViewTarget::Facet(request))) = (mounted, target) {
+        if cell != request {
+            return Err(Error::Data(
+                format!("{context} target {request:?} does not match mounted facet {cell:?}")
+                    .into(),
+            ));
+        }
+        return Ok(());
+    }
+    let Some(target) = target else {
+        if host.has_facets() {
+            return Err(Error::Data(
+                format!("{context} requires a facet or explicit target on a faceted plot").into(),
+            ));
+        }
+        return Ok(());
+    };
+    validate_plot_panel_target(host, target, context)
+}
+
+/// A plot-local declaration selects its own single plotting area or facet,
+/// never a containing Canvas cell or a subregion of another chart.
+pub(crate) fn validate_plot_panel_target(
+    host: &PlotDescription,
+    target: &ViewTarget,
+    context: &str,
+) -> Result<()> {
+    validate_view_target_against_host_plot(host, target, context)?;
+    if let ViewTarget::Members(paths) = target {
+        for path in paths {
+            if !matches!(
+                (host.has_facets(), path.steps()),
+                (true, [PanelStep::Facet(_)]) | (false, [])
+            ) {
+                return Err(Error::Data(
+                    format!("{context}: expected a plot panel, got {path:?}").into(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Verify that `cell` exists as an actual original facet level/pair in `spec`.
@@ -1259,6 +1334,11 @@ pub(crate) fn build_overlay_entries(
 
     let push_child = |entry: &crate::builder::AddedLayerEntry,
                       out: &mut Vec<(AddedLayerContent, bool)>| {
+        if let (Some(guide), Some(cell)) = (entry.guide(), &options.source_view) {
+            if !guide.matches_destination(other, Some(cell)) {
+                return;
+            }
+        }
         if let Some(target) = entry.content.facet_target() {
             if let Some(cell) = &options.source_view {
                 if !target.matches_panel(Some(cell), &PanelPath::root().facet(cell.clone())) {
@@ -1389,9 +1469,10 @@ pub(crate) fn independent_secondary_bounds(
             continue;
         }
         if filter_by_facet {
-            if entry.guide().is_some_and(|guide| {
-                !crate::orchestrator::layers::guide_matches_facet(guide, facet_cell)
-            }) {
+            if entry
+                .guide()
+                .is_some_and(|guide| !guide.matches_destination(source, facet_cell))
+            {
                 continue;
             }
             if let Some(ft) = content.facet_target() {

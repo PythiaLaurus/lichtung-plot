@@ -534,7 +534,17 @@ retains a corner's semantic inset and at accepts independently typed x/y data,
 panel-fraction or owning-output-fraction references. Raw category/series keys
 resolve against actual axes and native track centers. Multiple notes may share
 a corner if their actual footprints do not conflict or overlap is explicitly allowed.
-The existing single-panel/facet applicability restrictions remain.
+On a faceted Plot, panel text and numeric guides require an explicit
+destination: `facet(key)` selects the
+original key (including a literal `"all"`), and `target(view)` selects local
+panel paths or explicitly broadcasts with `ViewTarget::each()`. Guide range
+contributions and paint use the same selection. A child plot’s own root path
+continues to denote its own plotting area after mounting. Each selected
+panel measures the note against its own axes and other notes. Unselected
+panels have no text slot for that note; later notes keep their original
+indices. Both layer and leaf snapshots retain the destination, checked
+again on attachment or against the selected external projection. Selecting
+an overlay source view consumes its routing before assigning the receiver.
 Mounted panel notes are reusable authored text `Element` declarations in added
 layers, not drawn snapshots or observations. `Element::get_at()` returns the
 declaration's stored `TextPosition` exactly (including mixed data/panel/figure

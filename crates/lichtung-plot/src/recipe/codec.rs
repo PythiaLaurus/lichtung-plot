@@ -3,7 +3,47 @@
 
 use toml_edit::{Array, Item, TableLike, Value};
 
-use crate::{Error, Result};
+use crate::{
+    elements::ViewTarget,
+    layout::{FacetCell, PanelPath},
+    Error, Result,
+};
+
+/// Compact destination shared by plot guides and panel text.
+impl ViewTarget {
+    pub(crate) fn annotation_schema(ctx: &mut super::schema::Schema) -> serde_json::Value {
+        use super::schema as grammar;
+        grammar::any_of([
+            grammar::choices(&["all"]),
+            grammar::with(
+                grammar::array(ctx.reference::<PanelPath>()),
+                serde_json::json!({"minItems":1}),
+            ),
+        ])
+    }
+
+    pub(crate) fn encode_annotation(&self, fields: &mut toml_edit::InlineTable) {
+        match self {
+            Self::Facet(cell) => fields.insert("facet", cell.encode()),
+            Self::Each => fields.insert("target", "all".into()),
+            Self::Members(paths) => fields.insert("target", paths.encode()),
+        };
+    }
+
+    pub(crate) fn decode_annotation(fields: &dyn TableLike, name: &str) -> Result<Option<Self>> {
+        match (fields.get("facet"), fields.get("target")) {
+            (None, None) => Ok(None),
+            (Some(facet), None) => Ok(Some(Self::facet(FacetCell::decode(facet, None)?))),
+            (None, Some(target)) if target.as_str() == Some("all") => Ok(Some(Self::Each)),
+            (None, Some(target)) => {
+                Self::members(Vec::<PanelPath>::decode(target, None)?).map(Some)
+            }
+            _ => Err(invalid(format!(
+                "{name} cannot specify both facet and target"
+            ))),
+        }
+    }
+}
 
 pub(crate) trait Codec: Sized {
     fn encode(&self) -> Value;

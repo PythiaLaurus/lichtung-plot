@@ -97,20 +97,7 @@ impl PointRoute {
             )),
             Self::Local => Ok(()),
             Self::Target(target) => {
-                overlay::validate_view_target_against_host_plot(host, target, "point layer")?;
-                if let ViewTarget::Members(paths) = target {
-                    for path in paths {
-                        if !matches!(
-                            (host.has_facets(), path.steps()),
-                            (true, [PanelStep::Facet(_)]) | (false, [])
-                        ) {
-                            return Err(Error::Data(
-                                format!("point layer: expected a plot panel, got {path:?}").into(),
-                            ));
-                        }
-                    }
-                }
-                Ok(())
+                overlay::validate_plot_panel_target(host, target, "point layer")
             }
             Self::Split(split) => {
                 let spec = host
@@ -162,7 +149,7 @@ impl PointRoute {
         let selected: Option<&[usize]> = match self {
             Self::Local => None,
             Self::Target(target) => {
-                if target.matches_panel(cell, panel.unwrap_or(&PanelPath::root())) {
+                if target.matches_plot_panel(cell) {
                     None
                 } else {
                     Some(&[])

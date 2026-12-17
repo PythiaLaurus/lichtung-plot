@@ -4,6 +4,7 @@ use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
     coordinates::{DataAreaCorner, DataCoordinate, DataPosition},
+    elements::ViewTarget,
     plots::LabelEndpoints,
     text::{
         position::{Coordinate, DataValue, Position},
@@ -666,24 +667,38 @@ role_layouts! {
 const ANNOTATION_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<TextPosition>("position"),
     grammar::custom("text", true, Text::recipe_content_schema),
+    grammar::optional::<crate::layout::FacetCell>("facet"),
+    grammar::custom("target", false, ViewTarget::annotation_schema),
 ];
 
 impl Codec for crate::spec::PlotTextAnnotation {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, ANNOTATION_FIELDS)
+        grammar::with(
+            grammar::record(ctx, ANNOTATION_FIELDS),
+            grammar::at_most_one(&["facet", "target"]),
+        )
     }
 
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
+        if let Some(target) = self.get_target() {
+            target.encode_annotation(&mut fields);
+        }
         fields.insert("position", self.position().encode());
         fields.insert("text", self.content().encode());
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, ANNOTATION_FIELDS)?;
-        Self::at(
+        let note = Self::at(
             field(fields, "position", None)?,
             field::<Text>(fields, "text", None)?,
+        )?;
+        Ok(
+            match ViewTarget::decode_annotation(fields, "panel annotation")? {
+                Some(target) => note.target(target),
+                None => note,
+            },
         )
     }
 }

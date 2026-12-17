@@ -2337,6 +2337,39 @@ fn guide_ranges_visibility_and_facet_keys_survive_reuse() -> lichtung_plot::Resu
 }
 
 #[test]
+fn guide_paths_are_consumed_before_retargeting_a_selected_source() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementRole, GuideSpec, Overlay, ViewTarget},
+        layout::{FacetSpec, PanelPath},
+    };
+    let host = Plot::scatter(
+        NumericValues::new("x", [0., 1., 0., 1.]),
+        NumericValues::new("y", [0., 1., 0., 1.]),
+    )
+    .facet(FacetSpec::column(CategoryValues::new(
+        "site",
+        ["A", "A", "B", "B"],
+    )?));
+    let a = PanelPath::root().facet("A");
+    let b = PanelPath::root().facet("B");
+    let source = host
+        .clone()
+        .guide(GuideSpec::horizontal(0.5).target(ViewTarget::members([b.clone(), a.clone()])?))
+        .guide(GuideSpec::vertical(0.25).facet("A"));
+    let plot = host
+        .overlay_with(source, Overlay::facet("A").source_view("B"))?
+        .size(940, 440);
+    let frame = plot.render_for_picking()?;
+    let mut lines = frame
+        .elements()
+        .iter()
+        .filter(|m| m.role() == ElementRole::ReferenceLine);
+    assert_eq!(lines.next().unwrap().panel(), &a);
+    assert!(lines.next().is_none());
+    Ok(())
+}
+
+#[test]
 fn guide_remount_distinguishes_one_tuple_from_a_grid_pair() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         data::{KeyValues, RawKeyValues},

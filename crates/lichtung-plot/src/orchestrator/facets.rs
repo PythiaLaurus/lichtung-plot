@@ -996,7 +996,8 @@ mod feedback_tests {
                     crate::coordinates::DataAreaCorner::TopLeft,
                     "annotation",
                 )
-                .unwrap(),
+                .unwrap()
+                .target(crate::elements::ViewTarget::each()),
             )
             .legend(crate::guides::LegendPolicy::Hidden)
             .size(1200, 800)
