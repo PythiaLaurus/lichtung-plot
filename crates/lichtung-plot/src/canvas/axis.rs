@@ -1792,7 +1792,7 @@ fn resolve_level_rails<'src>(
                     insets.require_inset_root(root);
                     topologies[level].cross_level_borrows = true;
                 }
-                crate::data::source::reserve_source(&mut targets, 1)?;
+                crate::layout::fit::reserve_growth(&mut targets, 1, "borrowed rail targets")?;
                 targets.push(target);
             }
             plots[slot].policy.rail_targets = targets.into_boxed_slice();
