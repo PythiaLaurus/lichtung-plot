@@ -107,6 +107,10 @@ yields `Plot<kind::Family>` and releases lookup before native Canvas insertion o
 source mutation. Frozen Output never reopens the source. Binding uses `AdapterError`;
 terminals return native results, with lossless native-error propagation into
 `AdapterError`. There is no public conversion-function catalog or result alias.
+`PlotAdapter::inset` and `PlotAdapter::inset_with(child, rect, InsetOptions)`
+snapshot owned or borrowed exact-family children while retaining the parent's
+family, lookup context and binding metadata; core `InsetOptions` is re-exported
+at the adapter root and `coordinates::AxisWindow2D` supplies typed source windows.
 
 Run `cargo run --locked --offline -p lichtung-plot-ndarray --example strided_heatmap`.
 No output argument is required; one optional directory redirects the SVGs and is

@@ -23,6 +23,7 @@ use crate::input::{
 use crate::output::PyOutput;
 use crate::values::component::{ComponentSnapshot, PyPlotComponent};
 use crate::values::elements::{extract_geometry_snapshot, PyElement};
+use crate::values::numeric::coords::PyAxisWindow2D;
 use crate::values::numeric::scale::{extract_aspect, extract_axis_scale};
 use crate::values::numeric::{
     PyAxisInterval, PyGridLines, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks,
@@ -1649,11 +1650,13 @@ owner_api! {
         })
     }
 
-    #[pyo3(signature = (child, *, rect))]
+    #[pyo3(signature = (child, *, rect, connectors=false, source_window=None))]
     fn inset(
         slf: &Bound<'_, Self>,
         child: &Bound<'_, Self>,
         rect: &Bound<'_, PyAny>,
+        connectors: bool,
+        source_window: Option<PyRef<'_, PyAxisWindow2D>>,
     ) -> PyResult<()> {
         let py = slf.py();
         let (expected, slot) = {
@@ -1664,6 +1667,12 @@ owner_api! {
             )
         };
         let rect = crate::values::layout_report::parse_inset_rect(rect)?;
+        let options = match source_window {
+            Some(window) => core::InsetOptions::default()
+                .source_window(window.native.clone())
+                .connectors(connectors),
+            None => core::InsetOptions::default().connectors(connectors),
+        };
         let (child_native, child_roots) = {
             let child = child.try_borrow()?;
             child.snapshot_inset(py, slot)?
@@ -1679,7 +1688,7 @@ owner_api! {
                     $(NativePlot::$kind(mut config) => {
                         config.native = config
                             .native
-                            .inset(&child_plot, rect)
+                            .inset_with(&child_plot, rect, options.clone())
                             .map_err(crate::native_error)?;
                         Ok::<NativePlot, PyErr>(NativePlot::$kind(config))
                     }),+

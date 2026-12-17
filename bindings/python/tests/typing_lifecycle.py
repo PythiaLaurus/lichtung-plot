@@ -8,8 +8,8 @@ from io import BytesIO
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, CompositionPlan, ImageAsset, Placement
 from lichtung_plot.coordinates import (
-    Axis, AxisOptions, AxisRef, AxisSide, CategoryLabelSelection, DataCoordinate, DataPosition,
-    GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks,
+    Axis, AxisOptions, AxisRef, AxisSide, AxisWindow2D, CategoryLabelSelection, DataCoordinate,
+    DataPosition, GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks,
 )
 from lichtung_plot.data import Duration, LocalTimestamp, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
@@ -190,6 +190,13 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
     assert_type(sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5)), Scatter)
     assert_type(sc.inset(rain, rect=LayoutRect.pixels(0.0, 0.0, 80.0, 60.0)), Scatter)
+    source_window = AxisWindow2D(x=(0.0, 1.0), y=(0.0, 1.0))
+    assert_type(
+        sc.inset(
+            line, rect=(0.0, 0.0, 0.5, 0.5), connectors=True, source_window=source_window,
+        ),
+        Scatter,
+    )
     assert_type(PanelPath.root().inset(0), PanelPath)
     sc.inset("child", rect=(0.0, 0.0, 0.5, 0.5))  # type: ignore[arg-type]
     sc.get_line_width_label()  # type: ignore[attr-defined]
