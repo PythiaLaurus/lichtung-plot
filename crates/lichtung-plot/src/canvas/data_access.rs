@@ -550,6 +550,23 @@ impl Canvas {
         }
     }
 
+    /// Borrow a floating placement by its declaring Plot and mixed component
+    /// order. Host callback owners use this after staging a nested edit.
+    #[doc(hidden)]
+    pub fn component_placement(
+        &self,
+        panel: &PanelPath,
+        order: usize,
+    ) -> Result<Option<&crate::composition::Placement>> {
+        let ResolvedPanel::Plot(resolved) = self.resolve_panel_path(panel)? else {
+            return Ok(None);
+        };
+        if resolved.canonical_panel != resolved.declaring_panel {
+            return Ok(None);
+        }
+        Ok(resolved.plot.component_placement(order))
+    }
+
     /// Select one actual declaration in the canvas (`02`).
     pub fn element_ref(&self, query: impl Into<ElementQuery>) -> Result<ElementRef> {
         unique_element(self.elements(query.into())?)

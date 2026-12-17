@@ -1037,6 +1037,22 @@ fn resolve_plot_reference<'a>(
 }
 
 impl<K: crate::kind::Marker> Plot<K> {
+    /// Borrow the placement at a mixed component order on the declaring Plot.
+    /// Used by callback owners when reconciling a staged edit.
+    #[doc(hidden)]
+    pub fn component_placement(
+        &self,
+        panel: &PanelPath,
+        order: usize,
+    ) -> Result<Option<&crate::composition::Placement>> {
+        let base = OccurrenceIdentity::root_plot(&self.description);
+        let resolved = self.description.resolve_inset_path(&base, panel.steps())?;
+        if resolved.canonical_panel != resolved.occurrence.declaring_panel {
+            return Ok(None);
+        }
+        Ok(resolved.plot.component_placement(order))
+    }
+
     /// Discover declaration roots or direct children without rendering (`02`).
     /// Scientific layers precede Element rails and floating declarations in component order.
     #[allow(

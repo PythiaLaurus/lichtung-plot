@@ -2660,14 +2660,18 @@ impl PlotDescription {
         root: &crate::data::InstanceId,
     ) -> Option<(usize, &Self)> {
         let &order = self.payload.element_component_orders.get(root)?;
+        let host = self.component_placement(order)?.scientific_host()?;
+        (host.component_birth()? == root).then_some((order, host))
+    }
+
+    pub(crate) fn component_placement(
+        &self,
+        order: usize,
+    ) -> Option<&crate::composition::Placement> {
         let ComponentOrder::Placement(index) = *self.component_order_spec().get(order)? else {
             return None;
         };
-        let host = self
-            .floating_components_spec()
-            .get(index)?
-            .scientific_host()?;
-        (host.component_birth()? == root).then_some((order, host))
+        self.floating_components_spec().get(index)
     }
 
     pub(crate) fn floating_components_spec(&self) -> &[crate::composition::Placement] {
