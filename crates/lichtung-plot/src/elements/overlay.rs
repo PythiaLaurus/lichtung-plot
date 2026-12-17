@@ -947,6 +947,53 @@ fn infer_drawing_axis_kind(desc: &PlotDescription, horizontal: bool) -> AxisDoma
     AxisDomainKind::Any
 }
 
+fn extract_marginal_source(
+    other: &PlotDescription,
+    region: &PanelPath,
+    x: &crate::NumericValues,
+    y: &crate::NumericValues,
+) -> Result<PlotDescription> {
+    let [PanelStep::Marginal(part)] = region.steps() else {
+        return Err(Error::Data(
+            format!(
+                "extracting a Marginal source view requires a single MarginalRegion step (Joint, Top, or Right), got {region:?}"
+            )
+            .into(),
+        ));
+    };
+    if let (MarginalRegion::Top, Some(top)) = (part, &other.payload.marginal_top) {
+        return Ok(top.child.clone());
+    }
+    let mut extracted = other.clone();
+    let (new_kind, new_input) = match part {
+        MarginalRegion::Joint => (
+            PlotKind::Scatter,
+            PlotInput::Scatter {
+                x: AxisValues::Numeric(x.clone()),
+                y: AxisValues::Numeric(y.clone()),
+            },
+        ),
+        MarginalRegion::Top => (PlotKind::Density, PlotInput::Density { values: x.clone() }),
+        MarginalRegion::Right => (PlotKind::Density, PlotInput::Density { values: y.clone() }),
+    };
+    extracted.kind = new_kind;
+    let p = extracted.payload_mut();
+    p.marginal_top = None;
+    p.input = std::sync::Arc::new(new_input);
+    p.default_theme = None;
+    p.added_layers.clear();
+    p.layer_draw_order = vec![LayerSlot::Primary];
+    p.primary_present = true;
+    p.primary_visible = other.primary_visible_override();
+    if !matches!(part, MarginalRegion::Joint) {
+        p.axes[0].window = None;
+        p.axes[1].window = None;
+        p.axes[0].exact_ticks = None;
+        p.axes[1].exact_ticks = None;
+    }
+    Ok(extracted)
+}
+
 /// Extract a single-panel native [`PlotDescription`] from a composite `Marginal` or `Matrix`
 /// source plot at `region`, preserving `source_rows`, `hue`, `alpha`, explicit `theme`, and
 /// `element_overrides`.
@@ -956,49 +1003,7 @@ pub(crate) fn extract_composite_source_view(
 ) -> Result<PlotDescription> {
     let steps = region.steps();
     match other.input_ref() {
-        PlotInput::Marginal { x, y } => {
-            let [PanelStep::Marginal(part)] = steps else {
-                return Err(Error::Data(
-                    format!(
-                        "extracting a Marginal source view requires a single MarginalRegion step (Joint, Top, or Right), got {region:?}"
-                    )
-                    .into(),
-                ));
-            };
-            if let (MarginalRegion::Top, Some(top)) = (part, &other.payload.marginal_top) {
-                return Ok(top.child.clone());
-            }
-            let mut extracted = other.clone();
-            extracted.payload_mut().marginal_top = None;
-            let (new_kind, new_input) = match part {
-                MarginalRegion::Joint => (
-                    PlotKind::Scatter,
-                    PlotInput::Scatter {
-                        x: AxisValues::Numeric(x.clone()),
-                        y: AxisValues::Numeric(y.clone()),
-                    },
-                ),
-                MarginalRegion::Top => (PlotKind::Density, PlotInput::Density { values: x.clone() }),
-                MarginalRegion::Right => {
-                    (PlotKind::Density, PlotInput::Density { values: y.clone() })
-                }
-            };
-            extracted.kind = new_kind;
-            let p = extracted.payload_mut();
-            p.input = std::sync::Arc::new(new_input);
-            p.default_theme = None;
-            p.added_layers.clear();
-            p.layer_draw_order = vec![LayerSlot::Primary];
-            p.primary_present = true;
-            p.primary_visible = other.primary_visible_override();
-            if !matches!(part, MarginalRegion::Joint) {
-                p.axes[0].window = None;
-                p.axes[1].window = None;
-                p.axes[0].exact_ticks = None;
-                p.axes[1].exact_ticks = None;
-            }
-            Ok(extracted)
-        }
+        PlotInput::Marginal { x, y } => extract_marginal_source(other, region, x, y),
         PlotInput::Matrix { variables } => {
             let [PanelStep::Matrix(x_key, y_key)] = steps else {
                 return Err(Error::Data(
