@@ -2,7 +2,8 @@
 
 use lichtung_plot::{
     kind,
-    layout::{FacetScales, FacetSpec},
+    layout::{FacetKey, FacetScales, FacetSpec},
+    Plot,
 };
 use lichtung_plot_ndarray as nd;
 use lichtung_plot_polars as pl;
@@ -217,6 +218,25 @@ generated_grid!(facet_grid_columns_row, Rows);
 generated_grid!(facet_grid_columns_column, Rows);
 generated_grid!(facet_grid_columns_row_cells, Cells);
 generated_grid!(facet_grid_columns_column_cells, Cells);
+
+pub(crate) fn facet_order<K: kind::Facet>(
+    plot: Plot<K>,
+    rows: Option<&[FacetKey]>,
+    columns: Option<&[FacetKey]>,
+) -> lichtung_plot::Result<Plot<K>> {
+    let facet = plot.get_facet().cloned().ok_or_else(|| {
+        lichtung_plot::Error::Data("select a facet layout before setting its order".into())
+    })?;
+    let facet = match rows {
+        Some(keys) => facet.row_order(keys.iter().cloned())?,
+        None => facet,
+    };
+    let facet = match columns {
+        Some(keys) => facet.column_order(keys.iter().cloned())?,
+        None => facet,
+    };
+    Ok(plot.facet(facet))
+}
 
 pub(crate) fn facet_scales<K: kind::Facet>(
     config: &Config<K>,

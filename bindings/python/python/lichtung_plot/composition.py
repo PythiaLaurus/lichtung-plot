@@ -29,7 +29,7 @@ if _TYPE_CHECKING:
         Legend as _Legend, LegendEntry as _LegendEntry, LegendGroup as _LegendGroup,
         LegendSymbol as _LegendSymbol,
     )
-    from ._owners import Canvas as _Canvas, Plot as _Plot
+    from ._owners import Canvas as _Canvas, Faceted as _Faceted, Plot as _Plot
     from .elements import (
         DrawnElement as _DrawnElement,
         ElementRef as _ElementRef,
@@ -46,6 +46,7 @@ if _TYPE_CHECKING:
         | str | _PathLike[str] | _PathLike[bytes]
     )
     _Source: _TypeAlias = _PlacementSource | _ElementRef
+    _ComposeBase: _TypeAlias = _Source | _Faceted
     _CompositionInput: _TypeAlias = _Source | Placement | _Sequence[Placement]
 
 _Slot: _TypeAlias = tuple[int, int] | _RectRef
@@ -56,7 +57,7 @@ _ProjectionFrom: _TypeAlias = _PanelPath | tuple[_Output, _PanelPath]
 
 
 def compose(
-    base: _Source,
+    base: _ComposeBase,
     asset: _CompositionInput,
     *,
     slot: _Slot | None = None,

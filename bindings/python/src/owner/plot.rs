@@ -3227,6 +3227,53 @@ owner_api! {
         })
     }
 
+    #[pyo3(signature = (*, rows = None, columns = None))]
+    fn facet_order(
+        slf: &Bound<'_, Self>,
+        rows: Option<&Bound<'_, PyAny>>,
+        columns: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let rows = rows
+                .map(values::data::access::parse_facet_order)
+                .transpose()?;
+            let columns = columns
+                .map(values::data::access::parse_facet_order)
+                .transpose()?;
+            if rows.is_none() && columns.is_none() {
+                return Ok(native);
+            }
+            try_map_capability!(Facet, native, plot =>
+                input::facet_order(plot, rows.as_deref(), columns.as_deref()))
+        })
+    }
+
+    #[pyo3(signature = (theme, *, facet = None, target = None))]
+    fn theme_in(
+        slf: &Bound<'_, Self>,
+        theme: &Bound<'_, PyAny>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let theme = optional_panel_theme(theme)?;
+            let destination = values::object_model::extract_view_target(facet, target)?
+                .ok_or_else(|| crate::data_error("theme_in requires facet= or target="))?;
+            try_map_capability!(All, native, plot =>
+                plot.theme_in(destination.clone(), theme.clone()))
+        })
+    }
+
+    fn get_theme_in(
+        &self,
+        path: &values::data::access::PyPanelPath,
+    ) -> PyResult<Option<PyTheme>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let theme = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_theme_in(&path.native).map_err(crate::native_error)?.cloned());
+        Ok(theme.map(|native| PyTheme { native }))
+    }
+
     fn composite_precomputed_kde(
         slf: &Bound<'_, Self>,
         x: &Bound<'_, PyAny>,
@@ -4642,6 +4689,13 @@ owner_api! {
         Ok(())
     }
     }
+}
+
+fn optional_panel_theme(value: &Bound<'_, PyAny>) -> PyResult<Option<core::Theme>> {
+    if value.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(value.extract::<PyRef<'_, PyTheme>>()?.native.clone()))
 }
 
 fn extract_pair(value: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {

@@ -120,13 +120,28 @@ Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与�
 
 `Faceted` 支持 `copy`、`size`、`theme`／`default_theme` 及配对 getter、
 `theme_in(theme, facet=... | target=...)`、`facet_scales("fixed" | "free_x" |
-"free_y" | "free")`、`preflight`、`layout_report`、`render`、`render_for_picking`、
-`render_with_results`、标准文件／字节／流／像素出版方法，以及 Full `get_recipe`／`recipe`。
-`get_panel(PanelPath)` 返回根上最新独立精确族 Plot，保留自己的回调与双主题；
-`replace_panel(path, plot)` 仅替换该原键、成功返回原 `Faceted`，旧快照与回调根保持隔离。
-Full 配方按收取顺序保存，`Recipe.build` 经原生 `RecipeFigure::Faceted` 路由返回 `Faceted`。
-共享尺度冲突在准备时检查；先选 `free_y` 再重试即可只共享相容轴。参考线、文字标注、
-`axis_in`、排序及 Canvas／元素访问留待下一片。
+"free_y" | "free")`、`facet_order(*, rows=None, columns=None)`、`preflight`、
+`layout_report`、`render`、`render_for_picking`、`render_with_results`、标准文件／
+字节／流／像素出版方法、`compose`，以及 Full `get_recipe`／`recipe`。
+`facet_order` 接收每侧完整原键顺序并对双侧原子提交，错键或重入编辑失败均保留原对象；
+`facet_scales` 不丢顺序与板主题。`get_panel(PanelPath)` 返回根上最新独立精确族 Plot，
+保留自己的回调与双主题；`replace_panel(path, plot)` 仅替换该原键、成功返回原
+`Faceted`，旧快照与回调根保持隔离。Full 配方按收取顺序保存，`Recipe.build` 经原生
+`RecipeFigure::Faceted` 路由返回 `Faceted`。共享尺度冲突在准备时检查；先选 `free_y`
+再重试即可只共享相容轴。
+
+`Canvas.grid` 与 `Canvas.free` 按正常原生面板接收 `Faceted`，支持嵌套 Canvas 及同一根
+同时多次挂载；各挂载保每板所需回调／GC 根的快照，不保活源 Plot 或来源表。
+`CompositionPlan(faceted, ...)`、`compose(faceted, ...)` 与 `faceted.compose(...)` 以
+`Faceted` 为基图，保留回调根，并经原生组合配方以 `Recipe.build`／`Recipe.composition`
+真实回读。`Faceted` 不是带类型的 `Placement` 内容；未开放的嵌入式挂载／放置配方按核心
+明确报错。
+
+按行分面 Plot 通过 `theme_in(theme, facet=... | target=...)` 与 `get_theme_in(path)`
+直接调用原生板主题槽。只保存显式槽：根自身主题／缺省及继承后的有效主题不会成为板槽，
+`target="all"` 会为所有占用板写入显式槽；`theme_in(None, ...)` 清除所选项，校验或重入
+失败保持原对象并保留先前基线。`Faceted` 整根元素／`data_roles`、`axis_in`、参考线、
+文字标注、`facet_space` 与 `facet_empty` 留待后续片。
 
 `Element.group(children).layout(layout)` 可为 Canvas 网格、分割或自由板中的独立局部组合，也可为作为 Plot 组件边轨附加的根 `Element.group` 附加响应组件布局：既可使用内置 `layout.BadgeLayout()`，也可传入任意满足 `layout.ComponentLayout` 类型 `Protocol` 的用户自定义实现。`intrinsic(ctx)` 通过 `ctx.child(i)` 读取子项并返回 `layout.Requirements(hard, preferred, width_dependent)`；`measure(ctx, constraints)` 接收 `layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`，通过 `ctx.child(i)`、`measure_child(i, constraints)`、`place(i, (x, y))`、`finish(size, placements)` 或 `miss`／`miss_child` 返回原生 `layout.ComponentPlan`（保留 `size`、`baseline`、`ink`、`clips`）或带真实地址的 `layout.ComponentFitMiss`。`ctx.check_size(size)` 可在消费放置项前检查尺寸约束。
 上下文仅在当前同步调用与所属线程有效；过期上下文、跨宿主或跨轮次的计划与 placement 会明确拒绝，原始 Python 异常原样传播，复制与替换各自释放回调根，冻结后的 `Output`／`PickFrame` 不保活也不重跑布局。
