@@ -237,15 +237,13 @@ pub(super) fn native_parent(
     plot: &PlotDescription,
     root: &Root<'_>,
     measurement: &RootAssignment,
-    panels: &[FacetProducer],
+    inputs: &super::space::GridInputs<'_>,
     windows: [Option<(f64, f64)>; 2],
     outer: PixelRect,
-    shape: (usize, usize),
     theme: &crate::text::TextRequestContext<'_, '_>,
     round: &mut FeedbackRound,
     probes: &[std::sync::Arc<crate::spec::PlotRenderResult>],
     probe_cells: &[PixelRect],
-    minima: &[(f64, f64)],
     containing_trial: bool,
     discrete_guide: Option<&std::sync::Arc<crate::decorations::legend::discrete::PreparedGuide>>,
     scope: &crate::layout::fit::FitScope,
@@ -253,7 +251,8 @@ pub(super) fn native_parent(
     content_sizing: bool,
 ) -> Result<crate::layout::fit::FitOutcome<Vec<super::OwnedFacetChild>>, Error> {
     use crate::layout::fit::{self, FitOutcome};
-    let (rows, columns) = shape;
+    let columns = inputs.topology.columns;
+    let panels = &inputs.topology.producers;
     theme.text.prepared_font_environment()?;
     let grid_owner = scope.address.child(AddressRole::FacetGrid, 0)?;
     let mut requirements = Vec::new();
@@ -302,9 +301,7 @@ pub(super) fn native_parent(
     });
     let grid = match super::tracks::allocate(
         outer,
-        (rows, columns),
-        panels,
-        minima,
+        inputs,
         &requirements,
         theme,
         &scope.child(AddressRole::FacetGrid, 0)?,

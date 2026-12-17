@@ -1,13 +1,12 @@
 //! Facet Grid assignments retain sparse coordinates and separate measured
 //! decoration gutters from the aligned data-panel tracks.
 
+use super::space::GridInputs;
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{FitOutcome, FitScope};
-use crate::layout::kernel::{
-    allocate_grid_axis, nearest_spatial_quanta, FitKind, GridRequirement, TrackSpec,
-};
+use crate::layout::kernel::{allocate_grid_axis, nearest_spatial_quanta, FitKind, GridRequirement};
 use crate::layout::{AddressRole, PixelRect};
-use crate::orchestrator::root::{FacetProducer, Root};
+use crate::orchestrator::root::Root;
 use crate::Error;
 
 #[expect(
@@ -40,15 +39,9 @@ pub(super) struct GridAssignment {
     pub size: (f64, f64),
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "facet ownership and prepared summaries are shared by both measurement phases"
-)]
 pub(super) fn allocate(
     outer: PixelRect,
-    shape: (usize, usize),
-    panels: &[FacetProducer],
-    minima: &[(f64, f64)],
+    inputs: &GridInputs<'_>,
     gutters: &[(usize, usize, EdgeSpaceRequirements)],
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
@@ -57,9 +50,7 @@ pub(super) fn allocate(
     Ok(
         match measure(
             outer,
-            shape,
-            panels,
-            minima,
+            inputs,
             gutters,
             theme,
             scope,
@@ -76,9 +67,7 @@ pub(super) fn allocate(
 }
 
 pub(super) fn natural_width(
-    shape: (usize, usize),
-    panels: &[FacetProducer],
-    minima: &[(f64, f64)],
+    inputs: &GridInputs<'_>,
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
     content: &ContentSizing<'_, '_>,
@@ -91,9 +80,7 @@ pub(super) fn natural_width(
     Ok(
         match measure(
             PixelRect::new(0.0, 0.0, 0.0, 0.0),
-            shape,
-            panels,
-            minima,
+            inputs,
             &[],
             theme,
             scope,
@@ -120,22 +107,21 @@ enum Measurement {
 }
 
 #[expect(
-    clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "one measured facet Grid retains row-major sparse cells, gutters, and both axis vectors"
 )]
 fn measure(
     outer: PixelRect,
-    shape: (usize, usize),
-    panels: &[FacetProducer],
-    minima: &[(f64, f64)],
+    inputs: &GridInputs<'_>,
     gutters: &[(usize, usize, EdgeSpaceRequirements)],
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
     content: Option<&ContentSizing<'_, '_>>,
     phase: Phase,
 ) -> Result<FitOutcome<Measurement>, Error> {
-    let (rows, columns) = shape;
+    let panels = &inputs.topology.producers;
+    let minima = &inputs.minima;
+    let (rows, columns) = (inputs.topology.rows, inputs.topology.columns);
     if rows == 0 || columns == 0 || panels.len() != minima.len() {
         return Err(Error::Render(
             "facet Grid has invalid shape or intrinsic ownership".into(),
@@ -301,30 +287,8 @@ fn measure(
             "facet gutters leave no room for declared tracks",
         )));
     }
-    let column_base = TrackSpec {
-        min: 0,
-        preferred: 0,
-        max: None,
-        flexible: false,
-        sizing: crate::layout::kernel::TrackSizing::Legacy,
-        weight: 0.0,
-    };
-    let row_base = TrackSpec {
-        min: 0,
-        preferred: 0,
-        max: None,
-        flexible: false,
-        sizing: crate::layout::kernel::TrackSizing::Legacy,
-        weight: 0.0,
-    };
-    let mut column_specs = Vec::new();
-    let mut row_specs = Vec::new();
-    crate::data::source::reserve_source(&mut column_specs, columns)?;
-    crate::data::source::reserve_source(&mut row_specs, rows)?;
-    column_specs.resize(columns, column_base);
-    row_specs.resize(rows, row_base);
     let columns = match allocate_grid_axis(
-        &column_specs,
+        &inputs.columns,
         &widths,
         if content.is_some_and(|value| value.natural_width) {
             None
@@ -451,7 +415,7 @@ fn measure(
         }
     }
     let rows = match allocate_grid_axis(
-        &row_specs,
+        &inputs.rows,
         &heights,
         if content.is_some_and(|value| value.natural_height) {
             None

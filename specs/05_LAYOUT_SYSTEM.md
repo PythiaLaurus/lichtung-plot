@@ -48,9 +48,9 @@ permutations of the observed raw row and column keys. A wrap accepts only
 `get_column_order()` return explicit requests or `None` for first occurrence.
 Ranks map dictionary codes to physical slots. Neither input order nor original
 data, paths, source IDs and occupied membership change. Reapplying a clone
-of the current specification with different order or scale controls preserves
-binding references and panel-local overrides; a newly bound split retires
-them even when projected labels coincide.
+of the current specification with different order, scale or space controls
+preserves binding references and panel-local overrides; a newly bound split
+retires them even when projected labels coincide.
 
 A Plot with `FacetSpec` occupies one grid or free anchor, including inside a
 nested Canvas. The anchor owns the Plot frame, headings, shared axis titles
@@ -61,10 +61,36 @@ projection or selectable occurrence. Probe and assigned rectangles follow
 occupied producer order; derive their positions from the physical row and
 column tracks, and retain only the occupied rectangles for replay. Grid
 storage scales with occupied cells plus rows and columns, not their product.
-Fixed and free axes are trained by this
-partition on the selected rows of one source. A Canvas level with such a
-direct child cannot request `CanvasLegendPolicy::Shared` or
-`CanvasCategoryLabels::FirstColumnPerRow`.
+Fixed and free axes are trained by this partition on the selected rows of
+one source. A Canvas level with such a direct child cannot request
+`CanvasLegendPolicy::Shared` or `CanvasCategoryLabels::FirstColumnPerRow`.
+
+`FacetSpec::space(mode)` selects track sizing independently of order and
+domain sharing. `get_space()` returns the current `layout::FacetSpace`.
+`Equal` (default) retains the ordinary measured preferences, shrink and
+equal surplus rules. `ByXSpan` sizes physical columns by x, `ByYSpan` sizes
+rows by y, and `ByBoth` applies both independently. Unselected dimensions
+keep the ordinary rules. This applies to row-partitioned Plots, including
+wraps and nested mounts.
+
+For each selected dimension use the **maximum** positive finite visible
+primary-axis length among the occupied panels on that track. Count a panel
+once; neither holes nor repeated windows add weight. Use each occurrence's
+assigned window after domain training, shared or free coordination, consumed
+automatic-domain feedback and local overrides. Identical shared windows with
+the same mapping give equal weights. Reversal never changes a length.
+
+- Numeric length is the sum of `scale(hi) - scale(lo)` over visible pieces,
+  excluding breaks and visual gaps. Forest log x already uses exponents.
+  Scale kinds and parameters must match throughout a selected dimension;
+  function scales must share transform identity.
+- Time length is the exact upper minus lower endpoint in days or nanoseconds,
+  converted to a weight only after integer subtraction. Compare like temporal
+  kinds regardless of display origin, divisor or time zone.
+- A categorical length is the visible width in uniform slot units, independent
+  of text and tick count. Temporal and categorical axes must be linear and
+  unbroken. Reject mixed or incompatible spaces, nonpositive or nonfinite
+  lengths and non-Cartesian coordinates. Never substitute sample counts.
 
 For example, `PanelPath::from((0, 1)).panel(0, 0).facet(("N", "all"))`
 selects one observed cross through two physical attachments. Resolve names
@@ -361,6 +387,25 @@ redistribute only remaining surplus. Each step finishes or removes a capped trac
 All-max remainder is trailing parent slack unless full coverage is required, which
 misses. Recheck spans after shrink; failure does not invoke another allocator.
 Natural dimension uses preferred/content vector, not surplus up to a bound.
+
+For a span-sized facet dimension, reserve measured gutters, frame space
+and gaps first. Let `A` be the remaining body quanta, `m[i]` each declared
+track's hard minimum raised by its occupied bodies (including the padded
+strip's intrinsic minimum width on span-sized columns), and `w[i]` the
+scientific lengths above. Below `sum(m)` the assignment misses. Otherwise
+replace ordinary shrink and surplus distribution with
+
+```text
+size[i] = max(m[i], k * w[i])      sum(size) = A
+```
+
+Pin violated floors in descending `m[i]/w[i]` order and recompute the
+proportion on the remaining budget. Floor unpinned shares to 1/1024 CSS px,
+then give residual quanta by descending fractional remainder, ties by physical
+track index. A natural axis uses `sum(preferences)` for its body budget.
+Resolve columns before width-dependent height measurements. Reuse the
+round's track inputs for probes and assigned guide trials; rebuild them on
+new feedback. Replay uses the selected rectangles.
 
 Canvas `row_track` and `column_track` replace an undeclared track's ordinary
 content-stretching behavior with one `TrackSize`; constructors are the only way to
