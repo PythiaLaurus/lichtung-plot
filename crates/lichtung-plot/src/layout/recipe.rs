@@ -215,10 +215,7 @@ fn facet_dimension(item: &Item) -> Result<FacetKey> {
 fn facet_side(item: &Item) -> Result<FacetKey> {
     if let Some(nested) = item.get("nested") {
         grammar::record_fields(item, FACET_NESTED)?;
-        let levels = array_items(nested)?
-            .map(facet_dimension)
-            .collect::<Result<Vec<_>>>()?;
-        return FacetKey::nested(levels);
+        return FacetKey::try_nested(array_items(nested)?.map(facet_dimension));
     }
     if item.get("key").is_some() || item.get("total").is_some() {
         return facet_dimension(item);
