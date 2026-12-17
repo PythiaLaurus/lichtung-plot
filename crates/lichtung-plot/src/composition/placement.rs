@@ -1194,6 +1194,32 @@ impl Placement {
         }
     }
 
+    pub(crate) fn has_recursive_contents(&self) -> bool {
+        match &self.source.0 {
+            Source::Plot(plot) => plot.payload.has_recursive_contents(),
+            Source::Canvas(_) => true,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn take_recursive_contents(
+        self,
+        pending: &mut Vec<crate::composition::release::Pending>,
+    ) {
+        let CompositionSource(source, _) = self.source;
+        match source {
+            Source::Plot(plot) if plot.payload.has_recursive_contents() => {
+                pending.push(crate::composition::release::Pending::Plot(
+                    (*plot).into_payload(),
+                ));
+            }
+            Source::Canvas(canvas) => {
+                (*canvas).take_recursive_contents(pending);
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn projection_from_path(&self) -> Option<&crate::layout::PanelPath> {
         self.projection_from
             .as_ref()

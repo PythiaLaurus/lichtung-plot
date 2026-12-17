@@ -668,7 +668,71 @@ pub(crate) struct Placements {
     free_lookup: Option<std::collections::HashMap<usize, usize>>,
     name_index: Option<std::collections::HashMap<Arc<str>, usize>>,
 }
+
+impl Payload {
+    fn has_recursive_contents(&self) -> bool {
+        match self {
+            Self::Plot(plot) => plot.payload.has_recursive_contents(),
+            Self::Canvas(_) => true,
+            _ => false,
+        }
+    }
+
+    fn take_recursive_contents(self, pending: &mut Vec<crate::composition::release::Pending>) {
+        use crate::composition::release::Pending;
+        match self {
+            Self::Plot(plot) if plot.payload.has_recursive_contents() => {
+                pending.push(Pending::Plot(plot.into_payload()));
+            }
+            Self::Canvas(canvas) => {
+                if let Some(child) = Arc::into_inner(canvas) {
+                    child.take_recursive_contents(pending);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Drop for Placements {
+    fn drop(&mut self) {
+        if !self.has_recursive_contents() {
+            return;
+        }
+        let mut pending = Vec::new();
+        self.take_recursive_contents(&mut pending);
+        crate::composition::release::drain(pending);
+    }
+}
+
 impl Placements {
+    // Inspect only direct edges, never descend into a child in this scan.
+    pub(super) fn has_recursive_contents(&self) -> bool {
+        self.owners
+            .iter()
+            .flatten()
+            .any(|owner| owner.payload.has_recursive_contents())
+            || self.free_owners.iter().any(|owner| match &owner.item {
+                FreeItem::Layout(layout) => layout.payload.has_recursive_contents(),
+                FreeItem::Placement(pin) => pin.has_recursive_contents(),
+            })
+    }
+
+    pub(crate) fn take_recursive_contents(
+        &mut self,
+        pending: &mut Vec<crate::composition::release::Pending>,
+    ) {
+        for owner in self.owners.drain(..).flatten() {
+            owner.payload.take_recursive_contents(pending);
+        }
+        for owner in self.free_owners.drain(..) {
+            match owner.item {
+                FreeItem::Layout(layout) => layout.payload.take_recursive_contents(pending),
+                FreeItem::Placement(pin) => pin.take_recursive_contents(pending),
+            }
+        }
+    }
+
     pub fn new(rows: usize, columns: usize) -> Result<Self, Error> {
         let count = rows
             .checked_mul(columns)

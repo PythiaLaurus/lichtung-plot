@@ -1903,6 +1903,17 @@ fn prepare_deferred_canvas_placements(
 }
 
 impl Canvas {
+    pub(crate) fn take_recursive_contents(
+        self,
+        pending: &mut Vec<crate::composition::release::Pending>,
+    ) {
+        if let Some(placements) = Arc::into_inner(self.placements) {
+            if placements.has_recursive_contents() {
+                pending.push(crate::composition::release::Pending::Canvas(placements));
+            }
+        }
+    }
+
     /// Replace a guide role's layout default for Shared and independent Canvas guides.
     #[must_use]
     pub fn guide_text_layout(

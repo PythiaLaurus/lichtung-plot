@@ -1392,24 +1392,49 @@ pub(crate) struct SharedPayload {
 
 impl Drop for SharedPayload {
     fn drop(&mut self) {
-        if self.insets.is_empty() {
+        if !self.has_recursive_contents() {
             return;
         }
-        let mut work = Vec::new();
+        let mut pending = Vec::new();
+        self.take_recursive_contents(&mut pending);
+        crate::composition::release::drain(pending);
+    }
+}
+
+impl SharedPayload {
+    pub(crate) fn has_recursive_contents(&self) -> bool {
+        !self.insets.is_empty()
+            || self
+                .added_layers
+                .iter()
+                .any(|entry| matches!(&entry.content, AddedLayerContent::Scientific(_)))
+    }
+
+    pub(crate) fn take_recursive_contents(
+        &mut self,
+        pending: &mut Vec<crate::composition::release::Pending>,
+    ) {
         for inset in std::mem::take(&mut self.insets) {
-            work.push(inset.child.payload);
+            pending.push(crate::composition::release::Pending::Plot(
+                inset.child.into_payload(),
+            ));
         }
-        while let Some(payload) = work.pop() {
-            if let Ok(mut nested) = Arc::try_unwrap(payload) {
-                for inset in std::mem::take(&mut nested.insets) {
-                    work.push(inset.child.payload);
-                }
+        for entry in std::mem::take(&mut self.added_layers) {
+            if let AddedLayerContent::Scientific(layer) = entry.content {
+                let layer = *layer;
+                pending.push(crate::composition::release::Pending::Plot(
+                    layer.source.into_payload(),
+                ));
             }
         }
     }
 }
 
 impl PlotDescription {
+    pub(crate) fn into_payload(self) -> Arc<SharedPayload> {
+        self.payload
+    }
+
     pub(crate) const fn legend_composition_spec(&self) -> crate::guides::LegendComposition {
         self.legend_composition
     }

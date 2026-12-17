@@ -3183,6 +3183,12 @@ encoding SVG/PNG, re-entering public render/preflight, or opening a second
 engine. A Canvas without nested children retains the existing direct path and
 does not allocate nested plans or layers.
 
+Releasing the final snapshot drains nested ownership on an explicit worklist,
+including grid and LayoutRect children, Canvas sources of point, box and slot
+placements, and nested plot sources. Shared subtrees remain live until their
+last owner releases them. Ordinary leaf panels require no worklist entries or
+new identities. Release does not depend on operation success or cancellation.
+
 All levels register into the same operation, share one font census and real
 glyph environment, and prepare once before layout. Parent layout consumes the
 child's hard minimum and natural width summary first, then allocates columns
