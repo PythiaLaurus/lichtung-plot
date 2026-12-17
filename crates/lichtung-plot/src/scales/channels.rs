@@ -8,10 +8,13 @@ use crate::{CategoryValues, Color, Error, NumericValues, Result};
 /// Sharing scope for a [`crate::Canvas`] axis `range_group_with`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum RangeShare {
-    /// Share only the continuous/temporal data domain (each axis keeps its own ticks/format).
+    /// Share only the raw scientific data domain; each axis keeps its own
+    /// scale, direction, ticks and formatting, while the shared domain must
+    /// remain valid for every member scale.
     #[default]
     Domain,
-    /// Share both the domain and the generated tick positions (requires compatible scale/breaks/zone).
+    /// Share the domain, tick positions and formatting. Explicit policies take
+    /// precedence over automatic ones and must agree across members.
     Ticks,
 }
 

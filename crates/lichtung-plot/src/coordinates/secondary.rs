@@ -271,6 +271,13 @@ impl UnitTransform {
         matches!(self, Self::Function(_))
     }
 
+    /// Ordered secondary endpoints of a primary display window.
+    pub(crate) fn converted_range(&self, primary: (f64, f64)) -> Result<(f64, f64)> {
+        let a = self.forward(primary.0)?;
+        let b = self.forward(primary.1)?;
+        Ok((a.min(b), a.max(b)))
+    }
+
     /// Verify that this transform is finite, strictly monotonic (one-to-one), and has
     /// consistent finite inverse across the closed primary display domain `[lo, hi]` and
     /// any additional evaluated primary points.
@@ -1298,6 +1305,26 @@ impl SecondaryAxis {
     /// Mutably borrow axis options.
     pub(crate) fn options_mut(&mut self) -> &mut AxisOptions {
         &mut self.options
+    }
+
+    pub(crate) fn validate_numeric_ticks(&self, range: (f64, f64), context: &str) -> Result<()> {
+        if let Some(ticks) = &self.options.exact_ticks {
+            validate_exact_numeric_ticks(ticks, range, context)?;
+            if let SecondaryAxisKind::Converted(transform) = self.kind() {
+                for tick in ticks {
+                    transform.validate_inverse_points(&[tick.position])?;
+                }
+            }
+        }
+        if let Some(ticks) = &self.options.inherited_ticks {
+            crate::layout::Axis::validate_ticks(ticks, range, context)?;
+            if let SecondaryAxisKind::Converted(transform) = self.kind() {
+                for tick in ticks {
+                    transform.validate_inverse_points(&[tick.position])?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Validate internal consistency of this secondary axis declaration.

@@ -1,0 +1,682 @@
+//! Current-level scientific domains. Explicit windows precede family preparation;
+//! fully automatic groups combine the scale-aware seeds it produces.
+
+use super::{Canvas, CanvasAnchor, PlotOccurrenceId, ReconciledCanvasRanges};
+use crate::coordinates::{AxisRef, SecondaryAxisKind};
+use crate::layout::{fit, AuthoredAxisSpec, Axis, RangeProvenance};
+use crate::orchestrator::registration::{CanvasAxisMember, DisplayExtent, PlotRegistrationBuild};
+use crate::orchestrator::shared_ticks::{CanvasSharedTickGroup, SharedTickPolicy};
+use crate::scales::RangeShare;
+use crate::{Error, Result};
+use std::borrow::Cow;
+use std::sync::Arc;
+
+/// Resolve every declaration at this mount before preparing any marks or
+/// invoking scale functions. Automatic seeds are only available afterwards.
+pub(super) struct RangeGroup<'src> {
+    secondary: Vec<Cow<'src, crate::coordinates::SecondaryAxis>>,
+    members: Vec<PlotOccurrenceId>,
+    axis: AxisRef,
+    share: RangeShare,
+    ordinal: usize,
+    explicit: Option<(f64, f64)>,
+}
+
+/// Do not copy an axis's tick text or breaks for unrelated panel edits.
+fn primary_override(
+    panel: &PlotRegistrationBuild<'_>,
+    side: usize,
+) -> Option<(AuthoredAxisSpec, bool)> {
+    let edits = panel.source.local_axis_overrides_spec();
+    if edits.is_empty() {
+        return None;
+    }
+    let path = panel.scope.panel_path();
+    let axis = [AxisRef::X, AxisRef::Y][side].clone();
+    if !edits
+        .iter()
+        .any(|(target, edited, _)| *edited == axis && target.matches_panel(None, &path))
+    {
+        return None;
+    }
+    let (spec, _, visible, _) = panel.source.effective_primary_axis_spec(side, None, &path);
+    Some((spec, visible))
+}
+
+impl Canvas {
+    pub(super) fn declare_windows<'src>(
+        &self,
+        panels: &mut [PlotRegistrationBuild<'src>],
+        slots: &[Option<CanvasAnchor>],
+    ) -> Result<Vec<RangeGroup<'src>>> {
+        let mut groups = Vec::new();
+        let declarations = &self.range_groups;
+        let x = declarations
+            .x_groups
+            .iter()
+            .zip(&declarations.x_shares)
+            .enumerate()
+            .map(|(ordinal, (indices, &share))| (ordinal, AxisRef::X, share, indices));
+        let other = declarations
+            .extra_groups
+            .iter()
+            .enumerate()
+            .map(|(ordinal, (axis, share, indices))| (ordinal, axis.clone(), *share, indices));
+        for (ordinal, axis, share, indices) in x.chain(other) {
+            let members = self.range_members(slots, indices)?;
+            if members.is_empty() {
+                continue;
+            }
+            let mut window = NumericWindow::default();
+            let mut secondary = Vec::new();
+            if matches!(axis, AxisRef::Secondary { .. }) {
+                fit::reserve(
+                    &mut secondary,
+                    members.len(),
+                    "Canvas secondary declarations",
+                )?;
+            }
+            for id in &members {
+                crate::operation::check()?;
+                let panel = &mut panels[id.slot];
+                let source = panel.source;
+                match &axis {
+                    AxisRef::X | AxisRef::Y => {
+                        let side = usize::from(axis == AxisRef::Y);
+                        let local = primary_override(panel, side).map(Box::new);
+                        let member = panel.canvas_axes[side].insert(CanvasAxisMember {
+                            ordinal,
+                            local,
+                            ..Default::default()
+                        });
+                        let spec = member.local.as_deref().map_or(
+                            [source.x_axis_spec(), source.y_axis_spec()][side],
+                            |local| &local.0,
+                        );
+                        if let Some(raw) = spec.window {
+                            if !crate::elements::overlay::plot_axis_domain_kinds(source)[side]
+                                .is_categorical()
+                            {
+                                window.configure(raw.pair(), ["x", "y"][side])?;
+                            }
+                        }
+                    }
+                    AxisRef::Secondary { index, .. } => {
+                        let sec = effective_secondary(panel, &axis, *index)?;
+                        if let Some(raw) = sec.get_options().window {
+                            window.configure(raw, "secondary")?;
+                        }
+                        secondary.push(sec);
+                    }
+                    AxisRef::Floating(_) => unreachable!("validated range group"),
+                }
+            }
+            if let Some(range) = window.explicit {
+                for id in &members {
+                    let panel = &mut panels[id.slot];
+                    if matches!(axis, AxisRef::Secondary { .. }) {
+                        install_secondary(panel, &axis, Some(range))?;
+                    } else {
+                        let side = usize::from(axis == AxisRef::Y);
+                        panel.canvas_axes[side]
+                            .as_mut()
+                            .expect("declared member")
+                            .window = Some(crate::layout::RawWindow::from_pair(range));
+                    }
+                }
+            }
+            fit::reserve_growth(&mut groups, 1, "Canvas range declarations")?;
+            groups.push(RangeGroup {
+                secondary,
+                members,
+                axis,
+                share,
+                ordinal,
+                explicit: window.explicit,
+            });
+        }
+        Ok(groups)
+    }
+
+    fn range_members(
+        &self,
+        slots: &[Option<CanvasAnchor>],
+        indices: &[usize],
+    ) -> Result<Vec<PlotOccurrenceId>> {
+        let mut members = Vec::new();
+        fit::reserve(&mut members, indices.len(), "Canvas range group members")?;
+        for &index in indices {
+            crate::operation::check()?;
+            if let Some((row, column)) = self.placements.grid_coord(index) {
+                self.placements.anchor_index(row, column)?;
+            }
+            if self.placements.vacant(index) {
+                continue;
+            }
+            let Some(CanvasAnchor::Plot(id)) = &slots[index] else {
+                return Err(Error::Data(
+                    format!(
+                        "canvas range group requires a configured Plot at {}",
+                        self.placements.owner_label(index)
+                    )
+                    .into(),
+                ));
+            };
+            members.push(id.clone());
+        }
+        Ok(members)
+    }
+}
+
+pub(super) fn reconcile_ranges(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    groups: Vec<RangeGroup<'_>>,
+) -> Result<ReconciledCanvasRanges> {
+    let mut resolved = ReconciledCanvasRanges::default();
+    // Secondaries with no observations can fall back to either primary.
+    for group in &groups {
+        if matches!(group.axis, AxisRef::X | AxisRef::Y) {
+            reconcile_primary(panels, group, &mut resolved.ticks)?;
+        }
+    }
+    for group in groups {
+        let target = match group.axis {
+            AxisRef::X => &mut resolved.x_ranges,
+            AxisRef::Y => &mut resolved.y_ranges,
+            _ => {
+                reconcile_secondary(panels, group, &mut resolved.ticks)?;
+                continue;
+            }
+        };
+        fit::reserve_growth(target, 1, "Canvas primary range groups")?;
+        target.push(group.members);
+    }
+    Ok(resolved)
+}
+
+fn effective_secondary<'a>(
+    panel: &PlotRegistrationBuild<'a>,
+    axis: &AxisRef,
+    index: usize,
+) -> Result<Cow<'a, crate::coordinates::SecondaryAxis>> {
+    let source = panel.source;
+    let base = source.get_secondary_axis_spec(axis).ok_or_else(|| {
+        Error::Data(
+            format!(
+                "canvas secondary range group for {axis:?}: panel {} has no such axis",
+                panel.scope.id.slot
+            )
+            .into(),
+        )
+    })?;
+    source.effective_secondary_axis_cow(base, index, None, &panel.scope.panel_path())
+}
+
+fn install_secondary(
+    panel: &mut PlotRegistrationBuild<'_>,
+    axis: &AxisRef,
+    independent: Option<(f64, f64)>,
+) -> Result<()> {
+    let entries = &mut panel.shared_secondary_ranges;
+    super::reserve_canvas_range_map(entries, 1, "Canvas secondary range entries")?;
+    entries.insert(
+        axis.clone(),
+        crate::orchestrator::assignment::SharedSecondaryRange {
+            independent,
+            tick_span: None,
+            tick_group: None,
+        },
+    );
+    Ok(())
+}
+
+#[derive(Default)]
+struct NumericWindow {
+    explicit: Option<(f64, f64)>,
+    automatic: Option<(f64, f64)>,
+}
+
+impl NumericWindow {
+    fn include(&mut self, range: (f64, f64)) {
+        self.automatic = Some(
+            self.automatic
+                .map_or(range, |prev| (prev.0.min(range.0), prev.1.max(range.1))),
+        );
+    }
+
+    fn configure(&mut self, window: (f64, f64), axis: &str) -> Result<()> {
+        if let Some(previous) = self.explicit {
+            if previous != window {
+                return Err(Error::Data(format!("canvas {axis}-range group has conflicting explicit windows {previous:?} and {window:?}").into()));
+            }
+        }
+        self.explicit = Some(window);
+        Ok(())
+    }
+}
+
+fn reconcile_primary(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    group: &RangeGroup<'_>,
+    ticks: &mut Vec<Arc<CanvasSharedTickGroup>>,
+) -> Result<()> {
+    let members = &group.members;
+    let side = usize::from(group.axis == AxisRef::Y);
+    let (share, ordinal) = (group.share, group.ordinal);
+    let label = ["x", "y"][side];
+    let name = ["x-axis", "y-axis"][side];
+    let first = panels[members[0].slot]
+        .axes
+        .as_ref()
+        .expect("prepared axes");
+    let reference = &first.sources()[side];
+    let temporal = reference.temporal.is_some();
+    let exponent = side == 0 && first.logarithmic();
+    let mut configured = group.explicit.is_some();
+    let mut mixed_space = false;
+    let mut window = NumericWindow {
+        explicit: group.explicit,
+        automatic: None,
+    };
+    let mut specs = Vec::new();
+    if share == RangeShare::Ticks {
+        fit::reserve(&mut specs, members.len(), "Canvas primary tick specs")?;
+    }
+    for id in members {
+        crate::operation::check()?;
+        let panel = &panels[id.slot];
+        if panel.source.kind() == crate::spec::PlotKind::Drawing
+            && !panel
+                .source
+                .drawing_axes_spec()
+                .contains(&[AxisRef::X, AxisRef::Y][side])
+        {
+            return Err(Error::Data(
+                format!("canvas {label}-range group requires a declared {name}").into(),
+            ));
+        }
+        let axes = panel.axes.as_ref().expect("prepared axes");
+        let spec = axes
+            .axis(panel.source, side)
+            .authored()
+            .expect("primary axis");
+        if share == RangeShare::Ticks {
+            specs.push(spec);
+        }
+        match (reference.categories.as_ref(), axes.categories(side)) {
+            (Some(a), Some(b)) => {
+                if a.keys != b.keys {
+                    return Err(Error::Data(format!("canvas {label}-range group requires identical original categorical keys and order").into()));
+                }
+                if share == RangeShare::Ticks && a.ticks != b.ticks {
+                    return Err(Error::Data(format!("canvas {label}-range group with mode='ticks' requires matching categorical ticks").into()));
+                }
+                continue;
+            }
+            (None, None) => {}
+            _ => {
+                return Err(Error::Data(
+                    format!(
+                        "canvas {label}-range group cannot mix categorical and continuous axes"
+                    )
+                    .into(),
+                ))
+            }
+        }
+        if temporal {
+            // Exact bounds, origins and divisors were pooled before converting observations.
+            configured |= spec.temporal_window.is_some();
+            continue;
+        }
+        mixed_space |= exponent != (side == 0 && axes.logarithmic());
+        if !configured {
+            window.include(axes.ranges()[side]);
+        }
+    }
+    // Forest automatic seeds are mathematical exponents; never invent raw
+    // endpoints by inverting rounded logs. An authored raw Domain is lossless.
+    if mixed_space && (share == RangeShare::Ticks || window.explicit.is_none()) {
+        return Err(Error::Data("sharing Forest exponents with raw numeric axes requires an explicit domain and mode='domain'".into()));
+    }
+    if !specs.is_empty() {
+        let context = format!("canvas {label}-range group with mode='ticks'");
+        let policy = primary_policy(panels, members, side, &specs, &context)?;
+        fit::reserve_growth(ticks, 1, "Canvas primary tick groups")?;
+        ticks.push(CanvasSharedTickGroup::new(
+            [AxisRef::X, AxisRef::Y][side].clone(),
+            super::copy_occurrence_members(members, "Canvas tick group members")?,
+            ordinal,
+            policy,
+            panels,
+        )?);
+    }
+    install_primary(panels, members, side, &window, configured, name)
+}
+
+fn install_primary(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    members: &[PlotOccurrenceId],
+    side: usize,
+    window: &NumericWindow,
+    configured: bool,
+    name: &str,
+) -> Result<()> {
+    for id in members {
+        crate::operation::check()?;
+        let panel = &mut panels[id.slot];
+        let axes = panel.axes.as_mut().expect("prepared axes");
+        if let Some(mut range) = window.explicit.or(window.automatic) {
+            let base = axes.axis(panel.source, side);
+            if side == 0 && axes.logarithmic() {
+                if window.explicit.is_some() {
+                    range = (
+                        crate::numeric::log10(range.0)?,
+                        crate::numeric::log10(range.1)?,
+                    );
+                    if range.0 >= range.1 {
+                        return Err(Error::Data(
+                            "Forest shared limits must remain distinguishable after transformation"
+                                .into(),
+                        ));
+                    }
+                }
+            } else {
+                base.authored()
+                    .expect("primary axis")
+                    .scale
+                    .validate_range(range, name)?;
+            }
+            if let Some(exact) = base.exact_ticks() {
+                Axis::validate_exact_ticks(&exact, range, name)?;
+            }
+            axes.sources_mut()[side].base_seed = Some(DisplayExtent {
+                lower: range.0,
+                upper: range.1,
+            });
+        }
+        axes.sources_mut()[side].base_provenance = if configured {
+            RangeProvenance::Configured
+        } else {
+            RangeProvenance::Shared
+        };
+    }
+    Ok(())
+}
+
+fn primary_policy(
+    panels: &[PlotRegistrationBuild<'_>],
+    members: &[PlotOccurrenceId],
+    side: usize,
+    specs: &[&AuthoredAxisSpec],
+    context: &str,
+) -> Result<SharedTickPolicy> {
+    let policy = SharedTickPolicy::resolve_primary(context, specs)?;
+    let zone = |id: &PlotOccurrenceId| {
+        panels[id.slot]
+            .axes
+            .as_ref()
+            .expect("prepared axes")
+            .sources()[side]
+            .temporal
+            .as_ref()
+            .and_then(|axis| axis.effective_zone(policy.primary().time_generation.as_ref()))
+    };
+    let first_zone = zone(&members[0]);
+    for (spec, id) in specs.iter().zip(members).skip(1) {
+        crate::scales::resolve::validate_primary_ticks_compatible(
+            ["x", "y"][side],
+            specs[0],
+            spec,
+            first_zone.as_ref(),
+            zone(id).as_ref(),
+        )?;
+    }
+    Ok(policy)
+}
+
+/// Equal automatic seeds alone are insufficient: independent feedback can
+/// separate them on the next pass. Only a shared primary group ties them.
+struct ConvertedPrimary<'a> {
+    spec: Cow<'a, AuthoredAxisSpec>,
+    range: (f64, f64),
+    fixed: bool,
+    group: Option<usize>,
+    exponent: bool,
+}
+
+fn converted_primary<'a>(
+    panel: &'a PlotRegistrationBuild<'_>,
+    side: usize,
+    context: &str,
+) -> Result<ConvertedPrimary<'a>> {
+    let axes = panel.axes.as_ref().expect("prepared axes");
+    let base = axes.axis(panel.source, side);
+    if base.source.temporal.is_some() || base.source.categories.is_some() {
+        return Err(Error::Data(
+            format!("{context}: converted sharing requires a numeric primary axis").into(),
+        ));
+    }
+    let member = base.source.canvas.as_ref();
+    let spec = match member {
+        None => primary_override(panel, side).map(|(spec, _)| Cow::Owned(spec)),
+        Some(_) => None,
+    }
+    .unwrap_or_else(|| Cow::Borrowed(base.authored().expect("primary axis")));
+    let window = member.map_or(spec.window, |m| m.window);
+    let exponent = side == 0 && axes.logarithmic();
+    let range = match window {
+        Some(raw) if exponent => (
+            crate::numeric::log10(raw.lower)?,
+            crate::numeric::log10(raw.upper)?,
+        ),
+        Some(raw) => raw.pair(),
+        None => axes.ranges()[side],
+    };
+    Ok(ConvertedPrimary {
+        spec,
+        range,
+        fixed: window.is_some(),
+        group: member.map(|m| m.ordinal),
+        exponent,
+    })
+}
+
+fn converted_primary_range(
+    panels: &[PlotRegistrationBuild<'_>],
+    members: &[PlotOccurrenceId],
+    side: usize,
+    share: RangeShare,
+    context: &str,
+) -> Result<(f64, f64)> {
+    let first = converted_primary(&panels[members[0].slot], side, context)?;
+    let label = ["x", "y"][side];
+    for id in &members[1..] {
+        crate::operation::check()?;
+        let other = converted_primary(&panels[id.slot], side, context)?;
+        let common_group = first.group.is_some() && first.group == other.group;
+        if first.range != other.range || !(common_group || first.fixed && other.fixed) {
+            return Err(Error::Data(format!(
+                "{context}: converted axes require the same primary {label} window; share the primary {label} axis first or set identical explicit windows"
+            ).into()));
+        }
+        if share == RangeShare::Ticks {
+            if first.exponent != other.exponent {
+                return Err(Error::Data(
+                    format!("{context}: converted ticks require the same primary coordinate space")
+                        .into(),
+                ));
+            }
+            crate::scales::resolve::validate_primary_ticks_compatible(
+                label,
+                &first.spec,
+                &other.spec,
+                None,
+                None,
+            )?;
+        }
+    }
+    Ok(first.range)
+}
+
+fn reconcile_secondary(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    group: RangeGroup<'_>,
+    ticks: &mut Vec<Arc<CanvasSharedTickGroup>>,
+) -> Result<()> {
+    let RangeGroup {
+        members,
+        ref axis,
+        secondary: declarations,
+        share,
+        ordinal,
+        explicit,
+    } = group;
+    let AxisRef::Secondary { side, .. } = axis else {
+        unreachable!()
+    };
+    let primary = usize::from(!side.is_horizontal());
+    let mut window = NumericWindow {
+        explicit,
+        automatic: None,
+    };
+    let context = format!("canvas secondary range group for {axis:?}");
+    let first = &declarations[0];
+    for (id, sec) in members.iter().zip(&declarations) {
+        crate::operation::check()?;
+        crate::scales::resolve::validate_secondary_axes_compatible(
+            first,
+            sec,
+            share == RangeShare::Ticks,
+        )?;
+        if !sec.is_converted() {
+            window.include_independent(&panels[id.slot], axis, primary, sec, &context)?;
+        }
+    }
+    let range = if let Some(transform) = first.transform() {
+        let base = converted_primary_range(panels, &members, primary, share, &context)?;
+        transform.validate_domain(base, &[])?;
+        // Only for initial exact-tick validation. Never install this as an
+        // independent range: the projected endpoints can change with feedback.
+        transform.converted_range(base)?
+    } else {
+        window
+            .explicit
+            .or(window.automatic)
+            .expect("nonempty independent group")
+    };
+    validate_secondary_range(range, &declarations, &context)?;
+    let policy = if share == RangeShare::Ticks {
+        let policy = SharedTickPolicy::resolve_secondary(
+            &context,
+            declarations.iter().map(|sec| sec.get_options()),
+        )?;
+        let zone = |id: &PlotOccurrenceId| {
+            panels[id.slot]
+                .secondary_temporal
+                .get(axis)
+                .and_then(|temp| temp.effective_zone(policy.secondary().time_generation.as_ref()))
+        };
+        let reference = zone(&members[0]);
+        if members.iter().skip(1).any(|id| zone(id) != reference) {
+            return Err(Error::Data(
+                format!("{context}: shared ticks require matching temporal display zones").into(),
+            ));
+        }
+        Some(policy)
+    } else {
+        None
+    };
+    for (id, sec) in members.iter().zip(&declarations) {
+        crate::operation::check()?;
+        let opts = sec.get_options();
+        if let Some(temporal) = panels[id.slot].secondary_temporal.get(axis) {
+            if let Some(exact) = &opts.temporal_exact_ticks {
+                temporal.check_exact_ticks(exact, temporal.exact_bounds(), &context)?;
+            }
+        } else {
+            if matches!(sec.kind(), SecondaryAxisKind::Independent) {
+                opts.scale.validate_range(range, "secondary axis")?;
+            }
+            sec.validate_numeric_ticks(range, &context)?;
+        }
+    }
+    if explicit.is_none() {
+        for id in &members {
+            install_secondary(
+                &mut panels[id.slot],
+                axis,
+                (!first.is_converted()).then_some(range),
+            )?;
+        }
+    }
+    if let Some(policy) = policy {
+        fit::reserve_growth(ticks, 1, "Canvas secondary tick groups")?;
+        ticks.push(CanvasSharedTickGroup::new(
+            axis.clone(),
+            members,
+            ordinal,
+            policy,
+            panels,
+        )?);
+    }
+    Ok(())
+}
+
+fn validate_secondary_range(
+    range: (f64, f64),
+    declarations: &[Cow<'_, crate::coordinates::SecondaryAxis>],
+    context: &str,
+) -> Result<()> {
+    // An untyped first member cannot bridge two incompatible units.
+    let mut units = declarations
+        .iter()
+        .filter_map(|sec| sec.get_options().result_unit.as_deref());
+    if let Some(first) = units.next() {
+        if units.any(|other| other != first) {
+            return Err(Error::Data(format!("{context}: conflicting units").into()));
+        }
+    }
+    if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
+        return Err(Error::Data(
+            format!("{context}: domain must be finite and strictly ascending").into(),
+        ));
+    }
+    Ok(())
+}
+
+impl NumericWindow {
+    fn include_independent(
+        &mut self,
+        panel: &PlotRegistrationBuild<'_>,
+        axis: &AxisRef,
+        primary: usize,
+        sec: &crate::coordinates::SecondaryAxis,
+        context: &str,
+    ) -> Result<()> {
+        let opts = sec.get_options();
+        let fallback = panel.axes.as_ref().expect("prepared axes").ranges()[primary];
+        if let Some(temporal) = panel.secondary_temporal.get(axis) {
+            if opts.window.is_some()
+                || opts.exact_ticks.is_some()
+                || opts.inherited_ticks.is_some()
+                || opts.scale.is_nonlinear()
+                || !opts.generation.is_automatic()
+                || opts.format.is_some()
+            {
+                return Err(Error::Data(
+                    format!("{context}: numeric options cannot be used on a temporal axis").into(),
+                ));
+            }
+            self.include(temporal.display_extent()?);
+        } else if self.explicit.is_none() {
+            self.include(
+                panel
+                    .secondary_auto_ranges
+                    .get(axis)
+                    .copied()
+                    .unwrap_or(fallback),
+            );
+        }
+        Ok(())
+    }
+}

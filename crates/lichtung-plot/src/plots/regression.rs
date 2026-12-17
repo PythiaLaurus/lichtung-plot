@@ -29,7 +29,7 @@ const BAND_POINTS: usize = 40;
 
 #[derive(Debug)]
 pub(crate) struct PreparedRegression {
-    mark_ranges: [(f64, f64); 2],
+    pub(crate) mark_ranges: [(f64, f64); 2],
     points: Vec<(f64, f64)>,
     alphas: Vec<ObservationAlpha>,
     line_alpha: Option<ResolvedAlpha>,
@@ -295,15 +295,13 @@ impl PreparedRegression {
 
         let x_range = crate::layout::continuous_auto_range(
             (x_min, x_max),
-            chart
-                .x_axis_spec()
+            data.primary_input(0)
                 .window
                 .map(crate::layout::RawWindow::pair),
         )?;
         let y_range = crate::layout::continuous_auto_range(
             (y_min, y_max),
-            chart
-                .y_axis_spec()
+            data.primary_input(1)
                 .window
                 .map(crate::layout::RawWindow::pair),
         )?;

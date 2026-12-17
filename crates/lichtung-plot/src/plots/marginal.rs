@@ -616,61 +616,52 @@ pub(crate) fn natural_body_height(
         + gaps.row)
 }
 
-pub(crate) fn measure(
-    chart: &PlotDescription,
-    context: &PlotMeasureContext<'_, '_>,
-    request: &crate::text::TextRequestContext<'_, '_>,
-) -> Result<PlotRenderResult, crate::layout::fit::PlanError> {
-    let theme = request;
-    let prepared = (match context.family()? {
-        crate::orchestrator::registration::FamilyRef::Marginal(marks) => Some(marks),
-        _ => None,
-    })
-    .ok_or_else(|| Error::Render("marginal requires root-prepared semantics".into()))?;
-    let groups = &prepared.groups;
-    let registered = context.registered;
-    let base_ranges = registered.axes.ranges();
-    theme.text.prepared_font_environment()?;
-    let data = context.data()?;
+pub(crate) struct LinkedRegions {
+    pub(crate) joint: PixelRect,
+    top: PixelRect,
+    right: PixelRect,
+    ink: (f64, f64),
+}
 
-    // --- Layout geometry ---
-    let outer = context.assignment.local.body;
+/// Split off the two density strips before choosing the common tick span.
+/// This is also the allocation consumed by the selected central projection.
+pub(crate) fn linked_regions(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    intrinsic: &crate::orchestrator::root::PlotIntrinsics,
+    operation: &crate::font::canonical::OperationContext,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    outer: PixelRect,
+    domains: crate::builder::RootFrameDomainInput<'_>,
+    scope: &layout::fit::FitScope,
+) -> Result<LinkedRegions, PlanError> {
     let gaps = theme.marginal_gaps()?;
     let hard = intrinsic_body_minimum(
-        chart,
-        Some(context.registered),
-        context.intrinsic(),
-        context.operation,
+        registered.source,
+        Some(registered),
+        intrinsic,
+        operation,
         theme,
     )?;
     if outer.width() < hard.0 || outer.height() < hard.1 {
-        return Err(context.fit_scope().failure(
+        return Err(scope.failure(
             crate::layout::fit::FitKind::SpecializedGeometry,
             "marginal linked strips leave less than the prepared central mark and density ink minimum",
         ).into());
     }
-    let ink = density_ink(Some(context.registered), theme)?;
+    let ink = density_ink(Some(registered), theme)?;
     let right_hard = (2.0 * ink.0).max(1.0 / 1024.0);
     let top_hard = (2.0 * ink.1).max(1.0 / 1024.0);
     let axes_hard = crate::orchestrator::root::coordinate_intrinsic(
-        context.intrinsic(),
-        &crate::orchestrator::root::intrinsic_inputs(
-            Some(context.registered),
-            theme,
-            context.operation,
-        )?,
+        intrinsic,
+        &crate::orchestrator::root::intrinsic_inputs(Some(registered), theme, operation)?,
     )?
     .minimum(registered.policy.axis_text.tick_labels[1]);
     let central_hard = (
         (hard.0 - gaps.column - right_hard).max(axes_hard.0),
         (hard.1 - gaps.row - top_hard).max(axes_hard.1),
     );
-    let preference = layout::interior::preference::mark_preference(
-        context.registered,
-        crate::builder::RootFrameDomainInput::Selected(context.assignment.local),
-        theme,
-        central_hard,
-    )?;
+    let preference =
+        layout::interior::preference::mark_preference(registered, domains, theme, central_hard)?;
     let track = |min: f64, preferred: i64| -> Result<_, Error> {
         let min = layout::kernel::ceil_spatial_quanta(min)?;
         Ok(layout::kernel::TrackSpec {
@@ -694,7 +685,7 @@ pub(crate) fn measure(
         (outer.x0, outer.x1),
         gaps.column,
         false,
-        context.fit_scope(),
+        scope,
     )?;
     let rows = layout::interior::tracks::assign(
         &[
@@ -704,12 +695,54 @@ pub(crate) fn measure(
         (outer.y0, outer.y1),
         gaps.row,
         true,
-        context.fit_scope(),
+        scope,
     )?;
     let (central_x0, central_x1) = columns[0];
     let (central_y0, central_y1) = rows[1];
     let (top_y0, top_y1) = rows[0];
     let (right_x0, right_x1) = columns[1];
+
+    Ok(LinkedRegions {
+        joint: PixelRect::new(central_x0, central_x1, central_y0, central_y1),
+        top: PixelRect::new(central_x0, central_x1, top_y0, top_y1),
+        right: PixelRect::new(right_x0, right_x1, central_y0, central_y1),
+        ink,
+    })
+}
+
+pub(crate) fn measure(
+    chart: &PlotDescription,
+    context: &PlotMeasureContext<'_, '_>,
+    request: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<PlotRenderResult, crate::layout::fit::PlanError> {
+    let theme = request;
+    let prepared = (match context.family()? {
+        crate::orchestrator::registration::FamilyRef::Marginal(marks) => Some(marks),
+        _ => None,
+    })
+    .ok_or_else(|| Error::Render("marginal requires root-prepared semantics".into()))?;
+    let groups = &prepared.groups;
+    let registered = context.registered;
+    let base_ranges = registered.axes.ranges();
+    theme.text.prepared_font_environment()?;
+    let data = context.data()?;
+
+    let LinkedRegions {
+        joint: central_panel,
+        top: top_panel,
+        right: right_panel,
+        ink,
+    } = linked_regions(
+        registered,
+        context.intrinsic(),
+        context.operation,
+        theme,
+        context.assignment.local.body,
+        crate::builder::RootFrameDomainInput::Selected(context.assignment.local),
+        context.fit_scope(),
+    )?;
+    let (central_x0, central_x1, central_y0, central_y1) = central_panel.as_tuple();
+    let (top_y0, right_x0) = (top_panel.y0, right_panel.x0);
 
     // --- Data ranges ---
     let (x_low, x_high) = context.axis_range(layout::AxisSide::Bottom)?;
@@ -850,9 +883,6 @@ pub(crate) fn measure(
             .into());
     }
 
-    let central_panel = PixelRect::new(central_x0, central_x1, central_y0, central_y1);
-    let top_panel = PixelRect::new(central_x0, central_x1, top_y0, top_y1);
-    let right_panel = PixelRect::new(right_x0, right_x1, central_y0, central_y1);
     let panels = [
         measure_linked_panel(
             central_panel,
@@ -1129,8 +1159,13 @@ pub(crate) fn prepare(
         group.fill_alpha = fill_alpha.collective(chart, &group.identity)?;
     }
     chart.validate_categorical_colors(hues.iter().map(String::as_str))?;
-    let ranges = ranges_from_groups(chart, &groups)?;
+    let windows = [0, 1].map(|side| data.primary_input(side).window);
+    let ranges = [
+        range_from_groups(&groups, 0, windows[0])?,
+        range_from_groups(&groups, 1, windows[1])?,
+    ];
     let axis_source = |slot, range, range_policy, base_provenance, label| PreparedAxisSource {
+        canvas: None,
         witness: AxisSourceWitness {
             plot_id: plot_id.clone(),
             slot,
@@ -1155,14 +1190,7 @@ pub(crate) fn prepare(
                 upper: ranges[side].1,
             },
             layout::RangePolicy::MarginalSupport,
-            if (if side == 0 {
-                chart.x_axis_spec()
-            } else {
-                chart.y_axis_spec()
-            })
-            .window
-            .is_some()
-            {
+            if windows[side].is_some() {
                 layout::RangeProvenance::Configured
             } else {
                 layout::RangeProvenance::Automatic
@@ -1196,18 +1224,11 @@ pub(crate) fn prepare(
 }
 
 pub(crate) fn finish(
-    mut prepared: PreparedMarginal,
-    axes: &mut PreparedAxesOwner,
-    x_limits: Option<(f64, f64)>,
-) -> Result<PreparedMarginal, Error> {
-    if let Some(limits) = x_limits {
-        axes.sources_mut()[0].base_seed = Some(DisplayExtent {
-            lower: limits.0,
-            upper: limits.1,
-        });
-    }
+    prepared: &mut PreparedMarginal,
+    axes: &PreparedAxesOwner,
+) -> Result<(), Error> {
     prepared.curves = render_curves(&prepared.groups, axes.ranges())?;
-    Ok(prepared)
+    Ok(())
 }
 
 fn render_curves(groups: &[HueGroup], ranges: [(f64, f64); 2]) -> Result<MarginalCurves, Error> {
@@ -1245,33 +1266,21 @@ fn region_curves(
     Ok((grid, densities))
 }
 
-fn ranges_from_groups(
-    chart: &PlotDescription,
-    groups: &[HueGroup],
-) -> Result<[(f64, f64); 2], Error> {
-    Ok([
-        range_from_groups(chart, groups, 0)?,
-        range_from_groups(chart, groups, 1)?,
-    ])
-}
-
 fn range_from_groups(
-    chart: &PlotDescription,
     groups: &[HueGroup],
     side: usize,
+    window: Option<crate::layout::RawWindow>,
 ) -> Result<(f64, f64), Error> {
-    let spec = if side == 0 {
-        chart.x_axis_spec()
-    } else {
-        chart.y_axis_spec()
-    };
     let range = crate::data::min_max(
         groups
             .iter()
             .flat_map(|group| group.distribution(side).0.iter().copied()),
         "marginal",
     )?;
-    let range = marginal_display_range(groups, side, range, spec)?;
+    let range = match window {
+        Some(win) => win.pair(),
+        None => marginal_display_range(groups, side, range)?,
+    };
     if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
         let channel = if side == 0 { "x" } else { "y" };
         return Err(Error::Data(
@@ -1372,13 +1381,8 @@ fn marginal_display_range(
     groups: &[HueGroup],
     side: usize,
     data_range: (f64, f64),
-    spec: &AuthoredAxisSpec,
 ) -> Result<(f64, f64), Error> {
-    let data_display_range = marginal_data_display_range(data_range, spec);
-    if spec.window.is_some() {
-        return Ok(data_display_range);
-    }
-
+    let data_display_range = marginal_data_display_range(data_range);
     let Some(visible_kde_range) = kde_visible_support_range(groups, side)? else {
         return Ok(data_display_range);
     };
@@ -1389,10 +1393,7 @@ fn marginal_display_range(
     ))
 }
 
-fn marginal_data_display_range(data_range: (f64, f64), spec: &AuthoredAxisSpec) -> (f64, f64) {
-    if let Some(limits) = spec.window.map(crate::layout::RawWindow::pair) {
-        return limits;
-    }
+fn marginal_data_display_range(data_range: (f64, f64)) -> (f64, f64) {
     let lo = data_range.0.min(data_range.1);
     let hi = data_range.0.max(data_range.1);
     if !(lo.is_finite() && hi.is_finite()) {

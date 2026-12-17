@@ -76,13 +76,50 @@ pub(crate) struct UnlabelledOperands {
     pub(crate) source_indices: Option<Vec<usize>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct NumericTickPlan {
     pub(crate) ticks: Vec<DisplayTick>,
     pub(crate) source: TickSource,
     pub(crate) numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
     pub(crate) unlabelled: Option<UnlabelledOperands>,
     pub(crate) temporal_context: Option<crate::Text>,
+}
+
+impl NumericTickPlan {
+    pub(crate) fn try_copy(&self) -> Result<Self, Error> {
+        let ticks =
+            crate::data::source::collect_source(self.ticks.iter().map(DisplayTick::try_copy))?;
+        let unlabelled = self
+            .unlabelled
+            .as_ref()
+            .map(|unlabelled| -> Result<UnlabelledOperands, Error> {
+                Ok(UnlabelledOperands {
+                    operands: crate::data::source::collect_source(
+                        unlabelled.operands.iter().cloned().map(Ok),
+                    )?,
+                    source_indices: unlabelled
+                        .source_indices
+                        .as_ref()
+                        .map(|indices| {
+                            crate::data::source::collect_source(indices.iter().copied().map(Ok))
+                        })
+                        .transpose()?,
+                })
+            })
+            .transpose()?;
+        let temporal_context = self
+            .temporal_context
+            .as_ref()
+            .map(crate::Text::try_copy)
+            .transpose()?;
+        Ok(Self {
+            ticks,
+            source: self.source,
+            numeric: self.numeric.clone(),
+            unlabelled,
+            temporal_context,
+        })
+    }
 }
 
 /// Decimal literals are parsed by Rust's correctly rounded decimal conversion,

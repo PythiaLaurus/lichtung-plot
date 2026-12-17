@@ -638,6 +638,257 @@ fn nested_canvas_fixed_and_frozen_keep_prefix_sizing_and_isolation() -> crate::R
 }
 
 #[test]
+fn nested_shared_ticks_generate_once_with_a_shared_owner_and_minor_labels() -> crate::Result<()> {
+    use crate::coordinates::{Aspect, AxisRef, MinorTicks, TickGeneration};
+    use crate::formatting::NumericLabels;
+    use crate::scales::RangeShare;
+    use crate::NumericFormat;
+    use std::sync::{Arc, Mutex};
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (major, minor) = (calls.clone(), calls.clone());
+    let locator = TickGeneration::function(move |ctx| {
+        assert!(ctx.owner().is_shared() && ctx.owner().canvas_cell().is_none());
+        major.lock().unwrap().push((true, ctx.span().to_bits()));
+        Ok(vec![if ctx.span() < 350.0 { 25.0 } else { 75.0 }].into())
+    });
+    let format = NumericFormat::default().set_function(move |ctx| {
+        assert!(ctx.owner().is_shared() && ctx.owner().canvas_cell().is_none());
+        minor.lock().unwrap().push((false, 0));
+        Ok(NumericLabels::new(
+            (0..ctx.values().len()).map(|i| format!("m{i}")).collect(),
+        ))
+    });
+    let ticks = MinorTicks::positions([10., 90.])?.show_labels(true);
+    let base = Plot::scatter(
+        NumericValues::new("x", [0., 100.]),
+        NumericValues::new("y", [0., 100.]),
+    )
+    .x_tick_generation(locator)
+    .x_minor_ticks(ticks);
+    let formatted = Plot::scatter(
+        NumericValues::new("x", [0., 100.]),
+        NumericValues::new("y", [0., 100.]),
+    )
+    .x_minor_tick_format(format);
+    let equal = base.clone().aspect(Aspect::Equal);
+    let child = Canvas::free()
+        .panel_at(&equal, ("one", LayoutRect::pixels(0., 0., 530., 340.)?))?
+        .panel_at(
+            &formatted,
+            ("two", LayoutRect::pixels(535., 0., 760., 375.)?),
+        )?
+        .range_group_with(AxisRef::X, RangeShare::Ticks, ["one", "two"])?;
+    let frame = Canvas::grid(1, 1)?
+        .size(1450, 500)
+        .panel(0, 0, child)?
+        .render_for_picking()?;
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let path = |name| PanelPath::root().panel(0, 0).panel_named(name);
+    let spans: Vec<_> = ["one", "two"]
+        .into_iter()
+        .map(|name| -> crate::Result<f64> {
+            Ok(report.rect(&RectRef::plot_area(path(name)))?.width())
+        })
+        .collect::<crate::Result<_>>()?;
+    assert!(spans[0] < spans[1]);
+    let min = spans[0].min(spans[1]);
+    let area = report.rect(&RectRef::plot_area(path("one")))?;
+    let ink = out
+        .text_metrics_in(&path("one"), TextTarget::tick_label(AxisRef::X, 0))?
+        .page_logical_bounds()
+        .unwrap();
+    assert!((ink.left() + ink.width() * 0.5 - area.left()) / area.width() < 0.5);
+    let calls = calls.lock().unwrap();
+    let mut major: Vec<_> = calls
+        .iter()
+        .filter_map(|(is_major, span)| is_major.then_some(*span))
+        .collect();
+    major.sort_unstable();
+    assert!(major
+        .iter()
+        .any(|span| (f64::from_bits(*span) - min).abs() < 0.01));
+    assert!(major.windows(2).all(|pair| pair[0] != pair[1]));
+    assert_eq!(calls.iter().filter(|(is_major, _)| !is_major).count(), 1);
+    Ok(())
+}
+
+#[test]
+fn shared_temporal_y_domain_unions_feedback_across_panels() -> crate::Result<()> {
+    use crate::coordinates::AxisRef;
+    use crate::data::{TimeValues, Timestamp};
+    let at = |offset: i128| Timestamp::from_unix_ns(1_844_993_112_999_999_993 + offset);
+    let panel = |offset: i128| -> crate::Result<Plot<crate::kind::Scatter>> {
+        Ok(Plot::scatter(
+            NumericValues::new("x", [1., 2.]),
+            TimeValues::new("clock", [at(offset)?, at(offset + 2)?])?,
+        ))
+    };
+    let child = Canvas::free()
+        .panel_at(panel(0)?, ("a", LayoutRect::fraction(0., 0., 0.48, 1.)?))?
+        .panel_at(panel(11)?, ("b", LayoutRect::fraction(0.52, 0., 0.48, 1.)?))?
+        .range_group(AxisRef::Y, ["a", "b"])?;
+    let page = Canvas::grid(1, 1)?.size(1260, 960);
+    let frame = page.panel(0, 0, child)?.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let q = |name: &str| -> crate::Result<[f64; 4]> {
+        let path = PanelPath::from((0, 0)).panel_named(name);
+        let area = report.rect(&RectRef::plot_area(&path))?;
+        let point = |offset: i128| -> crate::Result<f64> {
+            let p = frame.project_in(&path, (1., at(offset)?))?.unwrap();
+            Ok((p.1 - area.top()) / area.height())
+        };
+        Ok([point(0)?, point(2)?, point(11)?, point(13)?])
+    };
+    let (a, b) = (q("a")?, q("b")?);
+    assert!(((a[1] - a[0]) / (a[3] - a[0]) - 2. / 13.).abs() < 1e-3);
+    assert!((a[3] - a[0]).abs() <= 1.001 && (a[3] - a[0]).abs() > 0.7);
+    assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-3));
+    Ok(())
+}
+
+#[test]
+fn shared_window_avoids_padding_outside_a_calibrated_scale() -> crate::Result<()> {
+    use crate::coordinates::{AxisRef, AxisScale};
+    let calibrated = |value| {
+        assert!((1.0..=1.5).contains(&value), "outside calibration: {value}");
+        Ok(value)
+    };
+    let scale = AxisScale::function(calibrated, calibrated);
+    let panel = |values| {
+        Plot::scatter(
+            NumericValues::new("x", values),
+            NumericValues::new("y", [1., 2.]),
+        )
+        .x_scale(scale.clone())
+    };
+    Canvas::grid(2, 1)?
+        .panel(0, 0, panel([1.25, 1.25]))?
+        .panel(1, 0, panel([1., 1.5]).x_limits(1., 1.5))?
+        .range_group(AxisRef::X, [(0, 0), (1, 0)])?
+        .render()?;
+    Ok(())
+}
+
+#[test]
+fn shared_y_ticks_use_raw_positions_in_the_group_window() -> crate::Result<()> {
+    use crate::coordinates::{AxisRef, AxisScale};
+    let plot = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [20., 500.]),
+    )
+    .y_scale(AxisScale::Log10);
+    let ticks = plot.clone().y_ticks(vec![
+        (10., crate::Text::new("lower")),
+        (100., crate::Text::new("middle")),
+    ]);
+    assert!(matches!(ticks.render(), Err(crate::Error::Data(_))));
+    let frame = Canvas::grid(1, 2)?
+        .panel(0, 0, ticks)?
+        .panel(0, 1, plot.y_limits(10., 1000.))?
+        .range_group_with(
+            AxisRef::Y,
+            crate::scales::RangeShare::Ticks,
+            [(0, 0), (0, 1)],
+        )?
+        .render_for_picking()?;
+    let path = PanelPath::from((0, 1));
+    let area = frame
+        .output()
+        .layout_report()?
+        .rect(&RectRef::plot_area(&path))?;
+    let y = frame.project_in(&path, (1., 100.))?.unwrap().1;
+    let label = frame
+        .output()
+        .text_metrics_in(&path, TextTarget::tick_label(AxisRef::Y, 1))?
+        .page_logical_bounds()
+        .unwrap();
+    assert!((y - area.top() - area.height() / 2.).abs() < 0.01);
+    assert!((label.top() + label.height() / 2. - y).abs() < 0.01);
+    Ok(())
+}
+
+#[test]
+fn secondary_time_ticks_can_take_their_only_window_from_another_panel() -> crate::Result<()> {
+    use crate::coordinates::{AxisOptions, AxisSide, MajorTicks, SecondaryAxis};
+    use crate::data::Timestamp;
+    let at = |ns: i128| Timestamp::from_unix_ns(1_844_993_112_999_999_993 + ns);
+    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let plot = |options| {
+        scatter().secondary_axis(SecondaryAxis::independent(AxisSide::Top).options(options)?)
+    };
+    let limits = AxisOptions::new().axis_limits(at(0)?.into(), at(13)?.into())?;
+    let ticks =
+        AxisOptions::new().major(MajorTicks::exact([(at(2)?, crate::Text::new("early"))]))?;
+    let out = Canvas::grid(2, 1)?
+        .size(900, 600)
+        .panel(0, 0, plot(ticks)?)?
+        .panel(1, 0, plot(limits)?)?
+        .range_group_with(
+            top.clone(),
+            crate::scales::RangeShare::Ticks,
+            [(0, 0), (1, 0)],
+        )?
+        .render()?;
+    let path = PanelPath::from((1, 0));
+    let area = out.layout_report()?.rect(&RectRef::plot_area(&path))?;
+    let ink = out
+        .text_metrics_in(&path, TextTarget::tick_label(top, 0))?
+        .page_logical_bounds()
+        .unwrap();
+    assert!(
+        ((ink.left() + ink.width() / 2. - area.left()) / area.width() - 2. / 13.).abs() < 0.002
+    );
+    Ok(())
+}
+
+#[test]
+fn conflicting_shared_formats_reject_before_callbacks() -> crate::Result<()> {
+    use crate::coordinates::AxisRef;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let plot = || {
+        let calls = calls.clone();
+        scatter().x_tick_format(NumericFormat::default().set_function(move |ctx| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            ctx.format_builtin()
+        }))
+    };
+    let conflict = Canvas::grid(1, 2)?
+        .panel(0, 0, plot())?
+        .panel(0, 1, plot())?
+        .range_group_with(
+            AxisRef::X,
+            crate::scales::RangeShare::Ticks,
+            [(0, 0), (0, 1)],
+        )?
+        .render();
+    assert!(matches!(conflict, Err(crate::Error::Data(_))));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn shared_category_domain_checks_original_order_even_with_equal_labels() -> crate::Result<()> {
+    use crate::data::{KeyValues, RawKey, RawKeyValues};
+    let bar = |keys: [&str; 2]| -> crate::Result<_> {
+        let categories = CategoryValues::new("site", ["A", "B"])?.with_key_values(
+            KeyValues::Raw(RawKeyValues::new("keys", keys.map(RawKey::from))?),
+        )?;
+        Ok(Plot::bar(
+            categories,
+            crate::plots::BarInput::estimates(NumericValues::new("v", [1., 2.])),
+        ))
+    };
+    let result = Canvas::grid(1, 2)?
+        .panel(0, 0, bar(["x", "y"])?)?
+        .panel(0, 1, bar(["y", "x"])?)?
+        .range_group(crate::coordinates::AxisRef::X, [(0, 0), (0, 1)])?
+        .render();
+    assert!(matches!(result, Err(crate::Error::Data(_))));
+    Ok(())
+}
+
+#[test]
 fn nested_canvas_scale_groups_prepare_and_isolate_each_level() -> crate::Result<()> {
     use crate::scales::{ColorChannel, ScaleChannel};
     let plot = |vals| scatter().point_color(ColorChannel::numeric(NumericValues::new("v", vals)));

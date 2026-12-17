@@ -327,3 +327,43 @@ pub(super) fn capture_counters() -> ([usize; 6], [usize; 6]) {
         crate::font::canonical::planning_counts(),
     )
 }
+
+#[test]
+fn shared_locator_uses_joint_span_excluding_density_strips() -> crate::Result<()> {
+    use crate::layout::{MarginalRegion, PanelPath, RectRef};
+    use std::sync::{Arc, Mutex};
+    let spans = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&spans);
+    let data = || crate::NumericValues::new("x", [1., 2., 3., 6., 8., 10.]);
+    let marginal = Plot::marginal(
+        data(),
+        crate::NumericValues::new("y", [3., 6., 5., 9., 7., 5.]),
+    );
+    let peer = Plot::scatter(data(), data()).x_tick_generation(
+        crate::coordinates::TickGeneration::function(move |ctx| {
+            seen.lock().unwrap().push(ctx.span());
+            Ok(vec![3., 5.].into())
+        }),
+    );
+    let out = Canvas::grid(1, 2)?
+        .size(1450, 760)
+        .panel(0, 0, marginal)?
+        .panel(0, 1, peer)?
+        .range_group_with(
+            AxisRef::X,
+            crate::scales::RangeShare::Ticks,
+            [(0, 1), (0, 0)],
+        )?
+        .render()?;
+    let joint = PanelPath::from((0, 0)).marginal(MarginalRegion::Joint);
+    let width = out
+        .layout_report()?
+        .rect(&RectRef::plot_area(joint))?
+        .width();
+    assert!(spans
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|span| (span - width).abs() < 0.001));
+    Ok(())
+}

@@ -536,15 +536,8 @@ fn panel_axis_kinds(
         }
     }
     if let super::registration::FamilyRef::Drawing(prepared) = registered.family.as_ref() {
-        let orig_facet = registered.scope.numeric_owner.original_facet.as_ref();
-        let (horiz_spec, _, _, _) =
-            registered
-                .source
-                .effective_primary_axis_spec(0, orig_facet, &plot.panel_path);
-        let (vert_spec, _, _, _) =
-            registered
-                .source
-                .effective_primary_axis_spec(1, orig_facet, &plot.panel_path);
+        let (horiz_spec, _) = registered.local_ticks(0);
+        let (vert_spec, _) = registered.local_ticks(1);
         if horiz_spec.window.is_none() && prepared.x_range.is_none() {
             axis_kinds[0] = PanelAxisKind::Unprojected;
         }

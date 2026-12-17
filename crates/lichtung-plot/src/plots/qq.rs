@@ -172,24 +172,18 @@ impl PreparedQq {
         Ok(prepared)
     }
 
+    pub(crate) fn mark_ranges(&self) -> [(f64, f64); 2] {
+        [&self.theoretical, &self.observed].map(|values| (values[0], values[values.len() - 1]))
+    }
+
     pub(crate) fn ranges(
         &self,
-        chart: &crate::builder::PlotDescription,
+        windows: [Option<(f64, f64)>; 2],
     ) -> Result<[(f64, f64); 2], Error> {
+        let ranges = self.mark_ranges();
         Ok([
-            qq_display_range(
-                (
-                    self.theoretical[0],
-                    self.theoretical[self.theoretical.len() - 1],
-                ),
-                chart.x_axis_spec(),
-                "x-axis",
-            )?,
-            qq_display_range(
-                (self.observed[0], self.observed[self.observed.len() - 1]),
-                chart.y_axis_spec(),
-                "y-axis",
-            )?,
+            qq_display_range(ranges[0], windows[0], "x-axis")?,
+            qq_display_range(ranges[1], windows[1], "y-axis")?,
         ])
     }
 }
@@ -370,10 +364,10 @@ pub(crate) fn project(
 
 pub(super) fn qq_display_range(
     data_range: (f64, f64),
-    spec: &crate::layout::AuthoredAxisSpec,
+    window: Option<(f64, f64)>,
     axis: &str,
 ) -> Result<(f64, f64), Error> {
-    if let Some(limits) = spec.window.map(crate::layout::RawWindow::pair) {
+    if let Some(limits) = window {
         return Ok(limits);
     }
     if data_range.0.total_cmp(&data_range.1).is_eq() {
@@ -394,10 +388,7 @@ pub(super) fn qq_display_range(
             data_range.0
         ).into()));
     }
-    let display = crate::layout::continuous_auto_range(
-        data_range,
-        spec.window.map(crate::layout::RawWindow::pair),
-    )?;
+    let display = crate::layout::continuous_auto_range(data_range, None)?;
     if display.0.is_finite() && display.1.is_finite() && display.0 < display.1 {
         Ok(display)
     } else if data_range.0.is_finite() && data_range.1.is_finite() && data_range.0 < data_range.1 {

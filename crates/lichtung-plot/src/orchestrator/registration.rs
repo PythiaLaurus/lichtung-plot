@@ -7,8 +7,8 @@ mod colors;
 mod policy;
 pub(crate) use axes::{
     prepare_axis_labels, prepare_axis_source, AxisIntentRef, AxisSlot, AxisSourceWitness,
-    AxisSpace, BaseAxisRef, DisplayExtent, ExactTicksRef, MarginalStrip, PreparedAxes,
-    PreparedAxesOwner, PreparedAxisSource, PreparedCategorySource,
+    AxisSpace, BaseAxisRef, CanvasAxisMember, DisplayExtent, ExactTicksRef, MarginalStrip,
+    PreparedAxes, PreparedAxesOwner, PreparedAxisSource, PreparedCategorySource, PrimaryInput,
 };
 pub(crate) use colors::{CategoricalBinding, CategoricalDomainSource};
 pub(crate) use policy::{ContinuousMaterialization, GutterOwner, PlotScopePolicy};
@@ -362,6 +362,7 @@ pub(crate) struct PlotRegistration<'src> {
     pub(crate) guide: GuideContribution,
     pub(crate) scientific_overlays:
         Vec<crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'src>>,
+    pub(crate) shared_secondary_ranges: crate::orchestrator::root::CanvasSecondaryRangeList,
     pub(crate) secondary_auto_ranges:
         std::collections::HashMap<crate::coordinates::AxisRef, (f64, f64)>,
     pub(crate) secondary_temporal: std::collections::HashMap<
@@ -576,6 +577,9 @@ impl<'src> PlotRegistration<'src> {
         if let Some([x_window, y_window]) = &self.fixed_raw_windows {
             return [Some(x_window), Some(y_window)];
         }
+        if let Some(axes) = self.axes.coordinate() {
+            return [0, 1].map(|side| axes.axis(self.source, side).raw_window());
+        }
         [self.source.x_axis_spec(), self.source.y_axis_spec()].map(|axis| axis.window.as_ref())
     }
 
@@ -626,6 +630,8 @@ impl<'src> PlotRegistration<'src> {
 }
 
 pub(crate) struct PlotRegistrationBuild<'src> {
+    /// Moved to the prepared axes after the family consumes its resolved inputs.
+    pub(crate) canvas_axes: [Option<CanvasAxisMember>; 2],
     pub(crate) source: &'src PlotDescription,
     pub(crate) scope: Scope,
     pub(crate) row_source: crate::data::source::RowSourceContext<'src>,
@@ -638,6 +644,7 @@ pub(crate) struct PlotRegistrationBuild<'src> {
     pub(crate) guide: Option<GuideContribution>,
     pub(crate) scientific_overlays:
         Vec<crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'src>>,
+    pub(crate) shared_secondary_ranges: crate::orchestrator::root::CanvasSecondaryRangeList,
     pub(crate) secondary_auto_ranges:
         std::collections::HashMap<crate::coordinates::AxisRef, (f64, f64)>,
     pub(crate) secondary_temporal: std::collections::HashMap<
@@ -666,7 +673,10 @@ impl<'src> PlotRegistrationBuild<'src> {
         &'v self,
         operation: &'v crate::font::canonical::OperationContext,
     ) -> Result<crate::data::PlotData<'src, 'v>, Error> {
-        crate::data::PlotData::checked(self.source, &self.scope, &self.row_source, operation)
+        let mut data =
+            crate::data::PlotData::checked(self.source, &self.scope, &self.row_source, operation)?;
+        data.canvas_axes = Some(&self.canvas_axes);
+        Ok(data)
     }
 
     pub(crate) fn significance_annotations(
@@ -730,6 +740,7 @@ impl<'src> PlotRegistryBuilder<'src> {
         let id = scope.id.clone();
         crate::data::source::reserve_source(&mut self.panels, 1)?;
         self.panels.push(PlotRegistrationBuild {
+            canvas_axes: Default::default(),
             source,
             scope,
             row_source,
@@ -741,6 +752,7 @@ impl<'src> PlotRegistryBuilder<'src> {
             axes: None,
             guide: None,
             scientific_overlays: Vec::new(),
+            shared_secondary_ranges: std::collections::HashMap::new(),
             secondary_auto_ranges: std::collections::HashMap::new(),
             secondary_temporal: std::collections::HashMap::new(),
         });
@@ -785,6 +797,7 @@ impl<'src> PlotRegistryBuilder<'src> {
                     .guide
                     .expect("completed occurrence guide contribution"),
                 scientific_overlays: panel.scientific_overlays,
+                shared_secondary_ranges: panel.shared_secondary_ranges,
                 secondary_auto_ranges: panel.secondary_auto_ranges,
                 secondary_temporal: panel.secondary_temporal,
                 fixed_raw_windows: None,

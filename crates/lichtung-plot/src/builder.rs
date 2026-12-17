@@ -1329,7 +1329,8 @@ pub(crate) fn validate_axis_in_entry(
         let _ = crate::coordinates::scale::normalize_breaks(&edit.breaks, "axis_in")?;
     }
     if let Some(win) = edit.window {
-        if edit.patch.scale || edit.scale.is_nonlinear() {
+        // Function scales need the actual panel and its resolved window.
+        if !edit.scale.is_function() && (edit.patch.scale || edit.scale.is_nonlinear()) {
             let _ = edit.scale.validate_range(win, "axis_in")?;
         }
     }

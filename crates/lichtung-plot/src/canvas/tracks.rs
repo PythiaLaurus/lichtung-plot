@@ -895,7 +895,7 @@ fn owner_hard_minimum(
             &root.operation,
             root.canvas_prose(&registered.scope.id),
             &crate::text::TextRequestContext::new(&registered.appearance, request.text),
-            super::sizing::axis_inputs(root, registered, round, false).0,
+            super::sizing::axis_inputs(root, registered, round, false)?.0,
         )?;
         if placements.free_order(index).is_some() {
             let owner = &registered.scope.address;
@@ -906,7 +906,7 @@ fn owner_hard_minimum(
                 root.plot_intrinsic(&registered.scope.id)?,
                 &root.operation,
                 &crate::text::TextRequestContext::new(&registered.appearance, request.text),
-                Some(super::sizing::axis_inputs(root, registered, round, false).0),
+                Some(super::sizing::axis_inputs(root, registered, round, false)?.0),
             )?;
             hard.0 = hard
                 .0
@@ -1012,7 +1012,7 @@ fn prepare_free_requirements(
                 registered,
                 round,
                 content.is_some_and(|value| value.initial_sizing),
-            )
+            )?
             .0;
             let child_theme =
                 &crate::text::TextRequestContext::new(&registered.appearance, request.text);
@@ -1295,7 +1295,7 @@ fn free_y_requirements<'a>(
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             }
         } else if let (Some(content), Some(registered)) = (content, root.canvas_plot(index)) {
-            let dependencies = content.source.consumed_guide_dependencies(
+            let dependencies = root.consumed_guide_dependencies(
                 index,
                 width,
                 content.shared_allocation,
@@ -1309,7 +1309,12 @@ fn free_y_requirements<'a>(
                 width,
                 root.plot_intrinsic(&registered.scope.id)?,
                 content.output_dimensions,
-                super::sizing::axis_inputs(root, registered, content.round, content.initial_sizing),
+                super::sizing::axis_inputs(
+                    root,
+                    registered,
+                    content.round,
+                    content.initial_sizing,
+                )?,
                 root.canvas_guide_use(index, registered),
                 content.round,
                 &prepared.owners[order],
@@ -2335,7 +2340,7 @@ fn measure(
                 registered,
                 round.expect("Plot tracks consume their root round"),
                 content.is_some_and(|value| value.initial_sizing),
-            )
+            )?
             .0;
             let child_theme =
                 &crate::text::TextRequestContext::new(&registered.appearance, request.text);
@@ -3149,7 +3154,7 @@ fn measure(
                     FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
                 }
             } else if let (Some(content), Some(registered)) = (content, root.canvas_plot(index)) {
-                let dependencies = content.source.consumed_guide_dependencies(
+                let dependencies = root.consumed_guide_dependencies(
                     index,
                     width,
                     content.shared_allocation,
@@ -3168,7 +3173,7 @@ fn measure(
                         registered,
                         content.round,
                         content.initial_sizing,
-                    ),
+                    )?,
                     root.canvas_guide_use(index, registered),
                     content.round,
                     child.address,

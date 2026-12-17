@@ -74,12 +74,12 @@ pub(super) fn generated_time(
     index: usize,
 ) -> bool {
     let opts = axis.get_options();
+    let reference = AxisRef::secondary(axis.side(), index);
+    let ticks = registered.secondary_ticks(&reference, opts);
     opts.visible
-        && !opts.has_display_ticks()
-        && opts.exact_ticks.is_none()
-        && registered
-            .secondary_temporal
-            .contains_key(&AxisRef::secondary(axis.side(), index))
+        && !ticks.has_display_ticks()
+        && ticks.exact_ticks.is_none()
+        && registered.secondary_temporal.contains_key(&reference)
 }
 
 // Preserve the two existing title roles, including the exact-tick branch.
@@ -97,21 +97,18 @@ pub(crate) fn append_requirements(
     requirements: &mut Vec<PreparedTextRequirement>,
     stage: &mut crate::layout::kernel::PreparedStage<'_>,
 ) -> crate::Result<()> {
-    visit(registered, |options, style, owner, slot| {
+    visit(registered, |options, ticks, style, owner, slot| {
         let address = registered.scope.address.child(
             owner,
             u32::try_from(slot)
                 .map_err(|_| Error::Render("extra axis title index overflow".into()))?,
         )?;
-        if options.has_display_ticks() {
+        if ticks.has_display_ticks() {
             let tick = super::label_style(&registered.appearance, 0.78)?;
             crate::layout::text::push_tick_labels(
                 requirements,
                 &address,
-                crate::layout::DisplayTick::visible_labels(
-                    options.display_labels(),
-                    (&tick).into(),
-                )?,
+                crate::layout::DisplayTick::visible_labels(ticks.display_labels(), (&tick).into())?,
                 (&tick).into(),
                 Some(stage),
             )?;
@@ -135,14 +132,14 @@ pub(crate) fn minimum(
     request: &TextRequestContext<'_, '_>,
     mut spans: [f64; 2],
 ) -> crate::Result<[f64; 2]> {
-    visit(registered, |options, style, owner, _| {
+    visit(registered, |options, ticks, style, owner, _| {
         let vertical = matches!(owner, AddressRole::AxisLeft | AddressRole::AxisRight);
         let side = usize::from(vertical);
-        if options.has_display_ticks() {
+        if ticks.has_display_ticks() {
             let tick = super::label_style(&registered.appearance, 0.78)?;
             spans[side] = spans[side].max(Axis::exact_minimum(
                 request,
-                options.display_labels(),
+                ticks.display_labels(),
                 (&tick).into(),
                 side,
             )?);
@@ -178,6 +175,7 @@ fn visit(
     registered: &PlotRegistration<'_>,
     mut visitor: impl FnMut(
         &crate::coordinates::AxisOptions,
+        &crate::coordinates::AxisOptions,
         &TextTheme,
         AddressRole,
         usize,
@@ -189,16 +187,32 @@ fn visit(
     }
     let path = registered.scope.panel_path();
     let facet = registered.scope.numeric_owner.original_facet.as_ref();
-    let mut push = |options: &crate::coordinates::AxisOptions, owner, slot, time| {
+    let mut push = |options: &crate::coordinates::AxisOptions,
+                    ticks: &crate::coordinates::AxisOptions,
+                    owner,
+                    slot,
+                    time| {
         if options.visible {
-            visitor(options, &role(&registered.appearance, time)?, owner, slot)?;
+            visitor(
+                options,
+                ticks,
+                &role(&registered.appearance, time)?,
+                owner,
+                slot,
+            )?;
         }
         Ok::<_, Error>(())
     };
     for (index, floating) in source.floating_axes_spec().iter().enumerate() {
         crate::operation::check()?;
         let axis = source.effective_floating_axis(floating, facet, &path);
-        push(&axis.options, AddressRole::OtherOverlay, index, false)?;
+        push(
+            &axis.options,
+            &axis.options,
+            AddressRole::OtherOverlay,
+            index,
+            false,
+        )?;
     }
     let mut counts = [0_usize; 4];
     for secondary in source.secondary_axes_spec() {
@@ -210,6 +224,10 @@ fn visit(
         // Slot zero is the primary spine; hidden declarations keep their index.
         push(
             axis.get_options(),
+            registered.secondary_ticks(
+                &AxisRef::secondary(secondary.side(), index),
+                axis.get_options(),
+            ),
             owner,
             counts[slot],
             generated_time(registered, axis.as_ref(), index),

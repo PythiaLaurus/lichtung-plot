@@ -82,6 +82,11 @@ pub(crate) struct CanvasHeaderSource {
     pub(crate) declaration: usize,
 }
 
+pub(crate) type CanvasSecondaryRangeList = std::collections::HashMap<
+    crate::coordinates::AxisRef,
+    crate::orchestrator::assignment::SharedSecondaryRange,
+>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PreparedGridLineSource {
     Standalone,
@@ -102,16 +107,14 @@ pub(crate) struct PreparedCanvasTopology {
     pub(crate) y_range_groups: Vec<Vec<PlotOccurrenceId>>,
     /// Prepared direct-panel alignment constraints, indexed by primary axis (X, Y).
     pub(crate) alignment_groups: crate::canvas::PreparedAlignment,
-    pub(crate) x_tick_groups: Vec<Vec<PlotOccurrenceId>>,
-    pub(crate) y_tick_groups: Vec<Vec<PlotOccurrenceId>>,
-    pub(crate) secondary_tick_groups: Vec<(crate::coordinates::AxisRef, Vec<PlotOccurrenceId>)>,
-    pub(crate) secondary_ranges:
-        std::collections::HashMap<(usize, crate::coordinates::AxisRef), (f64, f64)>,
-    /// Shortest available CSS pixel span per `(panel_slot, side)` (`0=X, 1=Y`) for `RangeShare::Ticks`.
-    pub(crate) tick_spans: std::sync::Mutex<std::collections::HashMap<(usize, usize), f64>>,
-    /// Shortest available CSS pixel span per `(panel_slot, AxisRef)` for secondary `RangeShare::Ticks`.
-    pub(crate) secondary_tick_spans:
-        std::sync::Mutex<std::collections::HashMap<(usize, crate::coordinates::AxisRef), f64>>,
+    pub(crate) tick_groups:
+        Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
+    /// Per-level shared range-group indices keyed by actual plot slot.
+    pub(crate) x_group_index_by_slot: std::collections::HashMap<usize, usize>,
+    pub(crate) y_group_index_by_slot: std::collections::HashMap<usize, usize>,
+    /// Once-per-round resolved shared destinations read by every member assignment.
+    pub(crate) x_group_domains: std::sync::Mutex<Vec<Option<(f64, f64)>>>,
+    pub(crate) y_group_domains: std::sync::Mutex<Vec<Option<(f64, f64)>>>,
     pub(crate) category_bands: Vec<Vec<PlotOccurrenceId>>,
     /// After the census, only the automatic outside track remains here.
     /// A routed guide moves into `slots` before sizing.
@@ -318,6 +321,9 @@ pub(crate) enum CanvasAnchor {
 pub(crate) struct PlotIntrinsics {
     kind: PlotIntrinsicKind,
     rails: std::sync::OnceLock<crate::canvas::plot_rail::PlotRailSet>,
+    projections: crate::layout::interior::coordinate::ProjectionCache,
+    rail_layouts: crate::layout::rail::PlotRailLayoutCache,
+    outside_guides: crate::decorations::plan::OutsideGuideCache,
 }
 
 #[derive(Debug)]
@@ -345,6 +351,9 @@ impl PlotIntrinsics {
         Self {
             kind,
             rails: std::sync::OnceLock::new(),
+            projections: crate::layout::interior::coordinate::ProjectionCache::new(),
+            rail_layouts: crate::layout::rail::PlotRailLayoutCache::new(),
+            outside_guides: crate::decorations::plan::OutsideGuideCache::new(),
         }
     }
 
@@ -354,6 +363,18 @@ impl PlotIntrinsics {
 
     pub(crate) fn rail_set(&self) -> Option<&crate::canvas::plot_rail::PlotRailSet> {
         self.rails.get()
+    }
+
+    pub(crate) fn projection_cache(&self) -> &crate::layout::interior::coordinate::ProjectionCache {
+        &self.projections
+    }
+
+    pub(crate) fn rail_layout_cache(&self) -> &crate::layout::rail::PlotRailLayoutCache {
+        &self.rail_layouts
+    }
+
+    pub(crate) fn outside_guide_cache(&self) -> &crate::decorations::plan::OutsideGuideCache {
+        &self.outside_guides
     }
 
     pub(crate) fn set_rails(

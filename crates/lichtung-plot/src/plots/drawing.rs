@@ -9,7 +9,7 @@ use crate::builder::PlotDescription;
 use crate::coordinates::{AxisRef, AxisScale};
 use crate::layout::fit::PlanError;
 use crate::layout::interior::SelectedMarkPlan;
-use crate::layout::{Layout, PixelRect, Projection};
+use crate::layout::{Layout, PixelRect};
 use crate::render::backend::Backend;
 use crate::spec::{AxisDomain, DecorationMode, PlotMeasureContext, PlotRenderResult};
 use crate::text::TextRequestContext;
@@ -50,9 +50,18 @@ impl DrawingPayload {
 )]
 pub(crate) fn prepare(
     source: &PlotDescription,
+    inputs: [crate::orchestrator::registration::PrimaryInput<'_>; 2],
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     temporal_axes: [Option<&crate::coordinates::time::PreparedTemporalAxis>; 2],
 ) -> Result<PreparedDrawing> {
+    use crate::orchestrator::scientific_overlay::OverlayBounds;
+    let bounds = inputs.map(|input| {
+        if input.window.is_some() {
+            OverlayBounds::Observed
+        } else {
+            OverlayBounds::Automatic
+        }
+    });
     let mut x_acc: Option<(f64, f64)> = None;
     let mut y_acc: Option<(f64, f64)> = None;
     let mut x_cats: Option<Vec<CategoryEntry>> = None;
@@ -109,7 +118,7 @@ pub(crate) fn prepare(
                 };
                 if on_primary_x && sci.domain_use.includes_x() {
                     crate::orchestrator::scientific_overlay::overlay_axis_bounds(
-                        ov, true, &mut x_acc,
+                        bounds[0], ov, true, &mut x_acc,
                     );
                     if let Some(src_cats) =
                         crate::orchestrator::scientific_overlay::overlay_categories(ov, true)
@@ -122,7 +131,7 @@ pub(crate) fn prepare(
                 }
                 if on_primary_y && sci.domain_use.includes_y() {
                     crate::orchestrator::scientific_overlay::overlay_axis_bounds(
-                        ov, false, &mut y_acc,
+                        bounds[1], ov, false, &mut y_acc,
                     );
                     if let Some(src_cats) =
                         crate::orchestrator::scientific_overlay::overlay_categories(ov, false)
@@ -137,24 +146,24 @@ pub(crate) fn prepare(
         }
     }
 
-    let x_explicit = source
-        .x_axis_spec()
-        .window
-        .map(crate::layout::RawWindow::pair);
-    let y_explicit = source
-        .y_axis_spec()
-        .window
-        .map(crate::layout::RawWindow::pair);
-
+    let [x_explicit, y_explicit] =
+        inputs.map(|input| input.window.map(crate::layout::RawWindow::pair));
+    for (input, observed) in inputs.into_iter().zip([x_acc, y_acc]) {
+        if input.grouped && input.window.is_some() && input.spec.scale.is_nonlinear() {
+            if let Some(range) = observed {
+                input.spec.scale.validate_observations(range)?;
+            }
+        }
+    }
     let mut x_range = if let Some(temp) = temporal_axes[0] {
         Some(temp.display_extent()?)
     } else {
-        x_explicit.or_else(|| expand_singleton(x_acc, &source.x_axis_spec().scale))
+        x_explicit.or_else(|| expand_singleton(x_acc, &inputs[0].spec.scale))
     };
     let mut y_range = if let Some(temp) = temporal_axes[1] {
         Some(temp.display_extent()?)
     } else {
-        y_explicit.or_else(|| expand_singleton(y_acc, &source.y_axis_spec().scale))
+        y_explicit.or_else(|| expand_singleton(y_acc, &inputs[1].spec.scale))
     };
     if x_range.is_none() {
         if let Some(cats) = &x_cats {
@@ -176,7 +185,7 @@ pub(crate) fn prepare(
     }
 
     // Extend with explicit `Include` guides if present.
-    if temporal_axes[0].is_none() {
+    if temporal_axes[0].is_none() && x_explicit.is_none() {
         if let Some(r) = x_range.as_mut() {
             crate::plots::shared_x::prepared::extend_range_with_guides(
                 source,
@@ -187,7 +196,7 @@ pub(crate) fn prepare(
             );
         }
     }
-    if temporal_axes[1].is_none() {
+    if temporal_axes[1].is_none() && y_explicit.is_none() {
         if let Some(r) = y_range.as_mut() {
             crate::plots::shared_x::prepared::extend_range_with_guides(
                 source,
@@ -229,17 +238,6 @@ pub(crate) fn prepare(
                 }
             }
             _ => {}
-        }
-    }
-
-    if temporal_axes[0].is_none() {
-        if let Some(xr) = x_range {
-            let _ = source.x_axis_spec().scale.validate_range(xr, "drawing x")?;
-        }
-    }
-    if temporal_axes[1].is_none() {
-        if let Some(yr) = y_range {
-            let _ = source.y_axis_spec().scale.validate_range(yr, "drawing y")?;
         }
     }
 
@@ -303,17 +301,8 @@ pub(crate) fn measure(
     } else {
         PixelRect::new(0.0, canvas_w, 0.0, canvas_h)
     };
-    let panel_path = context.registered.scope.panel_path();
-    let orig_facet = context
-        .registered
-        .scope
-        .numeric_owner
-        .original_facet
-        .as_ref();
-    let (horiz_spec, _, horiz_visible, _) =
-        source.effective_primary_axis_spec(0, orig_facet, &panel_path);
-    let (vert_spec, _, vert_visible, _) =
-        source.effective_primary_axis_spec(1, orig_facet, &panel_path);
+    let (horiz_spec, horiz_visible) = context.registered.local_ticks(0);
+    let (vert_spec, vert_visible) = context.registered.local_ticks(1);
     let show_x = show_x && horiz_visible;
     let show_y = show_y && vert_visible;
     let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
@@ -334,21 +323,26 @@ pub(crate) fn measure(
         .map(|w| (w.lower, w.upper))
         .or(prepared.y_range)
         .unwrap_or((0.0, ph));
-    let projection = Projection::new(x_range, y_range, inset_box)
-        .with_categories([
+    let mut ranges = [x_range, y_range];
+    for (side, axis) in context.registered.axes.sources().iter().enumerate() {
+        if axis.canvas.is_some() {
+            ranges[side] = context.axis_range(
+                [
+                    crate::layout::AxisSide::Bottom,
+                    crate::layout::AxisSide::Left,
+                ][side],
+            )?;
+        }
+    }
+    let projection = crate::layout::interior::coordinate::projection_for_panel(
+        context.registered,
+        raw_panel,
+        ranges,
+        [
             prepared.x_categories.as_ref().map(Vec::len),
             prepared.y_categories.as_ref().map(Vec::len),
-        ])
-        .with_axis_transforms(
-            horiz_spec.scale,
-            vert_spec.scale,
-            horiz_spec.reversed,
-            vert_spec.reversed,
-            horiz_spec.breaks,
-            vert_spec.breaks,
-            source.aspect_spec(),
-        )?
-        .with_coordinates(source.coordinates_spec())?;
+        ],
+    )?;
 
     let mut layout = Layout::envelope(raw_panel);
     layout.projection = projection;

@@ -303,23 +303,17 @@ impl PreparedDensity {
         Ok(prepared)
     }
 
+    pub(crate) fn mark_ranges(&self) -> [(f64, f64); 2] {
+        [self.x_range, (0.0, self.maximum)]
+    }
+
     pub(crate) fn ranges(
         &self,
-        chart: &crate::builder::PlotDescription,
+        windows: [Option<(f64, f64)>; 2],
     ) -> Result<[(f64, f64); 2], Error> {
         Ok([
-            chart
-                .x_axis_spec()
-                .window
-                .map_or(self.x_range, crate::layout::RawWindow::pair),
-            crate::layout::anchored_auto_range(
-                (0.0, self.maximum),
-                chart
-                    .y_axis_spec()
-                    .window
-                    .map(crate::layout::RawWindow::pair),
-                0.0,
-            )?,
+            windows[0].unwrap_or(self.x_range),
+            crate::layout::anchored_auto_range((0.0, self.maximum), windows[1], 0.0)?,
         ])
     }
 }

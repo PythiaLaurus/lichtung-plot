@@ -1344,15 +1344,16 @@ pub(crate) fn facet_mask_for_spec(spec: &FacetSpec, cell: &FacetCell) -> Vec<boo
 /// Compute combined automatic numeric bounds `(min, max)` contributed by all
 /// visible added layers targeting a specific independent secondary axis `(side, index)`,
 /// scoped to `facet_cell` / `panel_path` when computing per-panel bounds on a faceted plot.
-pub(crate) fn independent_secondary_auto_bounds(
+pub(crate) fn independent_secondary_bounds(
     source: &PlotDescription,
     side: AxisSide,
     index: usize,
-    horizontal: bool,
+    kind: crate::orchestrator::scientific_overlay::OverlayBounds,
     facet_cell: Option<&FacetCell>,
     panel_path: Option<&PanelPath>,
     scientific_overlay_sets: &[&[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>]],
 ) -> Option<(f64, f64)> {
+    let horizontal = side.is_horizontal();
     let target = AxisRef::Secondary { side, index };
     let mut acc: Option<(f64, f64)> = None;
     let default_path = PanelPath::root();
@@ -1413,19 +1414,34 @@ pub(crate) fn independent_secondary_auto_bounds(
                         overlays, entry.slot,
                     ) {
                         crate::orchestrator::scientific_overlay::overlay_axis_bounds(
-                            ov, horizontal, &mut acc,
+                            kind, ov, horizontal, &mut acc,
                         );
                     }
                 }
             }
         }
     }
-    let scale = source
-        .secondary_axes_spec()
-        .iter()
-        .filter(|s| s.side() == side)
-        .nth(index)
-        .map_or(AxisScale::Linear, |s| s.get_options().scale.clone());
+    acc
+}
+
+pub(crate) fn independent_secondary_auto_bounds(
+    source: &PlotDescription,
+    side: AxisSide,
+    index: usize,
+    scale: &AxisScale,
+    facet_cell: Option<&FacetCell>,
+    panel_path: Option<&PanelPath>,
+    scientific_overlay_sets: &[&[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>]],
+) -> Option<(f64, f64)> {
+    let acc = independent_secondary_bounds(
+        source,
+        side,
+        index,
+        crate::orchestrator::scientific_overlay::OverlayBounds::Automatic,
+        facet_cell,
+        panel_path,
+        scientific_overlay_sets,
+    );
     acc.map(|(lo, hi)| {
         if scale.is_nonlinear() {
             scale
