@@ -24,6 +24,28 @@ use crate::{
     NumericFormat,
 };
 
+impl PlotInput {
+    /// The actual collection-bearing role, independent of its current width.
+    pub(crate) fn wide_primary(&self) -> Option<(crate::data::DataRole, &crate::NumericValues)> {
+        use crate::data::{BindingGeneration, DataRole};
+        let (role, values) = match self {
+            Self::Scatter {
+                y: AxisValues::Numeric(y),
+                ..
+            }
+            | Self::Line {
+                y: AxisValues::Numeric(y),
+                ..
+            } => (DataRole::Y, y),
+            Self::Boxplot { value, .. } | Self::Violin { value, .. } => (DataRole::Value, value),
+            Self::Raincloud { input } => (DataRole::Value, input.samples_input()?.1),
+            _ => return None,
+        };
+        (values.get_source().generation() == Some(BindingGeneration::WideExpansion))
+            .then_some((role, values))
+    }
+}
+
 impl PlotDescription {
     pub(crate) fn text_layouts(&self) -> &crate::text::roles::TextRoles {
         &self.payload.text_layouts
@@ -2493,32 +2515,22 @@ impl<K: crate::kind::Marker> Plot<K> {
     pub fn captured_collection(&self) -> Option<crate::data::CapturedCollection<'_>> {
         use crate::data::{BindingGeneration, CapturedCollection};
         let input = self.description.payload.input.as_ref();
-        let values = match input {
-            PlotInput::Scatter {
-                y: AxisValues::Numeric(y),
-                ..
-            }
-            | PlotInput::Line {
-                y: AxisValues::Numeric(y),
-                ..
-            } => y,
-            PlotInput::Boxplot { value, .. } | PlotInput::Violin { value, .. } => value,
-            PlotInput::Raincloud { input } => input.samples_input()?.1,
+        match input {
             PlotInput::Heatmap { x, y, fill }
                 if x.get_source().generation() == Some(BindingGeneration::GridPosition)
                     && y.get_source().generation() == Some(BindingGeneration::GridPosition) =>
             {
-                return Some(CapturedCollection::Grid {
+                Some(CapturedCollection::Grid {
                     source: fill.get_source(),
                     x,
                     y,
                 })
             }
-            PlotInput::Matrix { variables } => return Some(CapturedCollection::Matrix(variables)),
-            _ => return None,
-        };
-        (values.get_source().generation() == Some(BindingGeneration::WideExpansion))
-            .then_some(CapturedCollection::Wide(values.get_source()))
+            PlotInput::Matrix { variables } => Some(CapturedCollection::Matrix(variables)),
+            _ => input
+                .wide_primary()
+                .map(|(_, v)| CapturedCollection::Wide(v.get_source())),
+        }
     }
 
     /// Current authored label policy.

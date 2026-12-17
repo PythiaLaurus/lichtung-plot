@@ -391,6 +391,7 @@ impl PlotDescription {
         roles.for_panel = true;
         roles.primary();
         let mut inputs = roles.panel_inputs()?;
+        inputs.wide_role = self.payload.input.wide_primary().map(|(role, _)| role);
         if let Some(rows) = self.configured_source_rows()? {
             inputs = inputs.source_rows(rows.clone())?;
         }

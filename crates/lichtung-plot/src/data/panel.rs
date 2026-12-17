@@ -261,6 +261,8 @@ struct Binding {
 pub struct PanelInputs {
     alignment: DataSourceRef,
     columns: Vec<Binding>,
+    // Only the original scientific input declares the primary collection.
+    pub(crate) wide_role: Option<DataRole>,
     count: Option<usize>,
     ids: Option<SourceRows>,
 }
@@ -270,6 +272,7 @@ impl Default for PanelInputs {
         Self {
             alignment: DataSourceRef::capture(),
             columns: Vec::new(),
+            wide_role: None,
             count: None,
             ids: None,
         }
@@ -406,6 +409,23 @@ impl PanelInputs {
         self.columns
             .iter()
             .map(|binding| (binding.role, &binding.column))
+    }
+
+    pub(crate) fn wide_primary(&self) -> Option<(usize, DataRole, &NumericValues)> {
+        let role = self.wide_role?;
+        self.columns()
+            .enumerate()
+            .find_map(|(i, (key, column))| match column {
+                Column::Numeric(v) if key == Some(role) => Some((i, role, v)),
+                _ => None,
+            })
+    }
+
+    /// Original rectangular selection for resolving additional row-scoped inputs.
+    #[doc(hidden)]
+    pub fn wide_source(&self) -> Option<&super::DataSourceInfo> {
+        self.wide_primary()
+            .map(|(_, _, values)| values.get_source())
     }
 
     /// Number of aligned parent observations.
