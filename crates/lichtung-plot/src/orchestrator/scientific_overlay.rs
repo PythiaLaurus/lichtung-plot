@@ -123,7 +123,7 @@ impl std::fmt::Debug for MeasuredScientificDraw {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MeasuredScientificDraw")
             .field("kind", &self.source.kind())
-            .field("slot", &self.primary_context.layer_slot)
+            .field("mount", &self.primary_context.mount)
             .field("owner", &self.owner)
             .finish_non_exhaustive()
     }
@@ -1824,7 +1824,7 @@ pub(crate) fn measure_scientific_layer(
         projection: overlay_proj,
         pick_collector: host_context.operation.pick_collector.clone(),
         drawn_collector: Arc::clone(&host_context.operation.drawn_collector),
-        layer_slot: LayerSlot::Added(entry_slot),
+        mount: host_source.layer_mount(LayerSlot::Added(entry_slot)),
         layer_identity: sci.source.identity.clone(),
         layer_name: sci.name.as_deref().map(Arc::from),
         layer_axis,
@@ -1984,7 +1984,7 @@ pub(crate) fn measure_standalone_scientific_layer(
         drawn_collector: Arc::new(std::sync::Mutex::new(
             crate::elements::drawn::DrawnCollector::new(),
         )),
-        layer_slot: LayerSlot::Primary,
+        mount: LayerSlot::Primary.into(),
         layer_identity: sci.source.identity.clone(),
         layer_name: None,
         layer_axis: None,

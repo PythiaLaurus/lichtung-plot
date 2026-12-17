@@ -151,7 +151,7 @@ fn selected_line<'a>(
             .get(&index)
             .and_then(Option::as_ref)
             .and_then(|draw| {
-                if draw.primary_context.layer_slot != slot
+                if draw.primary_context.mount != slot.into()
                     || draw.primary_context.layer_identity != source.identity
                     || draw.owner != *lines.panel
                 {

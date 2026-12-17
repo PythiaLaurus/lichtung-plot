@@ -785,6 +785,13 @@ pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind;
 }
 
 fn drawing_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind; 2] {
+    if desc.panel_root.is_some() {
+        // Hidden axes are trained by the direct declaration, not by a host Plot.
+        return [
+            infer_drawing_axis_kind(desc, true),
+            infer_drawing_axis_kind(desc, false),
+        ];
+    }
     let declared = desc.drawing_axes_spec();
     if declared.is_empty() {
         return [AxisDomainKind::None, AxisDomainKind::None];
@@ -1015,7 +1022,10 @@ pub(crate) fn validate_scientific_overlay_compatibility(
         }
     }
     // Axisless Drawing host cannot host data-space scientific layers without axes.
-    if host.kind() == PlotKind::Drawing && host.drawing_axes_spec().is_empty() {
+    if host.kind() == PlotKind::Drawing
+        && host.drawing_axes_spec().is_empty()
+        && host.panel_root.is_none()
+    {
         return Err(Error::Data(
             format!(
                 "cannot attach scientific {} layer to an axisless Drawing host; declare visible axes via .axes([AxisRef::X, AxisRef::Y]) first",

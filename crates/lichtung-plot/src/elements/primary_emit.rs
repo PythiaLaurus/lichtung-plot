@@ -40,7 +40,7 @@ use crate::elements::model::{
 };
 use crate::elements::path::Path2D;
 use crate::elements::picking::{FrameId, PickCollector, PickedElement};
-use crate::elements::{ElementRef, LayerSlot};
+use crate::elements::{ElementMount, ElementRef, LayerSlot};
 use crate::layout::{PanelPath, PixelRect, Projection, ResolvedTextPlan};
 use crate::orchestrator::elements_draw::DrawOp;
 use crate::render::backend::{
@@ -422,9 +422,8 @@ pub(crate) struct PrimaryRenderContext {
     pub(crate) projection: Projection,
     pub(crate) pick_collector: Option<Arc<Mutex<PickCollector>>>,
     pub(crate) drawn_collector: Arc<Mutex<DrawnCollector>>,
-    /// Layer slot owned by this emission (`LayerSlot::Primary` for host primary;
-    /// `LayerSlot::Added(slot)` for overlaid/added native scientific layers).
-    pub(crate) layer_slot: LayerSlot,
+    /// Actual attachment of the family being emitted.
+    pub(crate) mount: ElementMount,
     /// Declaration instance identity of this layer root (`placement_id` for host primary;
     /// `sci.source.identity` for overlaid/added native scientific layers).
     pub(crate) layer_identity: InstanceId,
@@ -439,7 +438,7 @@ pub(crate) struct PrimaryRenderContext {
 impl PrimaryRenderContext {
     #[must_use]
     pub(crate) fn is_overlay(&self) -> bool {
-        self.layer_slot != LayerSlot::Primary
+        self.mount != ElementMount::Scientific(LayerSlot::Primary)
     }
 }
 
@@ -743,7 +742,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     &self.ctx.ancestors,
                     &self.ctx.placement_id,
                     &self.ctx.layer_identity,
-                    self.ctx.layer_slot,
+                    self.ctx.mount,
                     &self.ctx.panel_path,
                     &self.ctx.declaring_panel,
                 )
@@ -786,7 +785,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     &self.ctx.placement_id,
                     &self.ctx.layer_identity,
                     cid,
-                    self.ctx.layer_slot,
+                    self.ctx.mount,
                     role,
                     side,
                     &panel,
@@ -1244,7 +1243,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                         &self.ctx.placement_id,
                         &self.ctx.layer_identity,
                         cid,
-                        self.ctx.layer_slot,
+                        self.ctx.mount,
                         tag.role,
                         tag.side,
                         &panel,
@@ -1253,7 +1252,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     )
                     .with_line_domain(self.line_domain.clone())
                 });
-            (Some(self.ctx.layer_slot), r)
+            (self.ctx.mount.layer_slot(), r)
         };
         let selected_ref = decl_ref.as_ref().map(|d| {
             if let Some(id) = tag.row_id {

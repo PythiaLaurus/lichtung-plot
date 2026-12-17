@@ -41,7 +41,7 @@ pub use path::{
 };
 pub use picking::{FrameId, Hit, PickAxisKind, PickFrame, PickedElement, PickedPart};
 pub(crate) use reference::{
-    AncestorChain, ElementMount, ElementScope, LayerDeclaration, OccurrenceIdentity,
+    AncestorChain, ElementMount, ElementScope, LayerDeclaration, OccurrenceIdentity, PanelRoot,
 };
 pub use reference::{ElementQuery, ElementRef, ElementSnapshot, Layer, LayerSlot};
 pub(crate) use scene::AuthoredLayer;
