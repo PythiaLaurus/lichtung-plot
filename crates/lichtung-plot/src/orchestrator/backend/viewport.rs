@@ -53,8 +53,9 @@ impl TextPlanningBackend<'_, '_, '_, '_> {
         local.reserve_call()?;
         local.calls.push(PlannedCall::BeginNativeView(view));
         let (sx, sy) = view.scale();
-        let left = (view.frame.left() - view.object.left()) / sx;
-        let top = h - (view.frame.top() - view.object.top()) / sy;
+        let (dx, dy) = view.translation();
+        let left = (view.frame.left() - dx) / sx;
+        let top = h - (view.frame.top() - dy) / sy;
         local.begin_clip(PixelRect::new(
             left,
             left + view.frame.width() / sx,
@@ -62,10 +63,10 @@ impl TextPlanningBackend<'_, '_, '_, '_> {
             top,
         ))?;
         local.begin_clip(PixelRect::new(
-            0.,
-            view.local.width(),
-            h - view.local.height(),
-            h,
+            view.local.left(),
+            view.local.left() + view.local.width(),
+            h - view.local.top() - view.local.height(),
+            h - view.local.top(),
         ))?;
         paint(&mut local)?;
         local.end_clip()?;

@@ -130,6 +130,26 @@ impl std::fmt::Debug for MeasuredScientificDraw {
 }
 
 impl MeasuredScientificDraw {
+    pub(super) fn mount(
+        &mut self,
+        capture: &super::elements_draw::PanelCapture<'_>,
+        operation: &OperationContext,
+    ) {
+        let o = &capture.owner;
+        let ctx = &mut self.primary_context;
+        ctx.root_id.clone_from(&o.root);
+        ctx.ancestors.clone_from(&o.ancestors);
+        ctx.placement_id.clone_from(&o.placement);
+        ctx.declaring_panel.clone_from(&o.declaring_panel);
+        ctx.panel_path.clone_from(&o.declaring_panel);
+        self.owner.clone_from(&o.declaring_panel);
+        let entry = &capture.host.added_layers_spec()[0];
+        ctx.mount = capture.host.layer_mount(LayerSlot::Added(entry.slot));
+        ctx.layer_name = entry.name().map(Arc::from);
+        ctx.pick_collector.clone_from(&operation.pick_collector);
+        ctx.drawn_collector.clone_from(&operation.drawn_collector);
+    }
+
     /// Replay the frozen native scientific marks through [`PrimaryOverrideBackend`].
     pub(crate) fn draw(
         &self,
@@ -139,8 +159,24 @@ impl MeasuredScientificDraw {
         if let Some((opacity, blend, isolation)) = self.layer_group {
             backend.begin_composite_group(opacity, blend, isolation)?;
         }
-        let mut wrapped = PrimaryOverrideBackend::new(backend, &self.source, &self.primary_context)
-            .with_line_gaps(gaps);
+        // Bottom-up marks are converted to CSS at emission. Use the accepted
+        // height for captured paths and row batches, just like the paint backend.
+        let mut placed;
+        let mut context = &self.primary_context;
+        if context.mount == crate::elements::ElementMount::Panel {
+            let size = context
+                .drawn_collector
+                .lock()
+                .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?
+                .placement_size;
+            if let Some(size) = size {
+                placed = context.clone();
+                placed.root_size = size;
+                context = &placed;
+            }
+        }
+        let mut wrapped =
+            PrimaryOverrideBackend::new(backend, &self.source, context).with_line_gaps(gaps);
         let begin = wrapped.begin_primary_root_effects();
         let drawn = match begin {
             Ok(()) => self.marks.draw(&self.owner, &self.source, &mut wrapped),

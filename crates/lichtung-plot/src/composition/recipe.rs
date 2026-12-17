@@ -553,6 +553,10 @@ pub(crate) fn capture_content(
                 "{path}: process-local ElementRef shorthand cannot be serialized directly; supply a DrawnElement binding (frozen) or an explicit drawn = {{ source, selector }} node"
             )));
         }
+        Source::Panel(panel) => {
+            validate_element_snapshot_portability(&panel.snapshot()?, &format!("{path}.native"))?;
+            fields.insert("native", context.independent("native"));
+        }
         Source::Local(source) => {
             validate_portable_element(source.root(), &format!("{path}.native"))?;
             fields.insert("native", context.independent("native"));
@@ -582,6 +586,7 @@ impl CompositionSource {
             | Source::Drawn(_)
             | Source::DrawnRef(_)
             | Source::Element(_)
+            | Source::Panel(_)
             | Source::Local(_)
             | Source::Axis(_) => Err(invalid("layout action requires an editable native base")),
         }
@@ -604,6 +609,9 @@ impl CompositionSource {
                 return Err(invalid(
                     "process-local ElementRef shorthand cannot be serialized directly in a portable recipe",
                 ));
+            }
+            Source::Panel(panel) => {
+                return validate_element_snapshot_portability(&panel.snapshot()?, "native")
             }
             Source::Local(source) => return validate_portable_element(source.root(), "native"),
             Source::Element(snapshot) => {

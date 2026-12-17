@@ -46,8 +46,8 @@ impl TextMetrics {
             if let (Some(placement), Some(points)) = (placement, &mut local.page_baseline) {
                 let (sx, sy) = placement.view.scale();
                 for (x, y) in points {
-                    *x = (*x - offset.0) * sx + placement.view.object.left() + offset.0;
-                    *y = (*y - offset.1) * sy + placement.view.object.top() + offset.1;
+                    *x = (*x - offset.0) * sx + placement.view.translation().0 + offset.0;
+                    *y = (*y - offset.1) * sy + placement.view.translation().1 + offset.1;
                 }
             }
         }

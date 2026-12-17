@@ -436,6 +436,14 @@ impl PickCollector {
         bucket.layer_order = layer_order;
     }
 
+    // A floating source uses a private local projection. Its marked owners
+    // participate in page picking, but it cannot supply another placement.
+    pub(crate) fn finish_placement(&mut self, panel: &PanelPath) {
+        if let Some(bucket) = self.panels.get_mut(panel) {
+            bucket.projection = None;
+        }
+    }
+
     pub(crate) fn reset_panel_authored(&mut self, panel: &PanelPath) {
         let bucket = self.panels.entry(panel.clone()).or_default();
         bucket.authored_owners.clear();

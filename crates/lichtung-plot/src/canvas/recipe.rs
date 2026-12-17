@@ -387,6 +387,7 @@ impl Blueprint {
                     };
                     placement::Payload::Fixed(panel.fixed.admit(fixed)?)
                 }
+                DeclaredContent::Panel(panel) => placement::Payload::Plot(panel.host.clone()),
                 DeclaredContent::Local(source) => placement::Payload::Element(Arc::new(
                     super::element_panel::ElementPanelSource::new(source.root().clone())?,
                 )),

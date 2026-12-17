@@ -1,7 +1,8 @@
 //! A typed, owned source and its independent placement declaration.
 
+mod scientific;
 mod view;
-pub(crate) use view::{ClippedView, NativeViewport};
+pub(crate) use view::{ClippedView, NativeTarget, NativeViewport};
 
 use std::path::{Path, PathBuf};
 
@@ -108,6 +109,7 @@ pub(crate) enum Source {
     Element(Box<crate::elements::ElementSnapshot>),
     /// The single installed declaration of a Canvas placement or Plot float.
     Local(std::sync::Arc<crate::canvas::element_panel::ElementPanelSource>),
+    Panel(std::sync::Arc<scientific::ScientificPanel>),
     /// Immutable frozen native fragment extracted from an [`Output`] (`01a`).
     Drawn(crate::elements::DrawnElement),
     /// Shorthand reference resolved strictly against the base [`Output`] (`01a`).
@@ -745,10 +747,13 @@ local_source!(&str, String, &Path, PathBuf, &PathBuf);
 
 impl Source {
     // Outside its declaring Canvas an installed placement is a fresh input.
-    fn into_snapshot(self) -> crate::elements::ElementSnapshot {
+    fn into_snapshot(self) -> Result<Box<crate::elements::ElementSnapshot>> {
         match self {
-            Self::Element(snapshot) => *snapshot,
-            Self::Local(source) => crate::elements::ElementSnapshot::Element(source.root().clone()),
+            Self::Element(snapshot) => Ok(snapshot),
+            Self::Panel(panel) => panel.snapshot().map(Box::new),
+            Self::Local(source) => Ok(Box::new(crate::elements::ElementSnapshot::Element(
+                source.root().clone(),
+            ))),
             _ => unreachable!("only native declarations have snapshots"),
         }
     }
@@ -762,7 +767,7 @@ impl CompositionSource {
             Source::Element(_) | Source::Local(_) if self.is_responsive_element() => {
                 "projection_from cannot be applied to a responsive Element group layout"
             }
-            Source::Element(_) | Source::Local(_) => return Ok(()),
+            Source::Element(_) | Source::Local(_) | Source::Panel(_) => return Ok(()),
             Source::DrawnRef(_) if !projection.is_external() => return Ok(()),
             Source::DrawnRef(_) => {
                 "external projection_from cannot be applied to a frozen ElementRef shorthand"
@@ -790,8 +795,11 @@ impl CompositionSource {
         axes: &'a ContentAxes,
     ) -> Result<ContentProjection<'a>> {
         let domain = match &self.0 {
-            Source::Element(_) if from.is_some() || !axes.is_empty() => StandaloneDomain::Provider,
+            Source::Panel(_) | Source::Element(_) if from.is_some() || !axes.is_empty() => {
+                StandaloneDomain::Provider
+            }
             Source::Element(snapshot) => StandaloneDomain::declaration(snapshot)?,
+            Source::Panel(panel) => panel.domain,
             _ => StandaloneDomain::Local,
         };
         Ok(ContentProjection { from, axes, domain })
@@ -812,7 +820,7 @@ impl CompositionSource {
         builds: &SharedLegendBuilds,
     ) -> Result<FixedSource> {
         use crate::orchestrator::root::RootSource;
-        if !projection.axes.is_empty() && !matches!(self.0, Source::Element(_)) {
+        if !projection.axes.is_empty() && !matches!(self.0, Source::Element(_) | Source::Panel(_)) {
             return Err(Error::Data(
                 "Placement::x_axis/y_axis requires native scientific Element/Layer content".into(),
             ));
@@ -846,13 +854,15 @@ impl CompositionSource {
                     None => FixedSource::Empty,
                 })
             }
-            source @ (Source::Element(_) | Source::Local(_)) => Self::prepare_element(
-                source.into_snapshot(),
-                projection,
-                base,
-                constraint,
-                parent_theme,
-            ),
+            source @ (Source::Element(_) | Source::Panel(_) | Source::Local(_)) => {
+                Self::prepare_element(
+                    source.into_snapshot()?,
+                    projection,
+                    base,
+                    constraint,
+                    parent_theme,
+                )
+            }
             Source::Plot(plot) => {
                 let mut plot = *plot;
                 if let Some(request) = constraint {
@@ -911,13 +921,13 @@ impl CompositionSource {
         }
     }
 
-    fn prepare_authored_snapshot(
-        snapshot: crate::elements::ElementSnapshot,
+    fn prepare_content(
+        input: crate::orchestrator::elements_draw::StandaloneInput<'_>,
         projection: ContentProjection<'_>,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
-    ) -> Result<FixedSource> {
+    ) -> Result<crate::orchestrator::elements_draw::StandaloneOutput> {
         let supplier_base = projection
             .from
             .and_then(ProjectionFrom::output)
@@ -936,7 +946,7 @@ impl CompositionSource {
             .transpose()?;
         crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
             projection.domain,
-            snapshot,
+            input,
             canonical.as_ref(),
             projection.axes,
             content_base,
@@ -946,58 +956,55 @@ impl CompositionSource {
     }
 
     fn prepare_element(
-        snapshot: crate::elements::ElementSnapshot,
+        snapshot: Box<crate::elements::ElementSnapshot>,
         projection: ContentProjection<'_>,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
     ) -> Result<FixedSource> {
-        match snapshot {
-            crate::elements::ElementSnapshot::Element(el) if el.has_component_layout() => {
-                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_responsive_element(
+        use crate::elements::{ElementSnapshot, LayerDeclaration};
+        use crate::orchestrator::elements_draw::{
+            AuthoredElementsSnapshot, StandaloneInput, StandaloneOutput,
+        };
+        match snapshot.as_ref() {
+            ElementSnapshot::Element(el) if el.has_component_layout() => {
+                let ElementSnapshot::Element(el) = *snapshot else {
+                    unreachable!()
+                };
+                return AuthoredElementsSnapshot::prepare_standalone_responsive_element(
                     el,
                     constraint,
                     parent_theme,
-                )
-            }
-            crate::elements::ElementSnapshot::Element(el) => {
-                if el.has_component_layout_in_tree() {
-                    return Err(Error::Data(
-                        "responsive Element group layout must be the root standalone local Element group"
-                            .into(),
-                    ));
-                }
-                Self::prepare_authored_snapshot(
-                    crate::elements::ElementSnapshot::Element(el),
-                    projection,
-                    base,
-                    constraint,
-                    parent_theme,
-                )
-            }
-            crate::elements::ElementSnapshot::Layer(layer) => {
-                let hosts_layout = matches!(
-                    &layer.declaration,
-                    crate::elements::LayerDeclaration::Authored(authored)
-                        if authored
-                            .elements
-                            .iter()
-                            .any(crate::Element::has_component_layout_in_tree)
                 );
-                if hosts_layout {
-                    return Err(Error::Data(
-                        "responsive Element group layout is only supported on standalone local Element panels, not authored layers"
-                            .into(),
-                    ));
-                }
-                Self::prepare_authored_snapshot(
-                    crate::elements::ElementSnapshot::Layer(layer),
-                    projection,
-                    base,
-                    constraint,
-                    parent_theme,
-                )
             }
+            ElementSnapshot::Element(el) if el.has_component_layout_in_tree() => {
+                return Err(Error::Data(
+                    "responsive Element group layout must be the root standalone local Element group".into(),
+                ));
+            }
+            ElementSnapshot::Layer(layer)
+                if matches!(
+                    &layer.declaration,
+                    LayerDeclaration::Authored(authored)
+                        if authored.elements.iter().any(crate::Element::has_component_layout_in_tree)
+                ) =>
+            {
+                return Err(Error::Data(
+                    "responsive Element group layout is only supported on standalone local Element panels, not authored layers".into(),
+                ));
+            }
+            _ => {}
+        }
+        match Self::prepare_content(
+            StandaloneInput::Detached(snapshot),
+            projection,
+            base,
+            constraint,
+            parent_theme,
+        )? {
+            StandaloneOutput::Frozen(source) => Ok(source),
+            StandaloneOutput::Empty => Ok(FixedSource::Empty),
+            StandaloneOutput::Mounted(_) => unreachable!("detached content"),
         }
     }
 
@@ -1015,6 +1022,17 @@ impl CompositionSource {
     ) -> bool {
         if let Source::Local(source) = &self.0 {
             return source.root().viewport.is_none() && source.root().has_component_layout();
+        }
+        if let Source::Panel(panel) = &self.0 {
+            return match panel.host.added_layers_spec()[0].as_authored() {
+                None => {
+                    projection.from.is_none() && base.is_none_or(|base| base.panel_count() == 0)
+                }
+                Some(layer) => {
+                    projection.domain == StandaloneDomain::BoundLayer
+                        && !(layer.elements.len() == 1 && layer.elements[0].viewport.is_some())
+                }
+            };
         }
         let Source::Element(snapshot) = &self.0 else {
             return !self.is_fixed();
@@ -1053,6 +1071,9 @@ impl CompositionSource {
     }
 
     fn supports_content_axes(&self) -> bool {
+        if let Source::Panel(panel) = &self.0 {
+            return panel.supports_axes;
+        }
         let Source::Element(snapshot) = &self.0 else {
             return false;
         };
@@ -1436,6 +1457,7 @@ impl Placement {
             | Source::Text(_)
             | Source::Fixed(_)
             | Source::Element(_)
+            | Source::Panel(_)
             | Source::Local(_)
             | Source::Drawn(_)
             | Source::DrawnRef(_) => {}
@@ -1483,7 +1505,10 @@ impl Placement {
     /// Bind the same local source used by grid and LayoutRect panels. Targets
     /// may project a point; an explicit content projection has its own path.
     pub(crate) fn install_local(self) -> Result<Self> {
-        self.install_with(crate::canvas::element_panel::ElementPanelSource::new)
+        let mut placement =
+            self.install_with(crate::canvas::element_panel::ElementPanelSource::new)?;
+        placement.source.install_scientific()?;
+        Ok(placement)
     }
 
     pub(crate) fn install_component(self) -> Result<Self> {
@@ -1499,7 +1524,7 @@ impl Placement {
         if !matches!(self.source.0, Source::Local(_) | Source::Element(_)) {
             return Ok(self);
         }
-        let snapshot = self.source.0.into_snapshot();
+        let snapshot = *self.source.0.into_snapshot()?;
         let element = match snapshot {
             ElementSnapshot::Element(el)
                 if self.projection_from.is_none()
@@ -1579,8 +1604,14 @@ impl Placement {
         let captured = registry.panel_projection(&canonical)?;
         let selected =
             captured.select_axes(self.content_axes.x.as_ref(), self.content_axes.y.as_ref())?;
-        let Source::Element(snapshot) = &self.source.0 else {
-            return Ok(Vec::new());
+        let installed;
+        let snapshot = match &self.source.0 {
+            Source::Element(snapshot) => snapshot.as_ref(),
+            Source::Panel(panel) => {
+                installed = panel.snapshot()?;
+                &installed
+            }
+            _ => return Ok(Vec::new()),
         };
         crate::orchestrator::elements_draw::external_projection_transform_ids(
             snapshot, captured, &selected,

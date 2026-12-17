@@ -778,6 +778,9 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
     }
 
     fn begin_layer_with_role(&mut self, name: &str, role: LayerRole) -> Result<(), Error> {
+        if matches!(self.calls.first(), Some(PlannedCall::BeginNativeView(_))) {
+            return self.begin_layer(name);
+        }
         self.reserve_call()?;
         let name = self.copy_string(name, "prepared layer name")?;
         self.calls.push(PlannedCall::BeginLayerWithRole(name, role));
@@ -811,6 +814,13 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         role: SurfaceRole,
     ) -> Result<(), Error> {
         self.reserve_call()?;
+        // A nested root's paper and grid must stay inside its own viewport,
+        // never in the enclosing Canvas's page-wide background buffers.
+        let role = if matches!(self.calls.first(), Some(PlannedCall::BeginNativeView(_))) {
+            SurfaceRole::InlinePanel
+        } else {
+            role
+        };
         self.calls.push(PlannedCall::Surface {
             bounds: CanonicalBox::from_bottom_up(
                 backend::validate_surface_bounds(bounds)?,

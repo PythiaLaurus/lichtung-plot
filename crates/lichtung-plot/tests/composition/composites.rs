@@ -1044,7 +1044,7 @@ fn projected_primary_layer_runs_selected_converted_axis_once() -> lichtung_plot:
             AxisSide::Right,
             0,
         ))?;
-    let pixels = base.compose([placement])?.pixels()?;
+    let pixels = base.compose([placement.clone()])?.pixels()?;
     assert_eq!(*calls.lock().unwrap(), vec![19., 28.]);
     for (u, v) in [(0.5, 0.4), (0.25, 0.7)] {
         let expected = (
@@ -1053,6 +1053,16 @@ fn projected_primary_layer_runs_selected_converted_axis_once() -> lichtung_plot:
         );
         assert!(color_near(&pixels, expected, [253, 7, 111, 255]));
     }
+    calls.lock().unwrap().clear();
+    let page = Canvas::free()
+        .size(600, 420)
+        .panel_placement(placement.projection_from((base, PanelPath::root())))?;
+    let root = page.element_ref(ElementQuery::root())?;
+    assert!(calls.lock().unwrap().is_empty());
+    let picked = page.render_for_picking()?;
+    assert!(!picked.output().drawn_element(&root)?.is_empty());
+    picked.output().pixels()?;
+    assert_eq!(*calls.lock().unwrap(), vec![19., 28.]);
     Ok(())
 }
 

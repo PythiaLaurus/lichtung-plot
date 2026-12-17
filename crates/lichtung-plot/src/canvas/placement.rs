@@ -1029,6 +1029,15 @@ impl Placements {
         }
     }
 
+    /// Includes deferred declarations only for identity and data queries.
+    pub(super) fn declaration_host(&self, index: usize) -> Option<&PlotDescription> {
+        self.plot(index).or_else(|| {
+            self.free_owners
+                .get(self.free_order(index)?)?
+                .placement()?
+                .scientific_host()
+        })
+    }
     pub fn plot(&self, index: usize) -> Option<&PlotDescription> {
         match self.payload(index)? {
             Payload::Plot(plot) => Some(plot),

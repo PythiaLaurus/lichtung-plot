@@ -1486,3 +1486,75 @@ impl Plot {
         )?
     }
 }
+
+/// Train a direct declaration once, with its installed occurrence. The host
+/// has no floating children and never contributes a second projection to the
+/// enclosing Canvas. Paint the selected plan straight into the caller's batch.
+pub(super) fn place_trained_panel(
+    source: &PlotDescription,
+    capture: &mut super::elements_draw::PanelCapture<'_>,
+) -> crate::Result<super::elements_draw::StandaloneOutput> {
+    RenderStack::NativeRoot.check()?;
+    let src = RootSource::Plot(source);
+    let owner = capture.owner.clone();
+    let parent = capture.parent;
+    let (frozen, _, _) = crate::layout::kernel::plan_root_with_options(
+        src.request(),
+        false,
+        false,
+        |stage| {
+            let mut root = Root::prepare(src, stage)?;
+            root.operation
+                .pick_collector
+                .clone_from(&parent.pick_collector);
+            let scope = &mut root.plots[0].scope;
+            scope.panel_prefix.clone_from(&owner.declaring_panel);
+            scope.occurrence.clone_from(&owner);
+            Ok(root)
+        },
+        Root::measure,
+        |root, size, plan, _| {
+            let (width, height) = size.layout_dimensions()?;
+            let (vw, vh) = size.dimensions()?;
+            let verifier = root.sealed_verifier()?;
+            let placements = crate::canvas::CanvasPlacementContext::new(
+                None,
+                &[],
+                None,
+                None,
+                &root.floating_guides,
+            );
+            root.operation
+                .drawn_collector
+                .lock()
+                .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?
+                .placement_size = Some((width, height));
+            capture.complete(
+                &root.operation,
+                Some(&verifier),
+                crate::layout::Rect::new(0., 0., vw, vh)?,
+                (0., 0.),
+                height,
+                |backend| {
+                    render_plot_scene(
+                        root,
+                        source,
+                        source.kind(),
+                        width,
+                        height,
+                        &plan,
+                        &placements,
+                        backend,
+                        root.operation.pick_collector.as_deref(),
+                    )
+                },
+            )
+        },
+    )?;
+    if let Some(pick) = &parent.pick_collector {
+        pick.lock()
+            .map_err(|_| Error::Render("pick collector lock poisoned".into()))?
+            .finish_placement(&owner.declaring_panel);
+    }
+    Ok(frozen.plan().clone())
+}

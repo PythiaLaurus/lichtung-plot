@@ -1508,6 +1508,9 @@ impl LocalCaptures {
 #[derive(Debug)]
 pub(crate) struct DrawnCollector {
     local: LocalCaptures,
+    /// Accepted viewport of an independently trained floating source. Its
+    /// content-driven height may differ from the measurement allocation.
+    pub(crate) placement_size: Option<(f64, f64)>,
     panels: Arc<[CapturedPanelProjection]>,
     entries: Vec<DrawnEntry>,
 }
@@ -1515,6 +1518,7 @@ pub(crate) struct DrawnCollector {
 impl Default for DrawnCollector {
     fn default() -> Self {
         Self {
+            placement_size: None,
             panels: Arc::from([]),
             entries: Vec::new(),
             local: LocalCaptures::default(),
@@ -1975,24 +1979,20 @@ impl<'a> DrawnView<'a> {
                 }
             }
         }
-        let root_h = children[0].source_root_height;
         let mut combined = Vec::new();
         for entry in children {
             if let Some(ops) = entry.extract_member_ops(sel) {
                 combined.extend(ops);
             }
         }
-        let ink = compute_clipped_ink_bounds(&combined, &[], root_h, self.fonts.map(Arc::as_ref))?;
-        Ok(DrawnElement::from_captured(
+        self.fragment(
+            children[0],
             panel,
             slot,
             ElementRole::Layer,
             layer_name,
-            ink,
             combined,
-            root_h,
-            self.fonts,
-        ))
+        )
     }
 
     /// Resolve a frozen [`DrawnElement`] by a stable `36a` recipe selector.
@@ -2124,6 +2124,25 @@ impl<'a> DrawnView<'a> {
                 DrawnPayload::Indexed(idx) => idx.materialize_all(),
             },
         };
+        self.fragment(
+            entry,
+            entry.panel.clone(),
+            entry.reference.layer_slot(),
+            entry.reference.role(),
+            entry.name.clone(),
+            ops,
+        )
+    }
+
+    fn fragment(
+        &self,
+        entry: &DrawnEntry,
+        panel: PanelPath,
+        slot: Option<LayerSlot>,
+        role: ElementRole,
+        name: Option<Arc<str>>,
+        ops: Vec<DrawOp>,
+    ) -> Result<DrawnElement> {
         let fonts = self.fonts;
         let bounds = |clips: &[Rect]| {
             compute_clipped_ink_bounds(
@@ -2143,10 +2162,10 @@ impl<'a> DrawnView<'a> {
             bounds(&[])?
         };
         let mut element = DrawnElement::from_captured(
-            entry.panel.clone(),
-            entry.reference.layer_slot(),
-            entry.reference.role(),
-            entry.name.clone(),
+            panel,
+            slot,
+            role,
+            name,
             ink_bounds,
             ops,
             entry.source_root_height,

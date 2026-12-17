@@ -2146,7 +2146,7 @@ impl<S: SvgSink> SvgSerializer<S> {
     ) -> Result<(), Error> {
         self.ensure_begun("begin_native_view")?;
         let (sx, sy) = view.scale();
-        let (x, y) = (view.object.left(), view.object.top());
+        let (x, y) = view.translation();
         let _ = writeln!(
             self.buf(),
             "<g transform=\"translate({x} {y}) scale({sx} {sy})\">"

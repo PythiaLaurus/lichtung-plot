@@ -21,6 +21,16 @@ impl NativeViewport {
         )
     }
 
+    /// Borrowed panels retain their original figure coordinates. Translate
+    /// their actual top-left, not the provider figure origin, into the object.
+    pub(crate) fn translation(self) -> (f64, f64) {
+        let (sx, sy) = self.scale();
+        (
+            self.object.left() - sx * self.local.left(),
+            self.object.top() - sy * self.local.top(),
+        )
+    }
+
     pub(crate) fn page(self, rect: Rect) -> Result<Rect> {
         ink::map_rect(rect, self.local, self.object)
     }
@@ -68,7 +78,13 @@ impl Placement {
         let target = self.resolve_target(&resolve, Some(base), origin)?;
         // Routed guides consume the entire assigned size. Local components
         // can finish smaller, so preserve their measured size after reflow.
-        let default = if self.legend_route().is_some() {
+        let allocated = self.scientific_host().is_some()
+            && self.source.takes_allocation(
+                self.source
+                    .content_projection(self.projection_from.as_ref(), &self.content_axes)?,
+                Some(base),
+            );
+        let default = if self.legend_route().is_some() || allocated {
             Some(ObjectFit::Fill)
         } else if self.source.is_responsive_element() && !self.source.has_explicit_viewport() {
             Some(ObjectFit::None)

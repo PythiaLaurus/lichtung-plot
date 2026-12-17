@@ -13,7 +13,8 @@ pub(super) fn prepare_single_axis(
     captured: &CapturedPanelProjection,
     borrowed: AxisSide,
     theme: &ResolvedTheme,
-) -> Result<crate::composition::FixedSource> {
+    capture: Option<&mut super::PanelCapture<'_>>,
+) -> Result<super::StandaloneOutput> {
     let provider = &captured.projection.0;
     let (side, axis, name) = match borrowed {
         AxisSide::Bottom => (0, layer.x_axis.as_ref(), "Layer x-axis"),
@@ -103,5 +104,6 @@ pub(super) fn prepare_single_axis(
         &projection,
         &selected,
         theme,
+        capture,
     )
 }
