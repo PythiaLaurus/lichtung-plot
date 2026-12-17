@@ -22,4 +22,8 @@ def test_track_readback_reentrancy_and_copy_isolation() -> None:
     assert page.get_row_track(1) is None
     assert branch.get_column_track(0) is None
     assert branch.get_row_track(1) == TrackSize.weight(2)
+    aspect = TrackSize.aspect(0, 2.5)
+    assert branch.column_track(1, aspect) is branch
+    assert branch.get_column_track(1) == aspect
+    assert page.get_column_track(1) is None
     assert branch.copy().get_row_track(1) == TrackSize.weight(2)

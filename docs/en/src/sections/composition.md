@@ -96,7 +96,14 @@ requires explicit `overwrite=True` to replace it. Rust uses
 Declare actual Canvas track policies with `layout.TrackSize`. `natural()` follows
 content demand without absorbing surplus, `fixed(css_px)` keeps an exact size,
 `weight(w)` keeps content preferences and shares only surplus after other burdens,
-and `minmax(min_px, max_px)` bounds a content-sized track. Declarations are immutable
+`minmax(min_px, max_px)` bounds a content-sized track, and
+`aspect(opposite_index, width_per_height)` sizes one track exactly from a single
+opposite-axis track: a column width is the settled height of the opposite row
+times the ratio, while a row height is the settled width of the opposite column
+divided by the ratio. Only that single opposite track participates, excluding gaps
+and gutters; the ratio must be finite and positive, and the opposite index must fit
+the Canvas shape when declared. Aspect tracks are exact like fixed tracks and do
+not grow with content preferences or absorb surplus. Declarations are immutable
 native values; setters and clears return the same `Canvas`:
 
 ```python

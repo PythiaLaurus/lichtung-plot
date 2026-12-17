@@ -47,6 +47,17 @@ impl PyTrackSize {
             native: NativeTrackSize::minmax(min_px, max_px).map_err(crate::native_error)?,
         })
     }
+
+    #[staticmethod]
+    fn aspect(
+        #[pyo3(from_py_with = crate::input::numeric_argument)] opposite_index: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width_per_height: f64,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: NativeTrackSize::aspect(opposite_index, width_per_height)
+                .map_err(crate::native_error)?,
+        })
+    }
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
