@@ -808,7 +808,7 @@ fn shift_ink(ink: InkExtent, offset: (f64, f64)) -> Result<InkExtent> {
 /// Implementations are shared immutable declarations. They must be
 /// deterministic and must not perform device publication or scientific
 /// preparation.
-pub trait ComponentLayout: Send + Sync + 'static {
+pub trait ComponentLayout: Send + Sync + std::any::Any {
     /// Report hard minima, natural preferences and width dependence.
     fn intrinsic(&self, ctx: &mut ComponentIntrinsicContext<'_>) -> Result<Requirements>;
 
@@ -933,13 +933,8 @@ impl ComponentLayout for BadgeLayout {
     }
 }
 
-// Keep native layout identity inside the erased handle. A user callback
-// with identical intrinsic requirements need not follow the same flow.
-trait StoredLayout: ComponentLayout + std::any::Any {}
-impl<L: ComponentLayout> StoredLayout for L {}
-
 #[derive(Clone)]
-pub(crate) struct SharedComponentLayout(Arc<dyn StoredLayout>);
+pub(crate) struct SharedComponentLayout(Arc<dyn ComponentLayout>);
 
 impl SharedComponentLayout {
     pub(crate) fn new(layout: impl ComponentLayout) -> Self {

@@ -2367,14 +2367,6 @@ impl PyCustomElementContext {
     }
 }
 
-fn element_has_component_layout(el: &Element) -> bool {
-    el.get_layout().is_some()
-        || el
-            .get_elements()
-            .is_some_and(|children| children.iter().any(element_has_component_layout))
-        || el.get_symbol().is_some_and(element_has_component_layout)
-}
-
 #[pyclass(name = "Element", module = "lichtung_plot", weakref)]
 pub(crate) struct PyElement {
     native: Option<Element>,
@@ -2405,6 +2397,21 @@ impl PyElement {
             roots,
             layout_root: None,
         }
+    }
+
+    /// Local panels and rails have no scientific data bindings. Their
+    /// layout holders are resolved from the selected native subtree alone.
+    pub(crate) fn local_snapshot(py: Python<'_>, native: Element) -> PyResult<Self> {
+        Self::selected(py, native, &callbacks::ElementCallbacks::default())
+    }
+
+    fn selected(
+        py: Python<'_>,
+        native: Element,
+        callbacks: &callbacks::ElementCallbacks<'_>,
+    ) -> PyResult<Self> {
+        let (roots, layout) = callbacks.select(py, &native)?;
+        Ok(Self::from_parts_with_layout(native, roots, layout))
     }
 
     fn from_parts_with_layout(
@@ -3198,38 +3205,28 @@ impl PyElement {
     }
 
     fn get_elements<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
-        let (native, roots, _) = self.snapshot_owned(py)?;
-        match native.get_elements() {
-            Some(children) => {
-                let mut wrapped = Vec::with_capacity(children.len());
-                for child in children {
-                    let child_roots =
-                        if child.has_custom_callback() || element_has_component_layout(child) {
-                            callbacks::clone_roots(py, &roots)?
-                        } else {
-                            Vec::new()
-                        };
-                    wrapped.push(Self::from_parts(child.clone(), child_roots));
-                }
-                Ok(Some(PyTuple::new(py, wrapped)?))
-            }
-            None => Ok(None),
+        let native = self.native.as_ref().ok_or_else(cleared_element)?;
+        let Some(children) = native.get_elements() else {
+            return Ok(None);
+        };
+        let index = callbacks::ElementCallbacks::index(py, &self.roots)?;
+        let mut wrapped = Vec::new();
+        wrapped
+            .try_reserve(children.len())
+            .map_err(|error| pyo3::exceptions::PyMemoryError::new_err(error.to_string()))?;
+        for child in children {
+            wrapped.push(Self::selected(py, child.clone(), &index)?);
         }
+        Ok(Some(PyTuple::new(py, wrapped)?))
     }
 
     fn get_symbol(&self, py: Python<'_>) -> PyResult<Option<Self>> {
-        let (native, roots, _) = self.snapshot_owned(py)?;
-        match native.get_symbol() {
-            Some(sym) => {
-                let sym_roots = if sym.has_custom_callback() || element_has_component_layout(sym) {
-                    callbacks::clone_roots(py, &roots)?
-                } else {
-                    Vec::new()
-                };
-                Ok(Some(Self::from_parts(sym.clone(), sym_roots)))
-            }
-            None => Ok(None),
-        }
+        let native = self.native.as_ref().ok_or_else(cleared_element)?;
+        let Some(symbol) = native.get_symbol() else {
+            return Ok(None);
+        };
+        let index = callbacks::ElementCallbacks::index(py, &self.roots)?;
+        Self::selected(py, symbol.clone(), &index).map(Some)
     }
 
     fn get_path(&self, py: Python<'_>) -> PyResult<Option<PyPath2D>> {

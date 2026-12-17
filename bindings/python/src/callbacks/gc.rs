@@ -5,12 +5,31 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use lichtung_plot as core;
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
+use pyo3::types::{PyWeakrefMethods, PyWeakrefReference};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::interpreter::{self, InterpreterId};
 use super::CallbackRoots;
 
+// Native handles identify callback allocations across copies and remounts.
+// Their closures capture weak cells only, so these keys do not pin Python.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) enum ElementCallback {
+    Build(core::elements::CustomElementCallback),
+    Forward(core::scales::CustomNormalization),
+    Inverse(core::scales::CustomNormalization),
+}
+
+enum Origin {
+    Projection(core::coordinates::ProjectionTransformId),
+    Element(ElementCallback),
+    // A layout's native adapter can find this exact GC holder from its weak
+    // cell, even after the declaration was cloned into another mount.
+    Layout(Py<PyWeakrefReference>),
+}
+
 pub(super) struct CallbackCell {
+    origin: OnceLock<Origin>,
     interpreter: InterpreterId,
     callable: Mutex<Option<Py<PyAny>>>,
 }
@@ -38,10 +57,9 @@ impl CallbackCell {
 
 /// There is exactly one Python holder per cell. Copies clone this Python handle;
 /// they must not create another holder around a cloned Arc of the same cell.
-#[pyclass(name = "_CallbackHolder", module = "lichtung_plot._native")]
+#[pyclass(name = "_CallbackHolder", module = "lichtung_plot._native", weakref)]
 pub(crate) struct CallbackHolder {
     cell: Arc<CallbackCell>,
-    projection_identity: OnceLock<core::coordinates::ProjectionTransformId>,
 }
 
 impl CallbackHolder {
@@ -49,11 +67,25 @@ impl CallbackHolder {
         &self,
         identity: &core::coordinates::ProjectionTransformId,
     ) {
-        let _ = self.projection_identity.set(identity.clone());
+        let _ = self.cell.origin.set(Origin::Projection(identity.clone()));
     }
 
     pub(super) fn projection_identity(&self) -> Option<core::coordinates::ProjectionTransformId> {
-        self.projection_identity.get().cloned()
+        match self.cell.origin.get() {
+            Some(Origin::Projection(id)) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn bind_element(&self, key: ElementCallback) {
+        let _ = self.cell.origin.set(Origin::Element(key));
+    }
+
+    pub(super) fn element_callback(&self) -> Option<&ElementCallback> {
+        match self.cell.origin.get() {
+            Some(Origin::Element(key)) => Some(key),
+            _ => None,
+        }
     }
 
     pub(super) fn ensure_live(&self, py: Python<'_>) -> PyResult<()> {
@@ -80,6 +112,9 @@ impl CallbackHolder {
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         // No attach, Python calls, clone_ref, try_lock, or recursive traversal.
         // Native closures hold Weak only, so this is the callable's sole visitor.
+        if let Some(Origin::Layout(weak)) = self.cell.origin.get() {
+            visit.call(weak)?;
+        }
         visit.call(&*self.cell.lock())
     }
 
@@ -98,23 +133,55 @@ impl CallbackHolder {
     }
 }
 
-pub(super) fn object_holder(
+fn object_holder(
     py: Python<'_>,
     object: &Bound<'_, PyAny>,
 ) -> PyResult<(Weak<CallbackCell>, Py<CallbackHolder>)> {
     let cell = Arc::new(CallbackCell {
+        origin: OnceLock::new(),
         interpreter: interpreter::current(py)?,
         callable: Mutex::new(Some(object.clone().unbind())),
     });
     let target = Arc::downgrade(&cell);
-    let holder = Py::new(
-        py,
-        CallbackHolder {
-            cell,
-            projection_identity: OnceLock::new(),
-        },
-    )?;
+    let holder = Py::new(py, CallbackHolder { cell })?;
     Ok((target, holder))
+}
+
+pub(super) fn layout_holder(
+    py: Python<'_>,
+    object: &Bound<'_, PyAny>,
+) -> PyResult<(Weak<CallbackCell>, Py<CallbackHolder>)> {
+    let (target, holder) = object_holder(py, object)?;
+    let weak = PyWeakrefReference::new(holder.bind(py))?;
+    let _ = holder
+        .try_borrow(py)?
+        .cell
+        .origin
+        .set(Origin::Layout(weak.unbind()));
+    Ok((target, holder))
+}
+
+pub(super) fn pin_layout(
+    py: Python<'_>,
+    target: &Weak<CallbackCell>,
+) -> PyResult<Py<CallbackHolder>> {
+    let cleared =
+        || PyRuntimeError::new_err("layout callback has been cleared by garbage collection");
+    let cell = target.upgrade().ok_or_else(cleared)?;
+    if cell.interpreter != interpreter::current(py)? {
+        return Err(PyRuntimeError::new_err(
+            "callback belongs to another Python interpreter",
+        ));
+    }
+    let Some(Origin::Layout(weak)) = cell.origin.get() else {
+        return Err(cleared());
+    };
+    let holder = weak
+        .bind(py)
+        .upgrade_as::<CallbackHolder>()?
+        .ok_or_else(cleared)?;
+    holder.try_borrow()?.ensure_live(py)?;
+    Ok(holder.unbind())
 }
 
 pub(super) fn holder(

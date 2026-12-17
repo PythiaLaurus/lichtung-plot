@@ -2740,8 +2740,20 @@ implements `intrinsic`/`measure` natively when composed inside custom layouts.
 User-defined `ComponentLayout` objects are held in GC-traversed callback roots
 on `Element` and `Canvas` panels (released on `.layout(...)` replacement,
 `Canvas.panel(..., overwrite=True)` or branch deletion, and never retained or
-re-invoked by frozen `Output` or `PickFrame`). Scoped contexts are valid only
-during their synchronous callback on the originating thread and interpreter,
+re-invoked by frozen `Output` or `PickFrame`). Reading a local Canvas
+`Element` (including through a nested mount), selecting children with
+`Element.get_elements()` or reading `PlotComponent.get_element()` transfers
+only the selected subtree's callback holders to the new snapshot. Reads do
+not invoke callbacks. The snapshot can outlive its donor, be copied and
+reattached, and replace its own layout without retaining the previous layout
+or losing descendant callbacks. Selection retains neither ancestor nor
+sibling layouts. For general `Element` groups the same rule applies to
+custom builders and callback-backed pixel normalizations. Shared declarations
+reuse the original GC-visible holders; native layout adapters retain weak
+links only.
+
+Scoped contexts are valid only during their synchronous callback on the
+originating thread and interpreter,
 reject expired, cross-thread and reentrant borrows, reject foreign or stale
 plans, misses and placements natively, preserve original Python exceptions
 without side effects, and remain limited to standalone local `Canvas` groups.

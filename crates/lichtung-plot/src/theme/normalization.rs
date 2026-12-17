@@ -82,6 +82,13 @@ impl PartialEq for CustomNormalization {
 }
 impl Eq for CustomNormalization {}
 
+impl std::hash::Hash for CustomNormalization {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::ptr::hash(Arc::as_ptr(&self.forward), state);
+        std::ptr::hash(Arc::as_ptr(&self.inverse), state);
+    }
+}
+
 impl CustomNormalization {
     /// Construct from thread-safe forward and inverse functions.
     pub fn new(
