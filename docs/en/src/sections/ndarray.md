@@ -111,6 +111,12 @@ yields `Plot<kind::Family>` and releases lookup before native Canvas insertion o
 source mutation. Frozen Output never reopens the source. Binding uses `AdapterError`;
 terminals return native results, with lossless native-error propagation into
 `AdapterError`. There is no public conversion-function catalog or result alias.
+
+Pass bound adapters directly to `Plot::facet_series(panels, layout)`. For
+mixed families use `[(&str, &dyn layout::FacetPlotSource); 2]` for two
+stations, for example. The resulting `Faceted` owns the selected values
+in logical view order even after the arrays go out of scope.
+
 `PlotAdapter::inset` and `PlotAdapter::inset_with(child, rect, InsetOptions)`
 snapshot owned or borrowed exact-family children while retaining the parent's
 family, lookup context and binding metadata; core `InsetOptions` is re-exported

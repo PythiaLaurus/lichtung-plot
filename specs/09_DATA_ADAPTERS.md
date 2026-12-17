@@ -536,6 +536,14 @@ replaces the whole previous selection with native Fixed defaults. Capabilities
 and data-dependent native restrictions remain unchanged; Matrix/Marginal have no
 generic faceting.
 
+For independent plots, each Rust adapter implements `layout::FacetPlotSource`
+on `PlotAdapter` and re-exports `Faceted`. `Plot::facet_series` and
+`Faceted::replace_panel` take the already-bound native plot by move or
+snapshot. A borrowed adapter keeps its lookup context; the acquired plot
+keeps its role identities and selections without borrowing the context.
+A single iterator of `&dyn FacetPlotSource` may mix native and adapted
+families. The composite follows the [layout contract](05_LAYOUT_SYSTEM.md).
+
 PointInterval/Coefficient/Forest status is explicit: Boolean true/false maps to
 Estimated/NotEstimable; categorical status uses an exact supplied mapping.
 Null/unmapped status fails at binding; numeric absence never infers availability.

@@ -130,6 +130,11 @@ row-major grids); `PlotAdapter` binds DataFrame columns across `point_size`,
 `line_width`, `point_color_numeric`, `point_color_categorical`, and
 `point_color_components`.
 
+`Plot::facet_series([("A", &a), ("B", &b)], layout)` snapshots two
+same-family plots. Use `&dyn layout::FacetPlotSource` to mix families.
+The resulting `Faceted` keeps the selected fields of each plot independently;
+`replace_panel` accepts another bound adapter at the same key.
+
 Native Canvas composition uses explicit standard conversion into an exact native
 Plot. With one compatible resolved core, native types from this adapter and the
 ndarray adapter are identical; neither adapter depends on the other. Binding

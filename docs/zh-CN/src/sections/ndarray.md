@@ -88,6 +88,11 @@ Raincloud 的 `geometry` 绑定摘要（category／q1／median／q3）、
 标准 `.into()` 交出 `Plot<kind::Family>` 并结束查找，随后可放入原生 Canvas 或修改源。
 冻结的 Output 不再读取源。绑定使用 `AdapterError`，终结方法返回原生结果，原生错误可无损
 转换为 `AdapterError`。没有公开转换函数目录或额外结果别名。
+
+已绑定的适配器可直接交给 `Plot::facet_series(panels, layout)`。例如两个站点的图族不同，
+可用 `[(&str, &dyn layout::FacetPlotSource); 2]`。返回的 `Faceted` 按视图逻辑顺序
+保留所选值，原数组离开作用域后仍可使用。
+
 `PlotAdapter::inset` 与 `PlotAdapter::inset_with(child, rect, InsetOptions)` 可快照
 拥有或借用的同精确族子图，同时保留父适配器的图族、查找上下文与绑定元数据；核心
 `InsetOptions` 在适配器根导出，`coordinates::AxisWindow2D` 提供有类型源窗口。

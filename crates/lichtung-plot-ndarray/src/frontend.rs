@@ -8,7 +8,7 @@ use crate::{
     binding::{ArraySource, CategoryInput, SourceRowsInput},
     formatting::Labels,
     kind,
-    layout::{FacetScales, FacetSpec},
+    layout::{FacetPlotSource, FacetScales, FacetSpec},
     plots::PlotKind,
     AdapterError, CategoryValues, Plot,
 };
@@ -463,6 +463,16 @@ impl<K: kind::ExactFamily> PlotAdapter<'_, K> {
         self.plot.erase()
     }
 }
+impl<K: kind::Marker> FacetPlotSource for PlotAdapter<'_, K> {
+    fn snapshot_plot(&self) -> crate::Result<Plot> {
+        self.plot.snapshot_plot()
+    }
+
+    fn into_facet_plot(self) -> crate::Result<Plot> {
+        self.plot.into_facet_plot()
+    }
+}
+
 impl<K: kind::Marker> From<PlotAdapter<'_, K>> for Plot<K> {
     fn from(adapter: PlotAdapter<'_, K>) -> Self {
         adapter.plot

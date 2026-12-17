@@ -10,7 +10,7 @@ use crate::{
     binding::{CategoryInput, SourceRowsInput},
     formatting::Labels,
     kind,
-    layout::{FacetScales, FacetSpec},
+    layout::{FacetPlotSource, FacetScales, FacetSpec},
     plots::PlotKind,
     AdapterError, Plot,
 };
@@ -408,6 +408,16 @@ impl<K: kind::ExactFamily> PlotAdapter<'_, K> {
     /// Consume the adapter and return the native erased plot, ending source lookup.
     pub fn erase(self) -> Plot<kind::Any> {
         self.plot.erase()
+    }
+}
+
+impl<K: kind::Marker> FacetPlotSource for PlotAdapter<'_, K> {
+    fn snapshot_plot(&self) -> crate::Result<Plot> {
+        self.plot.snapshot_plot()
+    }
+
+    fn into_facet_plot(self) -> crate::Result<Plot> {
+        self.plot.into_facet_plot()
     }
 }
 

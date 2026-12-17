@@ -101,6 +101,10 @@ Raincloud 的 `geometry` 绑定摘要（category／q1／median／q3）、
 支持通过 `point_size`、`line_width`、`point_color_numeric`、`point_color_categorical`
 与 `point_color_components` 绑定 DataFrame 列。
 
+`Plot::facet_series([("A", &a), ("B", &b)], layout)` 为两张同族图取快照。
+图族不同时使用 `&dyn layout::FacetPlotSource`。返回的 `Faceted` 独立保留各图所选字段，
+可用 `replace_panel` 在同一原键上换入另一已绑定的适配器。
+
 原生 Canvas 组合先显式标准转换为精确原生 Plot。解析到同一个兼容核心包时，本适配器和
 ndarray 适配器的原生类型完全相同，两个适配器互不依赖。绑定错误使用 `AdapterError`，
 输出保留原生 `Error`／`Result`，组合工作流可通过无损转换使用 `?`，无需公开转换函数
