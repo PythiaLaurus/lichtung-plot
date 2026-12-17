@@ -1,5 +1,8 @@
 //! Canvas placement for authored and routed guides, retaining the original guide owner.
 
+mod floating;
+pub(crate) use floating::{Claims, FloatingGuides};
+
 use super::{Canvas, CanvasAnchor, PreparedCanvasTopology, Root, RootSource};
 use crate::coordinates::Orientation;
 use crate::decorations::legend::discrete::{GuideSlot, PreparedGuide};
@@ -41,28 +44,6 @@ fn panel_location(nodes: &[super::CanvasNodeMeta<'_>], level: usize, index: usiz
             .owner_path_prefixed(&node.prefix_path, index);
         format!("{local} at {full:?}")
     }
-}
-
-fn duplicate_claim(
-    nodes: &[super::CanvasNodeMeta<'_>],
-    source: Source,
-    first: (usize, usize),
-    second: (usize, usize),
-) -> Error {
-    let description = match source {
-        Source::Shared => "Canvas shared legend".to_owned(),
-        Source::Plot { level, index } => {
-            format!("legend of Plot {}", panel_location(nodes, level, index))
-        }
-    };
-    Error::Data(
-        format!(
-            "{description} claimed by both {} and {}",
-            panel_location(nodes, first.0, first.1),
-            panel_location(nodes, second.0, second.1)
-        )
-        .into(),
-    )
 }
 
 fn resolve_source_path<'src>(
@@ -120,20 +101,23 @@ fn resolve_source_path<'src>(
 
 pub(super) fn resolve_legend_routes(
     nodes: &[super::CanvasNodeMeta<'_>],
-) -> Result<Vec<LegendRoutes>> {
+) -> Result<(Vec<LegendRoutes>, Claims)> {
     let mut named_indices = Vec::new();
     crate::data::source::reserve_source(&mut named_indices, nodes.len())?;
     named_indices.resize_with(nodes.len(), || None);
     let mut routes = Vec::new();
     crate::data::source::reserve_source(&mut routes, nodes.len())?;
     routes.resize_with(nodes.len(), LegendRoutes::default);
-    let mut claims: BTreeMap<Source, (usize, usize)> = BTreeMap::new();
+    let mut claims = Claims::default();
     for (level, node) in nodes.iter().enumerate() {
         crate::operation::check()?;
         let canvas = node.canvas;
         for destination in 0..canvas.placements.len() {
             crate::operation::check()?;
             let Some(legend) = canvas.placements.legend_route(destination) else {
+                if let Some(plot) = canvas.placements.plot(destination) {
+                    claims.collect(plot, Some((level, destination)), nodes, &mut named_indices)?;
+                }
                 continue;
             };
             let source = match (canvas.legend_policy, legend.source()) {
@@ -156,36 +140,23 @@ pub(super) fn resolve_legend_routes(
                 }
                 _ => continue,
             };
-            if let Source::Plot { .. } = source {
-                if let Some((first_level, first_destination)) =
-                    claims.insert(source, (level, destination))
-                {
-                    return Err(duplicate_claim(
-                        nodes,
-                        source,
-                        (first_level, first_destination),
-                        (level, destination),
-                    ));
+            let owner = match source {
+                Source::Shared => node.prefix_path.clone(),
+                Source::Plot { level, index } => {
+                    routes[level].claimed_plots.insert(index);
+                    floating::panel_path(nodes, level, index)
                 }
-                if let Source::Plot {
-                    level: source_level,
-                    index,
-                } = source
-                {
-                    routes[source_level].claimed_plots.insert(index);
-                }
-            }
-            if let Some(first) = routes[level].destinations.insert(source, destination) {
-                return Err(duplicate_claim(
-                    nodes,
-                    source,
-                    (level, first),
-                    (level, destination),
-                ));
-            }
+            };
+            claims.claim(
+                &owner,
+                panel_location(nodes, level, destination),
+                nodes,
+                Some(source),
+            )?;
+            routes[level].destinations.insert(source, destination);
         }
     }
-    Ok(routes)
+    Ok((routes, claims))
 }
 
 pub(super) fn install_legend_routes(
@@ -249,13 +220,7 @@ pub(super) fn install_legend_routes(
                     "Canvas legend route does not address a dormant legend panel".into(),
                 ));
             }
-            let orientation = match slot.owner.leaf_role() {
-                AddressRole::OutsideGuideTop | AddressRole::OutsideGuideBottom => {
-                    Orientation::Horizontal
-                }
-                _ => Orientation::Vertical,
-            };
-            let panel = GuidePanel::from_slot(slot, orientation, source_slot);
+            let panel = GuidePanel::routed(slot, source_slot);
             topology.slots[destination] = Some(CanvasAnchor::Guide(Box::new(panel)));
         }
         topology.legend_routes = legend_routes;
@@ -266,6 +231,25 @@ pub(super) fn install_legend_routes(
 impl Root<'_> {
     pub(crate) fn legend_destinations(&self) -> Result<HashMap<PanelPath, PanelPath>> {
         let mut destinations = HashMap::new();
+        for (&(slot, _), guide) in &self.floating_guides {
+            crate::operation::check()?;
+            destinations
+                .try_reserve(5)
+                .map_err(|e| Error::Render(format!("floating guide text routes: {e}").into()))?;
+            let host = &self.plots[slot];
+            // Preserve the host's own guide address. Only an unambiguous
+            // destination without a local legend gets a host shorthand.
+            if guide.alias_host {
+                destinations.insert(
+                    host.scope.occurrence.declaring_panel.clone(),
+                    guide.owner.clone(),
+                );
+            }
+            guide.visit_sources(self, |path| {
+                destinations.insert(path, guide.owner.clone());
+                Ok(())
+            })?;
+        }
         let RootSource::Canvas(root_canvas) = self.source else {
             return Ok(destinations);
         };
@@ -489,6 +473,16 @@ impl GuidePanel {
             &self.slot.owner,
             Some(stage),
         )
+    }
+
+    fn routed(slot: GuideSlot, source_slot: Option<usize>) -> Self {
+        let orientation = match slot.owner.leaf_role() {
+            AddressRole::OutsideGuideTop | AddressRole::OutsideGuideBottom => {
+                Orientation::Horizontal
+            }
+            _ => Orientation::Vertical,
+        };
+        Self::from_slot(slot, orientation, source_slot)
     }
 
     fn from_slot(slot: GuideSlot, orientation: Orientation, source_slot: Option<usize>) -> Self {

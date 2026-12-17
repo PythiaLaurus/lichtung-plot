@@ -245,14 +245,10 @@ pub(crate) fn capture_selected(
             .chain(root.nested_canvases.iter().map(|level| level.canvas))
     };
     let mut has_placements = canvases().any(crate::Canvas::has_free_placements);
-    let mut needs_shared = false;
     for plot in &root.plots {
         crate::operation::check()?;
         let placements = plot.source.floating_components_spec();
         has_placements |= !placements.is_empty();
-        needs_shared |= placements
-            .iter()
-            .any(crate::composition::Placement::uses_shared_legend);
     }
     let (winning_panels, projection_index) =
         capture_winning_panel_projections(root, &plan, has_placements)?;
@@ -282,9 +278,8 @@ pub(crate) fn capture_selected(
         &winning_panels,
         projection_index.as_ref(),
         retained_fonts.as_ref(),
-        legends.as_deref(),
-        needs_shared,
         &floating,
+        &root.floating_guides,
     );
     let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
     capture_calls(
@@ -293,7 +288,7 @@ pub(crate) fn capture_selected(
         stage,
         retained_fonts.clone(),
         texts,
-        legends.clone(),
+        legends,
         |backend| {
             let (width, height) = plan.size.layout_dimensions()?;
             let picking = root.operation.pick_collector.as_deref();
@@ -322,8 +317,9 @@ pub(crate) fn capture_selected(
                     picking,
                 )?,
             };
-            let report = crate::layout::LayoutReport::capture(root, &plan, &captured_free_nodes)?;
-            placement_context.complete_plots(root, &report, backend)?;
+            let mut report =
+                crate::layout::LayoutReport::capture(root, &plan, &captured_free_nodes)?;
+            placement_context.complete_plots(root, &mut report, backend)?;
             Ok(Some(report))
         },
     )
@@ -648,6 +644,7 @@ pub(super) fn prepare_plot_root_with_theme<'src>(
     theme: ResolvedTheme,
     prepared_stage: &mut crate::layout::kernel::PreparedStage<'_>,
 ) -> Result<Root<'src>, Error> {
+    let claims = crate::canvas::guide_panel::Claims::standalone(source)?;
     let text = TextService::default();
     source.validate_configuration(source.kind())?;
     let (registry, composition) =
@@ -658,7 +655,9 @@ pub(super) fn prepare_plot_root_with_theme<'src>(
         &theme,
         None,
     )?;
-    complete_plot_root(source, theme, text, registry, composition, prepared_stage)
+    let mut root = complete_plot_root(source, theme, text, registry, composition, prepared_stage)?;
+    root.floating_guides = claims.install(&mut root.plots, &mut [])?;
+    Ok(root)
 }
 
 #[expect(
@@ -835,6 +834,7 @@ pub(super) fn complete_plot_root<'src>(
     super::insets::prepare_root_text_intrinsics(&mut insets, &plots, &text)?;
     Ok(Root {
         source: RootSource::Plot(source),
+        floating_guides: crate::canvas::guide_panel::FloatingGuides::default(),
         identity: prepared_stage.operation().root_identity(),
         next_candidate: std::cell::Cell::new(0),
         operation: prepared_stage.operation(),
@@ -1220,7 +1220,10 @@ fn measure_single_plot(
         None,
     )?;
     super::validate_interior_preparation(registered)?;
-    let discrete_guide = if kind == PlotKind::Matrix {
+    let discrete_guide = if registered.policy.discrete_guide_use
+        != crate::decorations::legend::discrete::scoped::GuideUse::Local
+        || kind == PlotKind::Matrix
+    {
         None
     } else {
         super::registration::guide_descriptor(Some(registered))?

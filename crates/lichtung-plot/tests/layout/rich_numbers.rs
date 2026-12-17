@@ -278,7 +278,10 @@ fn shared_legend_moves_one_merged_set_to_the_claiming_span() -> Result<()> {
 
 #[test]
 fn per_plot_legend_resolves_aliases_to_one_source() -> Result<()> {
-    use lichtung_plot::guides::Legend;
+    use lichtung_plot::{
+        composition::{ObjectFit, Placement},
+        guides::Legend,
+    };
 
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
@@ -313,6 +316,26 @@ fn per_plot_legend_resolves_aliases_to_one_source() -> Result<()> {
         Some(number((0, 0).into())?.page_logical_bounds().unwrap())
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let pin =
+        Placement::boxed(Legend::from_panel((0, 2)), (5., 5., 140., 240.))?.fit(ObjectFit::Fill);
+    page.place_panel(0, 1, 1, 1, plot().component(pin)?, true)?;
+    let error = page.preflight().unwrap_err().to_string();
+    assert!(
+        error.contains("source")
+            && error.contains("(0, 0)")
+            && error.contains("placement 0 on (0, 1)"),
+        "{error}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    page.place_panel(0, 0, 1, 1, Text::new("note"), true)?;
+    let moved = page.render()?;
+    let read = |path| moved.text_metrics_in(&path, TextTarget::guide_number(0, 1));
+    let ink = read("source".into())?.visible_bounds().unwrap();
+    assert_eq!(Some(ink), read((0, 1).into())?.visible_bounds());
+    assert!(ink.left() > number("source".into())?.visible_bounds().unwrap().left());
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     Ok(())
 }
 

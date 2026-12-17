@@ -388,8 +388,11 @@ route sources, repeated mounts, static inset children and actual Marginal
 regions selecting their owning Plot's legend, and rejects non-Plot owners,
 forged subpaths, and absent or hidden legends. The new
 placement reflows through native guide measurement/fit and fails on hard fit
-misses. Editable Canvas `panel_placement` still rejects these routes (use
-Canvas routing); recipes reject authored guide placements. Python final
+misses. On an editable Rust Canvas or Plot, the same placement **moves** the
+guide and releases its automatic position. For example, a Plot can pin its own
+guide with `plot.component(Placement::at(Legend::from_panel(PanelPath::root()),
+(12., 8.))?)?`. Only one editable destination can claim a guide. Recipes reject
+authored guide placements. Python final
 composition mirrors this copy through `Placement`, `compose`,
 `Output.compose` and `Composite.compose`, including chained copies that
 accumulate effective occurrences (for example 2→3→4) without rerunning

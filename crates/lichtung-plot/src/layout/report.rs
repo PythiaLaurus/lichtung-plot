@@ -1358,6 +1358,47 @@ impl LayoutReport {
         &self.boundaries
     }
 
+    /// Attach final guide frames without rebuilding the accepted scientific
+    /// report. Placement targets may already have populated its lookup index.
+    pub(crate) fn attach_floating_guides(
+        &mut self,
+        mut frames: std::collections::HashMap<PanelPath, Vec<LayoutNode>>,
+    ) -> Result<()> {
+        if frames.is_empty() {
+            return Ok(());
+        }
+        let nodes = Arc::get_mut(&mut self.nodes)
+            .ok_or_else(|| Error::Render("floating guide report already published".into()))?;
+        let mut stack: Vec<_> = nodes.iter_mut().collect();
+        while let Some(node) = stack.pop() {
+            crate::operation::check()?;
+            if node.role == LayoutRole::Panel {
+                if let Some(children) = frames.remove(&node.owner) {
+                    crate::layout::fit::reserve_growth(
+                        &mut node.children,
+                        children.len(),
+                        "floating guide frames",
+                    )?;
+                    node.children.extend(children);
+                    if frames.is_empty() {
+                        break;
+                    }
+                }
+            }
+            crate::layout::fit::reserve_growth(
+                &mut stack,
+                node.children.len(),
+                "floating guide traversal",
+            )?;
+            stack.extend(&mut node.children);
+        }
+        if !frames.is_empty() {
+            return Err(Error::Render("missing floating guide host panel".into()));
+        }
+        self.index = Arc::default();
+        Ok(())
+    }
+
     pub(crate) fn accept_paint(&mut self, mut batches: Vec<PaintBatch>) -> Result<()> {
         self.index = Arc::default();
         batches.sort_by_key(|batch| (batch.buffer, batch.range.start));

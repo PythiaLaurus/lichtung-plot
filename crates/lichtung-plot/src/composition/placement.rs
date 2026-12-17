@@ -401,7 +401,7 @@ impl<'a> PlotFloatingOccurrence<'a> {
             |reference| self.resolve_rect(reference),
             Some(parent_theme),
             Some(self),
-            (self.origin.left(), self.origin.top()),
+            self.raw_origin(),
             builds,
         )
     }
@@ -417,7 +417,11 @@ impl<'a> PlotFloatingOccurrence<'a> {
             .canonical_panel(&self.scope_prefix.prefixed(panel))
     }
 
-    fn resolve_rect(&self, reference: &RectRef) -> Result<Rect> {
+    pub(crate) fn raw_origin(&self) -> (f64, f64) {
+        (self.origin.left(), self.origin.top())
+    }
+
+    pub(crate) fn resolve_rect(&self, reference: &RectRef) -> Result<Rect> {
         self.report
             .rect(&reference.canonical_paths(&|path| self.canonical_panel(path))?)
     }
@@ -488,27 +492,6 @@ impl crate::elements::drawn::PlacementBase for PlotFloatingOccurrence<'_> {
             "Plot floating components do not support ElementRef shorthand; pass a drawn element or source declaration"
                 .into(),
         ))
-    }
-
-    fn frozen_legend(
-        &self,
-        legend: &crate::guides::Legend,
-    ) -> Result<crate::decorations::legend::FrozenLegend> {
-        if matches!(legend.source(), crate::guides::LegendSource::Shared) {
-            return self.context.shared_legend.cloned().ok_or_else(|| {
-                Error::Data(
-                    "Legend::shared(): host Canvas has no effective Shared legend to copy".into(),
-                )
-            });
-        }
-        let resolved;
-        let legend = if let crate::guides::LegendSource::Panel(path) = legend.source() {
-            resolved = crate::guides::Legend::from_panel(self.canonical_panel(path)?);
-            &resolved
-        } else {
-            legend
-        };
-        frozen_legend_from_base(Some(self.report), self.context.captured_legends, legend)
     }
 }
 
@@ -1214,11 +1197,6 @@ impl Placement {
     pub fn at_boundary(mut self, boundary: BoundaryRef) -> Self {
         self.boundary = Some(boundary);
         self
-    }
-
-    pub(crate) fn uses_shared_legend(&self) -> bool {
-        matches!(&self.source.0, Source::Guide(super::guide::Source::Legend(legend))
-            if matches!(legend.source(), crate::guides::LegendSource::Shared))
     }
 
     /// Validate one Plot-attached floating placement without a base scene.

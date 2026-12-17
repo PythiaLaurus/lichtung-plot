@@ -150,14 +150,43 @@ fn plot_floating_legend_uses_only_the_mounted_shared_route() -> lichtung_plot::R
         .to_string()
         .contains("Legend::shared"));
     let shared = local.legend_policy(CanvasLegendPolicy::Shared);
-    for mount in [shared.clone(), shared.panel(0, 1, Legend::shared())?] {
-        let out = outer.clone().panel(0, 1, mount)?.render()?;
-        let bytes = out.encode(Format::svg().preserve_text(true))?;
-        let labels = String::from_utf8_lossy(&bytes);
-        assert_eq!(labels.matches(">Inner</text>").count(), 2);
-        assert_eq!(labels.matches(">Outer</text>").count(), 1);
-    }
+    let out = outer.clone().panel(0, 1, &shared)?.render()?;
+    let bytes = out.encode(Format::svg().preserve_text(true))?;
+    let labels = String::from_utf8_lossy(&bytes);
+    assert_eq!(labels.matches(">Inner</text>").count(), 1);
+    assert_eq!(labels.matches(">Outer</text>").count(), 1);
+    let level = lichtung_plot::layout::PanelPath::from((0, 1));
+    let entry = lichtung_plot::TextTarget::guide_entry(0, 0);
+    assert_eq!(
+        out.text_metrics_in(&level, entry.clone())?,
+        out.text_metrics_in(&level.panel(0, 0), entry)?
+    );
+    let conflict = shared
+        .panel(0, 1, Legend::shared())?
+        .name_panel(0, 1, "another")?;
+    let error = outer
+        .panel(0, 1, conflict)?
+        .preflight()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("placement 0") && error.contains("another"),
+        "{error}"
+    );
     Ok(())
+}
+
+fn key_pixel(pixels: &lichtung_plot::output::PixelBuffer, left: f64, right: f64) -> (f64, f64) {
+    (0_u32..)
+        .zip(pixels.as_bytes().chunks_exact(pixels.stride()))
+        .find_map(|(y, row)| {
+            (0_u32..).zip(row.chunks_exact(4)).find_map(|(x, pixel)| {
+                let x = f64::from(x) + 0.5;
+                (left <= x && x < right && pixel[..3] == [17, 158, 77])
+                    .then_some((x, f64::from(y) + 0.5))
+            })
+        })
+        .expect("custom key rendered in assigned frame")
 }
 
 #[test]
@@ -235,16 +264,7 @@ fn shared_placement_keeps_native_hits_and_text_through_a_stretched_viewport(
         let outline = out.text_outline_in(&key, target.clone())?.bounds().unwrap();
         assert!((label.left() - outline.0).abs() < 0.01);
         assert!((label.top() - outline.1).abs() < 0.01);
-        let point = (0_u32..)
-            .zip(pixels.as_bytes().chunks_exact(pixels.stride()))
-            .find_map(|(y, row)| {
-                (0_u32..).zip(row.chunks_exact(4)).find_map(|(x, pixel)| {
-                    let x = f64::from(x) + 0.5;
-                    (area.left() <= x && x < label.left() && pixel[..3] == [17, 158, 77])
-                        .then_some((x, f64::from(y) + 0.5))
-                })
-            })
-            .expect("custom key rendered in assigned slot");
+        let point = key_pixel(&pixels, area.left(), label.left());
         assert!(frame.hit_test(point)?.iter().any(|hit| {
             matches!(hit.guide(), Some(GuideHit::Custom { .. }))
                 && report.rect(&RectRef::panel(hit.panel())).ok() == Some(area)
@@ -302,5 +322,97 @@ fn projected_legend_placement_moves_only_the_selected_mount() -> lichtung_plot::
         .rect(&RectRef::plot_area(&b))?
         .width();
     assert!((width - original).abs() < 0.001);
+    Ok(())
+}
+
+#[test]
+fn floating_self_legend_follows_each_projected_host_and_freezes_once() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        composition::Placement,
+        guides::{Legend, LegendContent, LegendEntry, LegendGroup, LegendSymbol},
+        layout::{Anchor, LayoutRect, PaintRole, PanelPath, PlacePoint, RectRef},
+        output::Format,
+        Color, Element, NumericValues, Plot, TextTarget,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Arc,
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let symbol = LegendSymbol::build(move || {
+        seen.fetch_add(1, Relaxed);
+        Ok(Element::rect(0., 0., 10., 10.)?
+            .fill_paint(Color::rgb(17, 158, 77))
+            .no_stroke())
+    })
+    .key_size((18., 18.))?;
+    let key = LegendGroup::entries([LegendEntry::new("Signal", symbol)])?;
+    let root = PanelPath::root();
+    let pin = Placement::at(Legend::from_panel(&root), PlacePoint::project((0.2, 0.5))?)?
+        .anchor(Anchor::Center);
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .legend_content(LegendContent::append(key)?)
+    .component(pin.clone())?;
+    let error = plot
+        .clone()
+        .component(pin)?
+        .render()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("placement 0") && error.contains("placement 1"),
+        "{error}"
+    );
+    assert_eq!(calls.load(Relaxed), 0);
+
+    let frame = plot
+        .clone()
+        .size(1200, 600)
+        .inset(plot, LayoutRect::fraction(0.5, 0.1, 0.48, 0.8)?)?
+        .render_for_picking()?;
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let mut batches = report
+        .paint_order()
+        .iter()
+        .filter(|b| b.role() == PaintRole::Legend);
+    let target = TextTarget::guide_entry(0, 0);
+    let inset = root.clone().inset(0);
+    let pixels = out.pixels()?;
+    for source in [&root, &inset] {
+        let owner = batches.next().expect("one moved legend per Plot").owner();
+        let rect = report.rect(&RectRef::panel(owner))?;
+        let (x, y) = frame.project_in(source, (0.2, 0.5))?.unwrap();
+        assert!((rect.left() + rect.width() / 2. - x).abs() < 0.001);
+        assert!((rect.top() + rect.height() / 2. - y).abs() < 0.001);
+        assert_eq!(
+            out.text_outline_in(source, target.clone())?,
+            out.text_outline_in(owner, target.clone())?
+        );
+        let bounds = out
+            .text_metrics_in(source, target.clone())?
+            .visible_bounds()
+            .unwrap();
+        let point = key_pixel(&pixels, rect.left(), bounds.left());
+        assert!(frame
+            .hit_test(point)?
+            .iter()
+            .any(|hit| hit.panel() == owner && hit.guide().is_some()));
+    }
+    assert!(batches.next().is_none());
+    let copied = out.compose([Placement::at(Legend::from_panel(inset), (5., 5.))?])?;
+    let svg = copied.output().encode(Format::svg().preserve_text(true))?;
+    assert_eq!(
+        String::from_utf8_lossy(&svg)
+            .matches(">Signal</text>")
+            .count(),
+        3
+    );
+    assert_eq!(calls.load(Relaxed), 1);
     Ok(())
 }

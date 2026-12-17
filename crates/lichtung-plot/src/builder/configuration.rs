@@ -1530,6 +1530,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// [`crate::coordinates::GridLines`] attach to the data area. A complete
     /// [`crate::composition::Placement`] with a point or box target floats
     /// over the actual plot area without adding a rail or training the axes.
+    /// A floating `Legend::from_panel(PanelPath::root())` moves this Plot's
+    /// effective legend. `Legend::shared()` moves the whole guide of its
+    /// directly containing Shared Canvas. Each guide has one live destination.
     /// Local [`crate::Element`] rails, including owned or borrowed `Path2D`,
     /// `Polygon`, `MultiPolygon`, or `Geometry2D` declarations converted to
     /// the same real Element rail, fixed `ImageAsset`, `Output`, `Composite`,
