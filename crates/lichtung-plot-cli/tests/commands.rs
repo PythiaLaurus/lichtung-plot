@@ -93,6 +93,43 @@ fn command_templates_and_checks_use_the_actual_native_modes() {
 }
 
 #[test]
+fn faceted_template_checks_and_runs_both_scientific_owners() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let file = fixture(root, "series.toml", success(&["template", "faceted"]));
+    let data = fixture(
+        root,
+        "observations.csv",
+        "day,mean,observed\n1,2,3\n2,4,6\n",
+    );
+    let mut recipe = Recipe::read(&file).unwrap();
+    recipe.set_binding_source("data", data).unwrap();
+    for (index, y) in ["mean", "observed"].into_iter().enumerate() {
+        let xy = format!("faceted.panels[{index}].plot.input.xy");
+        recipe.set_selector(&format!("{xy}.x"), "day").unwrap();
+        recipe.set_selector(&format!("{xy}.y"), y).unwrap();
+    }
+    recipe.write(&file).unwrap();
+    assert!(success(&["check", path(&file)]).is_empty());
+    let report: Value =
+        serde_json::from_slice(&success(&["run", path(&file), "--action", "layout"])).unwrap();
+    let boundaries = report["boundaries"].as_array().unwrap();
+    for key in ["trend", "observations"] {
+        assert!(boundaries
+            .iter()
+            .any(|entry| entry["owner"][0]["facet"] == key));
+    }
+    let image = root.join("series.svg");
+    let args = ["run", path(&file), "--action", "image", "-o", path(&image)];
+    assert!(success(&args).is_empty());
+    let drawn = std::fs::read_to_string(&image).unwrap();
+    assert!(drawn.contains("<svg"));
+    fixture(root, "observations.csv", "day,mean\n1,2\n2,4\n");
+    failure(&args, "faceted.panels[1].plot.input.xy.y");
+    assert_eq!(std::fs::read_to_string(image).unwrap(), drawn);
+}
+
+#[test]
 fn font_commands_return_copyable_names_and_actual_reports() {
     let list = String::from_utf8(success(&["fonts", "list"])).unwrap();
     let json: Vec<String> = serde_json::from_slice(&success(&["fonts", "list", "--json"])).unwrap();

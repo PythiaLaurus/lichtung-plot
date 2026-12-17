@@ -1865,7 +1865,8 @@ template's required scientific selections are marked for completion,
 and independently supplied geometry groups retain separate bindings.
 `template_tasks()` and `template_modes(task)` report the actual available
 tasks and modes, including standalone Theme, Canvas, fillable Canvas
-layout, visual styles, compositions and placements. A template is text;
+layout, `faceted` (Line and Scatter sharing a named table), visual styles,
+compositions and placements. A template is text;
 reading it still uses a real local file, and checking it requires the
 marked selections and adopted sources to be supplied.
 
