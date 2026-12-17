@@ -1279,26 +1279,6 @@ pub(crate) fn prepare_plot<'src>(
             quantiles
                 .validate_ranges(panel.axes.as_ref().expect("prepared facet axes").ranges())?;
         }
-        for panel in &registry.panels {
-            let axes = panel.axes.as_ref().expect("prepared facet axes");
-            if matches!(
-                source.kind(),
-                PlotKind::Bar
-                    | PlotKind::HorizontalBar
-                    | PlotKind::StackedBar
-                    | PlotKind::StackedHorizontalBar
-            ) {
-                for side in 0..2 {
-                    if let Some(ticks) = axes.axis(panel.source, side).exact_ticks() {
-                        crate::layout::Axis::validate_exact_ticks(
-                            &ticks,
-                            axes.ranges()[side],
-                            if side == 0 { "x-axis" } else { "y-axis" },
-                        )?;
-                    }
-                }
-            }
-        }
     } else if source.kind() == PlotKind::Matrix {
         let (marks, axes, hues) = crate::plots::matrix::prepare_axes(
             source,
@@ -1999,18 +1979,9 @@ fn prepare(
         }
         let spec = &specs[side];
         if let Some(exact) = &spec.exact_ticks {
-            if members[side].is_some() {
-                continue;
-            }
-            if facet.is_some()
-                && matches!(
-                    chart.kind(),
-                    PlotKind::Bar
-                        | PlotKind::HorizontalBar
-                        | PlotKind::StackedBar
-                        | PlotKind::StackedHorizontalBar
-                )
-            {
+            // A local seed precedes range reconciliation and panel-specific
+            // axis edits. Validate these ticks in the actual axis plan instead.
+            if members[side].is_some() || facet.is_some() {
                 continue;
             }
 
