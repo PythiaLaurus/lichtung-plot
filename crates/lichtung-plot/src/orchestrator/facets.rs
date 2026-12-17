@@ -4,7 +4,6 @@ use crate::Error;
 use std::fmt::Write;
 
 use super::plan::{MeasuredOwnedPlan, MeasuredRootContent};
-#[cfg(test)]
 use super::registration::PlotOccurrenceId;
 use super::registration::RowSelection;
 use super::root::{PreparedFacetTopology, Root};
@@ -267,6 +266,11 @@ pub(crate) fn prepare_facet_scopes<'src>(
         )?;
         let key = scope.numeric_owner.original_facet.as_ref();
         let mut policy = super::registration::PlotScopePolicy::for_source(source, key);
+        // Host axes must stay inside the rail split, not paint over a rail
+        // between the data area and the shared facet gutter.
+        if source.selected_rails(key).next().is_some() {
+            policy.gutter_owner = super::registration::GutterOwner::LocalPanel;
+        }
         edges.apply(&mut policy, grid_slot.0 / columns, grid_slot.0 % columns);
         if let Some(mount) = mount {
             mount.canvas.configure_mounted_guides(source, &mut policy);
@@ -332,6 +336,7 @@ pub(crate) fn prepare_discrete_guide(
 
 pub(crate) struct OwnedFacetPlan {
     owner: crate::layout::PanelPath,
+    picking: Option<std::sync::Arc<std::sync::Mutex<crate::elements::picking::PickCollector>>>,
     grid: crate::layout::PixelRect,
     shared_axis_origin: (f64, f64),
     children: Vec<OwnedFacetChild>,
@@ -343,12 +348,40 @@ pub(crate) struct OwnedFacetPlan {
 pub(super) struct OwnedFacetChild {
     cell: crate::layout::PixelRect,
     plot: std::sync::Arc<crate::decorations::plan::MeasuredPlotPlan>,
+    borrowed_rails: Box<[crate::canvas::plot_rail::PlotRailPlan]>,
     strips: Vec<rendering::FacetStripText>,
     strip_layer: String,
     legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
 }
 
 impl PreparedFacetTopology {
+    pub(crate) fn append_rail_requirements(
+        &self,
+        plots: &[super::registration::PlotRegistration<'_>],
+        intrinsics: &[(PlotOccurrenceId, super::root::PlotIntrinsics)],
+        request: &TextRequestContext<'_, '_>,
+        requirements: &mut Vec<crate::layout::PreparedTextRequirement>,
+        stage: &mut crate::layout::kernel::PreparedStage<'_>,
+    ) -> crate::Result<()> {
+        for (_, id) in &self.producers {
+            crate::operation::check()?;
+            let registered = &plots[id.slot];
+            let local = TextRequestContext::new(&registered.appearance, request.text);
+            intrinsics[id.slot]
+                .1
+                .rail_set()
+                .expect("registered facet rails")
+                .append_requirements(
+                    plots,
+                    &local,
+                    &registered.scope.address,
+                    requirements,
+                    stage,
+                )?;
+        }
+        Ok(())
+    }
+
     // Aligned with minima and rectangles; compact producer indices never change.
     fn slots(&self) -> impl Iterator<Item = super::root::GridSlot> + '_ {
         self.producers
@@ -447,6 +480,26 @@ impl OwnedFacetPlan {
         self.children.iter().map(|child| &child.plot)
     }
 
+    pub(crate) fn finish_borrowed<'a>(
+        &mut self,
+        root: &Root<'_>,
+        supplier: impl Fn(usize) -> Option<&'a crate::spec::PlotRenderResult> + Copy,
+        round: &mut crate::layout::kernel::FeedbackRound,
+        content_sizing: bool,
+    ) -> Result<(), crate::layout::fit::PlanError> {
+        for child in &mut self.children {
+            child.borrowed_rails =
+                crate::layout::fit::measured(crate::canvas::plot_rail::select_borrowed(
+                    root,
+                    &child.plot,
+                    supplier,
+                    round,
+                    content_sizing,
+                ))?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn report_grid(
         &self,
         root: &Root<'_>,
@@ -473,7 +526,7 @@ impl OwnedFacetPlan {
             let registered = root.plot(&child.plot.plot_id)?;
             let mut node = LayoutNode::from_plot(
                 &child.plot,
-                &[],
+                &child.borrowed_rails,
                 registered.source,
                 Rect::from_panel(child.cell, height)?,
                 height,
@@ -983,8 +1036,9 @@ impl OwnedFacetPlan {
                     child.strip_layer = strip_layer;
                     child.legend = legend;
                 }
-                let plan = Self {
+                let mut plan = Self {
                     owner: topology.owner.clone(),
+                    picking: root.operation.pick_collector.clone(),
                     grid: outer,
                     shared_axis_origin,
                     children,
@@ -992,6 +1046,25 @@ impl OwnedFacetPlan {
                     shared_titles: shared_axis_text,
                     parent_guide,
                 };
+                if assigned.is_none() {
+                    for i in 0..plan.children.len() {
+                        let supplier = |slot| {
+                            plan.children
+                                .binary_search_by_key(&slot, |child| child.plot.plot_id.slot)
+                                .ok()
+                                .map(|index| &plan.children[index].plot.result)
+                        };
+                        plan.children[i].borrowed_rails = crate::layout::fit::measured(
+                            crate::canvas::plot_rail::select_borrowed(
+                                root,
+                                &plan.children[i].plot,
+                                supplier,
+                                round,
+                                content_sizing,
+                            ),
+                        )?;
+                    }
+                }
                 plan.observe_arranged(
                     &grid_owner,
                     [horizontal_axis_label.as_ref(), vertical_axis_label.as_ref()],

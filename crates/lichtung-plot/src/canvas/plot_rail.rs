@@ -271,10 +271,6 @@ impl PlotRailSet {
         span + margins[0] + margins[1]
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one declaration-order pass prepares Element, fixed, text and authored guide rails"
-    )]
     pub(crate) fn prepare(
         sizing: crate::layout::RootRequest,
         registered: &PlotRegistration<'_>,
@@ -282,33 +278,22 @@ impl PlotRailSet {
         operation: &OperationContext,
     ) -> crate::Result<Self> {
         let plot = registered.source;
-        let mut count = 0usize;
-        for entry in plot.component_order_spec() {
-            crate::operation::check()?;
-            if matches!(
-                entry,
-                crate::builder::description::ComponentOrder::Element(_)
-                    | crate::builder::description::ComponentOrder::Fixed(_)
-                    | crate::builder::description::ComponentOrder::Text(_)
-                    | crate::builder::description::ComponentOrder::Guide(_)
-            ) {
-                count = count
-                    .checked_add(1)
-                    .ok_or_else(|| Error::Render("Plot component rail count overflowed".into()))?;
-            }
-        }
+        let cell = registered
+            .scope
+            .numeric_owner
+            .original_facet
+            .as_ref()
+            .filter(|_| plot.has_facets());
         let mut rails = Vec::new();
-        fit::reserve(&mut rails, count, "prepared Plot component rails")?;
         let mut targets = registered
             .policy
             .rail_targets
             .iter()
             .copied()
             .map(|target| (target, &plots[target.source_slot]));
-        let mut index = 0usize;
-        for entry in plot.component_order_spec() {
-            crate::operation::check()?;
-            match *entry {
+        for (index, entry) in plot.selected_rails(cell) {
+            fit::reserve_growth(&mut rails, 1, "prepared Plot component rails")?;
+            match entry {
                 crate::builder::description::ComponentOrder::GridLines(_)
                 | crate::builder::description::ComponentOrder::Placement(_) => {}
                 crate::builder::description::ComponentOrder::Element(position) => {
@@ -327,9 +312,6 @@ impl PlotRailSet {
                             prepared: OnceLock::new(),
                         },
                     });
-                    index = index.checked_add(1).ok_or_else(|| {
-                        Error::Render("Plot component rail count overflowed".into())
-                    })?;
                 }
                 crate::builder::description::ComponentOrder::Fixed(position) => {
                     let component = plot
@@ -337,9 +319,6 @@ impl PlotRailSet {
                         .get(position)
                         .ok_or_else(|| Error::Render("Plot fixed rail index is missing".into()))?;
                     rails.push(prepare_fixed_rail(component, index)?);
-                    index = index.checked_add(1).ok_or_else(|| {
-                        Error::Render("Plot component rail count overflowed".into())
-                    })?;
                 }
                 crate::builder::description::ComponentOrder::Text(position) => {
                     let component = plot
@@ -355,9 +334,6 @@ impl PlotRailSet {
                             prepared: OnceLock::new(),
                         },
                     });
-                    index = index.checked_add(1).ok_or_else(|| {
-                        Error::Render("Plot component rail count overflowed".into())
-                    })?;
                 }
                 crate::builder::description::ComponentOrder::Guide(position) => {
                     let component = plot
@@ -380,9 +356,6 @@ impl PlotRailSet {
                         gap: component.gap,
                         intrinsic,
                     });
-                    index = index.checked_add(1).ok_or_else(|| {
-                        Error::Render("Plot component rail count overflowed".into())
-                    })?;
                 }
             }
         }

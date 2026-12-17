@@ -91,6 +91,11 @@ pub(crate) struct Target {
 
 impl LocalTree<'_> {
     pub(crate) fn target(&self, reference: &ElementRef, edits: &[ElementEdit]) -> Result<Target> {
+        if reference.is_occurrence_restricted() {
+            return Err(crate::Error::Data(
+                "edit the local component declaration, not a single facet occurrence".into(),
+            ));
+        }
         let mut path = Vec::new();
         let node = self.walk(reference, |order| {
             reserve_growth(&mut path, 1, "local Element edit path")?;

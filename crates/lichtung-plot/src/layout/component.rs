@@ -39,6 +39,15 @@ impl ComponentOptions {
         Ok(self)
     }
 
+    /// Limit this rail to the addressed Plot panels, using original facet keys.
+    #[must_use]
+    pub fn target(self, target: impl Into<crate::elements::ViewTarget>) -> ComponentSelection {
+        ComponentSelection {
+            rail: Some(self),
+            target: Some(target.into()),
+        }
+    }
+
     /// Selected physical side.
     #[must_use]
     pub const fn get_side(&self) -> crate::coordinates::AxisSide {
@@ -49,6 +58,39 @@ impl ComponentOptions {
     #[must_use]
     pub const fn get_gap(&self) -> f64 {
         self.gap
+    }
+}
+
+/// Placement accepted by [`crate::Plot::component_with`]. Use
+/// [`ComponentOptions::target`] for a rail, or pass a [`crate::elements::ViewTarget`]
+/// or [`crate::layout::PanelPath`] directly for a component with an intrinsic side.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComponentSelection {
+    pub(crate) rail: Option<ComponentOptions>,
+    pub(crate) target: Option<crate::elements::ViewTarget>,
+}
+
+impl From<ComponentOptions> for ComponentSelection {
+    fn from(rail: ComponentOptions) -> Self {
+        Self {
+            rail: Some(rail),
+            target: None,
+        }
+    }
+}
+
+impl From<crate::elements::ViewTarget> for ComponentSelection {
+    fn from(target: crate::elements::ViewTarget) -> Self {
+        Self {
+            rail: None,
+            target: Some(target),
+        }
+    }
+}
+
+impl From<crate::layout::PanelPath> for ComponentSelection {
+    fn from(path: crate::layout::PanelPath) -> Self {
+        crate::elements::ViewTarget::panel(path).into()
     }
 }
 

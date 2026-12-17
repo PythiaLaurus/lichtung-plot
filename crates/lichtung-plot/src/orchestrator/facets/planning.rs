@@ -275,7 +275,7 @@ pub(super) fn native_parent(
                 .axes
                 .as_ref()
                 .ok_or_else(|| Error::Render("facet probe is missing its measured axes".into()))?,
-            registered.source,
+            registered,
             registered
                 .scope
                 .numeric_owner
@@ -455,7 +455,7 @@ pub(super) fn native_parent(
                 result.result.axes.as_ref().ok_or_else(|| {
                     Error::Render("facet panel is missing its measured axes".into())
                 })?,
-                registered.source,
+                registered,
                 registered
                     .scope
                     .numeric_owner
@@ -501,6 +501,7 @@ pub(super) fn native_parent(
         panel_plans.push(super::OwnedFacetChild {
             cell,
             plot: result,
+            borrowed_rails: Box::default(),
             strips: Vec::new(),
             strip_layer: String::new(),
             legend: None,

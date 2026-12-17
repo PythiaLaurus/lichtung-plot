@@ -65,6 +65,8 @@ pub(super) struct GridInputs<'a> {
     pub source: &'a crate::builder::PlotDescription,
     pub topology: &'a PreparedFacetTopology,
     pub minima: Vec<(f64, f64)>,
+    // Only rail-bearing grids need a separate pre-rail body minimum.
+    pub bodies: Option<Vec<(f64, f64)>>,
     pub columns: Vec<TrackSpec>,
     pub rows: Vec<TrackSpec>,
 }
@@ -76,8 +78,21 @@ impl<'a> GridInputs<'a> {
         theme: &crate::text::TextRequestContext<'_, '_>,
         round: &FeedbackRound,
     ) -> Result<Self, Error> {
-        let minima = topology.body_minima(root, theme)?;
+        let mut minima = topology.body_minima(root, theme)?;
         let source = root.plot(&topology.shared_titles_from)?.source;
+        let bodies = if source.has_rail_components() {
+            let mut bodies = Vec::new();
+            crate::data::source::reserve_source(&mut bodies, topology.producers.len())?;
+            for ((_, id), hard) in topology.producers.iter().zip(&mut minima) {
+                crate::operation::check()?;
+                bodies.push(*hard);
+                *hard =
+                    crate::layout::rail::envelope(root.plot_intrinsic(id)?.rail_set())?.hard(*hard);
+            }
+            Some(bodies)
+        } else {
+            None
+        };
         let mode = source
             .facet_spec()
             .map_or(FacetSpace::Equal, crate::spec::FacetSpec::get_space);
@@ -105,6 +120,7 @@ impl<'a> GridInputs<'a> {
             source,
             topology,
             minima,
+            bodies,
             columns,
             rows,
         })

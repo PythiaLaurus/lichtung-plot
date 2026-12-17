@@ -194,7 +194,10 @@ fn measure(
     let mut heights = Vec::new();
     crate::data::source::reserve_source(&mut widths, panels.len())?;
     crate::data::source::reserve_source(&mut heights, panels.len())?;
-    for (((slot, id), minimum), address) in panels.iter().zip(minima).zip(&owners) {
+    let bodies = inputs.bodies.as_ref().unwrap_or(minima);
+    for ((((slot, id), minimum), body), address) in
+        panels.iter().zip(minima).zip(bodies).zip(&owners)
+    {
         let preferred = if let Some(content) = content {
             let registered = content.root.plot(id)?;
             let theme = &crate::text::TextRequestContext::new(&registered.appearance, theme.text);
@@ -204,7 +207,7 @@ fn measure(
                 content.root.plot_intrinsic(id)?,
                 &content.root.operation,
                 theme,
-                *minimum,
+                *body,
             )?;
             let guided = if matches!(
                 registered.source.kind(),
@@ -226,6 +229,19 @@ fn measure(
                 }
             } else {
                 preference.0
+            };
+            let rails = content
+                .root
+                .plot_intrinsic(id)?
+                .rail_set()
+                .filter(|set| !set.rails.is_empty());
+            let preferred = if let Some(set) = rails {
+                let width = preferred.max(set.preferred_axis_span(true, [0.; 2]));
+                crate::layout::rail::envelope(Some(set))?
+                    .preferred((width, preference.1))
+                    .0
+            } else {
+                preferred
             };
             preferred.max(crate::theme::composition::hard(
                 &theme
@@ -351,7 +367,7 @@ fn measure(
         )));
     }
     if let Some(content) = content {
-        for (((slot, id), child), minimum) in panels.iter().zip(&mut heights).zip(minima) {
+        for (((slot, id), child), minimum) in panels.iter().zip(&mut heights).zip(bodies) {
             let registered = content.root.plot(id)?;
             let theme = &crate::text::TextRequestContext::new(&registered.appearance, theme.text);
             let address = &registered.scope.address;
@@ -387,7 +403,33 @@ fn measure(
                 theme,
                 *minimum,
             )?;
-            let width = pixels(columns[slot.0 % columns.len()]);
+            let cell_width = pixels(columns[slot.0 % columns.len()]);
+            let rails = content
+                .root
+                .plot_intrinsic(id)?
+                .rail_set()
+                .filter(|set| !set.rails.is_empty());
+            let [left, right, bottom, top] = if rails.is_some() {
+                crate::orchestrator::assignment::ParentInsets::consumed(
+                    content.round,
+                    &registered.scope.address,
+                )
+                .assigned_gutters()
+            } else {
+                [0.; 4]
+            };
+            let (envelope, width) = match crate::layout::rail::envelope_for_width(
+                rails,
+                cell_width,
+                minimum.0 + left + right,
+                theme,
+                &registered.scope.address,
+                content.round,
+            )? {
+                FitOutcome::Measured(value) => value,
+                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+            };
+            let width = width - left - right;
             let guide = if matches!(
                 registered.source.kind(),
                 crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
@@ -426,6 +468,14 @@ fn measure(
                     })),
                 )?
             };
+            if let Some(set) = rails {
+                height = envelope
+                    .preferred((
+                        width,
+                        height.max(set.preferred_axis_span(false, [0.; 2])) + bottom + top,
+                    ))
+                    .1;
+            }
             if row_insets[slot.0 / columns.len()][1] == 0 {
                 let strips = super::rendering::strip_plans(
                     registered.source,
@@ -436,7 +486,7 @@ fn measure(
                         .as_ref()
                         .expect("prepared facet occurrence"),
                     theme,
-                    width,
+                    cell_width,
                     scope,
                 )
                 .map_err(crate::layout::fit::PlanError::into_error)?;

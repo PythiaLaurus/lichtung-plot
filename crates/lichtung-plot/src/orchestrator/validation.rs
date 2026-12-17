@@ -316,24 +316,17 @@ impl PlotDescription {
         self.validate_interval_configuration(kind)?;
         self.validate_facet_configuration(mounted)?;
         self.validate_supplemental_configuration(kind, mounted)?;
-        if self.has_rail_components() && self.has_facets() {
-            if !self.element_components_spec().is_empty() {
-                return Err(Error::Data(
-                    "Plot Element component rails are not yet supported on faceted plots".into(),
-                ));
+        for &entry in self.component_order_spec() {
+            use crate::builder::description::ComponentOrder;
+            if !matches!(
+                entry,
+                ComponentOrder::GridLines(_) | ComponentOrder::Placement(_)
+            ) {
+                self.validate_rail_target(self.rail_target(entry))?;
             }
-            return Err(Error::Data(
-                "Plot Text, TextPanel and guide component rails are not yet supported on faceted plots"
-                    .into(),
-            ));
         }
         if !self.floating_components_spec().is_empty() {
             self.validate_floating_host()?;
-        }
-        if !self.fixed_components_spec().is_empty() && self.has_facets() {
-            return Err(Error::Data(
-                "Plot fixed component rails are not yet supported on faceted plots".into(),
-            ));
         }
         if !self.grid_lines_spec().is_empty() {
             if !self.coordinates_spec().is_cartesian() {

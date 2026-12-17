@@ -5,7 +5,7 @@ mod component;
 pub use component::{
     BadgeLayout, ComponentFitMiss, ComponentIntrinsicContext, ComponentLayout,
     ComponentMeasureContext, ComponentOptions, ComponentOutcome, ComponentPlacement, ComponentPlan,
-    Constraints, Requirements,
+    ComponentSelection, Constraints, Requirements,
 };
 pub(crate) use component::{
     ChildMeasureResult, ComponentMeasureBackend, ComponentPlanToken, ConstraintKey, GroupChildPlan,
