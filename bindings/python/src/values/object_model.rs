@@ -1511,7 +1511,10 @@ impl PyDrawnElement {
 
     #[getter]
     fn layer_slot(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        layer_slot_object(py, self.native.layer_slot())
+        match self.native.layer_slot() {
+            Some(slot) => layer_slot_object(py, slot),
+            None => Ok(py.None()),
+        }
     }
 
     #[getter]

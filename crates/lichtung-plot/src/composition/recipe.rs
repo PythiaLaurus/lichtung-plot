@@ -735,7 +735,7 @@ impl FixedOptions {
             FixedSource::Frozen { output, .. } => PanelImage::from(output),
             FixedSource::Empty => PanelImage::from(crate::elements::DrawnElement::empty(
                 crate::layout::PanelPath::root(),
-                crate::elements::LayerSlot::Added(0),
+                None,
                 crate::elements::ElementRole::Frozen,
                 None,
                 0.0,

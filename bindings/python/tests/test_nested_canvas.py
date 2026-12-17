@@ -160,7 +160,8 @@ def test_canvas_primary_read_keeps_plot_callbacks_and_isolates_siblings():
     right, (right_scale, right_tick) = plot()
     grid = Canvas.grid(1, 2).panel(0, 0, left).panel(0, 1, right)
     owner = Canvas.free().panel(grid, name="charts", rect=(0.0, 0.0, 1.0, 1.0))
-    layer = owner.read_element(owner.elements(slot=LayerSlot.PRIMARY)[0])
+    path = PanelPath.root().panel("charts").panel(0, 0)
+    layer = owner.read_element(owner.element_ref(LayerSlot.PRIMARY, panel=path))
     base = compose(owner, []).output
     del left, right, grid, owner
     gc.collect()
@@ -239,17 +240,18 @@ def test_shared_scale_group_rejects_structural_layer_edits_atomically():
     ]
     page.scale_group(members, mode="domain")
     assert page.get_scale(members[0]) == (0.0, 15.0)
-    refs = page.elements()
+    panel = PanelPath.root().panel(0, 0)
+    refs = page.elements(panel=panel)
     added = next(ref for ref in refs if ref.layer_slot == 0)
     with pytest.raises(DataError):
         page.remove_elements([added])
-    assert page.elements() == refs
+    assert page.elements(panel=panel) == refs
     assert page.get_scale(members[0]) == (0.0, 15.0)
     with pytest.raises(DataError):
         page.replace_element(
             added, Layer(Element.point(), x=[0.0, 1.0], y=[0.5, 1.5])
         )
-    assert page.elements() == refs
+    assert page.elements(panel=panel) == refs
     assert page.get_scale(members[0]) == (0.0, 15.0)
 
 

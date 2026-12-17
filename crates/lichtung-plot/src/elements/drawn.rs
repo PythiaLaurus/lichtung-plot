@@ -158,7 +158,7 @@ impl DrawnSelector {
 #[derive(Clone)]
 pub struct DrawnElement {
     panel: PanelPath,
-    layer_slot: LayerSlot,
+    layer_slot: Option<LayerSlot>,
     role: ElementRole,
     name: Option<Arc<str>>,
     origin_css: (f64, f64),
@@ -192,7 +192,7 @@ impl DrawnElement {
     #[must_use]
     pub(crate) fn empty(
         panel: PanelPath,
-        layer_slot: LayerSlot,
+        layer_slot: Option<LayerSlot>,
         role: ElementRole,
         name: Option<Arc<str>>,
         source_root_height: f64,
@@ -221,7 +221,7 @@ impl DrawnElement {
     #[must_use]
     pub(crate) fn from_captured(
         panel: PanelPath,
-        layer_slot: LayerSlot,
+        layer_slot: Option<LayerSlot>,
         role: ElementRole,
         name: Option<Arc<str>>,
         ink_bounds: Option<Rect>,
@@ -274,9 +274,9 @@ impl DrawnElement {
         &self.panel
     }
 
-    /// Owning layer slot in the source scene.
+    /// Owning scientific layer slot in the source scene, absent for layout elements.
     #[must_use]
-    pub const fn layer_slot(&self) -> LayerSlot {
+    pub const fn layer_slot(&self) -> Option<LayerSlot> {
         self.layer_slot
     }
 
@@ -503,7 +503,7 @@ impl DrawnEntry {
         panel.is_none_or(|p| &self.panel == p)
             && selector
                 .slot
-                .is_none_or(|s| self.reference.layer_slot() == s)
+                .is_none_or(|s| self.reference.layer_slot() == Some(s))
             && selector.role.is_none_or(|r| self.reference.role() == r)
             && selector
                 .side
@@ -1426,14 +1426,15 @@ impl DrawnCollector {
 
     /// Discard prior fit-trial primary entries for `panel` before recording final primary marks.
     pub(crate) fn reset_panel_primary(&mut self, panel: &PanelPath) {
-        self.entries
-            .retain(|e| !(&e.panel == panel && e.reference.layer_slot() == LayerSlot::Primary));
+        self.entries.retain(|e| {
+            !(&e.panel == panel && e.reference.layer_slot() == Some(LayerSlot::Primary))
+        });
     }
 
     /// Discard prior fit-trial entries for `panel` before re-measuring its authored layers.
     pub(crate) fn reset_panel_authored(&mut self, panel: &PanelPath) {
         self.entries.retain(|e| {
-            !(&e.panel == panel && matches!(e.reference.layer_slot(), LayerSlot::Added(_)))
+            !(&e.panel == panel && e.reference.layer_slot() != Some(LayerSlot::Primary))
         });
     }
 
@@ -1779,7 +1780,7 @@ impl<'a> DrawnView<'a> {
     fn merge_layer_member_children(
         &self,
         panel: PanelPath,
-        slot: LayerSlot,
+        slot: Option<LayerSlot>,
         layer_name: Option<Arc<str>>,
         children: &[&DrawnEntry],
         sel: &ElementSelection,
@@ -1875,7 +1876,7 @@ impl<'a> DrawnView<'a> {
                                 && selector.panel.as_ref().is_none_or(|p| &entry.panel == p)
                                 && selector
                                     .slot
-                                    .is_none_or(|s| entry.reference.layer_slot() == s)
+                                    .is_none_or(|s| entry.reference.layer_slot() == Some(s))
                                 && selector
                                     .name
                                     .as_deref()
@@ -1914,7 +1915,7 @@ impl<'a> DrawnView<'a> {
                         selector.panel.as_ref().is_none_or(|p| &entry.panel == p)
                             && selector
                                 .slot
-                                .is_none_or(|s| entry.reference.layer_slot() == s)
+                                .is_none_or(|s| entry.reference.layer_slot() == Some(s))
                             && selector
                                 .name
                                 .as_deref()

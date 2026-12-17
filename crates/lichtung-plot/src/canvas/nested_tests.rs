@@ -204,14 +204,11 @@ fn nested_canvas_plot_access_edits_and_ancestor_identity() -> crate::Result<()> 
         prim(&parent, &p_o)?,
         prim(&parent, &p_r)?,
     );
-    let all = parent.elements(ElementQuery::root().slot(LayerSlot::Primary))?;
-    assert_eq!(
-        (all.len(), &all[..3]),
-        (4, &[r_l.clone(), r_o, r_r.clone()][..])
-    );
+    assert_ne!(r_l, r_o);
+    assert!(parent.elements(ElementQuery::root()).is_err());
     assert!(parent
-        .elements(ElementQuery::root().panel("dup".into()))
-        .is_err());
+        .elements(ElementQuery::root().panel("dup".into()))?
+        .is_empty());
     assert!(prim(&parent, &PanelPath::from("dup").panel(0, 1)).is_err());
 
     let left_pts = parent.element_ref(ElementQuery::children(&r_l).role(ElementRole::Point))?;
@@ -259,27 +256,52 @@ fn nested_canvas_plot_access_edits_and_ancestor_identity() -> crate::Result<()> 
 
 #[test]
 fn nested_local_element_refs_do_not_cross_replaced_or_fresh_parents() -> crate::Result<()> {
+    let inner = Element::group([Element::text("signal")]).layout(crate::layout::BadgeLayout)?;
     let child = Canvas::grid(1, 2)?
         .panel(0, 0, Element::text("station"))?
         .panel(
             0,
             1,
-            Element::group([Element::text("signal")]).layout(crate::layout::BadgeLayout)?,
+            Element::group([inner]).layout(crate::layout::BadgeLayout)?,
         )?;
     let mount = || Canvas::grid(1, 1)?.size(640, 240).panel(0, 0, &child);
     let page = mount()?;
     let original = page.render_for_picking()?;
-    let replaced = page.clone().set_panel(0, 0, &child)?.render_for_picking()?;
+    let remounted = page.clone().set_panel(0, 0, &child)?;
+    let replaced = remounted.render_for_picking()?;
     let fresh = mount()?.render_for_picking()?;
     for column in 0..2 {
         let panel = PanelPath::from((0, 0)).panel(0, column);
-        let old = original
+        let root = page.element_ref(ElementQuery::root().panel(panel.clone()))?;
+        let old = if root.role() == ElementRole::Group {
+            let group = page.element_ref(ElementQuery::children(&root))?;
+            let leaf = page.element_ref(ElementQuery::children(&group).role(ElementRole::Text))?;
+            let token = crate::operation::CancelToken::new();
+            let options = crate::operation::OperationOptions::default().cancellation(token.clone());
+            let cancelled = crate::operation::run(&options, || {
+                token.cancel();
+                page.element_info(&leaf)
+            });
+            assert!(matches!(cancelled, Err(crate::Error::Cancelled)));
+            let info = page.element_info(&leaf)?;
+            assert_eq!(info.parent(), Some(&group));
+            assert_eq!(
+                page.element_info(info.parent().unwrap())?.parent(),
+                Some(&root)
+            );
+            assert!(remounted.read_element(&leaf).is_err());
+            assert_eq!(info.attachment(), crate::elements::ElementAttachment::Panel);
+            assert!(!original.output().drawn_element(&root)?.is_empty());
+            leaf
+        } else {
+            root
+        };
+        assert!(original
             .elements()
             .iter()
-            .filter_map(|hit| hit.reference())
-            .find(|r| r.panel() == &panel && original.output().text_metrics(*r).is_ok())
-            .cloned()
-            .expect("local element reference");
+            .any(|e| e.reference() == Some(&old)));
+        assert!(!original.output().text_metrics(&old)?.lines().is_empty());
+        assert!(!original.output().text_outline(&old)?.is_empty());
         assert!(!original.output().drawn_element(&old)?.is_empty());
         assert!(replaced.output().text_metrics(&old).is_err());
         assert!(replaced.output().drawn_element(&old).is_err());

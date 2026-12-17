@@ -161,7 +161,7 @@ pub(crate) fn installed<'a>(
     if r.role() != ElementRole::Line {
         return None;
     }
-    let LayerSlot::Added(slot) = r.layer_slot() else {
+    let LayerSlot::Added(slot) = r.layer_slot()? else {
         return None;
     };
     let sci = host
@@ -183,7 +183,7 @@ pub(crate) fn line_source<'a>(
     host: &'a PlotDescription,
     el: &Element,
 ) -> Option<&'a PlotDescription> {
-    match dependency(el)?.layer_slot() {
+    match dependency(el)?.layer_slot()? {
         LayerSlot::Primary => Some(host),
         LayerSlot::Added(_) => installed(host, el).map(|(_, sci)| &sci.source),
     }
@@ -197,7 +197,7 @@ pub(crate) fn native_line<'a>(
     if r.role() != ElementRole::Line {
         return None;
     }
-    let LayerSlot::Added(slot) = r.layer_slot() else {
+    let LayerSlot::Added(slot) = r.layer_slot()? else {
         return None;
     };
     let layer = host
@@ -581,7 +581,7 @@ fn bind(
                 )
             }
             Carrier::Line { source, id, group } => {
-                let parent = match reference.layer_slot() {
+                let parent = match reference.scientific_slot()? {
                     LayerSlot::Primary => target.placement,
                     LayerSlot::Added(_) => &source.identity,
                 };
@@ -606,7 +606,7 @@ fn bind(
             target.placement,
             parent,
             id,
-            reference.layer_slot(),
+            reference.scientific_slot()?,
             role,
             None,
             target.declaring_panel,
@@ -752,7 +752,7 @@ fn validate_branch(desc: &PlotDescription, layer: &AuthoredLayer, el: &Element) 
             return Ok(false);
         }
     } else if let Some(reference) = dependency(el) {
-        if let LayerSlot::Added(slot) = reference.layer_slot() {
+        if let Some(LayerSlot::Added(slot)) = reference.layer_slot() {
             if let Some(target) = desc
                 .added_layers_spec()
                 .iter()
@@ -839,7 +839,7 @@ pub(super) fn validate_change(
             if dead.contains(reference.instance()) {
                 let name = match resolve_installed(before, scope, reference)? {
                     Carrier::Native(path) => path.layer.name.as_deref(),
-                    Carrier::Line { .. } => match reference.layer_slot() {
+                    Carrier::Line { .. } => match reference.scientific_slot()? {
                         LayerSlot::Primary => Some("primary Line"),
                         LayerSlot::Added(_) => installed(before, el)
                             .and_then(|(_, sci)| sci.name.as_deref())

@@ -48,7 +48,7 @@ impl OverlayBatch {
                 {
                     // A nested path's direct parent is a Group. Only its
                     // owning layer receives a slot in the destination.
-                    let owner = match reference.layer_slot() {
+                    let owner = match reference.scientific_slot()? {
                         LayerSlot::Primary => &source.identity,
                         LayerSlot::Added(slot) => source
                             .added_layers_spec()

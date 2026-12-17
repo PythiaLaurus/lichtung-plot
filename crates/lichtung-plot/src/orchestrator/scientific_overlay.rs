@@ -18,6 +18,7 @@ use crate::elements::overlay::{
     split_mask_for_cols, AxisDomainKind,
 };
 use crate::elements::primary_emit::{PrimaryOverrideBackend, PrimaryRenderContext};
+use crate::elements::ElementScope;
 use crate::elements::{ElementQuery, ElementRef, LayerSlot};
 use crate::font::canonical::OperationContext;
 use crate::layout::fit::PlanError;
@@ -29,7 +30,6 @@ use crate::layout::{
 use crate::orchestrator::assignment::{
     AxisDomainAssignment, AxisDomainAssignments, RootPlotAssignmentRef,
 };
-use crate::orchestrator::elements_draw::PickRefContext;
 use crate::orchestrator::registration::{
     select_rows, CategoricalBinding, DisplayExtent, ParentOrders, PlotOccurrenceId,
     PlotRegistration, PlotRegistrationBuild, PlotScopePolicy, PreparedFamily, RowSelection, Scope,
@@ -1690,7 +1690,7 @@ pub(crate) fn measure_scientific_layer(
     host_proj: &Projection,
     root_size: (f64, f64),
     facet_cell: Option<&FacetCell>,
-    pick_ref: Option<PickRefContext<'_>>,
+    pick_ref: Option<ElementScope<'_>>,
     shared_secondary: &std::collections::HashMap<
         AxisRef,
         crate::orchestrator::assignment::SharedSecondaryRange,
@@ -2172,7 +2172,7 @@ mod tests {
                 entry
                     .layers()
                     .first()
-                    .is_some_and(|l| l.layer_slot() == LayerSlot::Added(0))
+                    .is_some_and(|l| l.layer_slot() == Some(LayerSlot::Added(0)))
             })
             .expect("ScientificResultEntry for overlaid regression");
         let ScientificResult::Fit(fit) = fit_entry.value() else {
@@ -2266,7 +2266,7 @@ mod tests {
                 ScientificResult::Fit(f)
                     if e.layers()
                         .first()
-                        .is_some_and(|l| l.layer_slot() == LayerSlot::Added(0)) =>
+                        .is_some_and(|l| l.layer_slot() == Some(LayerSlot::Added(0))) =>
                 {
                     Some(f)
                 }
@@ -2468,7 +2468,7 @@ mod tests {
             .find(|e| {
                 e.layers()
                     .first()
-                    .is_some_and(|l| l.layer_slot() == LayerSlot::Added(0))
+                    .is_some_and(|l| l.layer_slot() == Some(LayerSlot::Added(0)))
             })
             .expect("overlay fit result");
         let ScientificResult::Fit(actual_fit) = overlay_fit.value() else {

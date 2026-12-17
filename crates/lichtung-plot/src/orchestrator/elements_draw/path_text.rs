@@ -77,7 +77,7 @@ pub(super) fn prepared_line<'a>(
     host: &'a crate::orchestrator::registration::PlotRegistration<'_>,
     el: &crate::Element,
 ) -> Option<&'a PreparedLine> {
-    let registered = match path_text::dependency(el)?.layer_slot() {
+    let registered = match path_text::dependency(el)?.layer_slot()? {
         LayerSlot::Primary => host,
         LayerSlot::Added(_) => {
             let (slot, sci) = path_text::installed(host.source, el)?;
@@ -216,7 +216,7 @@ impl<'a> NativeLayers<'a> {
             for el in super::authored_declarations(&host.elements) {
                 if let Some(reference) = path_text::dependency(el) {
                     slots
-                        .entry(reference.layer_slot())
+                        .entry(reference.scientific_slot()?)
                         .or_insert_with(Vec::new)
                         .push(reference);
                     gap |= matches!(&el.kind, super::ElementKind::PathText { guide, .. } if guide.gap.is_some());
@@ -417,7 +417,7 @@ fn resolve<'a>(
             let native = match path_text::resolve_installed(source, context.owner, reference)? {
                 Carrier::Native(path) => path,
                 Carrier::Line { source, group, .. } => {
-                    let slot = reference.layer_slot();
+                    let slot = reference.scientific_slot()?;
                     let line = selected_line(context.lines, slot, source)?;
                     let route =
                         line.payload
@@ -455,8 +455,11 @@ fn resolve<'a>(
                     .lines
                     .native
                     .routes(native.leaf, native.layer, &frame)?;
-                let (key, path) =
-                    routes.select(native.group, reference.layer_slot(), context.lines.panel)?;
+                let (key, path) = routes.select(
+                    native.group,
+                    reference.scientific_slot()?,
+                    context.lines.panel,
+                )?;
                 selected = key;
                 path
             };
@@ -569,7 +572,7 @@ fn repeated_carrier<'a>(
         ));
     };
     Ok((
-        reference.layer_slot(),
+        reference.scientific_slot()?,
         path_text::resolve_installed_guide(context.source, context.owner, reference, true)?,
     ))
 }
