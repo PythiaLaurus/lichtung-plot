@@ -28,7 +28,7 @@ from lichtung_plot.text import (
     FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextCoordinate, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
-from lichtung_plot.layout import TextPanel
+from lichtung_plot.layout import FacetCell, FacetKey, FacetMargin, TextPanel
 from lichtung_plot.layout import AlignmentGroup, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, TrackSize
 
 
@@ -142,6 +142,20 @@ def measurement_contract(text: Text, out: Output, ref: ElementRef) -> None:
     assert_type(TextTarget.tick_label(axis, index=1), TextTarget)
     assert_type(TextTarget.minor_tick_label(axis, 0), TextTarget)
     assert_type(TextTarget.axis_explanation(axis), TextTarget)
+    facet_key = FacetKey.nested("N", FacetMargin.total())
+    assert_type(facet_key.kind, Literal["raw", "total", "nested"])
+    assert_type(facet_key.get_raw(), RawKey | None)
+    assert_type(facet_key.get_nested(), tuple[FacetKey, ...] | None)
+    assert_type(facet_key.is_total(), bool)
+    assert_type(FacetKey.raw("B"), FacetKey)
+    facet_cell = FacetCell.grid(FacetKey.raw("N"), facet_key)
+    assert_type(facet_cell.single_level, FacetKey | None)
+    assert_type(facet_cell.grid_levels, tuple[FacetKey, FacetKey] | None)
+    assert_type(PanelPath.root().facet(facet_cell), PanelPath)
+    assert_type(PanelPath.root().facet("N", "all"), PanelPath)
+    assert_type(PanelPath.root().facet(row="N", column="all"), PanelPath)
+    assert_type(PanelPath.root().facet((facet_key,)), PanelPath)
+    assert_type(PanelPath.root().facet((facet_key, FacetMargin.total())), PanelPath)
     assert_type(TextTarget.minor_tick_explanation(axis), TextTarget)
     assert_type(TextTarget.time_context(AxisRef.x()), TextTarget)
     TextTarget.axis_title("x")  # type: ignore[arg-type]

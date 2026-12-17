@@ -53,7 +53,7 @@ from .guides import (
     LegendRef,
     LegendSymbol,
 )
-from .layout import AlignmentGroup, BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
+from .layout import AlignmentGroup, BoundaryRef, FacetCell, FacetKey, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
@@ -130,6 +130,8 @@ _ImageInput: TypeAlias = ImageAsset | Output | Composite | str | PathLike[str] |
 _RectInput: TypeAlias = LayoutRect | tuple[float, float, float, float]
 _FreePanelTargets: TypeAlias = PanelPath | str | Iterable[PanelPath | str]
 _TargetRefs: TypeAlias = _native.ElementRef | Iterable[_native.ElementRef]
+_FacetLevel: TypeAlias = RawKey | FacetKey
+_FacetAddress: TypeAlias = _FacetLevel | FacetCell | tuple[_FacetLevel] | tuple[_FacetLevel, _FacetLevel]
 _ColorEdit: TypeAlias = ColorChannel | Color | OpaqueColor | str | None
 _AlphaEdit: TypeAlias = Alpha | _native._AlphaEncoding | float | None
 _StrokeEdit: TypeAlias = Stroke | Literal[False] | None
@@ -1295,12 +1297,12 @@ class Plot(_Handle):
         self: _H,
         content: Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement,
         *,
-        facet: object | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
         split: object | None = None,
         split_row: object | None = None,
         split_column: object | None = None,
-        source_view: object | None = None,
+        source_view: _FacetAddress | PanelPath | None = None,
         x_axis: Literal["x", "top", "bottom"] | AxisRef | None = None,
         y_axis: Literal["y", "left", "right"] | AxisRef | None = None,
         order: LayerMoveTarget | None = None,
@@ -1394,12 +1396,12 @@ class Plot(_Handle):
         self: _H,
         other: Plot,
         *,
-        facet: object | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
         split: object | None = None,
         split_row: object | None = None,
         split_column: object | None = None,
-        source_view: object | None = None,
+        source_view: _FacetAddress | PanelPath | None = None,
         x_axis: Literal["x", "top", "bottom"] | AxisRef | None = None,
         y_axis: Literal["y", "left", "right"] | AxisRef | None = None,
         order: LayerMoveTarget | None = None,
@@ -1437,7 +1439,7 @@ class Plot(_Handle):
         self: _H,
         axis: Literal["x", "y", "top", "bottom", "left", "right"] | AxisRef,
         *,
-        facet: object | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
         window: tuple[object, object] | Literal["auto"] | None = None,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
@@ -1735,7 +1737,7 @@ class _Guides(_Handle):
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
-        facet: RawKey | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | None = None,
     ) -> _H:
         self._owner.guide_horizontal(y, color, width, pattern, alpha, range_effect, facet, target)
@@ -1746,7 +1748,7 @@ class _Guides(_Handle):
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
-        facet: RawKey | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | None = None,
     ) -> _H:
         self._owner.guide_vertical(x, color, width, pattern, alpha, range_effect, facet, target)
@@ -1758,7 +1760,7 @@ class _Guides(_Handle):
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
-        facet: RawKey | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | None = None,
     ) -> _H:
         self._owner.guide_segment(
@@ -1779,7 +1781,7 @@ class _Guides(_Handle):
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
-        facet: RawKey | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | None = None,
     ) -> _H:
         self._owner.guide_line(
@@ -1799,7 +1801,7 @@ class _Guides(_Handle):
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
-        facet: RawKey | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | None = None,
     ) -> _H:
         self._owner.guide_x_band(
@@ -1818,7 +1820,7 @@ class _Guides(_Handle):
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
-        facet: RawKey | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | None = None,
     ) -> _H:
         self._owner.guide_y_band(
@@ -2286,7 +2288,7 @@ class _AttachedSignificance(_Handle):
     def significance_attached(
         self: _H, data: _DataSource | None = ..., *, target: _ResultKeys, marks: _NumericInput,
         target_series: _ResultKeys | None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2294,7 +2296,7 @@ class _AttachedSignificance(_Handle):
     def significance_attached(
         self: _H, data: _DataSource | None = ..., *, target: _ResultKeys, marks: _CategoryInput,
         mapping: _ResultMapping[_M], target_series: _ResultKeys | None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2302,7 +2304,7 @@ class _AttachedSignificance(_Handle):
     def significance_attached(
         self: _H, data: _DataSource | None = ..., *, target: _ResultKeys, mark: _ResultMark,
         target_series: _ResultKeys | None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2310,7 +2312,7 @@ class _AttachedSignificance(_Handle):
     def significance_attached(
         self: _H, data: _DataSource | None = ..., *, target_value: _ResultTarget, marks: _NumericInput,
         target_series: None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2318,7 +2320,7 @@ class _AttachedSignificance(_Handle):
     def significance_attached(
         self: _H, data: _DataSource | None = ..., *, target_value: _ResultTarget, marks: _CategoryInput,
         mapping: _ResultMapping[_M], target_series: None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2326,7 +2328,7 @@ class _AttachedSignificance(_Handle):
     def significance_attached(
         self: _H, data: _DataSource | None = ..., *, target_value: _ResultTarget, mark: _ResultMark,
         target_series: None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2338,7 +2340,7 @@ class _AttachedSignificance(_Handle):
         marks: _NumericInput | _CategoryInput = cast("_NumericInput | _CategoryInput", _UNSET),
         mapping: _ResultMapping[_M] = cast("Mapping[str, _ResultMark]", _UNSET),
         mark: _ResultMark = cast("_ResultMark", _UNSET),
-        facet: RawKey | FacetCell = cast("RawKey | FacetCell", _UNSET),
+        facet: _FacetAddress = cast("_FacetAddress", _UNSET),
         split: _ResultKeys = cast("_ResultKeys", _UNSET),
         split_row: _ResultKeys = cast("_ResultKeys", _UNSET),
         split_column: _ResultKeys = cast("_ResultKeys", _UNSET),
@@ -2358,7 +2360,7 @@ class _PairwiseSignificance(_Handle):
         self: _H, data: _DataSource | None = ..., *, left: _ResultKeys, right: _ResultKeys, marks: _NumericInput,
         left_series: _ResultKeys | None = None,
         right_series: _ResultKeys | None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2368,7 +2370,7 @@ class _PairwiseSignificance(_Handle):
         marks: _CategoryInput, mapping: _ResultMapping[_M],
         left_series: _ResultKeys | None = None,
         right_series: _ResultKeys | None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2377,7 +2379,7 @@ class _PairwiseSignificance(_Handle):
         self: _H, data: _DataSource | None = ..., *, left: _ResultKeys, right: _ResultKeys, mark: _ResultMark,
         left_series: _ResultKeys | None = None,
         right_series: _ResultKeys | None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2386,7 +2388,7 @@ class _PairwiseSignificance(_Handle):
         self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right: _ResultKeys,
         marks: _NumericInput, left_series: None = None,
         right_series: _ResultKeys | None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2395,7 +2397,7 @@ class _PairwiseSignificance(_Handle):
         self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right: _ResultKeys,
         marks: _CategoryInput, mapping: _ResultMapping[_M],
         left_series: None = None, right_series: _ResultKeys | None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2404,7 +2406,7 @@ class _PairwiseSignificance(_Handle):
         self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right: _ResultKeys,
         mark: _ResultMark, left_series: None = None,
         right_series: _ResultKeys | None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2413,7 +2415,7 @@ class _PairwiseSignificance(_Handle):
         self: _H, data: _DataSource | None = ..., *, left: _ResultKeys, right_value: _ResultTarget,
         marks: _NumericInput, left_series: _ResultKeys | None = None,
         right_series: None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2422,7 +2424,7 @@ class _PairwiseSignificance(_Handle):
         self: _H, data: _DataSource | None = ..., *, left: _ResultKeys, right_value: _ResultTarget,
         marks: _CategoryInput, mapping: _ResultMapping[_M],
         left_series: _ResultKeys | None = None, right_series: None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2431,7 +2433,7 @@ class _PairwiseSignificance(_Handle):
         self: _H, data: _DataSource | None = ..., *, left: _ResultKeys, right_value: _ResultTarget,
         mark: _ResultMark, left_series: _ResultKeys | None = None,
         right_series: None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2439,7 +2441,7 @@ class _PairwiseSignificance(_Handle):
     def significance_pairwise(
         self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right_value: _ResultTarget,
         marks: _NumericInput, left_series: None = None, right_series: None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2448,7 +2450,7 @@ class _PairwiseSignificance(_Handle):
         self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right_value: _ResultTarget,
         marks: _CategoryInput, mapping: _ResultMapping[_M],
         left_series: None = None, right_series: None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2456,7 +2458,7 @@ class _PairwiseSignificance(_Handle):
     def significance_pairwise(
         self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right_value: _ResultTarget,
         mark: _ResultMark, left_series: None = None, right_series: None = None,
-        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        facet: _FacetAddress = ..., split: _ResultKeys = ...,
         split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
@@ -2471,7 +2473,7 @@ class _PairwiseSignificance(_Handle):
         marks: _NumericInput | _CategoryInput = cast("_NumericInput | _CategoryInput", _UNSET),
         mapping: _ResultMapping[_M] = cast("Mapping[str, _ResultMark]", _UNSET),
         mark: _ResultMark = cast("_ResultMark", _UNSET),
-        facet: RawKey | FacetCell = cast("RawKey | FacetCell", _UNSET),
+        facet: _FacetAddress = cast("_FacetAddress", _UNSET),
         split: _ResultKeys = cast("_ResultKeys", _UNSET),
         split_row: _ResultKeys = cast("_ResultKeys", _UNSET),
         split_column: _ResultKeys = cast("_ResultKeys", _UNSET),

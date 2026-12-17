@@ -536,7 +536,7 @@ fn diagnostic_error(py: Python<'_>, diagnostic: Diagnostic, data: bool) -> PyRes
                     .into_any()
                     .unbind()
             };
-            (PyKeyError::new_err(key), "diagnostic")
+            (PyKeyError::new_err((key,)), "diagnostic")
         }
         DiagnosticKind::IndexOutOfBounds { .. } if data => {
             (PyIndexError::new_err(message), "diagnostic")

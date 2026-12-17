@@ -50,6 +50,21 @@ use `level`. Legacy bare raw keys (including arrays) and `level` containing
 a raw key still read as one side. Neither host shape nor array length
 changes a key into a grid or a nested address.
 
+Python exposes the same levels-only values through `lichtung_plot.layout`:
+`FacetKey.raw(key)`, `FacetKey.nested(*levels)`, `FacetMargin.total()`,
+`FacetCell.single(level)` and `FacetCell.grid(row, column)`. `kind` is the
+string literal `"raw"`, `"total"` or `"nested"`; `get_raw()`, `get_nested()`
+and `is_total()` read the actual level. `FacetCell.single_level`,
+`.grid_levels` and callback `FacetCellView` return those complete `FacetKey`
+values. Equality and hashing follow the native types, preserving `True`, `1`,
+`1.0`, `-0.0` and `0.0` separately and never splitting a raw tuple.
+`PanelPath.facet` accepts one key, `FacetKey`/`FacetCell`, explicit
+`(row, column)` (positional or `row=`/`column=` keywords), or a runtime
+one-level/two-level address tuple. Overlay, `source_view`, guide and
+significance consumers share this parser; the old `get_single()`/`get_grid()`
+accessors are removed. Unknown tuple keys surface as `KeyError` with the
+complete tuple as its single argument.
+
 ### Constraints And Results
 
 A length constraint has nonnegative minimum and optional maximum>=minimum. None

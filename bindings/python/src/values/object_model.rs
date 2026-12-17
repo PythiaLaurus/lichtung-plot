@@ -1580,23 +1580,6 @@ impl PyDrawnElement {
     }
 }
 
-/// Extract a literal `FacetCell` (where a 2-tuple `(row, col)` is ONE crossed 2D grid cell,
-/// and `"all"` is STRICTLY the literal raw key `"all"`, never broadcast).
-pub(crate) fn extract_facet_cell(value: &Bound<'_, PyAny>) -> PyResult<core::layout::FacetCell> {
-    if let Ok(fc) = value.extract::<PyRef<'_, crate::values::data::access::PyFacetCell>>() {
-        return Ok(fc.native.clone());
-    }
-    if let Ok(tup) = value.cast::<PyTuple>() {
-        if tup.len() == 2 {
-            let row = capture_key(&tup.get_item(0)?)?;
-            let col = capture_key(&tup.get_item(1)?)?;
-            return Ok(core::layout::FacetCell::grid(row, col));
-        }
-    }
-    let key = capture_key(value)?;
-    Ok(core::layout::FacetCell::single(key))
-}
-
 /// Extract a `ViewTarget` from mutually exclusive `facet=` / `target=` Python keywords.
 pub(crate) fn extract_view_target(
     facet: Option<&Bound<'_, PyAny>>,
@@ -1608,7 +1591,9 @@ pub(crate) fn extract_view_target(
         ));
     }
     if let Some(f) = facet {
-        return Ok(Some(ViewTarget::facet(extract_facet_cell(f)?)));
+        return Ok(Some(ViewTarget::facet(
+            crate::values::data::access::parse_facet_cell(f)?,
+        )));
     }
     if let Some(t) = target {
         if let Ok(s) = t.extract::<&str>() {
@@ -1817,7 +1802,7 @@ pub(crate) fn build_overlay_options(
         if let Ok(pp) = sv.extract::<PyRef<'_, PyPanelPath>>() {
             overlay = overlay.source_panel(pp.native.clone());
         } else {
-            overlay = overlay.source_view(extract_facet_cell(sv)?);
+            overlay = overlay.source_view(crate::values::data::access::parse_facet_cell(sv)?);
         }
     }
     if let Some(ax) = x_axis {

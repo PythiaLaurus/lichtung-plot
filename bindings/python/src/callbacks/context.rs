@@ -634,26 +634,38 @@ impl PyFacetCellView {
 #[pymethods]
 impl PyFacetCellView {
     #[getter]
-    fn single_level(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        self.snapshot(py)?
+    fn single_level(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<Option<crate::values::data::access::PyFacetKey>> {
+        let cell = self.snapshot(py)?;
+        Ok(cell
             .single_level()
-            .and_then(|level| level.get_raw())
-            .map(|key| crate::values::data::key_object(py, key))
-            .transpose()
+            .cloned()
+            .map(|native| crate::values::data::access::PyFacetKey { native }))
     }
 
     #[getter]
-    fn grid_levels(&self, py: Python<'_>) -> PyResult<Option<(Py<PyAny>, Py<PyAny>)>> {
-        self.snapshot(py)?
-            .grid_levels()
-            .and_then(|(row, column)| Some((row.get_raw()?, column.get_raw()?)))
-            .map(|(row, column)| {
-                Ok((
-                    crate::values::data::key_object(py, row)?,
-                    crate::values::data::key_object(py, column)?,
-                ))
-            })
-            .transpose()
+    fn grid_levels(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<
+        Option<(
+            crate::values::data::access::PyFacetKey,
+            crate::values::data::access::PyFacetKey,
+        )>,
+    > {
+        let cell = self.snapshot(py)?;
+        Ok(cell.grid_levels().map(|(row, column)| {
+            (
+                crate::values::data::access::PyFacetKey {
+                    native: row.clone(),
+                },
+                crate::values::data::access::PyFacetKey {
+                    native: column.clone(),
+                },
+            )
+        }))
     }
 }
 

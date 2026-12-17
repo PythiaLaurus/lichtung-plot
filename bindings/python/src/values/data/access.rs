@@ -8,7 +8,9 @@ use lichtung_plot::{
         VariableValues,
     },
     elements::{ElementRef, Layer, LayerSlot},
-    layout::{FacetCell, MarginalRegion, PanelPath, PanelSlot},
+    layout::{
+        FacetCell, FacetKey, FacetKeyKind, FacetMargin, MarginalRegion, PanelPath, PanelSlot,
+    },
 };
 use pyo3::{
     exceptions::PyTypeError,
@@ -23,6 +25,7 @@ use super::{
     PyDurationValues, PyIntegerValues, PyKeyColumns, PyNdArray, PyNumericValues, PyRawKeyValues,
     PyTextValues, PyTimeValues,
 };
+use crate::values::{is_omitted, omitted};
 
 const DATA: &str = "lichtung_plot.data";
 const ELEMENTS: &str = "lichtung_plot.elements";
@@ -48,6 +51,7 @@ macro_rules! reference {
 }
 
 reference!(PyGroupKey, "GroupKey", "lichtung_plot.data", GroupKey);
+reference!(PyFacetKey, "FacetKey", "lichtung_plot.layout", FacetKey);
 reference!(PyFacetCell, "FacetCell", "lichtung_plot.layout", FacetCell);
 reference!(PyPanelPath, "PanelPath", "lichtung_plot.layout", PanelPath);
 record!(PyPanelSlot, "PanelSlot", "lichtung_plot.layout", PanelSlot);
@@ -408,36 +412,124 @@ fn index_tuple(value: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
     logical_positions(tuple.iter(), None)
 }
 
+#[pyclass(
+    name = "FacetMargin",
+    module = "lichtung_plot.layout",
+    frozen,
+    skip_from_py_object
+)]
+pub(crate) struct PyFacetMargin;
+
+#[pymethods]
+impl PyFacetMargin {
+    #[staticmethod]
+    fn total() -> PyFacetKey {
+        PyFacetKey {
+            native: FacetMargin::total(),
+        }
+    }
+}
+
+fn facet_key(value: &Bound<'_, PyAny>) -> PyResult<FacetKey> {
+    if let Ok(key) = value.extract::<PyRef<'_, PyFacetKey>>() {
+        Ok(key.native.clone())
+    } else {
+        Ok(FacetKey::raw(capture_key(value)?))
+    }
+}
+
+#[pymethods]
+impl PyFacetKey {
+    #[staticmethod]
+    fn raw(key: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: FacetKey::raw(capture_key(key)?),
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (*levels))]
+    fn nested(levels: &Bound<'_, PyTuple>) -> PyResult<Self> {
+        let levels = levels
+            .iter()
+            .map(|level| facet_key(&level))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok(Self {
+            native: FacetKey::nested(levels).map_err(crate::native_error)?,
+        })
+    }
+
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.native.kind() {
+            FacetKeyKind::Raw => "raw",
+            FacetKeyKind::Total => "total",
+            FacetKeyKind::Nested => "nested",
+        }
+    }
+
+    fn get_raw(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .get_raw()
+            .map(|key| key_object(py, key))
+            .transpose()
+    }
+
+    fn get_nested(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        match self.native.get_nested() {
+            None => Ok(None),
+            Some(levels) => Ok(Some(
+                PyTuple::new(
+                    py,
+                    levels.iter().cloned().map(|native| PyFacetKey { native }),
+                )?
+                .into_any()
+                .unbind(),
+            )),
+        }
+    }
+
+    fn is_total(&self) -> bool {
+        self.native.is_total()
+    }
+}
+
 #[pymethods]
 impl PyFacetCell {
     #[staticmethod]
-    fn single(key: &Bound<'_, PyAny>) -> PyResult<Self> {
+    fn single(level: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
-            native: FacetCell::single(capture_key(key)?),
+            native: FacetCell::single(facet_key(level)?),
         })
     }
 
     #[staticmethod]
     fn grid(row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
-            native: FacetCell::grid(capture_key(row)?, capture_key(column)?),
+            native: parse_facet_grid(row, column)?,
         })
     }
 
-    fn get_single(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+    #[getter]
+    fn single_level(&self) -> Option<PyFacetKey> {
         self.native
             .single_level()
-            .and_then(|level| level.get_raw())
-            .map(|key| key_object(py, key))
-            .transpose()
+            .cloned()
+            .map(|native| PyFacetKey { native })
     }
 
-    fn get_grid(&self, py: Python<'_>) -> PyResult<Option<(Py<PyAny>, Py<PyAny>)>> {
-        self.native
-            .grid_levels()
-            .and_then(|(row, column)| Some((row.get_raw()?, column.get_raw()?)))
-            .map(|(row, column)| Ok((key_object(py, row)?, key_object(py, column)?)))
-            .transpose()
+    #[getter]
+    fn grid_levels(&self) -> Option<(PyFacetKey, PyFacetKey)> {
+        self.native.grid_levels().map(|(row, column)| {
+            (
+                PyFacetKey {
+                    native: row.clone(),
+                },
+                PyFacetKey {
+                    native: column.clone(),
+                },
+            )
+        })
     }
 }
 
@@ -468,9 +560,48 @@ impl PyPanelPath {
         };
         Ok(Self { native })
     }
-    fn facet(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
+    #[pyo3(
+        signature = (level = omitted(), column = omitted(), *, row = omitted()),
+        text_signature = "($self, level=..., column=..., *, row=...)"
+    )]
+    fn facet(
+        &self,
+        py: Python<'_>,
+        level: Py<PyAny>,
+        column: Py<PyAny>,
+        row: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let level = level.into_bound(py);
+        let column = column.into_bound(py);
+        let row = row.into_bound(py);
+        let level_given = !is_omitted(&level);
+        let column_given = !is_omitted(&column);
+        let row_given = !is_omitted(&row);
+        let cell = if level_given {
+            if row_given {
+                return Err(PyTypeError::new_err(
+                    "facet accepts either one address or row and column, not both",
+                ));
+            }
+            if column_given {
+                parse_facet_grid(&level, &column)?
+            } else {
+                parse_facet_cell(&level)?
+            }
+        } else if row_given || column_given {
+            if !(row_given && column_given) {
+                return Err(PyTypeError::new_err(
+                    "facet row and column must be supplied together",
+                ));
+            }
+            parse_facet_grid(&row, &column)?
+        } else {
+            return Err(PyTypeError::new_err(
+                "facet requires an address or row and column",
+            ));
+        };
         Ok(Self {
-            native: self.native.clone().facet(parse_facet_cell(key)?),
+            native: self.native.clone().facet(cell),
         })
     }
     fn matrix(&self, x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>) -> PyResult<Self> {
@@ -529,22 +660,29 @@ impl PyPanelSlot {
 }
 
 pub(crate) fn parse_facet_cell(key: &Bound<'_, PyAny>) -> PyResult<FacetCell> {
-    let cell = if let Ok(cell) = key.extract::<PyRef<'_, PyFacetCell>>() {
-        cell.native.clone()
-    } else if let Ok(pair) = key.cast::<PyTuple>() {
-        if pair.len() != 2 {
-            return Err(PyTypeError::new_err(
-                "grid facet requires a pair; use FacetCell.single for a tuple key",
-            ));
-        }
-        FacetCell::grid(
-            capture_key(&pair.get_item(0)?)?,
-            capture_key(&pair.get_item(1)?)?,
-        )
-    } else {
-        FacetCell::single(capture_key(key)?)
-    };
-    Ok(cell)
+    if let Ok(cell) = key.extract::<PyRef<'_, PyFacetCell>>() {
+        return Ok(cell.native.clone());
+    }
+    if let Ok(level) = key.extract::<PyRef<'_, PyFacetKey>>() {
+        return Ok(FacetCell::single(level.native.clone()));
+    }
+    if let Ok(tuple) = key.cast::<PyTuple>() {
+        return match tuple.len() {
+            1 => Ok(FacetCell::single(facet_key(&tuple.get_item(0)?)?)),
+            2 => parse_facet_grid(&tuple.get_item(0)?, &tuple.get_item(1)?),
+            _ => Err(PyTypeError::new_err(
+                "facet address tuple requires one level or a (row, column) pair; use FacetKey.raw(tuple) or FacetCell.single(tuple) for one tuple-valued key",
+            )),
+        };
+    }
+    Ok(FacetCell::single(facet_key(key)?))
+}
+
+pub(crate) fn parse_facet_grid(
+    row: &Bound<'_, PyAny>,
+    column: &Bound<'_, PyAny>,
+) -> PyResult<FacetCell> {
+    Ok(FacetCell::grid(facet_key(row)?, facet_key(column)?))
 }
 
 pub(crate) fn layer_slot_from_py(value: &Bound<'_, PyAny>) -> PyResult<LayerSlot> {
@@ -1932,6 +2070,8 @@ impl PyDataValue {
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyGroupKey>()?;
     module.add_class::<PyGroupKeys>()?;
+    module.add_class::<PyFacetKey>()?;
+    module.add_class::<PyFacetMargin>()?;
     module.add_class::<PyFacetCell>()?;
     module.add_class::<PyPanelPath>()?;
     module.add_class::<PyPanelSlot>()?;
