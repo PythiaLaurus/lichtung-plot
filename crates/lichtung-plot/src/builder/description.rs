@@ -355,12 +355,12 @@ pub(crate) enum PlotComponentKind {
 
 /// Borrowed view of one attached Plot component in declaration order.
 ///
-/// The view borrows the unique GridLines, Element, fixed-content, text or
-/// authored guide rail declaration and never clones geometry, images, outputs,
-/// fragments, prose, guides or gridline configuration. Cloning the view yields
+/// The view borrows the unique GridLines, Element, fixed-content, text,
+/// axis, ticks or authored legend rail declaration and never clones geometry,
+/// images, outputs, fragments, prose or guides. Cloning the view yields
 /// another lightweight reference accepted by `Plot::component` and
 /// `Plot::component_with`; it preserves the view's exact source type, side and
-/// gap, while explicit `Plot::component_with` options override side and gap.
+/// gap. Explicit options must respect any intrinsic axis side.
 #[derive(Debug, Clone, Copy)]
 pub struct PlotComponentRef<'a> {
     pub(crate) kind: PlotComponentRefKind<'a>,
@@ -395,6 +395,30 @@ pub(crate) enum PlotComponentRefKind<'a> {
 }
 
 impl PlotComponentRef<'_> {
+    /// The stored independent axis, only for a complete axis rail.
+    #[must_use]
+    pub fn get_axis(&self) -> Option<&crate::coordinates::Axis> {
+        match self.kind {
+            PlotComponentRefKind::Guide {
+                declaration: PlotGuideDeclaration::Axis(axis),
+                ..
+            } => Some(&axis.item),
+            _ => None,
+        }
+    }
+
+    /// The stored major or minor tick band, only for a tick rail.
+    #[must_use]
+    pub fn get_ticks(&self) -> Option<&crate::coordinates::Ticks> {
+        match self.kind {
+            PlotComponentRefKind::Guide {
+                declaration: PlotGuideDeclaration::Ticks(ticks),
+                ..
+            } => Some(&ticks.item),
+            _ => None,
+        }
+    }
+
     /// Borrow the attached gridline declaration when this is a gridline component.
     #[must_use]
     pub fn get_grid_lines(&self) -> Option<&crate::coordinates::GridLines> {
@@ -892,12 +916,46 @@ fn validate_plot_guide_symbol(symbol: &crate::guides::LegendSymbol) -> crate::Re
 
 fn validate_plot_guide_declaration(declaration: &PlotGuideDeclaration) -> crate::Result<()> {
     match declaration {
+        // The immutable native source was admitted at conversion.
+        PlotGuideDeclaration::Axis(_) | PlotGuideDeclaration::Ticks(_) => Ok(()),
         PlotGuideDeclaration::Legend(legend) => validate_plot_guide_legend(legend),
         PlotGuideDeclaration::Group(group) => validate_plot_guide_group(group),
         PlotGuideDeclaration::Entry(entry) => validate_plot_guide_entry(entry),
         PlotGuideDeclaration::Symbol(symbol) => validate_plot_guide_symbol(symbol),
     }
 }
+
+macro_rules! ruler_component {
+    ($item:ident $(, $accessor:ident)?) => {
+        impl TryFrom<crate::coordinates::$item> for PlotComponent {
+            type Error = crate::Error;
+            fn try_from(value: crate::coordinates::$item) -> crate::Result<Self> {
+                if value$(.$accessor())?.get_source().is_some() {
+                    return Err(crate::Error::Data(
+                        "Plot axis and tick rails require an independent Axis; Axis::from_panel needs a resolved supplier and is not supported on Plot rails".into(),
+                    ));
+                }
+                let source = crate::data::source::source_arc(value.clone().admit()?)?;
+                let options = crate::layout::ComponentOptions::side(source.side);
+                Ok(Self {
+                    kind: PlotComponentKind::Guide {
+                        declaration: PlotGuideDeclaration::$item(PlotRuler { item: value, source }),
+                        options: Some(options),
+                    },
+                })
+            }
+        }
+
+        impl TryFrom<&crate::coordinates::$item> for PlotComponent {
+            type Error = crate::Error;
+            fn try_from(value: &crate::coordinates::$item) -> crate::Result<Self> {
+                Self::try_from(value.clone())
+            }
+        }
+    };
+}
+ruler_component!(Axis);
+ruler_component!(Ticks, get_axis);
 
 impl TryFrom<crate::guides::Legend> for PlotComponent {
     type Error = crate::Error;
@@ -1135,26 +1193,40 @@ pub(crate) struct PlotTextComponent {
 
 #[derive(Debug, Clone)]
 pub(crate) enum PlotGuideDeclaration {
+    Axis(PlotRuler<crate::coordinates::Axis>),
+    Ticks(PlotRuler<crate::coordinates::Ticks>),
     Legend(crate::guides::Legend),
     Group(crate::guides::LegendGroup),
     Entry(crate::guides::LegendEntry),
     Symbol(crate::guides::LegendSymbol),
 }
 
+/// Retain authored readback alongside the admitted immutable native source.
 #[derive(Clone)]
-pub(crate) struct PlotGuideSource {
-    pub(crate) declaration: PlotGuideDeclaration,
+pub(crate) struct PlotRuler<T> {
+    item: T,
+    pub(crate) source: Arc<crate::coordinates::AxisSource>,
 }
 
-impl PlotGuideSource {
-    pub(crate) fn new(declaration: PlotGuideDeclaration) -> Self {
-        Self { declaration }
+impl<T: std::fmt::Debug> std::fmt::Debug for PlotRuler<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.item.fmt(f)
+    }
+}
+
+impl PlotGuideDeclaration {
+    pub(crate) fn axis(&self) -> Option<&crate::coordinates::AxisSource> {
+        match self {
+            Self::Axis(axis) => Some(&axis.source),
+            Self::Ticks(ticks) => Some(&ticks.source),
+            _ => None,
+        }
     }
 }
 
 #[derive(Clone)]
 pub(crate) struct PlotGuideComponent {
-    pub(crate) source: std::sync::Arc<PlotGuideSource>,
+    pub(crate) source: Arc<PlotGuideDeclaration>,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
 }
@@ -1207,7 +1279,7 @@ impl SharedPayload {
                 let component = self.guide_components.get(index)?;
                 Some(PlotComponentRef {
                     kind: PlotComponentRefKind::Guide {
-                        declaration: &component.source.declaration,
+                        declaration: &component.source,
                         side: component.side,
                         gap: component.gap,
                     },
@@ -2323,6 +2395,12 @@ impl PlotDescription {
 
     pub(crate) fn component_order_spec(&self) -> &[ComponentOrder] {
         &self.payload.component_order
+    }
+
+    pub(crate) fn has_axis_rails(&self) -> bool {
+        self.guide_components_spec()
+            .iter()
+            .any(|component| component.source.axis().is_some_and(|axis| axis.visible))
     }
 
     pub(crate) fn has_rail_components(&self) -> bool {

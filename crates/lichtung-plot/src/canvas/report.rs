@@ -304,7 +304,6 @@ impl Canvas {
 
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
         reason = "consumes the ordered per-kind plan iterators for one filled Canvas owner"
     )]
     fn report_filled_owner<'a>(
@@ -343,27 +342,7 @@ impl Canvas {
                 .next()
                 .filter(|a| a.anchor == index)
                 .ok_or_else(|| Error::Render("accepted Canvas axis has no report owner".into()))?;
-            let mut node = LayoutNode::new(
-                owner.clone(),
-                LayoutRole::AxisPanel,
-                allocated,
-                Some(RectRef::panel(owner.clone())),
-            );
-            if let Some(plan) = &axis.plan {
-                let mut spine = LayoutNode::new(
-                    owner.clone(),
-                    LayoutRole::AxisSpine,
-                    Rect::from_panel(plan.spine(), root_height)?,
-                    Some(RectRef::decoration(&owner, LayoutRole::AxisSpine, 0)),
-                );
-                spine.ink = plan
-                    .spine_ink()
-                    .map(|r| Rect::from_panel(r, root_height))
-                    .transpose()?
-                    .map_or(InkExtent::Empty, InkExtent::Bounds);
-                node.children.push(spine);
-            }
-            Ok(node)
+            LayoutNode::axis_panel(&owner, allocated, root_height, axis.plan.as_ref())
         } else if let Some(payload @ (Payload::Legend(_) | Payload::Symbol(_))) =
             self.placements.payload(index)
         {

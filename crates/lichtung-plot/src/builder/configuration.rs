@@ -1532,11 +1532,31 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// `Polygon`, `MultiPolygon`, or `Geometry2D` declarations converted to
     /// the same real Element rail, fixed `ImageAsset`, `Output`, `Composite`,
     /// or `DrawnElement` rails, [`crate::Text`],
-    /// [`crate::layout::TextPanel`] and authored guide rails require a
+    /// [`crate::layout::TextPanel`] and authored legend rails require a
     /// physical side: bare declarations are rejected here with a guiding error
     /// through [`Self::component_with`], while a view obtained from
     /// [`Self::get_components`] carries its original side and gap and may be
     /// reattached directly.
+    ///
+    /// An independent [`crate::coordinates::Axis`] or [`crate::coordinates::Ticks`]
+    /// uses its own physical side and a zero gap. Use [`Self::component_with`]
+    /// to set a gap on that side. The host must have a single plot area.
+    ///
+    /// ```
+    /// use lichtung_plot::{NumericValues, Plot, coordinates::{Axis, AxisSide, Ticks},
+    ///                     layout::ComponentOptions};
+    /// # fn main() -> lichtung_plot::Result<()> {
+    /// let scale = Axis::top((0., 100.))?;
+    /// let plot = Plot::scatter(NumericValues::new("x", [0., 1.]),
+    ///                          NumericValues::new("y", [3., 4.]))
+    ///     .component(&scale)?
+    ///     .component_with(Ticks::major(&Axis::right((0., 10.))?),
+    ///                     ComponentOptions::side(AxisSide::Right).gap(4.)?)?;
+    /// let components = plot.get_components();
+    /// assert_eq!(components.get(0).unwrap().get_axis(), Some(&scale));
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn component(
         mut self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
@@ -1649,6 +1669,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// [`crate::guides::LegendEntry`] and [`crate::guides::LegendSymbol`]
     /// rails accept one of the four physical sides and an exact CSS-pixel gap.
     /// Explicit options override any side or gap carried by a reattached view.
+    /// An independent [`crate::coordinates::Axis`] or [`crate::coordinates::Ticks`]
+    /// rail must match its declared side. Its spine follows the final plot area;
+    /// `Axis::from_panel` suppliers are not supported here.
     /// Gridlines have no side option and keep their default data-area behavior
     /// through [`Self::component`].
     pub fn component_with(
@@ -1759,8 +1782,27 @@ impl<K: crate::kind::Marker> Plot<K> {
         declaration: super::description::PlotGuideDeclaration,
         options: crate::layout::ComponentOptions,
     ) -> crate::Result<Self> {
-        let source =
-            crate::data::source::source_arc(super::description::PlotGuideSource::new(declaration))?;
+        if let Some(axis) = declaration.axis() {
+            if axis.side != options.get_side() {
+                return Err(crate::Error::Data(
+                    format!(
+                        "Plot component side {:?} conflicts with declared axis side {:?}",
+                        options.get_side(),
+                        axis.side
+                    )
+                    .into(),
+                ));
+            }
+            if matches!(
+                self.description.kind(),
+                crate::spec::PlotKind::Matrix | crate::spec::PlotKind::Marginal
+            ) {
+                return Err(crate::Error::Data(
+                    "Plot axis and tick rails require one plot area; Matrix and Marginal have multiple regions".into(),
+                ));
+            }
+        }
+        let source = crate::data::source::source_arc(declaration)?;
         let payload = self.description.payload_mut();
         reserve_rail_components(&mut payload.guide_components, &mut payload.component_order)?;
         let index = payload.guide_components.len();

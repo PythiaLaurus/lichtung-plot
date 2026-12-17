@@ -487,6 +487,7 @@ impl LayoutNode {
                     && matches!(
                         batch.role(),
                         PaintRole::Annotation
+                            | PaintRole::Axes
                             | PaintRole::TextPanel
                             | PaintRole::Legend
                             | PaintRole::ImagePanel
@@ -650,6 +651,35 @@ impl LayoutNode {
             Some(RectRef::panel(owner.clone())),
         );
         node.children.push(Self::plot_area(owner, area, height)?);
+        Ok(node)
+    }
+
+    pub(crate) fn axis_panel(
+        owner: &PanelPath,
+        allocated: Rect,
+        root_height: f64,
+        plan: Option<&crate::layout::panel::AxisPanelPlan>,
+    ) -> crate::Result<Self> {
+        let mut node = LayoutNode::new(
+            owner.clone(),
+            LayoutRole::AxisPanel,
+            allocated,
+            Some(RectRef::panel(owner.clone())),
+        );
+        if let Some(plan) = plan {
+            let mut spine = LayoutNode::new(
+                owner.clone(),
+                LayoutRole::AxisSpine,
+                Rect::from_panel(plan.spine(), root_height)?,
+                Some(RectRef::decoration(owner, LayoutRole::AxisSpine, 0)),
+            );
+            spine.ink = plan
+                .spine_ink()
+                .map(|r| Rect::from_panel(r, root_height))
+                .transpose()?
+                .map_or(InkExtent::Empty, InkExtent::Bounds);
+            node.children.push(spine);
+        }
         Ok(node)
     }
 

@@ -3690,7 +3690,7 @@ preceding placed Plot, missing inset declaration slots, non-Plot inset parents,
 subpaths after an inset step, covered cells at any level, dangling anchors, and
 non-Plot targets.
 
-##### Plot local Element component rails (Rust)
+##### Plot component rails (Rust)
 
 Attach a supported local `Element` outside the plot body through
 `Plot::component_with(item, layout::ComponentOptions::side(AxisSide))?`, with
@@ -3830,6 +3830,36 @@ so different rails and repeated mounts format their own labels independently.
 declarations are rejected as rail components rather than routed. Each guide rail
 retains its own rail owner path, report allocation and guide hit ownership;
 automatic legend moving and routing remain unsupported.
+
+Independent `coordinates::Axis`, `Ticks::major(&axis)` and
+`Ticks::minor(&axis)` accept owned and borrowed declarations. Bare
+`Plot::component(item)?` uses the axis's declared physical side with zero gap.
+`component_with(item, ComponentOptions::side(side).gap(pixels)?)?` can set
+the clearance on that same side; a conflicting side is an error, including
+when reattaching a view. `PlotComponentRef::get_axis()` and `get_ticks()`
+return the original declaration only for the matching kind. Reattaching the
+view through `component` preserves its side and gap. Both Rust data adapters
+forward these operations.
+
+The rail uses the native independent axis planner and its own declared
+domain, transformations, direction, units, raw category keys, time values,
+tick levels, labels and part visibility. It neither replaces host axes nor
+changes gridline selection. The spine spans the final host `plot_area` in
+the parallel direction. Natural sizing accounts for ruler preferences and
+fixed tick spacing; assigned tracks charge the measured normal bands and
+the declared gap. Endpoint ink uses existing margins before requesting
+more room. A Plot mounted in a Canvas grid keeps host axis gutters inside
+its remaining body so its rails cannot occupy those gutters. Rails share
+declaration order with other component kinds.
+
+Each occurrence has a distinct `ComponentRail(index)` owner for native
+axis text targets, `Axes` paint and guide hits. Its report contains an
+`AxisPanel` with the selected `AxisSpine` geometry, including for tick bands
+whose spine ink is hidden. Encoding replays the selected plan. A rail
+requires a single host plot area: Matrix and Marginal have multiple regions.
+`Axis::from_panel` and bands derived from it require supplier resolution
+and are rejected at attachment. Existing facet and recipe restrictions on
+Plot component rails apply.
 
 ##### Python axis windows
 

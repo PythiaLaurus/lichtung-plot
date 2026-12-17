@@ -320,7 +320,10 @@ pub(crate) fn combined_body_preference(
     )?;
     let envelope = crate::layout::rail::envelope(intrinsic.rail_set())?;
     let hard = envelope.hard(body_hard);
-    let preferred = envelope.preferred(body_pref);
+    let axis_width = intrinsic
+        .rail_set()
+        .map_or(0., |set| set.preferred_axis_span(true, [0.; 2]));
+    let preferred = envelope.preferred((body_pref.0.max(axis_width), body_pref.1));
     Ok((
         hard,
         (
@@ -695,7 +698,10 @@ pub(crate) fn plot_size(
         };
     let horizontal = guide.as_ref().is_some_and(GuidedPreference::horizontal);
     let width = requested.select_width(if requested_width.is_none() {
-        let preferred_frame = preference.0 + initial_left + initial_right;
+        let axis_width = intrinsic.rail_set().map_or(0., |set| {
+            set.preferred_axis_span(true, [initial_left, initial_right])
+        });
+        let preferred_frame = (preference.0 + initial_left + initial_right).max(axis_width);
         let hard_frame =
             exact_tick_frame_width(occurrence, theme, preference, content_hard.0, initial_right)?;
         let frame_min = preferred_frame.max(hard_frame);
@@ -759,6 +765,7 @@ pub(crate) fn plot_size(
         content_hard.0 + left + right + ink[0] + ink[1],
         theme,
         &occurrence.scope.address,
+        round,
     )? {
         fit::FitOutcome::Measured(value) => value,
         fit::FitOutcome::Miss(failure) => return Err(failure.into_error()),
@@ -880,8 +887,13 @@ impl PlotDescription {
                 Ok(hard.1.max(3.0 * width / 4.0).max(density))
             }
         }?;
+        let axis_height = intrinsic
+            .rail_set()
+            .map_or(0., |set| set.preferred_axis_span(false, [0.; 2]));
         crate::layout::kernel::required_length(
-            height.max(crate::numeric::values::axis_preferences(registered, operation, theme)?.1)
+            height
+                .max(axis_height)
+                .max(crate::numeric::values::axis_preferences(registered, operation, theme)?.1)
                 + crate::numeric::values::natural_height(self, registered, theme, width)?,
         )
     }

@@ -19,7 +19,8 @@ pub(crate) struct PlotScopePolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GutterOwner {
     Root,
-    FreePanel,
+    /// The Plot owns its decoration space inside its Canvas assignment.
+    LocalPanel,
     Composition,
 }
 

@@ -75,7 +75,7 @@ impl Axis {
     }
 }
 
-/// A standalone Canvas band for one level of a captured independent axis.
+/// A Canvas band or Plot rail for one level of a captured independent axis.
 /// The source's overall visibility applies. The band has its own label switch
 /// and never includes the axis title or spine.
 #[derive(Debug, Clone, PartialEq)]

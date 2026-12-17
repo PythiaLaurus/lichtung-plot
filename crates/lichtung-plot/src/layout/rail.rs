@@ -1,10 +1,10 @@
-//! Parent-owned track allocation for Plot-attached local Element rails.
+//! Parent-owned track allocation for Plot component rails.
 
 use crate::canvas::plot_rail::PlotRailSet;
 use crate::coordinates::AxisSide;
 use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{
-    AddressRole, ComponentAddress, FitKind, LayoutScalar, SpatialRounding,
+    AddressRole, ComponentAddress, FeedbackRound, FitKind, LayoutScalar, SpatialRounding,
 };
 use crate::layout::PixelRect;
 use crate::text::TextRequestContext;
@@ -112,14 +112,14 @@ fn rail_address(plot: &ComponentAddress, index: usize) -> Result<ComponentAddres
     )
 }
 
-fn metrics(set: &PlotRailSet) -> Result<Vec<RailReq>> {
+fn metrics(set: &PlotRailSet, round: Option<&FeedbackRound>) -> Result<Vec<RailReq>> {
     let mut out = Vec::new();
     fit::reserve(&mut out, set.rails.len(), "Plot rail requirements")?;
     for rail in &set.rails {
         crate::operation::check()?;
         let ((hard_w, hard_h), (pref_w, pref_h)) = rail
             .intrinsic
-            .hard_and_preferred()
+            .hard_and_preferred(round)
             .unwrap_or(((0.0, 0.0), (0.0, 0.0)));
         let hard_w = required_quanta(hard_w, "hard width")?;
         let hard_h = required_quanta(hard_h, "hard height")?;
@@ -239,7 +239,7 @@ pub(crate) fn envelope(set: Option<&PlotRailSet>) -> Result<RailEnvelope> {
     let Some(set) = set else {
         return Ok(RailEnvelope::default());
     };
-    let requirements = metrics(set)?;
+    let requirements = metrics(set, None)?;
     match build_envelope(set, &requirements, None)? {
         FitOutcome::Measured(envelope) => Ok(envelope),
         FitOutcome::Miss(failure) => Err(failure.into_error()),
@@ -251,11 +251,12 @@ pub(crate) fn envelope_at_width(
     content_width: f64,
     request: &TextRequestContext<'_, '_>,
     plot_address: &ComponentAddress,
+    round: &FeedbackRound,
 ) -> Result<FitOutcome<RailEnvelope>> {
     let Some(set) = set else {
         return Ok(FitOutcome::Measured(RailEnvelope::default()));
     };
-    let requirements = metrics(set)?;
+    let requirements = metrics(set, Some(round))?;
     let content_width = nearest_quanta(content_width, "content width")?;
     build_envelope(
         set,
@@ -275,6 +276,21 @@ pub(crate) struct RailTrack {
     pub(crate) side: AxisSide,
     pub(crate) gap: f64,
     pub(crate) track: PixelRect,
+}
+
+impl RailTrack {
+    pub(crate) fn at_content_height_change(self, delta: f64) -> PixelRect {
+        let mut track = self.track;
+        match self.side {
+            AxisSide::Top => {
+                track.y0 += delta;
+                track.y1 += delta;
+            }
+            AxisSide::Left | AxisSide::Right => track.y1 += delta,
+            AxisSide::Bottom => {}
+        }
+        track
+    }
 }
 
 pub(crate) struct RailSplit {
@@ -467,6 +483,7 @@ pub(crate) fn envelope_for_width(
     minimum_content_width: f64,
     request: &TextRequestContext<'_, '_>,
     plot_address: &ComponentAddress,
+    round: &FeedbackRound,
 ) -> Result<FitOutcome<(RailEnvelope, f64)>> {
     let Some(set) = set else {
         if !total_width.is_finite() || total_width < 0.0 {
@@ -474,7 +491,7 @@ pub(crate) fn envelope_for_width(
         }
         return Ok(FitOutcome::Measured((RailEnvelope::default(), total_width)));
     };
-    let requirements = metrics(set)?;
+    let requirements = metrics(set, Some(round))?;
     let total_width = nearest_quanta(total_width, "plot cell width")?;
     let minimum = required_quanta(minimum_content_width, "minimum content width")?;
     let horizontal =
@@ -511,8 +528,9 @@ pub(crate) fn allocate_tracks(
     minimum_content: (f64, f64),
     request: &TextRequestContext<'_, '_>,
     plot_address: &ComponentAddress,
+    round: &FeedbackRound,
 ) -> Result<FitOutcome<RailSplit>> {
-    let requirements = metrics(rails)?;
+    let requirements = metrics(rails, Some(round))?;
     let outer_left = coordinate_quanta(outer.x0, "outer x0")?;
     let outer_right = coordinate_quanta(outer.x1, "outer x1")?;
     let outer_bottom = coordinate_quanta(outer.y0, "outer y0")?;

@@ -745,7 +745,7 @@ pub(super) fn complete_plot_root<'src>(
         for (registered, (_, intrinsic)) in plots.iter().zip(&plot_intrinsics) {
             crate::operation::check()?;
             let rails = crate::canvas::plot_rail::PlotRailSet::prepare(
-                registered.source,
+                source.sizing_request(),
                 registered,
                 &operation,
             )?;

@@ -94,6 +94,7 @@ struct HeightInputs {
 
 struct HeightMeasurement {
     inputs: HeightInputs,
+    rail_feedback: Option<Box<(ComponentAddress, crate::layout::kernel::ChildFeedbackInputs)>>,
     height: f64,
     stamp: u64,
 }
@@ -220,7 +221,12 @@ impl HeightMeasurements {
         round: &FeedbackRound,
     ) -> Option<f64> {
         let entry = self.records.get(owner)?;
-        if entry.inputs.matches_assignment(inputs) && entry.inputs.guides.stable(round) {
+        if entry.inputs.matches_assignment(inputs)
+            && entry.inputs.guides.stable(round)
+            && entry.rail_feedback.as_ref().is_none_or(|feedback| {
+                round.child_inputs_equal(&feedback.1, std::slice::from_ref(&feedback.0))
+            })
+        {
             Some(entry.height)
         } else {
             None
@@ -268,10 +274,20 @@ impl HeightMeasurements {
             .next_stamp
             .checked_add(1)
             .ok_or_else(|| Error::Render("content height measurement stamp overflowed".into()))?;
+        let rail_feedback = if registered.source.has_axis_rails() {
+            let plot = &registered.scope.address;
+            Some(Box::new((
+                plot.clone(),
+                round.child_inputs(std::slice::from_ref(plot))?,
+            )))
+        } else {
+            None
+        };
         self.records.insert(
             owner.clone(),
             HeightMeasurement {
                 inputs,
+                rail_feedback,
                 height,
                 stamp,
             },
@@ -330,11 +346,11 @@ pub(super) fn measured_preference(
     let content_height = height + gutters[2] + gutters[3] + ink[2] + ink[3];
     let content_width = plan.selected.frame.width();
     let rails = intrinsic.rail_set();
-    let envelope = match crate::layout::rail::envelope_at_width(rails, content_width, theme, owner)?
-    {
-        fit::FitOutcome::Measured(envelope) => envelope,
-        fit::FitOutcome::Miss(failure) => return Err(failure.into_error()),
-    };
+    let envelope =
+        match crate::layout::rail::envelope_at_width(rails, content_width, theme, owner, round)? {
+            fit::FitOutcome::Measured(envelope) => envelope,
+            fit::FitOutcome::Miss(failure) => return Err(failure.into_error()),
+        };
     let total = content_height.max(envelope.left_right_pref_h) + envelope.top_bottom_pref_h;
     crate::layout::kernel::required_length(total + local_text_height)
 }
@@ -437,6 +453,7 @@ pub(super) fn cell_height(
         hard.0 + local[0] + local[1],
         theme,
         owner,
+        round,
     )? {
         FitOutcome::Measured(value) => value,
         FitOutcome::Miss(failure) => return Err(failure.into_error()),

@@ -176,8 +176,9 @@ impl ExactNumericTicks<'_> {
     }
 }
 
-/// A numeric, temporal or categorical axis for an independent Canvas slot,
-/// or a borrowed view of another panel's effective axis via [`Axis::from_panel`].
+/// A numeric, temporal or categorical axis for a Canvas slot or a
+/// [`Plot::component`](crate::Plot::component) rail. Canvas also supports
+/// a borrowed view of another panel's effective axis via [`Axis::from_panel`].
 /// Supply typed values for automatic limits or category bands, an explicit
 /// [`AxisWindow`] or pair of endpoints of the same type, or borrow an existing panel axis.
 ///

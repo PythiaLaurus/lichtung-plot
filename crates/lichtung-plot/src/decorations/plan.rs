@@ -376,6 +376,7 @@ pub(crate) fn plan_plot(
             minimum_for_rails,
             &request,
             address,
+            round,
         )? {
             FitOutcome::Measured(split) => Some(split),
             FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
@@ -1035,7 +1036,7 @@ fn plan_plot_attempt(
         if matches!(
             factory.registered.policy.gutter_owner,
             crate::orchestrator::registration::GutterOwner::Root
-                | crate::orchestrator::registration::GutterOwner::FreePanel
+                | crate::orchestrator::registration::GutterOwner::LocalPanel
         ) {
             // The root cell excludes only root-owned padding/title/caption.
             // Replace the entire axis reserve, allowing contraction as well as
@@ -1338,7 +1339,7 @@ fn plan_plot_attempt(
     if let Some(chrome) = &chrome {
         let (bound_left, bound_right, bound_bottom, bound_top) =
             if factory.registered.policy.gutter_owner
-                == crate::orchestrator::registration::GutterOwner::FreePanel
+                == crate::orchestrator::registration::GutterOwner::LocalPanel
             {
                 (cell.x0, cell.x1, cell.y0, cell.y1)
             } else {
@@ -1375,7 +1376,7 @@ fn plan_plot_attempt(
         if matches!(
             factory.registered.policy.gutter_owner,
             crate::orchestrator::registration::GutterOwner::Root
-                | crate::orchestrator::registration::GutterOwner::FreePanel
+                | crate::orchestrator::registration::GutterOwner::LocalPanel
         ) && overflow.iter().any(|value| *value > 0.0)
         {
             let mut reserves = owned_ink;
@@ -1702,6 +1703,7 @@ fn plan_plot_attempt(
     selected.insets = insets;
     let base_preference_height =
         crate::orchestrator::assignment::completion_frame(kind, &selected, &result).height();
+    let mut rail_height_change = 0.;
     let preference_height = if let Some(split) = rail_split {
         let mut top_bottom = 0.0_f64;
         let mut left_right = 0.0_f64;
@@ -1710,7 +1712,7 @@ fn plan_plot_attempt(
                 let rail = &set.rails[track.index];
                 let (hard, pref) = rail
                     .intrinsic
-                    .hard_and_preferred()
+                    .hard_and_preferred(Some(round))
                     .unwrap_or(((0.0, 0.0), (0.0, 0.0)));
                 if track.side.is_horizontal() {
                     top_bottom += track.track.height() + track.gap;
@@ -1737,7 +1739,13 @@ fn plan_plot_attempt(
                 left_right = left_right.max(height);
             }
         }
-        base_preference_height.max(left_right) + top_bottom
+        let content_height = base_preference_height.max(left_right);
+        if selected.content_height && !selected.fill_content_height && plot.has_axis_rails() {
+            // The automatic root completes at the selected frame, not the
+            // preliminary integral height used during track allocation.
+            rail_height_change = content_height - split.content.height();
+        }
+        content_height + top_bottom
     } else {
         base_preference_height
     };
@@ -1792,9 +1800,11 @@ fn plan_plot_attempt(
                     None => format!("component-{}", track.index),
                 };
             let owner = rail.owner_panel(&panel_path);
+            let track = track.at_content_height_change(rail_height_change);
             let plan = match crate::canvas::plot_rail::select_plot_rail(
                 rail,
-                track.track,
+                track,
+                axes,
                 (root_w, root_h),
                 &root_id,
                 &ancestors,
@@ -1813,7 +1823,7 @@ fn plan_plot_attempt(
                 FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
             };
             rails.push(MeasuredPlotRail {
-                track: track.track,
+                track,
                 owner,
                 panel: plan,
             });

@@ -1156,3 +1156,194 @@ fn plot_component_fixed_rails_keep_viewport_readback_and_callback_counts(
     }
     Ok(())
 }
+
+#[test]
+fn plot_component_rulers_follow_final_area_and_freeze_tick_owners() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{
+            Axis, AxisOptions, AxisRef, AxisSide, AxisValue, MajorTicks, MinorTicks,
+            TickGeneration, Ticks,
+        },
+        guides::GuideHit,
+        layout::{ComponentOptions, LayoutRole, PanelPath, RectRef},
+        output::Format,
+        NumericValues, Plot, Text, TextTarget,
+    };
+    use std::sync::{Arc, Mutex};
+    let spans = Arc::new(Mutex::new(Vec::new()));
+    let calls = spans.clone();
+    let axis = Axis::top((0., 10.))?.options(
+        AxisOptions::new()
+            .label("Calibration\n(seconds)")
+            .reversed(true)
+            .generation(TickGeneration::function(move |view| {
+                let mut seen = calls.lock().unwrap();
+                assert!(!seen.contains(&view.span()));
+                seen.push(view.span());
+                Ok(vec![0., 2., 10.].into())
+            })),
+    );
+    let scale = Axis::top((0., 100.))?
+        .major(MajorTicks::exact([
+            (0., Text::new("zero")),
+            (100., Text::new("full")),
+        ]))
+        .options(AxisOptions::new().minor_ticks(MinorTicks::positions([25.])?));
+    let band = Ticks::minor(&scale).show_labels(true);
+    let chart = || {
+        Plot::scatter(
+            NumericValues::new("x", [100., 110.]),
+            NumericValues::new("y", [1., 6.]),
+        )
+    };
+    let top = ComponentOptions::side(AxisSide::Top);
+    let plot = chart()
+        .component(&axis)?
+        .component_with(Text::new("reference"), top.gap(3.)?)?
+        .component_with(&band, top.gap(6.)?)?;
+    let stored = plot.get_components();
+    let first = stored.get(0).unwrap();
+    assert_eq!(first.get_axis(), Some(&axis));
+    assert_eq!(first.get_side(), Some(AxisSide::Top));
+    assert!(first.get_ticks().is_none() && first.get_gap() == 0.);
+    assert_eq!(stored.get(2).unwrap().get_ticks(), Some(&band));
+    let copy = stored.iter().try_fold(chart(), Plot::component)?;
+    assert_eq!(
+        copy.get_components().get(2).unwrap().get_gap().to_bits(),
+        6f64.to_bits()
+    );
+    let frame = copy.size(740, 520).render_for_picking()?;
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
+    let rails = component_rails(report);
+    assert_eq!(rails.len(), 3);
+    let selected = spans.lock().unwrap().clone();
+    assert!(selected.contains(&area.width()));
+    for i in [0, 2] {
+        let panel = &rails[i].children()[0];
+        assert_eq!(panel.role(), LayoutRole::AxisPanel);
+        let spine = panel.children()[0].allocated();
+        assert_eq!((spine.left(), spine.width()), (area.left(), area.width()));
+    }
+    let middle = rails[1].allocated();
+    let last = rails[2].allocated();
+    assert!((middle.top() - (last.top() + last.height()) - 6.).abs() < 1. / 1024.);
+    assert_eq!(
+        out.text_metrics_in(rails[0].owner(), TextTarget::axis_title(AxisRef::X))?
+            .line_count(),
+        2
+    );
+    for (index, target, fraction, raw) in [
+        (0, TextTarget::tick_label(AxisRef::X, 1), 0.8, 2.),
+        (2, TextTarget::minor_tick_label(AxisRef::X, 0), 0.25, 25.),
+    ] {
+        let owner = rails[index].owner();
+        let ink = out
+            .text_metrics_in(owner, target)?
+            .page_ink_bounds()
+            .unwrap();
+        let center = (ink.left() + ink.width() / 2., ink.top() + ink.height() / 2.);
+        assert!((center.0 - (area.left() + fraction * area.width())).abs() < ink.width());
+        let hits = frame.hit_test_with_radius(center, 2.)?;
+        let hit = hits.iter().find(|h| h.panel() == owner).unwrap();
+        let Some(GuideHit::AxisTick(tick)) = hit.guide() else {
+            panic!("missing axis tick")
+        };
+        assert_eq!(tick.value(), Some(&AxisValue::Numeric(raw)));
+        assert_eq!(tick.is_minor(), index == 2);
+    }
+    out.encode(Format::svg())?;
+    assert_eq!(*spans.lock().unwrap(), selected);
+    Ok(())
+}
+
+#[test]
+fn plot_component_axis_side_and_borrowing_boundaries() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{Axis, AxisRef, AxisSide, Ticks},
+        layout::{ComponentOptions, PanelPath, RectRef},
+        NumericValues, Plot, TextTarget,
+    };
+    let chart = || {
+        Plot::scatter(
+            NumericValues::new("x", [0., 1.]),
+            NumericValues::new("y", [1., 4.]),
+        )
+    };
+    let axis = Axis::left((1., 5.))?;
+    let major = Ticks::major(&axis);
+    let plot = chart().component(&major)?;
+    let view = plot.get_components().get(0).unwrap();
+    assert_eq!(view.get_side(), Some(AxisSide::Left));
+    let right = ComponentOptions::side(AxisSide::Right);
+    let borrowed = Axis::from_panel((0, 0), AxisRef::Y);
+    for result in [
+        chart().component_with(axis, right),
+        chart().component_with(view, right),
+    ] {
+        assert!(result.err().unwrap().to_string().contains("conflicts"));
+    }
+    for result in [
+        chart().component(&borrowed),
+        chart().component(Ticks::major(&borrowed)),
+    ] {
+        assert!(result
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("Axis::from_panel"));
+    }
+    let output = Canvas::grid(1, 1)?.panel(0, 0, plot)?.render()?;
+    let report = output.layout_report()?;
+    let owner = PanelPath::from((0, 0));
+    let area = report.rect(&RectRef::plot_area(&owner))?;
+    let rail = component_rails(report)[0];
+    let spine = rail.children()[0].children()[0].allocated();
+    assert_eq!((spine.top(), spine.height()), (area.top(), area.height()));
+    let title = output
+        .text_metrics_in(&owner, TextTarget::axis_title(AxisRef::Y))?
+        .page_ink_bounds()
+        .unwrap();
+    assert!(rail.allocated().left() + rail.allocated().width() <= title.left());
+    Ok(())
+}
+
+#[test]
+fn plot_component_axis_rails_share_both_endpoint_margins() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{Axis, AxisTick, MajorTicks},
+        layout::{InkExtent, PanelPath, RectRef},
+        NumericValues, Plot,
+    };
+    let label = "A".repeat(40);
+    let ruler = |axis: Axis, left: &str, right: &str| {
+        axis.major(MajorTicks::exact([
+            AxisTick::new(0., left),
+            AxisTick::new(5., "middle"),
+            AxisTick::new(10., right),
+        ]))
+    };
+    let output = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [1., 4.]),
+    )
+    .component(ruler(Axis::bottom((0., 10.))?, &label, "end"))?
+    .component(ruler(Axis::top((0., 10.))?, "start", &label))?
+    .render()?;
+    let report = output.layout_report()?;
+    let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
+    let rails = component_rails(report);
+    assert_eq!(rails.len(), 2);
+    for rail in rails {
+        let track = rail.allocated();
+        let InkExtent::Bounds(ink) = rail.ink() else {
+            panic!("missing ruler ink")
+        };
+        assert!(ink.left() >= track.left());
+        assert!(ink.left() + ink.width() <= track.left() + track.width());
+        let spine = rail.children()[0].children()[0].allocated();
+        assert_eq!((spine.left(), spine.width()), (area.left(), area.width()));
+    }
+    Ok(())
+}

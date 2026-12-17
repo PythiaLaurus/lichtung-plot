@@ -4102,11 +4102,14 @@ impl Canvas {
             };
             panel.policy.discrete_guide_use = guide_use;
             panel.policy.continuous_guide_use = guide_use;
-            panel.policy.gutter_owner = if self.placements.free_order(index).is_some() {
-                crate::orchestrator::registration::GutterOwner::FreePanel
-            } else {
-                crate::orchestrator::registration::GutterOwner::Composition
-            };
+            // An outer grid gutter would put the host axes on top of the
+            // ruler tracks. Keep those gutters inside the remaining body.
+            panel.policy.gutter_owner =
+                if self.placements.free_order(index).is_some() || plot.has_axis_rails() {
+                    crate::orchestrator::registration::GutterOwner::LocalPanel
+                } else {
+                    crate::orchestrator::registration::GutterOwner::Composition
+                };
             panel.policy.axis_text.tick_labels[1] = self.placements.free_order(index).is_some()
                 || self.category_labels != CanvasCategoryLabels::FirstColumnPerRow
                 || index.is_multiple_of(self.columns);
@@ -5204,7 +5207,7 @@ impl Canvas {
         for (registered, (_, intrinsic)) in plots.iter().zip(&plot_intrinsics) {
             crate::operation::check()?;
             let rails = crate::canvas::plot_rail::PlotRailSet::prepare(
-                registered.source,
+                self.root_size,
                 registered,
                 &operation,
             )?;
@@ -5970,6 +5973,11 @@ impl Canvas {
             let Some(registered) = root.canvas_plot(index) else {
                 continue;
             };
+            if registered.policy.gutter_owner
+                == crate::orchestrator::registration::GutterOwner::LocalPanel
+            {
+                continue;
+            }
             let theme = &crate::text::TextRequestContext::new(&registered.appearance, request.text);
             let dependencies = root.consumed_guide_dependencies(
                 index,
@@ -7345,7 +7353,11 @@ impl Canvas {
             if is_free.is_none() {
                 let row = index / self.columns;
                 let column = index % self.columns;
-                let requirement = if let Some(axes) = panel_plan.result.axes.as_ref() {
+                let requirement = if registered.policy.gutter_owner
+                    == crate::orchestrator::registration::GutterOwner::LocalPanel
+                {
+                    EdgeSpaceRequirements::default()
+                } else if let Some(axes) = panel_plan.result.axes.as_ref() {
                     match fit::outcome(EdgeSpaceRequirements::measure_header(axes, theme))? {
                         FitOutcome::Measured(requirement) => requirement,
                         FitOutcome::Miss(failure) => {

@@ -94,7 +94,7 @@ fn measure_major_label_extents(
 }
 
 fn parallel_label_span(
-    mut labels: Vec<(f64, i64, i64, i64)>,
+    labels: &mut [(f64, i64, i64, i64)],
     horizontal: bool,
 ) -> Result<Option<f64>> {
     if labels.len() < 2 {
@@ -154,6 +154,12 @@ fn parallel_label_span(
     Ok(Some(crate::layout::kernel::required_length(required)?))
 }
 
+/// Hard spacing of fixed neighbors and endpoint ink outside that spine.
+pub(crate) struct FixedParallelSpan {
+    pub(crate) spine: f64,
+    pub(crate) ends: [f64; 2],
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "standalone natural span carries ticks, coordinates, projection, orientation and theme"
@@ -168,7 +174,7 @@ fn parallel_tick_span(
     side: AxisSide,
     theme: &TextRequestContext<'_, '_>,
     scope: &FitScope,
-) -> Result<Option<f64>> {
+) -> Result<Option<FixedParallelSpan>> {
     let role = theme.tick_text_appearance(side);
     if role.hidden() {
         return Ok(None);
@@ -187,7 +193,20 @@ fn parallel_tick_span(
         theme,
         scope,
     )?;
-    parallel_label_span(labels, horizontal)
+    let Some(spine) = parallel_label_span(&mut labels, horizontal)? else {
+        return Ok(None);
+    };
+    let first = labels[0];
+    let last = labels[labels.len() - 1];
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "measured endpoint extents are layout quanta"
+    )]
+    let ends = [
+        (first.1 as f64 / 1024. - first.0 * spine).max(0.),
+        (last.2 as f64 / 1024. - (1. - last.0) * spine).max(0.),
+    ];
+    Ok(Some(FixedParallelSpan { spine, ends }))
 }
 
 pub(crate) struct AxisPanelPlan {
@@ -893,7 +912,7 @@ impl AxisSource {
         range: (f64, f64),
         binding: NumericBinding<'_>,
         scope: &FitScope,
-    ) -> Result<Option<f64>> {
+    ) -> Result<Option<FixedParallelSpan>> {
         if self.is_borrowed()
             || !self.visible
             || self.minor_only
@@ -1061,7 +1080,7 @@ impl AxisSource {
                 labels.push((position, start_need, end_need, fit_need));
             }
         }
-        parallel_label_span(labels, horizontal)
+        parallel_label_span(&mut labels, horizontal)
     }
 
     #[expect(

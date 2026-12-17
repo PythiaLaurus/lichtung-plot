@@ -13,8 +13,8 @@ use crate::layout::kernel::{plan_root_with_options, root_dimension, FeedbackRoun
 use crate::layout::panel::AxisPanelPlan;
 use crate::layout::panel::FrozenAxis;
 use crate::layout::{
-    ComponentAddress, FrozenRoot, InkExtent, LayoutNode, LayoutRole, MeasuredLayout, PaintRole,
-    PanelPath, PixelRect, Rect, RectRef, RootRequest, RootSize,
+    ComponentAddress, FrozenRoot, LayoutNode, MeasuredLayout, PaintRole, PanelPath, PixelRect,
+    Rect, RootRequest, RootSize,
 };
 use crate::numeric::context::OwnerInfo;
 use crate::numeric::source::NumericBinding;
@@ -364,25 +364,7 @@ fn axis_node(
 ) -> Result<LayoutNode> {
     let (width, height) = assigned.dimensions()?;
     let viewport = Rect::new(0., 0., width, height)?;
-    let mut axis_node = LayoutNode::new(
-        root.clone(),
-        LayoutRole::AxisPanel,
-        viewport,
-        Some(RectRef::panel(root)),
-    );
-    let mut spine = LayoutNode::new(
-        root.clone(),
-        LayoutRole::AxisSpine,
-        Rect::from_panel(plan.spine(), layout_height)?,
-        Some(RectRef::decoration(root, LayoutRole::AxisSpine, 0)),
-    );
-    spine.ink = plan
-        .spine_ink()
-        .map(|ink| Rect::from_panel(ink, layout_height))
-        .transpose()?
-        .map_or(InkExtent::Empty, InkExtent::Bounds);
-    axis_node.children.push(spine);
-    Ok(axis_node)
+    LayoutNode::axis_panel(root, viewport, layout_height, Some(plan))
 }
 
 struct ResolvedFrozenAxis<'a> {
@@ -578,6 +560,7 @@ pub(crate) fn prepare_standalone_axis(
                     binding,
                     &scope,
                 )?
+                .map(|span| span.spine)
             } else {
                 None
             };
