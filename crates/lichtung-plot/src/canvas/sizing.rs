@@ -600,7 +600,7 @@ pub(super) fn axis_inputs(
 pub(super) fn grid_gutters(
     scope: CanvasScope<'_, '_>,
     round: &FeedbackRound,
-) -> Result<Vec<(usize, usize, EdgeSpaceRequirements)>, Error> {
+) -> Result<Vec<EdgeSpaceRequirements>, Error> {
     let source = scope.canvas();
     if !source.placements.is_grid() {
         return Ok(Vec::new());
@@ -617,16 +617,12 @@ pub(super) fn grid_gutters(
         )?;
         let [left, right, bottom, top] = round.assigned_axis_gutters(&owner);
         let ink = round.insets(&owner, FeedbackKind::OwnedInk);
-        gutters.push((
-            index / source.columns,
-            index % source.columns,
-            EdgeSpaceRequirements {
-                left,
-                right,
-                bottom,
-                top: top + ink[3],
-            },
-        ));
+        gutters.push(EdgeSpaceRequirements {
+            left,
+            right,
+            bottom,
+            top: top + ink[3],
+        });
     }
     for (index, group) in scope.canvas_topology().gutter_groups().iter().enumerate() {
         let owner = grid_owner.child(
@@ -643,8 +639,8 @@ pub(super) fn grid_gutters(
             else {
                 continue;
             };
-            gutters[index].2.left = gutters[index].2.left.max(alignment[0]);
-            gutters[index].2.right = gutters[index].2.right.max(alignment[1]);
+            gutters[index].left = gutters[index].left.max(alignment[0]);
+            gutters[index].right = gutters[index].right.max(alignment[1]);
         }
     }
     Ok(gutters)

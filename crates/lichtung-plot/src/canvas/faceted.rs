@@ -3,7 +3,7 @@
 use std::{collections::HashMap, num::NonZeroUsize, path::Path, sync::Arc};
 
 use super::{
-    placement::{Footprint, Payload},
+    placement::{Footprint, Placements},
     Canvas, PanelContent,
 };
 use crate::{
@@ -92,7 +92,7 @@ pub struct Faceted {
 #[derive(Clone, Default)]
 pub(super) struct FacetPositions {
     pub(super) slots: HashMap<Arc<FacetCell>, usize>,
-    pub(super) cells: Vec<Option<Arc<super::strip::FacetSlot>>>,
+    pub(super) cells: Vec<Arc<super::strip::FacetSlot>>,
     missing_guide: Option<FacetCell>,
     pub(super) edits: HashMap<usize, PanelEdits>,
 }
@@ -103,12 +103,7 @@ impl FacetPositions {
             let axes = plot.local_axis_overrides_spec();
             for (target, axis, options) in &axes[axes.len() - edits.axes..] {
                 crate::builder::validate_axis_in_entry(plot, target, axis, options).map_err(
-                    |e| {
-                        e.with_prefix(&format!(
-                            "facet {:?} {axis:?}",
-                            self.cells[index].as_deref().expect("facet").cell
-                        ))
-                    },
+                    |e| e.with_prefix(&format!("facet {:?} {axis:?}", self.cells[index].cell)),
                 )?;
             }
         }
@@ -226,29 +221,30 @@ impl Plot {
         let mut rows = HashMap::new();
         let mut columns = HashMap::new();
         let mut positions = FacetPositions::default();
-        let panels = collect_source(panels.into_iter().enumerate().map(|(i, (key, source))| {
-            let cell = Arc::new(key.into());
-            let (row, col) = match (layout, cell.grid_levels()) {
-                (FacetLayout::Grid, Some((r, c))) => (
-                    dimension_index(&mut rows, r)?,
-                    dimension_index(&mut columns, c)?,
-                ),
-                (FacetLayout::Row, None) => (i, 0),
-                (FacetLayout::Column, None) => (0, i),
-                (FacetLayout::Wrap(n), None) => (i / n.get(), i % n.get()),
-                _ => {
-                    return Err(Error::Data(
-                        format!("facet {cell:?} does not match {layout:?} layout").into(),
-                    ))
+        let mut panels =
+            collect_source(panels.into_iter().enumerate().map(|(i, (key, source))| {
+                let cell = Arc::new(key.into());
+                let (row, col) = match (layout, cell.grid_levels()) {
+                    (FacetLayout::Grid, Some((r, c))) => (
+                        dimension_index(&mut rows, r)?,
+                        dimension_index(&mut columns, c)?,
+                    ),
+                    (FacetLayout::Row, None) => (i, 0),
+                    (FacetLayout::Column, None) => (0, i),
+                    (FacetLayout::Wrap(n), None) => (i / n.get(), i % n.get()),
+                    _ => {
+                        return Err(Error::Data(
+                            format!("facet {cell:?} does not match {layout:?} layout").into(),
+                        ))
+                    }
+                };
+                super::reserve_canvas_range_map(&mut positions.slots, 1, "facet addresses")?;
+                if positions.slots.insert(cell.clone(), i).is_some() {
+                    return Err(Error::Data(format!("duplicate facet {cell:?}").into()));
                 }
-            };
-            super::reserve_canvas_range_map(&mut positions.slots, 1, "facet addresses")?;
-            if positions.slots.insert(cell.clone(), i).is_some() {
-                return Err(Error::Data(format!("duplicate facet {cell:?}").into()));
-            }
-            let plot = child_plot(&cell, source)?;
-            Ok((cell, row, col, plot))
-        }))?;
+                let plot = child_plot(&cell, source)?;
+                Ok((cell, row, col, plot))
+            }))?;
         let count = panels.len();
         if count == 0 {
             return Err(Error::Data(
@@ -261,27 +257,28 @@ impl Plot {
             FacetLayout::Wrap(n) => (count.div_ceil(n.get()), n.get().min(count)),
             FacetLayout::Grid => (rows.len(), columns.len()),
         };
-        let mut canvas = Canvas::grid(height, width)?;
-        let placements = Arc::make_mut(&mut canvas.placements);
-        positions.cells = collect_source((0..placements.grid_len()).map(|_| Ok(None)))?;
-        for (cell, row, col, _) in &panels {
-            let slot = row * width + col;
-            *positions.slots.get_mut(cell).expect("collected cell") = slot;
-            positions.cells[slot] = Some(Arc::new(super::strip::FacetSlot::new(cell.clone())));
+        // Keep the old physical row-major occurrence order, without materializing
+        // the Cartesian product. Track coordinates live only on the footprint.
+        if layout == FacetLayout::Grid {
+            panels.sort_unstable_by_key(|(_, row, column, _)| (*row, *column));
         }
-        placements.facets = Some(Arc::new(positions));
-        for (_, row, column, plot) in panels {
-            crate::operation::check()?;
-            placements.insert(
+        positions.cells =
+            collect_source(panels.iter().enumerate().map(|(slot, (cell, _, _, _))| {
+                *positions.slots.get_mut(cell).expect("collected cell") = slot;
+                Ok(Arc::new(super::strip::FacetSlot::new(cell.clone())))
+            }))?;
+        let plots = panels.into_iter().map(|(_, row, column, plot)| {
+            (
                 Footprint {
                     row,
                     column,
                     row_span: 1,
                     column_span: 1,
                 },
-                Payload::Plot(plot),
-            )?;
-        }
+                plot,
+            )
+        });
+        let canvas = Canvas::from_placements(Placements::faceted(height, width, positions, plots)?);
         Faceted { canvas }.facet_scales(FacetScales::Fixed)
     }
 }
@@ -309,9 +306,7 @@ impl Faceted {
         ] {
             if scales != FacetScales::Free && scales != free {
                 let placements = Arc::clone(&self.canvas.placements);
-                let paths = (0..placements.grid_len())
-                    .filter(|&i| placements.plot(i).is_some())
-                    .map(|i| placements.owner_path(i));
+                let paths = (0..placements.grid_len()).map(|i| placements.owner_path(i));
                 self.canvas
                     .declare_range_group(axis, crate::scales::RangeShare::Domain, paths)?;
             }
@@ -354,8 +349,7 @@ impl Faceted {
             let (old, edits) = placements.facet_edit(index);
             edits.reattach(old, &mut plot)?;
         }
-        let footprint = placements.footprint(index).expect("occupied facet");
-        placements.replace(footprint, Payload::Plot(plot))?;
+        placements.replace_facet(index, plot)?;
         Ok(self)
     }
 
@@ -370,13 +364,7 @@ impl Faceted {
     fn targets(&self, target: ViewTarget) -> Result<Vec<usize>> {
         let indices = match target {
             ViewTarget::Facet(cell) => vec![self.index(&PanelPath::root().facet(cell))?],
-            ViewTarget::Each => collect_source(
-                self.positions()
-                    .cells
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, cell)| cell.as_ref().map(|_| Ok(i))),
-            )?,
+            ViewTarget::Each => collect_source((0..self.positions().cells.len()).map(Ok))?,
             ViewTarget::Members(paths) => {
                 let mut result = collect_source(paths.iter().map(|path| self.index(path)))?;
                 if result.is_empty() {
@@ -410,9 +398,7 @@ impl Faceted {
             }
         } else {
             for index in 0..self.positions().cells.len() {
-                if self.positions().cells[index].is_some() {
-                    self.install_guide(index, guide.clone());
-                }
+                self.install_guide(index, guide.clone());
             }
         }
         self

@@ -46,7 +46,10 @@ legend owners and formatter contexts use the original typed keys.
 independent scientific declarations, by move or by `layout::FacetPlotSource`
 snapshot. `layout::FacetLayout::{row,column,wrap}` take single keys; `grid`
 takes crossed cells, with each dimension ordered by first occurrence. Missing
-intersections have no owner. Duplicate cells and shape errors fail on acquisition,
+intersections have no owner. Storage and registration use compact occupied
+slots in physical row-major order, with separate row and column tracks.
+Facet layout reports list only occupied coordinates; ordinary Canvas grids
+still report empty and covered cells. Duplicate cells and shape errors fail on acquisition,
 before scientific preparation, text measurement or numeric callbacks.
 
 The resulting `Faceted` is a scientific root and a mountable Canvas subtree.

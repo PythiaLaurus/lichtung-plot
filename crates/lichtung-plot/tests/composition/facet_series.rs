@@ -70,8 +70,11 @@ fn mounted_facets_preserve_original_keys_occurrences_and_records() -> Result<()>
 fn sparse_grid_shares_only_requested_domains_at_preparation() -> Result<()> {
     let a = Plot::line(N::new("x", [0., 1.]), N::new("y", [1., 2.])).y_limits(0., 3.);
     let b = Plot::line(N::new("x", [7., 9.]), N::new("y", [7., 9.])).y_limits(6., 10.);
-    let grid =
-        Plot::facet_series([(("B", 2), &b), (("A", 1), &a)], FacetLayout::grid())?.size(900, 800);
+    let grid = Plot::facet_series(
+        [(("B", 2), &b), (("A", 1), &a), (("B", 1), &b)],
+        FacetLayout::grid(),
+    )?
+    .size(900, 800);
     assert!(grid.get_panel(&PanelPath::root().facet(("A", 2))).is_err());
     assert!(grid
         .get_panel(&PanelPath::root().facet(FacetCell::single(("A", 1))))
@@ -84,11 +87,27 @@ fn sparse_grid_shares_only_requested_domains_at_preparation() -> Result<()> {
     let frame = grid
         .facet_scales(FacetScales::FreeY)?
         .render_for_picking()?;
+    let cells = frame.output().layout_report()?.grid_cells();
+    assert_eq!(
+        cells
+            .iter()
+            .map(|c| (c.row(), c.column()))
+            .collect::<Vec<_>>(),
+        [(0, 0), (0, 1), (1, 1)]
+    );
     let lower = PanelPath::root().facet(("A", 1));
     let upper = PanelPath::root().facet(("B", 2));
     let left = frame.project_in(&upper, (1., 8.))?.unwrap();
     let right = frame.project_in(&lower, (8., 2.))?.unwrap();
-    assert!(left.0 < right.0 && left.1 < right.1);
+    let corner = frame
+        .project_in(&PanelPath::root().facet(("B", 1)), (1., 8.))?
+        .unwrap();
+    assert!(left.0 < corner.0 && corner.1 < right.1);
+    for (cell, (x, y)) in cells.iter().zip([left, corner, right]) {
+        let rect = cell.allocated();
+        assert!((rect.left()..rect.left() + rect.width()).contains(&x));
+        assert!((rect.top()..rect.top() + rect.height()).contains(&y));
+    }
     Ok(())
 }
 

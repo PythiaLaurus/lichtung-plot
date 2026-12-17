@@ -2571,15 +2571,20 @@ impl Canvas {
     /// panels, reservations, or placement content still fails layout.
     #[must_use]
     pub fn free() -> Self {
+        Self::from_placements(Placements::free())
+    }
+
+    fn from_placements(placements: Placements) -> Self {
+        let (rows, columns) = placements.shape();
         Self {
-            rows: 0,
+            rows,
             guide_text_layouts: [None, None, None],
-            columns: 0,
+            columns,
             row_tracks: TrackDeclarations::empty(),
             column_tracks: TrackDeclarations::empty(),
             x_cuts: Vec::new(),
             y_cuts: Vec::new(),
-            placements: Arc::new(placement::Placements::free()),
+            placements: Arc::new(placements),
             theme: None,
             default_theme: Theme::captured_default(),
             legend_policy: CanvasLegendPolicy::PerPlot,
@@ -2609,36 +2614,7 @@ impl Canvas {
                 "canvas grid rows and columns must both be greater than zero".into(),
             ));
         }
-        let placements = Arc::new(placement::Placements::new(rows, columns)?);
-        Ok(Self {
-            rows,
-            guide_text_layouts: [None, None, None],
-            columns,
-            row_tracks: TrackDeclarations::empty(),
-            column_tracks: TrackDeclarations::empty(),
-            x_cuts: Vec::new(),
-            y_cuts: Vec::new(),
-            placements,
-            theme: None,
-            default_theme: Theme::captured_default(),
-            legend_policy: CanvasLegendPolicy::PerPlot,
-            legend_composition: LegendComposition::Combined,
-            legend_content: crate::guides::LegendContent::default(),
-            root_size: crate::layout::RootRequest::Natural,
-            title: crate::Text::UNSET,
-            subtitle: crate::Text::UNSET,
-            panel_title_alignment: None,
-            panel_subtitle_alignment: None,
-            caption: crate::Text::UNSET,
-            labels: None,
-            category_labels: CanvasCategoryLabels::EveryPlot,
-            column_headers: Vec::new(),
-            row_headers: Vec::new(),
-            row_titles: Vec::new(),
-            range_groups: Arc::new(CanvasRangeGroups::default()),
-            scale_groups: Vec::new(),
-            alignments: None,
-        })
+        Ok(Self::from_placements(Placements::new(rows, columns)?))
     }
 
     /// Construct a zero-based panel grid partitioned by explicit axis cuts.
@@ -3854,8 +3830,7 @@ impl Canvas {
             ));
         }
         if let Some(anchor) = target.placements.anchor(row, column) {
-            let expected = row * target.columns + column;
-            if anchor != expected {
+            if target.placements.grid_coord(anchor) != Some((row, column)) {
                 let footprint = target
                     .placements
                     .footprint(anchor)
@@ -7220,7 +7195,7 @@ impl Canvas {
         request: &crate::text::TextRequestContext<'_, '_>,
         children: &mut crate::decorations::plan::children::ChildPlans,
         round: &crate::layout::kernel::FeedbackRound,
-        requirements: &mut [(usize, usize, EdgeSpaceRequirements)],
+        requirements: &mut [EdgeSpaceRequirements],
         shared_allocation: Option<GuideAllocation>,
     ) -> Result<FitOutcome<()>, Error> {
         Self::update_shared_tick_spans(root, measurement, cells, round)?;
@@ -7278,7 +7253,7 @@ impl Canvas {
             };
             let measured = EdgeSpaceRequirements::measure_header(axes, theme)
                 .map_err(crate::layout::fit::PlanError::into_error)?;
-            let target = &mut requirements[index].2;
+            let target = &mut requirements[index];
             target.left = target.left.max(measured.left);
             target.right = target.right.max(measured.right);
             target.bottom = target.bottom.max(measured.bottom);
@@ -8340,16 +8315,12 @@ impl Canvas {
                 let [left, right, bottom, top] = round.assigned_axis_gutters(&address);
                 let owned = round.insets(&address, FeedbackKind::OwnedInk);
                 let top = top + owned[3];
-                requirements.push((
-                    index / self.columns,
-                    index % self.columns,
-                    EdgeSpaceRequirements {
-                        left,
-                        right,
-                        bottom,
-                        top,
-                    },
-                ));
+                requirements.push(EdgeSpaceRequirements {
+                    left,
+                    right,
+                    bottom,
+                    top,
+                });
             }
             for (group_index, group) in root.canvas_topology().gutter_groups().iter().enumerate() {
                 let address = grid_address.child(
@@ -8366,8 +8337,8 @@ impl Canvas {
                     else {
                         continue;
                     };
-                    requirements[index].2.left = requirements[index].2.left.max(alignment[0]);
-                    requirements[index].2.right = requirements[index].2.right.max(alignment[1]);
+                    requirements[index].left = requirements[index].left.max(alignment[0]);
+                    requirements[index].right = requirements[index].right.max(alignment[1]);
                 }
             }
             if !content_sizing {
@@ -8634,8 +8605,6 @@ impl Canvas {
             });
             let measured_pos = measured.len();
             if is_free.is_none() {
-                let row = index / self.columns;
-                let column = index % self.columns;
                 let requirement = if registered.policy.gutter_owner
                     == crate::orchestrator::registration::GutterOwner::LocalPanel
                 {
@@ -8657,7 +8626,7 @@ impl Canvas {
                         "composed panel is missing its measured axes".into(),
                     ));
                 };
-                grid_requirements.push((row, column, requirement, measured_pos));
+                grid_requirements.push((index, requirement, measured_pos));
             }
             measured.push((index, panel_plan, local));
         }
@@ -8683,12 +8652,10 @@ impl Canvas {
                     };
                     crate::operation::check()?;
                     // Producers follow slot order; covered and vacant cells have no entry.
-                    if let Ok(pos) = grid_requirements
-                        .binary_search_by_key(&index, |(row, column, _, _)| {
-                            row * self.columns + column
-                        })
+                    if let Ok(pos) =
+                        grid_requirements.binary_search_by_key(&index, |&(slot, _, _)| slot)
                     {
-                        let requirement = &grid_requirements[pos].2;
+                        let requirement = &grid_requirements[pos].1;
                         any_grid_member = true;
                         alignment[0] = alignment[0].max(requirement.left);
                         alignment[1] = alignment[1].max(requirement.right);
@@ -8710,8 +8677,7 @@ impl Canvas {
                     }
                 }
             }
-            for (row, column, requirement, measured_pos) in grid_requirements {
-                let index = row * self.columns + column;
+            for (index, requirement, measured_pos) in grid_requirements {
                 let plan = &measured[measured_pos].1;
                 let address = grid_address.child(
                     crate::layout::AddressRole::CanvasCell,

@@ -1344,6 +1344,7 @@ impl LayoutReport {
     }
 
     /// Declared root Canvas cells in row-major order, including holes and coverage.
+    /// Independent facets report only occupied cells with their physical coordinates.
     /// Empty for a standalone Plot.
     pub fn grid_cells(&self) -> &[GridCellReport] {
         &self.grid_cells

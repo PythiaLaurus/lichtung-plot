@@ -1645,7 +1645,7 @@ pub(super) fn minimum(
             .enumerate()
             {
                 let hard_q = required(hard)?;
-                fit::reserve(&mut requirements[axis], 1, "Canvas spanning minimum")?;
+                fit::reserve_growth(&mut requirements[axis], 1, "Canvas spanning minimum")?;
                 requirements[axis].push(GridRequirement {
                     start,
                     span,
@@ -1654,7 +1654,7 @@ pub(super) fn minimum(
                     fill: true,
                     address,
                 });
-                fit::reserve(&mut cut_requirements[axis], 1, "Canvas cut minimum")?;
+                fit::reserve_growth(&mut cut_requirements[axis], 1, "Canvas cut minimum")?;
                 cut_requirements[axis].push(CutRequirement {
                     start,
                     span,
@@ -2143,7 +2143,7 @@ pub(super) fn allocate(
     column_headers: &[CanvasHeader],
     row_headers: &[CanvasHeader],
     row_titles: &[CanvasHeader],
-    gutters: &[(usize, usize, EdgeSpaceRequirements)],
+    gutters: &[EdgeSpaceRequirements],
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
     content: Option<&ContentSizing<'_, '_>>,
@@ -2487,7 +2487,7 @@ fn measure(
     column_headers: &[CanvasHeader],
     row_headers: &[CanvasHeader],
     row_titles: &[CanvasHeader],
-    gutters: &[(usize, usize, EdgeSpaceRequirements)],
+    gutters: &[EdgeSpaceRequirements],
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
     content: Option<&ContentSizing<'_, '_>>,
@@ -2558,7 +2558,7 @@ fn measure_grid(
     column_headers: &[CanvasHeader],
     row_headers: &[CanvasHeader],
     row_titles: &[CanvasHeader],
-    gutters: &[(usize, usize, EdgeSpaceRequirements)],
+    gutters: &[EdgeSpaceRequirements],
     request: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
     content: Option<&ContentSizing<'_, '_>>,
@@ -2566,10 +2566,8 @@ fn measure_grid(
     parity: &mut OriginParity,
 ) -> Result<FitOutcome<Measurement>, Error> {
     let (rows, columns) = placements.shape();
-    let count = rows
-        .checked_mul(columns)
-        .ok_or_else(|| Error::Render("Canvas Grid topology overflowed".into()))?;
-    if rows == 0 || columns == 0 || placements.grid_len() != count {
+    let count = placements.grid_len();
+    if rows == 0 || columns == 0 || (!gutters.is_empty() && gutters.len() != count) {
         return Err(Error::Render(
             "Canvas Grid has mismatched declared slots".into(),
         ));
@@ -2653,15 +2651,11 @@ fn measure_grid(
             }
         }
     }
-    for &(row, column, requirement) in gutters {
-        if row >= rows || column >= columns {
-            return Err(Error::Render(
-                "Canvas gutter lies outside its declared Grid".into(),
-            ));
-        }
-        let Some(footprint) = placements.footprint(row * columns + column) else {
+    for (index, requirement) in gutters.iter().enumerate() {
+        let Some(footprint) = placements.footprint(index) else {
             continue;
         };
+        let (row, column) = (footprint.row, footprint.column);
         let end_column = column + footprint.column_span - 1;
         let end_row = row + footprint.row_span - 1;
         column_insets[column][0] = column_insets[column][0].max(required(requirement.left)?);
@@ -3962,28 +3956,26 @@ fn measure_grid(
     }
     crate::layout::fit::reserve(&mut assigned, count, "Canvas assigned owners")?;
 
-    for (row, _) in row_insets.iter().enumerate() {
-        for (column, _) in column_insets.iter().enumerate() {
-            let index = row * columns.len() + column;
-            let footprint = placements.footprint(index);
-            assigned.push(footprint.map(|footprint| {
-                let mut rect = tracks.owner(footprint);
-                if let Some((left, right)) = aligned_x(index) {
-                    rect.x0 = pixels(left);
-                    rect.x1 = pixels(right);
-                }
-                rect
-            }));
-            if content.is_some() {
-                content_insets.push(footprint.map_or([0; 4], |footprint| {
-                    [
-                        column_insets[footprint.column][0],
-                        column_insets[footprint.column + footprint.column_span - 1][1],
-                        row_insets[footprint.row + footprint.row_span - 1][0],
-                        row_insets[footprint.row][1],
-                    ]
-                }));
+    for index in 0..count {
+        check_cancellation(index)?;
+        let footprint = placements.footprint(index);
+        assigned.push(footprint.map(|footprint| {
+            let mut rect = tracks.owner(footprint);
+            if let Some((left, right)) = aligned_x(index) {
+                rect.x0 = pixels(left);
+                rect.x1 = pixels(right);
             }
+            rect
+        }));
+        if content.is_some() {
+            content_insets.push(footprint.map_or([0; 4], |footprint| {
+                [
+                    column_insets[footprint.column][0],
+                    column_insets[footprint.column + footprint.column_span - 1][1],
+                    row_insets[footprint.row + footprint.row_span - 1][0],
+                    row_insets[footprint.row][1],
+                ]
+            }));
         }
     }
     let mut headers = Vec::new();

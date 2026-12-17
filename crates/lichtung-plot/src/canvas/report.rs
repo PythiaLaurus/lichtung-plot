@@ -176,13 +176,12 @@ impl Canvas {
                 self.placements.slots().count(),
             )?;
             for index in 0..grid_count {
-                let row = index / self.columns;
-                let column = index % self.columns;
+                let (row, column) = self.placements.grid_coord(index).expect("grid slot");
                 let slot = self.placements.slot(index);
                 let anchor = self
                     .placements
                     .anchor(row, column)
-                    .map(|owner| (owner / self.columns, owner % self.columns));
+                    .and_then(|owner| self.placements.grid_coord(owner));
                 let state = match &slot {
                     Some(slot) if slot.is_filled() => GridCellState::Filled,
                     Some(slot) if slot.reservation().is_some() => GridCellState::Reserved,
