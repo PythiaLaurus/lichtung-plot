@@ -2797,6 +2797,9 @@ the function. Acquisition, including the returned configuration, completes
 at attachment; `get_panel` snapshots that child. Preflight, display edits,
 feedback, Canvas placement and publication never call the function again.
 Full recipe capture diagnoses the process-local `marginal.top.draw`.
+Explicit `axis_in` and `theme_in` edits targeting Top apply to the mounted
+child. Rebinding retains those parent edits and gives the replacement a
+fresh occurrence identity; references to the previous mount become stale.
 
 The child needs one plotting area and a linear numeric x mapping compatible
 with Joint. Reconcile automatic x extents by union, prefer a common explicit

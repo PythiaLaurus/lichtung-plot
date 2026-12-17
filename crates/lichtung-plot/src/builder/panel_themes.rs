@@ -61,7 +61,21 @@ impl<K: crate::kind::Marker> Plot<K> {
         target: impl Into<ViewTarget>,
         theme: impl Into<Option<Theme>>,
     ) -> Result<Self> {
-        let mut paths = match target.into() {
+        let target = target.into();
+        if self.description.payload.marginal_top.is_some()
+            && crate::plots::marginal::TopPanel::targeted(&target)
+        {
+            let top = self
+                .description
+                .payload_mut()
+                .marginal_top
+                .as_mut()
+                .expect("mounted Top");
+            top.child.payload_mut().theme = theme.into().map(Arc::new);
+            top.theme_edited = true;
+            return Ok(self);
+        }
+        let mut paths = match target {
             ViewTarget::Each => self
                 .description
                 .select_panels(&crate::layout::PanelSelection::new())?,
@@ -94,6 +108,11 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Read the panel's explicit slot, without resolving any parent theme.
     pub fn get_theme_in(&self, panel: &PanelPath) -> Result<Option<&Theme>> {
+        if let Some(top) = &self.description.payload.marginal_top {
+            if crate::plots::marginal::TopPanel::is_top(panel) {
+                return Ok(top.child.theme_spec());
+            }
+        }
         self.description
             .validate_panel_paths(std::slice::from_ref(panel), PanelEdit::Theme)?;
         Ok(self.description.payload.panel_themes.get(panel))

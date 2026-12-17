@@ -17,13 +17,16 @@ pub(super) fn link_top(
 ) -> Result<()> {
     let (parents, children) = registry.panels.split_at_mut(child);
     let top = &mut children[0];
-    let spec = top.source.x_axis_spec();
+    let (spec, ..) = top
+        .source
+        .effective_primary_axis_spec(0, None, &top.scope.local_panel_path());
     let child_x = &mut top.axes.as_mut().expect("prepared Top axes").sources_mut()[0];
     if !matches!(
         child_x.witness.space,
         AxisSpace::Continuous(AxisScale::Linear)
     ) || child_x.temporal.is_some()
         || !top.source.coordinates_spec().is_cartesian()
+        || !matches!(spec.scale, AxisScale::Linear)
         || spec.reversed
         || !spec.breaks.is_empty()
     {
@@ -32,6 +35,10 @@ pub(super) fn link_top(
         ));
     }
     let joint = &mut parents[parent];
+    let (central, ..) =
+        joint
+            .source
+            .effective_primary_axis_spec(0, None, &joint.scope.local_panel_path());
     let joint_x = &mut joint
         .axes
         .as_mut()
@@ -40,7 +47,7 @@ pub(super) fn link_top(
     let joint_window = joint_x
         .canvas
         .as_ref()
-        .map_or(joint.source.x_axis_spec().window, |axis| axis.window);
+        .map_or(central.window, |axis| axis.window);
     let (extent, provenance) = match (joint_window, spec.window) {
         (Some(a), Some(b)) if a.pair() != b.pair() => {
             return Err(Error::Data(

@@ -4,7 +4,7 @@ use super::Plot;
 use crate::{
     data::{IntoPanelDraw, SourceRows},
     kind::{MappedMarginal, Marginal, MarginalFamily},
-    layout::{MarginalRegion, PanelPath},
+    layout::PanelPath,
     plots::marginal::TopPanel,
     CategoryValues, Error, Result,
 };
@@ -38,18 +38,20 @@ impl<K: MarginalFamily> Plot<K> {
 }
 
 impl Plot<MappedMarginal> {
-    fn rebind(mut self, edit: impl FnOnce(Plot<Marginal>) -> Plot<Marginal>) -> Result<Self> {
-        let top = self
+    fn rebind(self, edit: impl FnOnce(Plot<Marginal>) -> Plot<Marginal>) -> Result<Self> {
+        let draw = self
             .description
-            .payload_mut()
+            .payload
             .marginal_top
-            .take()
-            .expect("mapped Marginal owns its Top declaration");
+            .as_ref()
+            .expect("mapped Marginal owns its Top declaration")
+            .draw
+            .clone();
         let base = Plot {
             description: self.description,
             marker: PhantomData,
         };
-        edit(base).top(top.draw)
+        edit(base).top(draw)
     }
 
     /// Rebuild the mounted drawing with the given parent observation IDs.
@@ -84,7 +86,7 @@ impl Plot<MappedMarginal> {
 
     /// Snapshot an independently owned scientific child without rerunning its draw.
     pub fn get_panel(&self, panel: &PanelPath) -> Result<Plot> {
-        let [crate::layout::PanelStep::Marginal(MarginalRegion::Top)] = panel.steps() else {
+        if !TopPanel::is_top(panel) {
             return Err(Error::Data(
                 format!("no mounted Marginal child at {panel:?}").into(),
             ));

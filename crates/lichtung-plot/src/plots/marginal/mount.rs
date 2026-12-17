@@ -16,9 +16,25 @@ pub(crate) struct TopPanel {
     pub(crate) draw: PanelDraw,
     pub(crate) child: PlotDescription,
     pub(crate) identity: InstanceId,
+    // Only edits installed by the parent survive regeneration. The draw
+    // supplies its own axes, layers and theme afresh on every binding.
+    pub(crate) axis_edits: usize,
+    pub(crate) theme_edited: bool,
 }
 
 impl TopPanel {
+    pub(crate) fn is_top(path: &PanelPath) -> bool {
+        matches!(
+            path.steps(),
+            [crate::layout::PanelStep::Marginal(MarginalRegion::Top)]
+        )
+    }
+
+    pub(crate) fn targeted(target: &crate::elements::ViewTarget) -> bool {
+        matches!(target, crate::elements::ViewTarget::Members(paths)
+            if !paths.is_empty() && paths.iter().all(Self::is_top))
+    }
+
     pub(crate) fn bind(chart: &PlotDescription, draw: PanelDraw) -> Result<Box<Self>> {
         let path = PanelPath::root().marginal(MarginalRegion::Top);
         let panel = Self::project(chart, &draw, &path).map_err(|error| {
@@ -28,7 +44,7 @@ impl TopPanel {
             }
             error
         })?;
-        let child = draw.generate(&panel)?.into_description();
+        let mut child = draw.generate(&panel)?.into_description();
         if !child.is_single_scientific_area() {
             return Err(Error::Data(
                 "marginal.top requires a child with one measurement x axis".into(),
@@ -37,7 +53,31 @@ impl TopPanel {
         child
             .validate_value_alignment()
             .map_err(|e| e.with_prefix("marginal.top"))?;
+        let mut axis_edits = 0;
+        let mut theme_edited = false;
+        if let Some(previous) = &chart.payload.marginal_top {
+            theme_edited = previous.theme_edited;
+            if theme_edited {
+                child
+                    .payload_mut()
+                    .theme
+                    .clone_from(&previous.child.payload.theme);
+            }
+            axis_edits = previous.axis_edits;
+            let axes = previous.child.local_axis_overrides_spec();
+            for (target, axis, options) in &axes[axes.len() - axis_edits..] {
+                crate::builder::validate_axis_in_entry(&child, target, axis, options)
+                    .map_err(|e| e.with_prefix("marginal.top"))?;
+                child.payload_mut().local_axis_overrides.push((
+                    target.clone(),
+                    axis.clone(),
+                    options.clone(),
+                ));
+            }
+        }
         Ok(Box::new(Self {
+            axis_edits,
+            theme_edited,
             draw,
             child,
             identity: InstanceId::new(),

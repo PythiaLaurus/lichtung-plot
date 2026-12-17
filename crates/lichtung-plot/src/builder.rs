@@ -1199,6 +1199,25 @@ impl<K: crate::kind::Marker> Plot<K> {
         axis: crate::coordinates::AxisRef,
         edit: crate::coordinates::AxisOptions,
     ) -> crate::Result<Self> {
+        if self.description.payload.marginal_top.is_some()
+            && crate::plots::marginal::TopPanel::targeted(&target)
+        {
+            let top = self
+                .description
+                .payload_mut()
+                .marginal_top
+                .as_mut()
+                .expect("mounted Top");
+            let local = crate::elements::ViewTarget::Each;
+            validate_axis_in_entry(&top.child, &local, &axis, &edit)
+                .map_err(|e| e.with_prefix("marginal.top"))?;
+            top.child
+                .payload_mut()
+                .local_axis_overrides
+                .push((local, axis, edit));
+            top.axis_edits += 1;
+            return Ok(self);
+        }
         validate_axis_in_entry(&self.description, &target, &axis, &edit)?;
         self.description
             .payload_mut()

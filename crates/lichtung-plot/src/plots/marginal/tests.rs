@@ -355,3 +355,55 @@ fn top_rebinds_now_and_never_during_publication() -> crate::Result<()> {
     assert_eq!(calls.lock().unwrap().len(), 5);
     Ok(())
 }
+
+#[test]
+fn top_axis_edits_follow_the_child_and_share_only_measurement_x() -> crate::Result<()> {
+    use crate::{
+        coordinates::{AxisOptions, AxisRef},
+        data::{PanelData, SourceRows},
+        elements::{ElementQuery, LayerSlot, ViewTarget},
+        plots::HistogramInput,
+        stats::HistogramBins,
+        NumericValues, Theme,
+    };
+    let top = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
+    let joint = layout::PanelPath::root().marginal(layout::MarginalRegion::Joint);
+    let target = ViewTarget::panel(top.clone());
+    let plot = Plot::marginal(
+        NumericValues::new("x", [0., 1., 3., 4.]),
+        NumericValues::new("y", [10., 20., 20., 40.]),
+    )
+    .top(|s: &PanelData| {
+        Ok(Plot::histogram(HistogramInput::samples(s.value()?))
+            .bins(HistogramBins::Count(2))
+            .title("Observations"))
+    })?
+    .theme_in(target.clone(), Theme::publication())?
+    .axis_in(
+        target.clone(),
+        AxisRef::X,
+        AxisOptions::new().limits(-2., 6.)?,
+    )?
+    .axis_in(target, AxisRef::Y, AxisOptions::new().limits(0., 8.)?)?;
+    let reference = plot.element_ref(
+        ElementQuery::root()
+            .panel(top.clone())
+            .slot(LayerSlot::Primary),
+    )?;
+    let plot = plot.source_rows(SourceRows::new([5, 6, 7, 8])?)?;
+    assert!(plot.read_element(&reference).is_err());
+    assert!(plot.get_theme_in(&top)?.is_some());
+    let frame = plot.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let area = report.rect(&layout::RectRef::plot_area(&top))?;
+    let point = frame.project_in(&top, (0., 2.))?.unwrap();
+    assert!((point.0 - (area.left() + area.width() / 4.)).abs() < 1. / 1024.);
+    assert!((point.1 - (area.top() + area.height() * 0.75)).abs() < 1. / 1024.);
+    assert_eq!(
+        point.0.to_bits(),
+        frame.project_in(&joint, (0., 20.))?.unwrap().0.to_bits()
+    );
+    let err = plot.x_limits(0., 4.).preflight().unwrap_err();
+    assert!(err.to_string().contains("marginal.top"), "{err}");
+    Ok(())
+}
