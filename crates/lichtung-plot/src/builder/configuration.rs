@@ -1,3 +1,4 @@
+use super::panel_selection::PanelTarget;
 use super::Plot;
 use crate::coordinates::AxisTickPolicy;
 use crate::formatting::{Labels, NumericTarget};
@@ -1567,13 +1568,19 @@ impl<K: crate::kind::Marker> Plot<K> {
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
     ) -> crate::Result<Self> {
         let component = item.try_into().map_err(Into::into)?;
-        let target = component.target;
-        if !matches!(
-            component.kind,
-            super::description::PlotComponentKind::GridLines { .. }
-                | super::description::PlotComponentKind::Placement(_)
-        ) {
-            self.description.validate_rail_target(target.as_ref())?;
+        let target = component
+            .target
+            .map(|target| PanelTarget::new(&self.description, target, "Plot component rail"))
+            .transpose()?;
+        if target.is_none()
+            && !matches!(
+                component.kind,
+                super::description::PlotComponentKind::GridLines { .. }
+                    | super::description::PlotComponentKind::Placement(_)
+            )
+        {
+            self.description
+                .validate_destination(None, "Plot component rail")?;
         }
         match component.kind {
             super::description::PlotComponentKind::GridLines {
@@ -1751,7 +1758,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         declaration: crate::Element,
         options: crate::layout::ComponentOptions,
-        target: Option<crate::elements::ViewTarget>,
+        target: Option<PanelTarget>,
     ) -> crate::Result<Self> {
         let source = crate::data::source::source_arc(
             crate::canvas::element_panel::ElementPanelSource::from_component(declaration),
@@ -1781,7 +1788,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         declaration: crate::composition::PlotFixedSource,
         options: crate::layout::ComponentOptions,
-        target: Option<crate::elements::ViewTarget>,
+        target: Option<PanelTarget>,
     ) -> crate::Result<Self> {
         let payload = self.description.payload_mut();
         reserve_components(&mut payload.fixed_components, &mut payload.component_order)?;
@@ -1804,7 +1811,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         declaration: super::description::PlotTextDeclaration,
         options: crate::layout::ComponentOptions,
-        target: Option<crate::elements::ViewTarget>,
+        target: Option<PanelTarget>,
     ) -> crate::Result<Self> {
         let source =
             crate::data::source::source_arc(super::description::PlotTextSource::new(declaration))?;
@@ -1828,7 +1835,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         mut declaration: super::description::PlotGuideDeclaration,
         options: crate::layout::ComponentOptions,
-        target: Option<crate::elements::ViewTarget>,
+        target: Option<PanelTarget>,
     ) -> crate::Result<Self> {
         if let Some(axis) = declaration.axis_source_mut() {
             if let Some(reference) = axis.borrowed_ref() {

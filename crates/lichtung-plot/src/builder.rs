@@ -976,7 +976,6 @@ impl<K: crate::kind::Marker> Plot<K> {
         let rect = rect.into();
         let child = child.into().into_description();
         self.description.validate_inset_attachment(&child)?;
-        self.description.validate_inset_options(&options)?;
         self.description.push_inset(child, rect, options)?;
         Ok(self)
     }

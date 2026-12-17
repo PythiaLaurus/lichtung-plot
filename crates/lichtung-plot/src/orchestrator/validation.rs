@@ -46,7 +46,7 @@ impl PlotDescription {
         Ok(())
     }
 
-    fn validate_inset_window_options(
+    pub(crate) fn validate_inset_window_options(
         &self,
         source_window: Option<&crate::coordinates::AxisWindow2D>,
     ) -> Result<(), Error> {
@@ -137,14 +137,6 @@ impl PlotDescription {
         Ok(())
     }
 
-    pub(crate) fn validate_inset_options(
-        &self,
-        options: &crate::InsetOptions,
-    ) -> Result<(), Error> {
-        self.validate_inset_target(options.get_target())?;
-        self.validate_inset_window_options(options.source_window.as_ref())
-    }
-
     pub(crate) fn validate_configuration(&self, kind: PlotKind) -> Result<(), Error> {
         self.validate_mounted_configuration(kind, None)
     }
@@ -178,7 +170,7 @@ impl PlotDescription {
             }
             plot.validate_own_configuration(plot_kind, if is_child { None } else { mounted })?;
             for inset in plot.insets_spec().iter().rev() {
-                plot.validate_inset_target(inset.target.as_ref())?;
+                plot.validate_destination(inset.target.as_ref(), "inset")?;
                 plot.validate_inset_window_options(inset.source_window.as_ref())?;
                 for child in inset.edits.values() {
                     crate::operation::check()?;
@@ -336,7 +328,7 @@ impl PlotDescription {
                 entry,
                 ComponentOrder::GridLines(_) | ComponentOrder::Placement(_)
             ) {
-                self.validate_rail_target(self.rail_target(entry))?;
+                self.validate_destination(self.rail_target(entry), "Plot component rail")?;
             }
         }
         if !self.floating_components_spec().is_empty() {

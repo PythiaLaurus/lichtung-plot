@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::panel_selection::PanelTarget;
 use super::{
     Arc, AuthoredAxisSpec, BarPointLayer, BarSpacing, BooleanValues, Bounds, CategoryOrders,
     CategoryValues, FacetSpec, GuideSpec, HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins,
@@ -1284,7 +1285,7 @@ impl TryFrom<&PlotComponentRef<'_>> for PlotComponent {
 
 #[derive(Clone)]
 pub(crate) struct PlotElementComponent {
-    pub(crate) target: Option<crate::elements::ViewTarget>,
+    pub(crate) target: Option<PanelTarget>,
     pub(crate) source: std::sync::Arc<crate::canvas::element_panel::ElementPanelSource>,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
@@ -1292,7 +1293,7 @@ pub(crate) struct PlotElementComponent {
 
 #[derive(Clone)]
 pub(crate) struct PlotFixedComponent {
-    pub(crate) target: Option<crate::elements::ViewTarget>,
+    pub(crate) target: Option<PanelTarget>,
     pub(crate) source: crate::composition::PlotFixedSource,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
@@ -1336,7 +1337,7 @@ impl PlotTextSource {
 
 #[derive(Clone)]
 pub(crate) struct PlotTextComponent {
-    pub(crate) target: Option<crate::elements::ViewTarget>,
+    pub(crate) target: Option<PanelTarget>,
     pub(crate) source: std::sync::Arc<PlotTextSource>,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
@@ -1385,7 +1386,7 @@ impl PlotGuideDeclaration {
 
 #[derive(Clone)]
 pub(crate) struct PlotGuideComponent {
-    pub(crate) target: Option<crate::elements::ViewTarget>,
+    pub(crate) target: Option<PanelTarget>,
     pub(crate) source: Arc<PlotGuideDeclaration>,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
@@ -1491,7 +1492,7 @@ impl SharedPayload {
             ComponentOrder::Element(index) => {
                 let component = self.element_components.get(index)?;
                 Some(PlotComponentRef {
-                    target: component.target.as_ref(),
+                    target: component.target.as_ref().map(PanelTarget::declaration),
                     kind: PlotComponentRefKind::Element {
                         declaration: component.declaration(),
                         side: component.side,
@@ -1506,7 +1507,7 @@ impl SharedPayload {
             ComponentOrder::Fixed(index) => {
                 let component = self.fixed_components.get(index)?;
                 Some(PlotComponentRef {
-                    target: component.target.as_ref(),
+                    target: component.target.as_ref().map(PanelTarget::declaration),
                     kind: PlotComponentRefKind::Fixed {
                         declaration: component,
                     },
@@ -1527,14 +1528,14 @@ impl SharedPayload {
                     },
                 };
                 Some(PlotComponentRef {
-                    target: component.target.as_ref(),
+                    target: component.target.as_ref().map(PanelTarget::declaration),
                     kind,
                 })
             }
             ComponentOrder::Guide(index) => {
                 let component = self.guide_components.get(index)?;
                 Some(PlotComponentRef {
-                    target: component.target.as_ref(),
+                    target: component.target.as_ref().map(PanelTarget::declaration),
                     kind: PlotComponentRefKind::Guide {
                         declaration: &component.source,
                         side: component.side,
@@ -1589,8 +1590,7 @@ pub(crate) struct PlotDescription {
 /// One snapshotted child plot placed inside its parent's scientific plot area.
 #[derive(Clone)]
 pub(crate) struct PlotInset {
-    members: Option<Arc<std::collections::HashSet<crate::layout::FacetCell>>>,
-    pub(crate) target: Option<crate::elements::ViewTarget>,
+    pub(crate) target: Option<PanelTarget>,
     // Only edited occurrences own a different child declaration.
     pub(crate) edits: std::collections::HashMap<crate::layout::FacetCell, PlotDescription>,
     pub(crate) rect: crate::layout::LayoutRect,
@@ -1605,11 +1605,7 @@ impl PlotInset {
         &self,
         cell: Option<&crate::layout::FacetCell>,
     ) -> Option<&PlotDescription> {
-        if let Some(members) = &self.members {
-            if !members.contains(cell?) {
-                return None;
-            }
-        } else if !self
+        if !self
             .target
             .as_ref()
             .map_or_else(|| cell.is_none(), |target| target.matches_plot_panel(cell))
@@ -2083,6 +2079,13 @@ impl PlotDescription {
         rect: crate::layout::LayoutRect,
         options: crate::InsetOptions,
     ) -> Result<(), crate::Error> {
+        let target = if let Some(target) = options.target {
+            Some(PanelTarget::new(self, target, "inset")?)
+        } else {
+            self.validate_destination(None, "inset")?;
+            None
+        };
+        self.validate_inset_window_options(options.source_window.as_ref())?;
         let identity = crate::data::InstanceId::new();
         let root = child.identity.clone();
         let declaring = crate::layout::PanelPath::root();
@@ -2095,30 +2098,10 @@ impl PlotDescription {
                 declaring_panel: &declaring,
             },
         )?;
-        let members = match &options.target {
-            Some(crate::elements::ViewTarget::Members(paths))
-                if self.has_facets() && paths.len() > 1 =>
-            {
-                let mut members = std::collections::HashSet::new();
-                members
-                    .try_reserve(paths.len())
-                    .map_err(|e| crate::Error::Render(format!("inset target index: {e}").into()))?;
-                for path in paths {
-                    crate::operation::check()?;
-                    let [crate::layout::PanelStep::Facet(key)] = path.steps() else {
-                        unreachable!("validated facet path")
-                    };
-                    members.insert(key.clone());
-                }
-                Some(Arc::new(members))
-            }
-            _ => None,
-        };
         let payload = self.payload_mut();
         crate::layout::fit::reserve_growth(&mut payload.insets, 1, "inset declarations")?;
         payload.insets.push(PlotInset {
-            members,
-            target: options.target,
+            target,
             edits: std::collections::HashMap::new(),
             rect,
             child,
@@ -2990,10 +2973,7 @@ impl PlotDescription {
         &self.payload.component_order
     }
 
-    pub(crate) fn rail_target(
-        &self,
-        entry: ComponentOrder,
-    ) -> Option<&crate::elements::ViewTarget> {
+    pub(crate) fn rail_target(&self, entry: ComponentOrder) -> Option<&PanelTarget> {
         match entry {
             ComponentOrder::Element(index) => {
                 self.payload.element_components[index].target.as_ref()
@@ -3021,18 +3001,6 @@ impl PlotDescription {
         };
         self.rail_target(entry)
             .is_some_and(|target| target.matches_plot_panel(Some(cell)))
-    }
-
-    pub(crate) fn validate_rail_target(
-        &self,
-        target: Option<&crate::elements::ViewTarget>,
-    ) -> crate::Result<()> {
-        crate::elements::overlay::validate_annotation_target(
-            self,
-            target,
-            None,
-            "Plot component rail",
-        )
     }
 
     pub(crate) fn selected_rails<'a>(

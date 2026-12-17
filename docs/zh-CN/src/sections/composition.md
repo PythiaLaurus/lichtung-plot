@@ -10,6 +10,13 @@
 单独设置 B 板主题，传入 `None` 恢复继承。条带和绘图区使用单板主题，
 共享标题和板间距仍由父图决定。
 
+要在 B 板右侧预留一条实测边轨，可向 `plot.component_with` 传入
+`ComponentOptions::side(AxisSide::Right).gap(4.)?.target(ViewTarget::facet("B"))`。
+轴可沿用自己的侧别。例如，
+`plot.component_with(Axis::from_panel(PanelPath::root().facet("A"), AxisRef::X), ViewTarget::facet("B"))?`
+在 B 板旁显示 A 板的横轴。供轴路径为根时，每块接收板都借用自己的轴。
+空交叉不能提供轴，也不能挂接边轨。
+
 用 `plot.inset_with(&detail, rect, InsetOptions::default().facet("B"))?`
 把细节图放到 B 板。矩形从 B 板绘图区的左上角量起。要在多块板上放置，
 可用 `.target(cells)` 传入 `select_panels` 选出的板，或用 `.target(ViewTarget::Each)`

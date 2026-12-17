@@ -11,6 +11,13 @@ for key `"B"` there. Panels inherit the effective plot theme. To override one, u
 Passing `None` restores inheritance. The strip and plotting area use the
 panel theme; the shared titles and gaps use the parent plot theme.
 
+To reserve a measured rail beside B, pass
+`ComponentOptions::side(AxisSide::Right).gap(4.)?.target(ViewTarget::facet("B"))`
+to `plot.component_with`. An axis can use its own side: for example,
+`plot.component_with(Axis::from_panel(PanelPath::root().facet("A"), AxisRef::X), ViewTarget::facet("B"))?`
+shows A’s x scale beside B. A root supplier borrows each receiving panel’s own axis.
+Empty intersections can neither supply nor receive a rail.
+
 To add a detail view on B, use
 `plot.inset_with(&detail, rect, InsetOptions::default().facet("B"))?`.
 The rectangle starts at the top left of B’s plotting area. Use
