@@ -290,7 +290,8 @@ impl Canvas {
             }
             steps.push(step);
             if let Some(plot) = canvas.placements.plot(index) {
-                validate_range_owner(plot)?;
+                validate_range_owner(plot)
+                    .map_err(|e| e.with_prefix(&format!("{path:?} {axis:?}")))?;
                 let tail = &path.steps()[depth + 1..];
                 if let Some(spec) = plot.facet_spec() {
                     let [PanelStep::Facet(key)] = tail else {
@@ -457,14 +458,28 @@ impl Canvas {
                     .into(),
                 ));
             };
+            // Only implicit facet domains skip containers without a unique
+            // pair. Explicit Canvas groups still require every named axis.
+            if self.placements.facets.is_some()
+                && self
+                    .placements
+                    .plot(index)
+                    .is_some_and(|plot| !has_range_pair(plot))
+            {
+                continue;
+            }
             members.push(id.clone());
         }
         Ok(members)
     }
 }
 
+pub(super) fn has_range_pair(plot: &crate::builder::PlotDescription) -> bool {
+    plot.kind() != crate::plots::PlotKind::Matrix
+}
+
 pub(super) fn validate_range_owner(plot: &crate::builder::PlotDescription) -> Result<()> {
-    if plot.kind() == crate::plots::PlotKind::Matrix {
+    if !has_range_pair(plot) {
         return Err(Error::Data(
             "Canvas range sharing requires a single axis pair; Matrix owns variable axes".into(),
         ));

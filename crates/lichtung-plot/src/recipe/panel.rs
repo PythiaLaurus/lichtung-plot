@@ -30,17 +30,15 @@ impl PanelRole {
     }
 }
 
-pub(super) fn validate_child(plot: &toml_edit::Item) -> Result<()> {
+pub(super) fn validate_child(plot: &toml_edit::Item) -> Result<PlotKind> {
     let kind = plot
         .get("kind")
         .and_then(toml_edit::Item::as_str)
         .ok_or_else(|| invalid("panel recipe requires a Plot kind"))?;
-    if plot.get("facet").is_some()
-        || matches!(plot_kind(kind)?, PlotKind::Matrix | PlotKind::Marginal)
-    {
-        return Err(invalid("panel recipe requires a single scientific area"));
+    if plot.get("facet").is_some() {
+        return Err(invalid("panel recipe cannot nest a row-faceted plot"));
     }
-    Ok(())
+    plot_kind(kind)
 }
 
 impl PanelRecipe {
@@ -81,7 +79,7 @@ impl PanelRecipe {
             .get("plot")
             .filter(|item| !super::style::is_style(item))
             .ok_or_else(|| invalid("panel draw requires a Full Plot recipe"))?;
-        validate_child(plot)?;
+        let kind = validate_child(plot)?;
 
         // Inventory already propagated each requirement up its reference chain.
         // Adopt only the nearest explicit replacement, never a file default.
@@ -111,7 +109,8 @@ impl PanelRecipe {
                         binding.name()
                     )))
                 })?;
-                check_selection(role, requirement).map_err(|error| requirement.context(error))?;
+                check_selection(kind, role, requirement)
+                    .map_err(|error| requirement.context(error))?;
                 result.push((role, requirement));
             }
         }
@@ -145,6 +144,28 @@ impl PanelRecipe {
                 };
                 for selector in requirement.selectors() {
                     object = object.select(selector)?.value;
+                }
+                if requirement.value_type() == Type::NumericVariables {
+                    let (_, fields) = object.table_fields()?;
+                    let minimum = if requirement.role() == "plot.input.columns.variables" {
+                        2
+                    } else {
+                        1
+                    };
+                    if fields.len() < minimum {
+                        return Err(invalid(format!(
+                            "Matrix requires at least {minimum} selected variables"
+                        )));
+                    }
+                    for field in fields {
+                        if !field.object().numeric_dtype()? {
+                            return Err(invalid(format!(
+                                "Matrix variable {:?} is not numeric",
+                                field.name()
+                            )));
+                        }
+                    }
+                    return Ok(());
                 }
                 let column = object.column()?;
                 if let Some(expected) = requirement.temporal_type() {
@@ -198,8 +219,13 @@ impl PanelRecipe {
     }
 }
 
-fn check_selection(role: PanelRole, requirement: &BindingRequirement) -> Result<()> {
+fn check_selection(
+    kind: PlotKind,
+    role: PanelRole,
+    requirement: &BindingRequirement,
+) -> Result<()> {
     let mut vector = role != PanelRole::Data;
+    let variables = requirement.value_type() == Type::NumericVariables;
     match requirement.value_type() {
         Type::Numeric | Type::Key => {}
         Type::Category
@@ -208,6 +234,10 @@ fn check_selection(role: PanelRole, requirement: &BindingRequirement) -> Result<
         | Type::EstimateStatus
         | Type::RecordId
             if !vector => {}
+        Type::NumericVariables
+            if !vector
+                && kind == PlotKind::Matrix
+                && requirement.role().starts_with("plot.input.") => {}
         expected => {
             return Err(invalid(format!(
                 "panel role {role:?} cannot supply {expected:?}"
@@ -229,7 +259,13 @@ fn check_selection(role: PanelRole, requirement: &BindingRequirement) -> Result<
             }
         }
     }
-    if !vector || requirement.reference.scope.is_some() {
+    if variables {
+        if vector || matches!(requirement.selector(), BindingSelector::Whole) {
+            return Err(invalid(
+                "Matrix requires an explicit column collection on panel role Data",
+            ));
+        }
+    } else if !vector || requirement.reference.scope.is_some() {
         return Err(invalid(format!(
             "panel role {role:?} requires an explicit vector selection"
         )));

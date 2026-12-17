@@ -165,6 +165,18 @@ pub(crate) struct ScatterPointMeta {
 }
 
 impl ScatterPointMeta {
+    pub(crate) fn paired(
+        source: &crate::builder::PlotDescription,
+        x: &crate::NumericValues,
+        y: &crate::NumericValues,
+        slot: usize,
+    ) -> Self {
+        let id = source.source_row_map().and_then(|ids| ids.get(slot));
+        Self::row(slot, id)
+            .with_group(crate::elements::ops::primary_row_group_key(source, slot))
+            .with_data_pos(x.get(slot).flatten().zip(y.get(slot).flatten()))
+    }
+
     #[must_use]
     pub(crate) const fn row(row_slot: usize, row_id: Option<usize>) -> Self {
         Self {

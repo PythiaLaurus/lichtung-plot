@@ -35,6 +35,18 @@ pub enum Error {
 }
 
 impl Error {
+    pub(crate) fn at_panel(self, operation: &str, path: &crate::layout::PanelPath) -> Self {
+        let mut error = self.with_prefix(&format!("{operation} at {path:?}"));
+        if let Self::Data(d) | Self::Render(d) = &mut error {
+            if d.context().panel().is_none() {
+                *d = d
+                    .clone()
+                    .with_context(d.context().clone().with_panel(path.clone()));
+            }
+        }
+        error
+    }
+
     pub(crate) fn with_prefix(self, prefix: &str) -> Self {
         match self {
             Self::Data(diagnostic) => Self::Data(diagnostic.with_prefix(prefix)),

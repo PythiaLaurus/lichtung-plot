@@ -88,7 +88,16 @@ impl SpanAxis {
                 "FacetSpace requires separable Cartesian axes".into(),
             ));
         }
-        let window = if plot.axes.sources()[side].canvas.is_some() {
+        let axes = plot.axes.coordinate().ok_or_else(|| {
+            Error::Data(
+                format!(
+                    "FacetSpace {name}: Matrix has no unique span at {:?}",
+                    plot.scope.panel_path()
+                )
+                .into(),
+            )
+        })?;
+        let window = if axes.sources()[side].canvas.is_some() {
             groups.expect("mounted range member").extent(plot, side)?
         } else {
             plot.facet_extent(side, feedback)?

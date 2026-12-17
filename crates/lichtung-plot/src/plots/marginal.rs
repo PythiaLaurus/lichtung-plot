@@ -19,6 +19,8 @@
     clippy::unnecessary_cast
 )]
 
+use std::sync::Arc;
+
 use crate::alpha::{
     marks::{
         fill_ink_outset, fill_style, point_ink, push_point, require_aligned_points,
@@ -62,7 +64,8 @@ struct HueGroup {
     y: Vec<f64>,
     // KDE membership exists independently of the optional native points.
     density_slots: Vec<usize>,
-    alphas: Vec<ObservationAlpha>,
+    alphas: Arc<Vec<ObservationAlpha>>,
+    member_rows: Option<Arc<crate::data::SourceRows>>,
     fill_alpha: Option<ResolvedAlpha>,
     bandwidths: [Option<f64>; 2],
 }
@@ -111,7 +114,7 @@ impl PreparedMarginal {
             .get_densities()
             .get_marginal_density();
         for group in &self.groups {
-            for &alpha in &group.alphas {
+            for &alpha in group.alphas.iter() {
                 guide.point(AlphaGlyphRole::Primary, alpha, point.clone(), false)?;
             }
             if group.density_slots.is_empty() {
@@ -275,7 +278,7 @@ fn central_minimum(
                 .x
                 .iter()
                 .zip(&group.y)
-                .zip(&group.alphas)
+                .zip(group.alphas.iter())
                 .map(|((&x, &y), &alpha)| (x, y, alpha)),
         )? {
             let (x, y) = ink.dimensions();
@@ -382,8 +385,10 @@ fn display_maximum(densities: &[Vec<f64>]) -> f64 {
 
 #[derive(Debug)]
 struct MarginalGroupPayload {
+    first_slot: usize,
     point_batches: Vec<(Vec<Point2D>, crate::render::backend::PointStyle)>,
-    source_rows: Vec<usize>,
+    rows: Arc<Vec<ObservationAlpha>>,
+    member_rows: Option<Arc<crate::data::SourceRows>>,
     polygons: [Vec<Point2D>; 2],
     fill: FillStyle,
 }
@@ -510,8 +515,8 @@ impl MarginalPayload {
         };
         round.begin_owner(&panel.address)?;
         for group in &self.groups {
-            for row in &group.source_rows {
-                round.observe_count(*row)?;
+            for row in group.rows.iter() {
+                round.observe_count(row.source_row)?;
             }
         }
         Ok(())
@@ -520,10 +525,11 @@ impl MarginalPayload {
     pub(crate) fn draw(
         &self,
         owner: &layout::PanelPath,
+        source: &PlotDescription,
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
         use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
-        use crate::elements::ElementRole;
+        use crate::elements::{drawn_store::ScatterPointMeta, ElementRole};
         use crate::{
             elements::LayerSlot,
             layout::{MarginalRegion, PaintRole},
@@ -545,7 +551,11 @@ impl MarginalPayload {
             MarginalRegion::Right,
         ]
         .map(|region| owner.clone().marginal(region));
+        let crate::input::PlotInput::Marginal { x, y } = source.input_ref() else {
+            unreachable!("registered Marginal")
+        };
         for group in &self.groups {
+            let key = crate::elements::ops::primary_row_group_key(source, group.first_slot);
             if let StripTrack::Native(panel) = &self.tracks[MarginalStrip::Joint.slot()] {
                 with_paint(
                     backend,
@@ -556,10 +566,18 @@ impl MarginalPayload {
                         with_clip(backend, panel.projection.panel_box(), |backend| {
                             with_mark_tag(
                                 backend,
-                                &PrimaryMarkTag::role(ElementRole::Point).with_panel(joint.clone()),
+                                &PrimaryMarkTag::role(ElementRole::Point)
+                                    .with_panel(joint.clone())
+                                    .with_group(key.clone()),
                                 |b| {
+                                    let mut rows = group.rows.iter();
                                     for (points, style) in &group.point_batches {
-                                        b.draw_scatter(points, style)?;
+                                        let members = crate::data::source::collect_source(
+                                            rows.by_ref().take(points.len()).map(|row| {
+                                                Ok(ScatterPointMeta::paired(source, x, y, row.slot))
+                                            }),
+                                        )?;
+                                        b.draw_scatter_tagged(points, style, &members)?;
                                     }
                                     Ok(())
                                 },
@@ -579,12 +597,13 @@ impl MarginalPayload {
                     Some(LayerSlot::Primary),
                     |backend| {
                         with_clip(backend, panel.projection.panel_box(), |backend| {
-                            with_mark_tag(
-                                backend,
-                                &PrimaryMarkTag::role(ElementRole::DensityFill)
-                                    .with_panel(path.clone()),
-                                |b| b.draw_polygon(&group.polygons[side], &group.fill),
-                            )
+                            let mut tag = PrimaryMarkTag::role(ElementRole::DensityFill)
+                                .with_panel(path.clone())
+                                .with_group(key.clone());
+                            tag.member_rows.clone_from(&group.member_rows);
+                            with_mark_tag(backend, &tag, |b| {
+                                b.draw_polygon(&group.polygons[side], &group.fill)
+                            })
                         })
                     },
                 )?;
@@ -1018,7 +1037,7 @@ pub(crate) fn measure(
                     .x
                     .iter()
                     .zip(&group.y)
-                    .zip(&group.alphas)
+                    .zip(group.alphas.iter())
                     .map(|((&x, &y), &alpha)| (x, y, alpha)),
             )? {
                 point_bounds =
@@ -1028,7 +1047,7 @@ pub(crate) fn measure(
                     source.1 = source.1.max(range.1);
                 }
             }
-            for ((&x, &y), &alpha) in group.x.iter().zip(&group.y).zip(&group.alphas) {
+            for ((&x, &y), &alpha) in group.x.iter().zip(&group.y).zip(group.alphas.iter()) {
                 let (x, y) = joint.projection.project(x, y);
                 push_point(
                     &mut point_batches,
@@ -1106,10 +1125,15 @@ pub(crate) fn measure(
                 .backend_style(color),
         );
         selected.push(MarginalGroupPayload {
+            first_slot: group
+                .density_slots
+                .first()
+                .copied()
+                .or_else(|| group.alphas.first().map(|a| a.slot))
+                .expect("nonempty paired group"),
             point_batches,
-            source_rows: crate::data::source::collect_source(
-                group.alphas.iter().map(|alpha| Ok(alpha.source_row)),
-            )?,
+            rows: group.alphas.clone(),
+            member_rows: group.member_rows.clone(),
             polygons,
             fill,
         });
@@ -1550,8 +1574,13 @@ fn build_groups(
             collapsed: channels.collapsed,
             x,
             y,
+            member_rows: chart
+                .source_row_map()
+                .filter(|_| data.source_resources().pick_collector.is_some() && kde.contains(&true))
+                .map(|ids| crate::data::source::source_arc(ids.select(&density_slots)?))
+                .transpose()?,
             density_slots,
-            alphas,
+            alphas: crate::data::source::source_arc(alphas)?,
             fill_alpha: None,
             bandwidths,
         });

@@ -949,7 +949,6 @@ impl<'a> PrimaryOverrideBackend<'a> {
         let local_cell = tag
             .panel_override
             .as_ref()
-            .filter(|_| self.source.kind() == crate::plots::PlotKind::Matrix)
             .map(|panel| panel.local_to(&self.ctx.declaring_panel));
         let facet_panel = local_cell.as_ref().or(self.ctx.local_facet.as_ref());
         let mut rec = crate::elements::ops::resolve_primary_mark_override(

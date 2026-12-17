@@ -1039,6 +1039,7 @@ impl<'a> Resolver<'a> {
                     reference.verbatim_label,
                     &mut self.projection,
                     shared,
+                    self.inputs.panel_only,
                 )
             })
             .map_err(|error| role.context(error))

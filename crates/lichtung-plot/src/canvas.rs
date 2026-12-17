@@ -5014,7 +5014,7 @@ impl Canvas {
                         stack.push(child.as_ref());
                     }
                     Some(placement::Payload::Plot(plot)) => {
-                        if plot.kind() == PlotKind::Marginal {
+                        if plot.kind() == PlotKind::Marginal && canvas.placements.facets.is_none() {
                             return Err(Error::Data(
                                 format!(
                                     "nested Canvas does not support {} plots",
@@ -5682,10 +5682,12 @@ impl Canvas {
                     positions.axes,
                     self.rows,
                     self.columns,
-                    (0..positions.cells.len()).map(|i| {
-                        let rect = self.placements.footprint(i).expect("occupied facet");
-                        (rect.row, rect.column)
-                    }),
+                    (0..positions.cells.len())
+                        .filter(|&i| self.placements.plot(i).is_some_and(ranges::has_range_pair))
+                        .map(|i| {
+                            let rect = self.placements.footprint(i).expect("occupied facet");
+                            (rect.row, rect.column)
+                        }),
                 )
             })
             .transpose()?;
@@ -5797,7 +5799,10 @@ impl Canvas {
             panel.policy.axis_text.tick_labels[1] = self.placements.free_order(index).is_some()
                 || self.category_labels != CanvasCategoryLabels::FirstColumnPerRow
                 || index.is_multiple_of(self.columns);
-            if let Some(edges) = &facet_edges {
+            if let Some(edges) = facet_edges
+                .as_ref()
+                .filter(|_| ranges::has_range_pair(plot))
+            {
                 let rect = self.placements.footprint(index).expect("occupied facet");
                 edges.apply(&mut panel.policy, rect.row, rect.column);
             }
@@ -5909,9 +5914,9 @@ impl Canvas {
             crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
                 panel, resources,
             )?;
+            plot.configured_source_rows()?;
             let family = match plot.kind() {
                 PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
-                    plot.configured_source_rows()?;
                     let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
                         plot,
                         panel.data(resources)?,
@@ -5938,7 +5943,6 @@ impl Canvas {
                     }
                 }
                 PlotKind::Scatter => {
-                    plot.configured_source_rows()?;
                     let (marks, ranges) =
                         crate::plots::scatter::PreparedScatter::new(plot, panel.data(resources)?)?;
                     panel.axes = Some(crate::plots::shared_x::prepare_pair_axes(
@@ -5949,8 +5953,15 @@ impl Canvas {
                     crate::orchestrator::registration::PreparedFamily::Scatter(marks)
                 }
                 _ => {
-                    plot.configured_source_rows()?;
-                    crate::plots::shared_x::prepare_plot_registration(panel, resources)?;
+                    crate::plots::shared_x::prepare_plot_registration(panel, resources).map_err(
+                        |error| {
+                            if panel.scope.numeric_owner.original_facet.is_some() {
+                                error.at_panel("facet", &panel.scope.panel_path())
+                            } else {
+                                error
+                            }
+                        },
+                    )?;
                     panel.family.take().expect("prepared reference family")
                 }
             };

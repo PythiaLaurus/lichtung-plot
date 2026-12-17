@@ -255,18 +255,7 @@ impl PanelDraw {
             Factory::Recipe(recipe) => recipe.build(&panel),
             Factory::Plot(_) => unreachable!("independent plot needs no projection"),
         }
-        .map_err(|error| {
-            let path = panel.path();
-            let mut error = error.with_prefix(&format!("draw at {path:?}"));
-            if let crate::Error::Data(d) | crate::Error::Render(d) = &mut error {
-                if d.context().panel().is_none() {
-                    *d = d
-                        .clone()
-                        .with_context(d.context().clone().with_panel(path.clone()));
-                }
-            }
-            error
-        })?;
+        .map_err(|error| error.at_panel("draw", panel.path()))?;
         crate::operation::check()?;
         Ok(result)
     }

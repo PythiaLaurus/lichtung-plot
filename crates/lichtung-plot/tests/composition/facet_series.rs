@@ -67,6 +67,70 @@ fn mounted_facets_preserve_original_keys_occurrences_and_records() -> Result<()>
 }
 
 #[test]
+fn repeated_facets_pick_real_regions_and_keep_edits_local() -> Result<()> {
+    use lichtung_plot::{elements::ElementEdit, layout::MarginalRegion::Joint};
+
+    let x = N::new("t", [1., 2., 4.]);
+    let y = N::new("v", [10., 13., 11.]);
+    let ids = SourceRows::new([5, 66, 9])?;
+    let matrix = Plot::matrix(vec![x.clone(), y.clone()]).source_rows(ids.clone());
+    let joint = Plot::marginal(x, y).source_rows(ids);
+    let panels = Plot::facet_series(
+        [("M", matrix.erase()), ("J", joint.erase())],
+        FacetLayout::column(),
+    )?
+    .column_order(["J", "M"])?;
+    let canvas = Canvas::grid(2, 1)?
+        .panel(0, 0, &panels)?
+        .panel(1, 0, &panels)?
+        .size(1400, 1100);
+    let region = |row| PanelPath::from((row, 0)).facet("J").marginal(Joint);
+    let points = canvas.element_ref(ElementQuery::root().panel(region(0)))?;
+    let edited = canvas.edit_elements([points.row_id(66)], [ElementEdit::visible(false)])?;
+    let frame = edited.render_for_picking()?;
+    let hits = |p: &PanelPath| frame.hit_test(frame.project_in(p, (2., 13.))?.unwrap());
+    assert!(hits(&region(0))?.is_empty());
+    for path in [
+        region(1),
+        PanelPath::from((0, 0)).facet("M").matrix("t", "v"),
+    ] {
+        let hits = hits(&path)?;
+        assert_eq!(hits[0].panel(), &path);
+        assert_eq!(hits[0].source_rows().unwrap().as_slice(), [66]);
+        edited.element_info(hits[0].element().unwrap().reference().unwrap())?;
+    }
+    Ok(())
+}
+
+#[test]
+fn matrix_never_supplies_a_shared_window_or_track_span() -> Result<()> {
+    use lichtung_plot::{coordinates::AxisRef, layout::FacetSpace};
+    let t = N::new("t", [1., 2., 4.]);
+    let v = N::new("v", [10., 13., 11.]);
+    let a = Plot::matrix(vec![t.clone(), v.clone()]);
+    let b = Plot::marginal(t, v).x_limits(0., 6.);
+    let series = Plot::facet_series(
+        [("A", a.erase()), ("B", b.clone().erase())],
+        FacetLayout::column(),
+    )?;
+    series.preflight()?;
+    let path = PanelPath::root().facet("A");
+    let host = Canvas::grid(1, 1)?.panel(0, 0, &series)?;
+    assert!(host
+        .range_group(AxisRef::X, [PanelPath::from((0, 0)).facet("A")])
+        .is_err());
+    let error = series
+        .clone()
+        .facet_space(FacetSpace::ByXSpan)
+        .preflight()
+        .unwrap_err();
+    assert!(error.to_string().contains("Matrix"));
+    let conflict = series.replace_panel(&path, b.x_limits(0., 9.))?;
+    assert!(conflict.preflight().is_err());
+    conflict.facet_scales(FacetScales::FreeX)?.preflight()
+}
+
+#[test]
 fn sparse_grid_shares_only_requested_domains_at_preparation() -> Result<()> {
     let a = Plot::line(N::new("x", [0., 1.]), N::new("y", [1., 2.])).y_limits(0., 3.);
     let b = Plot::line(N::new("x", [7., 9.]), N::new("y", [7., 9.])).y_limits(6., 10.);

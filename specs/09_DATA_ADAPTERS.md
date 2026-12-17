@@ -1024,14 +1024,18 @@ snapshots the declaration and maps that logical binding to the immutable
 panel projection. `X` and `Y` supply the corresponding numeric or exact
 temporal axis vectors; `Value` supplies a numeric vector. `Data` selects declared fields by original key
 or position in the ordered projection, never by a local alias or display
-label. Only explicit selections ending in a vector are admitted; there is
-no dynamic discovery or access to the parent table. Reference chains may
+label. Select a vector explicitly, or, for Matrix `variables`, `x_vars`
+and `y_vars`, select an ordered collection of numeric columns with
+`keys` or `indices`. Each selected vector keeps its own source slots and
+the panel's original observation slots and IDs. There is no dynamic
+discovery or access to the parent table. Reference chains may
 select from an explicitly mapped binding. A file default never supplies
 missing data. `get_recipe`, `recipe_bindings` and `recipe_requirements`
 expose the inner declaration, mappings and effective typed selection chains
 without evaluating a panel.
 
-`Plot::facet_map` checks the single-area Full Plot, all mappings, required
+`Plot::facet_map` checks the Full Plot (including Matrix or Marginal,
+excluding another row partition), all mappings, required
 fields and role types before mounting children. Each occupied panel and
 new subtotal then runs native construction on its actual members. The
 values keep their original selection, validity and column slots independently
@@ -1772,6 +1776,9 @@ contributions are interleaved, `contribution_slots` lists the first slot
 of each overlay followed by each annotation. Reinstall in slot order,
 remove the individual `removed_overlay_slots` from partially retained draws,
 then apply the actual `layer_draw_order` and portable `element_overrides`.
+For a projected primary, validate `row_slot` against the original slots
+present in the rebound panel and `row_id` against its effective IDs.
+Region selectors stay relative to that child. A missing member is an error.
 Row-ID changes replay partial deletions by ordinal within the draw. If its
 layer count changes, reject the ambiguous edit.
 An unrepresentable function draw fails at its declaration path.

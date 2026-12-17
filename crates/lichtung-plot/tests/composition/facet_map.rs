@@ -287,6 +287,37 @@ fn scatter_recipe_uses_explicit_variables_and_picks_original_records() -> Result
 }
 
 #[test]
+fn matrix_data_selects_original_keys_without_renumbering_rows_or_fitting_masked_cells() -> Result<()>
+{
+    use lichtung_plot::data::DataPayload;
+
+    let t = NumericValues::new("t", [1., 2., 3.]);
+    let v = NumericValues::new("v", [11., 12., 13.]);
+    let recipe = Plot::matrix_pairs(vec![t.clone(), v.clone()], vec![v.clone()])
+        .corner(true)
+        .get_recipe()?;
+    let draw = PanelDraw::recipe(&recipe).bind("variables", PanelRole::Data)?;
+    let inputs = PanelInputs::new()
+        .numeric("obs", v)?
+        .numeric("time", t)?
+        .source_rows(SourceRows::new([99, 77, 66])?)?;
+    let spec = FacetSpec::column(CategoryValues::new("site", ["A", "B", "A"])?);
+    let panels = Plot::facet_map(spec, inputs, draw)?;
+    let a = PanelPath::root().facet("A");
+    let data = panels.get_panel(&a)?.data(DataRole::Variables)?;
+    let DataPayload::Variables(grid) = data.value() else {
+        panic!("Matrix")
+    };
+    assert_eq!(grid.get(&"t".into())?.row_slot(1), Some(2));
+    assert!(panels.data_roles_in(&a.matrix("v", "v")).is_err());
+    let single = PanelPath::root().facet("B").matrix("t", "v");
+    let frame = panels.render_for_picking()?;
+    let hits = frame.hit_test(frame.project_in(&single, (2., 12.))?.unwrap())?;
+    assert_eq!(hits[0].source_rows().unwrap().as_slice(), [77]);
+    Ok(())
+}
+
+#[test]
 fn recipe_checks_fail_before_mount_even_with_a_readable_default() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("scatter.toml");

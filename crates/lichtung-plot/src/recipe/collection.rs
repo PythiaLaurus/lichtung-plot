@@ -92,6 +92,7 @@ impl Rectangle {
         verbatim: bool,
         projection: &mut KeyProjection,
         mut shared: Option<&mut VariableCache>,
+        panel_only: bool,
     ) -> Result<(DataSourceInfo, Vec<NumericValues>)> {
         let (rows, fields) = object.table_fields()?;
         let mut result = Vec::with_capacity(fields.len());
@@ -122,13 +123,18 @@ impl Rectangle {
             } else {
                 field.name().to_owned()
             };
-            let values = column
-                .numeric_values(&token)?
-                .with_source_slots(
+            let values = column.numeric_values(&token)?;
+            let values = if panel_only {
+                // A panel table is a directory of projected vectors, not a
+                // new dense cell domain. Each vector already owns its slots.
+                values
+            } else {
+                values.with_source_slots(
                     self.origin.clone(),
                     (0..rows).map(|row| row * fields.len() + index).collect(),
                 )?
-                .with_field_key(key, field.name());
+            }
+            .with_field_key(key, field.name());
             if let Some(std::collections::hash_map::Entry::Vacant(entry)) = slot {
                 entry.insert(values.clone());
             }

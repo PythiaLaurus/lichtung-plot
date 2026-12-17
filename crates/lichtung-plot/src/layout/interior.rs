@@ -698,7 +698,7 @@ impl SelectedMarkPlan {
         match &self.payload {
             MarkPayload::Line(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Matrix(payload) => return payload.draw(owner, source, backend),
-            MarkPayload::Marginal(payload) => return payload.draw(owner, backend),
+            MarkPayload::Marginal(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Beeswarm(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Heatmap(payload) => return payload.draw(owner, backend),
             _ => {}

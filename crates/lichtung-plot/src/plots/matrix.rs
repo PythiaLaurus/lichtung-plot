@@ -540,14 +540,10 @@ impl MatrixPrimitive {
                     .expect("Matrix variables")
                     .variables();
                 let [x, y] = slots.map(|slot| &variables[slot].values);
-                let members = crate::data::source::collect_source(rows.iter().map(|row| {
-                    let id = source.source_row_map().and_then(|ids| ids.get(row.slot));
-                    Ok(ScatterPointMeta::row(row.slot, id)
-                        .with_group(crate::elements::ops::primary_row_group_key(
-                            source, row.slot,
-                        ))
-                        .with_data_pos(x.get(row.slot).flatten().zip(y.get(row.slot).flatten())))
-                }))?;
+                let members = crate::data::source::collect_source(
+                    rows.iter()
+                        .map(|row| Ok(ScatterPointMeta::paired(source, x, y, row.slot))),
+                )?;
                 with_mark_tag(
                     backend,
                     &PrimaryMarkTag::role(ElementRole::Point).with_panel(panel.clone()),

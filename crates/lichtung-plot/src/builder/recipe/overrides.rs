@@ -6957,7 +6957,7 @@ impl PortableOverrideEntry {
                     ));
                 }
                 let rc = staged_desc.payload.input.len();
-                let sr = staged_desc.payload.source_rows.clone();
+                let sr = staged_desc.source_row_map().cloned();
                 let (_, gkeys) = crate::elements::ops::primary_group_keys(staged_desc);
                 if let Some(role) = sel.role {
                     let rel = sel.panel.as_ref().map_or(&[][..], PanelPath::steps);
@@ -7326,7 +7326,12 @@ impl PortableOverrideEntry {
                     }
                 }
                 ElementSelection::RowSlot(slot) => {
-                    if *slot >= row_count {
+                    let present = if matches!(sel.layer, LayerAddress::Primary) {
+                        staged_desc.observation_index(*slot).is_some()
+                    } else {
+                        *slot < row_count
+                    };
+                    if !present {
                         return Err(Error::Data(
                             format!(
                                 "element_overrides selector row_slot {slot} out of bounds for {row_count} rows"

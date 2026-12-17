@@ -194,7 +194,7 @@ acquisition at that panel. An arbitrary function cannot be recovered from
 a rendered example; portable capture diagnoses `faceted.map.draw`.
 
 Every `IntoPanelDraw` site also takes `Plot<K>` or `&Plot<K>` for any
-`K: kind::Marker`. This captures an independent single-area scientific
+`K: kind::Marker`. This captures an independent scientific
 configuration, including its bindings and observation identities. Each
 target mounts its own editable occurrence. With an existing plot and no
 input columns (`[]`), the dimensions establish the observation count.
@@ -265,12 +265,26 @@ before scientific preparation. The default remains first occurrence.
 Changing display order moves occupied footprints and physical traversal
 together. It preserves acquisition ordinals, root and placement identities,
 typed paths, existing element and data references, and all child and parent
-requests. Shared axes still include all occupied members. Earlier snapshots
-and frozen outputs retain their order. Replacement retires only the replaced
-occurrence.
+requests. Shared axes still include all occupied members exposing that
+direction. Earlier snapshots and frozen outputs retain their order.
+Replacement retires only the replaced occurrence.
 
 The resulting `Faceted` is a scientific root and a mountable Canvas subtree.
-It uses Canvas grid allocation, but the occurrence step is always the original
+An independent or mapped facet can own a complete Matrix or Marginal. A
+row-partitioned plot cannot be partitioned again this way. Acquisition and
+replacement address the whole child; data, elements, picks and results use
+its real regions, e.g. `.facet("A").matrix("t", "v")` or
+`.facet("B").marginal(MarginalRegion::Joint)`. A child snapshot uses the
+same suffix locally. A whole composite is not a single overlay layer.
+
+Fixed and partially shared domains coordinate exposed directions at
+preparation, after order and replacements. Marginal contributes its joint
+x/y pair, including linked strip windows. Matrix contributes neither an
+external pair nor an outer tick edge; its axes remain variable-specific.
+Explicit Canvas groups, facet axis overrides, guides and span sizing that
+require a unique Matrix axis fail at the addressed child.
+
+Faceted uses Canvas grid allocation, but the occurrence step is always the original
 facet cell, never the physical grid coordinate. Mounts prefix the path and
 supply real ancestor identity and theme inheritance. `get_panel` snapshots
 the actual family as `Plot<kind::Any>`; `replace_panel` retires only that
@@ -4203,10 +4217,9 @@ callbacks; a source claimed by ancestor and descendant destinations reports
 both addresses. Cross-level Shared combination remains unsupported and is
 explicitly rejected.
 
-Nested Canvases intentionally reject other unsupported structures at addition or
-preparation time instead of dropping them: Matrix and Marginal plots.
-Canvas recipe
-capture (`Full`, `Layout` and `Style`) and recipe parsing reject
+A nested ordinary Canvas rejects direct Marginal children. A mounted
+`Faceted` subtree retains its own complete Matrix and Marginal children.
+Canvas recipe capture (`Full`, `Layout` and `Style`) and recipe parsing reject
 nested Canvas content explicitly. Scientific `Plot` element discovery,
 readback, atomic editing, replacement, same-panel reordering, removal, and
 `data_roles`/`data` access support full prefixed `PanelPath` selectors across

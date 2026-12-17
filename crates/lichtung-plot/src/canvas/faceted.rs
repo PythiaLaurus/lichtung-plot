@@ -144,12 +144,33 @@ impl FacetPositions {
 
     pub(super) fn validate_axes(&self, index: usize, plot: &PlotDescription) -> Result<()> {
         if let Some(edits) = self.edits.get(&index) {
+            if edits.axes > 0
+                || plot
+                    .added_layers_spec()
+                    .iter()
+                    .any(|entry| edits.owns_annotation(entry.slot) && entry.guide().is_some())
+            {
+                self.require_axes(index, plot)?;
+            }
             let axes = plot.local_axis_overrides_spec();
             for (target, axis, options) in &axes[edits.child_axis_count(plot)?..] {
                 crate::builder::validate_axis_in_entry(plot, target, axis, options).map_err(
                     |e| e.with_prefix(&format!("facet {:?} {axis:?}", self.cells[index].cell)),
                 )?;
             }
+        }
+        Ok(())
+    }
+
+    fn require_axes(&self, index: usize, plot: &PlotDescription) -> Result<()> {
+        if !super::ranges::has_range_pair(plot) {
+            return Err(Error::Data(
+                format!(
+                    "facet {:?}: Matrix has no unique axis pair; address a matrix(x, y) region",
+                    self.cells[index].cell
+                )
+                .into(),
+            ));
         }
         Ok(())
     }
@@ -258,9 +279,9 @@ fn dimension_index(indices: &mut HashMap<FacetKey, usize>, key: &FacetKey) -> Re
 
 fn child_plot(cell: &FacetCell, source: impl FacetPlotSource) -> Result<PlotDescription> {
     let plot = source.into_facet_plot()?.into_description();
-    if !plot.is_single_scientific_area() {
+    if plot.has_facets() {
         return Err(Error::Data(
-            format!("facet {cell:?} requires one scientific plot, not a multi-panel source").into(),
+            format!("facet {cell:?} cannot nest a row-faceted plot").into(),
         ));
     }
     Ok(plot)
@@ -419,13 +440,21 @@ impl Faceted {
     pub fn facet_scales(mut self, scales: FacetScales) -> Result<Self> {
         self.scales = scales;
         self.canvas.clear_range_groups_in_place();
-        for (axis, shared) in [AxisRef::X, AxisRef::Y].into_iter().zip(scales.shared()) {
-            if shared {
-                let placements = Arc::clone(&self.canvas.placements);
-                let paths = (0..placements.grid_len()).map(|i| placements.owner_path(i));
-                self.canvas
-                    .declare_range_group(axis, crate::scales::RangeShare::Domain, paths)?;
-            }
+        // Store dense candidate slots, so reordering or replacing a child does
+        // not stale the group. Registration resolves the actual axis owners.
+        let [x, y] = scales.shared();
+        let count = self.positions().cells.len();
+        let candidates = || collect_source((0..count).map(Ok));
+        if x {
+            self.canvas
+                .commit_x_range_group(crate::scales::RangeShare::Domain, candidates()?)?;
+        }
+        if y {
+            self.canvas.commit_extra_range_group(
+                AxisRef::Y,
+                crate::scales::RangeShare::Domain,
+                candidates()?,
+            )?;
         }
         Ok(self)
     }
@@ -539,7 +568,14 @@ impl Faceted {
     /// Resolve the entire selection before changing any panel.
     #[doc(hidden)]
     pub fn install_guide(&mut self, mut guide: GuideSpec) -> Result<()> {
-        for index in self.annotation_targets(guide.take_target())? {
+        let indices = self.annotation_targets(guide.take_target())?;
+        for &index in &indices {
+            self.positions().require_axes(
+                index,
+                self.canvas.placements.plot(index).expect("occupied facet"),
+            )?;
+        }
+        for index in indices {
             let cell = self.positions().cells[index].cell.as_ref().clone();
             self.edit_at(index, |plot, edits| {
                 edits.annotation_slots.push(plot.payload.next_added_slot);
@@ -589,6 +625,7 @@ impl Faceted {
         let (&last, others) = targets.split_last().expect("nonempty facet target");
         for &index in &targets {
             let plot = self.canvas.placements.plot(index).expect("occupied facet");
+            self.positions().require_axes(index, plot)?;
             crate::builder::validate_axis_in_entry(plot, &ViewTarget::Each, &axis, &edit)
                 .map_err(|err| err.with_prefix(&self.canvas.placements.owner_label(index)))?;
         }
