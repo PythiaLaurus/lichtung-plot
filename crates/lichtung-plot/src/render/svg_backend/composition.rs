@@ -35,9 +35,12 @@ impl SvgOutlineSource {
         &self,
         size: RootSize,
         range: Range<(usize, usize)>,
-    ) -> Result<Vec<u8>, Error> {
+    ) -> Result<String, Error> {
+        // Pick coordinates are already CSS pixels. Physical publication units
+        // must not introduce another root conversion in each alpha fragment.
+        let (width, height) = size.dimensions()?;
         let mut output = WriteBuffer::default();
-        emit_svg_header(&mut output, size)
+        emit_svg_header(&mut output, RootSize::new(width, height))
             .map_err(|_| Error::Render("closed range SVG header emission failed".into()))?;
         let _ = output.write_str("<defs>\n");
         let _ = output.write_str(&self.gradient_defs);
@@ -67,7 +70,7 @@ impl SvgOutlineSource {
         }
         let _ = output.write_str("</svg>\n");
         output.check()?;
-        Ok(output.text.into_bytes())
+        Ok(output.text)
     }
 
     pub(super) fn buffers(&self) -> [&str; 4] {
