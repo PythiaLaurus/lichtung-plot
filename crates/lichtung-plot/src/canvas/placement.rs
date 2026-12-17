@@ -1062,6 +1062,18 @@ impl Placements {
             _ => None,
         }
     }
+    pub(super) fn facet_edit(
+        &mut self,
+        index: usize,
+    ) -> (&mut PlotDescription, &mut super::faceted::PanelEdits) {
+        let owner = self.owners[index].as_mut().expect("occupied facet");
+        let Payload::Plot(plot) = &mut owner.payload else {
+            unreachable!("scientific facet")
+        };
+        let facets = Arc::make_mut(self.facets.as_mut().expect("facet root"));
+        (plot, facets.edits.entry(index).or_default())
+    }
+
     pub fn plot_mut(&mut self, index: usize) -> Option<&mut PlotDescription> {
         match self.payload_mut(index)? {
             Payload::Plot(plot) => Some(plot),

@@ -86,3 +86,71 @@ fn sparse_grid_shares_only_requested_domains_at_preparation() -> Result<()> {
     assert!(left.0 < right.0 && left.1 < right.1);
     Ok(())
 }
+
+#[test]
+fn targeted_edits_follow_the_key_across_replacement_and_mounting() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisOptions, AxisRef},
+        elements::{ElementEdit, ElementRole, GuideSpec, ViewTarget},
+        Theme,
+    };
+    let plot = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [1., 2.]))
+        .default_theme(Theme::publication());
+    let site = PanelPath::root().facet("all");
+    let series = Plot::facet_series([("all", &plot), ("other", &plot)], FacetLayout::column())?
+        .theme_in(site.clone(), Theme::publication())?
+        .axis_in(
+            ViewTarget::facet("all"),
+            AxisRef::X,
+            AxisOptions::default().limits(0., 10.)?,
+        )?
+        .guide(GuideSpec::vertical(8.).facet("all"));
+    let child = series.get_panel(&site)?;
+    assert!(child.get_theme().is_some());
+    child.render()?;
+    let layer = &series.elements(ElementQuery::root().panel(site.clone()))?[1];
+    let leaf = series.element_ref(ElementQuery::children(layer))?;
+    assert_eq!(
+        series
+            .read_element(&leaf)?
+            .get_element()
+            .unwrap()
+            .get_guide()
+            .unwrap()
+            .get_facet(),
+        Some(&FacetCell::single("all"))
+    );
+    let replaced = series
+        .theme_in(ViewTarget::facet("all"), None)?
+        .replace_panel(&site, child)?;
+    let child = replaced.get_panel(&site)?;
+    assert!(child.get_theme().is_none() && child.get_default_theme().is_some());
+    let mounted = Canvas::grid(1, 1)?
+        .panel(0, 0, &replaced)?
+        .size(960, 460)
+        .render_for_picking()?;
+    let mut marks = mounted
+        .elements()
+        .iter()
+        .filter(|e| e.role() == ElementRole::ReferenceLine);
+    assert_eq!(
+        marks.next().unwrap().panel(),
+        &PanelPath::from((0, 0)).facet("all")
+    );
+    assert!(marks.next().is_none());
+    let root = &replaced.elements(ElementQuery::root().panel(site.clone()))?[1];
+    let guide = replaced.element_ref(ElementQuery::children(root))?;
+    let hidden = replaced
+        .edit_elements([guide], [ElementEdit::visible(false)])?
+        .replace_panel(&site, &plot)?;
+    assert!(hidden
+        .render_for_picking()?
+        .elements()
+        .iter()
+        .all(|e| e.role() != ElementRole::ReferenceLine));
+    assert!(hidden
+        .guide(GuideSpec::horizontal(1.).facet("absent"))
+        .preflight()
+        .is_err());
+    Ok(())
+}

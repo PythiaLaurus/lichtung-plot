@@ -8,11 +8,11 @@ use super::{
 };
 use crate::{
     builder::PlotDescription,
-    coordinates::AxisRef,
+    coordinates::{AxisOptions, AxisRef},
     data::{source::collect_source, DataRoleInfo, DataSelector, DataValue},
     elements::{
         ElementEdit, ElementInfo, ElementProperties, ElementQuery, ElementRef, ElementSnapshot,
-        LayerOrder, PickFrame,
+        GuideSpec, LayerOrder, LayerSlot, PickFrame, ViewTarget,
     },
     kind::Marker,
     layout::{FacetCell, FacetKey, FacetScales, PanelPath},
@@ -89,10 +89,115 @@ pub struct Faceted {
 }
 
 /// The layout solver uses physical slots. Only occupied slots are addressable.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct FacetPositions {
     pub(super) slots: HashMap<Arc<FacetCell>, usize>,
     pub(super) cells: Vec<Option<Arc<FacetCell>>>,
+    missing_guide: Option<FacetCell>,
+    pub(super) edits: HashMap<usize, PanelEdits>,
+}
+
+impl FacetPositions {
+    pub(super) fn validate_axes(&self, index: usize, plot: &PlotDescription) -> Result<()> {
+        if let Some(edits) = self.edits.get(&index) {
+            let axes = plot.local_axis_overrides_spec();
+            for (target, axis, options) in &axes[axes.len() - edits.axes..] {
+                crate::builder::validate_axis_in_entry(plot, target, axis, options).map_err(
+                    |e| {
+                        e.with_prefix(&format!(
+                            "facet {:?} {axis:?}",
+                            self.cells[index].as_deref().expect("facet")
+                        ))
+                    },
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_targets(&self) -> Result<()> {
+        if let Some(cell) = &self.missing_guide {
+            return Err(Error::Data(format!("guide: unknown facet {cell:?}").into()));
+        }
+        Ok(())
+    }
+}
+
+/// Ownership boundaries, not copies of the installed declarations. Native
+/// element edits and removals therefore participate in later replacement.
+#[derive(Clone, Default)]
+pub(super) struct PanelEdits {
+    first_guide: Option<usize>,
+    axes: usize,
+    theme: bool,
+}
+
+impl PanelEdits {
+    fn snapshot(&self, mut plot: PlotDescription) -> PlotDescription {
+        if self.first_guide.is_some() || self.axes != 0 {
+            let payload = plot.payload_mut();
+            let axes = &mut payload.local_axis_overrides;
+            axes.truncate(axes.len() - self.axes);
+            if let Some(start) = self.first_guide {
+                let mut removed = std::collections::HashSet::new();
+                payload.added_layers.retain(|entry| {
+                    if entry.slot < start {
+                        return true;
+                    }
+                    crate::elements::ops::collect_added_content_subtree_ids(
+                        &entry.content,
+                        &mut removed,
+                    );
+                    false
+                });
+                payload
+                    .element_overrides
+                    .retain(|key, _| !removed.contains(&key.instance));
+                payload
+                    .layer_draw_order
+                    .retain(|slot| !matches!(slot, LayerSlot::Added(i) if *i >= start));
+            }
+        }
+        plot
+    }
+
+    fn reattach(&mut self, old: &PlotDescription, new: &mut PlotDescription) -> Result<()> {
+        if self.theme {
+            new.payload_mut().theme.clone_from(&old.payload.theme);
+        }
+        if self.axes > 0 {
+            let axes = old.local_axis_overrides_spec();
+            new.payload_mut()
+                .local_axis_overrides
+                .extend_from_slice(&axes[axes.len() - self.axes..]);
+        }
+        if let Some(start) = self.first_guide {
+            self.first_guide = Some(new.payload.next_added_slot);
+            let mut births = HashMap::new();
+            for entry in old.added_layers_spec().iter().filter(|e| e.slot >= start) {
+                crate::operation::check()?;
+                let mut content = entry.content.clone();
+                if let crate::builder::AddedLayerContent::Authored(layer) = &mut content {
+                    layer.refresh_identity(|from, to| {
+                        births.insert(from, to);
+                    });
+                } else {
+                    content.refresh_identity();
+                }
+                new.push_added_content(content)?;
+            }
+            for (key, record) in &old.payload.element_overrides {
+                if let Some(instance) = births.get(&key.instance) {
+                    let mut new_key = key.clone();
+                    new_key.instance.clone_from(instance);
+                    new.payload_mut()
+                        .element_overrides
+                        .insert(new_key, record.clone());
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 fn dimension_index(indices: &mut HashMap<FacetKey, usize>, key: &FacetKey) -> Result<usize> {
@@ -103,12 +208,7 @@ fn dimension_index(indices: &mut HashMap<FacetKey, usize>, key: &FacetKey) -> Re
 
 fn child_plot(cell: &FacetCell, source: impl FacetPlotSource) -> Result<PlotDescription> {
     let plot = source.into_facet_plot()?.into_description();
-    if plot.has_facets()
-        || matches!(
-            plot.kind(),
-            crate::plots::PlotKind::Matrix | crate::plots::PlotKind::Marginal
-        )
-    {
+    if !plot.is_single_scientific_area() {
         return Err(Error::Data(
             format!("facet {cell:?} requires one scientific plot, not a multi-panel source").into(),
         ));
@@ -229,10 +329,15 @@ impl Faceted {
     }
 
     /// Snapshot the plot at an exact facet address, retaining its actual family.
+    /// Parent-owned guides and axis overrides stay on the composite.
     pub fn get_panel(&self, path: &PanelPath) -> Result<Plot> {
         let index = self.index(path)?;
         let source = self.canvas.placements.plot(index).expect("resolved plot");
-        Ok(Plot::from_recipe_description(source.clone()))
+        let mut plot = source.clone();
+        if let Some(edits) = self.positions().edits.get(&index) {
+            plot = edits.snapshot(plot);
+        }
+        Ok(Plot::from_recipe_description(plot))
     }
 
     /// Replace one plot with a fresh occurrence at the same address.
@@ -240,9 +345,130 @@ impl Faceted {
         let index = self.index(path)?;
         let placements = Arc::make_mut(&mut self.canvas.placements);
         let cell = placements.facet_cell(index).expect("resolved facet");
-        let plot = child_plot(cell, source)?;
+        let mut plot = child_plot(cell, source)?;
+        if placements
+            .facets
+            .as_ref()
+            .is_some_and(|f| f.edits.contains_key(&index))
+        {
+            let (old, edits) = placements.facet_edit(index);
+            edits.reattach(old, &mut plot)?;
+        }
         let footprint = placements.footprint(index).expect("occupied facet");
         placements.replace(footprint, Payload::Plot(plot))?;
+        Ok(self)
+    }
+
+    fn positions(&self) -> &FacetPositions {
+        self.canvas
+            .placements
+            .facets
+            .as_deref()
+            .expect("facet root")
+    }
+
+    fn targets(&self, target: ViewTarget) -> Result<Vec<usize>> {
+        let indices = match target {
+            ViewTarget::Facet(cell) => vec![self.index(&PanelPath::root().facet(cell))?],
+            ViewTarget::Each => collect_source(
+                self.positions()
+                    .cells
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, cell)| cell.as_ref().map(|_| Ok(i))),
+            )?,
+            ViewTarget::Members(paths) => {
+                let mut result = collect_source(paths.iter().map(|path| self.index(path)))?;
+                if result.is_empty() {
+                    return Err(Error::Data("empty facet target".into()));
+                }
+                result.sort_unstable();
+                result.dedup();
+                result
+            }
+        };
+        Ok(indices)
+    }
+
+    fn edit_at(&mut self, index: usize, edit: impl FnOnce(&mut PlotDescription, &mut PanelEdits)) {
+        let placements = Arc::make_mut(&mut self.canvas.placements);
+        let (plot, edits) = placements.facet_edit(index);
+        edit(plot, edits);
+    }
+
+    /// Install a native guide in the addressed scientific occurrences.
+    #[must_use]
+    pub fn guide(mut self, guide: GuideSpec) -> Self {
+        if let Some(cell) = guide.get_facet() {
+            if let Some(&index) = self.positions().slots.get(cell) {
+                self.install_guide(index, guide);
+            } else {
+                let placements = Arc::make_mut(&mut self.canvas.placements);
+                Arc::make_mut(placements.facets.as_mut().expect("facet root"))
+                    .missing_guide
+                    .get_or_insert_with(|| cell.clone());
+            }
+        } else {
+            for index in 0..self.positions().cells.len() {
+                if self.positions().cells[index].is_some() {
+                    self.install_guide(index, guide.clone());
+                }
+            }
+        }
+        self
+    }
+
+    fn install_guide(&mut self, index: usize, guide: GuideSpec) {
+        self.edit_at(index, |plot, edits| {
+            edits
+                .first_guide
+                .get_or_insert(plot.payload.next_added_slot);
+            plot.push_guide(guide);
+        });
+    }
+
+    /// Override the selected occurrences' axes, before shared domains are trained.
+    pub fn axis_in(
+        mut self,
+        target: impl Into<ViewTarget>,
+        axis: AxisRef,
+        edit: AxisOptions,
+    ) -> Result<Self> {
+        let targets = self.targets(target.into())?;
+        let (&last, others) = targets.split_last().expect("nonempty facet target");
+        for &index in &targets {
+            let plot = self.canvas.placements.plot(index).expect("occupied facet");
+            crate::builder::validate_axis_in_entry(plot, &ViewTarget::Each, &axis, &edit)
+                .map_err(|err| err.with_prefix(&self.canvas.placements.owner_label(index)))?;
+        }
+        let mut install = |index, axis, edit| {
+            self.edit_at(index, |plot, edits| {
+                plot.payload_mut()
+                    .local_axis_overrides
+                    .push((ViewTarget::Each, axis, edit));
+                edits.axes += 1;
+            });
+        };
+        for &index in others {
+            install(index, axis.clone(), edit.clone());
+        }
+        install(last, axis, edit);
+        Ok(self)
+    }
+
+    /// Set or clear the actual child's explicit theme, retaining its construction default.
+    pub fn theme_in(
+        mut self,
+        target: impl Into<ViewTarget>,
+        theme: impl Into<Option<Theme>>,
+    ) -> Result<Self> {
+        let theme = theme.into().map(Arc::new);
+        for index in self.targets(target.into())? {
+            self.edit_at(index, |plot, edits| {
+                plot.payload_mut().theme.clone_from(&theme);
+                edits.theme = true;
+            });
+        }
         Ok(self)
     }
 

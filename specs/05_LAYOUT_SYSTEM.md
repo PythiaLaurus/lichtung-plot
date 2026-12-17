@@ -56,6 +56,15 @@ supply real ancestor identity and theme inheritance. `get_panel` snapshots
 the actual family as `Plot<kind::Any>`; `replace_panel` retires only that
 occurrence. Neither operation prepares the source or changes frozen output.
 
+`theme_in` sets or clears the actual panel's explicit theme. Clearing recovers
+the live parent chain without changing the captured construction default.
+`axis_in` overrides and parent guides are installed on selected occurrences
+before training. A targeted guide keeps the exact declared cell when read
+back as an element. Replacing the underlying plot reattaches these parent
+requests, including native edits, to the new occurrence. An independent
+`get_panel` snapshot omits parent guides and local axis overrides owned by
+the composite. An invalid guide address fails preparation.
+
 `Fixed` requests both primary raw domains, `FreeX` only y, `FreeY` only x
 and `Free` neither. The normal Canvas Domain protocol checks participating
 axes during preparation, unions automatic bounds and honors a common explicit

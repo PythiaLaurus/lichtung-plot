@@ -16,7 +16,11 @@ impl PlotDescription {
         self.kind() == PlotKind::Forest && self.axis_scale_spec() == AxisScale::Log10
     }
 
-    pub(crate) fn validate_supplemental_configuration(&self, kind: PlotKind) -> Result<(), Error> {
+    pub(crate) fn validate_supplemental_configuration(
+        &self,
+        kind: PlotKind,
+        mounted: Option<&FacetCell>,
+    ) -> Result<(), Error> {
         let non_guide_configured = self.explicit_x_ticks().is_some()
             || self.explicit_y_ticks().is_some()
             || !self.point_layers().is_empty()
@@ -43,6 +47,12 @@ impl PlotDescription {
         // axes, which are resolved only in the panel's measurement pass.
         for (index, guide) in self.guides().enumerate() {
             if let Some(cell) = guide.get_facet() {
+                if let Some(receiving) = mounted {
+                    if receiving != cell {
+                        return Err(Error::Data(format!("guide {index}: target {cell:?} does not match mounted facet {receiving:?}").into()));
+                    }
+                    continue;
+                }
                 let spec = self.facet_spec().ok_or_else(|| {
                     Error::Data(
                         format!("guide {index}: facet {cell:?} requires a faceted host plot")

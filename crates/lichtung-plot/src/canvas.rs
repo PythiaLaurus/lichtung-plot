@@ -5060,11 +5060,26 @@ impl Canvas {
             ));
         }
         self.legend_content.validate()?;
-        let mut plots = self.placements.plots().flatten();
-        while let Some(plot) = plots.next() {
-            let kind = plot.kind();
-            if let Err(error) = plot.validate_configuration(kind) {
-                return Err(Self::prefer_text_diagnostic(error, plots));
+        if let Some(facets) = &self.placements.facets {
+            facets.validate_targets()?;
+        }
+        let mut plots = self.placements.plots().enumerate();
+        while let Some((index, entry)) = plots.next() {
+            let Some(plot) = entry else { continue };
+            let cell = self.placements.facet_cell(index);
+            if let Some(facets) = &self.placements.facets {
+                facets.validate_axes(index, plot)?;
+            }
+            if let Err(error) = plot.validate_mounted_configuration(plot.kind(), cell) {
+                let error = if cell.is_some() {
+                    error.with_prefix(&self.placements.owner_label(index))
+                } else {
+                    error
+                };
+                return Err(Self::prefer_text_diagnostic(
+                    error,
+                    plots.filter_map(|(_, plot)| plot),
+                ));
             }
             crate::layout::interior::CompositionChildPolicy::Canvas.validate_child(plot)?;
             self.validate_shared_child(plot)?;
