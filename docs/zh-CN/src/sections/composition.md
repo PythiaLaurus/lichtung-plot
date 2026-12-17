@@ -320,8 +320,12 @@ plate = out.compose([
 `Canvas.panel(Placement(...))`（`at`、`box`、预留 `slot`）及 `at=`／`box=`
 简写执行同样的实时移动；冻结基图上的 Python 合成通过 `Placement`、`compose`、
 `Output.compose` 与 `Composite.compose` 提供同样的复制，包括链式合成累积有效
-图例（如 2→3→4）且不重跑格式器或构建回调。扁平 `ImageAsset` 基图仍拒绝自动
-路由；配方拒绝手写或路由图例放置。
+图例（如 2→3→4）且不重跑格式器或构建回调。对于 PerPlot 路由，替换仍在解析的
+网格供方会重绑路由并只呈现替换后的新指南一次，而替换或移除被依赖的 Free 供方
+会原子拒绝；Shared 路由属于 Canvas 层级 Shared 图例，不绑定单个供方。Python
+`free_panels()` 只暴露 `name`、`path` 与 `rect`（浮放项为 `None`），不提供
+路由或 `Placement` 声明读回。扁平 `ImageAsset` 基图仍拒绝自动路由；配方拒绝
+手写或路由图例放置。
 
 ```python
 from lichtung_plot import Color

@@ -831,11 +831,19 @@ move the whole effective guide to that free target instead of leaving or
 copying it. `at` keeps natural or configured dimensions and anchor; `box` and
 reserved `slot` reflow the guide unless `fit` is explicit. The source keeps
 its theme, text roles, callbacks and domains, while its original automatic or
-grid position is released. Duplicate claims fail before scientific preparation;
-removing or replacing a source still claimed by a route rejects atomically;
-replacing or removing the destination restores the source's automatic
-placement, and removing source and route together is atomic. `Legend.source`
-and `free_panels()` read back the canonical declaration for reattachment.
+grid position is released. Duplicate claims fail before scientific preparation.
+For PerPlot `from_panel` routes, replacing a grid provider at the same
+still-resolving anchor with `panel(name, replacement, overwrite=True)` rebinds
+the route to the replacement and paints its new guide once; replacing or
+removing a Free provider through `replace_free_panel` / `remove_free_panels`
+rejects atomically while a route depends on it, and removing route and provider
+together is atomic. `shared()` belongs to the Canvas-level Shared legend, not
+one provider, so replacing a contributing grid panel recomputes that guide.
+Replacing or removing the destination restores automatic placement.
+`Legend.source` returns that Legend declaration's own original selector
+(including names, not necessarily canonical); `free_panels()` exposes only
+`FreePanel(name, path, rect)` values with `rect=None` for floating placements
+and does not read back the route or `Placement` declaration.
 
 On a frozen native `Output`, `Placement(Legend.from_panel(...), ...)` /
 `Placement(Legend.shared(), ...)`, `compose`, `output.compose` and

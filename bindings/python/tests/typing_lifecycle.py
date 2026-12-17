@@ -738,7 +738,7 @@ def owner_contract(destination: str) -> None:
     assert_type(canvas.panel(named_route, at=point), Canvas)
     assert_type(canvas.panel(shared_route, box=(0., 0., 40., 20.)), Canvas)
     assert_type(canvas.panel(Placement(named_route, slot=(0, 1))), Canvas)
-    assert_type(canvas.replace_free_panel(PanelPath.root(), named_route), Canvas)
+    assert_type(free.replace_free_panel(panels[3].path, named_route), Canvas)
     assert_type(output.compose(Legend.groups([guide]), at=(0., 0.)), Composite)
     assert_type(output.compose(Text("single"), at=(0., 0.)), Composite)
     assert_type(output.compose([Placement(TextPanel("Heading", "Body"), slot=(0, 1))]), Composite)

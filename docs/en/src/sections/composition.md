@@ -396,8 +396,14 @@ callbacks and domains. Python uses the same live move through editable
 `at=`/`box=` shorthands; frozen Python composition mirrors the copy through
 `Placement`, `compose`, `Output.compose` and `Composite.compose`, including
 chained copies that accumulate effective occurrences (for example 2→3→4)
-without rerunning formatters or build callbacks. Flat `ImageAsset` bases still
-reject automatic routes; recipes reject authored or routed guide placements.
+without rerunning formatters or build callbacks. For PerPlot routes, replacing a
+still-resolving grid provider rebinds the route and renders the replacement's
+new guide once, while replacing or removing a dependent Free provider rejects
+atomically; a Shared route belongs to the Canvas-level Shared legend, not one
+provider. Python `free_panels()` exposes only `name`, `path` and `rect`
+(`None` for floating placements), not a route or `Placement` declaration
+readback. Flat `ImageAsset` bases still reject automatic routes; recipes reject
+authored or routed guide placements.
 
 ```python
 from lichtung_plot import Color

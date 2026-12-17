@@ -315,13 +315,23 @@ authored groups. Automatic routes (`Legend.shared()` and
 guide through `Canvas.panel(Placement(...))` (including `at`, `box` and
 reserved `slot`) and the `at=`/`box=` shorthands, releasing the source's
 automatic position and keeping its real theme, text roles, domains and
-callbacks; duplicate claims fail before scientific preparation, removing or
-replacing a claimed source rejects atomically, and replacing or removing the
-destination restores automatic placement. Frozen-base `Placement`,
-`compose`, `Output.compose` and `Composite.compose` copy the base's effective
-legend following the same native canonical-owner, root-Shared, Marginal/inset,
-reflow and callback-release rules; chained copies accumulate effective
-occurrences (for example 2→3→4) without rerunning callbacks. Flat
+callbacks; duplicate claims fail before scientific preparation. For a PerPlot
+`Legend.from_panel(path)` route, replacing a grid provider at the same
+still-resolving anchor (`panel(name, replacement, overwrite=True)`) rebinds the
+route to the replacement and renders its new guide once; replacing or removing
+a Free provider through `replace_free_panel`/`remove_free_panels` rejects
+atomically while the route depends on it, and removing route and provider
+together is atomic. `Legend.shared()` is a Canvas-level route, not tied to one
+provider, so replacing a contributing grid panel recomputes the Shared guide.
+Replacing or removing the destination restores automatic placement.
+`Legend.source` returns that Legend declaration's own original selector
+(including names, not necessarily canonical); `free_panels()` exposes only
+`FreePanel(name, path, rect)`, with `rect=None` for floating placements, and
+does not read back the route or `Placement` declaration. Frozen-base
+`Placement`, `compose`, `Output.compose` and `Composite.compose` copy the
+base's effective legend following the same native canonical-owner, root-Shared,
+Marginal/inset, reflow and callback-release rules; chained copies accumulate
+effective occurrences (for example 2→3→4) without rerunning callbacks. Flat
 `ImageAsset` bases still reject automatic routes; recipes reject authored or
 routed guide placements.
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center", key_size="native")` wraps a `composition.ImageAsset` directly without creating
