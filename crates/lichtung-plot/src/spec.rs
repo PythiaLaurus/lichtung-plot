@@ -164,6 +164,7 @@ pub enum DataAreaCorner {
 /// Caller-owned text block anchored inside a chart panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlotTextAnnotation {
+    target: Option<crate::elements::ViewTarget>,
     position: crate::text::TextPosition,
     text: crate::Text,
 }
@@ -184,7 +185,38 @@ impl PlotTextAnnotation {
     ) -> Result<Self, crate::Error> {
         let text = text.into();
         text.validate_content("panel text")?;
-        Ok(Self { position, text })
+        Ok(Self {
+            position,
+            text,
+            target: None,
+        })
+    }
+
+    /// Select one original facet key (or crossed pair), including a literal "all".
+    #[must_use]
+    pub fn facet(self, cell: impl Into<crate::layout::FacetCell>) -> Self {
+        self.target(crate::elements::ViewTarget::facet(cell))
+    }
+
+    /// Address one or more plot panels, or explicitly repeat on every facet.
+    #[must_use]
+    pub fn target(mut self, target: impl Into<crate::elements::ViewTarget>) -> Self {
+        self.target = Some(target.into());
+        self
+    }
+
+    /// Borrow the requested target, before selection of individual occurrences.
+    #[must_use]
+    pub const fn get_target(&self) -> Option<&crate::elements::ViewTarget> {
+        self.target.as_ref()
+    }
+
+    /// Validate the destination without measuring text or preparing the plot.
+    pub fn validate_target<K: crate::kind::Marker>(
+        &self,
+        host: &crate::Plot<K>,
+    ) -> crate::Result<()> {
+        crate::elements::overlay::validate_annotation_target(host.description(), self.get_target())
     }
 
     /// Semantic reference that owns this annotation's placement.
@@ -208,8 +240,14 @@ impl PlotTextAnnotation {
         &self.text
     }
 
-    pub(crate) fn into_parts(self) -> (crate::text::TextPosition, crate::Text) {
-        (self.position, self.text)
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        crate::text::TextPosition,
+        crate::Text,
+        Option<crate::elements::ViewTarget>,
+    ) {
+        (self.position, self.text, self.target)
     }
 }
 

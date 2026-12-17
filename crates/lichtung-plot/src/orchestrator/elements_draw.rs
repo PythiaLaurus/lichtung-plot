@@ -410,10 +410,8 @@ impl AuthoredElementsSnapshot {
                 owned_layer = patched;
                 &owned_layer
             };
-            if let Some(target) = &layer.facet_target {
-                if !target.matches_panel(facet_cell, active_panel) {
-                    continue;
-                }
+            if !layer.matches_destination(source, facet_cell, active_panel) {
+                continue;
             }
             // A guide may precede its carrier. Measure only referenced installations
             // early and reuse the same plan at their normal drawing positions.
@@ -2016,12 +2014,10 @@ pub(crate) fn collect_plot_authored_layer_text_requirements(
             if !layer.visible {
                 continue;
             }
-            if let Some(target) = &layer.facet_target {
-                // Subpanel projections are assigned later; the root registration
-                // may represent multiple selected marginal or matrix cells.
-                if !is_subpanel_family && !target.matches_panel(facet_cell, &active_panel) {
-                    continue;
-                }
+            // Marginal and Matrix subregions receive their projections later.
+            if !is_subpanel_family && !layer.matches_destination(source, facet_cell, &active_panel)
+            {
+                continue;
             }
             let mut census = AuthoredTextCensus {
                 registration: plots.map(|regs| &regs[index]),
@@ -8509,6 +8505,9 @@ pub(crate) fn validate_authored_projected_content(
     if !layer.visible {
         return Ok(());
     }
+    if layer.panel_annotation().is_some() {
+        panel_annotation::check_provider(layer, &captured.panel)?;
+    }
     let row_mask = layer.overlay_row_mask.as_deref();
     let mut numeric_rows_allowed = row_mask.is_none();
     if let Some(mask) = row_mask {
@@ -9094,6 +9093,9 @@ impl<'a, 'b> ExternalProjectionCollector<'a, 'b> {
             self.add_transform(transform)
         })?;
         if element.get_at().is_some() {
+            if let Some(layer) = layer {
+                panel_annotation::check_provider(layer, &self.captured.panel)?;
+            }
             let needed = crate::decorations::panel_text::data_axes(element);
             let axes = panel_annotation::axes(layer, element, self.selected.frame_default_axes())?;
             for (side, used) in needed.into_iter().enumerate() {

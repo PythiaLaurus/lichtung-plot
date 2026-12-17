@@ -1999,8 +1999,7 @@ impl Element {
         })
     }
 
-    pub(crate) fn panel_annotation(annotation: crate::elements::PlotTextAnnotation) -> Self {
-        let (position, text) = annotation.into_parts();
+    pub(crate) fn panel_annotation(position: crate::text::TextPosition, text: crate::Text) -> Self {
         Self::new(ElementKind::Text {
             text,
             position: Some(Box::new(position)),
@@ -3516,6 +3515,21 @@ pub(crate) struct AuthoredLayer {
 }
 
 impl AuthoredLayer {
+    pub(crate) fn matches_destination(
+        &self,
+        source: &crate::builder::PlotDescription,
+        facet: Option<&crate::layout::FacetCell>,
+        panel: &crate::layout::PanelPath,
+    ) -> bool {
+        self.facet_target.as_ref().is_none_or(|target| {
+            if self.panel_annotation().is_some() {
+                target.matches_plot_panel(facet.filter(|_| source.has_facets()))
+            } else {
+                target.matches_panel(facet, panel)
+            }
+        })
+    }
+
     pub(crate) fn validate_panel_placement(&self) -> Result<()> {
         if let [element] = self.elements.as_slice() {
             element.validate_guide_placement()?;

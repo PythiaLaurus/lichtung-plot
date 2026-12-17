@@ -220,7 +220,7 @@ impl AddedLayerContent {
         el.get_guide()
     }
 
-    fn is_panel_note(&self) -> bool {
+    pub(crate) fn is_panel_note(&self) -> bool {
         matches!(self, Self::Authored(layer) if layer.panel_annotation().is_some())
     }
 
@@ -2351,6 +2351,11 @@ impl PlotDescription {
                 &crate::elements::Overlay::default(),
             )?;
         }
+        // Standalone placement wrappers resolve the actual supplier later.
+        if self.panel_root.is_none() && content.is_panel_note() && content.facet_target().is_some()
+        {
+            crate::elements::overlay::validate_annotation_target(self, content.facet_target())?;
+        }
         if let Some(name) = content.name() {
             if self
                 .payload
@@ -2374,10 +2379,12 @@ impl PlotDescription {
     }
 
     pub(crate) fn push_panel_annotation(&mut self, annotation: PlotTextAnnotation) {
+        let (position, text, target) = annotation.into_parts();
         let mut layer =
             crate::elements::AuthoredLayer::new(vec![crate::elements::Element::panel_annotation(
-                annotation,
+                position, text,
             )]);
+        layer.facet_target = target;
         // The selected annotation batch owns the panel or figure clip.
         layer.clip = crate::coordinates::DataClip::Visible;
         self.push_annotation_layer(layer);

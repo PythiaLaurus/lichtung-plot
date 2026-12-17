@@ -242,3 +242,56 @@ fn panel_note_direction_uses_the_suppliers_axes_even_at_a_corner() -> Result<()>
     assert!(placed.height() > placed.width());
     Ok(())
 }
+
+#[test]
+fn disjoint_notes_keep_their_declaration_indices_and_targets_on_reuse() -> Result<()> {
+    use lichtung_plot::{elements::ViewTarget, layout::FacetSpec, CategoryValues};
+    let all = PanelPath::root().facet("all");
+    let b = PanelPath::root().facet("B");
+    let host = chart()
+        .facet(FacetSpec::column(CategoryValues::new(
+            "site",
+            ["B", "all"],
+        )?))
+        .size(940, 420);
+    let at = TextPosition::new(
+        TextCoordinate::data(DataCoordinate::numeric(1.5)?),
+        TextCoordinate::data_area_fraction(0.75)?,
+    );
+    let note = |s| PlotTextAnnotation::at(at.clone(), s);
+    let plot = host
+        .clone()
+        .text_annotation(note("first")?.facet("all"))
+        .text_annotation(note("second")?.target(ViewTarget::panel(b.clone())));
+    let out = plot.render()?;
+    assert!(out
+        .text_metrics_in(&b, TextTarget::panel_annotation(0))
+        .is_err());
+    out.text_metrics_in(&b, TextTarget::panel_annotation(1))?;
+    let root = plot.element_ref(
+        ElementQuery::root()
+            .slot(LayerSlot::Added(0))
+            .panel(all.clone()),
+    )?;
+    let leaf = plot.element_ref(ElementQuery::children(&root))?;
+    assert_eq!(
+        out.text_metrics(&leaf)?,
+        out.text_metrics_in(&all, TextTarget::panel_annotation(0))?
+    );
+    let snapshot = plot.read_element(&leaf)?;
+    assert!(chart().add(snapshot.clone()).is_err());
+    let rect = out
+        .layout_report()?
+        .rect(&RectRef::plot_area(all.clone()))?;
+    let pin = Placement::boxed(snapshot.clone(), rect)?.projection_from((&out, b));
+    assert!(pin.external_projection_transform_ids().is_err());
+    let rebound = host.add(snapshot)?.render_for_picking()?;
+    let owners = rebound
+        .elements()
+        .iter()
+        .filter(|e| e.role() == ElementRole::Text)
+        .map(lichtung_plot::elements::PickedElement::panel)
+        .collect::<Vec<_>>();
+    assert_eq!(owners, [&all]);
+    Ok(())
+}

@@ -3013,10 +3013,11 @@ fn read_element_template(
             let text = field::<Text>(t, "text", None)?.require_recipe_content(path)?;
             if kind_str == "text" {
                 if let Some(position) = t.get("text_position") {
-                    Element::panel_annotation(crate::elements::PlotTextAnnotation::at(
+                    text.validate_content("panel text")?;
+                    Element::panel_annotation(
                         crate::text::TextPosition::decode(position, None)?,
                         text,
-                    )?)
+                    )
                 } else {
                     Element::text(text)
                 }
@@ -3428,6 +3429,11 @@ pub(super) fn encode_view_target(vt: &ViewTarget) -> Result<Value> {
             t.insert("cell", cell.portable_value()?);
         }
         ViewTarget::Members(panels) => {
+            for step in panels.iter().flat_map(PanelPath::steps) {
+                if let crate::layout::PanelStep::Facet(cell) = step {
+                    cell.check_portable()?;
+                }
+            }
             t.insert("kind", Value::from("members"));
             t.insert("panels", panels.encode());
         }

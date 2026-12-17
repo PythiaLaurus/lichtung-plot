@@ -8,6 +8,28 @@ use crate::decorations::panel_text::{self, PlotTextAnnotationPlan};
 use crate::layout::fit::{self, FitScope, PlanError};
 use crate::text::position::{Coordinate, Position};
 
+pub(super) fn check_provider(
+    layer: &AuthoredLayer,
+    panel: &crate::layout::PanelPath,
+) -> crate::Result<()> {
+    let Some(target) = &layer.facet_target else {
+        return Ok(());
+    };
+    let facet = panel.steps().iter().rev().find_map(|step| match step {
+        crate::layout::PanelStep::Facet(key) => Some(key),
+        _ => None,
+    });
+    if !target.matches_plot_panel(facet) {
+        return Err(crate::Error::Data(
+            format!(
+                "panel annotation target {target:?} does not match projection_from panel {panel:?}"
+            )
+            .into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn domain(element: &Element) -> StandaloneDomain {
     if panel_text::data_axes(element).contains(&true) {
         StandaloneDomain::Provider

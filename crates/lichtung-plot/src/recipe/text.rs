@@ -4,6 +4,7 @@ use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
     coordinates::{DataAreaCorner, DataCoordinate, DataPosition},
+    elements::ViewTarget,
     plots::LabelEndpoints,
     text::{
         position::{Coordinate, DataValue, Position},
@@ -666,25 +667,65 @@ role_layouts! {
 const ANNOTATION_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<TextPosition>("position"),
     grammar::custom("text", true, Text::recipe_content_schema),
+    grammar::optional::<crate::layout::FacetCell>("facet"),
+    grammar::custom("target", false, |ctx| {
+        grammar::any_of([
+            grammar::choices(&["all"]),
+            grammar::with(
+                grammar::array(ctx.reference::<crate::layout::PanelPath>()),
+                serde_json::json!({"minItems":1}),
+            ),
+        ])
+    }),
 ];
 
 impl Codec for crate::spec::PlotTextAnnotation {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, ANNOTATION_FIELDS)
+        grammar::with(
+            grammar::record(ctx, ANNOTATION_FIELDS),
+            grammar::at_most_one(&["facet", "target"]),
+        )
     }
 
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
+        match self.get_target() {
+            Some(ViewTarget::Facet(cell)) => {
+                fields.insert("facet", cell.encode());
+            }
+            Some(ViewTarget::Each) => {
+                fields.insert("target", "all".into());
+            }
+            Some(ViewTarget::Members(paths)) => {
+                fields.insert("target", paths.encode());
+            }
+            None => {}
+        }
         fields.insert("position", self.position().encode());
         fields.insert("text", self.content().encode());
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, ANNOTATION_FIELDS)?;
-        Self::at(
+        let note = Self::at(
             field(fields, "position", None)?,
             field::<Text>(fields, "text", None)?,
-        )
+        )?;
+        match (fields.get("facet"), fields.get("target")) {
+            (None, None) => Ok(note),
+            (Some(facet), None) => Ok(note.facet(crate::layout::FacetCell::decode(facet, None)?)),
+            (None, Some(target)) if target.as_str() == Some("all") => {
+                Ok(note.target(ViewTarget::Each))
+            }
+            (None, Some(target)) => {
+                Ok(note.target(ViewTarget::members(
+                    Vec::<crate::layout::PanelPath>::decode(target, None)?,
+                )?))
+            }
+            _ => Err(invalid(
+                "panel annotation cannot specify both facet and target",
+            )),
+        }
     }
 }
 

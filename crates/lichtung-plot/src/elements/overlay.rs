@@ -123,13 +123,27 @@ impl ViewTarget {
 
     /// Target a non-empty list of explicit panel paths.
     pub fn members(paths: impl IntoIterator<Item = PanelPath>) -> Result<Self> {
-        let list: Vec<PanelPath> = paths.into_iter().collect();
+        let list = crate::data::source::collect_source(paths.into_iter().map(Ok))?;
         if list.is_empty() {
             return Err(Error::Data(
                 "ViewTarget::members requires at least one PanelPath".into(),
             ));
         }
         Ok(Self::Members(list))
+    }
+
+    /// Match a validated single-area or facet destination relative to its
+    /// declaration, independently of any containing Canvas path.
+    pub(crate) fn matches_plot_panel(&self, facet: Option<&FacetCell>) -> bool {
+        match self {
+            Self::Each => true,
+            Self::Facet(cell) => Some(cell) == facet,
+            Self::Members(paths) => paths.iter().any(|path| match path.steps() {
+                [] => facet.is_none(),
+                [PanelStep::Facet(cell)] => Some(cell) == facet,
+                _ => false,
+            }),
+        }
     }
 
     /// Test whether this target matches the active panel's original facet cell and path.
@@ -368,6 +382,46 @@ pub(crate) fn validate_view_target_against_host(
             Ok(())
         }
     }
+}
+
+/// A panel note has a single anchor rather than a per-row split. On a
+/// Marginal its existing implicit owner is the joint chart.
+pub(crate) fn validate_annotation_target(
+    host: &PlotDescription,
+    target: Option<&ViewTarget>,
+) -> Result<()> {
+    let Some(target) = target else {
+        if host.has_facets() {
+            return Err(Error::Data(
+                "panel annotation requires a facet or explicit target on a faceted plot".into(),
+            ));
+        }
+        return Ok(());
+    };
+    validate_plot_panel_target(host, target, "panel annotation")
+}
+
+/// A plot-local declaration selects its own single plotting area or facet,
+/// never a containing Canvas cell or a subregion of another chart.
+pub(crate) fn validate_plot_panel_target(
+    host: &PlotDescription,
+    target: &ViewTarget,
+    context: &str,
+) -> Result<()> {
+    validate_view_target_against_host_plot(host, target, context)?;
+    if let ViewTarget::Members(paths) = target {
+        for path in paths {
+            if !matches!(
+                (host.has_facets(), path.steps()),
+                (true, [PanelStep::Facet(_)]) | (false, [])
+            ) {
+                return Err(Error::Data(
+                    format!("{context}: expected a plot panel, got {path:?}").into(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Verify that `cell` exists as an actual original facet level/pair in `spec`.

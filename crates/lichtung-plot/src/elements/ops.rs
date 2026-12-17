@@ -4509,7 +4509,13 @@ pub(crate) fn read_element(
             .authored_owner(desc, LayerSlot::Added(slot), layer);
             let data_values = authored_layer_data(layer, &owner);
             let props = element_properties_resolved(desc, placement, &target, &canonical);
-            let bindings = || Arc::new(layer.closed_bindings());
+            let bindings = || {
+                let mut closed = layer.closed_bindings();
+                if layer.panel_annotation().is_some() {
+                    closed.facet_target.clone_from(&layer.facet_target);
+                }
+                Arc::new(closed)
+            };
             let closed_layer = match &desc.panel_root {
                 Some(root) => Arc::clone(root.readback().bindings.get_or_init(bindings)),
                 None => bindings(),
