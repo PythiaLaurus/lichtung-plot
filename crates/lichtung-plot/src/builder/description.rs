@@ -210,6 +210,16 @@ pub(crate) enum AddedLayerContent {
 }
 
 impl AddedLayerContent {
+    fn guide(&self) -> Option<&GuideSpec> {
+        let Self::Authored(layer) = self else {
+            return None;
+        };
+        let [el] = layer.elements.as_slice() else {
+            return None;
+        };
+        el.get_guide()
+    }
+
     fn is_panel_note(&self) -> bool {
         matches!(self, Self::Authored(layer) if layer.panel_annotation().is_some())
     }
@@ -307,6 +317,10 @@ pub(crate) struct AddedLayerEntry {
 }
 
 impl AddedLayerEntry {
+    pub(crate) fn guide(&self) -> Option<&GuideSpec> {
+        self.content.guide()
+    }
+
     pub(crate) fn authored(slot: usize, layer: crate::elements::AuthoredLayer) -> Self {
         Self {
             slot,
@@ -1330,24 +1344,55 @@ pub(crate) struct PlotGuideComponent {
 }
 
 impl SharedPayload {
-    /// The default panel-text pass follows scientific content, including
-    /// content attached later. An explicit sibling order always wins.
-    fn content_position(&self) -> usize {
+    // Dense slots are the common case. Imports, point additions and deletions
+    // can leave holes or assign a slot unrelated to its declaration index.
+    fn added_at(&self, slot: &crate::elements::LayerSlot) -> Option<&AddedLayerEntry> {
+        let crate::elements::LayerSlot::Added(id) = *slot else {
+            return None;
+        };
+        self.added_layers
+            .get(id)
+            .filter(|e| e.slot == id)
+            .or_else(|| self.added_layers.iter().rev().find(|e| e.slot == id))
+    }
+
+    /// Default order: primary marks, bands, reference lines, ordinary added
+    /// content and finally panel notes. Explicit layer orders take precedence.
+    fn content_position(&self, content: Option<&AddedLayerContent>) -> usize {
         use crate::elements::LayerSlot;
-        self.layer_draw_order
-            .iter()
-            .rposition(|slot| {
-                let LayerSlot::Added(id) = slot else {
-                    return true;
-                };
-                !self
-                    .added_layers
+        let order = &self.layer_draw_order;
+        if let Some(content) = content {
+            if content.is_panel_note() {
+                return order.len();
+            }
+            if let Some(guide) = content.guide() {
+                let start = order
                     .iter()
-                    .rev()
-                    .find(|e| e.slot == *id)
-                    .is_some_and(|e| e.content.is_panel_note())
-            })
-            .map_or(0, |pos| pos + 1)
+                    .position(|s| *s == LayerSlot::Primary)
+                    .map_or(0, |i| i + 1);
+                let mut pos = start;
+                while order
+                    .get(pos)
+                    .and_then(|s| self.added_at(s))
+                    .and_then(AddedLayerEntry::guide)
+                    .is_some_and(|g| g.is_band() || !guide.is_band())
+                {
+                    pos += 1;
+                }
+                return pos;
+            }
+        }
+        order
+            .iter()
+            .rposition(|s| !self.added_at(s).is_some_and(|e| e.content.is_panel_note()))
+            .map_or(0, |i| i + 1)
+    }
+
+    fn install_added_entry(&mut self, entry: AddedLayerEntry) {
+        let position = self.content_position(Some(&entry.content));
+        self.layer_draw_order
+            .insert(position, crate::elements::LayerSlot::Added(entry.slot));
+        self.added_layers.push(entry);
     }
 
     fn remap_overrides(
@@ -1574,7 +1619,6 @@ pub(crate) struct SharedPayload {
     pub(super) categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
     pub(crate) waterfall_labels: Option<WaterfallLabels>,
     pub(super) total_format: Option<Arc<NumericFormat>>,
-    pub(super) guides: Vec<GuideSpec>,
     pub(crate) series_key: crate::elements::LayerKey,
     pub(crate) point_labels: Option<Arc<crate::elements::point_labels::BoundLabels>>,
     pub(crate) point_layers: Vec<PointLayer>,
@@ -1889,7 +1933,6 @@ impl PlotDescription {
                 categorical_color_scale: None,
                 waterfall_labels: None,
                 total_format: None,
-                guides: Vec::new(),
                 series_key: crate::elements::LayerKey::Auto,
                 point_labels: None,
                 point_layers: Vec::new(),
@@ -2220,10 +2263,11 @@ impl PlotDescription {
                         + 1
                 }
             }
-        } else if matches!(items.as_slice(), [(content, _)] if content.is_panel_note()) {
-            self.payload.layer_draw_order.len()
         } else {
-            self.payload.content_position()
+            self.payload.content_position(match items.as_slice() {
+                [(content, _)] => Some(content),
+                _ => None,
+            })
         };
 
         // Rebinding can still reject a filtered or invalid dependency after
@@ -2310,32 +2354,34 @@ impl PlotDescription {
         payload.next_added_slot = slot
             .checked_add(1)
             .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
-        let position = if content.is_panel_note() {
-            payload.layer_draw_order.len()
-        } else {
-            payload.content_position()
-        };
-        payload.added_layers.push(AddedLayerEntry { slot, content });
-        payload
-            .layer_draw_order
-            .insert(position, crate::elements::LayerSlot::Added(slot));
+        payload.install_added_entry(AddedLayerEntry { slot, content });
         Ok(slot)
     }
 
-    pub(crate) fn push_panel_annotation(&mut self, annotation: PlotTextAnnotation) {
-        let element = crate::elements::Element::panel_annotation(annotation);
-        let mut layer = crate::elements::AuthoredLayer::new(vec![element]);
+    pub(crate) fn push_panel_annotation(
+        &mut self,
+        annotation: crate::elements::PlotTextAnnotation,
+    ) {
+        let mut layer =
+            crate::elements::AuthoredLayer::new(vec![crate::elements::Element::panel_annotation(
+                annotation,
+            )]);
         // The selected annotation batch owns the panel or figure clip.
         layer.clip = crate::coordinates::DataClip::Visible;
+        self.push_annotation_layer(layer);
+    }
+
+    pub(crate) fn push_guide(&mut self, guide: GuideSpec) {
+        self.push_annotation_layer(crate::elements::AuthoredLayer::new(vec![
+            crate::Element::guide(guide),
+        ]));
+    }
+
+    fn push_annotation_layer(&mut self, layer: crate::elements::AuthoredLayer) {
         let payload = self.payload_mut();
         let slot = payload.next_added_slot;
         payload.next_added_slot = slot.saturating_add(1);
-        payload
-            .added_layers
-            .push(AddedLayerEntry::authored(slot, layer));
-        payload
-            .layer_draw_order
-            .push(crate::elements::LayerSlot::Added(slot));
+        payload.install_added_entry(AddedLayerEntry::authored(slot, layer));
     }
 
     pub(crate) fn push_point_layer(&mut self, layer: PointLayer) {
@@ -2344,7 +2390,7 @@ impl PlotDescription {
         payload.next_added_slot = slot.saturating_add(1);
         payload.point_layers.push(layer);
         payload.point_layer_slots.push(slot);
-        let position = payload.content_position();
+        let position = payload.content_position(None);
         payload
             .layer_draw_order
             .insert(position, crate::elements::LayerSlot::Added(slot));
@@ -2356,7 +2402,7 @@ impl PlotDescription {
         payload.next_added_slot = slot.saturating_add(1);
         payload.bar_point_layers.push(layer);
         payload.bar_point_layer_slots.push(slot);
-        let position = payload.content_position();
+        let position = payload.content_position(None);
         payload
             .layer_draw_order
             .insert(position, crate::elements::LayerSlot::Added(slot));

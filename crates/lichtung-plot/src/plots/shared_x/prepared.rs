@@ -630,7 +630,7 @@ pub(crate) fn finish_panel(
     if let PreparedFamily::Qq(quantiles) = family {
         quantiles.validate_ranges(axes.ranges())?;
     }
-    crate::orchestrator::layers::GuideSnapshot::validate_sources(source, axes.ranges())
+    Ok(())
 }
 
 /// Complete one single-panel scientific occurrence already reserved in its host
@@ -1298,7 +1298,6 @@ pub(crate) fn prepare_plot<'src>(
                     }
                 }
             }
-            crate::orchestrator::layers::GuideSnapshot::validate_sources(source, axes.ranges())?;
         }
     } else if source.kind() == PlotKind::Matrix {
         let (marks, axes, hues) = crate::plots::matrix::prepare_axes(
@@ -2081,49 +2080,13 @@ pub(crate) fn extend_range_with_guides(
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     range: &mut (f64, f64),
 ) -> crate::Result<()> {
-    use crate::elements::{GuideGeometry, GuideRangeEffect, InfiniteLineSpec};
     let mut include = |value: f64| {
         if value.is_finite() {
             range.0 = range.0.min(value);
             range.1 = range.1.max(value);
         }
     };
-    for guide in chart.guides() {
-        if guide.get_range_effect() != GuideRangeEffect::Include {
-            continue;
-        }
-        match *guide.geometry() {
-            GuideGeometry::Horizontal { y } if !is_x => include(y),
-            GuideGeometry::Vertical { x } if is_x => include(x),
-            GuideGeometry::Segment { start, end } => {
-                if is_x {
-                    include(start.0);
-                    include(end.0);
-                } else {
-                    include(start.1);
-                    include(end.1);
-                }
-            }
-            GuideGeometry::XBand { lower, upper } if is_x => {
-                include(lower);
-                include(upper);
-            }
-            GuideGeometry::YBand { lower, upper } if !is_x => {
-                include(lower);
-                include(upper);
-            }
-            GuideGeometry::Infinite {
-                anchor, definition, ..
-            } => {
-                include(if is_x { anchor.0 } else { anchor.1 });
-                if let InfiniteLineSpec::Through(other) = definition {
-                    include(if is_x { other.0 } else { other.1 });
-                }
-            }
-            _ => {}
-        }
-    }
-    // Also include finite numeric coordinates contributed by overlaid/added authored and
+    // Include finite numeric coordinates contributed by overlaid/added authored and
     // native scientific layers assigned to the primary axis (`DomainUse::Include` / `XOnly` / `YOnly`, `B04`).
     let mut acc = None;
     collect_added_layer_numeric_bounds(
@@ -2153,6 +2116,11 @@ fn collect_added_layer_numeric_bounds(
     let active_path = facet_cell.map(|c| crate::layout::PanelPath::root().facet(c.clone()));
     let path_ref = active_path.as_ref().unwrap_or(&default_path);
     for entry in chart.added_layers_spec() {
+        if entry.guide().is_some_and(|guide| {
+            !crate::orchestrator::layers::guide_matches_facet(guide, facet_cell)
+        }) {
+            continue;
+        }
         let content = &entry.content;
         if !content.visible() {
             continue;

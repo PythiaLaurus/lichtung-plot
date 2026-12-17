@@ -59,6 +59,9 @@ pub(crate) fn declares_projection(
             || spec.temporal_window.is_some();
     }
     for entry in source.added_layers_spec() {
+        if entry.guide().is_some() {
+            continue;
+        }
         if present == [true, true] {
             break;
         }
@@ -108,6 +111,10 @@ pub(crate) fn prepare(
     let mut y_cats: Option<Vec<CategoryEntry>> = None;
 
     for entry in source.added_layers_spec() {
+        // References may extend an existing domain below, never supply one.
+        if entry.guide().is_some() {
+            continue;
+        }
         match &entry.content {
             crate::builder::AddedLayerContent::Authored(layer) => {
                 layer.data_bounds(&mut x_acc, &mut y_acc)?;
@@ -327,6 +334,46 @@ pub(crate) fn intrinsic_body_minimum() -> (f64, f64) {
     (1.0, 1.0)
 }
 
+/// A hidden axis can fall back to CSS for drawing primitives, but never
+/// for a scientific guide. Only the guide's data dimensions need a domain.
+fn validate_guide_domain(source: &PlotDescription, side: usize) -> Result<()> {
+    for layer in source
+        .added_layers_spec()
+        .iter()
+        .filter_map(|e| e.as_authored())
+    {
+        if !layer.visible {
+            continue;
+        }
+        let axis = [layer.x_axis.as_ref(), layer.y_axis.as_ref()][side];
+        crate::elements::ops::visit_authored(&layer.elements, (), |el, ()| {
+            if el.get_visible() == Some(false) {
+                return Ok(None);
+            }
+            if el
+                .get_guide()
+                .is_some_and(|g| g.anchors(side == 0).is_some())
+            {
+                let explicit = el.get_transform().and_then(|tf| {
+                    if side == 0 {
+                        tf.get_x_axis()
+                    } else {
+                        tf.get_y_axis()
+                    }
+                });
+                if !matches!(explicit.or(axis), Some(AxisRef::Secondary { .. })) {
+                    let name = ["x", "y"][side];
+                    return Err(Error::Data(format!(
+                        "reference guide requires a scientific {name} domain; supply {name}_limits or use Placement::projection_from"
+                    ).into()));
+                }
+            }
+            Ok(Some(()))
+        })?;
+    }
+    Ok(())
+}
+
 /// Measure a `Drawing` owner: zero gutters/axes when `.axes(...)` is empty,
 /// standard measured axes for requested `X` and/or `Y`.
 pub(crate) fn measure(
@@ -373,6 +420,10 @@ pub(crate) fn measure(
                     crate::layout::AxisSide::Left,
                 ][side],
             )?;
+        } else if [prepared.x_range, prepared.y_range][side].is_none()
+            && [horiz_spec.window, vert_spec.window][side].is_none()
+        {
+            validate_guide_domain(context.registered.source, side)?;
         }
     }
     let projection = crate::layout::interior::coordinate::projection_for_panel(

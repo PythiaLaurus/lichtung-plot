@@ -2046,6 +2046,42 @@ fn overlay_element_direct_fields(rec: &mut LocalEditRecord, el: &Element) {
     rec.fill.clone_from(&el.fill);
     rec.fill_rule = el.fill_rule;
     rec.stroke.clone_from(&el.stroke);
+    if let Some(guide) = el.get_guide() {
+        if guide.is_band() {
+            if matches!(el.fill, StyleOverride::Inherited) {
+                rec.fill_alpha = rec
+                    .fill_alpha
+                    .take()
+                    .or_else(|| guide.get_alpha().and_then(|a| AlphaEncoding::fixed(a).ok()));
+                rec.fill_color = rec.fill_color.take().or_else(|| {
+                    guide
+                        .get_fill()
+                        .or_else(|| guide.get_color())
+                        .map(ColorChannel::fixed)
+                });
+            }
+            if matches!(el.stroke, StyleOverride::Inherited)
+                && matches!(rec.outline, StyleOverride::Inherited)
+            {
+                rec.edge_color = rec
+                    .edge_color
+                    .take()
+                    .or_else(|| guide.get_color().map(ColorChannel::fixed));
+                rec.edge_width = rec.edge_width.or_else(|| guide.get_width().map(f64::from));
+            }
+        } else if matches!(el.stroke, StyleOverride::Inherited) {
+            rec.line_alpha = rec
+                .line_alpha
+                .take()
+                .or_else(|| guide.get_alpha().and_then(|a| AlphaEncoding::fixed(a).ok()));
+            rec.line_color = rec
+                .line_color
+                .take()
+                .or_else(|| guide.get_color().map(ColorChannel::fixed));
+            rec.line_width = rec.line_width.or_else(|| guide.get_width().map(f64::from));
+            rec.line_pattern = rec.line_pattern.take().or_else(|| guide.get_pattern());
+        }
+    }
     rec.point_shape.clone_from(&el.point_shape);
     rec.point_size = el.point_radius;
     rec.point_outline.clone_from(&el.point_outline);
@@ -2119,6 +2155,9 @@ fn authored_element_record(
 
 fn authored_fields(el: &Element) -> Vec<ElementEditField> {
     let mut fields = editable_fields_for_role(el.role());
+    if el.get_guide().is_some_and(|g| !g.is_band()) {
+        fields.push(ElementEditField::LineAlpha);
+    }
     if path_text::contains_dependency(el) {
         fields.retain(|f| !path_text::placement_field(*f));
     }
@@ -3641,6 +3680,12 @@ fn apply_local_record_to_snapshot_element(
     rec: &LocalEditRecord,
     default_theme: Option<&crate::theme::ResolvedTheme>,
 ) {
+    if el.get_guide().is_some() {
+        if let Some(theme) = default_theme {
+            crate::orchestrator::elements_draw::apply_authored_record(el, rec, theme);
+            return;
+        }
+    }
     if let Some(v) = rec.visible {
         el.visible = Some(v);
     }
@@ -5451,6 +5496,64 @@ pub(crate) fn apply_authored_element_edit(
     Ok(())
 }
 
+/// Keep native optional paints sparse, so a width edit does not freeze a
+/// donor's theme color or replace the original dash pattern on extraction.
+fn edit_guide_field(el: &mut Element, record: &mut LocalEditRecord, edit: &ElementEdit) -> bool {
+    use ElementEditField as F;
+    use ElementEditValue as V;
+    let ElementKind::Guide { guide } = &mut el.kind else {
+        return false;
+    };
+    let native_fill = matches!(el.fill, StyleOverride::Inherited) && record.fill_pattern.is_none();
+    let native_stroke = matches!(el.stroke, StyleOverride::Inherited);
+    let native_alpha = if guide.is_band() {
+        native_fill
+    } else {
+        native_stroke
+    };
+    let mut color = guide.get_color();
+    let mut width = guide.get_width();
+    let mut pattern = guide.get_pattern();
+    let mut fill = guide.get_fill();
+    let mut alpha = guide.get_alpha();
+    match (edit.field, &edit.value) {
+        (F::LineColor, V::ColorChannel(ColorChannel::Fixed(c))) if native_stroke => {
+            color = Some(*c);
+        }
+        (F::LineColor, V::Clear) if native_stroke => color = None,
+        (F::LinePattern, V::LinePattern(p)) if native_stroke => pattern = Some(p.clone()),
+        (F::LinePattern, V::Clear) if native_stroke => pattern = None,
+        (F::LineWidth, V::Float(w)) if native_stroke => {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "only exactly representable widths occupy the f32 guide slot"
+            )]
+            let narrow = *w as f32;
+            if f64::from(narrow).to_bits() != w.to_bits() {
+                return false;
+            }
+            width = Some(narrow);
+            record.line_width = None;
+        }
+        (F::LineWidth, V::Clear) if native_stroke => {
+            width = None;
+            record.line_width = None;
+        }
+        (F::FillColor, V::ColorChannel(ColorChannel::Fixed(c))) if native_fill => fill = Some(*c),
+        (F::FillColor, V::Clear) if native_fill => fill = None,
+        (F::LineAlpha | F::FillAlpha, value) if native_alpha => {
+            alpha = match value {
+                V::Clear => None,
+                V::Alpha(a) => a.get_fixed(),
+                _ => return false,
+            };
+        }
+        _ => return false,
+    }
+    guide.replace_visual(color, width, pattern, fill, alpha);
+    true
+}
+
 fn apply_element_field(
     el: &mut Element,
     r: &mut LocalEditRecord,
@@ -5458,6 +5561,9 @@ fn apply_element_field(
 ) -> Result<()> {
     use ElementEditField as F;
     use ElementEditValue as V;
+    if edit_guide_field(el, r, edit) {
+        return Ok(());
+    }
     let is_text = el.kind.declared_text().is_some();
     let is_point_or_markers = matches!(
         el.kind,

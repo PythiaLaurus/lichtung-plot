@@ -374,6 +374,22 @@ impl AuthoredElementsSnapshot {
                 }
                 crate::builder::AddedLayerContent::Authored(layer) => layer.as_ref(),
             };
+            if let Some(guide) = entry.guide() {
+                use crate::layout::{MarginalRegion, PanelStep};
+                // The original guide projection on a Marginal is the joint
+                // scatter, not either density strip with a different domain.
+                if !super::layers::guide_matches_facet(guide, facet_cell)
+                    || (raw_layer.facet_target.is_none()
+                        && matches!(
+                            active_panel.steps().last(),
+                            Some(PanelStep::Marginal(
+                                MarginalRegion::Top | MarginalRegion::Right
+                            ))
+                        ))
+                {
+                    continue;
+                }
+            }
             let owned_layer;
             let mut layer_group: Option<LayerComposite> = None;
             let layer = if let Some(view) = lines.carriers.get(raw_layer) {
@@ -510,6 +526,9 @@ impl AuthoredElementsSnapshot {
                 target_ops.push(DrawOp::EndGroup);
             }
             emit_res?;
+            if let Some(ink) = layer_scales.guide_geometry.into_inner() {
+                geometry.append(&ink)?;
+            }
             if annotation.is_some() {
                 notes.record(layer_ops);
             } else if !layer_ops.is_empty() {
@@ -980,7 +999,7 @@ fn path_effect_uses_data_space(effect: &PathEffect) -> bool {
 fn has_inline_coordinates(el: &Element) -> bool {
     matches!(
         el.kind,
-        ElementKind::Markers { .. } | ElementKind::PixelImage { .. }
+        ElementKind::Markers { .. } | ElementKind::PixelImage { .. } | ElementKind::Guide { .. }
     )
 }
 
@@ -1111,6 +1130,7 @@ pub(crate) fn element_is_standalone_local(el: &Element) -> Result<bool> {
         }
         match &node.kind {
             ElementKind::Markers { .. }
+            | ElementKind::Guide { .. }
             | ElementKind::Custom { .. }
             | ElementKind::PixelImage { .. } => return Ok(false),
             ElementKind::PathText { guide, .. } => {
@@ -1289,7 +1309,10 @@ fn authored_domain(
         ) {
             require(transform)?;
         }
+        // Include can extend a receiving domain, but a reference does
+        // not define a standalone scientific window of its own.
         if active
+            && element.get_guide().is_none()
             && element.range_effect != Some(crate::elements::GuideRangeEffect::Exclude)
             && has_inline_coordinates(element)
         {
@@ -2411,6 +2434,7 @@ fn collect_leaf_text_requirements(
         | ElementKind::Point { .. }
         | ElementKind::Line { .. }
         | ElementKind::Segment { .. }
+        | ElementKind::Guide { .. }
         | ElementKind::Rect { .. }
         | ElementKind::Path { .. }
         | ElementKind::Polygon { .. }
@@ -2808,13 +2832,14 @@ fn prepare_standalone_authored_projected_layer(
     };
     let default_axes = selected.frame_default_axes();
     let selected_temporal = selected.temporal_axes();
-    let frame =
+    let mut frame =
         FrameContext::from_projection(projection, captured.root_size.0, captured.root_size.1)
             .with_secondary(&sec_mapper)
             .with_host_axes(primary_categories, selected_temporal)
             .with_secondary_temporal(Some(&temporal_axes))
             .with_authoritative_temporal_axes(true)
             .with_default_axes(default_axes[0], default_axes[1]);
+    frame.frozen_panel = Some(captured);
     let panel_clip = projection.panel_box();
     prepare_standalone_authored_layer(
         layer,
@@ -3370,7 +3395,7 @@ pub(crate) fn local_leaf<'a>(
     clippy::too_many_lines,
     reason = "merges all 53 ElementEditField local directives onto an authored Element"
 )]
-fn apply_authored_record(
+pub(crate) fn apply_authored_record(
     el: &mut Element,
     rec: &crate::elements::model::LocalEditRecord,
     theme: &ResolvedTheme,
@@ -3426,6 +3451,19 @@ fn apply_authored_record(
         }
         if let Some(off) = rec.placement_offset {
             el.offset = Some(off);
+        }
+        if let Some(guide) = el.get_guide() {
+            let (fill, stroke) = guide.paints(theme);
+            if matches!(el.stroke, StyleOverride::Inherited) {
+                if let Some(stroke) = stroke {
+                    el.stroke = StyleOverride::Set(stroke);
+                }
+            }
+            if matches!(el.fill, StyleOverride::Inherited) {
+                if let Some(fill) = fill {
+                    el.fill = StyleOverride::Set(Paint::Solid(fill));
+                }
+            }
         }
         // Apply stroke subfields onto `el.stroke` (defaulting base when editing subfields on Inherited).
         apply_stroke_fields(&mut el.stroke, rec);
@@ -3618,7 +3656,8 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
     use crate::elements::GeometryKind as G;
     match &el.kind {
         ElementKind::Point { .. } | ElementKind::Markers { .. } => vec![G::Point],
-        ElementKind::Line { .. } => vec![G::Line],
+        ElementKind::Guide { guide } if guide.is_band() => vec![G::Polygon],
+        ElementKind::Line { .. } | ElementKind::Guide { .. } => vec![G::Line],
         ElementKind::Segment { .. } => vec![G::Segment],
         ElementKind::Path { .. } | ElementKind::Arc { .. } | ElementKind::Curve { .. } => {
             vec![G::Path]
@@ -5385,6 +5424,47 @@ fn emit_leaf_element(
 
     let mut shapes = Vec::new();
     match &el.kind {
+        ElementKind::Guide { guide } => {
+            let projection = guide_projection(guide, layer, frame, &eff_tf)?;
+            let forest_log = frame.frozen_panel.map_or_else(
+                || layer_scales.is_some_and(|ctx| ctx.source.forest_log()),
+                |panel| panel.metadata.forest_log,
+            );
+            let snapshot = super::layers::GuideSnapshot::measure(guide, &projection, forest_log)?;
+            if let Some(ctx) = layer_scales {
+                let mut ink = ctx.guide_geometry.borrow_mut();
+                snapshot.record(
+                    guide,
+                    theme,
+                    panel_clip,
+                    ink.get_or_insert_with(GeometrySnapshot::new),
+                )?;
+            }
+            let (fill, stroke) = guide.paints(theme);
+            let base_fill = match &el.fill {
+                StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
+                StyleOverride::Disabled => None,
+                StyleOverride::Inherited => fill.map(CanonicalSvgPaint::Solid),
+            };
+            let base_stroke =
+                resolve_style_stroke(&el.stroke, stroke.as_ref(), &eff_tf, frame, theme)?;
+            for piece in snapshot.pieces {
+                let points = piece.into_iter().map(|p| {
+                    let mut point = (p.x, frame.figure_height - p.y);
+                    for affine in eff_tf.after_affines() {
+                        point = affine.apply(point);
+                    }
+                    point
+                });
+                shapes.push(PreparedShape {
+                    path_css: ShapePath::Plain(Path2D::from_points(points, guide.is_band())?),
+                    base_fill: base_fill.clone(),
+                    base_stroke: base_stroke.clone(),
+                    fill_rule: el.fill_rule.unwrap_or(FillRule::NonZero),
+                    member: None,
+                });
+            }
+        }
         ElementKind::Point { x, y } => {
             let coords = resolve_xy_pairs(x.as_deref(), y.as_deref(), layer, frame);
             let default_r = el.point_radius.unwrap_or(3.5);
@@ -7858,6 +7938,82 @@ fn transform_uses_data_axis(transform: &Transform2D, side: usize) -> bool {
     }
 }
 
+/// Resolve only the axes consumed by this declaration. The other side is
+/// the panel span, including its physical gaps, not a second data coordinate.
+fn guide_projection(
+    guide: &crate::elements::GuideSpec,
+    layer: Option<&AuthoredLayer>,
+    frame: &FrameContext<'_>,
+    transform: &Transform2D,
+) -> Result<Projection> {
+    use crate::layout::{AxisSide, FrozenProjectionAxis};
+    let primary = frame.projection.ok_or_else(|| {
+        Error::Data(
+            "reference guide requires a scientific panel projection; specify projection_from"
+                .into(),
+        )
+    })?;
+    let sides = [AxisSide::Bottom, AxisSide::Left];
+    let defaults = [
+        layer
+            .and_then(|l| l.x_axis.as_ref())
+            .or(frame.default_x_axis)
+            .unwrap_or(&AxisRef::X),
+        layer
+            .and_then(|l| l.y_axis.as_ref())
+            .or(frame.default_y_axis)
+            .unwrap_or(&AxisRef::Y),
+    ];
+    let mut axes = [None; 2];
+    for (side, default) in defaults.into_iter().enumerate() {
+        if guide.anchors(side == 0).is_some() {
+            let axis = effective_transform_axis(transform, side, default)
+                .ok_or_else(|| Error::Data("guide requires its original data axes".into()))?;
+            if !matches!((side, axis), (0, AxisRef::X) | (1, AxisRef::Y)) {
+                axes[side] = Some(axis);
+            }
+        }
+    }
+    if axes == [None, None] {
+        return Ok(primary.clone());
+    }
+    if let Some(panel) = frame.frozen_panel {
+        return panel
+            .select_axes(axes[0], axes[1])?
+            .effective_projection(primary);
+    }
+    let input = |i: usize| -> Result<FrozenProjectionAxis> {
+        let base = primary.frozen_axis_input(sides[i]);
+        let Some(axis) = axes[i] else { return Ok(base) };
+        let resolve = frame
+            .secondary
+            .ok_or_else(|| Error::Data("guide has no secondary axis provider".into()))?;
+        match resolve(axis, i == 0)?.as_ref() {
+            SecondaryProjection::Converted { transform } => {
+                let domain = transform.converted_range(base.range)?;
+                crate::elements::projection::converted_axis_input(base, transform, domain)
+            }
+            SecondaryProjection::Independent {
+                range,
+                scale,
+                reversed,
+                breaks,
+                map,
+                ..
+            } => Ok(FrozenProjectionAxis {
+                range: *range,
+                scale: scale.clone(),
+                scaled_range: scale.validate_range(*range, "guide secondary axis")?,
+                reversed: *reversed,
+                breaks: breaks.clone(),
+                break_map: map.clone(),
+                category_count: None,
+            }),
+        }
+    };
+    Ok(primary.with_frozen_axes(input(0)?, input(1)?))
+}
+
 fn effective_transform_axis<'a>(
     transform: &'a Transform2D,
     side: usize,
@@ -8081,6 +8237,7 @@ fn element_has_numeric_axis_value(
     use ElementKind;
 
     match &element.kind {
+        ElementKind::Guide { guide } => Ok(guide.anchors(horizontal).is_some()),
         ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
             let column = if horizontal { x } else { y };
             optional_finite_values_have_kept_row(column.as_ref(), row_mask)
@@ -8358,6 +8515,27 @@ pub(crate) fn validate_authored_projected_content(
                 return Ok(());
             }
 
+            if let Some(guide) = element.get_guide() {
+                let facet = captured
+                    .panel
+                    .steps()
+                    .iter()
+                    .rev()
+                    .find_map(|step| match step {
+                        crate::layout::PanelStep::Facet(cell) => Some(cell),
+                        _ => None,
+                    });
+                if !super::layers::guide_matches_facet(guide, facet) {
+                    return Err(Error::Data(
+                        format!(
+                            "guide facet key {:?} does not match projection_from panel {:?}",
+                            guide.get_facet(),
+                            captured.panel
+                        )
+                        .into(),
+                    ));
+                }
+            }
             let axis_x = effective_transform_axis(eff_tf, 0, &selected.axes[0].axis);
             let axis_y = effective_transform_axis(eff_tf, 1, &selected.axes[1].axis);
             if let Some(axis) = axis_x {
@@ -8544,7 +8722,8 @@ pub(crate) fn validate_authored_projected_content(
             }
             if numeric_bounds_active
                 && numeric_rows_allowed
-                && element.range_effect != Some(crate::elements::GuideRangeEffect::Exclude)
+                && (element.get_guide().is_some()
+                    || element.range_effect != Some(crate::elements::GuideRangeEffect::Exclude))
                 && !matches!(element.kind, ElementKind::Frozen { .. })
             {
                 for (side, axis, horizontal) in [(0, axis_x, true), (1, axis_y, false)] {
@@ -8678,12 +8857,9 @@ fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) 
         },
         ElementKind::Ribbon { x, lower, upper } => match (x, lower, upper) {
             (Some(x), Some(lower), Some(upper)) => inline(&[x, lower, upper], 2)?,
-            _ => match layer {
-                Some(l) => match (&l.x, &l.lower, &l.upper) {
-                    (Some(x), Some(lower), Some(upper)) => mixed(&[x], &[lower, upper], 2)?,
-                    _ => false,
-                },
-                None => false,
+            _ => match layer.map(|l| (&l.x, &l.lower, &l.upper)) {
+                Some((Some(x), Some(lower), Some(upper))) => mixed(&[x], &[lower, upper], 2)?,
+                _ => false,
             },
         },
         ElementKind::Path { path } => !path.is_empty(),
@@ -8691,6 +8867,7 @@ fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) 
         ElementKind::Rect { .. }
         | ElementKind::Text { .. }
         | ElementKind::PathText { .. }
+        | ElementKind::Guide { .. }
         | ElementKind::PixelImage { .. } => true,
         ElementKind::ImageAsset {
             asset,
@@ -9131,6 +9308,7 @@ impl PanelLines<'_> {
 }
 
 struct AuthoredLayerScaleContext<'a> {
+    guide_geometry: std::cell::RefCell<Option<GeometrySnapshot>>,
     source: &'a PlotDescription,
     owner: label_ops::Scope<'a>,
     lines: &'a PanelLines<'a>,
@@ -9231,6 +9409,7 @@ impl<'a> AuthoredLayerScaleContext<'a> {
             .or_else(|| layer.categorical_color_scale.clone())
             .or_else(|| source.categorical_color_scale_spec().cloned());
         Self {
+            guide_geometry: std::cell::RefCell::new(None),
             shared_size_domain,
             shared_color_domain,
             shared_line_width_domain,

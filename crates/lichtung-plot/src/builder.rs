@@ -1012,7 +1012,8 @@ impl<K: crate::kind::Marker> Plot<K> {
         Ok(self)
     }
 
-    /// Attach a native [`crate::Element`], [`crate::Layer`], [`crate::elements::Path2D`],
+    /// Attach a native [`crate::Element`], [`crate::Layer`], [`crate::elements::GuideSpec`],
+    /// [`crate::elements::Path2D`],
     /// [`crate::elements::Polygon`], [`crate::elements::MultiPolygon`], or
     /// [`crate::elements::Geometry2D`] as the next monotonically indexed `Added(slot)` layer (`01`).
     #[allow(

@@ -1386,6 +1386,11 @@ pub(crate) fn independent_secondary_bounds(
             continue;
         }
         if filter_by_facet {
+            if entry.guide().is_some_and(|guide| {
+                !crate::orchestrator::layers::guide_matches_facet(guide, facet_cell)
+            }) {
+                continue;
+            }
             if let Some(ft) = content.facet_target() {
                 if !ft.matches_panel(facet_cell, effective_path) {
                     continue;

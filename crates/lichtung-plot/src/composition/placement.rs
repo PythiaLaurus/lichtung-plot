@@ -697,6 +697,7 @@ macro_rules! geometry_source {
     )+};
 }
 geometry_source!(
+    crate::elements::GuideSpec,
     crate::elements::Path2D,
     crate::elements::Polygon,
     crate::elements::MultiPolygon,

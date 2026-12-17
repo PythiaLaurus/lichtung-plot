@@ -1931,6 +1931,14 @@ fn capture_element(
     }
     let mut t = InlineTable::new();
     match &el.kind {
+        ElementKind::Guide { guide } => {
+            // Never turn an unexportable facet selector into a broadcast.
+            if let Some(key) = guide.get_facet() {
+                crate::recipe::capture::portable_key(key).map_err(|e| e.with_prefix(path))?;
+            }
+            t.insert("kind", Value::from("guide"));
+            t.insert("guide", guide.encode());
+        }
         ElementKind::Point { x, y } => {
             t.insert("kind", Value::from("point"));
             if let Some(xs) = x {
@@ -2388,8 +2396,34 @@ fn capture_element(
             t.insert("range_effect", Value::from(label));
         }
     }
+    if el.get_guide().is_some() {
+        if let Some((field, _)) = t
+            .iter()
+            .find(|(key, _)| !GUIDE_ELEMENT_FIELDS.contains(key))
+        {
+            return Err(invalid(format!("{path}: unsupported guide field {field}")));
+        }
+    }
     Ok(Value::from(t))
 }
+
+const GUIDE_ELEMENT_FIELDS: &[&str] = &[
+    "kind",
+    "guide",
+    "name",
+    "visible",
+    "fill",
+    "stroke",
+    "fill_rule",
+    "opacity",
+    "blend",
+    "isolation",
+    "transform",
+    "clip",
+    "path_effects",
+    "offset",
+    "range_effect",
+];
 
 const MARKERS_ELEMENT_FIELDS: &[&str] = &[
     "kind",
@@ -2677,6 +2711,13 @@ fn read_element_template(
             ));
         }
         table_checked(item, path_text::admits).map_err(|e| e.with_prefix(path))?
+    } else if kind_str == "guide" {
+        if !allow_data_bindings {
+            return Err(invalid(
+                "scientific guide cannot appear inside a decorative tile paint",
+            ));
+        }
+        table(item, GUIDE_ELEMENT_FIELDS)?
     } else if kind_str == "markers" {
         if !allow_data_bindings {
             return Err(invalid(
@@ -2788,6 +2829,7 @@ fn read_element_template(
     )> = None;
     let mut pending_frozen: Option<BindingRequirement> = None;
     let mut el = match kind_str {
+        "guide" => Element::guide(field(t, "guide", None)?),
         "point" => {
             let mut e = Element::point();
             e.kind = ElementKind::Point {
@@ -3841,7 +3883,9 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
             let mut props = serde_json::Map::new();
             props.insert("kind".to_owned(), serde_json::json!({ "const": kind }));
             for (k, v) in &style_props {
-                if kind == path_text::KIND && !path_text::admits(k) {
+                if (kind == path_text::KIND && !path_text::admits(k))
+                    || (kind == "guide" && !GUIDE_ELEMENT_FIELDS.contains(k))
+                {
                     continue;
                 }
                 props.insert((*k).to_owned(), v.clone());
@@ -3861,6 +3905,11 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
             })
         };
         grammar::one_of([
+            variant(
+                "guide",
+                vec![("guide", ctx.reference::<crate::elements::GuideSpec>())],
+                &["guide"],
+            ),
             variant(
                 "point",
                 vec![("x", num_arr.clone()), ("y", num_arr.clone())],

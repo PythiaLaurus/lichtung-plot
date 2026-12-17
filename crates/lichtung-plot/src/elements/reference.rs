@@ -1291,6 +1291,12 @@ impl From<Layer> for ElementSnapshot {
         Self::Layer(layer)
     }
 }
+impl From<super::GuideSpec> for ElementSnapshot {
+    fn from(guide: super::GuideSpec) -> Self {
+        Self::Element(super::Element::guide(guide))
+    }
+}
+
 impl From<super::Element> for ElementSnapshot {
     fn from(element: super::Element) -> Self {
         Self::Element(element)
