@@ -50,7 +50,7 @@ continuous horizontal domain of two named plots. Coordinate pairs also select
 the declaring level's grid anchors, and a complete `PanelPath` can descend
 through nested Grid, Split and Free mounts to a Plot in both languages; repeated
 mounts stay independent unless explicitly grouped. Python `mode="ticks"`
-(`range_group_with(..., RangeShare::Ticks)` in Rust) also shares major/minor tick
+(`range_group_with(AxisRef::X, RangeShare::Ticks, panels)` in Rust) also shares major/minor tick
 positions and formatting, while the default domain share retains each panel's
 tick generation and formatting choices. Consistent explicit windows take
 priority, and conflicting windows or incompatible tick declarations reject

@@ -40,7 +40,7 @@ Python 用 `range_group("x", ["overview", "detail"])`，Rust 用
 `range_group(AxisRef::X, ["overview", "detail"])`，共享两个具名图的自动连续横轴范围。
 坐标对同样选择本级的网格锚点，完整 `PanelPath` 在两种语言中都可穿过嵌套的
 Grid／Split／Free 挂载点指向 Plot；同一子图重复挂载时各次挂载保持独立，除非显式共同入组。
-Python `mode="ticks"`（Rust `range_group_with(..., RangeShare::Ticks)`）还共享主／次刻度
+Python `mode="ticks"`（Rust `range_group_with(AxisRef::X, RangeShare::Ticks, panels)`）还共享主／次刻度
 位置与格式；默认域共享保留各板自己的刻度生成及格式化选择。一致的显式窗口优先，冲突的
 窗口或不兼容的刻度声明在回调前报错。Python `clear_range_group(axis=None)`（Rust
 `clear_range_group`／`clear_range_groups`）只作用于该 Canvas 层级声明的范围组；移除或
