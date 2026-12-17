@@ -3186,7 +3186,7 @@ impl PyElement {
         })
     }
 
-    #[getter]
+    #[getter(get_name)]
     fn get_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let (native, _) = self.snapshot(py)?;
         Ok(native.get_name().map(str::to_owned))
