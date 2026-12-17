@@ -28,7 +28,7 @@ from lichtung_plot.text import (
     FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextCoordinate, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
-from lichtung_plot.layout import FacetBinding, FacetCell, FacetKey, FacetLayout, FacetMargin, TextPanel
+from lichtung_plot.layout import FacetBinding, FacetCell, FacetKey, FacetLayout, FacetMargin, PanelSelection, TextPanel
 from lichtung_plot.layout import AlignmentGroup, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, TrackSize
 
 
@@ -945,6 +945,13 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(faceted.get_theme(), Theme | None)
     assert_type(faceted.theme_in(Theme.science(), facet="B"), Faceted)
     assert_type(faceted.theme_in(None, target="all"), Faceted)
+    selection = faceted.select_panels(row="A", margins=False)
+    assert_type(selection, PanelSelection)
+    assert_type(faceted.theme_in(Theme.science(), target=selection), Faceted)
+    assert_type(faceted.facet_axes("all"), Faceted)
+    assert_type(faceted.facet_axes("outer", labels="outer"), Faceted)
+    assert_type(faceted.axis_in("x", target=selection, title="x"), Faceted)
+    assert_type(faceted.axis_in("right", facet="B", major=[(1.0, "x")]), Faceted)
     assert_type(faceted.facet_scales("free_y"), Faceted)
     assert_type(faceted.facet_order(rows=["B"], columns=["A"]), Faceted)
     assert_type(faceted.compose([]), Composite)
@@ -961,6 +968,12 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(facet_line, Line)
     assert_type(facet_line.theme_in(Theme.science(), facet="A"), Line)
     assert_type(facet_line.theme_in(None, target="all"), Line)
+    line_selection = facet_line.select_panels(row="A")
+    assert_type(line_selection, PanelSelection)
+    assert_type(facet_line.theme_in(Theme.science(), target=line_selection), Line)
+    assert_type(facet_line.axis_in("x", target=line_selection, title="x"), Line)
+    assert_type(facet_line.facet_space("by_x_span"), Line)
+    assert_type(facet_line.facet_axes("outer", labels="outer"), Line)
     assert_type(facet_line.get_theme_in(PanelPath.root().facet("A")), Theme | None)
     path = PanelPath.root().facet("B")
     panel = faceted.get_panel(path)
@@ -987,3 +1000,8 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(faceted.pixels_into(bytearray(16), width=2, height=2), None)
     facet_series([("A", line)], layout="row")  # type: ignore[arg-type]
     FacetLayout.wrap(columns="2")  # type: ignore[arg-type]
+    faceted.facet_space("equal")  # type: ignore[attr-defined]
+    faceted.facet_axes("bad")  # type: ignore[arg-type]
+    facet_line.facet_space("bad")  # type: ignore[arg-type]
+    facet_line.facet_axes("bad")  # type: ignore[arg-type]
+    PanelSelection()  # type: ignore[call-arg]

@@ -31,7 +31,7 @@ use super::{
     data::{
         access::{
             layer_slot_object, PyDataRoleInfo, PyElementRef, PyFacetCell, PyGroupKey, PyLayer,
-            PyPanelPath,
+            PyPanelPath, PyPanelSelection,
         },
         capture_key, enum_member, enum_value, key_object, PyCategoryValues, PyNumericValues,
     },
@@ -1586,6 +1586,22 @@ pub(crate) fn extract_view_target(
     facet: Option<&Bound<'_, PyAny>>,
     target: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Option<ViewTarget>> {
+    extract_view_target_with_selection(facet, target, |_| {
+        Err(PyTypeError::new_err(
+            "target=layout.PanelSelection is only supported by theme_in and axis_in",
+        ))
+    })
+}
+
+/// Extract a `ViewTarget`, resolving a reusable `PanelSelection` with the receiver's snapshot.
+pub(crate) fn extract_view_target_with_selection<F>(
+    facet: Option<&Bound<'_, PyAny>>,
+    target: Option<&Bound<'_, PyAny>>,
+    resolve_selection: F,
+) -> PyResult<Option<ViewTarget>>
+where
+    F: FnOnce(&core::layout::PanelSelection) -> PyResult<ViewTarget>,
+{
     if facet.is_some() && target.is_some() {
         return Err(PyValueError::new_err(
             "specify at most one of facet= or target=",
@@ -1597,6 +1613,9 @@ pub(crate) fn extract_view_target(
         )));
     }
     if let Some(t) = target {
+        if let Ok(selection) = t.extract::<PyRef<'_, PyPanelSelection>>() {
+            return resolve_selection(&selection.native).map(Some);
+        }
         if let Ok(s) = t.extract::<&str>() {
             if s == "all" {
                 return Ok(Some(ViewTarget::each()));

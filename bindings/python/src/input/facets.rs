@@ -2,13 +2,13 @@
 
 use lichtung_plot::{
     kind,
-    layout::{FacetKey, FacetScales, FacetSpec},
+    layout::{FacetAxes, FacetKey, FacetScales, FacetSpace, FacetSpec},
     Plot,
 };
 use lichtung_plot_ndarray as nd;
 use lichtung_plot_polars as pl;
 use pyo3::{
-    exceptions::PyTypeError,
+    exceptions::{PyTypeError, PyValueError},
     prelude::*,
     types::{PyByteArray, PyBytes, PyIterator, PyString},
     PyErr,
@@ -320,6 +320,60 @@ pub(crate) fn facet_order<K: kind::Facet>(
         facet = updated?;
     }
     Ok(plot.facet(facet))
+}
+
+pub(crate) fn facet_axes<K: kind::Facet>(
+    plot: Plot<K>,
+    axes: FacetAxes,
+) -> lichtung_plot::Result<Plot<K>> {
+    let facet = plot.get_facet().cloned().ok_or_else(|| {
+        lichtung_plot::Error::Data("select a facet layout before setting its axes".into())
+    })?;
+    Ok(plot.facet(facet.axes(axes)))
+}
+
+pub(crate) fn facet_axes_mode(mode: &str, labels: Option<&str>) -> PyResult<FacetAxes> {
+    let labels = match mode {
+        "all" | "outer" => labels.unwrap_or(mode),
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "facet_axes mode must be 'all' or 'outer'; got {other:?}"
+            )));
+        }
+    };
+    match (mode, labels) {
+        ("all", "all") => Ok(FacetAxes::All),
+        ("all", "outer") => Ok(FacetAxes::OuterLabels),
+        ("outer", "outer") => Ok(FacetAxes::Outer),
+        ("outer", "all") => Err(PyValueError::new_err(
+            "facet_axes(mode='outer') cannot use labels='all'",
+        )),
+        _ => Err(PyValueError::new_err(format!(
+            "facet_axes labels must be 'all', 'outer', or None; got {labels:?}"
+        ))),
+    }
+}
+
+pub(crate) fn facet_space<K: kind::Facet>(
+    plot: Plot<K>,
+    space: FacetSpace,
+) -> lichtung_plot::Result<Plot<K>> {
+    let facet = plot.get_facet().cloned().ok_or_else(|| {
+        lichtung_plot::Error::Data("select a facet layout before setting its space".into())
+    })?;
+    Ok(plot.facet(facet.space(space)))
+}
+
+pub(crate) fn facet_space_mode(space: &str) -> PyResult<FacetSpace> {
+    match space {
+        "equal" => Ok(FacetSpace::Equal),
+        "by_x_span" => Ok(FacetSpace::ByXSpan),
+        "by_y_span" => Ok(FacetSpace::ByYSpan),
+        "by_both" => Ok(FacetSpace::ByBoth),
+        other => Err(PyValueError::new_err(format!(
+            "facet_space must be 'equal', 'by_x_span', 'by_y_span', or 'by_both'; got {other:?}"
+        ))),
+    }
 }
 
 pub(crate) fn facet_scales<K: kind::Facet>(
