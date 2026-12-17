@@ -433,7 +433,7 @@ impl DataComponentInfo {
             None,
             DataValueType::EstimateStatuses,
             binding.vector_source(),
-            None,
+            binding.field().0,
             binding.statuses().len(),
             false,
             false,

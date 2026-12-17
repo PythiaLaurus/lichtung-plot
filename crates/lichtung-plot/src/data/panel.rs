@@ -8,8 +8,8 @@ use super::{
     source::{collect_source, source_arc},
     AxisValues, CapturedValue, DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload,
     DataRole, DataRoleInfo, DataSelector, DataSourceRef, DataValue, DataValueType, DateValues,
-    DurationValues, InstanceId, IntegerValues, KeyValues, RawKey, SourceRows, TextValues,
-    TimeValues, VectorSource,
+    DurationValues, EstimateStatusBinding, InstanceId, IntegerValues, KeyValues, RawKey,
+    SourceRows, TextValues, TimeValues, VectorSource,
 };
 use crate::{
     errors::{Diagnostic, DiagnosticKind, OperationPhase},
@@ -71,6 +71,7 @@ pub(crate) enum Column {
     Duration(DurationValues),
     Category(CategoryValues),
     TextValues(TextValues),
+    EstimateStatus(Arc<EstimateStatusBinding>),
     Boolean(BooleanValues),
     Id(IntegerValues),
 }
@@ -84,6 +85,7 @@ pub(crate) enum PanelColumnKind {
     Duration,
     Category,
     TextValues,
+    EstimateStatus,
     Boolean,
     Id,
 }
@@ -97,7 +99,7 @@ const AXIS_KINDS: &[PanelColumnKind] = &[
 ];
 
 /// Unique admission list for original plot roles projected into a panel.
-/// Roles outside this table (facet keys, independent geometry, statuses and
+/// Roles outside this table (facet keys, independent geometry and
 /// unrelated plot configuration) are not panel observation columns.
 pub(crate) const ORIGINAL_PANEL_ROLES: &[(DataRole, &[PanelColumnKind])] = &[
     (DataRole::X, AXIS_KINDS),
@@ -105,6 +107,7 @@ pub(crate) const ORIGINAL_PANEL_ROLES: &[(DataRole, &[PanelColumnKind])] = &[
     (DataRole::Value, &[PanelColumnKind::Numeric]),
     (DataRole::Samples, &[PanelColumnKind::Numeric]),
     (DataRole::Estimate, &[PanelColumnKind::Numeric]),
+    (DataRole::EstimateStatus, &[PanelColumnKind::EstimateStatus]),
     (DataRole::Lower, &[PanelColumnKind::Numeric]),
     (DataRole::Upper, &[PanelColumnKind::Numeric]),
     (DataRole::Left, &[PanelColumnKind::Numeric]),
@@ -211,6 +214,7 @@ impl Column {
             Self::Duration(v) => v.vector_source(),
             Self::Category(v) => v.vector_source(),
             Self::TextValues(v) => &v.source,
+            Self::EstimateStatus(v) => v.vector_source(),
             Self::Boolean(v) => v.vector_source(),
             Self::Id(v) => v.vector_source(),
         }
@@ -224,6 +228,7 @@ impl Column {
             Self::Duration(v) => v.len(),
             Self::Category(v) => v.len(),
             Self::TextValues(v) => v.len(),
+            Self::EstimateStatus(v) => v.statuses().len(),
             Self::Boolean(v) => v.len(),
             Self::Id(v) => v.len(),
         }
@@ -237,6 +242,7 @@ impl Column {
             Self::Duration(_) => PanelColumnKind::Duration,
             Self::Category(_) => PanelColumnKind::Category,
             Self::TextValues(_) => PanelColumnKind::TextValues,
+            Self::EstimateStatus(_) => PanelColumnKind::EstimateStatus,
             Self::Boolean(_) => PanelColumnKind::Boolean,
             Self::Id(_) => PanelColumnKind::Id,
         }
@@ -250,6 +256,7 @@ impl Column {
             Self::Duration(v) => (v.field_key(), v.name()),
             Self::Category(v) => (v.field_key(), v.original_name()),
             Self::TextValues(v) => (v.field_key(), v.name()),
+            Self::EstimateStatus(v) => v.field(),
             Self::Boolean(v) => (v.field_key(), v.name()),
             Self::Id(v) => (v.field_key(), v.name()),
         };
@@ -275,6 +282,7 @@ impl Column {
             }
             Self::Date(v) => Self::Date(v.project(indices, rows)?),
             Self::TextValues(v) => Self::TextValues(v.project(indices, rows)?),
+            Self::EstimateStatus(v) => Self::EstimateStatus(source_arc(v.project(indices, rows)?)?),
             Self::Instant(v) => Self::Instant(v.project(indices, rows)?),
             Self::Duration(v) => Self::Duration(v.project(indices, rows)?),
             Self::Id(v) => Self::Id(v.project(indices, rows)?),
@@ -383,6 +391,16 @@ impl PanelInputs {
     #[doc(hidden)]
     pub fn text_values(self, key: impl Into<DataSelector>, values: TextValues) -> Result<Self> {
         self.bind(key.into(), Column::TextValues(values))
+    }
+
+    /// Adopt an explicit estimate availability declaration.
+    #[doc(hidden)]
+    pub fn estimate_status(
+        self,
+        key: impl Into<DataSelector>,
+        values: EstimateStatusBinding,
+    ) -> Result<Self> {
+        self.bind(key.into(), Column::EstimateStatus(source_arc(values)?))
     }
 
     /// Bind a nullable Boolean field by alias.
@@ -574,6 +592,7 @@ impl PanelInputs {
                 Column::Date(_) | Column::Instant(_) | Column::Duration(_) => Type::Key,
                 Column::Category(_) => Type::Category,
                 Column::TextValues(_) => Type::TextValues,
+                Column::EstimateStatus(v) => v.binding_type(),
                 Column::Boolean(_) => Type::Boolean,
                 Column::Id(_) => Type::RecordId,
             };
@@ -623,6 +642,9 @@ impl PanelInputs {
                 Column::Duration(v) => Column::Duration(v.clone().retain(source, 1, None)?),
                 Column::Category(v) => Column::Category(v.clone().with_source(source)?),
                 Column::TextValues(v) => Column::TextValues(v.clone().with_source(source)?),
+                Column::EstimateStatus(v) => {
+                    Column::EstimateStatus(source_arc((**v).clone().with_source(source)?)?)
+                }
                 Column::Boolean(v) => Column::Boolean(v.clone().with_source(source)?),
                 Column::Id(v) => Column::Id(v.clone().with_source(source)?),
             })
@@ -649,11 +671,13 @@ impl PanelInputs {
                 },
                 Column::Boolean(v) => DataPayload::Boolean(v.clone()),
                 Column::TextValues(v) => DataPayload::TextValues(v.clone()),
+                Column::EstimateStatus(v) => DataPayload::EstimateStatuses(v.shared_statuses()),
                 Column::Id(v) => DataPayload::Integer(v.clone()),
             };
             let component = match &column {
                 Column::Category(v) => DataComponentInfo::category(vec![], v),
                 Column::TextValues(v) => DataComponentInfo::text_values(v),
+                Column::EstimateStatus(v) => DataComponentInfo::statuses(v),
                 _ => DataComponentInfo::captured_at(vec![], &payload)?,
             };
             let name = b
@@ -792,6 +816,21 @@ impl PanelData {
         match column {
             Column::Category(v) => Ok(v.clone()),
             _ => value.category().map_err(|e| at_panel(e, &self.path)),
+        }
+    }
+
+    /// Reuse an explicit estimate status with its original input and mapping.
+    pub fn estimate_status(
+        &self,
+        selector: impl Into<DataSelector>,
+    ) -> Result<EstimateStatusBinding> {
+        let (column, value) = self.column(selector.into())?;
+        match column {
+            Column::EstimateStatus(v) => Ok((**v).clone()),
+            _ => Err(at_panel(
+                value.incompatible(DataValueType::EstimateStatuses),
+                &self.path,
+            )),
         }
     }
 

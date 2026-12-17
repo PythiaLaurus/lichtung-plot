@@ -380,6 +380,26 @@ impl<'a, 'r> Group<'a, 'r> {
         self.binding.as_deref()
     }
 
+    /// A nested declaration shares its owner's binding fallback and row domain.
+    pub(crate) fn nested<T>(
+        &mut self,
+        key: &str,
+        read: impl FnOnce(&Item, &str, &str, Option<&str>, &mut Vec<BindingRequirement>) -> Result<T>,
+    ) -> Result<T> {
+        let path = format!("{}.{key}", self.path);
+        let item = self
+            .fields
+            .get(key)
+            .ok_or_else(|| invalid(format!("{path} is required")))?;
+        read(
+            item,
+            &path,
+            &self.domain,
+            self.binding.as_deref(),
+            self.requirements,
+        )
+    }
+
     pub(crate) fn required(
         &mut self,
         key: &str,

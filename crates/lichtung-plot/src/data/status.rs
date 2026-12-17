@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use super::{DataSourceInfo, EstimateStatus};
+use super::{
+    source::collect_source, DataSourceInfo, EstimateStatus, PanelRows, RawKey, VectorSource,
+};
 use crate::{BooleanValues, CategoryValues, Error, Result};
 
 /// Explicit estimate availability, together with its original input and mapping.
@@ -14,7 +16,10 @@ pub struct EstimateStatusBinding {
 
 #[derive(Debug, Clone)]
 enum StatusSource {
-    Direct(super::binding::VectorSource),
+    Direct {
+        source: VectorSource,
+        field: Option<Arc<RawKey>>,
+    },
     Boolean(BooleanValues),
     Category {
         values: CategoryValues,
@@ -35,13 +40,19 @@ impl EstimateStatusBinding {
         ))?;
         Ok(Self {
             statuses: statuses.into(),
-            source: StatusSource::Direct(values.vector_source().clone()),
+            source: StatusSource::Direct {
+                source: values.vector_source().clone(),
+                field: values.field_key().cloned().map(Arc::new),
+            },
         })
     }
     /// Capture explicitly supplied typed statuses.
     pub fn new(statuses: impl IntoIterator<Item = EstimateStatus>) -> Self {
         let statuses: Arc<[_]> = statuses.into_iter().collect();
-        let source = StatusSource::Direct(super::binding::VectorSource::direct(statuses.len()));
+        let source = StatusSource::Direct {
+            source: VectorSource::direct(statuses.len()),
+            field: None,
+        };
         Self { statuses, source }
     }
 
@@ -134,9 +145,9 @@ impl EstimateStatusBinding {
         self.statuses.clone()
     }
 
-    pub(crate) fn vector_source(&self) -> &super::binding::VectorSource {
+    pub(crate) fn vector_source(&self) -> &VectorSource {
         match &self.source {
-            StatusSource::Direct(source) => source,
+            StatusSource::Direct { source, .. } => source,
             StatusSource::Boolean(values) => values.vector_source(),
             StatusSource::Category { values, .. } => values.vector_source(),
         }
@@ -144,10 +155,85 @@ impl EstimateStatusBinding {
 
     /// Actual captured source of this declaration.
     pub fn get_source(&self) -> &DataSourceInfo {
+        self.vector_source().info()
+    }
+
+    /// Aligned observation slot before panel selection.
+    pub fn row_slot(&self, index: usize) -> Option<usize> {
+        self.vector_source().panel()?.slots.get(index).copied()
+    }
+
+    /// Original slot in the source of the availability declaration.
+    #[doc(hidden)]
+    pub fn source_slot(&self, index: usize) -> Option<usize> {
+        (index < self.statuses.len()).then(|| self.vector_source().slot(index))
+    }
+
+    pub(crate) fn field(&self) -> (Option<&RawKey>, &str) {
         match &self.source {
-            StatusSource::Direct(source) => source.info(),
-            StatusSource::Boolean(values) => values.get_source(),
-            StatusSource::Category { values, .. } => values.get_source(),
+            StatusSource::Direct { field, .. } => (field.as_deref(), "estimate_status"),
+            StatusSource::Boolean(v) => (v.field_key(), v.name()),
+            StatusSource::Category { values, .. } => (values.field_key(), values.original_name()),
         }
+    }
+
+    pub(crate) fn binding_type(&self) -> crate::recipe::BindingValueType {
+        use crate::recipe::BindingValueType as Type;
+        match self.source {
+            StatusSource::Direct { .. } => Type::EstimateStatus,
+            StatusSource::Boolean(_) => Type::Boolean,
+            StatusSource::Category { .. } => Type::Category,
+        }
+    }
+
+    pub(crate) fn with_field_key(mut self, key: RawKey) -> Self {
+        match &mut self.source {
+            StatusSource::Direct { field, .. } => *field = Some(Arc::new(key)),
+            StatusSource::Boolean(v) => *v = v.clone().with_field_key(key, v.name()),
+            StatusSource::Category { values, .. } => {
+                *values = values.clone().with_field_key(key, values.original_name());
+            }
+        }
+        self
+    }
+
+    pub(crate) fn with_source(mut self, info: DataSourceInfo) -> Result<Self> {
+        match &mut self.source {
+            StatusSource::Direct { source, .. } => *source = VectorSource::new(info),
+            StatusSource::Boolean(v) => *v = v.clone().with_source(info)?,
+            StatusSource::Category { values, .. } => *values = values.clone().with_source(info)?,
+        }
+        Ok(self)
+    }
+
+    pub(super) fn project(&self, indices: &[usize], rows: &Arc<PanelRows>) -> Result<Self> {
+        let source = match &self.source {
+            StatusSource::Direct { source, field } => {
+                let mut source = source.select(indices)?;
+                source.bind_panel(rows);
+                StatusSource::Direct {
+                    source,
+                    field: field.clone(),
+                }
+            }
+            StatusSource::Boolean(values) => {
+                let mut v = values.select(indices)?;
+                v.bind_panel(rows);
+                StatusSource::Boolean(v)
+            }
+            StatusSource::Category { values, mapping } => {
+                let mut values = values.select(indices)?;
+                values.bind_panel(rows);
+                StatusSource::Category {
+                    values,
+                    mapping: mapping.clone(),
+                }
+            }
+        };
+        let statuses = collect_source(indices.iter().map(|&i| Ok(self.statuses[i])))?;
+        Ok(Self {
+            statuses: statuses.into(),
+            source,
+        })
     }
 }

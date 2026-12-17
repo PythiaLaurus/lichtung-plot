@@ -838,7 +838,13 @@ impl<K: crate::kind::Marker> Plot<K> {
         Ok(self.with_estimate_status(EstimateStatusBinding::categorical(values, mapping)?))
     }
 
-    fn with_estimate_status(mut self, binding: EstimateStatusBinding) -> Self {
+    /// Reuse an explicit availability declaration, including its original
+    /// mapping and projected observation identities.
+    #[must_use]
+    pub fn with_estimate_status(mut self, binding: EstimateStatusBinding) -> Self
+    where
+        K: crate::kind::EstimateStatus,
+    {
         self.description.payload_mut().estimate_status = Some(binding);
         self.description.renew_role(DataRole::EstimateStatus);
         self

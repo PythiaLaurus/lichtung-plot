@@ -298,6 +298,7 @@ pub(super) enum Column {
     Numeric(NumericValues),
     Category(CategoryValues),
     TextValues(TextValues),
+    EstimateStatus(std::sync::Arc<crate::data::EstimateStatusBinding>),
     Boolean(BooleanValues),
     Rows(SourceRows),
     Integer(crate::data::IntegerValues),
@@ -538,18 +539,12 @@ impl BindingInput for crate::data::DurationValues {
 }
 
 fn status_object<'a>(values: &[crate::data::EstimateStatus]) -> Result<BindingObject<'a>> {
-    let values = CategoryValues::new(
-        "estimate_status",
-        values.iter().map(|status| match status {
-            crate::data::EstimateStatus::Estimated => "estimated",
-            crate::data::EstimateStatus::NotEstimable => "not_estimable",
-        }),
-    )?;
-    Ok(BindingObject::category(values))
+    let values = crate::data::source::collect_source(values.iter().copied().map(Ok))?;
+    BindingObject::estimate_status(crate::data::EstimateStatusBinding::new(values))
 }
 impl BindingInput for &crate::data::EstimateStatusBinding {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        status_object(self.statuses())
+        BindingObject::estimate_status((*self).clone())
     }
 }
 impl BindingInput for &[crate::data::EstimateStatus] {
@@ -814,6 +809,13 @@ impl BindingInput for Vec<NumericValues> {
 }
 
 impl<'a> BindingObject<'a> {
+    fn estimate_status(values: crate::data::EstimateStatusBinding) -> Result<Self> {
+        let values = crate::data::source::source_arc(values)?;
+        Ok(Self(Rc::new(Object::Column(Column::EstimateStatus(
+            values,
+        )))))
+    }
+
     pub(super) fn panel_column(column: &crate::data::PanelColumn) -> Self {
         use crate::data::PanelColumn;
         match column {
@@ -823,6 +825,9 @@ impl<'a> BindingObject<'a> {
             PanelColumn::Numeric(v) => Self::numeric(v.clone()),
             PanelColumn::Category(v) => Self::category(v.clone()),
             PanelColumn::TextValues(v) => Self::text_values(v.clone()),
+            PanelColumn::EstimateStatus(v) => {
+                Self(Rc::new(Object::Column(Column::EstimateStatus(v.clone()))))
+            }
             PanelColumn::Boolean(v) => Self::boolean(v.clone()),
             PanelColumn::Id(v) => Self(Rc::new(Object::Column(Column::Integer(v.clone())))),
         }
@@ -1544,6 +1549,7 @@ impl Column {
             Self::Duration(values) => values.len(),
             Self::Numeric(values) => values.len(),
             Self::TextValues(values) => values.len(),
+            Self::EstimateStatus(v) => v.statuses().len(),
             Self::Category(values) | Self::Text { values, .. } => values.len(),
             Self::Boolean(values) => values.len(),
             Self::Rows(values) => values.len(),
@@ -1561,6 +1567,7 @@ impl Column {
             Self::Duration(values) => values.name(),
             Self::Numeric(values) => values.name(),
             Self::TextValues(values) => values.name(),
+            Self::EstimateStatus(v) => v.field().1,
             Self::Category(values) | Self::Text { values, .. } => values.original_name(),
             Self::Boolean(values) => values.name(),
             Self::Rows(_) => "row_id",
@@ -1632,6 +1639,10 @@ impl Column {
         projection: &mut KeyProjection,
     ) -> Result<CategoryValues> {
         match self {
+            Self::EstimateStatus(v) => v
+                .get_categorical()
+                .map(|(values, _)| values.clone().with_field_name(name))
+                .ok_or_else(|| invalid("expected a categorical status source")),
             Self::Category(values) => match values.key_values() {
                 crate::data::KeyValues::Strings(values) => Ok(values.with_field_name(name)),
                 crate::data::KeyValues::Raw(raw) => {
@@ -1839,6 +1850,12 @@ impl Column {
     pub(super) fn boolean_values(&self, name: &str) -> Result<BooleanValues> {
         use crate::data::source::collect_source;
         let values = match self {
+            Self::EstimateStatus(v) => {
+                return v
+                    .get_boolean()
+                    .map(|values| values.clone().with_value_name(name))
+                    .ok_or_else(|| invalid("expected a Boolean status source"))
+            }
             Self::Boolean(values) => return Ok(values.clone().with_value_name(name)),
             Self::Keys {
                 values,

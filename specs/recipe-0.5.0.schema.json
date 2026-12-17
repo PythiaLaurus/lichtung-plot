@@ -14025,7 +14025,8 @@
         "date",
         "instant",
         "duration",
-        "text_values"
+        "text_values",
+        "estimate_status"
       ]
     },
     "PanelDraw": {
@@ -14299,73 +14300,89 @@
       ]
     },
     "PanelFieldSupply": {
-      "anyOf": [
-        {
-          "required": [
-            "column_identity"
-          ]
-        },
-        {
-          "properties": {
-            "values": {
-              "$ref": "#/$defs/VectorReference"
+      "else": {
+        "anyOf": [
+          {
+            "required": [
+              "column_identity"
+            ]
+          },
+          {
+            "properties": {
+              "values": {
+                "$ref": "#/$defs/VectorReference"
+              }
             }
-          }
-        },
-        {
-          "properties": {
-            "values": {
-              "allOf": [
-                {
-                  "$ref": "#/$defs/DataReference"
-                }
-              ],
-              "required": [
-                "scope"
-              ],
-              "type": "object"
+          },
+          {
+            "properties": {
+              "values": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/DataReference"
+                  }
+                ],
+                "required": [
+                  "scope"
+                ],
+                "type": "object"
+              }
             }
-          }
-        },
-        {
-          "properties": {
-            "kind": {
-              "const": "category"
-            },
-            "values": {
-              "additionalProperties": false,
-              "properties": {
-                "generated": {
-                  "const": "columns"
-                }
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "category"
               },
-              "required": [
-                "generated"
-              ],
-              "type": "object"
+              "values": {
+                "additionalProperties": false,
+                "properties": {
+                  "generated": {
+                    "const": "columns"
+                  }
+                },
+                "required": [
+                  "generated"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "numeric"
+              },
+              "values": {
+                "additionalProperties": false,
+                "properties": {
+                  "generated": {
+                    "const": "rows"
+                  }
+                },
+                "required": [
+                  "generated"
+                ],
+                "type": "object"
+              }
             }
           }
-        },
-        {
-          "properties": {
-            "kind": {
-              "const": "numeric"
-            },
-            "values": {
-              "additionalProperties": false,
-              "properties": {
-                "generated": {
-                  "const": "rows"
-                }
-              },
-              "required": [
-                "generated"
-              ],
-              "type": "object"
-            }
+        ]
+      },
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "estimate_status"
           }
         }
-      ]
+      },
+      "then": {
+        "properties": {
+          "values": {
+            "$ref": "#/$defs/EstimateStatusDeclaration"
+          }
+        }
+      }
     },
     "PanelInputs": {
       "additionalProperties": false,
@@ -14566,6 +14583,26 @@
                       "role": {
                         "enum": [
                           "labels"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "alias"
+                      ]
+                    },
+                    "properties": {
+                      "kind": {
+                        "const": "estimate_status"
+                      },
+                      "role": {
+                        "enum": [
+                          "estimate_status"
                         ]
                       }
                     },
@@ -14790,9 +14827,29 @@
       "properties": {
         "fields": {
           "items": {
-            "properties": {
-              "values": {
-                "$ref": "#/$defs/VectorReference"
+            "else": {
+              "properties": {
+                "values": {
+                  "$ref": "#/$defs/VectorReference"
+                }
+              }
+            },
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "estimate_status"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "values": {
+                  "properties": {
+                    "values": {
+                      "$ref": "#/$defs/VectorReference"
+                    }
+                  }
+                }
               }
             }
           }

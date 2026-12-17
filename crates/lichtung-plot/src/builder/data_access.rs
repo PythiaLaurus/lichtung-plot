@@ -1111,6 +1111,13 @@ impl<'a> RoleInventory<'a> {
                 DataPayload::Duration(v) => PanelColumn::Duration(v.clone()),
                 DataPayload::Category(v) => PanelColumn::Category(v.clone()),
                 DataPayload::TextValues(v) => PanelColumn::TextValues(v.clone()),
+                DataPayload::EstimateStatuses(_) => PanelColumn::EstimateStatus(
+                    self.description
+                        .and_then(|plot| plot.payload.estimate_status.as_ref())
+                        .ok_or_else(unsupported)?
+                        .clone()
+                        .into(),
+                ),
                 DataPayload::Boolean(v) => PanelColumn::Boolean(v.clone()),
                 DataPayload::RawKeys(v) => PanelColumn::Category(category_from_raw_keys(v)?),
                 DataPayload::AlphaEncoding(encoding) => {

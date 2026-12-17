@@ -93,7 +93,11 @@ impl Blueprint {
         let unscoped = ctx.named("PanelVectorFields", |_| {
             json!({
                 "properties":{
-                    "fields":{"items":{"properties":{"values":vector}}},
+                    "fields":{"items":{
+                        "if":{"properties":{"kind":{"const":"estimate_status"}}},
+                        "then":{"properties":{"values":{"properties":{"values":vector}}}},
+                        "else":{"properties":{"values":vector}}
+                    }},
                     "source_rows":vector
                 }
             })

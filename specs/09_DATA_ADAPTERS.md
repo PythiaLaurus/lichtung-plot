@@ -1646,8 +1646,8 @@ crossings and original-key edits. Never serialize generated child data.
 `inputs` declares the common observation projection. It may be empty;
 the dimensions determine its length. `source_rows` binds exact observation
 identities. Its `fields` and the separate `draw.fields` arrays bind each
-`numeric`, `category`, `boolean`, `id`, `date`, `instant`, `duration` or
-`text_values` column by `values`, with a stable
+`numeric`, `category`, `boolean`, `id`, `date`, `instant`, `duration`,
+`text_values` or `estimate_status` column by `values`, with a stable
 original `key` and a local `alias`. The common inputs also accept a compatible
 `role` instead of an alias. For example `faceted.map.draw.fields[0].values`
 may select a replacement measurement without changing its inner Plot key.
@@ -1658,6 +1658,16 @@ The Scatter `labels` role preserves its actual category or native
 `text_values` input. A Full Plot selects the latter through `Data` with
 `labels_at.value_type="text_values"`. Rebind native declarations in memory;
 missing labels and present empty trees remain distinct.
+
+For PointInterval, Coefficient and Forest, only explicit availability adds
+the `estimate_status` role. Its `values` is the Plot status declaration:
+for example, `{kind="boolean",values="ok"}` with a table binding.
+Retain a direct status vector as such; for Boolean and category declarations
+select the original column and decode it again on replacement, retaining
+the complete ordered category mapping. An inner Full Plot selects that
+source through `Data` with the matching binding type. A callback reads the
+enum sequence via `values(DataRole::EstimateStatus)` or passes the projected
+`PanelData::estimate_status` declaration to `Plot::with_estimate_status`.
 
 When converting a wide row split, the primary numeric `y` or `value` entry
 in `inputs.fields` carries the original `column_identity` policy and an

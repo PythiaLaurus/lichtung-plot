@@ -6,7 +6,9 @@ use serde_json::json;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
 
 use crate::{
-    builder::recipe::Blueprint as PlotBlueprint,
+    builder::recipe::{
+        capture_status, read_status, status_schema, Blueprint as PlotBlueprint, StatusSupply,
+    },
     data::{
         original_role_accepts, AxisValues, DataRole, DataSelector, DurationUnit, GeneratedColumns,
         IntoPanelDraw, PanelColumn, PanelColumnKind as Kind, PanelDraw, PanelInputs, PanelRole,
@@ -390,7 +392,8 @@ fn check_assets(plot: &Item) -> Result<()> {
 
 choice!(Kind {
     Numeric=>"numeric", Category=>"category", Boolean=>"boolean", Id=>"id",
-    Date=>"date", Instant=>"instant", Duration=>"duration", TextValues=>"text_values"
+    Date=>"date", Instant=>"instant", Duration=>"duration", TextValues=>"text_values",
+    EstimateStatus=>"estimate_status"
 });
 
 const WIDE_ROLES: [DataRole; 2] = [DataRole::Y, DataRole::Value];
@@ -437,6 +440,7 @@ fn fields_schema(ctx: &mut Schema, attached: bool) -> serde_json::Value {
             Kind::Instant,
             Kind::Duration,
             Kind::TextValues,
+            Kind::EstimateStatus,
         ] {
             if !kind.roles().is_empty() {
                 alternatives.push(kind.role_schema());
@@ -475,7 +479,7 @@ fn fields_schema(ctx: &mut Schema, attached: bool) -> serde_json::Value {
             let values = grammar::object([("generated", grammar::literal(source))], &["generated"]);
             json!({"properties":{"kind":{"const":kind},"values":values}})
         };
-        grammar::any_of([
+        let vector = grammar::any_of([
             grammar::required(&["column_identity"]),
             json!({"properties":{"values":DataReference::vector_schema(ctx)}}),
             json!({"properties":{"values":{
@@ -483,7 +487,12 @@ fn fields_schema(ctx: &mut Schema, attached: bool) -> serde_json::Value {
             }}}),
             generated("category", "columns"),
             generated("numeric", "rows"),
-        ])
+        ]);
+        json!({
+            "if":{"properties":{"kind":{"const":"estimate_status"}}},
+            "then":{"properties":{"values":status_schema(ctx)}},
+            "else":vector
+        })
     });
     let fields = grammar::array(grammar::with(record, scalar));
     if attached {
@@ -512,6 +521,7 @@ enum Supply {
     Temporal(Box<BindingRequirement>, String, DurationUnit),
     Category(CategoryRequest),
     TextValues(Box<BindingRequirement>),
+    EstimateStatus(StatusSupply),
     Boolean(Box<BindingRequirement>),
     Id(Box<BindingRequirement>),
 }
@@ -613,6 +623,7 @@ impl Supply {
             return Ok(Self::Positions);
         }
         Ok(match kind {
+            Kind::EstimateStatus => Self::EstimateStatus(group.nested("values", read_status)?),
             Kind::Numeric => Self::Numeric(Box::new(
                 group.required("values", BindingValueType::Numeric)?,
             )),
@@ -671,6 +682,9 @@ impl Scalar {
                 let name = v.name().to_owned();
                 PanelColumn::TextValues(v.with_field_key(key, name))
             }
+            Supply::EstimateStatus(build) => PanelColumn::EstimateStatus(
+                crate::data::source::source_arc(build(resolver)?.with_field_key(key))?,
+            ),
             Supply::Boolean(binding) => {
                 let v = binding.boolean(resolver)?;
                 let name = v.name().to_owned();
@@ -734,6 +748,11 @@ fn capture_fields<'a>(
             PanelColumn::TextValues(v) => {
                 (Kind::TextValues, v.name(), ctx.text_values(v, role, &path)?)
             }
+            PanelColumn::EstimateStatus(v) => (
+                Kind::EstimateStatus,
+                v.field().1,
+                capture_status(v, ctx, &path)?,
+            ),
             PanelColumn::Date(v) => (Kind::Date, v.name(), ctx.temporal_dates(v, role, &path)?),
             PanelColumn::Instant(v) => (
                 Kind::Instant,
@@ -757,7 +776,14 @@ fn capture_fields<'a>(
             "key",
             portable_key(&column.key()).map_err(|e| e.with_prefix(&path))?,
         );
-        field.insert("values", with_value_name(values, name));
+        field.insert(
+            "values",
+            if kind == Kind::EstimateStatus {
+                values
+            } else {
+                with_value_name(values, name)
+            },
+        );
         fields.push(field);
     }
     if !fields.is_empty() {

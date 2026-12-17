@@ -441,6 +441,58 @@ fn row_faceted_plot_maps_original_roles_slots_ids_and_controls() -> Result<()> {
 }
 
 #[test]
+fn mapped_coefficients_keep_unavailable_rows_and_the_original_mapping() -> Result<()> {
+    use lichtung_plot::{
+        data::EstimateStatus::{Estimated, NotEstimable},
+        plots::CoefficientInput,
+    };
+    let mapping = [
+        ("fit", Estimated),
+        ("skip", NotEstimable),
+        ("other", Estimated),
+    ];
+    let parent = Plot::coefficient(
+        CategoryValues::new("term", ["a", "b", "c"])?,
+        CoefficientInput::estimates(NumericValues::nullable("beta", [Some(1.), Some(2.), None])),
+    )
+    .estimate_status_categorical(
+        CategoryValues::new("state", ["fit", "fit", "skip"])?,
+        mapping,
+    )?
+    .source_rows(SourceRows::new([30, 20, 10])?)
+    .facet(FacetSpec::row(CategoryValues::new(
+        "site",
+        ["N", "S", "N"],
+    )?));
+    let root = parent.map_facets(|s: &PanelData| {
+        Ok(Plot::coefficient(
+            s.category(DataRole::Term)?,
+            CoefficientInput::estimates(s.numeric(DataRole::Estimate)?),
+        )
+        .with_estimate_status(s.estimate_status(DataRole::EstimateStatus)?))
+    })?;
+    let child = root.get_panel(&PanelPath::root().facet("N"))?;
+    let status = child.get_estimate_status().unwrap();
+    assert_eq!(status.statuses(), [Estimated, NotEstimable]);
+    let (keys, retained) = status.get_categorical().unwrap();
+    assert_eq!(keys.iter().collect::<Vec<_>>(), [Some("fit"), Some("skip")]);
+    assert_eq!(
+        retained,
+        mapping.map(|(key, value)| (key.to_owned(), value))
+    );
+    assert_eq!(status.row_slot(1), Some(2));
+    assert_eq!(
+        child
+            .data(DataRole::EstimateStatus)?
+            .source_rows()
+            .unwrap()
+            .as_slice(),
+        [30, 10]
+    );
+    Ok(())
+}
+
+#[test]
 fn mapped_scatter_keeps_native_label_trees_and_their_observations() -> Result<()> {
     use lichtung_plot::{
         data::{DataPayload, TextValues},

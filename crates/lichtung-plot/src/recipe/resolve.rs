@@ -780,6 +780,36 @@ impl<'a> Resolver<'a> {
         self.project_rows(reference, values)
     }
 
+    pub(crate) fn direct_status(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<crate::data::EstimateStatusBinding> {
+        let (selection, info) = self.selected(reference, false)?;
+        if let super::bindings::Column::EstimateStatus(v) = selection.value.column()? {
+            if v.binding_type() != super::BindingValueType::EstimateStatus {
+                return Err(invalid("expected direct estimate statuses"));
+            }
+            if self.inputs.panel_only {
+                return Ok((**v).clone());
+            }
+            let mut binding = (**v).clone().with_source(info)?;
+            if let Some((key, _)) = selection.field() {
+                binding = binding.with_field_key(key);
+            }
+            return Ok(binding);
+        }
+        // Textual sources use the two canonical names, never a category map.
+        let names = Self::convert_vector(
+            reference,
+            &selection,
+            info,
+            &mut self.projection,
+            self.inputs.panel_only,
+            super::bindings::Column::category_values,
+        )?;
+        crate::data::EstimateStatusBinding::from_status_names(&names)
+    }
+
     pub(crate) fn text_values(
         &mut self,
         reference: &DataReference,

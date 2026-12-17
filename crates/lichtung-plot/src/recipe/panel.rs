@@ -162,12 +162,17 @@ impl PanelRecipe {
                     };
                 }
                 match (column, requirement.value_type()) {
+                    (Column::EstimateStatus(v), expected) if v.binding_type() == expected => Ok(()),
                     (Column::Numeric(_), Type::Numeric)
                     | (Column::Category(_), Type::Category | Type::EstimateStatus)
                     | (Column::Boolean(_), Type::Boolean)
                     | (Column::Integer(_), Type::RecordId)
                     | (Column::TextValues(_), Type::TextValues) => Ok(()),
-                    (column, Type::Key) if !matches!(column, Column::TextValues(_)) => Ok(()),
+                    (column, Type::Key)
+                        if !matches!(column, Column::TextValues(_) | Column::EstimateStatus(_)) =>
+                    {
+                        Ok(())
+                    }
                     (column, expected) => Err(invalid(format!(
                         "panel field {:?} cannot supply {expected:?}",
                         column.name()
@@ -274,6 +279,7 @@ impl Column {
             Self::Duration(v) => (v.vector_source(), v.field_key()),
             Self::Category(v) => (v.vector_source(), v.field_key()),
             Self::TextValues(v) => (&v.source, v.field_key()),
+            Self::EstimateStatus(v) => (v.vector_source(), v.field().0),
             Self::Boolean(v) => (v.vector_source(), v.field_key()),
             Self::Integer(v) => (v.vector_source(), v.field_key()),
             _ => return Err(invalid("expected a projected panel column")),

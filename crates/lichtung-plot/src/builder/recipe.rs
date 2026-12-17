@@ -29,6 +29,7 @@ use super::{Plot, PlotDescription};
 
 mod admission;
 mod extras;
+pub(crate) use extras::{capture_status, read_status, status_schema, StatusSupply};
 mod matrix_numbers;
 mod opacity;
 pub(crate) mod overrides;

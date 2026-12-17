@@ -951,7 +951,7 @@ pub(super) fn bar_points_schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::array(point_route_schema(grammar::group(ctx, BAR_POINT_FIELDS)))
     })
 }
-pub(super) fn status_schema(ctx: &mut Schema) -> serde_json::Value {
+pub(crate) fn status_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("EstimateStatusDeclaration", |ctx| {
         grammar::with(
             grammar::group(ctx, STATUS_FIELDS),
@@ -1420,17 +1420,20 @@ fn capture_bar_point_layer(
 
 choice!(EstimateStatus {Estimated=>"estimated",NotEstimable=>"not_estimable"});
 
-fn read_status(
+pub(crate) type StatusSupply = Box<dyn Fn(&mut Resolver<'_>) -> Result<EstimateStatusBinding>>;
+
+pub(crate) fn read_status(
     item: &Item,
     path: &str,
+    domain: &str,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
-) -> Result<Supply<EstimateStatusBinding>> {
+) -> Result<StatusSupply> {
     let mut group = Group::new(
         item,
         &grammar::names(STATUS_FIELDS),
-        format!("{path}.estimate_status"),
-        format!("{path}.rows"),
+        path,
+        domain,
         fallback,
         requirements,
     )?;
@@ -1440,7 +1443,8 @@ fn read_status(
             table(item, &["binding", "kind", "values"])?;
             let values = group.required("values", BindingValueType::EstimateStatus)?;
             Ok(Box::new(move |r| {
-                EstimateStatusBinding::from_status_names(&values.category(r)?)
+                r.direct_status(&values.reference)
+                    .map_err(|e| values.context(e))
             }))
         }
         "boolean" => {
@@ -1466,20 +1470,23 @@ fn read_status(
                 })
                 .collect::<Result<Vec<_>>>()?;
             Ok(Box::new(move |r| {
-                EstimateStatusBinding::categorical(values.category(r)?, mapping)
+                EstimateStatusBinding::categorical(
+                    values.category(r)?,
+                    mapping.iter().map(|(key, status)| (key, *status)),
+                )
             }))
         }
         _ => Err(invalid("unknown estimate status source")),
     }
 }
 
-fn capture_status(
+pub(crate) fn capture_status(
     value: &EstimateStatusBinding,
     capture: &mut Capture,
     path: &str,
 ) -> Result<Value> {
     let mut fields = InlineTable::new();
-    let field = format!("{path}.estimate_status.values");
+    let field = format!("{path}.values");
     if let Some(values) = value.get_boolean() {
         fields.insert("kind", "boolean".into());
         fields.insert(
@@ -1601,7 +1608,15 @@ pub(super) fn read(
         .transpose()?;
     let status = fields
         .get("estimate_status")
-        .map(|item| read_status(item, path, main_binding, requirements))
+        .map(|item| {
+            read_status(
+                item,
+                &format!("{path}.estimate_status"),
+                &format!("{path}.rows"),
+                main_binding,
+                requirements,
+            )
+        })
         .transpose()?;
     let mut points = Vec::new();
     if let Some(items) = fields.get("point_layers") {
@@ -1740,7 +1755,10 @@ pub(super) fn capture(
         );
     }
     if let Some(value) = &payload.estimate_status {
-        fields.insert("estimate_status", capture_status(value, capture, path)?);
+        fields.insert(
+            "estimate_status",
+            capture_status(value, capture, &format!("{path}.estimate_status"))?,
+        );
     }
     if !payload.point_layers.is_empty() {
         let values = payload
