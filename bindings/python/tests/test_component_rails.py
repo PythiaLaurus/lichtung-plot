@@ -8,9 +8,9 @@ import pytest
 from lichtung_plot import Canvas, Color, DataError, Element, Layer, NumericFormat, Text, heatmap, scatter
 from lichtung_plot.composition import ImageAsset, Placement
 from lichtung_plot.coordinates import (
-    Axis, AxisRef, AxisScale, SecondaryAxis, TickGeneration, Ticks,
+    Axis, AxisRef, AxisScale, DataClip, SecondaryAxis, TickGeneration, Ticks, Transform2D,
 )
-from lichtung_plot.elements import ElementAttachment, LayerSlot
+from lichtung_plot.elements import ElementAttachment, LayerSlot, Path2D
 from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import BadgeLayout, PanelPath, PlacePoint
 from lichtung_plot.scales import AlphaMapping, ColorChannel, ComponentColorScale, Normalization
@@ -184,7 +184,7 @@ def test_floating_placement_readback_keeps_effective_supplier_roots_and_reattach
         ))
     ).render()
     layer = Layer(
-        [Element.point()], x=[3.0], y=[3.0], point_color=Color(250, 13, 117),
+        [Element.point()], name="projected", x=[3.0], y=[3.0], point_color=Color(250, 13, 117),
     )
     placement = Placement(
         layer, box=(20.0, 20.0, 300.0, 200.0),
@@ -196,9 +196,13 @@ def test_floating_placement_readback_keeps_effective_supplier_roots_and_reattach
             .component(Element.text("a").name("a"), at=(1., 2.))
             .component(placement)
             .component(Element.text("b").name("b"), at=(2., 3.)))
+    projected = host.element_ref("projected")
     host.move_elements(host.element_ref("b"), before=host.element_ref("a"))
     host.remove_elements([host.element_ref("rail"), host.element_ref("b")])
-    view = host.get_components()[0]
+    # Scientific and local roots now move in one floating paint order.
+    order = host.element_info(projected).order
+    assert order == 1
+    view = host.get_components()[order]
     exported = view.get_placement()
     assert isinstance(exported, Placement)
     assert view.side is None and view.gap == 0.0
@@ -222,19 +226,19 @@ def test_floating_placement_readback_keeps_effective_supplier_roots_and_reattach
     assert selected_fwd() is None and selected_inv() is None
 
 
+def tracked_mark(name, calls):
+    def build(ctx):
+        calls.append((name, ctx.source_rows[0]))
+        return Element.point(x=ctx.x[0], y=ctx.y[0])
+
+    return Element.custom(build=build).name(name), weakref.ref(build)
+
+
 def test_scientific_float_selects_only_the_closed_subtree_on_nested_mounts() -> None:
     calls = []
-
-    def mark(name):
-        def build(ctx):
-            calls.append((name, ctx.source_rows[0]))
-            return Element.point(x=ctx.x[0], y=ctx.y[0])
-
-        return Element.custom(build=build).name(name), weakref.ref(build)
-
-    selected, keep = mark("selected")
-    other, sibling = mark("sibling")
-    neighbor, outside = mark("neighbor")
+    selected, keep = tracked_mark("selected", calls)
+    other, sibling = tracked_mark("sibling", calls)
+    neighbor, outside = tracked_mark("neighbor", calls)
     group = Element.group([selected, other]).name("group")
     layer = Layer([group], name="samples", x=[.2, .8], y=[.4, .6], source_rows=[4, 904])
     host = (chart().component(Layer([neighbor], x=[.1], y=[.2]), at=(1., 2.))
@@ -261,6 +265,8 @@ def test_scientific_float_selects_only_the_closed_subtree_on_nested_mounts() -> 
     paths = [PanelPath.root().panel(0, i).panel(0, 0).inset(0) for i in range(2)]
     left, right = [page.element_ref(panel=p, name="group") for p in paths]
     assert left != right and page.element_info(right).order == 1
+    # A child edit in the other installation must not poison this closed copy.
+    page.remove_elements(page.element_ref(parent=left, name="selected"))
     chosen = page.element_ref(parent=right, name="selected")
     assert page.element_info(chosen.row_id(904)).parent == right
     detached = page.read_element(chosen)
@@ -274,19 +280,118 @@ def test_scientific_float_selects_only_the_closed_subtree_on_nested_mounts() -> 
     assert keep() is None
 
 
-def test_closed_float_color_survives_readback_without_its_supplier() -> None:
+@pytest.mark.parametrize("mounted", [False, True])
+def test_scientific_edits_use_only_the_moved_placement_supplier(mounted):
+    def primary(x):
+        return x
+
+    def secondary(x):
+        return 2. * x
+
+    lower, upper = weakref.ref(primary), weakref.ref(secondary)
+    source = (chart().x_scale(AxisScale.function(primary, lambda x: x))
+              .secondary_axis(SecondaryAxis.independent(
+                  "top", limits=(0., 1.), scale=AxisScale.function(secondary, lambda x: x / 2.)))
+              .render())
+    top = AxisRef.secondary("top", 0)
+    alternate = Transform2D.data().x_axis(top)
+
+    def samples(name, **kwargs):
+        return Layer([Element.point()], name=name, x=[.4], y=[.5], **kwargs)
+
+    location = dict(box=(10., 10., 180., 140.), projection_from=(source, PanelPath.root()))
+    host = (chart().component(samples("lower"), **location)
+            .component(Text("fixed"), at=(0., 0.))
+            .component(samples("upper", x_axis=top), **location))
+    path = PanelPath.root()
+    if mounted:
+        child = chart().inset(host, rect=(.1, .1, .8, .8))
+        host = Canvas.grid(1, 1).size(900, 700).panel(0, 0, child)
+        path = path.panel(0, 0).inset(0)
+        del child
+    del primary, secondary, source, location
+    first, second = [host.element_ref(panel=path, name=name) for name in ("lower", "upper")]
+    host.move_elements(second, before=first)
+    assert host.element_info(first).order == 2
+    a, b = [host.element_ref(parent=r) for r in (first, second)]
+
+    # The earlier target can use this axis. The later one cannot borrow it.
+    with pytest.raises(DataError, match="complete Placement"):
+        host.edit_elements([b, a], transform=alternate, opacity=.3)
+    assert host.element_properties(b).opacity != .3
+    clip = DataClip.path(Path2D.rect(0., 0., 1., 1.), transform=alternate)
+    with pytest.raises(DataError, match="complete Placement"):
+        host.edit_elements(a, clip=clip)
+    with pytest.raises(DataError, match="complete Placement"):
+        host.replace_element(first, samples("other", x_axis=top))
+    assert host.element_ref(panel=path, name="lower") == first
+    host.render()
+    host.edit_elements(a, visible=False)
+    gc.collect()
+    assert lower() is None and upper()
+    with pytest.raises(DataError, match="complete Placement"):
+        host.edit_elements(a, visible=True)
+    host.remove_elements(second)
+    gc.collect()
+    assert upper() is None and host.element_info(first).order == 1
+
+
+def test_scientific_subtree_replacement_and_joint_removal_follow_root_birth():
+    calls = []
+    old, previous = tracked_mark("old", calls)
+    other, sibling = tracked_mark("other", calls)
+    marks = Layer([old, other], name="samples", x=[.2], y=[.4])
+    host = (chart().component(Element.text("rail").name("leading"), side="top")
+            .component(Text("fixed"), at=(1., 1.))
+            .component(marks, box=(10., 10., 200., 160.)))
+    del marks, old, other
+    root = host.element_ref("samples")
+    child, neighbor = host.elements(parent=root)
+    replacement, kept = tracked_mark("new", calls)
+    host.replace_element(child, replacement)
+    del replacement
+    gc.collect()
+    assert previous() is None and sibling() and kept()
+    with pytest.raises(DataError):
+        host.read_element(child)
+    host.remove_elements([host.element_ref("leading"), neighbor])
+    gc.collect()
+    assert sibling() is None and host.element_info(root).order == 1
+    placement = host.get_components()[1].get_placement()
+    incoming, installed = tracked_mark("last", calls)
+    host.replace_element(root, Layer([incoming], name="ignored", x=[.1], y=[.3]))
+    del incoming
+    fresh = host.element_ref("samples")
+    assert fresh != root and host.element_info(fresh).order == 1
+    host.render()
+    assert calls == [("last", 0)]
+    host.remove_elements(fresh)
+    gc.collect()
+    assert installed() is None and kept()
+    chart().component(placement).render()
+    assert calls[-1] == ("new", 0)
+    del placement
+    gc.collect()
+    assert kept() is None
+
+
+def tracked_channel():
     def normalize(value):
         return value
 
-    def forward(value):
-        return value * 2.
-
-    color, supplier = weakref.ref(normalize), weakref.ref(forward)
     scale = ComponentColorScale.table(
         [[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]],
         normalizations=(Normalization.function(normalize, lambda x: x), None),
     )
-    channel = ColorChannel.components([[0., 1.], [1., 0.]], scale)
+    return ColorChannel.components([[0., 1.], [1., 0.]], scale), weakref.ref(normalize)
+
+
+def test_closed_float_color_survives_readback_without_its_supplier() -> None:
+    def forward(value):
+        return value * 2.
+
+    supplier = weakref.ref(forward)
+    channel, previous = tracked_channel()
     donor = chart().add(Layer([Element.point().name("mark")], name="layer",
                               x=[.2, .8], y=[.3, .7], point_color=channel))
     mark = donor.read_element(donor.element_ref(parent=donor.element_ref("layer")))
@@ -294,10 +399,14 @@ def test_closed_float_color_survives_readback_without_its_supplier() -> None:
     host = (chart().component(Text("caption"), side="left")
             .component(mark, box=(10., 10., 200., 160.), projection_from=(source, PanelPath.root())))
     page = Canvas.grid(1, 1).panel(0, 0, host)
-    del mark, source, donor, scale, channel, forward, normalize, host
-    gc.collect()
-    assert supplier() and color()
+    del mark, source, donor, channel, forward, host
     ref = page.element_ref("mark")
+    channel, color = tracked_channel()
+    page.edit_elements(ref, point_color=channel)
+    del channel
+    page.edit_elements(ref.row_slot(0), point_color=Color(10, 20, 30))
+    gc.collect()
+    assert previous() is None and supplier() and color()
     props = page.element_properties(ref).point_color
     assert props is not None
     closed = page.read_element(ref)
@@ -323,6 +432,7 @@ def test_floating_primary_keeps_its_transform_and_formatter_on_detach() -> None:
     source = chart().x_scale(AxisScale.function(forward, lambda x: x / 2.))
     grid = (heatmap(grid=[[1., 2.], [3., 4.]]).annotations(True)
             .cell_value_format(NumericFormat.value_function(labels)))
+
     def floating(host, donor):
         primary = donor.read_element(donor.element_ref(LayerSlot.PRIMARY))
         return host.component(primary, box=(10., 10., 240., 180.))
@@ -331,16 +441,20 @@ def test_floating_primary_keeps_its_transform_and_formatter_on_detach() -> None:
             .panel(0, 0, floating(chart(), source))
             .panel(0, 1, floating(heatmap(grid=[[0., 1.], [1., 0.]]), grid)))
     del source, grid, labels, forward
+    scatter_root, grid_root = [page.elements(panel=PanelPath.root().panel(0, i))[1]
+                               for i in range(2)]
+    channel, color = tracked_channel()
+    page.edit_elements(page.element_ref(parent=scatter_root), point_color=channel)
+    del channel
     page.render()
-    points, cells = [page.read_element(page.elements(panel=PanelPath.root().panel(0, i))[1])
-                     for i in range(2)]
+    points, cells = page.read_element(scatter_root), page.read_element(grid_root)
     del page
     gc.collect()
-    assert transform() and fmt()
+    assert transform() and fmt() and color()
     Canvas.grid(1, 1).size(800, 600).panel(0, 0, points).render()
     del points
     gc.collect()
-    assert transform() is None and fmt()
+    assert transform() is None and color() is None and fmt()
     Canvas.grid(1, 1).size(800, 600).panel(0, 0, cells).render()
     del cells
     gc.collect()
