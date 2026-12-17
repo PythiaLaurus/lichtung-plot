@@ -2995,6 +2995,38 @@ impl Canvas {
         Ok(false)
     }
 
+    // A grid overwrite retires every intersecting mount, even if it keeps
+    // the same name and footprint. A live copy follows a birth, not a name.
+    fn validate_grid_copy_sources(&self, footprint: placement::Footprint) -> Result<(), Error> {
+        for (_, owner, pin) in self.placements.free_placements() {
+            crate::operation::check()?;
+            let Some(source) = pin.live_element_ref() else {
+                continue;
+            };
+            if source.root_id() != &self.placements.root_id
+                || !self.replacement_affects_paths(footprint, std::iter::once(source.panel()))?
+            {
+                continue;
+            }
+            match self.check_placement_source(source) {
+                Ok(()) => {
+                    return Err(Error::Data(
+                        format!(
+                            "cannot overwrite {:?}: required by ElementRef at placement {}",
+                            source.panel(),
+                            owner.label()
+                        )
+                        .into(),
+                    ));
+                }
+                // An already stale link does not veto a different edit.
+                Err(Error::Data(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
     /// Place native content without consuming this Canvas on error.
     ///
     /// `overwrite=false` requires an empty footprint or fills a reservation;
@@ -3025,6 +3057,7 @@ impl Canvas {
         }
         if overwrite {
             self.reject_tree_overwrite(footprint)?;
+            self.validate_grid_copy_sources(footprint)?;
             self.reject_grid_overwrite_affecting_alignments(
                 footprint.row,
                 footprint.column,

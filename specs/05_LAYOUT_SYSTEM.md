@@ -2769,6 +2769,9 @@ on each affected Canvas ancestor, including the Canvas that owns the panel.
 Resolve the original reference relative to the Canvas where the placement
 was declared. A valid local or scientific dependency cannot become stale,
 including a reference to a descendant of the replaced or removed node.
+Grid overwrites also retire a whole mount when the replacement intersects
+only a covered cell. A live copy of a member anywhere in that mount blocks
+the overwrite, even if the same source configuration would be reinstalled.
 Another occurrence, a pre-existing invalid link, and an order change that
 preserves the referenced birth do not veto the transaction.
 

@@ -1706,7 +1706,7 @@ pub(crate) fn resolve_ref(
 
 // Resolve the training host only for reads. A write must never interpret a
 // component's internal added slot in its enclosing Plot's scientific domain.
-fn read_host<'a>(
+pub(crate) fn read_host<'a>(
     desc: &'a PlotDescription,
     reference: &ElementRef,
 ) -> (&'a PlotDescription, Option<usize>) {

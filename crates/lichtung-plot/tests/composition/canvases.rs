@@ -1136,6 +1136,26 @@ fn plot_component_rail_preserves_authored_element_identity() -> lichtung_plot::R
 }
 
 #[test]
+fn grid_overwrite_cannot_retire_a_live_copy_through_a_covered_cell() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{composition::Placement, data::SourceRows, elements::ElementQuery};
+    let child =
+        Canvas::grid(1, 1)?.panel(0, 0, rail_plot().source_rows(SourceRows::new([7, 904])?))?;
+    let page = Canvas::grid(1, 3)?
+        .panel_span(0, 0, 1, 2, &child)?
+        .panel(0, 2, &child)?;
+    let source =
+        page.element_ref(ElementQuery::root().panel(PanelPath::from((0, 0)).panel(0, 0)))?;
+    let row = source.row_id(904);
+    let mut page = page.panel_placement(("copy", Placement::at(&row, (12., 12.))?))?;
+    page.place_panel(0, 2, 1, 1, &child, true)?;
+    assert!(page.place_panel(0, 1, 1, 1, &child, true).is_err());
+    page.element_info(&row)?;
+    let page = page.remove_free_panels(["copy"])?.set_panel(0, 1, child)?;
+    assert!(page.element_info(&row).is_err());
+    Ok(())
+}
+
+#[test]
 fn plot_component_members_follow_the_inset_mount_through_ancestor_replacement(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{

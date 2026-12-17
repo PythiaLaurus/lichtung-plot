@@ -78,14 +78,15 @@ impl Canvas {
         Ok(())
     }
 
-    fn check_placement_source(&self, reference: &ElementRef) -> Result<()> {
+    pub(in crate::canvas) fn check_placement_source(&self, reference: &ElementRef) -> Result<()> {
         let resolved = match self.resolve_ref_panel(reference)? {
             ResolvedPanel::Plot(plot) => plot,
             ResolvedPanel::Element(tree, _) => return tree.resolve(reference).map(|_| ()),
             ResolvedPanel::Empty => return Err(ops::stale_ref_error(reference)),
         };
+        let (host, _) = ops::read_host(resolved.plot, reference);
         if let Some(tree) = ops::local::LocalTree::component(
-            resolved.plot,
+            host,
             &self.placements.root_id,
             &resolved.ancestors,
             &resolved.placement,
@@ -95,14 +96,14 @@ impl Canvas {
             return tree.resolve(reference).map(|_| ());
         }
         let (target, _) = ops::resolve_ref(
-            resolved.plot,
+            host,
             &self.placements.root_id,
             &resolved.ancestors,
             &resolved.placement,
             &resolved.declaring_panel,
             reference,
         )?;
-        ops::validate_selection(resolved.plot, &resolved.placement, &target, reference)
+        ops::validate_selection(host, &resolved.placement, &target, reference)
     }
 
     /// Paths are sorted physical owner indices, used only to prune unaffected
