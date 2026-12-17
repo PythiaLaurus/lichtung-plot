@@ -84,6 +84,18 @@ pub(super) struct TreeRanges {
 }
 
 impl TreeRanges {
+    pub(super) fn declarations(
+        &self,
+    ) -> impl Iterator<Item = (&AxisRef, RangeShare, impl Iterator<Item = &PanelPath>)> {
+        self.groups.iter().map(|group| {
+            (
+                &group.axis,
+                group.share,
+                group.paths.iter().map(|path| &path.panel),
+            )
+        })
+    }
+
     pub(super) fn has_axis(&self, axis: &AxisRef) -> bool {
         self.members.contains_key(axis)
     }

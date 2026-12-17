@@ -3884,7 +3884,7 @@ Reject removal or replacement of a mount or Plot required by an explicit tree
 group before changing any placement, even when the replacement has identical
 names.
 
-For a row-faceted Plot, Rust range groups require exactly one terminal
+For a row-faceted Plot, Rust and Python range groups require one terminal
 `.facet(original_key)` after the Plot anchor. Resolve against the occupied
 producers of that mount, independent of display order and physical grid slot.
 Neither the whole anchor nor an empty cross (`Drop` or `Keep`) is a member.
@@ -3895,6 +3895,13 @@ multiple occupied panels already share the selected direction under
 direction. A sole occupied panel needs no scale change. Match `axis_in`
 against the Plot-local key before pooling. Keep facet gutters within their
 partition; its enclosing cell is not a member plot area.
+
+A Full Canvas grid recipe writes the complete member paths in `range_groups`,
+including original facet keys and the requested sharing mode. Validate the
+anchors and source kinds on read. Declare the whole mixed group after binding
+the children, so a newly empty or missing selected key fails the build and
+a reordered key still participates. Layout drops groups that depend on
+removed content as a whole; it retains groups addressing only grid slots.
 
 Python exposes `Canvas.range_group(axis, panels, *, mode="domain")` and
 `clear_range_group(axis=None)`, returning the same Canvas on success. It accepts

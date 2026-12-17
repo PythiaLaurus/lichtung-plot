@@ -113,3 +113,45 @@ panels=[{row=0,column=0,native={binding="model"}}]
         .to_string();
     assert!(error.contains("formatting callback"), "{error}");
 }
+
+#[test]
+fn mixed_range_rebinds_the_selected_facet_instead_of_its_grid_slot() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        layout::{FacetScales, FacetSpec, PanelPath},
+        recipe::Bindings,
+        CategoryValues,
+    };
+    let site = CategoryValues::new("site", ["A", "B", "A"])?;
+    let selected = PanelPath::from("study").facet("B");
+    let source = Canvas::grid(1, 2)?
+        .panel(
+            0,
+            0,
+            line().facet(FacetSpec::column(site).scales(FacetScales::FreeX)),
+        )?
+        .name_panel(0, 0, "study")?
+        .panel(0, 1, line())?
+        .name_panel(0, 1, "peer")?
+        .range_group(AxisRef::X, [PanelPath::from("peer"), selected.clone()])?;
+    let recipe = source.get_recipe()?;
+    let rebuild = |keys: [&str; 3]| {
+        let site = CategoryValues::new("site", keys)?;
+        let x = NumericValues::new("day", [0., 1., 2.]);
+        let y = NumericValues::new("value", [3., 4., 2.]);
+        let mut inputs = Bindings::new().bind("study_facet_column", &site)?;
+        for name in ["study", "peer"] {
+            inputs = inputs
+                .bind(format!("{name}_x"), &x)?
+                .bind(format!("{name}_y"), &y)?;
+        }
+        recipe.build_with(&inputs)
+    };
+    let RecipeFigure::Canvas(page) = rebuild(["B", "A", "A"])? else {
+        panic!("Canvas")
+    };
+    assert!(page.clone().range_group(AxisRef::X, [selected]).is_err());
+    page.range_group(AxisRef::X, [PanelPath::from("study").facet("A")])?;
+    let err = rebuild(["C", "A", "A"]).err().expect("B is absent");
+    assert!(err.to_string().contains("canvas.range_groups"), "{err}");
+    Ok(())
+}

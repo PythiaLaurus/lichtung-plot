@@ -85,6 +85,12 @@ Python `mode="ticks"`（Rust `range_group_with(AxisRef::X, RangeShare::Ticks, pa
 替换被范围组依赖的挂载会原子失败。Shared 图例保留原始身份／画笔兼容要求，使用 Canvas
 的组合策略；alias 或样式冲突会报错，不作启发式合并，参见[主题](#themes)。
 
+按行分面时，选一个实有板，例如 Python 的
+`PanelPath.root().panel("study").facet(("N", "dry"))` 或 Rust 的
+`PanelPath::from("study").facet(("N", "dry"))`。若只将这块板的横轴与邻图共享，
+先在分面网格中放开横向范围（`facet_scales("free_x")` 或 `FacetScales::FreeX`）。
+空交叉和整组都不能代替单板的轴。Full 配方换绑后按原键重新定位。
+
 Python 用 `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")`，
 Rust 用 `Canvas::align(AxisRef::X, ["upper", "lower"])?`，对齐同一 Canvas 层级上直接
 兄弟 Plot 实际科学绘图区的两端。Python 的 `edges` 还接受 `"start"`、`"end"`、`"center"`、

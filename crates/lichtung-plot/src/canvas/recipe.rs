@@ -17,6 +17,7 @@ use crate::{
         resolve::Resolver,
         CanvasRecipeScope,
     },
+    scales::RangeShare,
     Result,
 };
 
@@ -108,18 +109,57 @@ pub(crate) struct Blueprint {
     panels: Vec<PanelBuild>,
     floating: Vec<crate::composition::recipe::SupplyPlacement>,
     scale_groups: Vec<crate::scales::ScaleGroup>,
+    facet_ranges: Vec<FacetRange>,
 }
 
-fn read_range_groups(item: &Item, canvas: &mut Canvas) -> Result<()> {
+struct FacetRange {
+    axis: AxisRef,
+    share: RangeShare,
+    paths: Vec<PanelPath>,
+}
+
+fn read_range_groups(
+    item: &Item,
+    canvas: &mut Canvas,
+    panels: &[PanelBuild],
+) -> Result<Vec<FacetRange>> {
+    let mut deferred = Vec::new();
+    let mut plots = None;
     for item in array_items(item)? {
         let fields = grammar::record_fields(item, RANGE_GROUP_FIELDS)?;
         let axis: AxisRef = field(fields, "axis", Some(AxisRef::X))?;
-        let mode_str: String = field(fields, "mode", Some("domain".to_owned()))?;
-        let share = crate::scales::RangeShare::parse(&mode_str)?;
+        let mode: String = field(fields, "mode", Some("domain".to_owned()))?;
+        let share = RangeShare::parse(&mode)?;
         let paths: Vec<PanelPath> = field(fields, "panels", None)?;
-        canvas.declare_range_group(axis, share, paths)?;
+        if paths.iter().all(|p| p.steps().len() <= 1) {
+            canvas.declare_range_group(axis, share, paths)?;
+            continue;
+        }
+        // Occupancy depends on rebound columns. Validate the source kinds
+        // and path shape now, then install the entire mixed group together.
+        let plots = plots.get_or_insert_with(|| {
+            panels
+                .iter()
+                .filter(|p| p.source.permits_plot())
+                .map(|p| p.footprint.row * canvas.columns + p.footprint.column)
+                .collect::<std::collections::HashSet<_>>()
+        });
+        for path in &paths {
+            crate::operation::check()?;
+            let ([anchor] | [anchor, crate::layout::PanelStep::Facet(_)]) = path.steps() else {
+                return Err(invalid(format!(
+                    "canvas.range_groups: expected a plot or facet path, got {path:?}"
+                )));
+            };
+            if !plots.contains(&canvas.placements.resolve_step(anchor)?) {
+                return Err(invalid(format!(
+                    "canvas.range_groups: shared scientific axes require Plot content at {path:?}"
+                )));
+            }
+        }
+        deferred.push(FacetRange { axis, share, paths });
     }
-    Ok(())
+    Ok(deferred)
 }
 
 const FIELDS: &[grammar::Field] = &[
@@ -328,9 +368,11 @@ impl Blueprint {
                 }
             }
         }
-        if let Some(groups) = fields.get("range_groups") {
-            read_range_groups(groups, &mut canvas)?;
-        }
+        let facet_ranges = fields
+            .get("range_groups")
+            .map(|groups| read_range_groups(groups, &mut canvas, &panels))
+            .transpose()?
+            .unwrap_or_default();
         let scale_groups = fields
             .get("scale_groups")
             .map(crate::builder::recipe::overrides::decode_scale_groups)
@@ -366,6 +408,7 @@ impl Blueprint {
             panels,
             floating,
             scale_groups,
+            facet_ranges,
         })
     }
 
@@ -414,6 +457,11 @@ impl Blueprint {
                 panel.footprint.row * canvas.columns + panel.footprint.column,
                 source.1,
             );
+        }
+        for group in self.facet_ranges {
+            canvas
+                .declare_range_group(group.axis, group.share, group.paths)
+                .map_err(|error| error.with_prefix("canvas.range_groups"))?;
         }
         for placement in self.floating {
             let _ = canvas.place_panel_placement(placement.build(resolver)?)?;
@@ -807,10 +855,54 @@ impl Canvas {
         Ok(fields.into())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "serializes complete canvas layout, headers, range_groups (x/y/secondary), and scale_groups"
-    )]
+    fn encode_range_groups(&self, layout: bool) -> Result<toml_edit::Array> {
+        let mut groups = toml_edit::Array::new();
+        let mut append = |axis: &AxisRef, share: RangeShare, paths: toml_edit::Array| {
+            let mut fields = InlineTable::new();
+            fields.insert("axis", axis.encode());
+            fields.insert("mode", Value::from(share.as_str()));
+            fields.insert("panels", paths.into());
+            groups.push(Value::from(fields));
+        };
+        let direct = |indices: &[usize]| {
+            indices
+                .iter()
+                .map(|&index| {
+                    self.placements
+                        .slot(index)
+                        .and_then(|slot| slot.name().map(PanelPath::from))
+                        .unwrap_or_else(|| {
+                            PanelPath::from((index / self.columns, index % self.columns))
+                        })
+                        .encode()
+                })
+                .collect()
+        };
+        for (group, &share) in self
+            .range_groups
+            .x_groups
+            .iter()
+            .zip(&self.range_groups.x_shares)
+        {
+            append(&AxisRef::X, share, direct(group));
+        }
+        for (axis, share, group) in &self.range_groups.extra_groups {
+            append(axis, *share, direct(group));
+        }
+        // Layout removes the contents on which descendant paths depend.
+        if let Some(tree) = self.range_groups.tree.as_deref().filter(|_| !layout) {
+            for (axis, share, paths) in tree.declarations() {
+                let mut encoded = toml_edit::Array::new();
+                for path in paths {
+                    crate::operation::check()?;
+                    encoded.push(path.encode());
+                }
+                append(axis, share, encoded);
+            }
+        }
+        Ok(groups)
+    }
+
     fn capture_recipe_configuration(
         &self,
         context: &mut Capture,
@@ -884,42 +976,8 @@ impl Canvas {
                 }
             }
         }
-        if !self.range_groups.x_groups.is_empty() || !self.range_groups.extra_groups.is_empty() {
-            let encode_paths = |group: &[usize]| -> Value {
-                let paths = group
-                    .iter()
-                    .map(|&index| {
-                        self.placements
-                            .slot(index)
-                            .and_then(|slot| slot.name().map(PanelPath::from))
-                            .unwrap_or_else(|| {
-                                PanelPath::from((index / self.columns, index % self.columns))
-                            })
-                    })
-                    .collect::<Vec<_>>();
-                paths.encode()
-            };
-            let mut groups = toml_edit::Array::new();
-            for (group, share) in self.range_groups.x_groups.iter().zip(
-                self.range_groups
-                    .x_shares
-                    .iter()
-                    .copied()
-                    .chain(std::iter::repeat(crate::scales::RangeShare::Domain)),
-            ) {
-                let mut f = InlineTable::new();
-                f.insert("axis", AxisRef::X.encode());
-                f.insert("mode", Value::from(share.as_str()));
-                f.insert("panels", encode_paths(group));
-                groups.push(Value::from(f));
-            }
-            for (axis, share, group) in &self.range_groups.extra_groups {
-                let mut f = InlineTable::new();
-                f.insert("axis", axis.encode());
-                f.insert("mode", Value::from(share.as_str()));
-                f.insert("panels", encode_paths(group));
-                groups.push(Value::from(f));
-            }
+        let groups = self.encode_range_groups(layout)?;
+        if !groups.is_empty() {
             fields.insert("range_groups", groups.into());
         }
         if !self.scale_groups.is_empty() {

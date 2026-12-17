@@ -111,6 +111,14 @@ guides retain raw identity/paint compatibility and use Canvas composition;
 conflicting aliases or styles fail rather than being merged heuristically. See
 [themes](#themes).
 
+For a row-faceted plot, select an occupied panel, for example
+`PanelPath.root().panel("study").facet(("N", "dry"))` in Python or
+`PanelPath::from("study").facet(("N", "dry"))` in Rust. To share just its
+horizontal axis with a peer, first free that direction in the facet grid
+(`facet_scales("free_x")` or `FacetScales::FreeX`). Empty intersections
+and the whole grid are not individual axes. Full recipes resolve the key
+again after binding new data.
+
 Use `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")` in
 Python, or `Canvas::align(AxisRef::X, ["upper", "lower"])?` in Rust, to align
 both edges of the direct sibling Plots' actual scientific plot areas on one
