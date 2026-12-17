@@ -4736,6 +4736,22 @@ can prepare without a supplier. Explicit `projection_from` or placement
 for otherwise independent layers. A missing or incompatible selection fails
 without retrying on a locally trained domain.
 
+With no placement-level provider selection, a new bound `Layer` can
+explicitly borrow one data axis through `Layer::x_axis` or `Layer::y_axis`.
+The opposite data axis, when independently trainable, uses that layer's own
+Drawing domain in the frozen plot-area viewport. Numeric extents, exact
+temporal origins and divisors, and original categorical key centers come
+from the declared observations. The borrowed axis keeps its actual direction,
+scale, breaks and secondary conversion. This requires a unique native
+supplier and a separable projection. Domain preparation does not draw the
+layer or invoke mark builders, and the unused supplier axis is not evaluated.
+An independent secondary scale reuses its frozen endpoint evaluations.
+
+This rule applies to the new Layer declaration only. A panel fraction stays a
+fraction, and selecting both Layer axes, reusing a scientific `read_element`
+snapshot, or explicitly specifying `Placement::x_axis`, `Placement::y_axis`
+or `projection_from` retains full provider resolution for data coordinates.
+
 Final composition, editable Canvas placements and Plot floating components
 use this same choice. An independent layer neither trains the host nor keeps
 an unrelated free panel alive. Target dependencies remain separate: moving

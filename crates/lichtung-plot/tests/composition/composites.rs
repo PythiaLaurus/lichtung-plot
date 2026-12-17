@@ -784,6 +784,48 @@ fn projected_scientific_layer_maps_categories_by_original_key() -> lichtung_plot
 }
 
 #[test]
+fn layer_axis_borrows_only_that_side_of_the_frozen_panel() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{coordinates::AxisRef, scales::ColorChannel, Color, Element, Layer};
+    let host = Plot::scatter(
+        NumericValues::new("x", [0., 100.]),
+        NumericValues::new("y", [0., 100.]),
+    )
+    .x_limits(0., 100.)
+    .y_limits(0., 100.)
+    .x_reversed(true)
+    .render_for_picking()?;
+    let base = host.output();
+    let area = RectRef::plot_area(PanelPath::root());
+    let layer = Layer::new([Element::point().point_radius(5.)?])
+        .point_color(ColorChannel::fixed(Color::rgb(246, 27, 190)))?;
+    let shared = NumericValues::new("shared", [20., 50., 80.]);
+    let local = NumericValues::new("local", [1000., 1001., 1004.]);
+    let x = layer
+        .clone()
+        .x(shared.clone())?
+        .y(local.clone())?
+        .x_axis(AxisRef::X)?;
+    let y = layer.x(local)?.y(shared)?.y_axis(AxisRef::Y)?;
+    // Look up actual projected locations. Only the donor X runs backwards.
+    for (content, expected) in [
+        (x, [(20., 0.), (50., 25.), (80., 100.)]),
+        (y, [(100., 20.), (75., 50.), (0., 80.)]),
+    ] {
+        let pixels = base
+            .compose([Placement::boxed(content, area.clone())?])?
+            .pixels()?;
+        for point in expected {
+            assert!(color_near(
+                &pixels,
+                host.project(point)?.unwrap(),
+                [246, 27, 190, 255]
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn projected_authored_layer_uses_selected_frozen_axis_without_unused_axis_callback(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{
@@ -793,6 +835,8 @@ fn projected_authored_layer_uses_selected_frozen_axis_without_unused_axis_callba
 
     let calls = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&calls);
+    let secondary = Arc::new(Mutex::new(Vec::new()));
+    let retained = Arc::clone(&secondary);
     let frame = Plot::scatter(
         NumericValues::new("x", [0., 10.]),
         NumericValues::new("y", [0., 10.]),
@@ -810,7 +854,18 @@ fn projected_authored_layer_uses_selected_frozen_axis_without_unused_axis_callba
         AxisSide::Top,
         UnitTransform::affine(2., 3.)?,
     )?)?
-    .size(420, 260)
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Top)
+            .limits(0., 100.)?
+            .scale(AxisScale::function(
+                move |value| {
+                    retained.lock().unwrap().push(value);
+                    Ok(value)
+                },
+                Ok,
+            ))?,
+    )?
+    .size(620, 400)
     .render_for_picking()?;
     let base = frame.output();
     let area = base
@@ -845,6 +900,21 @@ fn projected_authored_layer_uses_selected_frozen_axis_without_unused_axis_callba
         area.top() + area.height() * 0.5,
     );
     assert!(color_near(&pixels, expected, [253, 7, 111, 255]));
+    secondary.lock().unwrap().clear();
+    let borrowed = layer
+        .transform(Transform2D::data())?
+        .x(NumericValues::new("x", [40.]))?
+        .y(CategoryValues::new("category", ["alpha"])?)?
+        .x_axis(lichtung_plot::coordinates::AxisRef::secondary(
+            AxisSide::Top,
+            1,
+        ))?;
+    let pixels = base
+        .compose([Placement::boxed(borrowed, area)?])?
+        .pixels()?;
+    assert!(color_near(&pixels, expected, [253, 7, 111, 255]));
+    assert_eq!(*secondary.lock().unwrap(), [40.]);
+    assert!(calls.lock().unwrap().is_empty());
     Ok(())
 }
 
@@ -1160,6 +1230,14 @@ fn joint_coordinates_reject_single_scientific_axis_mixed_with_fraction() -> lich
         output.compose([Placement::at(&green, PlacePoint::project(position)?)?]),
         Err(lichtung_plot::Error::Data(_))
     ));
+    let layer = lichtung_plot::Layer::new([lichtung_plot::Element::point()])
+        .x(NumericValues::new("x", [1., 7.]))?
+        .y(NumericValues::new("y", [1., 7.]))?
+        .x_axis(lichtung_plot::coordinates::AxisRef::X)?;
+    let error = output
+        .compose([Placement::at(layer, (0., 0.))?])
+        .unwrap_err();
+    assert!(error.to_string().contains("non-separable"), "{error}");
     Ok(())
 }
 
