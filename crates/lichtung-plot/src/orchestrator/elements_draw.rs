@@ -715,7 +715,7 @@ impl AuthoredElementsSnapshot {
         if let Some(captured) = resolved_panel {
             if let StandaloneDomain::SingleAxis(borrowed) = domain {
                 return standalone::prepare_single_axis(
-                    layer.into_owned(),
+                    layer,
                     captured,
                     borrowed,
                     &resolved_theme,

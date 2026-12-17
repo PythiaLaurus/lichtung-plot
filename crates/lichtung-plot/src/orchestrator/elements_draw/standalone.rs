@@ -9,7 +9,7 @@ use crate::theme::ResolvedTheme;
 use crate::{Drawing, Error, Layer, Result};
 
 pub(super) fn prepare_single_axis(
-    mut layer: AuthoredLayer,
+    layer: std::borrow::Cow<'_, AuthoredLayer>,
     captured: &CapturedPanelProjection,
     borrowed: AxisSide,
     theme: &ResolvedTheme,
@@ -32,10 +32,18 @@ pub(super) fn prepare_single_axis(
 
     // Prepare only domains. No rendering, tick generation, or custom mark
     // expansion is needed to obtain the Drawing's own observation window.
-    layer.domain_use = [DomainUse::XOnly, DomainUse::YOnly][independent];
-    let source = Drawing::new()
-        .add(Layer::from_authored(layer))?
-        .into_description();
+    // Adding an installed layer to a new Drawing would give its marks new
+    // identities. Train a private copy of its existing host instead.
+    let mut source = match &capture {
+        Some(mounted) => mounted.host.clone(),
+        None => Drawing::new()
+            .add(Layer::from_authored(layer.into_owned()))?
+            .into_description(),
+    };
+    source.added_layers_mut()[0]
+        .as_authored_mut()
+        .expect("one authored Layer")
+        .domain_use = [DomainUse::XOnly, DomainUse::YOnly][independent];
     let (collector, window) =
         crate::orchestrator::scientific_overlay::collect_primary_temporal_domain(
             &source,

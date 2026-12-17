@@ -683,7 +683,7 @@ fn bound_layer_slot_does_not_hold_an_unrelated_free_panel() -> lichtung_plot::Re
         .size(800, 540)
         .reserve(0, 0, (320., 200.))?
         .panel_at(
-            scatter(),
+            scatter().y_limits(0., 3.),
             ("chart", LayoutRect::pixels(30., 30., 360., 300.)?),
         )?;
     let slot = Pin::in_slot(&layer, 0, 0)?;
@@ -697,7 +697,16 @@ fn bound_layer_slot_does_not_hold_an_unrelated_free_panel() -> lichtung_plot::Re
 
     let single = Pin::in_slot(layer.clone().y_axis(AxisRef::Y)?, 0, 0)?;
     let dependent = page.clone().panel_placement(("data", single))?;
-    dependent.render()?;
+    let root = dependent.element_ref(ElementQuery::root().panel("data".into()))?;
+    let mark = dependent
+        .element_ref(ElementQuery::children(&root))?
+        .row_id(0);
+    let frame = dependent.render_for_picking()?;
+    assert!(frame
+        .elements()
+        .iter()
+        .any(|p| p.reference() == Some(&mark)));
+    assert!(!frame.output().drawn_element(&mark)?.is_empty());
     assert!(dependent.remove_free_panels(["chart"]).is_err());
 
     let source = Plot::drawing().add(layer.clone().name("data")?)?;
