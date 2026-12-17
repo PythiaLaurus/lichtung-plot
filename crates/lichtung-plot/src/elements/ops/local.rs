@@ -1,4 +1,5 @@
 //! Access a directly mounted Element tree without preparing its layout or paint.
+pub(super) mod component;
 mod edits;
 mod structure;
 pub(crate) use edits::{edit, LocalEdits, Target};
@@ -82,7 +83,7 @@ pub(crate) struct LocalNode<'a> {
 }
 
 impl<'a> LocalTree<'a> {
-    pub(super) fn component(
+    pub(crate) fn component(
         desc: &'a crate::builder::PlotDescription,
         root: &InstanceId,
         ancestors: &crate::elements::AncestorChain,
@@ -109,7 +110,7 @@ impl<'a> LocalTree<'a> {
         Ok(Some(rail.source.tree(owner, order)))
     }
 
-    fn reference(&self, el: &Element, parent: Option<&Element>) -> ElementRef {
+    fn scope(&self) -> ElementScope<'_> {
         ElementScope {
             root: &self.owner.root,
             ancestors: &self.owner.ancestors,
@@ -117,7 +118,11 @@ impl<'a> LocalTree<'a> {
             declaring_panel: &self.owner.declaring_panel,
             active_panel: &self.owner.declaring_panel,
         }
-        .element(self.mount.clone(), parent.map(|p| &p.id), el)
+    }
+
+    fn reference(&self, el: &Element, parent: Option<&Element>) -> ElementRef {
+        self.scope()
+            .element(self.mount.clone(), parent.map(|p| &p.id), el)
     }
 
     pub(crate) fn query(&self, query: &ElementQuery) -> Result<Vec<ElementRef>> {

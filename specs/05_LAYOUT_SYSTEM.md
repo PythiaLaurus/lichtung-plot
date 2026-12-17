@@ -4121,6 +4121,33 @@ index as local Canvas panels. Positions are checked against live births,
 never used as identities. Picking, text metrics and frozen extraction use
 the same references, including repeated mounts and original row slots.
 
+Native `Plot` and `Canvas` edits resolve the actual Plot occurrence, including
+insets, before resolving a Component root and its descendant path. Local
+property and row edits follow the same field, clear and overlap rules as
+standalone Element panels. A property or removal batch may also include
+scientific declarations and other installations; publish all changes together
+only after validating the complete batch. Editing one mounting does not
+modify another mounting of the same Plot.
+
+Within a group, only direct sibling declarations can move together. At the
+Plot boundary, Element rail roots form a separate sibling list in attachment
+order, across sides of that Plot. A move permutes whole rails, including their
+side and gap, among the existing Element rail positions. Other components
+stay in place. `Before` and `After` require a live sibling in that list;
+`Below` and `Above` refer to its beginning and end. The selected rails keep
+their relative order and identity. Neither a scientific slot nor a root on
+another Plot occurrence can serve as an anchor.
+
+Removal of a rail root removes its component entry and compacts the ordered
+view without changing surviving bindings. Replacement keeps the attachment
+name and position, and the containing rail's side and gap. Validate the
+resulting rail, renew the entire inserted subtree, and retain all other
+births. The root index and child indexes must reflect the current order;
+frozen captures retain the old identities. The Canvas live-source check
+also applies to Component roots, descendants and members at every enclosing
+Canvas. A valid link prevents retirement of its target, not reordering or
+editing an independent occurrence.
+
 `Plot::component(item)` keeps its existing data-area behavior for
 `GridLines`; passing `ComponentOptions` with `GridLines` explicitly rejects
 the side option, while passing an `Element` without an explicit side rejects

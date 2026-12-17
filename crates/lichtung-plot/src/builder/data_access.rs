@@ -1202,6 +1202,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     }
 
     /// Atomically reorder sibling declarations under the same immediate parent (`02`).
+    /// Element rail roots move among the Element rail positions of one Plot occurrence.
     #[allow(
         clippy::needless_pass_by_value,
         reason = "ergonomic public builder signature accepts LayerOrder by value"
@@ -1276,7 +1277,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         Ok(self)
     }
 
-    /// Atomically remove one or more declaration-level layers or child elements (`02`).
+    /// Atomically remove scientific layers, Element rail roots or child declarations (`02`).
     pub fn remove_elements(
         mut self,
         references: impl IntoIterator<Item = ElementRef>,

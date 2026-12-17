@@ -5827,11 +5827,23 @@ pub(crate) fn edit_elements(
     let mut resolved: Vec<(ResolvedTarget, Vec<InstanceId>, &ElementRef)> =
         Vec::with_capacity(refs.len());
 
+    let mut components = local::component::Batch::default();
     for r in refs {
+        if let Some(tree) =
+            local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, r)?
+        {
+            components.push(tree.order, tree.target(r, edits)?)?;
+            continue;
+        }
         let (target, _) = resolve_ref(&staged, root, ancestors, placement, declaring_panel, r)?;
         validate_selection(&staged, placement, &target, r)?;
         let anc = ancestry_ids(&staged, placement, &target);
         resolved.push((target, anc, r));
+    }
+    components.edit(&mut staged, edits)?;
+    if resolved.is_empty() {
+        *desc = staged;
+        return Ok(());
     }
 
     // Check duplicate targets and ancestor/descendant (or declaration/member) overlaps.
@@ -6322,6 +6334,13 @@ pub(crate) fn replace_element(
         ));
     }
     let mut staged = desc.clone();
+    if let Some(tree) =
+        local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
+    {
+        let fresh = local::component::replace(&mut staged, &tree, reference, replacement)?;
+        *desc = staged;
+        return Ok(fresh);
+    }
     let (target, _) = resolve_ref(
         &staged,
         root,
@@ -6680,8 +6699,8 @@ enum ReorderTarget {
     After(usize),
 }
 
-fn reorder_siblings(
-    siblings: &mut [Element],
+fn reorder_siblings<T>(
+    siblings: &mut [T],
     selected: &HashSet<usize>,
     position: ReorderTarget,
 ) -> bool {
@@ -6704,6 +6723,24 @@ fn reorder_siblings(
     changed
 }
 
+pub(crate) fn validate_move_anchor(
+    desc: &PlotDescription,
+    root: &InstanceId,
+    ancestors: &AncestorChain,
+    placement: &InstanceId,
+    declaring_panel: &PanelPath,
+    anchor: &ElementRef,
+) -> Result<()> {
+    if let Some(tree) =
+        local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, anchor)?
+    {
+        tree.declaration(anchor)?;
+    } else {
+        resolve_ref(desc, root, ancestors, placement, declaring_panel, anchor)?;
+    }
+    Ok(())
+}
+
 /// Atomically reorder sibling declarations sharing one immediate parent (`02`).
 ///
 /// Preserves current relative order among moved siblings and never renumbers `LayerSlot::Added(i)`.
@@ -6721,11 +6758,18 @@ pub(crate) fn move_elements(
         if let LayerOrder::Before(LayerAnchor::Ref(a)) | LayerOrder::After(LayerAnchor::Ref(a)) =
             order
         {
-            let _ = resolve_ref(desc, root, ancestors, placement, declaring_panel, a)?;
+            validate_move_anchor(desc, root, ancestors, placement, declaring_panel, a)?;
         }
         return Ok(());
     }
     let mut staged = desc.clone();
+    if let Some(tree) =
+        local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, &refs[0])?
+    {
+        local::component::move_elements(&mut staged, &tree, refs, order)?;
+        *desc = staged;
+        return Ok(());
+    }
     let mut resolved = Vec::with_capacity(refs.len());
     let mut seen_ids: HashSet<InstanceId> = HashSet::new();
     for r in refs {
@@ -6922,7 +6966,14 @@ pub(crate) fn remove_elements(
     let mut staged = desc.clone();
     let mut seen_ids: HashSet<InstanceId> = HashSet::new();
     let mut resolved = Vec::with_capacity(refs.len());
+    let mut components = local::component::Batch::default();
     for r in refs {
+        if let Some(tree) =
+            local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, r)?
+        {
+            components.push(tree.order, tree.declaration(r)?)?;
+            continue;
+        }
         if r.selection().is_some() || r.is_occurrence_restricted() {
             return Err(Error::Data(
                 "remove_elements() requires declaration-level references; call .declaration() first"
@@ -6936,6 +6987,11 @@ pub(crate) fn remove_elements(
             ));
         }
         resolved.push((t, r));
+    }
+    components.remove(&mut staged)?;
+    if resolved.is_empty() {
+        *desc = staged;
+        return Ok(());
     }
 
     let mut remove_primary = false;

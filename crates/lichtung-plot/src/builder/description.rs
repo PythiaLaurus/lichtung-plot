@@ -1484,7 +1484,7 @@ pub(crate) struct SharedPayload {
     pub(crate) grid_lines: Option<Box<PlotGridLines>>,
     pub(crate) element_components: Vec<PlotElementComponent>,
     /// Installed Element birth -> position in the complete component order.
-    pub(super) element_component_orders: std::collections::HashMap<crate::data::InstanceId, usize>,
+    pub(crate) element_component_orders: std::collections::HashMap<crate::data::InstanceId, usize>,
     pub(crate) fixed_components: Vec<PlotFixedComponent>,
     pub(crate) floating_components: Vec<crate::composition::Placement>,
     pub(crate) text_components: Vec<PlotTextComponent>,

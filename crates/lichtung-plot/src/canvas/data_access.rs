@@ -749,7 +749,8 @@ impl Canvas {
     }
 
     /// Atomically reorder sibling declarations within one placed panel (`02`).
-    /// Local siblings share a group. Panel roots use grid or free-panel operations.
+    /// Local siblings share a group or the Element rail list of one Plot.
+    /// Panel roots use grid or free-panel operations.
     #[allow(
         clippy::needless_pass_by_value,
         reason = "ergonomic public builder signature accepts LayerOrder by value"
@@ -772,7 +773,7 @@ impl Canvas {
                     }
                     ResolvedPanel::Empty => return Err(stale_ref_error(anchor)),
                 };
-                let _ = crate::elements::ops::resolve_ref(
+                crate::elements::ops::validate_move_anchor(
                     resolved.plot,
                     &self.placements.root_id,
                     &resolved.ancestors,
@@ -817,7 +818,7 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Atomically remove one or more declaration-level layers or child elements (`02`).
+    /// Atomically remove scientific layers, Element rail roots or child declarations (`02`).
     /// Removing a whole local panel requires the grid or free-panel address.
     pub fn remove_elements(
         mut self,

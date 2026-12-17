@@ -11,6 +11,16 @@ impl Canvas {
             ResolvedPanel::Element(tree, _) => return tree.resolve(reference).map(|_| ()),
             ResolvedPanel::Empty => return Err(ops::stale_ref_error(reference)),
         };
+        if let Some(tree) = ops::local::LocalTree::component(
+            resolved.plot,
+            &self.placements.root_id,
+            &resolved.ancestors,
+            &resolved.placement,
+            &resolved.declaring_panel,
+            reference,
+        )? {
+            return tree.resolve(reference).map(|_| ());
+        }
         let (target, _) = ops::resolve_ref(
             resolved.plot,
             &self.placements.root_id,

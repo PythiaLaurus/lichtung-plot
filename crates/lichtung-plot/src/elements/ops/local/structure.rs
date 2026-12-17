@@ -23,11 +23,6 @@ impl LocalTree<'_> {
         let Some(index) = parent.pop() else {
             return Err(panel_order_error());
         };
-        let mut selected = HashSet::new();
-        selected
-            .try_reserve(refs.len())
-            .map_err(|e| Error::Render(format!("local movement: {e}").into()))?;
-        selected.insert(index);
         let sibling = |r: &ElementRef| {
             let node = self.resolve(r)?;
             if r.selection().is_some() || r.parent_id() != first.parent_id() {
@@ -37,7 +32,33 @@ impl LocalTree<'_> {
             }
             Ok(node.order)
         };
-        for r in &refs[1..] {
+        Ok(Movement {
+            parent,
+            siblings: Siblings::new(index, &refs[1..], order, sibling)?,
+        })
+    }
+}
+
+/// The owner supplies the sibling domain and validates each address. Stable
+/// relative order and anchor semantics are identical for groups and rails.
+pub(super) struct Siblings {
+    selected: HashSet<usize>,
+    position: ops::ReorderTarget,
+}
+
+impl Siblings {
+    pub(super) fn new(
+        index: usize,
+        rest: &[ElementRef],
+        order: &LayerOrder,
+        sibling: impl Fn(&ElementRef) -> Result<usize>,
+    ) -> Result<Self> {
+        let mut selected = HashSet::new();
+        selected
+            .try_reserve(rest.len() + 1)
+            .map_err(|e| Error::Render(format!("local movement: {e}").into()))?;
+        selected.insert(index);
+        for r in rest {
             if !selected.insert(sibling(r)?) {
                 return Err(Error::Data("duplicate local movement target".into()));
             }
@@ -48,7 +69,7 @@ impl LocalTree<'_> {
             LayerOrder::Before(anchor) | LayerOrder::After(anchor) => {
                 let LayerAnchor::Ref(reference) = anchor else {
                     return Err(Error::Data(
-                        "a local group has no scientific layer slots".into(),
+                        "a local sibling list has no scientific layer slots".into(),
                     ));
                 };
                 let index = sibling(reference)?;
@@ -64,11 +85,11 @@ impl LocalTree<'_> {
                 }
             }
         };
-        Ok(Movement {
-            parent,
-            selected,
-            position,
-        })
+        Ok(Self { selected, position })
+    }
+
+    pub(super) fn apply<T>(self, siblings: &mut [T]) -> bool {
+        ops::reorder_siblings(siblings, &self.selected, self.position)
     }
 }
 
@@ -80,8 +101,7 @@ fn panel_order_error() -> Error {
 
 pub(crate) struct Movement {
     parent: Vec<usize>,
-    selected: HashSet<usize>,
-    position: ops::ReorderTarget,
+    siblings: Siblings,
 }
 
 fn children_mut<'a>(root: &'a mut Element, path: &[usize]) -> &'a mut Vec<Element> {
@@ -94,11 +114,7 @@ fn children_mut<'a>(root: &'a mut Element, path: &[usize]) -> &'a mut Vec<Elemen
 
 impl Movement {
     pub(crate) fn apply(self, root: &mut Element) -> bool {
-        ops::reorder_siblings(
-            children_mut(root, &self.parent),
-            &self.selected,
-            self.position,
-        )
+        self.siblings.apply(children_mut(root, &self.parent))
     }
 }
 

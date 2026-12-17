@@ -51,7 +51,7 @@ fn check_component_stack() -> Result<()> {
 pub(crate) struct ElementPanelSource {
     pub(crate) layer: AuthoredLayer,
     pub(crate) mount: ElementMount,
-    pub(super) index: LocalIndex,
+    pub(crate) index: LocalIndex,
     viewport: Option<Rect>,
 }
 
@@ -155,6 +155,10 @@ pub(crate) fn local_element_layer(el: Element) -> AuthoredLayer {
 pub(crate) fn validate_plot_rail_element(el: &Element) -> Result<()> {
     el.visit_text(&mut crate::Text::validate_content)?;
     validate_component_declaration(el)?;
+    validate_rail_kinds(el)
+}
+
+pub(crate) fn validate_rail_kinds(el: &Element) -> Result<()> {
     let mut stack = Vec::new();
     fit::reserve_growth(&mut stack, 1, "Plot component rail validation stack")?;
     stack.push(el);
@@ -201,13 +205,16 @@ impl ElementPanelSource {
         &self.layer.elements[0]
     }
 
-    pub(super) fn replace(
+    pub(crate) fn replace(
         &mut self,
         target: &crate::elements::ops::local::Target,
         replacement: crate::elements::ElementSnapshot,
     ) -> Result<()> {
         target.replace(&mut self.layer.elements[0], replacement)?;
         validate_component_declaration(self.root())?;
+        if target.path.is_empty() && matches!(self.mount, ElementMount::Component(_)) {
+            self.mount = ElementMount::Component(self.root().id.clone());
+        }
         self.viewport = self.root().viewport;
         self.index = LocalIndex::default();
         Ok(())

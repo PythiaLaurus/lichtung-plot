@@ -1955,3 +1955,226 @@ fn direct_root_replacement_keeps_the_mount_name_not_the_donor_name() -> lichtung
     );
     Ok(())
 }
+
+#[test]
+fn element_rail_roots_move_with_their_options_and_compact_without_rebinding(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::{ElementQuery as Q, LayerOrder, LayerSlot};
+    let a = Element::group([Element::text("reading")]).name("a")?;
+    let plot = rail_plot()
+        .component_with(&a, ComponentOptions::side(AxisSide::Left).gap(7.)?)?
+        .component_with(
+            Text::new("caption"),
+            ComponentOptions::side(AxisSide::Bottom),
+        )?
+        .component_with(Element::text("b"), ComponentOptions::side(AxisSide::Right))?
+        .component_with(Element::text("c"), ComponentOptions::side(AxisSide::Top))?;
+    let roots = plot.elements(Q::root())?;
+    let [primary, first, b, c] = roots.as_slice() else {
+        panic!()
+    };
+    let old_child = plot.element_ref(Q::children(first))?;
+    let old = plot.render()?;
+    plot.clone().move_elements([], LayerOrder::before(first))?;
+    assert!(plot
+        .clone()
+        .replace_element(
+            first,
+            Element::text("hosted").transform(lichtung_plot::coordinates::Transform2D::data())
+        )
+        .is_err());
+    for order in [
+        LayerOrder::before(primary),
+        LayerOrder::after(LayerSlot::Primary),
+        LayerOrder::after(first),
+        LayerOrder::before(&old_child),
+    ] {
+        assert!(plot.clone().move_elements([first.clone()], order).is_err());
+    }
+    assert!(plot
+        .clone()
+        .remove_elements([first.clone(), old_child.clone()])
+        .is_err());
+    let moved = plot.move_elements([c.clone(), b.clone()], LayerOrder::before(first))?;
+    assert_eq!(
+        moved.elements(Q::root())?,
+        [primary.clone(), b.clone(), c.clone(), first.clone()]
+    );
+    let views = moved.get_components();
+    assert!(views.get(1).unwrap().get_text().is_some());
+    assert_eq!(views.get(0).unwrap().get_side(), Some(AxisSide::Right));
+    assert_eq!(views.get(2).unwrap().get_side(), Some(AxisSide::Top));
+    assert_eq!(moved.element_info(first)?.order(), 3);
+    assert_eq!(moved.element_info(&old_child)?.parent(), Some(first));
+    let new = moved.replace_element(first, a.name("ignored")?)?;
+    let fresh = new.element_ref("a")?;
+    let fresh_child = new.element_ref(Q::children(&fresh))?;
+    assert_ne!(fresh_child, old_child);
+    assert!(new.element_info(first).is_err() && new.read_element(&old_child).is_err());
+    assert_eq!(new.element_info(&fresh)?.order(), 3);
+    assert!(new
+        .clone()
+        .move_elements([], LayerOrder::before(first))
+        .is_err());
+    let view = new.get_components().get(3).unwrap();
+    assert_eq!(view.get_side(), Some(AxisSide::Left));
+    assert_px(view.get_gap(), 7.);
+    assert!(old.drawn_element(&old_child).is_ok() && old.drawn_element(&fresh_child).is_err());
+    let short = new
+        .remove_elements([c.clone(), b.clone()])?
+        .component_with(
+            Element::text("end").name("end")?,
+            ComponentOptions::side(AxisSide::Top),
+        )?;
+    assert!(short.get_components().get(0).unwrap().get_text().is_some());
+    assert_eq!(short.element_info(&fresh)?.order(), 1);
+    assert_eq!(short.element_info(&short.element_ref("end")?)?.order(), 2);
+    assert!(short.element_info(b).is_err() && short.element_info(c).is_err());
+    let output = short.render()?;
+    assert!(output
+        .text_metrics(&fresh_child)?
+        .visible_bounds()
+        .is_some());
+    assert!(output.drawn_element(&old_child).is_err());
+    Ok(())
+}
+
+#[test]
+fn element_rail_inset_edits_share_the_scientific_transaction() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEdit as Edit, ElementQuery as Q, LayerOrder, LayerSlot},
+        layout::{BadgeLayout, LayoutRect},
+        output::Format,
+        Layer,
+    };
+    let badge = Element::group([
+        Element::segment(0., 0., 12., 6.)?,
+        Element::text("before").name("label")?,
+    ])
+    .layout(BadgeLayout)?
+    .name("badge")?;
+    let inset = rail_plot()
+        .add(Layer::new([Element::rect(101., 2., 1., 1.)?]))?
+        .component_with(&badge, ComponentOptions::side(AxisSide::Right))?;
+    let plot = rail_plot()
+        .size(900, 600)
+        .inset(inset, LayoutRect::fraction(0.1, 0.1, 0.8, 0.8)?)?;
+    let query = Q::root().panel(PanelPath::root().inset(0));
+    let layer = plot.element_ref(query.clone().slot(LayerSlot::Added(0)))?;
+    let badge = plot.element_ref(query.name("badge"))?;
+    let kids = plot.elements(Q::children(&badge))?;
+    let [line, text] = kids.as_slice() else {
+        panic!()
+    };
+    assert!(plot
+        .clone()
+        .edit_elements([text.clone(), layer.clone()], Edit::text("invalid"))
+        .is_err());
+    assert!(plot
+        .clone()
+        .edit_elements([badge.clone(), text.clone()], Edit::visible(false))
+        .is_err());
+    assert!(plot
+        .clone()
+        .remove_elements([layer.clone(), line.row_slot(0)])
+        .is_err());
+    let hidden = plot
+        .clone()
+        .edit_elements([layer.clone(), line.row_slot(0)], Edit::visible(false))?;
+    assert!(
+        !hidden.element_info(&layer)?.visible()
+            && !hidden.element_info(&line.row_slot(0))?.visible()
+    );
+    assert!(
+        plot.element_info(&layer)?.visible() && plot.element_info(&line.row_slot(0))?.visible()
+    );
+    let edited = plot
+        .edit_elements([text.clone()], [Edit::text("after"), Edit::font_size(18.)?])?
+        .move_elements([text.clone()], LayerOrder::before(line))?;
+    assert_eq!(edited.element_properties(text)?.font_size()?, Some(18.));
+    assert_eq!(edited.element_info(text)?.order(), 0);
+    let bytes = edited.render()?.encode(Format::svg().preserve_text(true))?;
+    assert!(String::from_utf8_lossy(&bytes).contains(">after</text>"));
+    let short = edited.remove_elements([line.clone(), layer.clone()])?;
+    assert_eq!(short.element_ref(Q::children(&badge))?, *text);
+    assert!(short.read_element(&layer).is_err());
+    let replaced = short.replace_element(text, Element::text("new"))?;
+    assert!(replaced.element_info(text).is_err());
+    let fresh = replaced.element_ref(Q::children(&badge).name("label"))?;
+    assert!(replaced
+        .render()?
+        .text_metrics(&fresh)?
+        .visible_bounds()
+        .is_some());
+    Ok(())
+}
+
+#[test]
+fn element_rail_links_resolve_against_the_actual_canvas_and_inset_mount(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::Placement,
+        elements::{ElementEdit, ElementQuery as Q, LayerOrder, LayerSlot},
+        layout::{BadgeLayout, LayoutRect},
+    };
+    let badge = Element::group([Element::rect(0., 0., 16., 8.)?, Element::text("live")])
+        .layout(BadgeLayout)?
+        .name("badge")?;
+    let inset = rail_plot()
+        .component_with(&badge, ComponentOptions::side(AxisSide::Top))?
+        .component_with(
+            Element::text("other"),
+            ComponentOptions::side(AxisSide::Right),
+        )?;
+    let chart = rail_plot().inset(&inset, LayoutRect::fraction(0.1, 0.1, 0.8, 0.8)?)?;
+    let child = Canvas::grid(1, 1)?.panel(0, 0, chart)?;
+    let inset_at = PanelPath::from((0, 0)).inset(0);
+    let inner = child.elements(Q::root().panel(inset_at))?[2].clone();
+    let child =
+        child.panel_placement(("inner", Placement::boxed(&inner, (100., 10., 90., 45.))?))?;
+    let page = Canvas::grid(1, 2)?
+        .size(1600, 720)
+        .panel(0, 0, &child)?
+        .panel(0, 1, &child)?;
+    let at = |col| Q::root().panel(PanelPath::from((0, col)).panel(0, 0).inset(0));
+    let protected = page.elements(at(1))?[2].clone();
+    assert!(page.clone().remove_elements([protected.clone()]).is_err());
+    let left = page.element_ref(at(0).name("badge"))?;
+    let right = page.element_ref(at(1).name("badge"))?;
+    let kids = page.elements(Q::children(&left))?;
+    let [icon, label] = kids.as_slice() else {
+        panic!()
+    };
+    let other = page.elements(Q::children(&right))?[1].clone();
+    let primary = page.element_ref(at(0).slot(LayerSlot::Primary))?;
+    let edited = page.clone().edit_elements(
+        [primary.clone(), label.clone()],
+        ElementEdit::visible(false),
+    )?;
+    assert!(!edited.element_info(&primary)?.visible() && !edited.element_info(label)?.visible());
+    assert!(edited.element_info(&other)?.visible());
+    let page = page.panel_placement(("copy", Placement::boxed(label, (10., 10., 80., 40.))?))?;
+    assert!(page
+        .clone()
+        .move_elements([left.clone()], LayerOrder::after(&right))
+        .is_err());
+    assert!(page.clone().replace_element(&left, badge.clone()).is_err());
+    assert!(page
+        .clone()
+        .remove_elements([right.clone(), label.clone()])
+        .is_err());
+    let moved = page
+        .move_elements([left.clone()], LayerOrder::Above)?
+        .move_elements([label.clone()], LayerOrder::Below)?
+        .remove_elements([icon.clone(), right.clone()])?;
+    assert_eq!(moved.element_info(&left)?.order(), 1);
+    assert!(moved.element_info(&other).is_err());
+    assert_eq!(moved.element_info(&protected)?.order(), 0);
+    moved.render()?;
+    let unlinked = moved
+        .remove_free_panels(["copy"])?
+        .replace_element(&left, badge)?;
+    assert!(unlinked.element_info(label).is_err());
+    unlinked.render()?;
+    Ok(())
+}
