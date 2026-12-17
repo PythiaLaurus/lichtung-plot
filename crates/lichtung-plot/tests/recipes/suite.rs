@@ -6,6 +6,7 @@ mod configuration;
 mod definitions;
 mod faceted;
 mod formulas;
+mod marginal;
 mod outlines;
 mod run;
 mod significance;

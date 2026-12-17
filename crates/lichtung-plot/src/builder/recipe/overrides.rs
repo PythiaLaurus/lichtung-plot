@@ -465,7 +465,7 @@ pub(crate) fn decode_transform(item: &Item) -> Result<Transform2D> {
     Ok(tf)
 }
 
-fn clip_schema(ctx: &mut Schema) -> serde_json::Value {
+pub(super) fn clip_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("DataClip", |ctx| {
         grammar::any_of([
             grammar::choices(&["panel", "visible"]),
@@ -497,7 +497,7 @@ pub(crate) fn encode_clip(clip: &DataClip) -> Value {
     }
 }
 
-fn read_clip(
+pub(super) fn read_clip(
     item: &Item,
     owner: &str,
     requirements: &mut Inputs,
@@ -3393,6 +3393,18 @@ pub(super) fn read_floating_axes(fields: &dyn TableLike) -> Result<Vec<FloatingA
 
 pub(super) type LocalAxisOverride = (ViewTarget, AxisRef, AxisOptions);
 
+pub(super) fn encode_local_axis_overrides(axes: &[LocalAxisOverride]) -> Result<Value> {
+    let mut arr = Array::new();
+    for (vt, ax, opts) in axes {
+        let mut lt = InlineTable::new();
+        lt.insert("target", encode_view_target(vt)?);
+        lt.insert("axis", ax.encode());
+        lt.insert("options", encode_axis_options_portable(opts)?);
+        arr.push(Value::from(lt));
+    }
+    Ok(Value::from(arr))
+}
+
 pub(super) fn read_local_axis_overrides(fields: &dyn TableLike) -> Result<Vec<LocalAxisOverride>> {
     Ok(fields
         .get("local_axis_overrides")
@@ -6192,14 +6204,44 @@ pub(crate) fn capture_element_overrides(
     desc: &PlotDescription,
     style_only: bool,
 ) -> Result<Option<Value>> {
+    capture_records(desc, style_only, &desc.payload.element_overrides, false)
+}
+
+pub(super) fn capture_mount_edits<D>(
+    panel: &crate::builder::mount::MountedPanel<D>,
+) -> Result<Option<Value>> {
+    if let Some(reason) = &panel.edits.unsupported {
+        return Err(invalid(format!(
+            "element_overrides: {reason} is not portable on a mounted drawing"
+        )));
+    }
+    let records = panel
+        .edits
+        .properties
+        .iter()
+        .map(|(key, (_, record))| (key, record));
+    capture_records(&panel.child, false, records, true)
+}
+
+fn capture_records<'a>(
+    desc: &PlotDescription,
+    style_only: bool,
+    records: impl IntoIterator<Item = (&'a OverrideKey, &'a LocalEditRecord)>,
+    mounted: bool,
+) -> Result<Option<Value>> {
     let mut rows = OverrideRows::default();
-    for (key, rec) in &desc.payload.element_overrides {
+    for (key, rec) in records {
         if style_only && (key.selection.is_some() || key.occurrence.is_some()) {
             continue;
         }
         let Some((layer, role, side, element_path)) =
             instance_to_portable_target(desc, &key.instance, style_only)
         else {
+            if mounted {
+                return Err(invalid(
+                    "element_overrides: no portable layer or role for mounted edit",
+                ));
+            }
             continue;
         };
         rows.push(
@@ -6778,13 +6820,17 @@ impl PortableSelector {
                 .map_err(|_| invalid(format!("missing or ambiguous Line on {slot:?}")))?;
             leaf = line;
         }
-        Ok(match &self.selection {
+        Ok(self.select_member(leaf))
+    }
+
+    fn select_member(&self, leaf: ElementRef) -> ElementRef {
+        match &self.selection {
             None => leaf,
             Some(ElementSelection::Group(key)) => leaf.group(key.clone()),
             Some(ElementSelection::RowSlot(index)) => leaf.row_slot(*index),
             Some(ElementSelection::RowId(id)) => leaf.row_id(*id),
             Some(ElementSelection::Member(key)) => leaf.member(key.clone()),
-        })
+        }
     }
 
     pub(super) fn resolve_carrier(&self, plot: &PlotDescription) -> Result<ElementRef> {
@@ -8262,15 +8308,10 @@ pub(crate) fn capture_plot_v04(
         fields.insert("floating_axes", Value::from(arr));
     }
     if !p.local_axis_overrides.is_empty() {
-        let mut arr = Array::new();
-        for (vt, ax, opts) in &p.local_axis_overrides {
-            let mut lt = InlineTable::new();
-            lt.insert("target", encode_view_target(vt)?);
-            lt.insert("axis", ax.encode());
-            lt.insert("options", encode_axis_options_portable(opts)?);
-            arr.push(Value::from(lt));
-        }
-        fields.insert("local_axis_overrides", Value::from(arr));
+        fields.insert(
+            "local_axis_overrides",
+            encode_local_axis_overrides(&p.local_axis_overrides)?,
+        );
     }
     if !p.scale_groups.is_empty() {
         fields.insert("scale_groups", encode_scale_groups(&p.scale_groups));
@@ -8647,14 +8688,72 @@ pub(crate) fn resolve_element_overrides(
     mut overrides: Vec<PortableOverrideEntry>,
     resolver: &mut Resolver<'_>,
 ) -> Result<()> {
-    for entry in &mut overrides {
+    resolve_paths(&mut overrides, resolver)?;
+    apply_element_overrides(desc, overrides)
+}
+
+// Route mounted edits through the native occurrence, including delegation
+// from a layer to its unique child and the projection's original row IDs.
+pub(super) fn resolve_mount_edits(
+    host: &mut PlotDescription,
+    path: &PanelPath,
+    mut entries: Vec<PortableOverrideEntry>,
+    resolver: &mut Resolver<'_>,
+) -> Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    resolve_paths(&mut entries, resolver)?;
+    let mut plot = crate::Plot::<crate::kind::Any>::from_recipe_description(host.clone());
+    for entry in entries {
+        let sel = &entry.selector;
+        if sel.panel.is_some() || (sel.role.is_some() && !sel.element_path.is_empty()) {
+            return Err(invalid(
+                "a mounted edit requires a child-local layer, role or element path",
+            ));
+        }
+        let query = ElementQuery::root().panel(path.clone());
+        let mut target = plot.element_ref(match &sel.layer {
+            LayerAddress::Primary => query.slot(LayerSlot::Primary),
+            LayerAddress::AddedSlot(slot) => query.slot(LayerSlot::Added(*slot)),
+            LayerAddress::AddedName(name) => query.name(name),
+        })?;
+        if let Some(role) = sel.role {
+            let mut query = ElementQuery::children(&target).role(role);
+            if let Some(side) = sel.side {
+                query = query.side(side);
+            }
+            target = plot.element_ref(query)?;
+        } else if sel.side.is_some() {
+            return Err(invalid("mounted edit side requires a role"));
+        }
+        for &index in &sel.element_path {
+            target = plot
+                .elements(ElementQuery::children(&target))?
+                .into_iter()
+                .nth(index)
+                .ok_or_else(|| invalid("unknown mounted element path"))?;
+        }
+        let target = sel.select_member(target);
+        for field in entry.set_fields {
+            let edit = record_field_to_edit(&entry.record, field)
+                .ok_or_else(|| invalid(format!("missing mounted property {}", field.as_str())))?;
+            plot = plot.edit_elements([target.clone()], edit)?;
+        }
+    }
+    *host = plot.into_description();
+    Ok(())
+}
+
+fn resolve_paths(entries: &mut [PortableOverrideEntry], resolver: &mut Resolver<'_>) -> Result<()> {
+    for entry in entries {
         std::mem::take(&mut entry.paths).apply(
             resolver,
             &mut entry.record.point_shape,
             &mut entry.record.clip,
         )?;
     }
-    apply_element_overrides(desc, overrides)
+    Ok(())
 }
 
 #[cfg(test)]

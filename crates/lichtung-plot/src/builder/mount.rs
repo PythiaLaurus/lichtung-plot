@@ -3,7 +3,7 @@
 use super::PlotDescription;
 use crate::{
     data::InstanceId,
-    elements::{Overlay, ViewTarget},
+    elements::{model::{ElementEditValue, LocalEditRecord, OverrideKey}, ElementEdit, ElementRef, ElementRole, LayerSlot, Overlay, ViewTarget},
     Error, Result,
 };
 
@@ -21,16 +21,7 @@ pub(super) enum RegionalEdit<'a> {
 impl RegionalEdit<'_> {
     fn apply<D>(&self, panel: &mut MountedPanel<D>) -> Result<()> {
         match *self {
-            Self::Axis(axis, edit) => {
-                let local = ViewTarget::Each;
-                super::validate_axis_in_entry(&panel.child, &local, axis, edit)?;
-                panel.child.payload_mut().local_axis_overrides.push((
-                    local,
-                    axis.clone(),
-                    edit.clone(),
-                ));
-                panel.axis_edits += 1;
-            }
+            Self::Axis(axis, edit) => panel.axis(axis.clone(), edit.clone())?,
             Self::Theme(theme) => {
                 panel.child.payload_mut().theme = theme.cloned().map(std::sync::Arc::new);
                 panel.theme_edited = true;
@@ -97,17 +88,117 @@ pub(crate) struct MountedPanel<D> {
     // supplies its own axes, layers and theme afresh on every binding.
     pub(crate) axis_edits: usize,
     pub(crate) theme_edited: bool,
-    overlays: Vec<MountedOverlay>,
+    pub(crate) overlays: Vec<MountedOverlay>,
+    pub(crate) edits: MountEdits,
 }
 
 #[derive(Clone)]
-struct MountedOverlay {
-    source: PlotDescription,
-    options: Overlay,
-    slots: Vec<usize>,
+pub(crate) struct MountedOverlay {
+    pub(crate) source: PlotDescription,
+    pub(crate) options: Overlay,
+    pub(crate) slots: Vec<usize>,
+    pub(crate) adds_axes: bool,
+}
+
+/// Parent edits are separate from the producer, even when the property
+/// writes directly to a scientific input rather than a sparse override.
+#[derive(Clone, Default)]
+pub(crate) struct MountEdits {
+    pub(crate) properties: std::collections::HashMap<OverrideKey, (LayerSlot, LocalEditRecord)>,
+    pub(crate) removed: Vec<LayerSlot>,
+    pub(crate) reordered: bool,
+    pub(crate) unsupported: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum MountEdit<'a> {
+    FacetControl,
+    Properties(&'a [ElementRef], &'a [ElementEdit]),
+    Move(&'a [ElementRef]),
+    Remove(&'a [ElementRef]),
+    Replace,
 }
 
 impl<D> MountedPanel<D> {
+    pub(crate) fn record(&mut self, edit: MountEdit<'_>) {
+        match edit {
+            MountEdit::FacetControl => {}
+            MountEdit::Properties(refs, edits) => {
+                for r in refs {
+                    let Some(slot) = r.layer_slot() else {
+                        self.edits.unsupported = Some("editing non-layer content".into());
+                        continue;
+                    };
+                    for edit in edits {
+                        if crate::elements::ops::edit_is_mapped(edit)
+                            || matches!(&edit.value, ElementEditValue::Clear)
+                            || matches!(&edit.value, ElementEditValue::Alpha(a) if a.is_theme())
+                        {
+                            self.edits.unsupported = Some(format!(
+                                "mapped or cleared property {}",
+                                edit.field.as_str()
+                            ));
+                        } else {
+                            let key = OverrideKey {
+                                instance: crate::elements::ops::declaration_edit_instance(
+                                    &self.child,
+                                    r,
+                                    edit.field,
+                                ),
+                                occurrence: r.local_occurrence(),
+                                selection: r.selection().cloned(),
+                            };
+                            let (_, record) = self
+                                .edits
+                                .properties
+                                .entry(key)
+                                .or_insert_with(|| (slot, LocalEditRecord::default()));
+                            record.apply(edit);
+                        }
+                    }
+                }
+            }
+            MountEdit::Move(refs) if refs.iter().all(|r| r.role() == ElementRole::Layer) => {
+                self.edits.reordered |= !refs.is_empty();
+            }
+            MountEdit::Remove(refs) => {
+                for r in refs {
+                    let Some(slot) = r.layer_slot().filter(|_| r.role() == ElementRole::Layer)
+                    else {
+                        self.edits.unsupported = Some("removing nested elements".into());
+                        continue;
+                    };
+                    self.edits.properties.retain(|_, (layer, _)| *layer != slot);
+                    // Overlay ownership (including partial deletions) is tracked
+                    // by the live contributed slots, not by the draw.
+                    if !matches!(slot, LayerSlot::Added(s) if self.overlays.iter().any(|o| o.slots.contains(&s)))
+                    {
+                        self.edits.removed.push(slot);
+                    }
+                }
+            }
+            MountEdit::Move(_) => {
+                self.edits.unsupported = Some("reordering nested elements".into());
+            }
+            MountEdit::Replace => self.edits.unsupported = Some("replacing an element".into()),
+        }
+    }
+
+    pub(crate) fn axis(
+        &mut self,
+        axis: crate::coordinates::AxisRef,
+        edit: crate::coordinates::AxisOptions,
+    ) -> Result<()> {
+        let local = ViewTarget::Each;
+        crate::builder::validate_axis_in_entry(&self.child, &local, &axis, &edit)?;
+        self.child
+            .payload_mut()
+            .local_axis_overrides
+            .push((local, axis, edit));
+        self.axis_edits += 1;
+        Ok(())
+    }
+
     pub(crate) fn release(self, pending: &mut Vec<crate::composition::release::Pending>) -> D {
         use crate::composition::release::Pending;
         pending.push(Pending::Plot(self.child.into_payload()));
@@ -118,9 +209,11 @@ impl<D> MountedPanel<D> {
     }
 
     pub(crate) fn overlay(&mut self, source: PlotDescription, options: Overlay) -> Result<()> {
+        let axes = self.child.secondary_axes_spec().len();
         let slots = self.child.apply_plot_overlay(&source, &options)?;
         crate::data::source::reserve_source(&mut self.overlays, 1)?;
         self.overlays.push(MountedOverlay {
+            adds_axes: self.child.secondary_axes_spec().len() != axes,
             source,
             options,
             slots,
@@ -157,6 +250,7 @@ impl<D> MountedPanel<D> {
             }
         }
         Ok(Self {
+            edits: MountEdits::default(),
             overlays,
             axis_edits,
             theme_edited,
@@ -179,6 +273,7 @@ impl<D> MountedPanel<D> {
             if !overlay.slots.iter().any(live) {
                 continue;
             }
+            let axes = child.secondary_axes_spec().len();
             let slots = child.apply_plot_overlay(&overlay.source, &overlay.options)?;
             // A new child can start numbering at a different slot. Preserve
             // deletions by the source layer's ordinal in this overlay.
@@ -195,6 +290,7 @@ impl<D> MountedPanel<D> {
                 });
             }
             retained.push(MountedOverlay {
+                adds_axes: child.secondary_axes_spec().len() != axes,
                 source: overlay.source.clone(),
                 options: overlay.options.clone(),
                 slots,

@@ -3477,6 +3477,49 @@ pub(crate) fn element_info(
     })
 }
 
+/// Compare edits by the declaration that actually receives a field. A
+/// layer and its sole delegate must not produce competing recipe entries.
+pub(crate) fn declaration_edit_instance(
+    desc: &PlotDescription,
+    reference: &ElementRef,
+    field: ElementEditField,
+) -> InstanceId {
+    let instance = override_instance(desc, reference);
+    if reference.role() != ElementRole::Layer
+        || reference.selection().is_some()
+        || reference.is_occurrence_restricted()
+    {
+        return instance;
+    }
+    let source = match reference.layer_slot() {
+        Some(LayerSlot::Primary) => desc,
+        Some(LayerSlot::Added(slot)) => {
+            let Some(entry) = desc.added_layers_spec().iter().find(|e| e.slot == slot) else {
+                return instance;
+            };
+            match &entry.content {
+                crate::builder::AddedLayerContent::Scientific(layer) => &layer.source,
+                crate::builder::AddedLayerContent::Authored(layer) => {
+                    return authored_field_plan(layer)
+                        .delegates
+                        .get(&field)
+                        .map_or_else(|| instance.clone(), |el| el.id.clone())
+                }
+            }
+        }
+        None => return instance,
+    };
+    let plan = primary_root_field_plan(source);
+    plan.delegates
+        .get(&field)
+        .and_then(|&i| {
+            let (role, side, ordinal) = plan.children_meta[i];
+            source.payload.primary_child_ids.get(role, side, ordinal)
+        })
+        .cloned()
+        .unwrap_or(instance)
+}
+
 // The public primary root identifies a placement. Scoped edits belong to
 // that mount's own scientific source, also used for measurement and detached
 // snapshots. Keep the facet restriction in OverrideKey::occurrence.

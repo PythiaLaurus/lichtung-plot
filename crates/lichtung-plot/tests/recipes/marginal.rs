@@ -1,0 +1,120 @@
+use lichtung_plot::{
+    coordinates::{AxisOptions, AxisRef},
+    data::{DataRole, PanelData, PanelDraw, PanelRole, SourceRows},
+    elements::{ElementEdit, ElementQuery, GuideSpec, LayerSlot, Overlay},
+    layout::{MarginalRegion, PanelPath},
+    plots::PlotKind,
+    recipe::{Bindings, Recipe, RecipeFigure},
+    NumericValues as N, Plot, Result, Theme,
+};
+
+#[test]
+fn right_projects_paired_y_and_extra_field_but_top_keeps_its_own_domain() -> Result<()> {
+    let mut inner = Plot::scatter(N::new("v", [0.]), N::new("stat", [0.]))
+        .x_limits(0., 8.)
+        .get_recipe()?;
+    inner.set_selector("plot.input.xy.y", "signal")?;
+    let right = PanelDraw::recipe(&inner)
+        .bind("x", PanelRole::Value)?
+        .bind("y", PanelRole::Data)?
+        .numeric("s", N::new("signal", [1., 2.]));
+    let path = PanelPath::root().marginal(MarginalRegion::Right);
+    let original = Plot::marginal(N::new("t", [1., 2.]), N::new("v", [3., 4.]))
+        .source_rows(SourceRows::new([10, 11])?)
+        .right(right)?
+        .top(Plot::line(N::new("x", [0., 1.]), N::new("y", [1., 2.])))?
+        .axis_in(
+            path.clone().into(),
+            AxisRef::X,
+            AxisOptions::new().limits(0., 1.)?,
+        )?
+        .theme_in(path.clone(), Theme::science())?;
+    let point = original.element_ref(
+        ElementQuery::root()
+            .panel(path.clone())
+            .slot(LayerSlot::Primary),
+    )?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("paired.toml");
+    original
+        .edit_elements([point], ElementEdit::point_size(6.)?)?
+        .recipe(&file)?;
+    let recipe = Recipe::read(&file)?;
+    for binding in recipe.bindings() {
+        let req = &binding.requirements()[0];
+        let expected = if req.role().starts_with("plot.marginal.top.draw.plot.") {
+            "plot.marginal.top.draw.plot.rows"
+        } else {
+            "plot.rows"
+        };
+        assert_eq!(req.shape(), [expected]);
+    }
+    let bindings = Bindings::new()
+        .bind("x", N::new("x", [0., f64::NAN, 2., 4.]))?
+        .bind("y", N::new("y", [2., 99., 2., 2.]))?
+        .bind("source_rows", SourceRows::new([5, 6, 7, 8])?)?
+        .bind("s", N::new("new", [0.5, 9., 0.25, 0.75]))?
+        .bind("top_x", N::new("x", [0., 4.]))?
+        .bind("top_y", N::new("y", [1., 3.]))?;
+    let figure = recipe.build_with(&bindings)?;
+    assert_eq!(figure.kind(), Some(PlotKind::Marginal));
+    let RecipeFigure::MappedMarginal(plot) = figure.get_recipe()?.build_with(&bindings)? else {
+        panic!("expected editable mapped Marginal")
+    };
+    assert_eq!(plot.get_theme_in(&path)?, Some(&Theme::science()));
+    let child = plot.get_panel(&path)?;
+    assert_eq!(
+        child
+            .element_properties(&child.element_ref(LayerSlot::Primary)?)?
+            .point_size()?,
+        Some(6.)
+    );
+    assert_eq!(child.data(DataRole::Y)?.numeric()?.get(1), Some(Some(0.25)));
+    let plot = plot.source_rows(SourceRows::new([21, 22, 23, 24])?)?;
+    let frame = plot.render_for_picking()?;
+    let q = frame.project_in(&path, (0.25, 2.))?.unwrap();
+    let joint = PanelPath::root().marginal(MarginalRegion::Joint);
+    assert_eq!(
+        q.1.to_bits(),
+        frame.project_in(&joint, (2., 2.))?.unwrap().1.to_bits()
+    );
+    assert!(frame
+        .hit_test(q)?
+        .iter()
+        .any(|hit| hit.panel() == &path
+            && hit.source_rows().is_some_and(|ids| ids.as_slice() == [23])));
+    Ok(())
+}
+
+#[test]
+fn only_live_overlay_slots_return_and_opaque_errors_name_the_actual_draw() -> Result<()> {
+    let top = PanelPath::root().marginal(MarginalRegion::Top);
+    let x = N::new("x", [0., 1.]);
+    let reference = Plot::scatter(x.clone(), x.clone()).guide(GuideSpec::horizontal(1.));
+    let plot = Plot::marginal(x.clone(), x.clone())
+        .top(Plot::line(x.clone(), x).guide(GuideSpec::horizontal(2.)))?
+        .overlay_with(reference, Overlay::target(top.clone().into()).name("ref"))?;
+    let layer = |i| {
+        plot.element_ref(
+            ElementQuery::root()
+                .panel(top.clone())
+                .slot(LayerSlot::Added(i)),
+        )
+    };
+    let guides = [layer(0)?, layer(2)?];
+    let recipe = plot.remove_elements(guides)?.get_recipe()?;
+    let mut inputs = Bindings::new();
+    for b in recipe.bindings() {
+        inputs = inputs.bind(b.name(), N::new("other", [2., 3., 4.]))?;
+    }
+    let RecipeFigure::MappedMarginal(plot) = recipe.build_with(&inputs)? else {
+        panic!("expected mapped Marginal")
+    };
+    let child = plot.get_panel(&top)?;
+    assert!(child.element_ref("ref").is_ok());
+    assert_eq!(child.active_added_layer_slots(), [1]);
+    let opaque = plot.right(|p: &PanelData| Ok(Plot::scatter(p.value()?, p.value()?)))?;
+    let err = opaque.get_recipe().err().unwrap().to_string();
+    assert!(err.contains("plot.marginal.right.draw"), "{err}");
+    Ok(())
+}

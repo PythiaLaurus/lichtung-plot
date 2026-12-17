@@ -1685,6 +1685,35 @@ to compatible original cells on the receiver, without changing its data or
 order. Clearing the slot removes its entry. Independent plots in a `Faceted`
 root use their own ordinary `theme` field instead.
 
+### Marginal Full Recipes
+
+A Full `kind="marginal"` Plot keeps the paired `input.xy` measurements.
+Omit `marginal` for two native KDE strips. Otherwise declare `top`, `right`
+or both, each with one logical `draw`. Rebuilding a mounted Plot returns
+`RecipeFigure::MappedMarginal` with `PlotKind::Marginal`.
+
+- `plot.marginal.top.draw.plot` (and likewise on Right) is an independent
+  single-area Full Plot. Its requirements have their own observation domain.
+- `draw.recipe` and `draw.bind` use the [panel projection](#mapped-panels)
+  protocol. `value` selects paired X on Top and paired Y on Right. `data`
+  selects from that projection, including available Hue, Group and named
+  `draw.fields`. Each attached field binds the full parent row domain before
+  gathering paired slots. The nested recipe's bindings are private.
+- A function is not portable. Capture reports the actual side's draw path
+  without executing it or substituting its last result.
+
+Mount the logical drawing once, then apply physical parent controls.
+`theme` sets the explicit slot, `theme=false` restores inheritance, and
+omission leaves the producer's theme intact. `local_axis_overrides` target
+the child with `target={kind="each"}`. Ordered `overlays` retain their own
+`plot`, attachment options, first declaration `slot` and any partially
+`removed_slots`. Completely removed contributions supply no data.
+`removed_layers` selects deleted draw-owned layer slots. `layer_draw_order`
+and `element_overrides` address the live child after mounting. Structural
+replacements, moving or removing nested elements, mapped or cleared
+occurrence properties, and deleted overlays still owning secondary axes
+fail Full capture.
+
 ### Faceted Full Recipes
 
 `Faceted::get_recipe()` and `Faceted::recipe(path)` capture the independent

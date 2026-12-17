@@ -246,6 +246,19 @@ impl DrawBlueprint {
         Ok(Self(DrawSource::Projected { draw, fields }))
     }
 
+    pub(crate) fn require_univariate(&self, path: &str) -> Result<()> {
+        if let DrawSource::Projected { draw, .. } = &self.0 {
+            for (name, role) in draw.recipe_bindings() {
+                if !matches!(role, PanelRole::Value | PanelRole::Data) {
+                    return Err(invalid(format!(
+                        "{path}.bind: {name:?} requires value or data on a univariate projection"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<PanelDraw> {
         match self.0 {
             DrawSource::Plot(plot) => {
@@ -335,6 +348,7 @@ fn read_draw(fields: &dyn TableLike) -> Result<PanelDraw> {
     let plot = inner
         .get("plot")
         .ok_or_else(|| invalid("panel recipe requires a Full Plot"))?;
+    super::panel::validate_child(plot)?;
     check_assets(plot)?;
     let mut document = DocumentMut::new();
     for (name, item) in inner.iter() {

@@ -6,6 +6,7 @@ mod local;
 use super::Canvas;
 use crate::elements::ops::{local::LocalTree, stale_ref_error};
 use crate::{
+    builder::mount::MountEdit,
     builder::{
         data_access::{unique_element, EditBatches},
         PlotDescription,
@@ -322,6 +323,7 @@ impl Canvas {
         &mut self,
         indices: &[usize],
         inset_slots: &PanelPath,
+        mount_edit: MountEdit<'_>,
         edit: impl FnOnce(&mut PlotDescription) -> Result<T>,
     ) -> Result<T> {
         let mut current = self;
@@ -347,7 +349,7 @@ impl Canvas {
         let plot = placements
             .plot_mut(leaf)
             .ok_or_else(|| Error::Render("edited panel declaration is missing".into()))?;
-        edit(plot.inset_child_mut(inset_slots)?)
+        edit(plot.inset_child_mut(inset_slots, mount_edit)?)
     }
 
     fn walk_owners(
@@ -706,11 +708,16 @@ impl Canvas {
         let root_id = staged.placements.root_id.clone();
         for ((indices, inset_slots), (), group) in &by_panel.entries {
             let (ancestors, id, declaring) = staged.plot_identity_at(indices, inset_slots)?;
-            staged.edit_plot_at(indices, inset_slots, |plot| {
-                crate::elements::ops::edit_elements(
-                    plot, &root_id, &ancestors, &id, &declaring, group, &edit_list,
-                )
-            })?;
+            staged.edit_plot_at(
+                indices,
+                inset_slots,
+                MountEdit::Properties(group, &edit_list),
+                |plot| {
+                    crate::elements::ops::edit_elements(
+                        plot, &root_id, &ancestors, &id, &declaring, group, &edit_list,
+                    )
+                },
+            )?;
         }
         local.edit(&mut staged, &edit_list)?;
         if !scale_plots.is_empty() {
@@ -744,34 +751,35 @@ impl Canvas {
                 let inset_slots = resolved.inset_slots;
                 let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
                 let root_id = staged.placements.root_id.clone();
-                let fresh = staged.edit_plot_at(&indices, &inset_slots, |plot| {
-                    if plot.panel_root.is_some() && reference.parent_id().is_none() {
-                        crate::elements::ops::replace_placement_root(
-                            plot,
-                            crate::elements::ops::path_text::Scope {
-                                root: &root_id,
-                                ancestors: &ancestors,
-                                placement: &id,
-                                declaring_panel: &declaring,
-                            },
-                            reference,
-                            replacement.into(),
-                            resolved.layout_panel,
-                        )?;
-                        Ok(None)
-                    } else {
-                        crate::elements::ops::replace_element(
-                            plot,
-                            &root_id,
-                            &ancestors,
-                            &id,
-                            &declaring,
-                            reference,
-                            replacement.into(),
-                        )
-                        .map(Some)
-                    }
-                })?;
+                let fresh =
+                    staged.edit_plot_at(&indices, &inset_slots, MountEdit::Replace, |plot| {
+                        if plot.panel_root.is_some() && reference.parent_id().is_none() {
+                            crate::elements::ops::replace_placement_root(
+                                plot,
+                                crate::elements::ops::path_text::Scope {
+                                    root: &root_id,
+                                    ancestors: &ancestors,
+                                    placement: &id,
+                                    declaring_panel: &declaring,
+                                },
+                                reference,
+                                replacement.into(),
+                                resolved.layout_panel,
+                            )?;
+                            Ok(None)
+                        } else {
+                            crate::elements::ops::replace_element(
+                                plot,
+                                &root_id,
+                                &ancestors,
+                                &id,
+                                &declaring,
+                                reference,
+                                replacement.into(),
+                            )
+                            .map(Some)
+                        }
+                    })?;
                 staged.validate_edited_floats(&fresh)?;
                 if reference.component_root().is_none() {
                     super::scale::validate_edited_scale_groups(&staged, std::iter::once(&indices))?;
@@ -847,7 +855,7 @@ impl Canvas {
         let mut staged = self.clone();
         let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
         let root_id = staged.placements.root_id.clone();
-        staged.edit_plot_at(&indices, &inset_slots, |plot| {
+        staged.edit_plot_at(&indices, &inset_slots, MountEdit::Move(&refs), |plot| {
             crate::elements::ops::move_elements(
                 plot, &root_id, &ancestors, &id, &declaring, &refs, &order,
             )
@@ -885,7 +893,7 @@ impl Canvas {
         let root_id = staged.placements.root_id.clone();
         for ((indices, inset_slots), (), group) in &by_panel.entries {
             let (ancestors, id, declaring) = staged.plot_identity_at(indices, inset_slots)?;
-            staged.edit_plot_at(indices, inset_slots, |plot| {
+            staged.edit_plot_at(indices, inset_slots, MountEdit::Remove(group), |plot| {
                 crate::elements::ops::remove_elements(
                     plot, &root_id, &ancestors, &id, &declaring, group,
                 )

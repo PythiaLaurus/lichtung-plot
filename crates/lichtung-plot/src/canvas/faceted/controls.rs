@@ -85,7 +85,7 @@ fn region_mut<'a>(
     path: &PanelPath,
 ) -> Result<&'a mut PlotDescription> {
     let slots = region(plot, path)?.inset_slots;
-    plot.inset_child_mut(&slots)
+    plot.inset_child_mut(&slots, crate::builder::mount::MountEdit::FacetControl)
 }
 
 impl PanelEdits {

@@ -2860,8 +2860,9 @@ occurrence identity across parent ID, Hue and Group changes. It participates in
 the same measurement axis checks. `panel_draw(region)` returns the effective
 declaration for an explicitly mounted region. Adding a field or changing a recipe binding creates a new
 declaration. Preflight, display edits, feedback, Canvas placement and
-publication never run the factory. Recipe capture diagnoses the regional
-`marginal.joint.draw`, `marginal.top.draw` or `marginal.right.draw` rather than freezing its result.
+publication never run the factory. [Full recipes](09_DATA_ADAPTERS.md#marginal-full-recipes)
+retain independent Plot and projected Recipe declarations. A function
+fails at its actual `marginal.joint.draw`, `marginal.top.draw` or `marginal.right.draw` path.
 
 Strip factories author logical (value, statistic) coordinates. On Right, exchange
 the primary axis declarations, including titles, windows, directions and

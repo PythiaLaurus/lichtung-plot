@@ -45,6 +45,14 @@ impl MarginalStrip {
         }
     }
 
+    pub(crate) const fn field(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Right => "right",
+            Self::Joint => "joint",
+        }
+    }
+
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Top => "marginal.top",

@@ -3,6 +3,7 @@
 use super::{Plot, PlotDescription};
 use crate::{
     alpha::AlphaTarget,
+    builder::mount::MountEdit,
     data::{
         self, AxisValues, ComponentPathPart, DataComponentInfo, DataDomainInfo, DataDomainRef,
         DataPayload, DataRole, DataRoleInfo, DataSelector, DataValue, DomainSlot, InstanceId,
@@ -287,6 +288,7 @@ impl PlotDescription {
     pub(crate) fn inset_child_mut<'a>(
         &'a mut self,
         inset_slots: &PanelPath,
+        edit: MountEdit<'_>,
     ) -> Result<&'a mut PlotDescription> {
         let mut current = self;
         let mut facet = None;
@@ -308,10 +310,11 @@ impl PlotDescription {
                 }
                 PanelStep::Marginal(region) => {
                     let strip = crate::plots::marginal::MarginalStrip::from_region(*region);
-                    &mut current.payload_mut().strips[strip.slot()]
+                    let panel = current.payload_mut().strips[strip.slot()]
                         .as_mut()
-                        .ok_or_else(|| Error::Data("no mounted Marginal child".into()))?
-                        .child
+                        .ok_or_else(|| Error::Data("no mounted Marginal child".into()))?;
+                    if matches!(inset_slots.steps(), [PanelStep::Marginal(_)]) { panel.record(edit); }
+                    &mut panel.child
                 }
                 PanelStep::Facet(cell) => {
                     facet = Some(cell);
@@ -1517,7 +1520,8 @@ impl<K: crate::kind::Marker> Plot<K> {
             groups.push(resolved.inset_slots, resolved.occurrence, reference)?;
         }
         for (inset_slots, occurrence, group) in &groups.entries {
-            let leaf = staged.inset_child_mut(inset_slots)?;
+            let leaf =
+                staged.inset_child_mut(inset_slots, MountEdit::Properties(group, &edit_list))?;
             crate::elements::ops::edit_elements(
                 leaf,
                 &occurrence.root,
@@ -1543,7 +1547,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         let occurrence = resolved.occurrence;
         let inset_slots = resolved.inset_slots;
         let mut staged = self.description.clone();
-        let leaf = staged.inset_child_mut(&inset_slots)?;
+        let leaf = staged.inset_child_mut(&inset_slots, MountEdit::Replace)?;
         let fresh = crate::elements::ops::replace_element(
             leaf,
             &occurrence.root,
@@ -1579,7 +1583,7 @@ impl<K: crate::kind::Marker> Plot<K> {
                 let resolved = resolve_plot_reference(&staged, anchor)?;
                 let occurrence = resolved.occurrence;
                 let inset_slots = resolved.inset_slots;
-                let leaf = staged.inset_child_mut(&inset_slots)?;
+                let leaf = staged.inset_child_mut(&inset_slots, MountEdit::Move(&refs))?;
                 crate::elements::ops::move_elements(
                     leaf,
                     &occurrence.root,
@@ -1620,7 +1624,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             }
         }
         let (inset_slots, occurrence) = selected.expect("non-empty references");
-        let leaf = staged.inset_child_mut(&inset_slots)?;
+        let leaf = staged.inset_child_mut(&inset_slots, MountEdit::Move(&refs))?;
         crate::elements::ops::move_elements(
             leaf,
             &occurrence.root,
@@ -1656,7 +1660,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             groups.push(resolved.inset_slots, resolved.occurrence, reference)?;
         }
         for (inset_slots, occurrence, group) in &groups.entries {
-            let leaf = staged.inset_child_mut(inset_slots)?;
+            let leaf = staged.inset_child_mut(inset_slots, MountEdit::Remove(group))?;
             crate::elements::ops::remove_elements(
                 leaf,
                 &occurrence.root,

@@ -30,6 +30,7 @@ use super::{Plot, PlotDescription};
 mod admission;
 mod extras;
 pub(crate) use extras::{capture_status, read_status, status_schema, StatusSupply};
+mod marginal;
 mod matrix_numbers;
 mod opacity;
 pub(crate) mod overrides;
@@ -303,6 +304,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<String>("binding"),
     grammar::optional::<Theme>("theme"),
     grammar::optional::<Theme>("default_theme"),
+    grammar::custom("marginal", false, marginal::schema),
     grammar::custom("panel_themes", false, panel_themes::schema),
     grammar::optional::<RootRequest>("size"),
     grammar::optional::<Text>("title"),
@@ -670,6 +672,7 @@ impl Blueprint {
             fallback,
             inputs,
         )?;
+        let strips = marginal::read(fields.get("marginal"), path, &domain, fallback, inputs)?;
         let configure = Box::new(
             move |description: &mut PlotDescription, resolver: &mut Resolver<'_>| {
                 description.title = title;
@@ -771,7 +774,7 @@ impl Blueprint {
                 for note in panel_text_annotations {
                     description.push_panel_annotation(note);
                 }
-                Ok(())
+                marginal::install(strips, description, resolver)
             },
         );
         Ok(Self {
@@ -1497,17 +1500,6 @@ impl PlotDescription {
                 format!("{path}: transposed scientific axes cannot be exported").into(),
             ));
         }
-        if let Some(panel) = self.payload.strips.iter().flatten().next() {
-            use crate::data::PanelDrawKind;
-            let reason = match panel.binding.draw.kind() {
-                PanelDrawKind::Plot => "regional plot bindings cannot be exported",
-                PanelDrawKind::Recipe => "regional recipe bindings cannot be exported",
-                PanelDrawKind::Function => "a process-local function cannot be exported",
-            };
-            return Err(Error::Data(
-                format!("{path}.{}.draw: {reason}", panel.binding.strip.name()).into(),
-            ));
-        }
         if !self.insets_spec().is_empty() {
             return Err(crate::Error::Data(
                 format!("{path}: Plot inset children cannot be exported in a portable recipe")
@@ -1820,6 +1812,7 @@ impl PlotDescription {
         }
         extras::capture(self, context, path, &mut fields)?;
         overrides::capture_plot_v04(self, context, path, &mut fields)?;
+        marginal::capture(self, context, path, &mut fields)?;
         let axes = encode_axes(&payload.axes)?;
         if axes
             .as_inline_table()
