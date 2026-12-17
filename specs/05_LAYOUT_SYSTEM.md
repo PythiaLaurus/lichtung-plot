@@ -4664,6 +4664,15 @@ host callbacks. Failed placement attachment is atomic and leaves existing
 declarations and roots unchanged; `get_placement()` returns an isolated
 `Placement` snapshot or `None` for non-placement component kinds.
 
+A floating scientific declaration has no scientific layer slot in the
+host. Python resolves its callbacks from the actual Plot occurrence and
+the root's position in the mixed component list. A detached primary
+`Layer` retains its own transforms and mark formatters. A closed
+`Element` retains its bound color producers and the builders in the
+selected subtree only. Neither borrows the placement's external projection
+supplier. The complete placement retains its effective supplier separately
+through views, copies, insets, nested mounts and changes to sibling order.
+
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
 selector as `Legend.from_panel`; `axis` is `"x"`, `"y"` or an `AxisRef`

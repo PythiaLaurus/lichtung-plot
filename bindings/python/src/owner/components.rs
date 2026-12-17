@@ -16,7 +16,7 @@ use pyo3::{
 
 use super::{CallbackRoots, ComponentRoots, NativePlot, PlotRoots};
 use crate::callbacks::{self, CallbackHolder, ElementCallbacks};
-use crate::values::{elements::PyElement, object_model::snapshot_to_py_with_roots};
+use crate::values::object_model::snapshot_to_py_with_roots;
 
 pub(super) trait Owner {
     fn info(&self, reference: &ElementRef) -> lichtung_plot::Result<ElementInfo>;
@@ -35,22 +35,7 @@ pub(super) trait Owner {
         I: IntoIterator<Item = &'a Py<CallbackHolder>>,
     {
         let snapshot = self.snapshot(reference).map_err(crate::native_error)?;
-        let (snapshot, component) = match snapshot {
-            ElementSnapshot::Element(element) if reference.layer_slot().is_none() => {
-                if self
-                    .info(reference)
-                    .map_err(crate::native_error)?
-                    .attachment()
-                    == ElementAttachment::Component
-                {
-                    let selected = PyElement::local_snapshot(py, element)?;
-                    return Ok(Py::new(py, selected)?.into_any());
-                }
-                (ElementSnapshot::Element(element), None)
-            }
-            other => (other, self.component_order(reference)?),
-        };
-        snapshot_to_py_with_roots(py, snapshot, sources(component)?)
+        snapshot_to_py_with_roots(py, snapshot, || sources(self.component_order(reference)?))
     }
 
     /// A child's order is relative to its parent, never the mixed component

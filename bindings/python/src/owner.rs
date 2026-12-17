@@ -81,6 +81,7 @@ pub(crate) enum ElementRootSlot {
     Direct,
     Component(usize),
     ComponentProjection(usize),
+    ComponentSupplier(usize),
     PointColor(LayerSlot),
     LayerExtra(usize),
     Extra(LayerSlot),
@@ -106,6 +107,7 @@ impl ElementRootSlot {
                 | Self::Projection
                 | Self::PlacementSupplier
                 | Self::ComponentProjection(_)
+                | Self::ComponentSupplier(_)
         )
     }
 }
@@ -1058,12 +1060,26 @@ impl PlotScopeRoots {
                     clone_roots(py, pins)?,
                 )?;
             }
-            let projections = component.projection_root_groups();
+            // The supplier belongs to the placement, never to a detached
+            // declaration, even when it shares a transform with the content.
+            let projection = match component {
+                ComponentRoots::Placement(pins) => {
+                    Self::push_capture(
+                        scoped,
+                        panel,
+                        ElementRootSlot::ComponentSupplier(order),
+                        clone_roots(py, &pins.supplier_projection_roots)?,
+                    )?;
+                    &pins.projection_roots
+                }
+                ComponentRoots::Fixed(pins) => pins,
+                _ => continue,
+            };
             Self::push_capture(
                 scoped,
                 panel,
                 ElementRootSlot::ComponentProjection(order),
-                Self::collect_iter(py, projections, component.projection_root_groups())?,
+                clone_roots(py, projection)?,
             )?;
         }
         let roots =

@@ -5,7 +5,7 @@ import weakref
 
 import pytest
 
-from lichtung_plot import Canvas, Color, DataError, Element, Layer, NumericFormat, Text, scatter
+from lichtung_plot import Canvas, Color, DataError, Element, Layer, NumericFormat, Text, heatmap, scatter
 from lichtung_plot.composition import ImageAsset, Placement
 from lichtung_plot.coordinates import (
     Axis, AxisRef, AxisScale, SecondaryAxis, TickGeneration, Ticks,
@@ -13,7 +13,7 @@ from lichtung_plot.coordinates import (
 from lichtung_plot.elements import ElementAttachment, LayerSlot
 from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import BadgeLayout, PanelPath, PlacePoint
-from lichtung_plot.scales import AlphaMapping
+from lichtung_plot.scales import AlphaMapping, ColorChannel, ComponentColorScale, Normalization
 
 
 class Tracker:
@@ -220,6 +220,131 @@ def test_floating_placement_readback_keeps_effective_supplier_roots_and_reattach
     del page
     gc.collect()
     assert selected_fwd() is None and selected_inv() is None
+
+
+def test_scientific_float_selects_only_the_closed_subtree_on_nested_mounts() -> None:
+    calls = []
+
+    def mark(name):
+        def build(ctx):
+            calls.append((name, ctx.source_rows[0]))
+            return Element.point(x=ctx.x[0], y=ctx.y[0])
+
+        return Element.custom(build=build).name(name), weakref.ref(build)
+
+    selected, keep = mark("selected")
+    other, sibling = mark("sibling")
+    neighbor, outside = mark("neighbor")
+    group = Element.group([selected, other]).name("group")
+    layer = Layer([group], name="samples", x=[.2, .8], y=[.4, .6], source_rows=[4, 904])
+    host = (chart().component(Layer([neighbor], x=[.1], y=[.2]), at=(1., 2.))
+            .component(Text("gap"), side="top")
+            .component(layer, box=(10., 10., 200., 160.)))
+    root = host.element_ref("samples")
+    assert host.element_info(root).order == 2 and root.layer_slot is None
+    view = host.get_components()[2]
+    del selected, other, neighbor, group, layer, host
+    gc.collect()
+    assert outside() is None and keep() and sibling() and not calls
+
+    rebound = chart().component(view)
+    del view
+    fresh = rebound.element_ref("samples")
+    assert fresh != root
+    closed = rebound.read_element(rebound.element_ref(parent=fresh))
+    rebound.component(closed, at=(5., 5.))
+    del closed
+    nested = chart().size(800, 600).inset(rebound, rect=(.1, .1, .8, .8))
+    child = Canvas.grid(1, 1).panel(0, 0, nested)
+    page = Canvas.grid(1, 2).panel(0, 0, child).panel(0, 1, child)
+    del child, nested, rebound
+    paths = [PanelPath.root().panel(0, i).panel(0, 0).inset(0) for i in range(2)]
+    left, right = [page.element_ref(panel=p, name="group") for p in paths]
+    assert left != right and page.element_info(right).order == 1
+    chosen = page.element_ref(parent=right, name="selected")
+    assert page.element_info(chosen.row_id(904)).parent == right
+    detached = page.read_element(chosen)
+    del page
+    gc.collect()
+    assert keep() and sibling() is None and not calls
+    chart().component(detached, box=(5., 5., 180., 120.)).render()
+    assert calls == [("selected", 4), ("selected", 904)]
+    del detached
+    gc.collect()
+    assert keep() is None
+
+
+def test_closed_float_color_survives_readback_without_its_supplier() -> None:
+    def normalize(value):
+        return value
+
+    def forward(value):
+        return value * 2.
+
+    color, supplier = weakref.ref(normalize), weakref.ref(forward)
+    scale = ComponentColorScale.table(
+        [[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]],
+        normalizations=(Normalization.function(normalize, lambda x: x), None),
+    )
+    channel = ColorChannel.components([[0., 1.], [1., 0.]], scale)
+    donor = chart().add(Layer([Element.point().name("mark")], name="layer",
+                              x=[.2, .8], y=[.3, .7], point_color=channel))
+    mark = donor.read_element(donor.element_ref(parent=donor.element_ref("layer")))
+    source = chart().x_scale(AxisScale.function(forward, lambda x: x / 2.)).render()
+    host = (chart().component(Text("caption"), side="left")
+            .component(mark, box=(10., 10., 200., 160.), projection_from=(source, PanelPath.root())))
+    page = Canvas.grid(1, 1).panel(0, 0, host)
+    del mark, source, donor, scale, channel, forward, normalize, host
+    gc.collect()
+    assert supplier() and color()
+    ref = page.element_ref("mark")
+    props = page.element_properties(ref).point_color
+    assert props is not None
+    closed = page.read_element(ref)
+    del page
+    gc.collect()
+    assert supplier() is None and color()
+    del props
+    gc.collect()
+    chart().component(closed, at=(5., 5.)).render()
+    del closed
+    gc.collect()
+    assert color() is None
+
+
+def test_floating_primary_keeps_its_transform_and_formatter_on_detach() -> None:
+    def forward(x):
+        return 2. * x
+
+    def labels(ctx):
+        return ctx.format_builtin()
+
+    transform, fmt = weakref.ref(forward), weakref.ref(labels)
+    source = chart().x_scale(AxisScale.function(forward, lambda x: x / 2.))
+    grid = (heatmap(grid=[[1., 2.], [3., 4.]]).annotations(True)
+            .cell_value_format(NumericFormat.value_function(labels)))
+    def floating(host, donor):
+        primary = donor.read_element(donor.element_ref(LayerSlot.PRIMARY))
+        return host.component(primary, box=(10., 10., 240., 180.))
+
+    page = (Canvas.grid(1, 2).size(1500, 700)
+            .panel(0, 0, floating(chart(), source))
+            .panel(0, 1, floating(heatmap(grid=[[0., 1.], [1., 0.]]), grid)))
+    del source, grid, labels, forward
+    page.render()
+    points, cells = [page.read_element(page.elements(panel=PanelPath.root().panel(0, i))[1])
+                     for i in range(2)]
+    del page
+    gc.collect()
+    assert transform() and fmt()
+    Canvas.grid(1, 1).size(800, 600).panel(0, 0, points).render()
+    del points
+    gc.collect()
+    assert transform() is None and fmt()
+    Canvas.grid(1, 1).size(800, 600).panel(0, 0, cells).render()
+    del cells
+    gc.collect()
+    assert fmt() is None
 
 
 def test_floating_placement_failure_is_atomic_and_cycle_is_collected() -> None:

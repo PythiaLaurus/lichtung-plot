@@ -1472,13 +1472,17 @@ pub(crate) fn extended_query(
     Ok(q)
 }
 
-pub(crate) fn snapshot_to_py_with_roots<'a>(
+pub(crate) fn snapshot_to_py_with_roots<'a, I>(
     py: Python<'_>,
     snapshot: ElementSnapshot,
-    roots: impl IntoIterator<Item = &'a Py<callbacks::CallbackHolder>>,
-) -> PyResult<Py<PyAny>> {
+    sources: impl FnOnce() -> PyResult<I>,
+) -> PyResult<Py<PyAny>>
+where
+    I: IntoIterator<Item = &'a Py<callbacks::CallbackHolder>>,
+{
     match snapshot {
         ElementSnapshot::Layer(layer) => {
+            let roots = sources()?;
             let pins = if layer.get_elements().is_some() {
                 callbacks::ElementCallbacks::index(py, roots)?.layer(py, &layer)?
             } else {
@@ -1492,8 +1496,10 @@ pub(crate) fn snapshot_to_py_with_roots<'a>(
             Ok(Py::new(py, PyLayer::from_native_with_roots(layer, pins))?.into_any())
         }
         ElementSnapshot::Element(el) => {
-            let index = callbacks::ElementCallbacks::index(py, roots)?;
-            Ok(Py::new(py, PyElement::selected(py, el, &index)?)?.into_any())
+            let (pins, layout) = callbacks::ElementCallbacks::select_with(py, &el, || {
+                callbacks::ElementCallbacks::index(py, sources()?)
+            })?;
+            Ok(Py::new(py, PyElement::from_parts_with_layout(el, pins, layout))?.into_any())
         }
         _ => Err(PyTypeError::new_err("unsupported native ElementSnapshot")),
     }
