@@ -20,7 +20,8 @@ use pyo3::types::{PyByteArray, PyBytes, PyList, PyString, PyTuple, PyType};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
-    cleared_owner, native_snapshot, policy, ElementRootSlot, NativePlot, PyPlotOwner, RootCapture,
+    cleared_owner, components::Owner as _, native_snapshot, policy, ElementRootSlot, NativePlot,
+    PyPlotOwner, RootCapture,
 };
 use crate::callbacks::{self, clone_roots, CallbackRoots};
 use crate::output::PyOutput;
@@ -2074,11 +2075,10 @@ impl PyCanvasOwner {
         let props = native
             .element_properties(&reference.native)
             .map_err(crate::native_error)?;
-        let kept = callbacks::ElementCallbacks::properties(
-            py,
-            self.roots.declaration(&reference.native),
-            &props,
-        )?;
+        let kept = callbacks::ElementCallbacks::properties(py, &props, || {
+            let component = native.component_order(&reference.native)?;
+            Ok(self.roots.declaration(&reference.native, component))
+        })?;
         Ok(values::object_model::PyElementProperties::from_parts(
             props, kept,
         ))
@@ -2090,26 +2090,9 @@ impl PyCanvasOwner {
         reference: &values::data::access::PyElementRef,
     ) -> PyResult<Py<PyAny>> {
         let native = native_snapshot(self.native.as_ref())?;
-        let snap = native
-            .read_element(&reference.native)
-            .map_err(crate::native_error)?;
-        if reference.native.layer_slot().is_none()
-            && native
-                .element_info(&reference.native)
-                .map_err(crate::native_error)?
-                .attachment()
-                == lichtung_plot::elements::ElementAttachment::Component
-        {
-            if let ElementSnapshot::Element(element) = snap {
-                let selected = values::elements::PyElement::local_snapshot(py, element)?;
-                return Ok(Py::new(py, selected)?.into_any());
-            }
-        }
-        values::object_model::snapshot_to_py_with_roots(
-            py,
-            snap,
-            self.roots.declaration(&reference.native),
-        )
+        native.read_declaration(py, &reference.native, |component| {
+            Ok(self.roots.declaration(&reference.native, component))
+        })
     }
 
     fn edit_elements_dict(

@@ -76,14 +76,18 @@ impl<'a> ElementCallbacks<'a> {
         Ok(())
     }
 
-    pub(crate) fn properties(
+    /// Resolve the owning declaration only for callback-bearing properties.
+    pub(crate) fn properties<I>(
         py: Python<'_>,
-        sources: impl IntoIterator<Item = &'a Py<CallbackHolder>>,
         props: &ElementProperties,
-    ) -> PyResult<CallbackRoots> {
+        sources: impl FnOnce() -> PyResult<I>,
+    ) -> PyResult<CallbackRoots>
+    where
+        I: IntoIterator<Item = &'a Py<CallbackHolder>>,
+    {
         let mut pins = Vec::new();
         if let Ok(Some(ColorChannel::Components { scale, .. })) = props.point_color() {
-            Self::index(py, sources)?.components(py, &scale, &mut pins)?;
+            Self::index(py, sources()?)?.components(py, &scale, &mut pins)?;
         }
         Ok(pins)
     }
