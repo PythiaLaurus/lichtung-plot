@@ -85,6 +85,7 @@ impl StripPanel {
         pending: &mut Vec<crate::composition::release::Pending>,
     ) {
         use crate::composition::release::Pending;
+        self.draw.take_recursive_contents(pending);
         pending.push(Pending::Plot(self.child.into_payload()));
         for overlay in self.overlays {
             pending.push(Pending::Plot(overlay.source.into_payload()));
@@ -111,14 +112,16 @@ impl StripPanel {
         draw: PanelDraw,
     ) -> Result<Box<Self>> {
         let path = PanelPath::root().marginal(strip.region());
-        let panel = Self::project(chart, strip, &draw, &path).map_err(|error| {
-            let mut error = error.with_prefix(strip.name());
-            if let Error::Data(d) = &mut error {
-                *d = d.clone().with_context(d.context().clone().with_panel(path));
-            }
-            error
-        })?;
-        let mut child = draw.generate(&panel)?.into_description();
+        let project = || {
+            Self::project(chart, strip, &draw, &path).map_err(|error| {
+                let mut error = error.with_prefix(strip.name());
+                if let Error::Data(d) = &mut error {
+                    *d = d.clone().with_context(d.context().clone().with_panel(path));
+                }
+                error
+            })
+        };
+        let mut child = draw.generate(project)?.into_description();
         if !child.is_single_scientific_area() {
             return Err(Error::Data(
                 format!("{} requires a child with one scientific area", strip.name()).into(),
@@ -212,7 +215,6 @@ impl StripPanel {
         draw: &PanelDraw,
         path: &PanelPath,
     ) -> Result<PanelData> {
-        chart.validate_value_alignment()?;
         let PlotInput::Marginal { x, y } = chart.payload.input.as_ref() else {
             return Err(Error::Data("expected a Marginal parent".into()));
         };

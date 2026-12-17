@@ -46,8 +46,20 @@ pub enum PanelRole {
 
 type Function = dyn Fn(&PanelData) -> Result<Plot> + Send + Sync;
 
+/// What a panel declaration needs in order to supply a scientific child.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelDrawKind {
+    /// An independent snapshot, with its own bindings and observation IDs.
+    Plot,
+    /// A portable recipe bound to the current projection.
+    Recipe,
+    /// A process-local function of the current projection.
+    Function,
+}
+
 #[derive(Clone)]
 enum Factory {
+    Plot(Arc<Plot>),
     Function(Arc<Function>),
     Recipe(Arc<PanelRecipe>),
 }
@@ -94,19 +106,49 @@ impl PanelDraw {
         Ok(self)
     }
 
-    /// Original inner declaration, absent for process-local functions.
-    pub fn get_recipe(&self) -> Option<&Recipe> {
-        match &self.factory {
-            Factory::Function(_) => None,
-            Factory::Recipe(recipe) => Some(&recipe.recipe),
+    /// Distinguish an existing plot from either kind of projected draw.
+    pub fn kind(&self) -> PanelDrawKind {
+        match self.factory {
+            Factory::Plot(_) => PanelDrawKind::Plot,
+            Factory::Recipe(_) => PanelDrawKind::Recipe,
+            Factory::Function(_) => PanelDrawKind::Function,
         }
     }
 
-    /// Explicit mappings in declaration order, empty for a function.
+    /// Original independent snapshot, before any mount-local edits.
+    pub fn get_plot(&self) -> Option<&Plot> {
+        match &self.factory {
+            Factory::Plot(plot) => Some(plot),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn take_recursive_contents(
+        self,
+        pending: &mut Vec<crate::composition::release::Pending>,
+    ) {
+        if let Factory::Plot(plot) = self.factory {
+            if let Some(plot) = Arc::into_inner(plot) {
+                pending.push(crate::composition::release::Pending::Plot(
+                    plot.into_description().into_payload(),
+                ));
+            }
+        }
+    }
+
+    /// Original projected recipe, absent for functions and independent plots.
+    pub fn get_recipe(&self) -> Option<&Recipe> {
+        match &self.factory {
+            Factory::Recipe(recipe) => Some(&recipe.recipe),
+            _ => None,
+        }
+    }
+
+    /// Explicit mappings in declaration order, empty without a projected recipe.
     pub fn recipe_bindings(&self) -> &[(String, PanelRole)] {
         match &self.factory {
-            Factory::Function(_) => &[],
             Factory::Recipe(recipe) => &recipe.bindings,
+            _ => &[],
         }
     }
 
@@ -114,8 +156,8 @@ impl PanelDraw {
     /// Does not read any observations. A function has no recipe requirements.
     pub fn recipe_requirements(&self) -> Result<Vec<(PanelRole, &BindingRequirement)>> {
         match &self.factory {
-            Factory::Function(_) => Ok(Vec::new()),
             Factory::Recipe(recipe) => recipe.requirements(),
+            _ => Ok(Vec::new()),
         }
     }
 
@@ -180,11 +222,21 @@ impl PanelDraw {
         Ok(inputs)
     }
 
-    pub(crate) fn generate(&self, panel: &PanelData) -> Result<Plot> {
+    pub(crate) fn generate(&self, project: impl FnOnce() -> Result<PanelData>) -> Result<Plot> {
         crate::operation::checkpoint()?;
+        if let Factory::Plot(plot) = &self.factory {
+            if !self.fields.is_empty() {
+                return Err(Error::Data(
+                    "an independent plot draw cannot consume panel fields".into(),
+                ));
+            }
+            return Ok(plot.as_ref().clone());
+        }
+        let panel = project()?;
         let result = match &self.factory {
-            Factory::Function(f) => crate::operation::external(|| f(panel)),
-            Factory::Recipe(recipe) => recipe.build(panel),
+            Factory::Function(f) => crate::operation::external(|| f(&panel)),
+            Factory::Recipe(recipe) => recipe.build(&panel),
+            Factory::Plot(_) => unreachable!("independent plot needs no projection"),
         }
         .map_err(|error| {
             let path = panel.path();
@@ -203,7 +255,7 @@ impl PanelDraw {
     }
 }
 
-/// A reusable draw or a direct function constructing an exact plot family.
+/// An existing plot (by value or reference), reusable draw, or panel function.
 pub trait IntoPanelDraw {
     /// Capture the declaration for future member changes.
     fn into_panel_draw(self) -> PanelDraw;
@@ -212,6 +264,22 @@ pub trait IntoPanelDraw {
 impl IntoPanelDraw for PanelDraw {
     fn into_panel_draw(self) -> PanelDraw {
         self
+    }
+}
+
+impl<K: crate::kind::Marker> IntoPanelDraw for Plot<K> {
+    fn into_panel_draw(self) -> PanelDraw {
+        PanelDraw {
+            factory: Factory::Plot(Arc::new(K::into_erased(self))),
+            fields: Vec::new(),
+            declaration: super::InstanceId::new(),
+        }
+    }
+}
+
+impl<K: crate::kind::Marker> IntoPanelDraw for &Plot<K> {
+    fn into_panel_draw(self) -> PanelDraw {
+        self.clone().into_panel_draw()
     }
 }
 

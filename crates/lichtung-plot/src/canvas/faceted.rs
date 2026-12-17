@@ -196,12 +196,7 @@ impl PanelEdits {
         Ok(plot)
     }
 
-    fn reattach(
-        &mut self,
-        old: &PlotDescription,
-        new: &mut PlotDescription,
-        cell: &FacetCell,
-    ) -> Result<()> {
+    fn reattach_controls(&self, old: &PlotDescription, new: &mut PlotDescription) -> Result<()> {
         if self.theme {
             new.payload_mut().theme.clone_from(&old.payload.theme);
         }
@@ -211,6 +206,16 @@ impl PanelEdits {
                 .local_axis_overrides
                 .extend_from_slice(&axes[self.child_axis_count(old)?..]);
         }
+        Ok(())
+    }
+
+    fn reattach(
+        &mut self,
+        old: &PlotDescription,
+        new: &mut PlotDescription,
+        cell: &FacetCell,
+    ) -> Result<()> {
+        self.reattach_controls(old, new)?;
         if !self.annotation_slots.is_empty() {
             let mut slots = Vec::new();
             let mut births = HashMap::new();

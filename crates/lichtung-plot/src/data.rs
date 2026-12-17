@@ -74,7 +74,7 @@ pub(crate) use panel::{
     original_role_accepts, Column as PanelColumn, PanelColumnKind, ORIGINAL_PANEL_ROLES,
 };
 pub use panel::{PanelData, PanelInputs};
-pub use panel_draw::{IntoPanelDraw, IntoPanelInputs, PanelDraw, PanelRole};
+pub use panel_draw::{IntoPanelDraw, IntoPanelInputs, PanelDraw, PanelDrawKind, PanelRole};
 mod payload;
 pub use group_key::{GroupDimension, GroupDimensionRef, GroupKey, GroupKeys};
 mod grouped;

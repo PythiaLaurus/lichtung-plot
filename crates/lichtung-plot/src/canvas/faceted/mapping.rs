@@ -14,7 +14,7 @@ use crate::{
         source::{collect_source, source_arc},
         IntoPanelDraw, IntoPanelInputs, PanelDraw, PanelInputs, RawKey, SourceRows,
     },
-    elements::ViewTarget,
+    elements::{LayerSlot, ViewTarget},
     layout::{
         fit::reserve_growth, FacetDimension, FacetKey, FacetMarginMode, FacetSpec, PanelPath,
     },
@@ -61,8 +61,16 @@ struct BoundDraw {
 
 impl BoundDraw {
     fn bind(draw: PanelDraw, base: &PanelInputs) -> Result<Arc<Self>> {
-        let fields = draw.bind_inputs(base)?;
+        let fields = if draw.get_plot().is_some() {
+            PanelInputs::new()
+        } else {
+            draw.bind_inputs(base)?
+        };
         source_arc(Self { draw, fields })
+    }
+
+    fn independent(&self) -> bool {
+        self.draw.get_plot().is_some()
     }
 }
 
@@ -82,6 +90,10 @@ struct Append {
 }
 
 impl Member {
+    fn projects_primary(&self) -> bool {
+        self.primary.as_ref().is_some_and(|b| !b.independent())
+    }
+
     fn new(group: FacetMembers, draw: &Arc<BoundDraw>) -> Result<Self> {
         Ok(Self {
             group: source_arc(group)?,
@@ -125,9 +137,13 @@ impl Mapping {
     }
 
     fn draw(&self, group: &FacetMembers, bound: &BoundDraw) -> Result<Plot> {
-        let path = PanelPath::root().facet(group.cell.try_copy()?);
-        let panel = bound.fields.project_on(&self.inputs, path, &group.slots)?;
-        let plot = bound.draw.generate(&panel)?;
+        let plot = bound.draw.generate(|| {
+            let path = PanelPath::root().facet(group.cell.try_copy()?);
+            bound.fields.project_on(&self.inputs, path, &group.slots)
+        })?;
+        if bound.independent() {
+            return Ok(plot);
+        }
         let shrink = self.shrink.or(plot.get_facet_shrink()).unwrap_or(true);
         Ok(plot.facet_shrink(shrink))
     }
@@ -177,6 +193,11 @@ impl Plot {
         inputs: PanelInputs,
         draw: PanelDraw,
     ) -> Result<Faceted> {
+        let inputs = if draw.get_plot().is_some() {
+            inputs.with_default_count(dimensions.len())
+        } else {
+            inputs
+        };
         let count = inputs.len();
         if count != dimensions.len() {
             return Err(Error::Data(
@@ -216,10 +237,38 @@ impl Plot {
 }
 
 impl Faceted {
+    pub(crate) fn take_recursive_contents(
+        self,
+        pending: &mut Vec<crate::composition::release::Pending>,
+    ) {
+        self.canvas.take_recursive_contents(pending);
+        // Replaced plots can leave the last native share in a draw rather
+        // than in the mounted canvas. Consume every draw edge on this stack.
+        if let Some(mapping) = self.mapping.and_then(Arc::into_inner) {
+            let draws = std::iter::once(mapping.draw)
+                .chain(mapping.margins.into_iter().map(|m| m.draw))
+                .chain(mapping.members.into_iter().flat_map(|member| {
+                    member
+                        .primary
+                        .into_iter()
+                        .chain(member.overlays.into_iter().map(|o| o.draw))
+                }));
+            for bound in draws.filter_map(Arc::into_inner) {
+                bound.draw.take_recursive_contents(pending);
+            }
+        }
+    }
+
     /// Original role inventory for resolving new draw declarations.
     #[doc(hidden)]
     pub fn mapped_inputs(&self) -> Option<&PanelInputs> {
         self.mapping.as_ref().map(|m| &m.inputs)
+    }
+
+    /// The declaration used for new members, including future default subtotals.
+    #[doc(hidden)]
+    pub fn mapped_default_draw(&self) -> Option<&PanelDraw> {
+        self.mapping.as_ref().map(|m| &m.draw.draw)
     }
 
     fn mapped_member(&self, path: &PanelPath) -> Result<&Member> {
@@ -251,6 +300,24 @@ impl Faceted {
             .map(|entry| (&entry.draw.draw, entry.slots.as_slice())))
     }
 
+    /// Only declarations with at least one live contribution participate in
+    /// a rebind. Keep each original group intact for partial-removal ordinals.
+    #[doc(hidden)]
+    pub fn mapped_active_overlay_draws(
+        &self,
+        path: &PanelPath,
+    ) -> Result<impl DoubleEndedIterator<Item = (&PanelDraw, &[usize])>> {
+        let host = self
+            .canvas
+            .placements
+            .plot(self.index(path)?)
+            .expect("mapped plot");
+        let active = installed_slots(host)?;
+        Ok(self
+            .mapped_overlay_draws(path)?
+            .filter(move |(_, slots)| slots.iter().any(|s| active.contains(s))))
+    }
+
     fn take_mapping(&mut self, operation: &str) -> Result<Arc<Mapping>> {
         self.mapping.take().ok_or_else(|| {
             let message = format!(
@@ -271,7 +338,7 @@ impl Faceted {
             for index in 0..placements.grid_len() {
                 crate::operation::check()?;
                 let ordinal = placements.facets.as_ref().expect("facet root").cells[index].ordinal;
-                if mapping.members[ordinal].primary.is_some() {
+                if mapping.members[ordinal].projects_primary() {
                     placements
                         .plot_mut(index)
                         .expect("mapped plot")
@@ -330,8 +397,74 @@ impl Faceted {
             .expect("mapped plot")
     }
 
-    /// Rebind exact observation identities on the parent input. Explicit
-    /// `replace_panel` children keep their independent data and identities.
+    // A projected primary may change beneath independent contributions. Keep
+    // the placement and the actual edited layers, not fresh copies from their
+    // original draw. The new primary must leave their reserved slots free.
+    fn rebind_under_overlays(
+        &mut self,
+        index: usize,
+        plot: Plot,
+        overlays: &[Append],
+    ) -> Result<()> {
+        use crate::elements::ops::{collect_added_content_subtree_ids, path_text};
+        let placements = &self.canvas.placements;
+        let cell = placements.facet_cell(index).expect("mapped facet");
+        let mut next = child_plot(cell, plot)?;
+        path_text::install(
+            &mut next,
+            path_text::Scope {
+                root: &placements.root_id,
+                ancestors: &crate::elements::AncestorChain::EMPTY,
+                placement: placements.plot_identity(index).expect("mapped placement"),
+                declaring_panel: &placements.owner_path(index),
+            },
+        )?;
+        let old = placements.plot(index).expect("mapped plot");
+        let edits = self.positions().edits.get(&index);
+        if let Some(edits) = edits {
+            edits.reattach_controls(old, &mut next)?;
+        }
+        let mut keep = HashSet::new();
+        for overlay in overlays.iter().filter(|o| o.draw.independent()) {
+            keep.try_reserve(overlay.slots.len())
+                .map_err(|e| Error::Data(format!("retained overlay slots: {e}").into()))?;
+            keep.extend(overlay.slots.iter().copied());
+        }
+        let mut ids = HashSet::new();
+        for entry in old.added_layers_spec() {
+            crate::operation::check()?;
+            if !keep.contains(&entry.slot) && !edits.is_some_and(|e| e.owns_annotation(entry.slot))
+            {
+                continue;
+            }
+            if entry.slot < next.payload.next_added_slot {
+                return Err(Error::Data(
+                    format!(
+                        "facet {cell:?}: regenerated primary conflicts with retained layer slot {}",
+                        entry.slot
+                    )
+                    .into(),
+                ));
+            }
+            next.payload_mut().next_added_slot = entry.slot;
+            next.push_mounted_content(entry.content.clone(), Some(cell))?;
+            collect_added_content_subtree_ids(&entry.content, &mut ids);
+        }
+        let payload = next.payload_mut();
+        payload.next_added_slot = payload.next_added_slot.max(old.payload.next_added_slot);
+        payload.element_overrides.extend(
+            old.payload
+                .element_overrides
+                .iter()
+                .filter(|(key, _)| ids.contains(&key.instance))
+                .map(|(key, edit)| (key.clone(), edit.clone())),
+        );
+        *self.mapped_plot_mut(index) = next;
+        Ok(())
+    }
+
+    /// Rebind exact observation identities on the parent input. Only projected
+    /// drawings rerun; independent primaries and layers keep their identities.
     pub fn source_rows(mut self, rows: SourceRows) -> Result<Self> {
         let mut mapping = self.take_mapping("source_rows")?;
         if rows.len() != mapping.dimensions.len() {
@@ -357,65 +490,101 @@ impl Faceted {
         data.inputs = inputs;
         for ordinal in 0..data.members.len() {
             crate::operation::check()?;
-            let slot = self.positions().authored[ordinal];
-            let group = data.members[ordinal].group.clone();
-            let mut overlays = std::mem::take(&mut data.members[ordinal].overlays);
-            let mut installed = HashSet::new();
-            if !overlays.is_empty() {
-                let host = self.canvas.placements.plot(slot).expect("mapped plot");
-                installed
-                    .try_reserve(host.added_layers_spec().len())
-                    .map_err(|e| Error::Data(format!("mapped layer indices: {e}").into()))?;
-                installed.extend(host.added_layers_spec().iter().map(|entry| entry.slot));
-                // A deleted occurrence must not return on a later rebind.
-                overlays.retain(|o| o.slots.iter().any(|id| installed.contains(id)));
-                if data.members[ordinal].primary.is_none() && !overlays.is_empty() {
-                    // Keep the independently mounted primary and its edits.
-                    let mut mapped = HashSet::new();
-                    for overlay in &overlays {
-                        mapped.try_reserve(overlay.slots.len()).map_err(|e| {
-                            Error::Data(format!("mapped overlay slots: {e}").into())
-                        })?;
-                        mapped.extend(overlay.slots.iter().copied());
-                    }
-                    super::strip_layers(self.mapped_plot_mut(slot), |id| mapped.contains(&id));
-                }
-            }
-            if let Some(draw) = &data.members[ordinal].primary {
-                self.replace_child(slot, data.draw(&group, draw)?)?;
-            }
-            // A draw may contribute multiple layers. Replay deletions by
-            // ordinal within that draw, never by an old host slot number.
-            let mut removed = HashSet::new();
-            for overlay in overlays {
-                let plot = data.draw(&group, &overlay.draw)?;
-                let member = &mut data.members[ordinal];
-                member.append(self.mapped_plot_mut(slot), &overlay.draw, plot)?;
-                let next = &member.overlays.last().expect("just appended").slots;
-                for (i, old) in overlay.slots.iter().enumerate() {
-                    if !installed.contains(old) {
-                        if next.len() != overlay.slots.len() {
-                            return Err(Error::Data(
-                                format!(
-                                    "overlay at {:?} changed layer count after a partial removal",
-                                    group.cell
-                                )
-                                .into(),
-                            ));
-                        }
-                        removed.try_reserve(1).map_err(|e| {
-                            Error::Data(format!("removed overlay slots: {e}").into())
-                        })?;
-                        removed.insert(next[i]);
-                    }
-                }
-            }
-            if !removed.is_empty() {
-                super::strip_layers(self.mapped_plot_mut(slot), |id| removed.contains(&id));
-            }
+            self.rebind_member(data, ordinal)?;
         }
         self.mapping = Some(mapping);
         Ok(self)
+    }
+
+    fn rebind_member(&mut self, data: &mut Mapping, ordinal: usize) -> Result<()> {
+        let slot = self.positions().authored[ordinal];
+        let projects_primary = data.members[ordinal].projects_primary();
+        if !projects_primary
+            && data.members[ordinal]
+                .overlays
+                .iter()
+                .all(|o| o.draw.independent())
+        {
+            return Ok(());
+        }
+        let group = data.members[ordinal].group.clone();
+        let mut overlays = std::mem::take(&mut data.members[ordinal].overlays);
+        let mut installed = HashSet::new();
+        let mut order = Vec::new();
+        if !overlays.is_empty() {
+            let host = self.canvas.placements.plot(slot).expect("mapped plot");
+            installed = installed_slots(host)?;
+            // A deleted occurrence must not return on a later rebind.
+            overlays.retain(|o| o.slots.iter().any(|id| installed.contains(id)));
+            if !projects_primary || overlays.iter().any(|o| o.draw.independent()) {
+                order.extend_from_slice(host.layer_draw_order_spec());
+            }
+            if !projects_primary && !overlays.is_empty() {
+                // Keep the independently mounted primary and its edits.
+                let mut mapped = HashSet::new();
+                for overlay in overlays.iter().filter(|o| !o.draw.independent()) {
+                    mapped
+                        .try_reserve(overlay.slots.len())
+                        .map_err(|e| Error::Data(format!("mapped overlay slots: {e}").into()))?;
+                    mapped.extend(overlay.slots.iter().copied());
+                }
+                super::strip_layers(self.mapped_plot_mut(slot), |id| mapped.contains(&id));
+            }
+        }
+        if projects_primary {
+            let draw = data.members[ordinal]
+                .primary
+                .as_ref()
+                .expect("projected primary");
+            let plot = data.draw(&group, draw)?;
+            if overlays.iter().any(|o| o.draw.independent()) {
+                self.rebind_under_overlays(slot, plot, &overlays)?;
+            } else {
+                self.replace_child(slot, plot)?;
+            }
+        }
+        // A draw may contribute multiple layers. Replay deletions by
+        // ordinal within that draw, never by an old host slot number.
+        let mut removed = HashSet::new();
+        let mut rebound = HashMap::new();
+        for overlay in overlays {
+            if overlay.draw.independent() {
+                reserve_growth(&mut data.members[ordinal].overlays, 1, "mapped overlays")?;
+                data.members[ordinal].overlays.push(overlay);
+                continue;
+            }
+            let plot = data.draw(&group, &overlay.draw)?;
+            let member = &mut data.members[ordinal];
+            member.append(self.mapped_plot_mut(slot), &overlay.draw, plot)?;
+            let next = &member.overlays.last().expect("just appended").slots;
+            if !order.is_empty() {
+                rebound.extend(overlay.slots.iter().copied().zip(next.iter().copied()));
+            }
+            for (i, old) in overlay.slots.iter().enumerate() {
+                if !installed.contains(old) {
+                    if next.len() != overlay.slots.len() {
+                        return Err(Error::Data(
+                            format!(
+                                "overlay at {:?} changed layer count after a partial removal",
+                                group.cell
+                            )
+                            .into(),
+                        ));
+                    }
+                    removed
+                        .try_reserve(1)
+                        .map_err(|e| Error::Data(format!("removed overlay slots: {e}").into()))?;
+                    removed.insert(next[i]);
+                }
+            }
+        }
+        if !removed.is_empty() {
+            super::strip_layers(self.mapped_plot_mut(slot), |id| removed.contains(&id));
+        }
+        if !order.is_empty() {
+            restore_order(self.mapped_plot_mut(slot), order, &rebound);
+        }
+        Ok(())
     }
 
     /// Add data subtotals, pooling each requested field with its inner fields.
@@ -554,6 +723,33 @@ impl Faceted {
         (self.canvas.rows, self.canvas.columns) = placements.shape();
         Ok(())
     }
+}
+
+// A projected sibling can acquire a new slot. Preserve moves relative to
+// it whenever the new declaration still supplies the same layer set.
+fn restore_order(
+    host: &mut crate::builder::PlotDescription,
+    mut order: Vec<LayerSlot>,
+    rebound: &HashMap<usize, usize>,
+) {
+    for item in &mut order {
+        if let LayerSlot::Added(id) = item {
+            *id = rebound.get(id).copied().unwrap_or(*id);
+        }
+    }
+    let mut active: HashSet<_> = host.layer_draw_order_spec().iter().copied().collect();
+    if active.len() == order.len() && order.iter().all(|item| active.remove(item)) {
+        host.payload_mut().layer_draw_order = order;
+    }
+}
+
+fn installed_slots(host: &crate::builder::PlotDescription) -> Result<HashSet<usize>> {
+    let mut installed = HashSet::new();
+    installed
+        .try_reserve(host.added_layers_spec().len())
+        .map_err(|e| Error::Data(format!("mapped layer indices: {e}").into()))?;
+    installed.extend(host.added_layers_spec().iter().map(|entry| entry.slot));
+    Ok(installed)
 }
 
 fn next_track(

@@ -1591,7 +1591,7 @@ impl Placement {
             Source::Canvas(canvas) => {
                 (*canvas).take_recursive_contents(pending);
             }
-            Source::Faceted(root) => root.canvas.take_recursive_contents(pending),
+            Source::Faceted(root) => root.take_recursive_contents(pending),
             _ => {}
         }
     }

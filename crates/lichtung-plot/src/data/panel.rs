@@ -298,6 +298,11 @@ impl PanelInputs {
         }
     }
 
+    pub(crate) fn with_default_count(mut self, count: usize) -> Self {
+        self.count.get_or_insert(count);
+        self
+    }
+
     fn align(&mut self, len: usize, field: &str, rebind: bool) -> Result<()> {
         if let Some(expected) = self.count {
             check_length(expected, len, field)?;

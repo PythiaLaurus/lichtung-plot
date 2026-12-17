@@ -47,6 +47,79 @@ fn adding_subtotals_keeps_existing_owners_and_draws_only_new_members() -> Result
 }
 
 #[test]
+fn existing_draws_keep_their_mounts_and_edits_among_projected_layers() -> Result<()> {
+    use lichtung_plot::{
+        data::PanelDrawKind,
+        elements::{ElementEdit, LayerOrder, ViewTarget},
+        layout::{FacetMapMode, FacetMarginMode},
+    };
+    let fit = Plot::line(
+        NumericValues::new("x", [0., 4.]),
+        NumericValues::new("fit", [2., 5.]),
+    )
+    .source_rows(SourceRows::new([70, 71])?);
+    let observations = |s: &PanelData| Ok(Plot::scatter(s.numeric("v")?, s.numeric("v")?));
+    let a = PanelPath::root().facet("A");
+    let b = PanelPath::root().facet("B");
+    let total = PanelPath::root().facet(FacetMargin::total());
+    let erased = fit.clone().erase();
+    let root = Plot::facet_map(
+        FacetSpec::column(CategoryValues::new("site", ["A", "B", "A"])?),
+        [NumericValues::new("v", [2., 1., 4.])],
+        &fit,
+    )?
+    .map_facets(observations, b.clone(), FacetMapMode::Replace)?
+    .map_facets(observations, ViewTarget::each(), FacetMapMode::Overlay)?
+    .map_facets(&erased, ViewTarget::each(), FacetMapMode::Overlay)?
+    .facet_margins_draw(["site"], FacetMarginMode::Nested, fit)?;
+    let layer = |path: &PanelPath, slot| ElementQuery::root().panel(path.clone()).slot(slot);
+    let primary = root.element_ref(layer(&a, LayerSlot::Primary))?;
+    let subtotal = root.element_ref(layer(&total, LayerSlot::Primary))?;
+    let fits = [&a, &b].map(|path| root.element_ref(layer(path, LayerSlot::Added(1))).unwrap());
+    let root = root
+        .move_elements([fits[1].clone()], LayerOrder::Below)?
+        .edit_elements(fits.clone(), [ElementEdit::visible(false)])?
+        .source_rows(SourceRows::new([11, 12, 13])?)?;
+    assert_eq!(root.element_ref(layer(&a, LayerSlot::Primary))?, primary);
+    assert_eq!(
+        root.element_ref(layer(&total, LayerSlot::Primary))?,
+        subtotal
+    );
+    assert_eq!(
+        root.elements(ElementQuery::root().panel(b.clone()))?[0],
+        fits[1]
+    );
+    for (path, reference) in [&a, &b].into_iter().zip(fits) {
+        assert!(!root.element_info(&reference)?.visible());
+        let roles = root.data_roles_at(&reference)?;
+        let y = roles
+            .iter()
+            .find(|r| r.role() == Some(DataRole::Y))
+            .unwrap();
+        assert_eq!(
+            root.data(y.reference())?.source_rows().unwrap().as_slice(),
+            &[70, 71]
+        );
+        let mut overlays = root.mapped_active_overlay_draws(path)?;
+        let (draw, slots) = overlays.next().unwrap();
+        assert_eq!(draw.kind(), PanelDrawKind::Function);
+        assert_eq!(overlays.next().unwrap().0.kind(), PanelDrawKind::Plot);
+        let points = root.element_ref(layer(path, LayerSlot::Added(slots[0])))?;
+        let roles = root.data_roles_at(&points)?;
+        let y = roles
+            .iter()
+            .find(|r| r.role() == Some(DataRole::Y))
+            .unwrap();
+        let expected: &[usize] = if path == &a { &[11, 13] } else { &[12] };
+        assert_eq!(
+            root.data(y.reference())?.source_rows().unwrap().as_slice(),
+            expected
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn mapped_overlay_prevalidates_every_address_and_rebinds_only_live_draws() -> Result<()> {
     use lichtung_plot::{elements::ViewTarget, layout::FacetMapMode};
 
@@ -91,6 +164,7 @@ fn mapped_overlay_prevalidates_every_address_and_rebinds_only_live_draws() -> Re
         .remove_elements([layer])?
         .source_rows(rows.clone())?;
     assert!(without.element_ref(added()).is_err());
+    assert_eq!(without.mapped_active_overlay_draws(&path)?.count(), 0);
     assert_eq!(calls.load(Relaxed), 1);
     let rebound = root.source_rows(rows)?;
     let layer = rebound.element_ref(added())?;

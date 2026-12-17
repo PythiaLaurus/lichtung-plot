@@ -13,7 +13,8 @@ use std::marker::PhantomData;
 impl<K: MarginalFamily> Plot<K> {
     /// Replace the top density with a scientific plot sharing the Joint x axis.
     ///
-    /// The function runs now, once for the paired observations in input order.
+    /// An existing plot keeps its own observations. A function runs now,
+    /// once for the paired observations in input order.
     /// Its univariate value is x. Further member edits on the returned plot
     /// are fallible because they rebuild the child from the new projection.
     ///
@@ -50,6 +51,7 @@ impl<K: MarginalFamily> Plot<K> {
             .as_ref()
             .is_some_and(|panel| panel.draw.same_declaration(&draw))
         {
+            self.description.validate_value_alignment()?;
             let panel = StripPanel::bind(&self.description, strip, draw)?;
             self.description.payload_mut().strips[strip.side()] = Some(panel);
         }
@@ -61,15 +63,32 @@ impl<K: MarginalFamily> Plot<K> {
 }
 
 impl Plot<MappedMarginal> {
+    /// Effective drawing for an explicitly mounted region. Native regions
+    /// have no independent declaration.
+    #[must_use]
+    pub fn panel_draw(
+        &self,
+        region: crate::layout::MarginalRegion,
+    ) -> Option<&crate::data::PanelDraw> {
+        let strip = MarginalStrip::from_region(region)?;
+        self.description.payload.strips[strip.side()]
+            .as_ref()
+            .map(|panel| &panel.draw)
+    }
+
     fn rebind(self, edit: impl FnOnce(Plot<Marginal>) -> Plot<Marginal>) -> Result<Self> {
         let base = Plot {
             description: self.description,
             marker: PhantomData,
         };
         let mut description = edit(base).into_description();
+        description.validate_value_alignment()?;
         for strip in MarginalStrip::ALL {
             let slot = strip.side();
             if let Some(previous) = &description.payload.strips[slot] {
+                if previous.draw.get_plot().is_some() {
+                    continue;
+                }
                 let panel = StripPanel::bind(&description, strip, previous.draw.clone())?;
                 description.payload_mut().strips[slot] = Some(panel);
             }
@@ -80,7 +99,7 @@ impl Plot<MappedMarginal> {
         })
     }
 
-    /// Rebuild the mounted drawing with the given parent observation IDs.
+    /// Update parent observation IDs and regenerate projected drawings.
     pub fn source_rows(self, rows: SourceRows) -> Result<Self> {
         if self.description.source_row_map().is_some_and(|old| {
             old == &rows && old.vector_source().same_binding(rows.vector_source())
@@ -90,7 +109,7 @@ impl Plot<MappedMarginal> {
         self.rebind(|plot| plot.source_rows(rows))
     }
 
-    /// Rebuild the mounted drawing with a new categorical color channel.
+    /// Update the categorical color channel and regenerate projected drawings.
     pub fn hue(self, values: CategoryValues) -> Result<Self> {
         if self.description.payload.hue.as_ref().is_some_and(|old| {
             old == &values && old.vector_source().same_binding(values.vector_source())
@@ -100,7 +119,7 @@ impl Plot<MappedMarginal> {
         self.rebind(|plot| plot.hue(values))
     }
 
-    /// Rebuild the mounted drawing with a new graphical grouping channel.
+    /// Update the graphical grouping channel and regenerate projected drawings.
     pub fn group(self, values: CategoryValues) -> Result<Self> {
         if self.description.payload.group.as_ref().is_some_and(|old| {
             old == &values && old.vector_source().same_binding(values.vector_source())

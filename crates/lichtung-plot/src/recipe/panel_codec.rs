@@ -737,7 +737,7 @@ mod tests {
         assert_eq!(rebound.get(0), rebound.get(3));
         assert_eq!(rebound.get(2), Some(None));
         assert_eq!(
-            draw.generate(&panel)?
+            draw.generate(|| Ok(panel))?
                 .data(DataRole::X)?
                 .source_rows()
                 .unwrap()

@@ -1494,10 +1494,11 @@ impl PlotDescription {
             ));
         }
         if let Some(panel) = self.payload.strips.iter().flatten().next() {
-            let reason = if panel.draw.get_recipe().is_some() {
-                "regional recipe bindings cannot be exported"
-            } else {
-                "a process-local function cannot be exported"
+            use crate::data::PanelDrawKind;
+            let reason = match panel.draw.kind() {
+                PanelDrawKind::Plot => "regional plot bindings cannot be exported",
+                PanelDrawKind::Recipe => "regional recipe bindings cannot be exported",
+                PanelDrawKind::Function => "a process-local function cannot be exported",
             };
             return Err(Error::Data(
                 format!("{path}.{}.draw: {reason}", panel.strip.name()).into(),

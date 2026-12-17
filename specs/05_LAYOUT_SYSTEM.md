@@ -193,6 +193,16 @@ are checked before any panel function runs. A bad returned owner stops
 acquisition at that panel. An arbitrary function cannot be recovered from
 a rendered example; portable capture diagnoses `faceted.map.draw`.
 
+Every `IntoPanelDraw` site also takes `Plot<K>` or `&Plot<K>` for any
+`K: kind::Marker`. This captures an independent single-area scientific
+configuration, including its bindings and observation identities. Each
+target mounts its own editable occurrence. With an existing plot and no
+input columns (`[]`), the dimensions establish the observation count.
+The plot consumes no projected
+fields or parent IDs; a fitted line supplied this way is never refitted
+on the target's rows. `PanelDraw::kind()` distinguishes `Plot`, `Recipe`
+and `Function`; `get_plot()` borrows the independent declaration.
+
 `Plot::map_facets(&self, draw)` borrows an existing split and constructs a
 new `Faceted` from its original observation roles, row identities, grouping
 and layout policies. Its grouping columns select the members; they are not
@@ -233,6 +243,10 @@ absent combinations. When a later joint subtotal fills a retained crossing,
 its explicit theme and notes follow the key onto the new plot.
 Rebinding parent `source_rows` regenerates derived children from the
 new projection. A child replaced by `replace_panel` owns independent rows.
+An existing plot used as a primary, overlay or subtotal keeps its slots,
+occurrence identity and edits across parent ID changes, even when other
+draws on that panel consume the new projection. A changed primary must
+remain compatible with retained layers and leave their slots available.
 Data facets default to `facet_shrink(true)` for generated plots without a
 more specific training request. An explicit `Faceted::facet_shrink` overrides
 the generated plots, including future subtotals, and leaves independently
@@ -2803,7 +2817,10 @@ explicitly attached fields. The other coordinate participates in selection
 but is not a univariate input. Check full-length fields before invoking the
 factory. Acquire and check the child at attachment; `get_panel` snapshots
 the actual child. Reusing the same unchanged `PanelDraw` on that side retains
-its mount. Adding a field or changing a recipe binding creates a new
+its mount. An existing plot keeps its own observations, edited child and
+occurrence identity across parent ID, Hue and Group changes. It participates in
+the same measurement axis checks. `panel_draw(region)` returns the effective
+declaration for an explicitly mounted region. Adding a field or changing a recipe binding creates a new
 declaration. Preflight, display edits, feedback, Canvas placement and
 publication never run the factory. Recipe capture diagnoses the regional
 `marginal.top.draw` or `marginal.right.draw` rather than freezing its result.
