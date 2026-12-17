@@ -5439,11 +5439,13 @@ fn emit_leaf_element(
     let mut shapes = Vec::new();
     match &el.kind {
         ElementKind::Guide { guide } => {
-            let projection = guide_projection(guide, layer, frame, &eff_tf)?;
-            let forest_log = frame.frozen_panel.map_or_else(
-                || layer_scales.is_some_and(|ctx| ctx.source.forest_log()),
-                |panel| panel.metadata.forest_log,
-            );
+            let (projection, forest_log) = guide_projection(
+                guide,
+                layer,
+                frame,
+                &eff_tf,
+                layer_scales.map(|ctx| ctx.source),
+            )?;
             let snapshot = super::layers::GuideSnapshot::measure(guide, &projection, forest_log)?;
             if let Some(ctx) = layer_scales {
                 let mut ink = ctx.guide_geometry.borrow_mut();
@@ -7959,7 +7961,8 @@ fn guide_projection(
     layer: Option<&AuthoredLayer>,
     frame: &FrameContext<'_>,
     transform: &Transform2D,
-) -> Result<Projection> {
+    source: Option<&PlotDescription>,
+) -> Result<(Projection, bool)> {
     use crate::layout::{AxisSide, FrozenProjectionAxis};
     let primary = frame.projection.ok_or_else(|| {
         Error::Data(
@@ -7980,21 +7983,46 @@ fn guide_projection(
     ];
     let mut axes = [None; 2];
     for (side, default) in defaults.into_iter().enumerate() {
-        if guide.anchors(side == 0).is_some() {
-            let axis = effective_transform_axis(transform, side, default)
-                .ok_or_else(|| Error::Data("guide requires its original data axes".into()))?;
-            if !matches!((side, axis), (0, AxisRef::X) | (1, AxisRef::Y)) {
-                axes[side] = Some(axis);
+        if guide.anchors(side == 0).is_none() {
+            continue;
+        }
+        let axis = effective_transform_axis(transform, side, default)
+            .ok_or_else(|| Error::Data("guide requires its original data axes".into()))?;
+        let is_primary = matches!((side, axis), (0, AxisRef::X) | (1, AxisRef::Y));
+        // Frozen placements have already checked their selected axis metadata.
+        if frame.frozen_panel.is_none() {
+            let numeric = if is_primary {
+                source.is_none_or(|s| super::layers::numeric_axes(s, s.kind())[side])
+            } else {
+                !frame
+                    .secondary_temporal
+                    .is_some_and(|axes| axes.contains_key(axis))
+            };
+            if !numeric {
+                let name = ["x", "y"][side];
+                return Err(Error::Data(
+                    format!("guide requires a numeric {name} axis; selected {axis:?}").into(),
+                ));
             }
         }
+        if !is_primary {
+            axes[side] = Some(axis);
+        }
     }
+    // Only the primary Forest x axis stores pre-logged values.
+    let forest_log = axes[0].is_none()
+        && frame.frozen_panel.map_or_else(
+            || source.is_some_and(PlotDescription::forest_log),
+            |panel| panel.metadata.forest_log,
+        );
     if axes == [None, None] {
-        return Ok(primary.clone());
+        return Ok((primary.clone(), forest_log));
     }
     if let Some(panel) = frame.frozen_panel {
-        return panel
+        let projection = panel
             .select_axes(axes[0], axes[1])?
-            .effective_projection(primary);
+            .effective_projection(primary)?;
+        return Ok((projection, forest_log));
     }
     let input = |i: usize| -> Result<FrozenProjectionAxis> {
         let base = primary.frozen_axis_input(sides[i]);
@@ -8025,7 +8053,7 @@ fn guide_projection(
             }),
         }
     };
-    Ok(primary.with_frozen_axes(input(0)?, input(1)?))
+    Ok((primary.with_frozen_axes(input(0)?, input(1)?), forest_log))
 }
 
 fn effective_transform_axis<'a>(

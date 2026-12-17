@@ -578,3 +578,31 @@ fn frozen_closed_ink_respects_the_fill_hole_and_dash_across_the_join() -> Result
     }
     Ok(())
 }
+
+#[test]
+fn infinite_guide_checks_the_selected_axis_instead_of_the_primary_scale() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisScale, AxisSide, SecondaryAxis},
+        elements::{GuideSpec, Overlay},
+    };
+    let chart = Plot::scatter(
+        NumericValues::new("x", [1., 10.]),
+        NumericValues::new("y", [1., 5.]),
+    )
+    .x_scale(AxisScale::Log10)
+    .secondary_axis(SecondaryAxis::independent(AxisSide::Top).limits(-10., 10.)?)?;
+    let rule = GuideSpec::line((-3., 2.), 0.5)?;
+    let frame = chart
+        .clone()
+        .add_with(
+            Element::guide(rule.clone()),
+            Overlay::default().x_axis(AxisSide::Top),
+        )?
+        .render_for_picking()?;
+    assert!(frame
+        .elements()
+        .iter()
+        .any(|m| m.role() == ElementRole::ReferenceLine));
+    assert!(chart.guide(rule).render().is_err());
+    Ok(())
+}

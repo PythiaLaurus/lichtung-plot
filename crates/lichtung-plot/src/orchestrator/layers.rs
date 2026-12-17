@@ -16,10 +16,6 @@ impl PlotDescription {
         self.kind() == PlotKind::Forest && self.axis_scale_spec() == AxisScale::Log10
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "validates supplemental ticks, point layers, and all six guide geometry kinds together"
-    )]
     pub(crate) fn validate_supplemental_configuration(&self, kind: PlotKind) -> Result<(), Error> {
         let non_guide_configured = self.explicit_x_ticks().is_some()
             || self.explicit_y_ticks().is_some()
@@ -32,7 +28,7 @@ impl PlotDescription {
             ));
         }
 
-        let (numeric_x, numeric_y) = numeric_axes(self, kind);
+        let [numeric_x, numeric_y] = numeric_axes(self, kind);
         if self.explicit_x_ticks().is_some() && !numeric_x {
             return Err(Error::Data(
                 format!("{kind:?}: explicit numeric x ticks require a numeric x axis").into(),
@@ -43,11 +39,8 @@ impl PlotDescription {
                 format!("{kind:?}: explicit numeric y ticks require a numeric y axis").into(),
             ));
         }
-        let x_scale = self.x_axis_spec().scale.clone();
-        let y_scale = self.y_axis_spec().scale.clone();
-        let nonlinear = x_scale.is_nonlinear()
-            || y_scale.is_nonlinear()
-            || !self.coordinates_spec().is_cartesian();
+        // Scale domains and slope ambiguity depend on the actual receiving
+        // axes, which are resolved only in the panel's measurement pass.
         for (index, guide) in self.guides().enumerate() {
             if let Some(key) = guide.get_facet() {
                 if let Some(spec) = self.facet_spec() {
@@ -74,72 +67,6 @@ impl PlotDescription {
                             .into(),
                     ));
                 }
-            }
-            match guide.geometry() {
-                GuideGeometry::Horizontal { .. } | GuideGeometry::YBand { .. } if !numeric_y => {
-                    return Err(Error::Data(
-                        format!("{kind:?}: a horizontal guide or y-band requires a numeric y axis")
-                            .into(),
-                    ));
-                }
-                GuideGeometry::Vertical { .. } | GuideGeometry::XBand { .. } if !numeric_x => {
-                    return Err(Error::Data(
-                        format!("{kind:?}: a vertical guide or x-band requires a numeric x axis")
-                            .into(),
-                    ));
-                }
-                GuideGeometry::Segment { .. } | GuideGeometry::Infinite { .. }
-                    if !numeric_x || !numeric_y =>
-                {
-                    return Err(Error::Data(
-                        format!(
-                            "{kind:?}: a segment or infinite guide requires numeric x and y axes"
-                        )
-                        .into(),
-                    ));
-                }
-                GuideGeometry::Infinite {
-                    anchor,
-                    definition,
-                    space,
-                } => {
-                    if !anchor.0.is_finite() || !anchor.1.is_finite() {
-                        return Err(Error::Data(
-                            format!("guide {index}: infinite line anchor must be finite").into(),
-                        ));
-                    }
-                    if matches!(
-                        definition,
-                        InfiniteLineSpec::Slope(_) | InfiniteLineSpec::Direction(_)
-                    ) && space.is_none()
-                        && nonlinear
-                    {
-                        return Err(Error::Data(
-                            format!(
-                                "guide {index}: bare slope/direction on a nonlinear coordinate system is ambiguous; specify space='data' or space='projected'"
-                            )
-                            .into(),
-                        ));
-                    }
-                    let effective_space = space.unwrap_or(LineSpace::Projected);
-                    if effective_space == LineSpace::Projected {
-                        let _ = x_scale.forward(anchor.0).map_err(|e| {
-                            Error::Data(format!("guide {index} anchor x: {e}").into())
-                        })?;
-                        let _ = y_scale.forward(anchor.1).map_err(|e| {
-                            Error::Data(format!("guide {index} anchor y: {e}").into())
-                        })?;
-                        if let InfiniteLineSpec::Through(other) = definition {
-                            let _ = x_scale.forward(other.0).map_err(|e| {
-                                Error::Data(format!("guide {index} second point x: {e}").into())
-                            })?;
-                            let _ = y_scale.forward(other.1).map_err(|e| {
-                                Error::Data(format!("guide {index} second point y: {e}").into())
-                            })?;
-                        }
-                    }
-                }
-                _ => {}
             }
         }
 
@@ -863,7 +790,7 @@ fn same_coordinate(left: f64, right: f64) -> bool {
     left.to_bits() == right.to_bits() || (left == 0.0 && right == 0.0)
 }
 
-fn numeric_axes(chart: &PlotDescription, kind: PlotKind) -> (bool, bool) {
+pub(super) fn numeric_axes(chart: &PlotDescription, kind: PlotKind) -> [bool; 2] {
     let (base_x, base_y) = match kind {
         PlotKind::Scatter
         | PlotKind::Histogram
@@ -897,10 +824,10 @@ fn numeric_axes(chart: &PlotDescription, kind: PlotKind) -> (bool, bool) {
         | PlotKind::Raincloud => (false, true),
         PlotKind::Heatmap | PlotKind::Matrix => (false, false),
     };
-    (
+    [
         base_x && chart.temporal_axis_kind(true).is_none(),
         base_y && chart.temporal_axis_kind(false).is_none(),
-    )
+    ]
 }
 
 #[cfg(test)]
