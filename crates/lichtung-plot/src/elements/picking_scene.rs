@@ -163,6 +163,40 @@ impl PickGroup {
             || self.blend != BlendMode::Normal
     }
 
+    // Keep exact native coverage in local coordinates, including custom
+    // symbols, gradients, images and strokes. The scene index is page-space.
+    fn place(&mut self, transform: kurbo::Affine) {
+        match &mut self.clip {
+            Some(PickClipKind::Rect(rect)) => *rect = transform.transform_rect_bbox(*rect),
+            Some(PickClipKind::Path {
+                bez,
+                bounds,
+                closed,
+                ..
+            }) => {
+                *bez = Arc::new(transform * bez.as_ref());
+                *closed = OnceLock::new();
+                *bounds = transform.transform_rect_bbox(*bounds);
+            }
+            None => {}
+        }
+        self.children = std::mem::take(&mut self.children)
+            .into_iter()
+            .map(|node| match node {
+                PickNode::Group(mut group) => {
+                    group.place(transform);
+                    PickNode::Group(group)
+                }
+                PickNode::Leaf(local) => PickNode::Leaf(Box::new(PickLeaf {
+                    op_order: local.op_order,
+                    owner: local.owner,
+                    bounds: transform.transform_rect_bbox(local.bounds),
+                    geom: PickLeafGeom::Placed { local, transform },
+                })),
+            })
+            .collect();
+    }
+
     fn finalize_bounds(&mut self) {
         let mut acc: Option<KRect> = None;
         for child in &mut self.children {
@@ -190,6 +224,10 @@ struct PickLeaf {
 
 #[derive(Debug)]
 enum PickLeafGeom {
+    Placed {
+        local: Box<PickLeaf>,
+        transform: kurbo::Affine,
+    },
     Circle {
         cx: f64,
         cy: f64,
@@ -1087,6 +1125,7 @@ fn sample_svg_tree_alpha(tree: &resvg::usvg::Tree, lx: f64, ly: f64, w: f64, h: 
 impl PickLeafGeom {
     fn max_possible_alpha(&self) -> f64 {
         match self {
+            Self::Placed { local, .. } => local.geom.max_possible_alpha(),
             Self::Circle { alpha, .. } | Self::CircleStroke { alpha, .. } => *alpha,
             Self::RectFill { paint, .. }
             | Self::PathFill { paint, .. }
@@ -1097,6 +1136,9 @@ impl PickLeafGeom {
 
     fn covers_rect_opaque(&self, query: KRect) -> bool {
         match self {
+            Self::Placed { local, transform } => local
+                .geom
+                .covers_rect_opaque(transform.inverse().transform_rect_bbox(query)),
             Self::RectFill { rect, paint } => {
                 paint.is_solid_opaque()
                     && rect.x0 <= query.x0
@@ -1167,6 +1209,13 @@ impl PickLeafGeom {
     )]
     fn nearest_witness(&self, pt: Point) -> Option<(f64, Point)> {
         match self {
+            Self::Placed { local, transform } => {
+                let (distance, witness) = local.geom.nearest_witness(transform.inverse() * pt)?;
+                let [sx, _, _, sy, _, _] = transform.as_coeffs();
+                // A non-uniform fill stretches the witness and the search disk
+                // differently. Only reject on the lower distance bound.
+                Some((distance * sx.min(sy), *transform * witness))
+            }
             Self::Circle { cx, cy, r, .. } => {
                 let dx = pt.x - cx;
                 let dy = pt.y - cy;
@@ -1319,6 +1368,7 @@ impl PickLeaf {
             return 0.0;
         }
         match &self.geom {
+            PickLeafGeom::Placed { local, transform } => local.alpha_at(transform.inverse() * pt),
             PickLeafGeom::Circle { cx, cy, r, alpha } => {
                 if *alpha <= ALPHA_EPS || *r <= 0.0 {
                     return 0.0;
@@ -1793,6 +1843,7 @@ pub(crate) struct PickSceneBuilder {
 }
 
 enum OpenGroupKind {
+    Guide(kurbo::Affine),
     Grid,
     Layer,
     Clip,
@@ -1869,7 +1920,10 @@ impl PickSceneBuilder {
     }
 
     fn pop_group(&mut self) {
-        if let Some(open) = self.group_stack.pop() {
+        if let Some(mut open) = self.group_stack.pop() {
+            if let OpenGroupKind::Guide(transform) = open.kind {
+                open.group.place(transform);
+            }
             let was_grid = matches!(open.kind, OpenGroupKind::Grid);
             if was_grid {
                 self.in_grid = false;
@@ -2299,6 +2353,23 @@ impl Backend for PickSceneBuilder {
 
     fn end_pick_owner(&mut self) {
         let _ = self.owner_stack.pop();
+    }
+
+    fn begin_guide_view(&mut self, view: crate::composition::GuideViewport) -> Result<()> {
+        let (sx, sy) = view.scale();
+        let transform = kurbo::Affine::new([sx, 0., 0., sy, view.object.left(), view.object.top()]);
+        self.push_group(
+            OpenGroupKind::Guide(transform),
+            PickGroup {
+                opacity: 1.,
+                blend: BlendMode::Normal,
+                isolation: Isolation::Auto,
+                clip: None,
+                bounds: None,
+                children: Vec::new(),
+            },
+        );
+        Ok(())
     }
 
     fn begin_layer(&mut self, name: &str) -> Result<()> {

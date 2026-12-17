@@ -1135,6 +1135,7 @@ macro_rules! svg_backend_methods {
 }
 
 svg_backend_methods! {
+    fn begin_guide_view(view: crate::composition::GuideViewport);
     fn draw_fixed_content(content: &crate::composition::PlacedContent);
     fn draw_fixed_content_math(content: &crate::composition::PlacedContent);
     fn draw_legend_ops_math(ops: &[crate::orchestrator::elements_draw::DrawOp]);
@@ -2137,6 +2138,20 @@ impl<S: SvgSink> SvgSerializer<S> {
             );
         }
         Ok(())
+    }
+
+    pub(crate) fn begin_guide_view(
+        &mut self,
+        view: crate::composition::GuideViewport,
+    ) -> Result<(), Error> {
+        self.ensure_begun("begin_guide_view")?;
+        let (sx, sy) = view.scale();
+        let (x, y) = (view.object.left(), view.object.top());
+        let _ = writeln!(
+            self.buf(),
+            "<g transform=\"translate({x} {y}) scale({sx} {sy})\">"
+        );
+        self.push_group(GroupState::Layer)
     }
 
     pub(crate) fn begin_translate_group(&mut self, dx: f64, dy: f64) -> Result<(), Error> {

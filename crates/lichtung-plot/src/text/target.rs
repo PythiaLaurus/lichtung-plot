@@ -3,7 +3,7 @@
 use crate::coordinates::AxisRef;
 use crate::elements::{ElementRef, LayerSlot};
 use crate::guides::GuideTextRole;
-use crate::layout::{LayoutRole, PanelPath};
+use crate::layout::{LayoutRole, PanelPath, Rect};
 use crate::render::primitives::CanonicalPlannedText;
 use crate::scales::{ScaleChannel, ScaleRef};
 use crate::{Error, Result};
@@ -274,7 +274,24 @@ pub(crate) enum SelectedText {
     Placed(CanonicalPlannedText),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct GuideTextView {
+    pub(crate) view: crate::composition::GuideViewport,
+    clip: Option<Rect>,
+}
+
+impl GuideTextView {
+    pub(crate) fn visible(self, page: Rect) -> Result<Option<Rect>> {
+        self.clip
+            .and_then(|clip| clip.intersection(page))
+            .map(|clip| self.view.local_clip(clip))
+            .transpose()
+            .map(Option::flatten)
+    }
+}
+
 pub(crate) struct TextOccurrence<'a> {
+    pub(crate) guide: Option<GuideTextView>,
     pub(crate) selected: SelectedText,
     pub(crate) scopes: Vec<&'a crate::elements::drawn_store::ScopeKind>,
 }
@@ -283,6 +300,7 @@ impl TextOccurrence<'_> {
     pub(crate) fn new(selected: SelectedText) -> Self {
         Self {
             selected,
+            guide: None,
             scopes: Vec::new(),
         }
     }
@@ -356,6 +374,7 @@ pub(crate) enum AxisText {
 
 #[derive(Default)]
 pub(crate) struct LayoutTexts {
+    guide_views: std::collections::HashMap<PanelPath, GuideTextView>,
     entries: std::collections::HashMap<(PanelPath, LayoutTextSlot), (SelectedText, Option<u32>)>,
     scopes: std::sync::Arc<[crate::elements::drawn_store::ScopeNode]>,
     guide_destinations: std::collections::HashMap<PanelPath, PanelPath>,
@@ -367,6 +386,20 @@ impl LayoutTexts {
             guide_destinations,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn place_guide(
+        &mut self,
+        owner: &PanelPath,
+        view: crate::composition::GuideViewport,
+        clip: Option<Rect>,
+    ) -> Result<()> {
+        self.guide_views
+            .try_reserve(1)
+            .map_err(|error| Error::Render(format!("placed guide texts: {error}").into()))?;
+        self.guide_views
+            .insert(owner.clone(), GuideTextView { view, clip });
+        Ok(())
     }
 
     pub(crate) fn set_scopes(
@@ -420,6 +453,7 @@ impl LayoutTexts {
             Error::Data(format!("layout text {:?} not found at {:?}", key.1, key.0).into())
         })?;
         let mut occurrence = TextOccurrence::new(selected);
+        occurrence.guide = self.guide_views.get(&key.0).copied();
         while let Some(id) = head {
             let node = self
                 .scopes

@@ -1,7 +1,8 @@
 //! Independently prepared authored guide sources without a wrapper Canvas.
 
+mod live;
 use super::standalone::{self, StandaloneBase};
-use crate::canvas::guide_panel::GuidePanel;
+use crate::canvas::guide_panel::{GuidePanel, GuidePanelPlan};
 use crate::decorations::legend::build::SharedLegendBuilds;
 use crate::guides::{Legend, LegendSource, LegendSymbol};
 use crate::layout::fit::FitOutcome;
@@ -13,6 +14,7 @@ use crate::orchestrator::TextReplayPlan;
 use crate::text::TextRequestContext;
 use crate::theme::Theme;
 use crate::{Error, Output, Result};
+pub(crate) use live::{GuideViewport, LiveGuide};
 
 #[derive(Clone)]
 pub(crate) enum Source {
@@ -84,22 +86,7 @@ fn plan_guide(
         },
         |prepared, assigned, round| {
             let context = TextRequestContext::new(&prepared.base.theme, &prepared.base.text);
-            let intrinsics = prepared.panel.intrinsics(&context)?;
-            let (size, layout_width, layout_height) =
-                standalone::measure_dimensions(assigned, intrinsics.1, |width| {
-                    match prepared.panel.measure(width, None, &context)? {
-                        FitOutcome::Measured(legend) => {
-                            Ok(f64::from(root_dimension(legend.allocation_height())?))
-                        }
-                        FitOutcome::Miss(failure) => Err(failure.into_error()),
-                    }
-                })?;
-            let cell = PixelRect::new(0., layout_width, 0., layout_height);
-            let plan = match prepared.panel.select(0, 0, cell, &context, round)? {
-                FitOutcome::Measured(plan) => plan,
-                FitOutcome::Miss(failure) => return Err(failure.into_error()),
-            };
-            Ok(MeasuredLayout::new(size, plan))
+            measure(&prepared.panel, &context, assigned, round, 0, 0)
         },
         |prepared, assigned, plan, stage| {
             standalone::capture_standalone(
@@ -138,4 +125,30 @@ pub(super) fn layout_report(source: &Source, theme: Option<&Theme>) -> Result<La
         &SharedLegendBuilds::default(),
     )?;
     standalone::layout_report(&frozen, "guide")
+}
+
+fn measure(
+    panel: &GuidePanel,
+    context: &TextRequestContext<'_, '_>,
+    assigned: RootRequest,
+    round: &mut crate::layout::kernel::FeedbackRound,
+    level: usize,
+    index: usize,
+) -> Result<MeasuredLayout<GuidePanelPlan>> {
+    let intrinsics = panel.intrinsics(context)?;
+    let (size, layout_width, layout_height) =
+        standalone::measure_dimensions(assigned, intrinsics.1, |width| {
+            match panel.measure(width, None, context)? {
+                FitOutcome::Measured(legend) => {
+                    Ok(f64::from(root_dimension(legend.allocation_height())?))
+                }
+                FitOutcome::Miss(failure) => Err(failure.into_error()),
+            }
+        })?;
+    let cell = PixelRect::new(0., layout_width, 0., layout_height);
+    let plan = match panel.select(level, index, cell, context, round)? {
+        FitOutcome::Measured(plan) => plan,
+        FitOutcome::Miss(failure) => return Err(failure.into_error()),
+    };
+    Ok(MeasuredLayout::new(size, plan))
 }

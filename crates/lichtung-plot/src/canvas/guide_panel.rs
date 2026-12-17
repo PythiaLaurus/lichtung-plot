@@ -1,6 +1,5 @@
-//! Grid placement for authored and routed guides, retaining the original guide owner.
+//! Canvas placement for authored and routed guides, retaining the original guide owner.
 
-use super::placement::Payload;
 use super::{Canvas, CanvasAnchor, PreparedCanvasTopology, Root, RootSource};
 use crate::coordinates::Orientation;
 use crate::decorations::legend::discrete::{GuideSlot, PreparedGuide};
@@ -134,7 +133,7 @@ pub(super) fn resolve_legend_routes(
         let canvas = node.canvas;
         for destination in 0..canvas.placements.len() {
             crate::operation::check()?;
-            let Some(Payload::Legend(legend)) = canvas.placements.payload(destination) else {
+            let Some(legend) = canvas.placements.legend_route(destination) else {
                 continue;
             };
             let source = match (canvas.legend_policy, legend.source()) {
@@ -355,7 +354,8 @@ impl GuidePanelPlan {
     }
 
     pub(crate) fn report_node(&self, owner: &PanelPath, root_height: f64) -> Result<LayoutNode> {
-        self.draw.report_node(owner, root_height, false)
+        self.draw
+            .report_node(owner, root_height, self.role == PaintRole::SharedLegend)
     }
 
     pub(crate) fn observe_geometry(
@@ -514,6 +514,14 @@ impl GuidePanel {
         Ok(*self.intrinsics.get_or_init(|| value))
     }
 
+    pub(super) fn paint_role(&self) -> PaintRole {
+        if self.slot.owner.leaf_role() == AddressRole::CanvasSharedLegend {
+            PaintRole::SharedLegend
+        } else {
+            PaintRole::Legend
+        }
+    }
+
     pub(crate) fn select(
         &self,
         level_id: usize,
@@ -531,11 +539,7 @@ impl GuidePanel {
         resolved.observe_feedback(round, resolved.legend.available_width())?;
         Ok(FitOutcome::Measured(GuidePanelPlan {
             anchor,
-            role: if self.slot.owner.leaf_role() == AddressRole::CanvasSharedLegend {
-                PaintRole::SharedLegend
-            } else {
-                PaintRole::Legend
-            },
+            role: self.paint_role(),
             layer: if level_id == 0 {
                 format!("panel-{anchor}-legend")
             } else {

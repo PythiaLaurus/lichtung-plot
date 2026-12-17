@@ -421,15 +421,15 @@ pub trait Backend {
         ))
     }
 
-    /// Reserve a fixed-content call position in the current paint batch.
+    /// Reserve a placement position in the current paint batch.
     #[doc(hidden)]
-    fn defer_fixed_content(&mut self) -> Result<usize, Error> {
+    fn defer_placement(&mut self) -> Result<usize, Error> {
         Err(Error::Render(
-            "backend does not support deferred fixed content".into(),
+            "backend does not support deferred placement".into(),
         ))
     }
 
-    /// Fill a fixed-content call position reserved by [`Self::defer_fixed_content`].
+    /// Complete a deferred placement with fixed content.
     #[doc(hidden)]
     fn complete_fixed_content(
         &mut self,
@@ -437,15 +437,35 @@ pub trait Backend {
         _content: &crate::composition::PlacedContent,
     ) -> Result<(), Error> {
         Err(Error::Render(
-            "backend does not support deferred fixed content".into(),
+            "backend does not support deferred placement".into(),
         ))
     }
 
-    /// Discard a deferred fixed-content call position reserved by [`Self::defer_fixed_content`].
+    /// Complete a deferred live guide with its assigned native paint commands.
     #[doc(hidden)]
-    fn cancel_fixed_content(&mut self, _token: usize) -> Result<(), Error> {
+    fn complete_guide(
+        &mut self,
+        _token: usize,
+        _view: crate::composition::GuideViewport,
+        _verifier: &crate::font::canonical::SealedTextVerifier<'_>,
+        _paint: &mut dyn FnMut(&mut dyn Backend) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         Err(Error::Render(
-            "backend does not support deferred fixed content".into(),
+            "backend does not capture guide placements".into(),
+        ))
+    }
+
+    /// Open a top-down local viewport transform; closed by `end_layer`.
+    #[doc(hidden)]
+    fn begin_guide_view(&mut self, _view: crate::composition::GuideViewport) -> Result<(), Error> {
+        self.begin_layer("guide-viewport")
+    }
+
+    /// Discard a placement position reserved by [`Self::defer_placement`].
+    #[doc(hidden)]
+    fn cancel_placement(&mut self, _token: usize) -> Result<(), Error> {
+        Err(Error::Render(
+            "backend does not support deferred placement".into(),
         ))
     }
 

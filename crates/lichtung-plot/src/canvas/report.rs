@@ -273,6 +273,13 @@ impl Canvas {
                         Some(RectRef::panel(captured.owner.clone())),
                     );
                     node.measured = Some((captured.frame.width(), captured.frame.height()));
+                    if captured.role == LayoutRole::Panel {
+                        if let Some(guide) = &captured.guide {
+                            node.children.push(guide.clone());
+                        }
+                        free_nodes.push(node);
+                        continue;
+                    }
                     let mut object = LayoutNode::new(
                         captured.owner.clone(),
                         LayoutRole::ObjectFrame,
@@ -395,11 +402,7 @@ impl Canvas {
                 Some(RectRef::panel(owner.clone())),
             );
             if let Some(panel) = guide_panels.next_if(|panel| panel.anchor == index) {
-                node.children.push(panel.draw.report_node(
-                    &owner,
-                    root_height,
-                    panel.role == crate::layout::PaintRole::SharedLegend,
-                )?);
+                node.children.push(panel.report_node(&owner, root_height)?);
             } else {
                 let dormant = matches!(
                     scope.canvas_topology().slots[index].as_ref(),

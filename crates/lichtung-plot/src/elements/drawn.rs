@@ -1330,8 +1330,12 @@ pub(crate) trait PlacementBase {
     ) -> Result<DrawnElement>;
     fn frozen_legend(
         &self,
-        legend: &crate::guides::Legend,
-    ) -> Result<crate::decorations::legend::FrozenLegend>;
+        _legend: &crate::guides::Legend,
+    ) -> Result<crate::decorations::legend::FrozenLegend> {
+        Err(Error::Render(
+            "a live legend route reached frozen composition".into(),
+        ))
+    }
 }
 
 /// Borrowed scoped view over captured panel projections and drawn entries.

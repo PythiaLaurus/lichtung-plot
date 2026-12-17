@@ -92,7 +92,11 @@ fn frozen_output_legend_copy_preserves_edits_without_callbacks() -> lichtung_plo
     let canvas = Canvas::grid(1, 2)?
         .size(1000, 480)
         .panel(0, 0, plot)?
-        .name_panel(0, 0, "profile")?;
+        .name_panel(0, 0, "profile")?
+        .panel_at(
+            Legend::from_panel("profile"),
+            lichtung_plot::layout::BoxTarget::try_from((510., 30., 180., 340.))?,
+        )?;
     let out = canvas.render()?;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let svg = |out: &lichtung_plot::Output| -> lichtung_plot::Result<String> {
@@ -114,5 +118,150 @@ fn frozen_output_legend_copy_preserves_edits_without_callbacks() -> lichtung_plo
     let copied = svg(composite.output())?;
     assert_eq!(copied.matches(">Edited A</text>").count(), 2);
     assert_eq!(svg(&out)?, original);
+    Ok(())
+}
+
+#[test]
+fn shared_placement_keeps_native_hits_and_text_through_a_stretched_viewport(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::{ObjectFit, Placement},
+        guides::{
+            CanvasLegendPolicy, GuideHit, Legend, LegendContent, LegendEntry, LegendGroup,
+            LegendSymbol,
+        },
+        layout::{PaintRole, PanelPath, RectRef},
+        Canvas, Color, Element, TextTarget,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Arc,
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let key = LegendSymbol::build(move || {
+        seen.fetch_add(1, Relaxed);
+        Ok(Element::rect(0., 0., 12., 8.)?
+            .fill_paint(Color::rgb(17, 158, 77))
+            .no_stroke())
+    })
+    .key_size((24., 16.))?;
+    let keys = LegendGroup::entries([LegendEntry::new("Control", key)])?;
+    let child = Canvas::grid(1, 2)?
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .legend_content(LegendContent::replace([keys])?)
+        .reserve(0, 0, (210., 100.))?
+        .panel_placement((
+            "key",
+            Placement::in_slot(Legend::shared(), 0, 0)?.fit(ObjectFit::Fill),
+        ))?;
+    let bad = child
+        .clone()
+        .panel(0, 1, Legend::shared())?
+        .name_panel(0, 1, "other")?;
+    let error = bad.render().unwrap_err().to_string();
+    assert!(error.contains("key") && error.contains("other"), "{error}");
+    assert_eq!(calls.load(Relaxed), 0);
+
+    let page = Canvas::grid(1, 2)?
+        .size(980, 240)
+        .panel(0, 0, &child)?
+        .panel(0, 1, child)?;
+    let frame = page.render_for_picking()?;
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let target = TextTarget::guide_entry(0, 0);
+    assert!(out.text_metrics(target.clone()).is_err());
+    assert_eq!(
+        report
+            .paint_order()
+            .iter()
+            .filter(|batch| batch.role() == PaintRole::SharedLegend)
+            .count(),
+        2
+    );
+    let pixels = out.pixels()?;
+    for column in [0, 1] {
+        let owner = PanelPath::from((0, column));
+        let key = owner.clone().panel_named("key");
+        let area = report.rect(&RectRef::panel(&key))?;
+        let metrics = out.text_metrics_in(&owner, target.clone())?;
+        assert_eq!(metrics, out.text_metrics_in(&key, target.clone())?);
+        let label = metrics.visible_bounds().unwrap();
+        assert!(
+            label.left() > area.left()
+                && label.left() + label.width() <= area.left() + area.width()
+        );
+        let outline = out.text_outline_in(&key, target.clone())?.bounds().unwrap();
+        assert!((label.left() - outline.0).abs() < 0.01);
+        assert!((label.top() - outline.1).abs() < 0.01);
+        let point = (0_u32..)
+            .zip(pixels.as_bytes().chunks_exact(pixels.stride()))
+            .find_map(|(y, row)| {
+                (0_u32..).zip(row.chunks_exact(4)).find_map(|(x, pixel)| {
+                    let x = f64::from(x) + 0.5;
+                    (area.left() <= x && x < label.left() && pixel[..3] == [17, 158, 77])
+                        .then_some((x, f64::from(y) + 0.5))
+                })
+            })
+            .expect("custom key rendered in assigned slot");
+        assert!(frame.hit_test(point)?.iter().any(|hit| {
+            matches!(hit.guide(), Some(GuideHit::Custom { .. }))
+                && report.rect(&RectRef::panel(hit.panel())).ok() == Some(area)
+        }));
+    }
+    assert_eq!(calls.load(Relaxed), 1);
+    Ok(())
+}
+
+#[test]
+fn projected_legend_placement_moves_only_the_selected_mount() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::Placement,
+        guides::Legend,
+        layout::{Anchor, LayoutRect, PanelPath, PlacePoint, RectRef},
+        Canvas, CategoryValues, NumericValues, Plot, TextTarget,
+    };
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .hue(CategoryValues::new("group", ["Dry", "Wet"])?);
+    let child = Canvas::grid(1, 1)?.panel(0, 0, plot)?;
+    let a = PanelPath::from("a").panel(0, 0);
+    let b = PanelPath::from("b").panel(0, 0);
+    let page = Canvas::free()
+        .size(1200, 500)
+        .panel_at(&child, ("a", LayoutRect::fraction(0., 0., 0.5, 1.)?))?
+        .panel_at(child, ("b", LayoutRect::fraction(0.5, 0., 0.5, 1.)?))?;
+    let pin = PlacePoint::project((0.5, 0.5))?.panel(a.clone())?;
+    let moved = page.panel_placement((
+        "key",
+        Placement::at(Legend::from_panel(&b), pin)?.anchor(Anchor::Center),
+    ))?;
+    assert!(moved.clone().remove_free_panels(["b"]).is_err());
+    let frame = moved.render_for_picking()?;
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let key = report.rect(&RectRef::panel("key"))?;
+    let (x, y) = frame.project_in(&a, (0.5, 0.5))?.unwrap();
+    assert!(
+        (key.left() + key.width() / 2. - x).abs() < 0.001
+            && (key.top() + key.height() / 2. - y).abs() < 0.001
+    );
+    let target = TextTarget::guide_entry(0, 0);
+    assert_eq!(
+        out.text_metrics_in(&b, target.clone())?,
+        out.text_metrics_in(&PanelPath::from("key"), target)?
+    );
+    let original = report.rect(&RectRef::plot_area(&a))?.width();
+    assert!(report.rect(&RectRef::plot_area(&b))?.width() > original);
+    let restored = moved.remove_free_panels(["key"])?.render()?;
+    let width = restored
+        .layout_report()?
+        .rect(&RectRef::plot_area(&b))?
+        .width();
+    assert!((width - original).abs() < 0.001);
     Ok(())
 }

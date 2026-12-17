@@ -3163,11 +3163,12 @@ and every paint batch clipped appropriately so cross-type rendering,
 `paint_order`, native `PickFrame` occlusion, and report nodes follow that same
 order and report true canonical `Free(id)` owners. Reserved-slot borrow items
 still use the actual reserved anchor's full spanning allocation and owning
-Grid theme without filling the slot or changing occupancy, spans, or
-`is_filled`. Placement free items report their actual prepared frame as a
-`Viewport`/level free node (`ImagePanel`/`FrozenPanel` with its `ObjectFrame`)
-under their canonical `Free(id)` path, so frozen `RectRef::panel`/name lookups
-to them use the measured frame rather than invented declaration geometry.
+Grid theme (except for source-themed legend routes) without filling the
+slot or changing occupancy, spans, or `is_filled`. Placement free items
+report their actual prepared frame under
+their canonical `Free(id)` path, so frozen `RectRef::panel`/name lookups
+use the measured frame. Images and frozen placements own an `ObjectFrame`;
+a routed legend owns a native `Panel` and its `Legend` or `SharedLegend` child.
 Free-panel Plots and standalone authored legend panels retain their real
 free-panel owner paths and numeric origins for `LegendContent`, text queries
 and picking, never synthesizing a grid cell from declaration order; under
@@ -4449,13 +4450,13 @@ child paths, and actual Marginal Joint, Top or Right subregions; non-Plot
 owners, forged or missing subregions, hidden or absent PerPlot legends, and
 bases without an effective root Shared legend fail explicitly. The copied
 legend uses native `GuidePanel` measurement, text census, box/fit reflow and
-frozen drawing without changing the base output. Editable Canvas
-`panel_placement` still rejects these routes (use Canvas panel routing), and
-portable recipes explicitly reject authored guide placements. Python final
+frozen drawing without changing the base output. On an editable Rust Canvas,
+`panel_at` and `panel_placement` instead [move the live guide](08_GUIDE_SYSTEM.md#placing-a-perplot-legend).
+Portable recipes explicitly reject authored guide placements. Python final
 composition mirrors this frozen-Output copy through `Placement`, `compose`,
 `Output.compose` and `Composite.compose`, including chained copies that
 accumulate effective occurrences without rerunning callbacks; flat image bases
-and editable Canvas reserved-slot placements still reject automatic routes.
+and Python editable Canvas reserved-slot placements still reject automatic routes.
 
 `CompositionSource`, `Placement`, `compose` and receiver compose also accept
 owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`,
@@ -4786,6 +4787,10 @@ mounts of the same child. A non-empty `boundary` is rejected before
 registration because boundaries require a frozen composed scene. Each item is
 prepared once under the declaring level's effective parent theme (the owning
 Grid's theme for a reserved slot) unless the item has an explicit theme.
+Routed legends always use the resolved theme and text roles of the original
+Plot or Shared Canvas, including when the destination borrows another level's
+slot. An inactive route keeps the box or explicitly assigned point dimensions
+(zero for each absent dimension), without inventing a guide size.
 Preflight, layout readback and rendering resolve live references from the
 winning capture of that operation. A placement may paint before its supplier:
 its paint position is reserved while drawing, and its content and report frame

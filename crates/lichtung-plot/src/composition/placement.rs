@@ -839,17 +839,6 @@ impl CompositionSource {
         matches!(self.0, Source::Fixed(FixedSource::Image(_)))
     }
 
-    fn has_owner_dependent_legend(&self) -> bool {
-        matches!(
-            &self.0,
-            Source::Guide(super::guide::Source::Legend(legend))
-                if !matches!(
-                    legend.source(),
-                    crate::guides::LegendSource::Groups(_)
-                )
-        )
-    }
-
     fn supports_content_axes(&self) -> bool {
         let Source::Element(snapshot) = &self.0 else {
             return false;
@@ -895,6 +884,11 @@ impl CompositionSource {
 pub(super) enum Target {
     At(PlacePoint),
     Box(BoxTarget),
+}
+
+pub(super) enum ResolvedTarget {
+    At((f64, f64)),
+    Box(Rect),
 }
 
 impl Target {
@@ -1352,16 +1346,21 @@ impl Placement {
         Ok(())
     }
 
+    pub(crate) fn legend_route(&self) -> Option<&crate::guides::Legend> {
+        match &self.source.0 {
+            Source::Guide(super::guide::Source::Legend(legend))
+                if !matches!(legend.source(), crate::guides::LegendSource::Groups(_)) =>
+            {
+                Some(legend)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn editable_target_borrow(
         &self,
     ) -> Result<Option<(&crate::layout::PanelPath, usize, usize)>> {
         self.validate()?;
-        if self.source.has_owner_dependent_legend() {
-            return Err(Error::Data(
-                "editable Canvas panel_placement cannot copy Legend::from_panel(...) or Legend::shared(); use Canvas panel routing to move the actual legend or compose on a frozen Output"
-                    .into(),
-            ));
-        }
         if self.boundary.is_some() {
             return Err(Error::Data(
                 "a paint boundary requires a frozen base scene".into(),
@@ -1371,6 +1370,45 @@ impl Placement {
             Target::Box(target) => target.reservation_slot(),
             Target::At(_) => None,
         })
+    }
+
+    pub(super) fn point_request(&self) -> Option<RootRequest> {
+        match self.requested {
+            [Some(w), Some(h)] => Some(RootRequest::size(w, h)),
+            [Some(w), None] => Some(RootRequest::width(w)),
+            [None, Some(h)] => Some(RootRequest::height(h)),
+            [None, None] => None,
+        }
+    }
+
+    pub(super) fn resolve_target(
+        &self,
+        resolve: &impl Fn(&RectRef) -> Result<Rect>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
+        raw_origin: (f64, f64),
+    ) -> Result<ResolvedTarget> {
+        let project = |point: &crate::layout::ProjectedPosition,
+                       panel: Option<&crate::layout::PanelPath>,
+                       x_axis: Option<&crate::coordinates::AxisRef>,
+                       y_axis: Option<&crate::coordinates::AxisRef>| {
+            base.map_or_else(
+                || {
+                    Err(Error::Data(
+                        "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images"
+                            .into(),
+                    ))
+                },
+                |base| base.project_point(point, panel, x_axis, y_axis),
+            )
+        };
+        match &self.target {
+            Target::Box(target) => Ok(ResolvedTarget::Box(
+                target.resolve(resolve, &project, raw_origin)?,
+            )),
+            Target::At(target) => Ok(ResolvedTarget::At(
+                target.resolve(resolve, &project, raw_origin)?,
+            )),
+        }
     }
 
     pub(crate) fn prepare(
@@ -1391,23 +1429,8 @@ impl Placement {
         let rendering = self.rendering.unwrap_or_default();
         let proj_from = self.projection_from.as_ref();
         let content_axes = &self.content_axes;
-        let project = |point: &crate::layout::ProjectedPosition,
-                       panel: Option<&crate::layout::PanelPath>,
-                       x_axis: Option<&crate::coordinates::AxisRef>,
-                       y_axis: Option<&crate::coordinates::AxisRef>| {
-            base.map_or_else(
-                || {
-                    Err(Error::Data(
-                        "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images"
-                            .into(),
-                    ))
-                },
-                |base| base.project_point(point, panel, x_axis, y_axis),
-            )
-        };
-        let placed = match self.target {
-            Target::Box(target) => {
-                let frame = target.resolve(&resolve, &project, raw_origin)?;
+        let placed = match self.resolve_target(&resolve, base, raw_origin)? {
+            ResolvedTarget::Box(frame) => {
                 let is_bare_element = matches!(
                     &self.source.0,
                     Source::Element(snap)
@@ -1442,14 +1465,8 @@ impl Placement {
                     rendering,
                 )?
             }
-            Target::At(target) => {
-                let point = target.resolve(&resolve, &project, raw_origin)?;
-                let request = match self.requested {
-                    [Some(w), Some(h)] => Some(RootRequest::size(w, h)),
-                    [Some(w), None] => Some(RootRequest::width(w)),
-                    [None, Some(h)] => Some(RootRequest::height(h)),
-                    [None, None] => None,
-                };
+            ResolvedTarget::At(point) => {
+                let request = self.point_request();
                 let is_element = matches!(self.source.0, Source::Element(_));
                 let (request, placed_requested) = if responsive && !fixed {
                     (request, [None, None])

@@ -130,7 +130,21 @@ let page = Canvas::grid(1, 2)?
     .name_panel(0, 1, "profile")?;
 ```
 
-Resolve the current grid on each operation. `"profile"`, `(0, 1)` and
+Editable Rust `Canvas::panel_at` (including `PlacePoint` and `BoxTarget`)
+and `Canvas::panel_placement` (`at`, `boxed` or `in_slot`) claim the same
+live slot as grid and `LayoutRect` panels. A point uses the natural or
+requested dimensions and anchor. A box or borrowed reservation reflows the
+guide unless `fit` is explicit, in which case its natural viewport is fitted
+and clipped. Release the source's automatic position before sizing. Resolve
+the target against the accepted layout and projections in placement dependency
+order. Use the same prepared guide, source theme and operation's symbol builds
+for responsive text planning and font sealing at that assignment. The native
+batch retains the free panel's paint order, clips, guide hits and
+text geometry, including under nonuniform fit. Query the same text by source
+or destination. These rules also apply to a level's `Legend::shared()`.
+Independent authored keys and groups do not claim an owner.
+
+Resolve the current mounts on each operation. `"profile"`, `(0, 1)` and
 `PanelPath::root().panel(0, 1)` select the same Plot occurrence here.
 An actual Marginal Joint, Top or Right path selects its owning Plot's one
 legend. Reject missing or covered anchors, non-Plots (including other
@@ -175,7 +189,7 @@ unsupported and explicitly rejected.
 ## Placing the Shared legend
 
 Rust `guides::Legend::shared()` moves the **whole effective Shared guide**
-to a Canvas grid anchor. For example, given two compatible Plots:
+to one grid or free panel of its Canvas level. For example, given two compatible Plots:
 
 ```rust
 let page = Canvas::grid(2, 2)?
@@ -433,11 +447,11 @@ child paths and actual Marginal subregions) as callback-free frozen legends
 with normal native guide measurement and fit reflow; original outputs remain
 unchanged and callbacks do not rerun. Non-Plot owners, forged or missing
 subregions, absent or hidden legends and missing root Shared guides fail
-explicitly. Editable Canvas reserved-slot placement still rejects these routes
-and recipes reject authored guide placements. Python final composition mirrors
+explicitly. Editable Rust Canvas placements move the guide instead of copying
+it. Recipes reject authored guide placements. Python final composition mirrors
 this copy through `Placement`, `compose`, `Output.compose` and
 `Composite.compose`, including chained effective copies without callback
-reruns; flat image bases and editable Canvas reserved-slot placement still
+reruns; flat image bases and Python editable Canvas reserved-slot placement still
 reject automatic routes.
 
 Python `Canvas.panel` accepts the same `guides.LegendEntry` and bare

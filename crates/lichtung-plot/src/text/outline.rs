@@ -99,6 +99,7 @@ pub(crate) fn extract_outline(
     scene: &RenderedScene,
     origin: (f64, f64),
     scopes: &[&ScopeKind],
+    guide: Option<crate::text::target::GuideTextView>,
     space: OutlineSpace,
 ) -> Result<Path2D> {
     let text = &command.0;
@@ -106,10 +107,15 @@ pub(crate) fn extract_outline(
     if text.lines.is_empty() || text.suppressed {
         return Ok(Path2D::new());
     }
-    let Some(clips) = collect_clips(text, scene, scopes)? else {
+    let Some(clips) = collect_clips(text, scene, scopes, guide)? else {
         return Ok(Path2D::new());
     };
-    let transform = SpaceTransform::from_command(text, origin, space)?;
+    let mut transform = SpaceTransform::from_command(text, origin, space)?;
+    if let (Some(guide), SpaceTransform::Page { origin, scale }) = (guide, &mut transform) {
+        origin.0 += guide.view.object.left();
+        origin.1 += guide.view.object.top();
+        *scale = guide.view.scale();
+    }
     let fonts = command
         .retained_fonts()
         .cloned()
@@ -147,10 +153,15 @@ fn collect_clips(
     text: &CanonicalTextPayload,
     scene: &RenderedScene,
     scopes: &[&ScopeKind],
+    guide: Option<crate::text::target::GuideTextView>,
 ) -> Result<Option<(Rect, Rect, Vec<ClipPath>)>> {
     let viewport = scene.viewport()?;
-    let mut hard_rect: Option<Rect> = Some(viewport);
-    let mut cull_rect: Option<Rect> = Some(viewport);
+    let mut hard_rect = match guide {
+        Some(guide) => guide.visible(viewport)?,
+        None => Some(viewport),
+    };
+    let mut cull_rect = hard_rect;
+    let height = guide.map_or(viewport.height(), |guide| guide.view.layout_height);
     let mut ancestor_clips: Vec<ClipPath> = Vec::new();
     for scope in scopes {
         operation::check()?;
@@ -158,7 +169,7 @@ fn collect_clips(
             ScopeKind::RectClip(rect) => {
                 let bounds = Rect::from_canonical(CanonicalBox::from_bottom_up(
                     validate_clip_region(*rect)?,
-                    viewport.height(),
+                    height,
                 )?)?;
                 hard_rect = hard_rect.and_then(|r| r.intersection(bounds));
                 cull_rect = cull_rect.and_then(|r| r.intersection(bounds));
@@ -448,6 +459,7 @@ fn intersect_unit_cull(
 #[derive(Clone, Copy)]
 enum SpaceTransform {
     Page {
+        scale: (f64, f64),
         origin: (f64, f64),
     },
     Local {
@@ -470,7 +482,10 @@ impl SpaceTransform {
                         "non-finite page origin for text outline".into(),
                     ));
                 }
-                Ok(Self::Page { origin })
+                Ok(Self::Page {
+                    origin,
+                    scale: (1., 1.),
+                })
             }
             OutlineSpace::Local => {
                 // Only ordinary text or a single genuinely straight, unsplit rigid path
@@ -516,11 +531,11 @@ impl SpaceTransform {
 
     fn map_point(&self, p: Point) -> Result<Point> {
         let q = match *self {
-            Self::Page { origin } => {
-                if origin == (0.0, 0.0) {
+            Self::Page { origin, scale } => {
+                if origin == (0.0, 0.0) && scale == (1., 1.) {
                     p
                 } else {
-                    Point::new(p.x + origin.0, p.y + origin.1)
+                    Point::new(p.x * scale.0 + origin.0, p.y * scale.1 + origin.1)
                 }
             }
             Self::Local { origin, dir, .. } => {

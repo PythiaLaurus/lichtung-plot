@@ -110,11 +110,6 @@ pub(crate) struct NestedCanvasPlan {
     pub(crate) content: Box<OwnedCanvasPlan>,
 }
 
-struct PreparedCanvasPlacement {
-    owner: PanelPath,
-    content: crate::composition::PlacedContent,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum CapturedPlacementVisit {
     #[default]
@@ -291,24 +286,6 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
         );
         crate::elements::drawn::DrawnView::new(self.panels, entries, self.fonts, Some(self.prefix))
             .get(&mounted, panel)
-    }
-
-    fn frozen_legend(
-        &self,
-        legend: &crate::guides::Legend,
-    ) -> Result<crate::decorations::legend::FrozenLegend, Error> {
-        match legend.source() {
-            crate::guides::LegendSource::Shared => Err(Error::Data(
-                "editable Canvas placement cannot copy Legend::shared(); use Canvas panel routing or compose on a frozen Output"
-                    .into(),
-            )),
-            crate::guides::LegendSource::Panel(path) => Err(Error::Data(
-                format!("editable Canvas placement cannot copy Legend::from_panel({path:?}); use Canvas panel routing or compose on a frozen Output").into(),
-            )),
-            crate::guides::LegendSource::Groups(_) => Err(Error::Data(
-                "editable Canvas placement cannot use a routed legend source".into(),
-            )),
-        }
     }
 }
 
@@ -2175,44 +2152,19 @@ fn prepare_deferred_canvas_placements(
     let mut nodes = Vec::new();
     for &index in &evaluation_order {
         crate::operation::check()?;
-        let (level_id, order, ordinal, content_box, token) = {
-            let placement = &state.placements[index];
-            (
-                placement.level_id,
-                placement.order,
-                placement.ordinal,
-                placement.content_box,
-                placement.token,
-            )
-        };
-        let scope = canvas_scope_for_level(root, level_id)?;
-        let Some(prepared) = scope.canvas().prepare_captured_placement(
-            scope,
-            context,
-            content_box,
-            &mut frames,
-            order,
-            ordinal,
-        )?
+        let item = &state.placements[index];
+        let scope = canvas_scope_for_level(root, item.level_id)?;
+        let Some(node) = scope
+            .canvas()
+            .prepare_captured_placement(scope, context, &frames, item, backend)
+            .map_err(|error| prefix_placement_error(error, scope, item.ordinal))?
         else {
-            backend.cancel_fixed_content(token)?;
+            backend.cancel_placement(item.token)?;
             continue;
         };
-        let PreparedCanvasPlacement { owner, content } = prepared;
-        let role = if content.is_frozen() {
-            crate::layout::LayoutRole::FrozenPanel
-        } else {
-            crate::layout::LayoutRole::ImagePanel
-        };
+        frames.insert(node.owner.clone(), node.frame);
         crate::layout::fit::reserve_growth(&mut nodes, 1, "captured Canvas placement nodes")?;
-        nodes.push(crate::layout::CapturedCanvasFreeNode {
-            level_id,
-            order,
-            owner,
-            role,
-            frame: content.frame,
-        });
-        backend.complete_fixed_content(token, &content)?;
+        nodes.push(node);
     }
     crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
     nodes.sort_unstable_by_key(|node| (node.level_id, node.order));
@@ -3291,6 +3243,11 @@ impl Canvas {
     }
 
     /// Register one editable floating [`crate::composition::Placement`].
+    ///
+    /// [`crate::guides::Legend::from_panel`] and [`crate::guides::Legend::shared`]
+    /// move the whole effective legend here, releasing its automatic position.
+    /// A second claim on the same source fails before scientific preparation.
+    /// Both the source and the destination address the placed legend's text.
     ///
     /// The placement target may borrow an actual reserved slot (retaining the
     /// reservation's full footprint and leaving grid occupancy and `is_filled`
@@ -5083,6 +5040,9 @@ impl Canvas {
                     }
                     Some(placement::Payload::Element(_)) => Some(CanvasAnchor::Element),
                     Some(placement::Payload::Fixed(_)) => Some(CanvasAnchor::Fixed),
+                    None if self.placements.placement_route(index).is_some() => {
+                        Some(CanvasAnchor::DormantLegend)
+                    }
                     _ => None,
                 });
                 continue;
@@ -5504,11 +5464,18 @@ impl Canvas {
         &self,
         scope: CanvasScope<'_, '_>,
         context: &CanvasPlacementContext<'_>,
-        content_box: PixelRect,
-        frames: &mut std::collections::HashMap<PanelPath, crate::layout::Rect>,
-        order: usize,
-        ordinal: usize,
-    ) -> Result<Option<PreparedCanvasPlacement>, Error> {
+        frames: &std::collections::HashMap<PanelPath, crate::layout::Rect>,
+        item: &CapturedCanvasPlacement,
+        backend: &mut dyn Backend,
+    ) -> Result<Option<crate::layout::CapturedCanvasFreeNode>, Error> {
+        use crate::layout::{CapturedCanvasFreeNode, LayoutRole};
+        let CapturedCanvasPlacement {
+            level_id,
+            order,
+            content_box,
+            token,
+            ..
+        } = *item;
         let prefix = scope.prefix_path();
         let report = context.report.ok_or_else(|| {
             Error::Render("Canvas placement context is missing its report".into())
@@ -5516,10 +5483,6 @@ impl Canvas {
         let projections = context
             .projections
             .ok_or_else(|| Error::Render("Canvas placement projections missing".into()))?;
-        let root_canvas = match scope.root.source {
-            RootSource::Canvas(canvas) => canvas,
-            RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
-        };
         crate::operation::checkpoint()?;
         let raw_origin = (content_box.x0, report.viewport().height() - content_box.y1);
         let grid_len = self.placements.grid_len();
@@ -5529,25 +5492,6 @@ impl Canvas {
             .get(order)
             .and_then(placement::FreeOwner::placement)
             .ok_or_else(|| Error::Render("Canvas placement free item is missing".into()))?;
-        let slot = placement.editable_target_borrow()?;
-        let full_owner = slot.map(|(owner, _, _)| prefix.prefixed(owner));
-        let slot_theme = match (&full_owner, slot) {
-            (Some(full_owner), Some((_, row, column))) => {
-                root_canvas
-                    .resolve_reserved_slot(full_owner, row, column)?
-                    .1
-            }
-            _ => None,
-        };
-        let fallback;
-        let parent_theme: &Theme = match slot_theme {
-            Some(theme) => theme,
-            None if slot.is_none() => scope.theme(),
-            None => {
-                fallback = Theme::publication();
-                &fallback
-            }
-        };
         let guard = if placement.live_element_ref().is_some() {
             Some(
                 scope
@@ -5568,50 +5512,93 @@ impl Canvas {
         } else {
             None
         };
-        let placed_content = {
-            let base = ScopedPlacementBase {
-                scope,
-                report,
-                prefix: &prefix,
-                panels: context.panels,
-                projections,
-                entries,
-                fonts,
-            };
-            placement
-                .clone()
-                .prepare(
-                    |reference| {
-                        let full = reference.prefixed(&prefix);
-                        if let Some(panel) = full.panel_path() {
-                            let canonical = report.canonical_panel(panel)?;
-                            if let Some(frame) = frames.get(&canonical) {
-                                return Ok(*frame);
-                            }
-                        }
-                        report.rect(&full)
-                    },
-                    Some(parent_theme),
-                    Some(&base as &dyn crate::elements::drawn::PlacementBase),
-                    raw_origin,
-                    &scope.root.operation.legend_builds,
-                )
-                .map_err(|error| prefix_placement_error(error, scope, ordinal))?
+        let base = ScopedPlacementBase {
+            scope,
+            report,
+            prefix: &prefix,
+            panels: context.panels,
+            projections,
+            entries,
+            fonts,
         };
-        let owner_index = grid_len
-            .checked_add(order)
-            .ok_or_else(|| Error::Render("Canvas free panel index overflowed".into()))?;
-        let owner = scope.owner_path(owner_index);
-        if placed_content.is_empty() {
-            return Ok(None);
-        }
-        frames.try_reserve(1).map_err(|error| {
-            Error::Render(format!("Canvas placement frame index: {error}").into())
-        })?;
-        frames.insert(owner.clone(), placed_content.frame);
-        Ok(Some(PreparedCanvasPlacement {
+        let resolve = |reference: &crate::layout::RectRef| {
+            let full = reference.prefixed(&prefix);
+            if let Some(panel) = full.panel_path() {
+                let canonical = report.canonical_panel(panel)?;
+                if let Some(frame) = frames.get(&canonical) {
+                    return Ok(*frame);
+                }
+            }
+            report.rect(&full)
+        };
+        let index = grid_len + order;
+        let owner = scope.owner_path(index);
+        let (role, frame, guide) = if let Some((panel, request)) = scope.guide_panel(index) {
+            let source = crate::composition::LiveGuide {
+                panel,
+                theme: request.theme,
+                builds: &scope.root.operation.legend_builds,
+                owner: &owner,
+                level: level_id,
+                index,
+                picking: scope.root.operation.pick_collector.as_deref(),
+            };
+            let (frame, guide) =
+                placement.place_guide(&source, resolve, &base, raw_origin, backend, token)?;
+            (LayoutRole::Panel, frame, Some(guide))
+        } else if placement.legend_route().is_some() {
+            let frame = placement.empty_guide_frame(resolve, &base, raw_origin)?;
+            backend.cancel_placement(token)?;
+            (LayoutRole::Panel, frame, None)
+        } else {
+            let root_canvas = match scope.root.source {
+                RootSource::Canvas(canvas) => canvas,
+                RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
+            };
+            let slot = placement.editable_target_borrow()?;
+            let full_owner = slot.map(|(owner, _, _)| prefix.prefixed(owner));
+            let slot_theme = match (&full_owner, slot) {
+                (Some(full_owner), Some((_, row, column))) => {
+                    root_canvas
+                        .resolve_reserved_slot(full_owner, row, column)?
+                        .1
+                }
+                _ => None,
+            };
+            let fallback;
+            let parent_theme: &Theme = match slot_theme {
+                Some(theme) => theme,
+                None if slot.is_none() => scope.theme(),
+                None => {
+                    fallback = Theme::publication();
+                    &fallback
+                }
+            };
+            let placed = placement.clone().prepare(
+                resolve,
+                Some(parent_theme),
+                Some(&base),
+                raw_origin,
+                &scope.root.operation.legend_builds,
+            )?;
+            if placed.is_empty() {
+                return Ok(None);
+            }
+            let role = if placed.is_frozen() {
+                LayoutRole::FrozenPanel
+            } else {
+                LayoutRole::ImagePanel
+            };
+            backend.complete_fixed_content(token, &placed)?;
+            (role, placed.frame, None)
+        };
+        Ok(Some(CapturedCanvasFreeNode {
+            level_id,
+            order,
             owner,
-            content: placed_content,
+            role,
+            frame,
+            guide,
         }))
     }
 
@@ -5704,6 +5691,7 @@ impl Canvas {
             ));
         }
         let nodes = collect_canvas_nodes(self)?;
+        let level_routes = guide_panel::resolve_legend_routes(&nodes)?;
         let mut themes = Vec::new();
         let mut appearances = Vec::new();
         crate::layout::fit::reserve(&mut themes, nodes.len(), "Canvas level themes")?;
@@ -5724,7 +5712,6 @@ impl Canvas {
         }
         let mut scale_plan = scale::CanvasScalePlan::prepare(&nodes)?;
         scale_plan.resolve_categorical_defaults(&appearances)?;
-        let level_routes = guide_panel::resolve_legend_routes(&nodes)?;
         let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
             stage.operation().root_identity(),
         );
@@ -8118,6 +8105,11 @@ impl Canvas {
             let Some((panel, theme)) = root.guide_panel(index) else {
                 continue;
             };
+            // Point, box and borrowed-slot destinations are assigned against
+            // the winning projection/report, outside the track solve.
+            if self.placements.placement_route(index).is_some() {
+                continue;
+            }
             let cell = cell.expect("guide panel allocation");
             fit::reserve(&mut guide_panels, 1, "Canvas guide panels")?;
             match panel.select(root.level_id(), index, cell, &theme, round)? {
@@ -8679,14 +8671,16 @@ impl Canvas {
                 let index = grid_len + order;
                 let owner = scope.owner_path(index);
                 if let Some(placement) = self.placements.free_owners()[order].placement() {
-                    let role = if placement.paints_frozen() {
+                    let role = if let Some((panel, _)) = scope.guide_panel(index) {
+                        panel.paint_role()
+                    } else if placement.paints_frozen() {
                         PaintRole::FrozenPanel
                     } else {
                         PaintRole::ImagePanel
                     };
                     let mut clipped = FreePanelBackend::new(backend, level_clip);
                     let token = with_paint(&mut clipped, &owner, role, None, |backend| {
-                        backend.defer_fixed_content()
+                        backend.defer_placement()
                     })?;
                     placements.defer(
                         scope.level_id(),
@@ -9059,8 +9053,8 @@ impl Backend for FreePanelBackend<'_> {
         self.inner.draw_fixed_content(content)
     }
 
-    fn defer_fixed_content(&mut self) -> Result<usize, Error> {
-        self.inner.defer_fixed_content()
+    fn defer_placement(&mut self) -> Result<usize, Error> {
+        self.inner.defer_placement()
     }
 
     fn complete_fixed_content(
@@ -9071,8 +9065,8 @@ impl Backend for FreePanelBackend<'_> {
         self.inner.complete_fixed_content(token, content)
     }
 
-    fn cancel_fixed_content(&mut self, token: usize) -> Result<(), Error> {
-        self.inner.cancel_fixed_content(token)
+    fn cancel_placement(&mut self, token: usize) -> Result<(), Error> {
+        self.inner.cancel_placement(token)
     }
 
     fn draw_fixed_content_math(
