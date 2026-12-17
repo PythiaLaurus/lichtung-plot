@@ -75,7 +75,11 @@ impl InteriorRoute {
         self.is_coordinate()
             || matches!(
                 self,
-                Self::SpecializedGrid(SpecializedGrid::Beeswarm | SpecializedGrid::Waterfall)
+                Self::SpecializedGrid(
+                    SpecializedGrid::Beeswarm
+                        | SpecializedGrid::Waterfall
+                        | SpecializedGrid::Drawing
+                )
             )
     }
 

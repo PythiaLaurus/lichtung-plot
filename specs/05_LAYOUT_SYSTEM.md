@@ -3976,7 +3976,7 @@ errors rather than silent degradation or placeholders.
 Borrowed panel axes support primary continuous numeric, temporal and
 categorical axes (`AxisRef::X` or `AxisRef::Y`) plus ordinary numeric and
 temporal secondary axes (`AxisRef::secondary(side, index)`) on single-panel
-ordinary Cartesian coordinate `Plot`s inside root or nested `Canvas::grid`,
+eligible Cartesian `Plot`s inside root or nested `Canvas::grid`,
 `Canvas::split`, or free-panel placements, including categorical `Bar`
 suppliers without a direct numeric X column and placed Plot suppliers reached
 through an inset path chain. Inset suppliers are measured from their parent
@@ -4018,6 +4018,15 @@ reversal changes physical direction without renumbering slots. Copies use the
 selected band edges, and grids use their centers. Both plots also supply
 declared secondary axes under the rules below.
 
+Drawing supplies the primary axes named by `.axes(...)`, each with its
+own explicit or trained domain. A declared axis hidden by an effective
+visibility override validates normally but supplies no ink. An omitted
+primary axis is unavailable for borrowing even when layers use that
+coordinate. A numeric, temporal or categorical axis does not need a second
+declared axis on the perpendicular side. Secondary declarations keep their
+own same-side indices; an independent secondary with its own domain can be
+the only ruler. A fallback CSS pixel span cannot supply a scientific domain.
+
 Secondary axes support `Converted` unit transforms (including decreasing
 affine mappings, reciprocal mappings when the primary domain admits them, and
 application transform functions, on either numeric or temporal continuous
@@ -4044,7 +4053,7 @@ non-temporal secondary axes, numeric exact ticks or nonlinear numeric scales on
 temporal secondary axes, minor bands on temporal secondary axes, converted
 secondary axes on categorical primaries, floating axes, faceted plots,
 non-Cartesian coordinate systems, and the other specialized grid families
-(`Matrix`, `Marginal`, `Drawing`)
+(`Matrix`, `Marginal`)
 are rejected with explicit errors.
 
 Admission rejects conflicting declarations on a borrowed axis: `major(...)`,
@@ -4093,7 +4102,7 @@ prepared temporal bounds and ordered category/series metadata needed by typed
 
 `coordinates::GridLines::major(&axis)` and `coordinates::GridLines::minor(&axis)`
 capture an independent or panel-borrowed `Axis` (inspected via `get_axis()` and
-`is_minor()`). Attach them to a single-panel ordinary Cartesian coordinate
+`is_minor()`). Attach them to an eligible single-panel Cartesian
 `Plot` via `Plot::component(item)?` (accepting `GridLines` or `&GridLines`
 through `layout::PlotComponent`, inspected in declaration order via
 `Plot::get_grid_lines()` and forwarded in place by the ndarray and Polars
@@ -4115,8 +4124,9 @@ affecting the perpendicular axis. Attaching only `GridLines::minor` preserves
 built-in default major gridlines. Distinct explicit `GridLines` declarations are
 retained and emitted in declaration order without merging.
 
-Beeswarm, Waterfall and Heatmap accept the same grid sources and replacement
-rules. Heatmap's built-in
+Beeswarm, Waterfall, Drawing and Heatmap accept the same grid sources and
+replacement rules. Even a blank Drawing can receive independent or borrowed
+grids without acquiring a frame, primary axes or gutters. Heatmap's built-in
 grid follows the native major ticks, so a self-borrowed major grid passes
 through the midpoints of the actual columns or rows, not the cell borders.
 Cell outlines remain part of the marks. Independent and cross-panel grids
@@ -4165,7 +4175,7 @@ or secondary), `GridLines::minor` without enabled numeric `MinorTicks` (even
 when hidden), temporal options on non-temporal secondary axes, numeric exact
 ticks or nonlinear numeric scales on temporal secondary axes, floating axes,
 faceted or non-Cartesian target Plots, unsupported specialized grid families
-(`Matrix`, `Marginal`, `Drawing`), non-root `PanelPath`
+(`Matrix`, `Marginal`), non-root `PanelPath`
 on a standalone `Plot`, non-Canvas intermediate steps, subpaths into non-Canvas
 panels (facets, matrix cells or marginal regions), inset steps without a
 preceding placed Plot, missing inset declaration slots, non-Plot inset parents,
@@ -5349,7 +5359,9 @@ scaled coordinates, and major/minor label-overlap rejection without retaining
 supplier callbacks. Missing and non-projectable primary or secondary sources
 report addressed diagnostics naming the `Axis::from_panel` path and reference.
 Heatmap, Beeswarm and Waterfall copies use their winning track edges under the
-same borrowed-axis contract as live panels. Floating and
+same borrowed-axis contract as live panels. A Drawing copy resolves the
+requested axis alone; two-dimensional point projection still requires both
+scientific coordinates. Floating and
 `projection_from`-qualified standalone axis placements, flat image bases,
 unknown or covered paths, non-Plot, faceted or non-Cartesian sources and
 other specialized grids are rejected with explicit errors. Portable

@@ -2,38 +2,31 @@ use super::{Axis, AxisSide, DisplayTick, Layout, NumericTickPlan, Projection, Ti
 use crate::layout::PixelRect;
 use crate::Error;
 
+impl Axis {
+    pub(crate) fn empty() -> Self {
+        Self {
+            label: None,
+            ticks: Vec::new(),
+            minor_ticks: Vec::new(),
+            minor_numeric: None,
+            tick_labels_visible: true,
+            category_labels: crate::coordinates::CategoryLabelSelection::all(),
+            explicit_ticks: false,
+            assigned_tick_width: None,
+            assigned_cells: None,
+            source: TickSource::SUPPLIED,
+            numeric: None,
+            temporal_context: None,
+        }
+    }
+}
+
 impl Layout {
     /// Retain the actual assigned containing box of a self-decorating Grid.
     pub(crate) fn envelope(panel: PixelRect) -> Self {
         Self {
-            x_axis: Axis {
-                label: None,
-                ticks: Vec::new(),
-                minor_ticks: Vec::new(),
-                minor_numeric: None,
-                tick_labels_visible: true,
-                category_labels: crate::coordinates::CategoryLabelSelection::all(),
-                explicit_ticks: false,
-                assigned_tick_width: None,
-                assigned_cells: None,
-                source: TickSource::SUPPLIED,
-                numeric: None,
-                temporal_context: None,
-            },
-            y_axis: Axis {
-                label: None,
-                ticks: Vec::new(),
-                minor_ticks: Vec::new(),
-                minor_numeric: None,
-                tick_labels_visible: true,
-                category_labels: crate::coordinates::CategoryLabelSelection::all(),
-                explicit_ticks: false,
-                assigned_tick_width: None,
-                assigned_cells: None,
-                source: TickSource::SUPPLIED,
-                numeric: None,
-                temporal_context: None,
-            },
+            x_axis: Axis::empty(),
+            y_axis: Axis::empty(),
             projection: Projection::new((0.0, 1.0), (0.0, 1.0), panel.as_tuple()),
         }
     }

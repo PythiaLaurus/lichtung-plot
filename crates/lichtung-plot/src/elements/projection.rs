@@ -23,6 +23,7 @@ pub(crate) struct CapturedSecondaryAxis {
     pub(crate) axis: AxisRef,
     pub(crate) projection: CapturedSecondaryProjection,
     pub(crate) frozen: FrozenSecondaryAxis,
+    pub(crate) borrowable: bool,
 }
 
 /// Frozen secondary-axis transform and mapping metadata, without source tables.
@@ -420,6 +421,9 @@ impl PanelProjectionMetadata {
             && !layout.projection.has_custom_coordinates();
         if capture_primary {
             for (side, scaled) in primary_scaled.iter().enumerate() {
+                if !registered.component_axis_declared(side) {
+                    continue;
+                }
                 metadata.primary[side] = Some(capture_frozen_primary_axis(
                     registered,
                     layout,
@@ -494,7 +498,7 @@ impl PanelProjectionMetadata {
     pub(crate) fn secondary_axis(&self, axis: &AxisRef) -> Option<&FrozenSecondaryAxis> {
         self.secondary
             .iter()
-            .find(|entry| &entry.axis == axis)
+            .find(|entry| entry.borrowable && &entry.axis == axis)
             .map(|entry| &entry.frozen)
     }
 

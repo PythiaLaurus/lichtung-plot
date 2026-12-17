@@ -384,14 +384,11 @@ fn resolve_frozen_axis<'a>(
     let panel = base
         .panel_projection(&canonical)
         .map_err(|error| error.with_prefix(&prefix()))?;
-    if !panel.is_scientific() {
-        return Err(fail("source panel has no scientific projection"));
-    }
     let source = match axis_ref {
         AxisRef::X | AxisRef::Y => {
             let side = usize::from(matches!(axis_ref, AxisRef::Y));
             panel.metadata.primary_axis(side).ok_or_else(|| {
-                fail("source panel must be a single-panel ordinary Cartesian coordinate Plot")
+                fail("source panel has no declared primary axis on this side or is not a single-panel Cartesian coordinate Plot")
             })?
         }
         AxisRef::Secondary { side, index } => {

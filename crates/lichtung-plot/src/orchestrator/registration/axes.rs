@@ -55,11 +55,44 @@ pub(crate) struct PreparedAxes {
 }
 
 impl super::PlotRegistration<'_> {
+    pub(crate) fn component_axis_declared(&self, side: usize) -> bool {
+        use crate::coordinates::AxisRef;
+        self.kind() != crate::plots::PlotKind::Drawing
+            || self
+                .source
+                .drawing_axes_spec()
+                .contains(&[AxisRef::X, AxisRef::Y][side])
+    }
+
+    /// A Drawing's fallback pixel range can place artwork, but cannot
+    /// supply an implicit domain for a scientific secondary ruler.
+    pub(crate) fn secondary_has_domain(
+        &self,
+        reference: &crate::coordinates::AxisRef,
+        secondary: &crate::coordinates::SecondaryAxis,
+    ) -> bool {
+        let super::FamilyRef::Drawing(prepared) = self.family.as_ref() else {
+            return true;
+        };
+        let side = usize::from(!secondary.side().is_horizontal());
+        [prepared.x_range, prepared.y_range][side].is_some()
+            || self.local_ticks(side).0.window.is_some()
+            || (matches!(
+                secondary.kind(),
+                crate::coordinates::SecondaryAxisKind::Independent
+            ) && (secondary.get_options().window.is_some()
+                || self.secondary_temporal.contains_key(reference)
+                || self.secondary_auto_ranges.contains_key(reference)
+                || self.shared_secondary_ranges.contains_key(reference)))
+    }
+
     pub(crate) fn component_axis_visible(&self, side: usize) -> bool {
         !matches!(
             self.kind(),
-            crate::plots::PlotKind::Waterfall | crate::plots::PlotKind::Beeswarm
-        ) || self.local_ticks(side).1
+            crate::plots::PlotKind::Waterfall
+                | crate::plots::PlotKind::Beeswarm
+                | crate::plots::PlotKind::Drawing
+        ) || (self.component_axis_declared(side) && self.local_ticks(side).1)
     }
 
     pub(crate) fn supplies_minor_ticks(&self, side: usize) -> bool {
@@ -231,14 +264,7 @@ impl super::PlotRegistration<'_> {
                     self.source.effective_primary_axis_spec(side, facet, &panel);
                 (local, visible)
             };
-            let declared = self.source.kind() != crate::plots::PlotKind::Drawing
-                || self.source.drawing_axes_spec().contains(
-                    &[
-                        crate::coordinates::AxisRef::X,
-                        crate::coordinates::AxisRef::Y,
-                    ][side],
-                );
-            let title = if !visible || !declared {
+            let title = if !visible || !self.component_axis_declared(side) {
                 Text::UNSET
             } else if let Some(local) = local {
                 local

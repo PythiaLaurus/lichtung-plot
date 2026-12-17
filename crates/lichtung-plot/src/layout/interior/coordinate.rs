@@ -23,6 +23,9 @@ pub(super) fn title_minima(
         .filter(|_| registered.source.kind() != crate::plots::PlotKind::Heatmap)
     {
         for (side, span) in spans.iter_mut().enumerate() {
+            if !registered.component_axis_declared(side) {
+                continue;
+            }
             let (spec, visible) = registered.effective_ticks(side);
             if visible && spec.has_exact() {
                 let role = theme.tick_text_appearance([AxisSide::Bottom, AxisSide::Left][side]);
@@ -542,7 +545,10 @@ impl InteriorRoute {
         bands: Option<(&[(f64, f64)], f64)>,
     ) -> Result<PlotRenderResult, PlanError> {
         let inputs = &context.registered.axes;
-        let eff_visible = [0, 1].map(|side| context.registered.local_ticks(side).1);
+        let eff_visible = [0, 1].map(|side| {
+            context.registered.component_axis_declared(side)
+                && context.registered.local_ticks(side).1
+        });
         let mut keys = [None, None];
         let domains = [inputs.categories(0), inputs.categories(1)].map(|categories| {
             if categories.is_some() {
@@ -657,6 +663,9 @@ fn select_axis(
     } else {
         Vec::new()
     };
+    if !context.registered.component_axis_visible(side) {
+        return Ok(Axis::empty());
+    }
     let assigned = context
         .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
         .axes[side];
@@ -674,11 +683,7 @@ fn select_axis(
     let (ticks, temporal_values) = assigned.layout_ticks_with_override_values(
         supplied,
         projection,
-        if side == 0 {
-            AxisSide::Bottom
-        } else {
-            AxisSide::Left
-        },
+        [AxisSide::Bottom, AxisSide::Left][side],
         request,
         context.fit_scope(),
         context.registered.axis_numeric_binding(context.operation)?,

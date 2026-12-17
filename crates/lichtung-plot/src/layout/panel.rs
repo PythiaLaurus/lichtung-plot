@@ -46,7 +46,7 @@ pub(crate) use sources::{
 };
 
 pub(crate) use axis_frame_grid::{
-    build_plot_grid_lines, validate_borrowed_secondary_axis, validate_standalone_plot_grid_lines,
+    build_plot_grid_lines, validate_borrowed_axis_source, validate_standalone_plot_grid_lines,
     AxisPanelPlan, AxisSystemPlan, GridPlan,
 };
 pub(crate) use cells::category_label_span;
