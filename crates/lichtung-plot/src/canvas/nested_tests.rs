@@ -774,6 +774,66 @@ fn nested_range_paths_bind_mounts_and_protect_dependencies() -> crate::Result<()
 }
 
 #[test]
+fn tree_range_claims_roll_back_and_clear_by_axis_per_mount() -> crate::Result<()> {
+    use crate::coordinates::AxisSide;
+    use crate::scales::RangeShare::Domain;
+
+    let child = Canvas::grid(1, 2)?
+        .panel(0, 0, scatter())?
+        .panel(0, 1, scatter())?
+        .name_panel(0, 1, "last")?;
+    let path = |mount, col| PanelPath::from((0, mount)).panel(0, col);
+    let direct = PanelPath::from((0, 2));
+    let mut page = Canvas::grid(1, 3)?
+        .subgrid(0, 0, &child)?
+        .subgrid(0, 1, &child)?
+        .panel(0, 2, scatter())?
+        .range_group(AxisRef::X, [path(0, 0), direct.clone()])?;
+    assert!(page
+        .declare_range_group(AxisRef::X, Domain, [(0, 2)])
+        .is_err());
+
+    // A late alias must release both new paths without losing the older
+    // dependency on the first mount or pinning the second mount.
+    let alias = PanelPath::from((0, 1)).panel_named("last");
+    assert!(page
+        .declare_range_group(AxisRef::X, Domain, [path(0, 1), path(1, 1), alias])
+        .is_err());
+    assert!(page.place_panel(0, 0, 1, 1, &child, true).is_err());
+    page.place_panel(0, 1, 1, 1, &child, true)?;
+    page.declare_range_group(AxisRef::X, Domain, [path(1, 1), path(0, 1)])?;
+
+    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let right = AxisRef::secondary(AxisSide::Right, 0);
+    page.declare_range_group(top.clone(), Domain, [path(1, 1), direct.clone()])?;
+    page.declare_range_group(right.clone(), Domain, [path(1, 1)])?;
+    let original = page.clone();
+    page.clear_range_group_in_place(&AxisRef::X)?;
+    page.clear_range_group_in_place(&top)?;
+    page.place_panel(0, 0, 1, 1, &child, true)?;
+    assert!(page.place_panel(0, 1, 1, 1, &child, true).is_err());
+    page.declare_range_group(top, Domain, [path(1, 1)])?;
+    assert!(page
+        .declare_range_group(right, Domain, [path(1, 1)])
+        .is_err());
+    page.declare_range_group(AxisRef::X, Domain, [direct.clone()])?;
+    assert!(page
+        .declare_range_group(AxisRef::X, Domain, [path(0, 0), direct])
+        .is_err());
+    // A suffix can match either ancestor after the inner lookup missed.
+    let outer = |col| PanelPath::from((0, 0)).panel(0, 1).panel(0, col);
+    let mut parent = Canvas::grid(1, 1)?
+        .subgrid(0, 0, original)?
+        .range_group(AxisRef::X, [outer(0)])?;
+    for col in [0, 1] {
+        assert!(parent
+            .declare_range_group(AxisRef::X, Domain, [outer(col)])
+            .is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn tree_ticks_use_the_tightest_selected_view_and_keep_remounts_independent() -> crate::Result<()> {
     use crate::coordinates::{Aspect, TickGeneration};
     use crate::scales::RangeShare;

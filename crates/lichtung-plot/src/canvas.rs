@@ -1386,7 +1386,7 @@ type CanvasExtraRangeGroupMemberMap = std::collections::HashMap<AxisRef, CanvasR
 
 #[derive(Default)]
 struct CanvasRangeGroups {
-    tree: Vec<ranges::TreeDeclaration>,
+    tree: Option<Arc<ranges::TreeRanges>>,
     x_groups: Vec<Vec<usize>>,
     x_shares: Vec<crate::scales::RangeShare>,
     extra_groups: Vec<(AxisRef, crate::scales::RangeShare, Vec<usize>)>,
@@ -1522,15 +1522,8 @@ fn copy_canvas_range_groups(
         }
         extra_members.insert(axis.clone(), copied);
     }
-    let tree = crate::data::source::collect_source(
-        source
-            .tree
-            .iter()
-            .filter(|group| keep_extra_axis(&group.axis))
-            .map(|group| Ok(group.clone())),
-    )?;
     Ok(CanvasRangeGroups {
-        tree,
+        tree: source.tree_without(omit_axis)?,
         x_groups,
         x_shares,
         extra_groups,
@@ -1663,7 +1656,7 @@ fn install_shared_range_topology(
     let domains = crate::data::source::source_arc(domains)?;
     let mut local = Vec::new();
     crate::layout::fit::reserve(&mut local, topologies.len(), "Canvas gutter levels")?;
-    local.resize_with(topologies.len(), Vec::new);
+    local.resize_with(topologies.len(), || (None, Vec::new()));
     let level_of = |member: &PlotOccurrenceId| {
         registrations[member.slot]
             .scope
@@ -1671,25 +1664,23 @@ fn install_shared_range_topology(
             .canvas_occurrence
             .expect("Canvas level")
     };
-    let mut buckets = std::collections::HashMap::new();
-    for group in &domains.range_groups {
-        buckets.clear();
-        reserve_canvas_range_map(&mut buckets, group.len(), "Canvas range levels")?;
+    // Each level appends at most one bucket for the current group. A large
+    // group must not leave a large hash table to clear for every later pair.
+    for (ordinal, group) in domains.range_groups.iter().enumerate() {
         for member in group {
             crate::operation::check()?;
-            let level = level_of(member);
-            let gutters = &mut local[level];
-            let bucket = buckets.entry(level).or_insert(gutters.len());
-            if *bucket == gutters.len() {
+            let (last, gutters) = &mut local[level_of(member)];
+            if *last != Some(ordinal) {
                 crate::layout::fit::reserve_growth(gutters, 1, "Canvas local gutter groups")?;
                 gutters.push(Vec::new());
+                *last = Some(ordinal);
             }
-            let members = &mut gutters[*bucket];
+            let members = gutters.last_mut().expect("current level gutter group");
             crate::layout::fit::reserve_growth(members, 1, "Canvas local gutter members")?;
             members.push(member.clone());
         }
     }
-    for (topology, gutters) in topologies.iter_mut().zip(local) {
+    for (topology, (_, gutters)) in topologies.iter_mut().zip(local) {
         let mut gutter_by_slot = std::collections::HashMap::new();
         fill_canvas_group_index(&mut gutter_by_slot, &gutters, "Canvas gutter group index")?;
         topology.ranges = CanvasRanges::Tree {
@@ -2214,19 +2205,7 @@ impl Canvas {
             axis.category_ticks(self.labels.as_ref())?;
         }
         if overwrite {
-            if !self.range_groups.tree.is_empty()
-                && self.replacement_affects_paths(
-                    footprint,
-                    self.range_groups
-                        .tree
-                        .iter()
-                        .flat_map(|group| group.paths.iter()),
-                )?
-            {
-                return Err(Error::Data(
-                    "cannot replace a panel required by a nested Canvas range group".into(),
-                ));
-            }
+            self.reject_tree_overwrite(footprint)?;
             self.reject_grid_overwrite_affecting_alignments(
                 footprint.row,
                 footprint.column,
@@ -2554,12 +2533,10 @@ impl Canvas {
                 }
             }
         }
-        for group in &self.range_groups.tree {
-            for path in group.paths.iter() {
-                crate::operation::check()?;
-                if let Some(index) = self.free_reference_target(path, &targets) {
-                    return Err(fail(index, format!("Canvas {:?} range group", group.axis)));
-                }
+        for &index in &targets {
+            crate::operation::check()?;
+            if let Some(axis) = self.range_dependency(index) {
+                return Err(fail(index, format!("Canvas {axis:?} range group")));
             }
         }
         for (group_index, group) in self.alignments().iter().enumerate() {
@@ -3030,8 +3007,7 @@ impl Canvas {
                 Some(set) => set.contains(&index),
                 None => indices.contains(&index),
             } || self.range_group_member_exists(&axis, index)
-                || (!self.range_groups.tree.is_empty()
-                    && self.tree_claims(&axis, self.placements.owner_path(index).steps()));
+                || self.tree_claims_direct(&axis, index);
             if duplicate {
                 return Err(Error::Data(
                     format!(
@@ -3418,13 +3394,13 @@ impl Canvas {
             && !self
                 .range_groups
                 .tree
-                .iter()
-                .any(|group| group.axis == *axis)
+                .as_ref()
+                .is_some_and(|tree| tree.has_axis(axis))
         {
             return Ok(());
         }
         if let Some(groups) = Arc::get_mut(&mut self.range_groups) {
-            groups.tree.retain(|group| group.axis != *axis);
+            groups.tree = groups.tree_without(Some(axis))?;
             if *axis == AxisRef::X {
                 groups.x_groups.clear();
                 groups.x_shares.clear();
@@ -5202,7 +5178,7 @@ impl Canvas {
         );
         let tree_ranges = nodes
             .iter()
-            .any(|node| !node.canvas.range_groups.tree.is_empty());
+            .any(|node| node.canvas.range_groups.tree.is_some());
         let mut topologies = Vec::new();
         let mut pending_refs = Vec::new();
         let mut inset_parents = Vec::new();
@@ -5491,6 +5467,7 @@ impl Canvas {
         if matches!(scope.canvas_topology().ranges, CanvasRanges::Tree { .. }) {
             Self::resolve_domains(scope, round)?;
             for (index, group) in scope.canvas_topology().tree_ticks.iter().enumerate() {
+                crate::operation::check()?;
                 let owner = &scope.plot(&group.members[0])?.scope.address;
                 group.set_span(round.shared_tick_span(owner, index))?;
             }
@@ -7508,10 +7485,14 @@ impl Canvas {
                     else {
                         continue;
                     };
-                    if let Some((_, _, requirement, _)) = grid_requirements
-                        .iter()
-                        .find(|(row, column, _, _)| row * self.columns + column == index)
+                    crate::operation::check()?;
+                    // Producers follow slot order; covered and vacant cells have no entry.
+                    if let Ok(pos) = grid_requirements
+                        .binary_search_by_key(&index, |(row, column, _, _)| {
+                            row * self.columns + column
+                        })
                     {
+                        let requirement = &grid_requirements[pos].2;
                         any_grid_member = true;
                         alignment[0] = alignment[0].max(requirement.left);
                         alignment[1] = alignment[1].max(requirement.right);
@@ -8899,6 +8880,7 @@ fn resolve_canvas_group_domain(
     }
     let mut shared: Option<(f64, f64)> = None;
     for id in group {
+        crate::operation::check()?;
         let registered = root.plot(id)?;
         let base = registered.axes.sources()[side]
             .base_seed
