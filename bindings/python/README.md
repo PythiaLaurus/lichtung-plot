@@ -268,9 +268,12 @@ group attached as a Plot component rail using built-in
 valid only for that synchronous invocation on the originating thread, produce
 real native plans and addressed fit misses without Python re-simulation,
 preserve original Python exceptions, release on replacement/overwrite and are
-never retained or re-invoked by frozen `Output` or `PickFrame`. Non-groups,
-nested responsive groups, `PathText`, nested text, Plot layers/overlays,
-`LegendSymbol.build` and recipes reject responsive groups explicitly.
+never retained or re-invoked by frozen `Output` or `PickFrame`. A responsive
+group can directly contain another responsive group. Put a label directly in
+the layout to let it wrap, or group it with an icon in an ordinary group to
+keep their positions fixed. An ordinary group cannot host a responsive layout
+on a descendant. `PathText` children, Plot layers/overlays, `LegendSymbol.build`
+and recipes do not support responsive layouts.
 
 `with Theme.context(theme): ...` sets the default for new figures in that
 Python context. Plot and Canvas expose separate `theme` and `default_theme`
