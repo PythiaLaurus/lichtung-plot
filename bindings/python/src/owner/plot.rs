@@ -44,6 +44,9 @@ use crate::values::{
     TextIntent,
 };
 
+mod regions;
+pub(super) use regions::RegionBinding;
+
 fn numeric_target(
     name: &str,
     variable: Option<&Bound<'_, PyAny>>,
@@ -289,7 +292,8 @@ macro_rules! prepare_all {
     ([$($kind:ident),+] $native:expr, $config:ident => $body:expr) => {
         match $native {
             $(NativePlot::$kind($config) =>
-                $body.map(|prepared| PreparedPlot::new(prepared, NativePlot::$kind))),+
+                $body.map(|prepared| PreparedPlot::new(prepared, NativePlot::$kind))),+,
+            NativePlot::MappedMarginal(_) => Err(PyTypeError::new_err("expected a column collection")),
         }
     };
 }
@@ -308,7 +312,7 @@ macro_rules! prepare_kinds {
 
 macro_rules! prepare_capability {
     (All, $native:expr, $config:ident => $body:expr) => {
-        all_families!(prepare_all, $native, $config => $body)
+        ordinary_families!(prepare_all, $native, $config => $body)
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Density, Line, Trajectory, LinePath,
@@ -339,7 +343,7 @@ macro_rules! prepare_capability {
     (PointAlpha, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Qq, PointInterval, Line, Trajectory, LinePath,
             Interaction, Coefficient, Forest, Dumbbell, Boxplot, Violin, Raincloud,
-            Regression, Marginal, Matrix, Beeswarm], $config => $body)
+            Regression, Marginal, MappedMarginal, Matrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Histogram, Density, Qq, PointInterval, Line, Trajectory,
@@ -349,7 +353,7 @@ macro_rules! prepare_capability {
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Histogram, Density, Line, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
-            Marginal, Matrix, Waterfall], $config => $body)
+            Marginal, MappedMarginal, Matrix, Waterfall], $config => $body)
     };
     ($kind:ident, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [$kind], $config => $body)
@@ -714,7 +718,7 @@ impl PyPlotOwner {
                 }
             };
         }
-        let (class, native) = all_families!(restored,);
+        let (class, native) = ordinary_families!(restored,);
         let owner = Self {
             native: Some(Arc::new(native)),
             roots: PlotRoots::default(),
@@ -1430,13 +1434,11 @@ owner_api! {
     inputs (slf, native, config, roots) {
         fn hue_cells(values: &Bound<'_, PyAny>): Hue => input::hue_cells(config, roots, values);
         fn hue_columns(): Hue => input::hue_columns(config, roots, slf.py());
-        fn group(values: &Bound<'_, PyAny>): Group => input::group(config, roots, values);
         fn group_cells(values: &Bound<'_, PyAny>): Group => input::group_cells(config, roots, values);
         fn group_columns(): Group => input::group_columns(config, roots, slf.py());
         fn series(values: &Bound<'_, PyAny>): Series => input::series(config, roots, values);
         fn series_cells(values: &Bound<'_, PyAny>): Series => input::series_cells(config, roots, values);
         fn series_columns(): Series => input::series_columns(config, roots, slf.py());
-        fn source_rows(values: &Bound<'_, PyAny>): All => input::source_rows(config, roots, values);
         fn source_rows_cells(values: &Bound<'_, PyAny>): All => input::source_rows_cells(config, roots, values);
         fn column_labels(labels: &Bound<'_, PyAny>): All => input::column_labels(config, roots, labels);
         fn estimate_status(values: &Bound<'_, PyAny>): EstimateStatus => input::estimate_status(config, roots, values);
@@ -2185,9 +2187,17 @@ owner_api! {
             let inputs = owner.inputs.clone_ref(py);
             (arc, roots, inputs)
         };
-        let converted = all_families!(call_configs, (*native_arc).clone(), config => {
-            config.native.into_drawing()
-        });
+        macro_rules! into_drawing {
+            ([$($kind:ident),+]) => {
+                match (*native_arc).clone() {
+                    $(NativePlot::$kind(config) => config.native.into_drawing(),)+
+                    NativePlot::MappedMarginal(_) => return Err(PyTypeError::new_err(
+                        "a Marginal with mounted scientific drawings cannot become a Drawing",
+                    )),
+                }
+            };
+        }
+        let converted = ordinary_families!(into_drawing,);
         let _ = &mut new_roots;
         Ok(Self {
             native: Some(Arc::new(NativePlot::Drawing(input::Config::restored(
@@ -3430,7 +3440,36 @@ owner_api! {
         })
     }
 
+    fn marginal_draw(slf: &Bound<'_, Self>, side: &str, request: &Bound<'_, PyAny>) -> PyResult<()> {
+        regions::mount(slf, side, request)
+    }
+
+    fn get_panel(slf: &Bound<'_, Self>, path: &values::data::access::PyPanelPath) -> PyResult<Py<PyAny>> {
+        regions::get(slf, &path.native)
+    }
+
+    fn source_rows(slf: &Bound<'_, Self>, values: &Bound<'_, PyAny>) -> PyResult<()> {
+        if regions::mapped(slf)? {
+            return regions::rebind(slf, values, regions::Channel::SourceRows);
+        }
+        Self::prepare_input(slf, |native, roots| {
+            prepare_capability!(All, native, config => input::source_rows(config, roots, values))
+        })
+    }
+
+    fn group(slf: &Bound<'_, Self>, values: &Bound<'_, PyAny>) -> PyResult<()> {
+        if regions::mapped(slf)? {
+            return regions::rebind(slf, values, regions::Channel::Group);
+        }
+        Self::prepare_input(slf, |native, roots| {
+            prepare_capability!(Group, native, config => input::group(config, roots, values))
+        })
+    }
+
     fn hue(slf: &Bound<'_, Self>, values: &Bound<'_, PyAny>) -> PyResult<()> {
+        if regions::mapped(slf)? {
+            return regions::rebind(slf, values, regions::Channel::Hue);
+        }
         let legacy_native =
             if values.is_instance_of::<PyList>() || values.is_instance_of::<PyTuple>() {
                 match slf.try_borrow() {
@@ -4899,6 +4938,10 @@ owner_api! {
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Density),
                 NativePlot::Marginal(config) => match group {
+                    Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
+                    None => config.native.stat_result_in_with_operation(&panel, options),
+                }.map(ScientificResult::Density),
+                NativePlot::MappedMarginal(config) => match group {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Density),

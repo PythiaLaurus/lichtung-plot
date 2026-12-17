@@ -97,6 +97,22 @@ pub(crate) struct DrawnPanel {
 }
 
 impl DrawnPanel {
+    pub(in crate::owner) fn into_region(
+        self,
+    ) -> (
+        PanelPath,
+        crate::owner::PlotRoots,
+        input::InputRoots,
+        Option<Holder>,
+    ) {
+        (
+            self.path,
+            self.snapshot.roots,
+            self.snapshot.inputs,
+            self.factory,
+        )
+    }
+
     pub(crate) fn call(
         py: Python<'_>,
         f: &Bound<'_, PyAny>,
@@ -244,7 +260,7 @@ fn install(
 
 // Defer option binding until the receiving owner's snapshot is fixed.
 // The resolver runs once per edit, never once per group or during rendering.
-struct Declaration<'py> {
+pub(in crate::owner) struct Declaration<'py> {
     callable: Bound<'py, PyAny>,
     fields: Bound<'py, PyAny>,
     recipe: Option<PanelDraw>,
@@ -252,7 +268,7 @@ struct Declaration<'py> {
 }
 
 impl<'py> Declaration<'py> {
-    fn resolve(request: &Bound<'py, PyAny>) -> PyResult<Self> {
+    pub(in crate::owner) fn resolve(request: &Bound<'py, PyAny>) -> PyResult<Self> {
         let (callable, fields, constructor) =
             request
                 .call0()?
@@ -267,6 +283,17 @@ impl<'py> Declaration<'py> {
             recipe,
             constructor,
         })
+    }
+
+    pub(in crate::owner) fn regional(
+        mut self,
+        roots: &input::InputRoots,
+        parent: &PanelInputs,
+    ) -> PyResult<(input::InputRoots, PanelDraw, Option<Holder>)> {
+        let (roots, inputs) =
+            input::panel::fields(roots, &self.fields, self.recipe.as_mut(), Some(parent))?;
+        let (draw, pin) = self.bind(inputs, Some(parent), false)?;
+        Ok((roots, draw, pin))
     }
 
     fn bind(

@@ -11,6 +11,17 @@ use crate::{
 use std::marker::PhantomData;
 
 impl<K: MarginalFamily> Plot<K> {
+    /// Supply full-length original roles for a binding to a regional constructor.
+    #[doc(hidden)]
+    pub fn marginal_inputs(
+        &self,
+        region: crate::layout::MarginalRegion,
+    ) -> Result<crate::data::PanelInputs> {
+        let strip = MarginalStrip::from_region(region)
+            .ok_or_else(|| Error::Data("expected a Marginal strip".into()))?;
+        self.description.strip_inputs(strip)
+    }
+
     /// Replace the top density with a scientific plot sharing the Joint x axis.
     ///
     /// An existing plot keeps its own observations. A function runs now,

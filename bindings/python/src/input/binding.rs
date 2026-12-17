@@ -1307,7 +1307,7 @@ fn prepare_x(
     )))
 }
 
-pub(super) fn defaults<K: kind::Marker>(
+pub(crate) fn defaults<K: kind::Marker>(
     config: Config<K>,
     roots: &InputRoots,
     aliases: Vec<(String, String)>,

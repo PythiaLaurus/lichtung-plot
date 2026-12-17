@@ -3,7 +3,7 @@
 
 use super::{gc, invoke, operation, CallbackHolder, CallbackKind, CallbackRoots, CallbackSite};
 use crate::owner::DrawnPanel;
-use lichtung_plot::{data::PanelDraw, operation::OperationOptions, Faceted};
+use lichtung_plot::{data::PanelDraw, operation::OperationOptions};
 use pyo3::{exceptions::PyTypeError, prelude::*};
 
 pub(crate) fn panel_function(
@@ -38,11 +38,11 @@ pub(crate) fn panel_function(
     Ok((draw, holder))
 }
 
-pub(crate) fn draw_batch(
+pub(crate) fn draw_batch<T: Send>(
     py: Python<'_>,
     pins: CallbackRoots,
-    build: impl FnOnce() -> lichtung_plot::Result<Faceted> + Send,
-) -> PyResult<(Faceted, Vec<DrawnPanel>)> {
+    build: impl FnOnce() -> lichtung_plot::Result<T> + Send,
+) -> PyResult<(T, Vec<DrawnPanel>)> {
     super::with_operation(py, pins, None, OperationOptions::default(), move |_| {
         let frame = operation::current_frame()?;
         let root = build()?;

@@ -182,6 +182,9 @@ def prepare(
             for role, value in panel.data.items():
                 if isinstance(role, DataRole) and role.value in implicit:
                     kwargs[role.value] = value
+        if name == "histogram" and "samples" in implicit and "samples" not in kwargs:
+            if DataRole.VALUE in panel.data:
+                kwargs["samples"] = panel.value
         for kind, alias in runtime_fields:
             kwargs[alias] = _read_field(panel, kind, alias)
         if units is not None and interval is not None and bootstrap is not None:

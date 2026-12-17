@@ -168,6 +168,20 @@ impl PanelPath {
         Some((Self::root().facet(cell.clone()), Self::from_steps(rest)))
     }
 
+    /// Split one leading regional mount from its local child path.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn split_region(&self) -> Option<(Self, Self)> {
+        let [region @ (PanelStep::Marginal(_) | PanelStep::Matrix(..)), rest @ ..] = self.steps()
+        else {
+            return None;
+        };
+        Some((
+            Self::from_steps(std::slice::from_ref(region)),
+            Self::from_steps(rest),
+        ))
+    }
+
     /// Split one leading original inset slot and the remaining suffix.
     #[doc(hidden)]
     #[must_use]

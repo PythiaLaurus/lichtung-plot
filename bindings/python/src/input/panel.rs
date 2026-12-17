@@ -596,6 +596,17 @@ fn integer_values_from_scratch(
     IntegerValues::nullable(name, values).map_err(crate::native_error)
 }
 
+pub(crate) fn regional_channel(
+    base: &InputRoots,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+) -> PyResult<(InputRoots, CategoryValues)> {
+    let mut roots = base.stage(value.py())?;
+    let mut aliases = Vec::new();
+    let scalar = Scalar::fresh(&mut roots, value, Role::Category, role, &mut aliases)?;
+    Ok((roots, scalar.category(role)?))
+}
+
 fn capture_category(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,

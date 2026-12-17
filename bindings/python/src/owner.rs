@@ -23,13 +23,22 @@ use crate::values::numeric::AxisRoots;
 
 // The single exact-family inventory drives compile-time dispatch. Scientific
 // owners never cross an erased Plot<Any> boundary.
+macro_rules! ordinary_families {
+    ($consumer:ident, $($args:tt)*) => {
+        all_families!(@with [] $consumer, $($args)*)
+    };
+}
+
 macro_rules! all_families {
     ($consumer:ident, $($args:tt)*) => {
+        all_families! { @with [MappedMarginal] $consumer, $($args)* }
+    };
+    (@with [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
         $consumer! {
             [Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory,
              LinePath, Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar,
              HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
-             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing]
+             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing $(,$additional)*]
             $($args)*
         }
     };
@@ -482,6 +491,7 @@ struct PlotForest {
 
 #[derive(Default)]
 struct PlotRoots {
+    regions: HashMap<PanelPath, plot::RegionBinding>,
     root: PlotScopeRoots,
     insets: Vec<PlotInsetRoots>,
     lookup: OnceLock<HashMap<PanelPath, usize>>,
@@ -686,10 +696,42 @@ impl PlotForest {
     }
 }
 
+fn clone_inset_declarations(
+    py: Python<'_>,
+    items: &[PlotInsetDeclaration],
+) -> PyResult<Vec<PlotInsetDeclaration>> {
+    let mut target = Vec::new();
+    target
+        .try_reserve(items.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for declaration in items {
+        let template = match &declaration.template {
+            Some(template) => {
+                let mut forest = PlotForest::default();
+                template.as_ref().clone_into(py, &mut forest)?;
+                Some(Box::new(forest))
+            }
+            None => None,
+        };
+        target.push(PlotInsetDeclaration {
+            target: declaration.target.clone(),
+            template,
+        });
+    }
+    Ok(target)
+}
+
 impl PlotRoots {
     /// Write into an outer temporary so a partial failed copy is dropped only
     /// after the caller has released its PyO3 borrow.
     fn clone_into(&self, py: Python<'_>, target: &mut Self) -> PyResult<()> {
+        target
+            .regions
+            .try_reserve(self.regions.len())
+            .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+        for (path, declaration) in &self.regions {
+            target.regions.insert(path.clone(), declaration.copy(py)?);
+        }
         self.root.clone_into(py, &mut target.root)?;
         let count = self
             .insets
@@ -712,24 +754,7 @@ impl PlotRoots {
             });
         }
         target.lookup = OnceLock::new();
-        target
-            .declarations
-            .try_reserve(self.declarations.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for declaration in &self.declarations {
-            let template = match &declaration.template {
-                Some(template) => {
-                    let mut forest = PlotForest::default();
-                    template.as_ref().clone_into(py, &mut forest)?;
-                    Some(Box::new(forest))
-                }
-                None => None,
-            };
-            target.declarations.push(PlotInsetDeclaration {
-                target: declaration.target.clone(),
-                template,
-            });
-        }
+        target.declarations = clone_inset_declarations(py, &self.declarations)?;
         Ok(())
     }
 
@@ -1197,6 +1222,9 @@ impl PlotRoots {
     }
 
     fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for declaration in self.regions.values() {
+            declaration.traverse(visit)?;
+        }
         self.root.traverse(visit)?;
         for entry in &self.insets {
             entry.roots.traverse(visit)?;

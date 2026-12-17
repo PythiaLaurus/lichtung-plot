@@ -136,22 +136,11 @@ impl StripPanel {
         if slots.is_empty() {
             return Err(Error::Data("no paired observations".into()));
         }
-        let (value, other_role, other) = match strip {
-            MarginalStrip::Top => (x, DataRole::Y, y),
-            MarginalStrip::Right => (y, DataRole::X, x),
+        let (other_role, other) = match strip {
+            MarginalStrip::Top => (DataRole::Y, y),
+            MarginalStrip::Right => (DataRole::X, x),
         };
-        let mut base = PanelInputs::new().numeric(DataRole::Value, value.clone())?;
-        for (role, column) in [
-            (DataRole::Hue, chart.payload.hue.as_ref()),
-            (DataRole::Group, chart.payload.group.as_ref()),
-        ] {
-            if let Some(v) = column {
-                base = base.category(role, v.clone())?;
-            }
-        }
-        if let Some(ids) = &chart.payload.source_rows {
-            base = base.source_rows(ids.clone())?;
-        }
+        let base = chart.strip_inputs(strip)?;
         // The other coordinate participates in the proof of shared membership, but is not a
         // declared field of the univariate projection.
         let fields = draw.bind_inputs(&base)?;
@@ -161,6 +150,29 @@ impl StripPanel {
 }
 
 impl PlotDescription {
+    pub(crate) fn strip_inputs(&self, strip: MarginalStrip) -> Result<PanelInputs> {
+        let PlotInput::Marginal { x, y } = self.payload.input.as_ref() else {
+            return Err(Error::Data("expected a Marginal parent".into()));
+        };
+        let value = match strip {
+            MarginalStrip::Top => x,
+            MarginalStrip::Right => y,
+        };
+        let mut base = PanelInputs::new().numeric(DataRole::Value, value.clone())?;
+        for (role, column) in [
+            (DataRole::Hue, self.payload.hue.as_ref()),
+            (DataRole::Group, self.payload.group.as_ref()),
+        ] {
+            if let Some(v) = column {
+                base = base.category(role, v.clone())?;
+            }
+        }
+        if let Some(ids) = &self.payload.source_rows {
+            base = base.source_rows(ids.clone())?;
+        }
+        Ok(base)
+    }
+
     pub(crate) fn mounted_strip(&self, path: &PanelPath) -> Option<&StripPanel> {
         self.payload.strips[MarginalStrip::from_path(path)?.side()].as_deref()
     }

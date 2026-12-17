@@ -3211,6 +3211,29 @@ class Marginal(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
+    def _region(
+        self, side: str, draw: _Draw | Plot, options: Mapping[str, object] | None,
+    ) -> Marginal:
+        if issubclass(type(draw), Plot):
+            if options is not None:
+                raise TypeError("draw_options requires a direct native constructor")
+            self._owner.marginal_draw(side, cast(Plot, draw)._owner)
+        else:
+            self._owner.marginal_draw(side, lambda: _draw_parts(cast("_Draw", draw), options))
+        return self
+
+    def top(self, draw: _Draw | Plot, *, draw_options: Mapping[str, object] | None = None) -> Marginal:
+        """Use a child drawing of the paired x values above the joint plot."""
+        return self._region("top", draw, draw_options)
+
+    def right(self, draw: _Draw | Plot, *, draw_options: Mapping[str, object] | None = None) -> Marginal:
+        """Use a child drawing of the paired y values with a horizontal statistic."""
+        return self._region("right", draw, draw_options)
+
+    def get_panel(self, path: PanelPath) -> Plot:
+        """Snapshot an explicitly mounted scientific region."""
+        return self._owner.get_panel(path)
+
 
 class Matrix(_RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _PointAlpha, _FillAlpha, Plot):
     __module__ = "lichtung_plot.plots"
@@ -3870,10 +3893,16 @@ def regression(
 def marginal(
     data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    top: _Draw | Plot | None = None, right: _Draw | Plot | None = None,
 ) -> Marginal:
-    return Marginal._from_owner(_native._PlotOwner.marginal(
+    plot = Marginal._from_owner(_native._PlotOwner.marginal(
         data, x=x, y=y, hue=hue, group=group,
     ))
+    if top is not None:
+        plot.top(top)
+    if right is not None:
+        plot.right(right)
+    return plot
 
 
 @overload

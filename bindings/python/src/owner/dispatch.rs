@@ -70,13 +70,13 @@ macro_rules! numeric_kinds {
     (NumericX, $consumer:ident, $native:expr, $($args:tt)*) => {
         $consumer!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
             Trajectory, LinePath, Coefficient, Forest, Dumbbell, HorizontalBar,
-            StackedHorizontalBar, Regression, Marginal, Beeswarm, Waterfall, Drawing],
+            StackedHorizontalBar, Regression, Marginal, MappedMarginal, Beeswarm, Waterfall, Drawing],
             $($args)*)
     };
     (NumericY, $consumer:ident, $native:expr, $($args:tt)*) => {
         $consumer!($native, [Scatter, Histogram, Density, Qq, Line, Trajectory,
             LinePath, Interaction, Bar, StackedBar, Boxplot, Violin, Raincloud,
-            Regression, Marginal, Drawing], $($args)*)
+            Regression, Marginal, MappedMarginal, Drawing], $($args)*)
     };
 }
 
@@ -170,12 +170,12 @@ macro_rules! map_capability {
     (PointOutline, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Scatter, Density, Qq, PointInterval, Line, Trajectory,
             LinePath, Interaction, Coefficient, Forest, Dumbbell, Boxplot, Violin,
-            Raincloud, Regression, Marginal, Matrix, Beeswarm, Drawing], $plot => $body)
+            Raincloud, Regression, Marginal, MappedMarginal, Matrix, Beeswarm, Drawing], $plot => $body)
     };
     (CategoricalScale, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Scatter, Line, Trajectory, LinePath, Density, Bar,
             HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Interaction,
-            Violin, Raincloud, Marginal, Matrix, Drawing], $plot => $body)
+            Violin, Raincloud, Marginal, MappedMarginal, Matrix, Drawing], $plot => $body)
     };
     (RawOverlay, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Boxplot, Violin], $plot => $body)
@@ -186,7 +186,7 @@ macro_rules! map_capability {
     (PointAlpha, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Scatter, Qq, PointInterval, Line, Trajectory, LinePath,
             Interaction, Coefficient, Forest, Dumbbell, Boxplot, Violin, Raincloud,
-            Regression, Marginal, Matrix, Beeswarm, Drawing], $plot => $body)
+            Regression, Marginal, MappedMarginal, Matrix, Beeswarm, Drawing], $plot => $body)
     };
     (LineAlpha, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Histogram, Density, Qq, PointInterval, Line, Trajectory,
@@ -196,7 +196,7 @@ macro_rules! map_capability {
     (FillAlpha, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Histogram, Density, Line, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
-            Marginal, Matrix, Waterfall, Drawing], $plot => $body)
+            Marginal, MappedMarginal, Matrix, Waterfall, Drawing], $plot => $body)
     };
     (Legend, $native:expr, $plot:ident => $body:expr) => {
         // Every exact family currently implements kind::Legend; unlike map_kinds
@@ -222,12 +222,12 @@ macro_rules! try_map_capability {
         try_map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
             Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell, Bar,
             HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
-            Regression, Raincloud, Marginal, Beeswarm, Waterfall, Drawing], $plot => $body)
+            Regression, Raincloud, Marginal, MappedMarginal, Beeswarm, Waterfall, Drawing], $plot => $body)
     };
     (TextAnnotation, $native:expr, $plot:ident => $body:expr) => {
         try_map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
             Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
-            Violin, Raincloud, Regression, Marginal, Beeswarm, Waterfall, Drawing], $plot => $body)
+            Violin, Raincloud, Regression, Marginal, MappedMarginal, Beeswarm, Waterfall, Drawing], $plot => $body)
     };
 }

@@ -606,16 +606,16 @@ impl PanelInputs {
     #[doc(hidden)]
     pub fn constructor_data(&self, parent: Option<&Self>) -> Result<PanelData> {
         let Some(parent) = parent.filter(|p| !p.columns.is_empty()) else {
-            return self.declaration_fields();
+            return self.declaration_fields(0);
         };
         let mut fields = parent.clone();
         for (key, column) in self.fields() {
             fields = fields.bind(key, column.clone())?;
         }
-        fields.declaration_fields()
+        fields.declaration_fields(parent.columns.len())
     }
 
-    fn declaration_fields(&self) -> Result<PanelData> {
+    fn declaration_fields(&self, inherited: usize) -> Result<PanelData> {
         let width = self.columns.len();
         let length = self.len();
         let rows = source_arc(PanelRows {
@@ -625,11 +625,17 @@ impl PanelInputs {
         })?;
         let table = DataSourceRef::capture();
         self.assemble(PanelPath::root(), rows, |index, column| {
-            let offset = isize::try_from(width - index)
-                .map_err(|_| Error::Data("panel field offset overflow".into()))?;
+            // Parent roles occupy the prefix; attached fields keep a stable
+            // distance from the end if optional parent channels are added later.
+            let offset = if index < inherited {
+                isize::try_from(index)
+            } else {
+                isize::try_from(width - index).map(|n| -n)
+            }
+            .map_err(|_| Error::Data("panel field offset overflow".into()))?;
             let source = super::DataSourceInfo::selected(
                 table.clone(),
-                super::BindingSelector::index(-offset),
+                super::BindingSelector::index(offset),
                 None,
                 vec![index],
                 vec![length, width],

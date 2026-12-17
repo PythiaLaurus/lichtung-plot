@@ -3,6 +3,7 @@
 pub(crate) mod alpha;
 mod array;
 mod binding;
+pub(crate) use binding::defaults;
 mod channels;
 mod columns;
 mod facets;

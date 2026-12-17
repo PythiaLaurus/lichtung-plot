@@ -142,7 +142,7 @@ macro_rules! restore_panel_plot {
     }};
 }
 
-mod mapping;
+pub(super) mod mapping;
 pub(super) use mapping::from_rows;
 pub(crate) use mapping::DrawnPanel;
 
@@ -536,7 +536,6 @@ impl PyFacetedOwner {
         let plot = faceted
             .get_panel(&path.native)
             .map_err(crate::native_error)?;
-        let (class, native) = all_families!(restore_panel_plot, plot);
         let (roots, inputs) = match self.panels.get(&path.native) {
             Some(entry) => {
                 let mut roots = PlotRoots::default();
@@ -545,13 +544,7 @@ impl PyFacetedOwner {
             }
             None => (PlotRoots::default(), input::InputRoots::default()),
         };
-        let owner = PyPlotOwner::from_faceted_panel(native, roots, inputs);
-        let owner = Py::new(py, owner)?;
-        Ok(py
-            .import("lichtung_plot._owners")?
-            .getattr(class)?
-            .call_method1("_from_owner", (owner,))?
-            .unbind())
+        restore_panel(py, plot, roots, inputs)
     }
 
     fn replace_panel_impl(
@@ -2170,4 +2163,20 @@ impl PyFacetedOwner {
         drop(retired);
         Ok(())
     }
+}
+
+pub(super) fn restore_panel(
+    py: Python<'_>,
+    plot: Plot,
+    roots: PlotRoots,
+    inputs: input::InputRoots,
+) -> PyResult<Py<PyAny>> {
+    let (class, native) = ordinary_families!(restore_panel_plot, plot);
+    let owner = PyPlotOwner::from_faceted_panel(native, roots, inputs);
+    let owner = Py::new(py, owner)?;
+    Ok(py
+        .import("lichtung_plot._owners")?
+        .getattr(class)?
+        .call_method1("_from_owner", (owner,))?
+        .unbind())
 }
