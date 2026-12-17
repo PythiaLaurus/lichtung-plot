@@ -728,7 +728,8 @@ impl Canvas {
                         };
                     // Only the attachment name follows the panel. The new declaration
                     // supplies its own binding domain and gets a fresh subtree.
-                    *plot = super::placement::panel_host(replacement, name)?;
+                    *plot =
+                        super::placement::panel_host_named(replacement, name.map(str::to_owned))?;
                 } else {
                     crate::elements::ops::replace_element(
                         plot,

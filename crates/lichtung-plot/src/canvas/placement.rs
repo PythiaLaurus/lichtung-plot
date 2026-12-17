@@ -252,21 +252,30 @@ fn panel_content_from_snapshot(snapshot: ElementSnapshot) -> crate::Result<Panel
                 super::element_panel::ElementPanelSource::new(el)?,
             ))))
         }
-        other => Ok(PanelContent(Payload::Plot(panel_host(other, None)?))),
+        other => Ok(PanelContent(Payload::Plot(panel_host(other)?))),
     }
 }
 
 /// Prepare a single direct declaration using Drawing's domain machinery.
 /// The public root is chosen before conversion to training content.
-pub(crate) fn panel_host(
+pub(crate) fn panel_host(snapshot: ElementSnapshot) -> crate::Result<PlotDescription> {
+    let name = match &snapshot {
+        ElementSnapshot::Layer(layer) => layer.get_name(),
+        ElementSnapshot::Element(el) => el.get_name(),
+    }
+    .map(str::to_owned);
+    panel_host_named(snapshot, name)
+}
+
+/// On replacement the installation's name, including anonymity, wins.
+pub(super) fn panel_host_named(
     snapshot: ElementSnapshot,
-    attachment_name: Option<&str>,
+    name: Option<String>,
 ) -> crate::Result<PlotDescription> {
-    let (root, supplied_name) = match &snapshot {
-        ElementSnapshot::Layer(layer) => (PanelRoot::Layer, layer.get_name()),
-        ElementSnapshot::Element(el) => (PanelRoot::Element, el.get_name()),
+    let root = match &snapshot {
+        ElementSnapshot::Layer(_) => PanelRoot::Layer,
+        ElementSnapshot::Element(_) => PanelRoot::Element,
     };
-    let name = attachment_name.or(supplied_name).map(str::to_owned);
     let mut host = crate::Drawing::new().into_description();
     let mut content = snapshot.into_added_layer_content(0)?;
     // Relocation strips attachment metadata. Restore the name only on
