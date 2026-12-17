@@ -524,9 +524,21 @@ frame = page.render_for_picking()
 center = frame.project(12.5, 4.)
 ```
 
-也可以用 `out.compose(tile, box=(10., 10., 400., 280.))` 把影像放进新框。
-即使底图的坐标轴不同，影像仍按自己的范围定域。要借用图上的投影，请指定
+用 `frame.output.compose(tile, box=(10., 10., 32., 16.))` 可以只叠放影像。
+影像在新框内仍按自己的范围定域，透明像素会露出底图。要借用图上的投影，请指定
 `projection_from`。要放置视口固定的徽标，直接传文件路径或 `ImageAsset`。
+
+要让影像单独成页，可以使用 `Drawing`：
+
+```python
+from lichtung_plot import Drawing
+
+small = Drawing().size(32, 16).add(tile).render_for_picking()
+assert small.project(12.5, 4.) == (8., 4.)
+```
+
+这里影像占满 32 × 16 CSS 像素。若要添加标题或侧边组件，请给页面留出足够空间，
+影像将填满余下的绘图区。放置整张 `Drawing` 时，页面背景也会一同带入。
 
 没有放置级供方选择时，新绑定的 `Layer` 可用 `x_axis=`／`y_axis=` 关键字
 （Rust `Layer::x_axis`／`Layer::y_axis`）选择一条数据轴：该轴借用唯一的原生供方，另一条可

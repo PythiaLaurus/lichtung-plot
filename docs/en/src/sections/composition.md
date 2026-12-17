@@ -634,10 +634,23 @@ frame = page.render_for_picking()
 center = frame.project(12.5, 4.)
 ```
 
-You can also pass `tile` to `out.compose(tile, box=(10., 10., 400., 280.))`.
-The field trains on the same extent in the new box, even on a chart with
-different axes. To use a chart's projection, select `projection_from`.
+To overlay just the field, use `frame.output.compose(tile, box=(10., 10., 32., 16.))`.
+The field uses its own extent in the new box. Transparent pixels reveal the
+chart underneath. To use the chart's projection, select `projection_from`.
 For a logo with a fixed viewport, use a file path or an `ImageAsset`.
+
+To publish the tile on its own page, use a `Drawing`:
+
+```python
+from lichtung_plot import Drawing
+
+small = Drawing().size(32, 16).add(tile).render_for_picking()
+assert small.project(12.5, 4.) == (8., 4.)
+```
+
+The bare drawing uses all 32 × 16 CSS pixels. If you add a title or a side
+component, allow room for it in the page size. The field then fills the
+remaining plot area. Placing the entire drawing also brings its page background.
 
 With no placement-level provider selection, a new bound `Layer` may select
 one data axis with `x_axis=`/`y_axis=` (Rust `Layer::x_axis`/`Layer::y_axis`):
