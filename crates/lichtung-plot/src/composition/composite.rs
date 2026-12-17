@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::layout::{BoundaryRef, InkExtent, LayoutReport, Rect, RectRef, RootSize};
+use crate::layout::{BoundaryRef, InkExtent, LayoutReport, PaintCut, Rect, RectRef, RootSize};
 use crate::operation::{self, OperationOptions};
 use crate::output::{PngOptions, PngSizing};
 use crate::{Canvas, Error, Output, Plot, Result};
@@ -34,19 +34,25 @@ pub(crate) enum FrozenBase {
     Image(PlacedContent),
 }
 
-/// A real closed position in the original native serializer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct PaintCut {
-    pub(crate) buffer: usize,
-    pub(crate) offset: usize,
-}
-
 #[derive(Clone)]
 pub(crate) struct FrozenPlacement {
     pub(crate) content: PlacedContent,
     pub(crate) cut: Option<PaintCut>,
     // Later expansions must not uncover parts clipped by an earlier operation.
-    pub(crate) clip: Rect,
+    viewport: Rect,
+}
+
+impl FrozenPlacement {
+    pub(crate) fn clip(&self) -> Option<Rect> {
+        self.scoped(self.viewport)
+    }
+
+    fn scoped(&self, rect: Rect) -> Option<Rect> {
+        match self.cut.and_then(|cut| cut.clip) {
+            Some(scope) => rect.intersection(scope),
+            None => Some(rect),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -127,35 +133,9 @@ impl FrozenComposition {
     }
 
     fn boundary(&self, boundary: &BoundaryRef) -> Result<PaintCut> {
-        let report = self
-            .report()
-            .ok_or_else(|| Error::Data("flat image base has no native paint boundaries".into()))?;
-        if !report.boundaries().contains(boundary) {
-            return Err(Error::Data(
-                "paint boundary does not identify an actual unique adjacent pair in the base"
-                    .into(),
-            ));
-        }
-        let batch = if let Some(ahead) = boundary.ahead() {
-            report
-                .paint_order()
-                .iter()
-                .find(|batch| batch.reference() == ahead)
-        } else {
-            report
-                .paint_order()
-                .iter()
-                .find(|batch| Some(batch.reference()) == boundary.behind())
-        }
-        .ok_or_else(|| Error::Render("accepted paint boundary has no captured batch".into()))?;
-        Ok(PaintCut {
-            buffer: batch.buffer,
-            offset: if boundary.ahead().is_some() {
-                batch.range.start
-            } else {
-                batch.range.end
-            },
-        })
+        self.report()
+            .ok_or_else(|| Error::Data("flat image base has no native paint boundaries".into()))?
+            .resolve_boundary(boundary)
     }
 
     fn add<'a>(
@@ -187,25 +167,29 @@ impl FrozenComposition {
                     (0.0, 0.0),
                     builds,
                 )?;
+                let placement = FrozenPlacement {
+                    content,
+                    cut,
+                    viewport: self.extent,
+                };
+                let content = &placement.content;
                 if expand && !content.is_empty() {
-                    if let Some(possible) = content.object.intersection(content.frame) {
-                        if !extent.contains(possible) {
-                            match content.exact_ink(possible)? {
-                                InkExtent::Empty => {}
-                                InkExtent::Bounds(bounds) => extent = extent.union(bounds),
-                                InkExtent::Unknown => {
-                                    crate::data::source::reserve_source(&mut unresolved, 1)?;
-                                    unresolved.push((index, possible));
-                                }
+                    let possible = content
+                        .object
+                        .intersection(content.frame)
+                        .and_then(|rect| placement.scoped(rect));
+                    if let Some(possible) = possible.filter(|rect| !extent.contains(*rect)) {
+                        match content.exact_ink(possible)? {
+                            InkExtent::Empty => {}
+                            InkExtent::Bounds(bounds) => extent = extent.union(bounds),
+                            InkExtent::Unknown => {
+                                crate::data::source::reserve_source(&mut unresolved, 1)?;
+                                unresolved.push((index, possible));
                             }
                         }
                     }
                 }
-                Ok(FrozenPlacement {
-                    content,
-                    cut,
-                    clip: self.extent,
-                })
+                Ok(placement)
             })()
             .map_err(|error: Error| error.with_prefix(&format!("placement {index}")))?;
             crate::data::source::reserve_source(&mut self.placements, 1)?;
@@ -221,7 +205,7 @@ impl FrozenComposition {
         RootSize::new(extent.width(), extent.height()).dimensions()?;
         self.extent = extent;
         for item in &mut self.placements[first..] {
-            item.clip = extent;
+            item.viewport = extent;
         }
         Ok(())
     }
@@ -286,7 +270,7 @@ impl FrozenComposition {
         };
         for item in &self.placements {
             operation::checkpoint()?;
-            let Some(local) = clip.intersection(item.clip) else {
+            let Some(local) = item.clip().and_then(|rect| clip.intersection(rect)) else {
                 continue;
             };
             let Some(possible) = item

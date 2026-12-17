@@ -779,7 +779,8 @@ pub(crate) fn render_parent_insets(
         }
         let registered = root.plot(&node.plot.plot_id)?;
         {
-            let mut clipped = crate::canvas::FreePanelBackend::new(&mut *backend, work.clip);
+            let mut clipped =
+                crate::canvas::FreePanelBackend::scoped(backend, &node.plot.panel_path, work.clip)?;
             super::lifecycle::render_single_plot_owned(
                 registered.source,
                 registered.kind(),
