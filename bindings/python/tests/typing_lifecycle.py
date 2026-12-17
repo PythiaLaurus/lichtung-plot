@@ -199,8 +199,27 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(canvas.name_panel(0, 1, "note").panel("note", text, overwrite=True), Canvas)
     canvas.panel(0, 1, text, fit="cover")  # type: ignore[call-overload]
     assert_type(canvas.get_column_header(0), Text | None)
-    note = PlotTextAnnotation(TextPosition.corner("top_left"), text)
+    note = PlotTextAnnotation(TextPosition.corner("top_left"), text, facet="B")
+    assert_type(note.get_target(), FacetCell | Literal["all"] | tuple[PanelPath, ...] | None)
+    assert_type(note.facet("all"), PlotTextAnnotation)
+    assert_type(note.target("all"), PlotTextAnnotation)
     assert_type(sc.text_annotation(note), Scatter)
+    assert_type(sc.text_annotation(TextPosition.corner("top_left"), text, facet="B"), Scatter)
+    assert_type(
+        sc.text_annotation(
+            TextPosition.corner("top_left"), text, target=[PanelPath.root().facet("B")],
+        ),
+        Scatter,
+    )
+    sc.text_annotation(note, facet="B")  # type: ignore[call-overload]
+    assert_type(sc.guide_horizontal(0.0, target=PanelPath.root().facet("B")), Scatter)
+    assert_type(sc.guide_vertical(0.0, target="all"), Scatter)
+    assert_type(
+        sc.guide_segment(0.0, 0.0, 1.0, 1.0, target=[PanelPath.root().facet("B")]), Scatter,
+    )
+    sc.guide_line((0.0, 0.0), slope=1.0, target=PanelPath.root().facet("B"))
+    sc.guide_x_band(0.0, 1.0, target="all")
+    sc.guide_y_band(0.0, 1.0, target="all")
     assert_type(Element.text("note").get_at(), TextPosition | None)
     assert_type(heat.heatmap_null_row_annotation(HeatmapNullRowAnnotation("x", text)), Heatmap)
     assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
@@ -854,6 +873,7 @@ def point_label_contract(sc: Scatter, line: Line, terms: list[str | Text | None]
     assert_type(layer.get_point_labels(), PointLabels | None)
     if isinstance(layer, Layer):
         assert_type(layer.get_point_target(), FacetCell | Literal["all"] | tuple[PanelPath, ...] | None)
+        assert_type(layer.get_annotation_target(), FacetCell | Literal["all"] | tuple[PanelPath, ...] | None)
         assert_type(layer.get_point_split(), FacetBinding | None)
     sc.labels_at(["x"], syntax="auto")  # type: ignore[arg-type]
     sc.labels_at([12])  # type: ignore[arg-type]

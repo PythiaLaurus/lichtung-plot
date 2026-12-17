@@ -4194,177 +4194,196 @@ owner_api! {
     #[allow(clippy::too_many_arguments, reason = "scientific guide geometry, styling and facet targeting")]
     fn guide_horizontal(
         slf: &Bound<'_, Self>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] y: f64,
+        y: &Bound<'_, PyAny>,
         color: Option<PyRef<'_, PyColor>>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
-        pattern: Option<&str>,
-        alpha: Option<f64>,
-        range_effect: Option<&str>,
+        width: Option<&Bound<'_, PyAny>>,
+        pattern: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+        range_effect: Option<&Bound<'_, PyAny>>,
         facet: Option<&Bound<'_, PyAny>>,
-        target: Option<&str>,
+        target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let guide = guide_style(
-            core::elements::GuideSpec::horizontal(y),
-            color,
-            None,
-            width,
-            pattern,
-            alpha,
-            range_effect,
-            facet,
-            target,
-        )?;
         Self::update(slf, |native| {
-            map_capability!(Guides, native, plot => plot.guide(guide))
+            let y = crate::input::numeric_argument::<f64>(y)?;
+            let guide = guide_style(
+                core::elements::GuideSpec::horizontal(y),
+                color,
+                None,
+                width,
+                pattern,
+                alpha,
+                range_effect,
+                facet,
+                target,
+            )?;
+            append_guide(native, guide)
         })
     }
 
     #[allow(clippy::too_many_arguments, reason = "scientific guide geometry, styling and facet targeting")]
     fn guide_vertical(
         slf: &Bound<'_, Self>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] x: f64,
+        x: &Bound<'_, PyAny>,
         color: Option<PyRef<'_, PyColor>>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
-        pattern: Option<&str>,
-        alpha: Option<f64>,
-        range_effect: Option<&str>,
+        width: Option<&Bound<'_, PyAny>>,
+        pattern: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+        range_effect: Option<&Bound<'_, PyAny>>,
         facet: Option<&Bound<'_, PyAny>>,
-        target: Option<&str>,
+        target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let guide = guide_style(
-            core::elements::GuideSpec::vertical(x),
-            color,
-            None,
-            width,
-            pattern,
-            alpha,
-            range_effect,
-            facet,
-            target,
-        )?;
         Self::update(slf, |native| {
-            map_capability!(Guides, native, plot => plot.guide(guide))
+            let x = crate::input::numeric_argument::<f64>(x)?;
+            let guide = guide_style(
+                core::elements::GuideSpec::vertical(x),
+                color,
+                None,
+                width,
+                pattern,
+                alpha,
+                range_effect,
+                facet,
+                target,
+            )?;
+            append_guide(native, guide)
         })
     }
 
     #[allow(clippy::too_many_arguments, reason = "scientific endpoints and independent visual overrides")]
     fn guide_segment(
         slf: &Bound<'_, Self>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] x_start: f64,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] y_start: f64,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] x_end: f64,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] y_end: f64,
+        x_start: &Bound<'_, PyAny>,
+        y_start: &Bound<'_, PyAny>,
+        x_end: &Bound<'_, PyAny>,
+        y_end: &Bound<'_, PyAny>,
         color: Option<PyRef<'_, PyColor>>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
-        pattern: Option<&str>,
-        alpha: Option<f64>,
-        range_effect: Option<&str>,
+        width: Option<&Bound<'_, PyAny>>,
+        pattern: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+        range_effect: Option<&Bound<'_, PyAny>>,
         facet: Option<&Bound<'_, PyAny>>,
-        target: Option<&str>,
+        target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let guide = guide_style(
-            core::elements::GuideSpec::segment(x_start, y_start, x_end, y_end),
-            color,
-            None,
-            width,
-            pattern,
-            alpha,
-            range_effect,
-            facet,
-            target,
-        )?;
         Self::update(slf, |native| {
-            map_capability!(Guides, native, plot => plot.guide(guide))
+            let x_start = crate::input::numeric_argument::<f64>(x_start)?;
+            let y_start = crate::input::numeric_argument::<f64>(y_start)?;
+            let x_end = crate::input::numeric_argument::<f64>(x_end)?;
+            let y_end = crate::input::numeric_argument::<f64>(y_end)?;
+            let guide = guide_style(
+                core::elements::GuideSpec::segment(x_start, y_start, x_end, y_end),
+                color,
+                None,
+                width,
+                pattern,
+                alpha,
+                range_effect,
+                facet,
+                target,
+            )?;
+            append_guide(native, guide)
         })
     }
 
     #[allow(clippy::too_many_arguments, reason = "infinite reference line definition, space, styling and facet targeting")]
     fn guide_line(
         slf: &Bound<'_, Self>,
-        anchor: (f64, f64),
-        second: Option<(f64, f64)>,
-        slope: Option<f64>,
-        direction: Option<(f64, f64)>,
-        space: Option<&str>,
+        anchor: &Bound<'_, PyAny>,
+        second: Option<&Bound<'_, PyAny>>,
+        slope: Option<&Bound<'_, PyAny>>,
+        direction: Option<&Bound<'_, PyAny>>,
+        space: Option<&Bound<'_, PyAny>>,
         color: Option<PyRef<'_, PyColor>>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
-        pattern: Option<&str>,
-        alpha: Option<f64>,
-        range_effect: Option<&str>,
+        width: Option<&Bound<'_, PyAny>>,
+        pattern: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+        range_effect: Option<&Bound<'_, PyAny>>,
         facet: Option<&Bound<'_, PyAny>>,
-        target: Option<&str>,
+        target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let definition = match (second, slope, direction) {
-            (Some(pt), None, None) => core::elements::InfiniteLineSpec::Through(pt),
-            (None, Some(m), None) => core::elements::InfiniteLineSpec::Slope(m),
-            (None, None, Some(dir)) => core::elements::InfiniteLineSpec::Direction(dir),
-            _ => {
-                return Err(PyTypeError::new_err(
-                    "guide_line requires exactly one of second point, slope, or direction",
-                ));
-            }
-        };
-        let mut spec =
-            core::elements::GuideSpec::line(anchor, definition).map_err(crate::native_error)?;
-        if let Some(space) = space {
-            spec = spec.space(match space {
-                "data" => core::elements::LineSpace::Data,
-                "projected" => core::elements::LineSpace::Projected,
-                other => {
-                    return Err(PyValueError::new_err(format!(
-                        "guide_line space must be 'data' or 'projected'; got {other:?}"
-                    )));
-                }
-            });
-        }
-        let guide = guide_style(spec, color, None, width, pattern, alpha, range_effect, facet, target)?;
         Self::update(slf, |native| {
-            map_capability!(Guides, native, plot => plot.guide(guide))
+            let anchor = anchor.extract::<(f64, f64)>()?;
+            let second = second.map(extract_pair).transpose()?;
+            let slope = slope.map(extract_f64).transpose()?;
+            let direction = direction.map(extract_pair).transpose()?;
+            let definition = match (second, slope, direction) {
+                (Some(pt), None, None) => core::elements::InfiniteLineSpec::Through(pt),
+                (None, Some(m), None) => core::elements::InfiniteLineSpec::Slope(m),
+                (None, None, Some(dir)) => core::elements::InfiniteLineSpec::Direction(dir),
+                _ => {
+                    return Err(PyTypeError::new_err(
+                        "guide_line requires exactly one of second point, slope, or direction",
+                    ));
+                }
+            };
+            let mut spec =
+                core::elements::GuideSpec::line(anchor, definition).map_err(crate::native_error)?;
+            if let Some(space) = space {
+                let space = space.extract::<&str>()?;
+                spec = spec.space(match space {
+                    "data" => core::elements::LineSpace::Data,
+                    "projected" => core::elements::LineSpace::Projected,
+                    other => {
+                        return Err(PyValueError::new_err(format!(
+                            "guide_line space must be 'data' or 'projected'; got {other:?}"
+                        )));
+                    }
+                });
+            }
+            let guide = guide_style(spec, color, None, width, pattern, alpha, range_effect, facet, target)?;
+            append_guide(native, guide)
         })
     }
 
     #[allow(clippy::too_many_arguments, reason = "shaded reference band geometry, styling and facet targeting")]
     fn guide_x_band(
         slf: &Bound<'_, Self>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] lower: f64,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] upper: f64,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
         fill: Option<PyRef<'_, PyColor>>,
         color: Option<PyRef<'_, PyColor>>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
-        pattern: Option<&str>,
-        alpha: Option<f64>,
-        range_effect: Option<&str>,
+        width: Option<&Bound<'_, PyAny>>,
+        pattern: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+        range_effect: Option<&Bound<'_, PyAny>>,
         facet: Option<&Bound<'_, PyAny>>,
-        target: Option<&str>,
+        target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let spec = core::elements::GuideSpec::x_band(lower, upper).map_err(crate::native_error)?;
-        let guide = guide_style(spec, color, fill, width, pattern, alpha, range_effect, facet, target)?;
         Self::update(slf, |native| {
-            map_capability!(Guides, native, plot => plot.guide(guide))
+            let lower = crate::input::numeric_argument::<f64>(lower)?;
+            let upper = crate::input::numeric_argument::<f64>(upper)?;
+            let spec = core::elements::GuideSpec::x_band(lower, upper).map_err(crate::native_error)?;
+            let guide = guide_style(spec, color, fill, width, pattern, alpha, range_effect, facet, target)?;
+            append_guide(native, guide)
         })
     }
 
     #[allow(clippy::too_many_arguments, reason = "shaded reference band geometry, styling and facet targeting")]
     fn guide_y_band(
         slf: &Bound<'_, Self>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] lower: f64,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] upper: f64,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
         fill: Option<PyRef<'_, PyColor>>,
         color: Option<PyRef<'_, PyColor>>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
-        pattern: Option<&str>,
-        alpha: Option<f64>,
-        range_effect: Option<&str>,
+        width: Option<&Bound<'_, PyAny>>,
+        pattern: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+        range_effect: Option<&Bound<'_, PyAny>>,
         facet: Option<&Bound<'_, PyAny>>,
-        target: Option<&str>,
+        target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let spec = core::elements::GuideSpec::y_band(lower, upper).map_err(crate::native_error)?;
-        let guide = guide_style(spec, color, fill, width, pattern, alpha, range_effect, facet, target)?;
         Self::update(slf, |native| {
-            map_capability!(Guides, native, plot => plot.guide(guide))
+            let lower = crate::input::numeric_argument::<f64>(lower)?;
+            let upper = crate::input::numeric_argument::<f64>(upper)?;
+            let spec = core::elements::GuideSpec::y_band(lower, upper).map_err(crate::native_error)?;
+            let guide = guide_style(spec, color, fill, width, pattern, alpha, range_effect, facet, target)?;
+            append_guide(native, guide)
         })
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "positional text instructions and independent facet targeting"
+    )]
     fn text_annotation(
         slf: &Bound<'_, Self>,
         position: &Bound<'_, PyAny>,
@@ -4372,17 +4391,30 @@ owner_api! {
         style: &Bound<'_, PyAny>,
         layout: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let annotation = if let Ok(note) = position.extract::<PyRef<'_, values::text_owners::PyPlotTextAnnotation>>() {
-            require_no_extra_text(text, style, layout, unset)?;
-            note.native.clone()
-        } else {
-            let position = position.extract::<PyRef<'_, PyTextPosition>>()?.native.clone();
-            let text = values::text_intent(text, style, layout, unset)?.native;
-            core::elements::PlotTextAnnotation::at(position, text).map_err(crate::native_error)?
-        };
         Self::update(slf, |native| {
-            map_capability!(TextAnnotation, native, plot => plot.text_annotation(annotation))
+            let annotation = if let Ok(note) = position.extract::<PyRef<'_, values::text_owners::PyPlotTextAnnotation>>() {
+                require_no_extra_text(text, style, layout, unset)?;
+                if facet.is_some() || target.is_some() {
+                    return Err(PyTypeError::new_err(
+                        "a PlotTextAnnotation already declares its destination; omit facet and target",
+                    ));
+                }
+                note.native.clone()
+            } else {
+                let position = position.extract::<PyRef<'_, PyTextPosition>>()?.native.clone();
+                let text = values::text_intent(text, style, layout, unset)?.native;
+                let mut annotation = core::elements::PlotTextAnnotation::at(position, text)
+                    .map_err(crate::native_error)?;
+                if let Some(destination) = values::object_model::extract_view_target(facet, target)? {
+                    annotation = annotation.target(destination);
+                }
+                annotation
+            };
+            try_map_capability!(TextAnnotation, native, plot =>
+                annotation.validate_target(&plot).map(|()| plot.text_annotation(annotation)))
         })
     }
 
@@ -4588,6 +4620,19 @@ owner_api! {
     }
 }
 
+fn extract_pair(value: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {
+    value.extract()
+}
+
+fn extract_f64(value: &Bound<'_, PyAny>) -> PyResult<f64> {
+    value.extract()
+}
+
+fn append_guide(native: NativePlot, guide: core::elements::GuideSpec) -> PyResult<NativePlot> {
+    try_map_capability!(Guides, native, plot =>
+        guide.validate_target(&plot).map(|()| plot.guide(guide)))
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "independent optional guide styling and targeting modifiers"
@@ -4596,12 +4641,12 @@ fn guide_style(
     mut guide: core::elements::GuideSpec,
     color: Option<PyRef<'_, PyColor>>,
     fill: Option<PyRef<'_, PyColor>>,
-    width: Option<f32>,
-    pattern: Option<&str>,
-    alpha: Option<f64>,
-    range_effect: Option<&str>,
+    width: Option<&Bound<'_, PyAny>>,
+    pattern: Option<&Bound<'_, PyAny>>,
+    alpha: Option<&Bound<'_, PyAny>>,
+    range_effect: Option<&Bound<'_, PyAny>>,
     facet: Option<&Bound<'_, PyAny>>,
-    target: Option<&str>,
+    target: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<core::elements::GuideSpec> {
     if let Some(color) = color {
         guide = guide.color(color.native);
@@ -4610,15 +4655,19 @@ fn guide_style(
         guide = guide.fill(fill.native);
     }
     if let Some(width) = width {
+        let width = crate::input::numeric_argument::<f32>(width)?;
         guide = guide.width(width).map_err(crate::native_error)?;
     }
     if let Some(pattern) = pattern {
+        let pattern = pattern.extract::<&str>()?;
         guide = guide.pattern(policy::line_pattern(pattern)?);
     }
     if let Some(alpha) = alpha {
+        let alpha = alpha.extract::<f64>()?;
         guide = guide.alpha(alpha).map_err(crate::native_error)?;
     }
     if let Some(effect) = range_effect {
+        let effect = effect.extract::<&str>()?;
         guide = guide.range_effect(match effect {
             "exclude" => core::elements::GuideRangeEffect::Exclude,
             "include" => core::elements::GuideRangeEffect::Include,
@@ -4629,20 +4678,8 @@ fn guide_style(
             }
         });
     }
-    if facet.is_some() && target.is_some() {
-        return Err(PyValueError::new_err(
-            "guide cannot specify both facet and target",
-        ));
-    }
-    if let Some(facet) = facet {
-        guide = guide.facet(values::data::access::parse_facet_cell(facet)?);
-    } else if let Some(target) = target {
-        if target != "all" {
-            return Err(PyValueError::new_err(format!(
-                "guide target must be 'all'; got {target:?}"
-            )));
-        }
-        guide = guide.target(core::elements::ViewTarget::each());
+    if let Some(destination) = values::object_model::extract_view_target(facet, target)? {
+        guide = guide.target(destination);
     }
     Ok(guide)
 }

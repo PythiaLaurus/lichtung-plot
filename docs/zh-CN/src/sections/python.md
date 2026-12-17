@@ -410,6 +410,17 @@ Bar／HorizontalBar 则要求 category／value，可选完整 Color、正半径�
 `DataRole.SPLIT`／`FACET_COLUMN` 暴露同一原始来源，Full 配方会为点层自己的
 目标与 split 字段换绑。
 
+在有分面的 Plot 上，`text_annotation(position, text, *, facet=None, target=None, ...)`
+与六种数值 `guide_*` 方法沿用同一套路由关键字：`facet=` 选择一个原始键（包括
+字面 `"all"`），`target="all"` 明确广播，`target=path` 或非空路径序列选择实际板。
+`PlotTextAnnotation(position, text, facet=..., target=...)`（或 `.facet(...)`／
+`.target(...)`）声明可复用的标注目标；`get_target()` 与
+`layer.get_annotation_target()` 读回 `None`、`"all"`、`FacetCell` 或 `PanelPath`
+元组。已声明的 `PlotTextAnnotation` 再传 `facet` 或 `target` 会被拒绝，不会暗改其目标。
+每次追加前都由原生标注或参考线校验检查目标，因此错键、错维、非板路径以及分面图
+缺省目标都会报错且不更改原图。数值或路径迭代中的 Python 转换若重入，内部改动保留，
+原始异常原样传播，被拒的外层编辑不会提交。
+
 给定直方图使用 `histogram(data, bin_lower=..., bin_upper=..., bin_height=...,
 bin_stat="density")`。可选的 KDE／rug 列分别用自己的 `kde_data`／`rug_data`
 绑定，省略辅助源时只接直接值。`get_geometry()` 读取原箱高、统计口径、科学维名

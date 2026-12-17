@@ -552,6 +552,14 @@ The frozen `Output` retains its measured text and extracted ink; reading or
 reattaching the declaration does not rewrite that earlier output or reuse its
 layout in another host.
 
+On a faceted Plot, pass `facet=` for one original key (including literal
+`"all"`), or `target=` for explicit broadcast (`"all"`) or panel paths, to
+`text_annotation`. A predeclared `PlotTextAnnotation` can carry the same
+destination through its constructor or `.facet(...)`/`.target(...)`; read it
+back with `get_target()` or `layer.get_annotation_target()` (`None`, `"all"`,
+a `FacetCell`, or a tuple of `PanelPath`s). Call arguments never overwrite a
+predeclared note's target, and a faceted plot requires an explicit destination.
+
 ### References, anchors and local adaptation
 
 PlotTextAnnotation::new anchors to a corner. `at` instead accepts typed
