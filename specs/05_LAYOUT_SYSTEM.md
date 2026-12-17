@@ -4001,7 +4001,14 @@ the supplier's complete ordered original `RawKey` identities (including
 boolean, integer, string and tuple keys), final category order, aliases,
 category label selection eligibility, every tick mark, native ordered band
 centers and directed page-origin projection without treating categories as
-numeric values.
+numeric values. A single-panel Heatmap also supplies both primary axes.
+Its producer assigns the columns from left to right and the rows from top
+to bottom, after fitting category labels and cell annotations. Live Canvas
+axes, tick bands, Plot rails and borrowed grids share the selected tracks
+from that layout attempt. Frozen Axis and tick-band placements retain those
+same tracks. Each consumer maps both edges of every track proportionally
+onto its own span, keeping the source order, labels and midpoint ticks even
+when the cells have unequal widths or heights.
 Secondary axes support `Converted` unit transforms (including decreasing
 affine mappings, reciprocal mappings when the primary domain admits them, and
 application transform functions, on either numeric or temporal continuous
@@ -4026,8 +4033,9 @@ context ownership and `GuideHit::AxisTick` hits; title-override and independent
 part switches follow the ordinary borrowed-axis rules. Temporal options on
 non-temporal secondary axes, numeric exact ticks or nonlinear numeric scales on
 temporal secondary axes, minor bands on temporal secondary axes, converted
-secondary axes on categorical primaries, floating axes, `Matrix`, `Marginal`,
-faceted plots, non-Cartesian coordinate systems, and specialized grid families
+secondary axes on categorical primaries, floating axes, faceted plots,
+non-Cartesian coordinate systems, and the other specialized grid families
+(`Matrix`, `Marginal`, `Beeswarm`, `Waterfall`, `Drawing`)
 are rejected with explicit errors.
 
 Admission rejects conflicting declarations on a borrowed axis: `major(...)`,
@@ -4054,8 +4062,8 @@ at the destination panel's canonical anchor with the borrowed axis's scientific
 tick identity, lossless mathematical operands, exact temporal `AxisValue`s
 (including original nanoseconds and timezone metadata), or original category
 `RawKey`s, and original pre-filter major/minor source slots. Independently of
-pick indexing, every captured winning ordinary coordinate panel retains compact
-frozen primary-axis state for later finalized composition (title, selected
+pick indexing, every captured winning ordinary coordinate panel or Heatmap
+retains compact frozen primary-axis state for later composition (title, selected
 major/minor ticks and rich labels, source kind, explanation and temporal
 context text, category count and label eligibility, frozen mapping and
 pre-evaluated scaled tick coordinates for nonlinear scales). The existing
@@ -4105,6 +4113,14 @@ positions cover every distinct key's band center in the declared direction,
 independently of label selection and aliases. Neither path lays out labels.
 Minor gridlines require a numeric axis with enabled minor ticks.
 
+Heatmap accepts the same grid sources and replacement rules. Its built-in
+grid follows the native major ticks, so a self-borrowed major grid passes
+through the midpoints of the actual columns or rows, not the cell borders.
+Cell outlines remain part of the marks. Independent and cross-panel grids
+keep their own source positions on the Heatmap's final plot area, without
+snapping to the target cells or changing their allocation. The usual
+pre-mark paint order means opaque fills can cover the grid.
+
 Borrowed sources include primary numeric, temporal or categorical panel axes
 (`Axis::from_panel(path, AxisRef::X | AxisRef::Y)`) plus ordinary numeric and
 temporal secondary panel axes (`AxisRef::secondary(side, index)`, converted or
@@ -4144,8 +4160,8 @@ prefixed diagnostics reject temporal or categorical `GridLines::minor` (primary
 or secondary), `GridLines::minor` without enabled numeric `MinorTicks` (even
 when hidden), temporal options on non-temporal secondary axes, numeric exact
 ticks or nonlinear numeric scales on temporal secondary axes, floating axes,
-faceted or non-Cartesian target Plots, specialized grid families (`Heatmap`,
-`Matrix`, `Marginal`, `Beeswarm`, `Waterfall`, `Drawing`), non-root `PanelPath`
+faceted or non-Cartesian target Plots, unsupported specialized grid families
+(`Matrix`, `Marginal`, `Beeswarm`, `Waterfall`, `Drawing`), non-root `PanelPath`
 on a standalone `Plot`, non-Canvas intermediate steps, subpaths into non-Canvas
 panels (facets, matrix cells or marginal regions), inset steps without a
 preceding placed Plot, missing inset declaration slots, non-Plot inset parents,
@@ -5328,9 +5344,11 @@ specified/fit reflow, natural and minimum label widths including frozen minor
 scaled coordinates, and major/minor label-overlap rejection without retaining
 supplier callbacks. Missing and non-projectable primary or secondary sources
 report addressed diagnostics naming the `Axis::from_panel` path and reference.
-Floating and `projection_from`-qualified standalone axis placements, flat image
-bases, unknown/covered/non-Plot/non-ordinary/faceted/non-Cartesian sources and
-specialized grids are rejected with explicit errors, and portable
+Heatmap primary copies use the winning column and row edges under the
+same borrowed-axis contract as live panels. Floating and
+`projection_from`-qualified standalone axis placements, flat image bases,
+unknown or covered paths, non-Plot, faceted or non-Cartesian sources and
+other specialized grids are rejected with explicit errors. Portable
 independent-axis placement recipes explicitly reject pending the unified 36a
 declaration codec. `GridLines` remains a Plot component.
 

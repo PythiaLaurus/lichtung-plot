@@ -1280,7 +1280,7 @@ fn plot_component_rail_reflows_nested_responsive_group_in_nested_canvas(
 
 use lichtung_plot::layout::{LayoutNode, LayoutReport, LayoutRole};
 
-fn nodes_by_role(report: &LayoutReport, role: LayoutRole) -> Vec<&LayoutNode> {
+pub(super) fn nodes_by_role(report: &LayoutReport, role: LayoutRole) -> Vec<&LayoutNode> {
     fn visit<'a>(node: &'a LayoutNode, role: LayoutRole, out: &mut Vec<&'a LayoutNode>) {
         if node.role() == role {
             out.push(node);
@@ -1708,7 +1708,7 @@ fn plot_component_axis_rails_share_both_endpoint_margins() -> lichtung_plot::Res
     Ok(())
 }
 
-fn rail_tick(
+pub(super) fn rail_tick(
     frame: &lichtung_plot::elements::PickFrame,
     owner: &PanelPath,
     point: (f64, f64),

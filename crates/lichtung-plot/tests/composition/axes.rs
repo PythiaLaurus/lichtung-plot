@@ -1,3 +1,5 @@
+mod heatmap;
+
 use lichtung_plot::{
     coordinates::{Axis, AxisInterval, AxisOptions, AxisRef, AxisTick, MajorTicks, TickGeneration},
     layout::{GridCellState, LayoutNode, LayoutReport, LayoutRole, PanelPath},

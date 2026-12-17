@@ -12,6 +12,59 @@ use crate::Error;
 // Split the existing 4px label separation across the two neighboring cells.
 pub(crate) const LABEL_CLEARANCE: f64 = 2.0;
 
+/// Producer tracks tile the full span in source order. Each pair is
+/// low-to-high, even for rows ordered from the top of the panel down.
+fn track_span(cells: &[(f64, f64)]) -> Option<(f64, f64)> {
+    let (first, last) = (cells.first()?, cells.last()?);
+    Some((first.0.min(last.0), first.1.max(last.1)))
+}
+
+impl super::Axis {
+    pub(super) fn reproject_cells(
+        &self,
+        panel: crate::layout::PixelRect,
+        side: AxisSide,
+    ) -> Option<impl Iterator<Item = (f64, f64)> + '_> {
+        let cells = self.assigned_cells.as_deref()?;
+        let (start, end) = track_span(cells)?;
+        let (origin, length) = match side {
+            AxisSide::Bottom => (panel.x0, panel.width()),
+            AxisSide::Left => (panel.y0, panel.height()),
+        };
+        let project = move |edge| origin + (edge - start) / (end - start) * length;
+        Some(cells.iter().map(move |&(a, b)| (project(a), project(b))))
+    }
+}
+
+/// Invert the assigned-cell fit for a frozen ruler. Sparse labels may
+/// extend to the midpoint between selected neighbors, just as in assign().
+pub(super) fn assigned_label_span(
+    selection: &crate::coordinates::CategoryLabelSelection,
+    cells: &[(f64, f64)],
+    mut extent: impl FnMut(usize) -> Result<f64, Error>,
+) -> Result<f64, Error> {
+    let Some((start, end)) = track_span(cells) else {
+        return Ok(0.);
+    };
+    let mut span = 0.0_f64;
+    let mut previous: Option<(f64, f64)> = None;
+    for index in selection.indices(cells.len()) {
+        let (a, b) = cells[index];
+        let need = extent(index)? * (end - start);
+        if selection.is_all() {
+            span = span.max(need / (b - a));
+        } else {
+            let center = f64::midpoint(a, b);
+            span = span.max(need / (2. * (center - start).min(end - center)));
+            if let Some((other, other_need)) = previous {
+                span = span.max(need.max(other_need) / (center - other).abs());
+            }
+            previous = Some((center, need));
+        }
+    }
+    crate::layout::kernel::required_length(span)
+}
+
 /// Uniform-category hard span from selected neighbors; full scientific count stays intact.
 pub(crate) fn category_label_span(
     selection: &crate::coordinates::CategoryLabelSelection,
