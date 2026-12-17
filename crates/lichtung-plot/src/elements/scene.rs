@@ -2609,7 +2609,11 @@ impl Element {
     #[must_use]
     pub fn properties(&self) -> crate::elements::ElementProperties {
         if let Some(env) = &self.closed_env {
-            return env.properties.clone();
+            let mut properties = env.properties.clone();
+            if self.get_at().is_some() {
+                properties.record.placement_offset = self.offset;
+            }
+            return properties;
         }
         crate::elements::ops::element_own_properties(self, self.local_record())
     }
@@ -3465,6 +3469,21 @@ pub(crate) struct AuthoredLayer {
 }
 
 impl AuthoredLayer {
+    pub(crate) fn validate_panel_placement(&self) -> Result<()> {
+        if let Some(element) = self.panel_annotation() {
+            if element.at.is_some()
+                || element.anchor.is_some()
+                || element.transform.is_some()
+                || self.transform.is_some()
+            {
+                return Err(Error::Data(
+                    "panel annotation already has a TextPosition; at, anchor and transform conflict with it. Use offset for a CSS shift or TextLayout for a text anchor".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn panel_annotation(&self) -> Option<&Element> {
         match self.elements.as_slice() {
             [element] if element.get_at().is_some() => Some(element),

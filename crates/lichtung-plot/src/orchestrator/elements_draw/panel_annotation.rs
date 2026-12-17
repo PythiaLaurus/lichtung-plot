@@ -104,7 +104,7 @@ pub(super) fn projected(
         text
     };
     panel_text::measure_block(
-        position,
+        element,
         text,
         panel,
         coordinates,
@@ -180,6 +180,7 @@ impl Batch {
         theme: &TextRequestContext<'_, '_>,
         scope: &FitScope,
     ) -> Result<Option<&PlotTextAnnotationPlan>, PlanError> {
+        layer.validate_panel_placement()?;
         let text = element.kind.declared_text().expect("panel annotation");
         let appearance = text.appearance(element.text_role(theme));
         let mut size = appearance.theme.get_font_size();

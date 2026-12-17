@@ -183,7 +183,7 @@ pub(crate) fn measure(
         .then(|| resolve::resolve(position, reference, theme))
         .transpose()?;
     measure_block(
-        position,
+        element,
         text,
         reference.layout.projection.panel_box(),
         coordinates,
@@ -198,7 +198,7 @@ pub(crate) fn measure(
     reason = "one annotation transaction resolves its actual reference, complete policy, measured transform and collision footprint"
 )]
 pub(crate) fn measure_block(
-    position: &TextPosition,
+    element: &crate::elements::Element,
     text: &crate::Text,
     panel: PixelRect,
     axes: Option<[ReferenceAxis; 2]>,
@@ -206,6 +206,7 @@ pub(crate) fn measure_block(
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
 ) -> Result<PlotTextAnnotationPlan, PlanError> {
+    let position = element.get_at().expect("panel annotation");
     let mut directional = *theme;
     let appearance = text.appearance(&theme.typography.annotations.panel_text);
     let corner = position.as_corner();
@@ -275,9 +276,17 @@ pub(crate) fn measure_block(
         .instructions()
         .anchor
         .unwrap_or_else(|| corner.map_or_else(TextAnchor::center, corner_anchor));
+    // The element offset is in page CSS pixels, independent of any rotated
+    // text-local offset. Shift the projected reference before quantization,
+    // containment and collision testing, never the scientific coordinates.
+    let mut point = reference.point(panel);
+    if let Some((dx, dy)) = element.offset {
+        point.x += dx;
+        point.y -= dy;
+    }
     let placement = crate::layout::text::placement::at(
         &text_plan,
-        reference.point(panel),
+        point,
         anchor,
         0.0,
         false,

@@ -27,7 +27,8 @@ fn panel_note_owns_the_selected_text_and_retires_on_replacement() -> Result<()> 
     let note = plot.element_ref(ElementQuery::children(&layer).role(ElementRole::Text))?;
     let frame = plot.render_for_picking()?;
     let out = frame.output();
-    let metrics = out.text_metrics(TextTarget::panel_annotation(0))?;
+    let slot = || TextTarget::panel_annotation(0);
+    let metrics = out.text_metrics(slot())?;
     assert_eq!(metrics, out.text_metrics(&note)?);
     assert_eq!(metrics, out.text_metrics(&layer)?);
     let piece = out.drawn_element(&note)?;
@@ -41,17 +42,50 @@ fn panel_note_owns_the_selected_text_and_retires_on_replacement() -> Result<()> 
     assert_eq!(picked.layer_slot(), Some(LayerSlot::Added(0)));
     assert!(picked.source_rows().is_none() && picked.member_key().is_none());
     let b = metrics.visible_bounds().unwrap();
-    let mut hit = false;
+    let mut hit = None;
     for x in 0..32 {
         let point = (b.left() + f64::from(x) + 0.5, b.top() + b.height() / 2.);
         if frame.hit_test(point)?.iter().any(|h| {
             h.element().and_then(|e| e.reference()) == Some(&note) && h.source_rows().is_none()
         }) {
-            hit = true;
+            hit = Some(point);
             break;
         }
     }
-    assert!(hit);
+    let hit = hit.expect("glyph hit");
+    let displacement = (11., 13.);
+    let moved = plot.clone().edit_elements(
+        [note.clone()],
+        [ElementEdit::placement_offset(displacement)?],
+    )?;
+    let shifted = moved.render_for_picking()?;
+    let ink = shifted
+        .output()
+        .text_metrics(&note)?
+        .visible_bounds()
+        .unwrap();
+    assert_eq!((ink.left() - b.left(), ink.top() - b.top()), displacement);
+    assert_eq!(
+        shifted.output().drawn_element(&note)?.ink_bounds(),
+        Some(ink)
+    );
+    assert!(shifted
+        .hit_test((hit.0 + 11., hit.1 + 13.))?
+        .iter()
+        .any(|h| h.element().and_then(|e| e.reference()) == Some(&note)));
+    let snapshot = moved.read_element(&note)?;
+    assert_eq!(
+        snapshot.properties().placement_offset()?,
+        Some(displacement)
+    );
+    let changed = snapshot.get_element().unwrap().clone().offset(33., 12.)?;
+    assert_eq!(changed.properties().placement_offset()?, Some((33., 12.)));
+    let q = chart().add(changed)?.render()?;
+    let actual = q.text_metrics(slot())?.visible_bounds().unwrap();
+    assert_eq!(
+        (actual.left() - b.left(), actual.top() - b.top()),
+        (33., 12.)
+    );
     let edited = plot.edit_elements([note.clone()], [ElementEdit::text("new")])?;
     let changed = edited.render()?;
     assert!(
@@ -67,10 +101,7 @@ fn panel_note_owns_the_selected_text_and_retires_on_replacement() -> Result<()> 
         .edit_elements([note.clone()], [ElementEdit::visible(false)])?
         .render_for_picking()?;
     assert!(hidden.output().text_metrics(&note)?.is_hidden());
-    assert!(hidden
-        .output()
-        .text_metrics(TextTarget::panel_annotation(0))?
-        .is_hidden());
+    assert!(hidden.output().text_metrics(slot())?.is_hidden());
     assert!(!hidden
         .elements()
         .iter()
@@ -83,6 +114,34 @@ fn panel_note_owns_the_selected_text_and_retires_on_replacement() -> Result<()> 
         String::from_utf8_lossy(&replay.encode(Format::svg().preserve_text(true))?)
             .contains("source Ω")
     );
+    Ok(())
+}
+
+#[test]
+fn panel_note_rejects_a_second_position_on_attachment_or_placement() -> Result<()> {
+    use lichtung_plot::{coordinates::Transform2D, layout::Anchor};
+    let plot = chart().text_annotation(PlotTextAnnotation::new(DataAreaCorner::TopLeft, "note")?);
+    let layer = plot.element_ref(LayerSlot::Added(0))?;
+    let note = plot.element_ref(ElementQuery::children(&layer))?;
+    let snapshot = plot.read_element(&note)?;
+    let el = snapshot.get_element().unwrap();
+    let base = chart().render()?;
+    for bad in [
+        el.clone().at((4., 3.), Transform2D::data())?,
+        el.clone().anchor(Anchor::BottomRight),
+        el.clone().transform(Transform2D::panel()),
+    ] {
+        assert!(chart()
+            .add(bad.clone())
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("TextPosition"));
+        assert!(base.compose([Placement::at(bad, (0., 0.))?]).is_err());
+    }
+    assert!(plot
+        .edit_elements([note], [ElementEdit::transform(Transform2D::data())])
+        .is_err());
     Ok(())
 }
 
@@ -152,6 +211,7 @@ fn panel_note_mixed_reference_borrows_only_real_axes() -> Result<()> {
     let donor = chart().text_annotation(PlotTextAnnotation::at(position, "mixed")?);
     let layer = donor.element_ref(LayerSlot::Added(0))?;
     let snapshot = donor.read_element(&donor.element_ref(ElementQuery::children(&layer))?)?;
+    let snapshot = snapshot.get_element().unwrap().clone().offset(11., 13.)?;
     assert!(Plot::drawing().add(snapshot.clone())?.render().is_err());
     Plot::drawing()
         .size(480, 320)
@@ -166,7 +226,7 @@ fn panel_note_mixed_reference_borrows_only_real_axes() -> Result<()> {
         .text_metrics(TextTarget::panel_annotation(0))?
         .visible_bounds()
         .unwrap();
-    assert!((ink.left() + ink.width() / 2. - point.0).abs() < 3.);
+    assert!((ink.left() + ink.width() / 2. - point.0 - 11.).abs() < 3.);
     let base = host.render()?;
     let area = base
         .layout_report()?
@@ -412,6 +472,19 @@ fn panel_note_hidden_slot_does_not_collide_or_renumber_the_next_note() -> Result
     assert!(plot.render().is_err());
     let first = plot.element_ref(LayerSlot::Added(0))?;
     let second = plot.element_ref(LayerSlot::Added(1))?;
+    let separated = plot.clone().edit_elements(
+        [second.clone()],
+        [ElementEdit::placement_offset((0., 42.))?],
+    )?;
+    let visible = separated.render()?;
+    let top = |slot| -> Result<_> {
+        Ok(visible
+            .text_metrics(TextTarget::panel_annotation(slot))?
+            .visible_bounds()
+            .unwrap()
+            .top())
+    };
+    assert!((top(1)? - top(0)? - 42.).abs() < 0.002);
     let hidden = plot.edit_elements([first], [ElementEdit::visible(false)])?;
     let out = hidden.render()?;
     assert!(out

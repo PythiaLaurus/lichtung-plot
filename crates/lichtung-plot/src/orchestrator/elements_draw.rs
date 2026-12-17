@@ -2886,6 +2886,7 @@ fn prepare_standalone_authored_layer(
             members = MemberOverrides::new(host, None);
         }
     }
+    layer.validate_panel_placement()?;
     let (frozen, collector, _) = crate::layout::kernel::plan_root_with_options(
         request_size,
         false,
