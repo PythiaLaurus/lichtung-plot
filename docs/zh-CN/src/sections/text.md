@@ -439,6 +439,45 @@ Presentation MathML 时也可以在根元素写 `<math dir="rtl">`。
 此时数学后标排在基字左侧，矩阵第一列排在最右侧，行仍从上到下。
 根式需要字体提供能向左接横线的根号字形，缺少时测量会报告缺失的构件。
 
+### 复用图内文字声明
+
+面板标注是真实的 `Element` 声明，不是已绘字形的快照。从它所属的附加层读回后，
+`get_at()` 返回原始作者设定的 `TextPosition`，保留数据、面板比例或整图比例参照。
+它不会从墨迹或包围盒推断位置；没有作者 `TextPosition` 的元素（包括普通的
+`.at(...)` 布局锚点）返回 `None`。标注层不添加观测行，同次拾取也不报告来源行。
+
+```python
+from lichtung_plot import Drawing, Element, scatter
+from lichtung_plot.coordinates import DataCoordinate
+from lichtung_plot.elements import ElementRole
+from lichtung_plot.text import TextCoordinate, TextPosition, TextTarget
+
+position = TextPosition.coordinates(
+    x=TextCoordinate.data(DataCoordinate.numeric(1.5)),
+    y=TextCoordinate.data_area_fraction(0.75),
+)
+plot = scatter(x=[1, 2], y=[3, 4]).size(480, 320).text_annotation(position, "release")
+ref = plot.element_ref(parent=plot.element_ref(0), role=ElementRole.TEXT)
+note = plot.read_element(ref)
+assert note.get_at() == position
+assert Element.text("placed").at((1, 2), transform="data").get_at() is None
+
+out = plot.render()
+assert out.text_metrics(ref) == out.text_metrics(TextTarget.element(ref)) == out.text_metrics(
+    TextTarget.panel_annotation(0)
+)
+
+# 重新挂接会产生新声明身份，并在新宿主中重新度量。
+host = Drawing().size(480, 320).x_limits(0, 2).add(note)
+moved = host.element_ref(parent=host.element_ref(0), role=ElementRole.TEXT)
+reused = host.render()
+assert reused.text_metrics(moved) == reused.text_metrics(TextTarget.panel_annotation(0))
+frozen = reused.drawn_element(moved)  # 同次冻结裁剪墨迹，不重新度量
+```
+
+冻结后的 `Output` 保留本次度量的文字和提取的墨迹；读回或重新挂接声明不会改写
+先前输出，也不会在另一宿主中复用它原来的布局。
+
 ### 参照、锚点与局部适配
 
 PlotTextAnnotation::new 将注释放到角落；`at` 接收类型化的 Data／Panel／Figure 参照。

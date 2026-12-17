@@ -619,7 +619,15 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   use `scale.component(i)`; its formula belongs to the whole scale.
 - `TextTarget::panel_annotation(i)` uses the zero-based declaration order
   of `PlotTextAnnotation` in its Plot, including hidden declarations.
-  Figure-relative coordinates still belong to that Plot's panel.
+  Figure-relative coordinates still belong to that Plot's panel. The mounted
+  note is an `ElementRole::Text` declaration under that added layer.
+  `TextTarget::panel_annotation(i)`, its owned `ElementRef` (or an eligible
+  layer ref with one text declaration, counting hidden siblings) and
+  `TextTarget::Element(ref)` address the same frozen occurrence and measured
+  placement, including hidden notes. `Element::get_at()` reads the stored
+  `TextPosition`, not the rendered ink or a placement anchor. Reading and
+  reattaching to another host creates fresh declaration identity and measures
+  anew; older frozen outputs retain their own metrics, bounds and extracted ink.
 - `TextTarget::value_explanation()` selects the panel's actual common block
   for Heatmap cells, Coefficient estimates or eligible Waterfall totals.
   A shared color guide's explanation is independent of local cell blocks.

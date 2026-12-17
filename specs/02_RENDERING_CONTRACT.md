@@ -506,6 +506,18 @@ panel-fraction or owning-output-fraction references. Raw category/series keys
 resolve against actual axes and native track centers. Multiple notes may share
 a corner if their actual footprints do not conflict or overlap is explicitly allowed.
 The existing single-panel/facet applicability restrictions remain.
+Mounted panel notes are reusable authored text `Element` declarations in added
+layers, not drawn snapshots or observations. `Element::get_at()` returns the
+declaration's stored `TextPosition` exactly (including mixed data/panel/figure
+references or a corner); it never infers a position from geometry, ink, a
+bounding box or placement anchors, and returns `None` otherwise. Reading,
+copying or re-adding the declaration does not measure or create source rows;
+same-frame picks of a note report no source rows or member key. Each actual
+render measures the declaration in its host, and one `Output` freezes that
+measurement so `TextTarget::panel_annotation(i)`, `TextTarget::Element(ref)`
+and an eligible unique-text layer ref address the same frozen occurrence for
+metrics, picking and frozen extraction. Earlier outputs keep their own
+measured results.
 
 Automatically sourced names still default to `Labels::humanized()`. Public
 `Labels::resolve(&self, raw: &str) -> Result<String>` uses the same alias-first,

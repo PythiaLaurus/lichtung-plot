@@ -504,6 +504,49 @@ column is on the right. Rows still run from top to bottom. A square root
 needs a font with a right-to-left radical that joins the bar on its left.
 If the font lacks that glyph, measurement reports the missing construction.
 
+### Reuse an in-figure text declaration
+
+A panel note is a real `Element` declaration, not a snapshot of drawn glyphs.
+Read it back from its added layer; `get_at()` returns the exact authored
+`TextPosition`, including data, panel-fraction or figure-fraction references.
+It never infers a position from ink or a bounding box, and elements without an
+authored `TextPosition` (including ordinary `.at(...)` placement anchors)
+return `None`. The mounted note layer adds no observation rows, so same-frame
+picks report no source rows.
+
+```python
+from lichtung_plot import Drawing, Element, scatter
+from lichtung_plot.coordinates import DataCoordinate
+from lichtung_plot.elements import ElementRole
+from lichtung_plot.text import TextCoordinate, TextPosition, TextTarget
+
+position = TextPosition.coordinates(
+    x=TextCoordinate.data(DataCoordinate.numeric(1.5)),
+    y=TextCoordinate.data_area_fraction(0.75),
+)
+plot = scatter(x=[1, 2], y=[3, 4]).size(480, 320).text_annotation(position, "release")
+ref = plot.element_ref(parent=plot.element_ref(0), role=ElementRole.TEXT)
+note = plot.read_element(ref)
+assert note.get_at() == position
+assert Element.text("placed").at((1, 2), transform="data").get_at() is None
+
+out = plot.render()
+assert out.text_metrics(ref) == out.text_metrics(TextTarget.element(ref)) == out.text_metrics(
+    TextTarget.panel_annotation(0)
+)
+
+# Reattaching creates a new declaration identity and measures in the new host.
+host = Drawing().size(480, 320).x_limits(0, 2).add(note)
+moved = host.element_ref(parent=host.element_ref(0), role=ElementRole.TEXT)
+reused = host.render()
+assert reused.text_metrics(moved) == reused.text_metrics(TextTarget.panel_annotation(0))
+frozen = reused.drawn_element(moved)  # same-run clipped ink, without remeasurement
+```
+
+The frozen `Output` retains its measured text and extracted ink; reading or
+reattaching the declaration does not rewrite that earlier output or reuse its
+layout in another host.
+
 ### References, anchors and local adaptation
 
 PlotTextAnnotation::new anchors to a corner. `at` instead accepts typed
