@@ -2018,7 +2018,7 @@ pub(crate) fn measure_standalone_scientific_layer(
         is_facet_panel: false,
         root_size,
         projection: projection.clone(),
-        pick_collector: None,
+        pick_collector: operation.pick_collector.clone(),
         drawn_collector: Arc::new(std::sync::Mutex::new(
             crate::elements::drawn::DrawnCollector::new(),
         )),

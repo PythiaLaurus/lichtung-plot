@@ -441,6 +441,31 @@ pub(crate) struct CompactScatterBatch {
 }
 
 impl CompactScatterBatch {
+    fn member(&self, index: usize) -> Option<MemberSpan> {
+        let read = |ids: &Option<Box<[u32]>>| {
+            ids.as_ref()
+                .map(|ids| ids[index])
+                .filter(|&id| id != u32::MAX)
+        };
+        let row_slot = read(&self.row_slots);
+        let row_id = self
+            .row_ids
+            .as_ref()
+            .map(|ids| ids[index])
+            .filter(|&id| id != usize::MAX);
+        let group_id = read(&self.group_ids);
+        let member_id = read(&self.member_ids);
+        (row_slot.is_some() || row_id.is_some() || group_id.is_some() || member_id.is_some())
+            .then_some(MemberSpan {
+                start: 0,
+                end: 0,
+                row_slot,
+                row_id,
+                group_id,
+                member_id,
+            })
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "fallibly allocates and interns points, row slots, row ids, groups, and members in one pass"
@@ -687,61 +712,75 @@ impl IndexedDrawnOps {
                 }
             }
             acc.into_iter()
-                .map(|(k, v)| (k, v.into_boxed_slice()))
+                .map(|(k, mut v)| {
+                    // An indexed lookup must interleave batches and ordinary
+                    // operations exactly as a scan of the same row would.
+                    if v.len() > 1
+                        && !self.scatter_batches.is_empty()
+                        && !self.member_spans.is_empty()
+                    {
+                        v.sort_unstable_by_key(|&(scatter, container, point)| {
+                            let i = container as usize;
+                            if scatter {
+                                (self.scatter_batches[i].before_op, false, i, point)
+                            } else {
+                                (self.member_spans[i].start as usize, true, i, point)
+                            }
+                        });
+                    }
+                    (k, v.into_boxed_slice())
+                })
                 .collect()
         })
     }
 
-    /// Reconstruct the complete balanced `DrawOp` stream for this declaration lazily.
-    pub(crate) fn materialize_all(&self) -> Vec<DrawOp> {
-        let use_per_op_scopes = !self.op_scopes.is_empty();
-        if !use_per_op_scopes && self.scatter_batches.is_empty() {
-            let mut inner = Vec::new();
-            for range in &self.op_ranges {
-                let s = range.start as usize;
-                let e = (range.end as usize).min(self.ops.len());
-                if s < e {
-                    inner.extend(self.ops[s..e].iter().cloned());
-                }
-            }
-            return wrap_with_scope_chain(&self.scopes, self.ancestor_scope, inner);
-        }
+    /// Materialize scopes and member ranges together. Never attribute an
+    /// untagged operation using a neighbouring entry's palette or op order.
+    pub(crate) fn materialize_all(&self) -> Result<FragmentStream> {
         let mut emitter = ScopedOpEmitter::new(&self.scopes);
         let mut batches = self.scatter_batches.iter().peekable();
-        let push_batch = |emitter: &mut ScopedOpEmitter<'_>, batch: &CompactScatterBatch| {
-            let st_outline = scatter_outline_stroke(&batch.style);
-            let r_f = f64::from(batch.style.radius);
-            for &pt in batch.points.iter() {
-                if let Some(op) = scatter_point_to_draw_op_cached(
-                    pt,
-                    &batch.style,
-                    r_f,
-                    st_outline.as_ref(),
-                    self.root_height,
-                ) {
-                    emitter.push(batch.scope, op);
+        let mut spans = self.member_spans.iter().peekable();
+        let push_batch =
+            |emitter: &mut ScopedOpEmitter<'_>, batch: &CompactScatterBatch| -> Result<()> {
+                let outline = scatter_outline_stroke(&batch.style);
+                for (index, &pt) in batch.points.iter().enumerate() {
+                    crate::operation::check()?;
+                    if let Some(op) = scatter_point_to_draw_op_cached(
+                        pt,
+                        &batch.style,
+                        f64::from(batch.style.radius),
+                        outline.as_ref(),
+                        self.root_height,
+                    ) {
+                        emitter.push(batch.scope, op, batch.member(index))?;
+                    }
                 }
-            }
-        };
+                Ok(())
+            };
         for range in &self.op_ranges {
-            let s = range.start as usize;
-            let e = (range.end as usize).min(self.ops.len());
-            for idx in s..e {
+            let end = (range.end as usize).min(self.ops.len());
+            for idx in range.start as usize..end {
+                crate::operation::check()?;
                 while let Some(batch) = batches.next_if(|b| b.before_op <= idx) {
-                    push_batch(&mut emitter, batch);
+                    push_batch(&mut emitter, batch)?;
                 }
-                let scope = if use_per_op_scopes {
-                    self.op_scopes.get(idx).copied().flatten()
-                } else {
-                    self.ancestor_scope
-                };
-                emitter.push(scope, self.ops[idx].clone());
+                while spans.next_if(|span| span.end as usize <= idx).is_some() {}
+                let span = spans
+                    .peek()
+                    .filter(|s| s.start as usize <= idx)
+                    .map(|s| **s);
+                let scope = self
+                    .op_scopes
+                    .get(idx)
+                    .copied()
+                    .unwrap_or(self.ancestor_scope);
+                emitter.push(scope, self.ops[idx].clone(), span)?;
             }
         }
         for batch in batches {
-            push_batch(&mut emitter, batch);
+            push_batch(&mut emitter, batch)?;
         }
-        emitter.finish()
+        Ok(emitter.finish())
     }
 
     /// True if at least one emitted op or scatter point belongs to `selection`.
@@ -809,192 +848,82 @@ impl IndexedDrawnOps {
         }
     }
 
-    /// Lazily reconstruct balanced `DrawOp`s for `selection`, preserving exact draw / pass-major
-    /// order and complete nested clip/composite scopes. Returns `None` if no item matches.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "handles indexed RowId fast path and linear RowSlot/Group/Member extraction uniformly"
-    )]
-    pub(crate) fn extract_member(&self, selection: &ElementSelection) -> Option<Vec<DrawOp>> {
-        let use_per_op_scopes = !self.op_scopes.is_empty();
+    /// The same emitter records selected member identities in the final
+    /// balanced stream. Preserve indexed row lookup for large captures.
+    pub(crate) fn extract_member(&self, selection: &ElementSelection) -> Result<FragmentStream> {
         let mut emitter = ScopedOpEmitter::new(&self.scopes);
-        let mut matched = false;
-
-        let push_span = |emitter: &mut ScopedOpEmitter<'_>, span: &MemberSpan| {
-            let s = span.start as usize;
-            let e = (span.end as usize).min(self.ops.len());
-            if use_per_op_scopes {
-                for idx in s..e {
-                    let scope = self.op_scopes.get(idx).copied().flatten();
-                    emitter.push(scope, self.ops[idx].clone());
-                }
-            } else if s < e {
-                emitter.ensure_scope(self.ancestor_scope);
-                emitter.out.extend(self.ops[s..e].iter().cloned());
+        let push_span = |emitter: &mut ScopedOpEmitter<'_>, span: &MemberSpan| -> Result<()> {
+            for idx in span.start as usize..(span.end as usize).min(self.ops.len()) {
+                crate::operation::check()?;
+                let scope = self
+                    .op_scopes
+                    .get(idx)
+                    .copied()
+                    .unwrap_or(self.ancestor_scope);
+                emitter.push(scope, self.ops[idx].clone(), Some(*span))?;
             }
+            Ok(())
         };
-
-        match selection {
-            ElementSelection::RowId(target) if self.total_member_items() > 1024 => {
-                let hits = self.get_or_build_row_id_index().get(target)?;
-                for &(is_scatter, c_idx, p_idx) in hits {
-                    if is_scatter {
-                        let batch = &self.scatter_batches[c_idx as usize];
-                        let pt = batch.points[p_idx as usize];
-                        if let Some(op) =
-                            scatter_point_to_draw_op(pt, &batch.style, self.root_height)
-                        {
-                            emitter.push(batch.scope, op);
-                            matched = true;
-                        }
-                    } else {
-                        let span = &self.member_spans[c_idx as usize];
-                        push_span(&mut emitter, span);
-                        matched = true;
-                    }
-                }
-            }
-            ElementSelection::RowId(target) => {
-                for span in &self.member_spans {
-                    if span.row_id == Some(*target) {
-                        push_span(&mut emitter, span);
-                        matched = true;
-                    }
-                }
-                for batch in &self.scatter_batches {
-                    let Some(ids) = &batch.row_ids else { continue };
-                    let mut st_cache = None;
-                    let r_f = f64::from(batch.style.radius);
-                    for (p_idx, &id) in ids.iter().enumerate() {
-                        if id == *target {
-                            let st = st_cache
-                                .get_or_insert_with(|| scatter_outline_stroke(&batch.style));
-                            if let Some(op) = scatter_point_to_draw_op_cached(
-                                batch.points[p_idx],
+        if let ElementSelection::RowId(target) = selection {
+            if self.total_member_items() > 1024 {
+                if let Some(hits) = self.get_or_build_row_id_index().get(target) {
+                    for &(scatter, container, point) in hits {
+                        crate::operation::check()?;
+                        if scatter {
+                            let batch = &self.scatter_batches[container as usize];
+                            let i = point as usize;
+                            if let Some(op) = scatter_point_to_draw_op(
+                                batch.points[i],
                                 &batch.style,
-                                r_f,
-                                st.as_ref(),
                                 self.root_height,
                             ) {
-                                emitter.push(batch.scope, op);
-                                matched = true;
+                                emitter.push(batch.scope, op, batch.member(i))?;
                             }
+                        } else {
+                            push_span(&mut emitter, &self.member_spans[container as usize])?;
                         }
                     }
                 }
+                return Ok(emitter.finish());
             }
-            ElementSelection::RowSlot(target) => {
-                let t32 = u32::try_from(*target).ok()?;
-                if t32 == u32::MAX {
-                    return None;
-                }
-                let mut spans = self
-                    .member_spans
-                    .iter()
-                    .filter(|s| s.row_slot == Some(t32))
-                    .peekable();
-                for batch in &self.scatter_batches {
-                    while let Some(span) =
-                        spans.next_if(|span| (span.start as usize) < batch.before_op)
-                    {
-                        push_span(&mut emitter, span);
-                        matched = true;
-                    }
-                    let Some(slots) = &batch.row_slots else {
-                        continue;
-                    };
-                    let mut st_cache = None;
-                    let r_f = f64::from(batch.style.radius);
-                    for (p_idx, &slot) in slots.iter().enumerate() {
-                        if slot == t32 {
-                            let st = st_cache
-                                .get_or_insert_with(|| scatter_outline_stroke(&batch.style));
-                            if let Some(op) = scatter_point_to_draw_op_cached(
-                                batch.points[p_idx],
-                                &batch.style,
-                                r_f,
-                                st.as_ref(),
-                                self.root_height,
-                            ) {
-                                emitter.push(batch.scope, op);
-                                matched = true;
-                            }
-                        }
-                    }
-                }
-                for span in spans {
-                    push_span(&mut emitter, span);
-                    matched = true;
-                }
+        }
+        let matches = |span: &MemberSpan| match selection {
+            ElementSelection::RowId(id) => span.row_id == Some(*id),
+            ElementSelection::RowSlot(slot) => span.row_slot.is_some_and(|i| i as usize == *slot),
+            ElementSelection::Member(key) => span
+                .member_id
+                .is_some_and(|id| self.member_palette.get(id as usize) == Some(key)),
+            ElementSelection::Group(key) => span
+                .group_id
+                .is_some_and(|id| self.group_palette.get(id as usize) == Some(key)),
+        };
+        let mut spans = self.member_spans.iter().filter(|s| matches(s)).peekable();
+        for batch in &self.scatter_batches {
+            while let Some(span) = spans.next_if(|s| (s.start as usize) < batch.before_op) {
+                push_span(&mut emitter, span)?;
             }
-            ElementSelection::Group(target) => {
-                let gid =
-                    u32::try_from(self.group_palette.iter().position(|g| g == target)?).ok()?;
-                for span in &self.member_spans {
-                    if span.group_id == Some(gid) {
-                        push_span(&mut emitter, span);
-                        matched = true;
-                    }
-                }
-                for batch in &self.scatter_batches {
-                    let Some(ids) = &batch.group_ids else {
-                        continue;
-                    };
-                    let mut st_cache = None;
-                    let r_f = f64::from(batch.style.radius);
-                    for (p_idx, &id) in ids.iter().enumerate() {
-                        if id == gid {
-                            let st = st_cache
-                                .get_or_insert_with(|| scatter_outline_stroke(&batch.style));
-                            if let Some(op) = scatter_point_to_draw_op_cached(
-                                batch.points[p_idx],
-                                &batch.style,
-                                r_f,
-                                st.as_ref(),
-                                self.root_height,
-                            ) {
-                                emitter.push(batch.scope, op);
-                                matched = true;
-                            }
-                        }
-                    }
-                }
-            }
-            ElementSelection::Member(target) => {
-                let mid =
-                    u32::try_from(self.member_palette.iter().position(|m| m == target)?).ok()?;
-                for span in &self.member_spans {
-                    if span.member_id == Some(mid) {
-                        push_span(&mut emitter, span);
-                        matched = true;
-                    }
-                }
-                for batch in &self.scatter_batches {
-                    let Some(ids) = &batch.member_ids else {
-                        continue;
-                    };
-                    let mut st_cache = None;
-                    let r_f = f64::from(batch.style.radius);
-                    for (p_idx, &id) in ids.iter().enumerate() {
-                        if id == mid {
-                            let st = st_cache
-                                .get_or_insert_with(|| scatter_outline_stroke(&batch.style));
-                            if let Some(op) = scatter_point_to_draw_op_cached(
-                                batch.points[p_idx],
-                                &batch.style,
-                                r_f,
-                                st.as_ref(),
-                                self.root_height,
-                            ) {
-                                emitter.push(batch.scope, op);
-                                matched = true;
-                            }
-                        }
-                    }
+            let mut outline = None;
+            for (i, &pt) in batch.points.iter().enumerate() {
+                crate::operation::check()?;
+                let Some(member) = batch.member(i).filter(matches) else {
+                    continue;
+                };
+                let outline = outline.get_or_insert_with(|| scatter_outline_stroke(&batch.style));
+                if let Some(op) = scatter_point_to_draw_op_cached(
+                    pt,
+                    &batch.style,
+                    f64::from(batch.style.radius),
+                    outline.as_ref(),
+                    self.root_height,
+                ) {
+                    emitter.push(batch.scope, op, Some(member))?;
                 }
             }
         }
-        matched.then(|| emitter.finish())
+        for span in spans {
+            push_span(&mut emitter, span)?;
+        }
+        Ok(emitter.finish())
     }
 }
 
@@ -1042,28 +971,11 @@ fn push_scope_close(out: &mut Vec<DrawOp>, kind: &ScopeKind) {
     }
 }
 
-fn wrap_with_scope_chain(
-    scopes: &[ScopeNode],
-    head: Option<u32>,
-    inner: Vec<DrawOp>,
-) -> Vec<DrawOp> {
-    if head.is_none() || inner.is_empty() {
-        return inner;
-    }
-    let mut chain = Vec::new();
-    scope_chain(scopes, head, &mut chain);
-    if chain.is_empty() {
-        return inner;
-    }
-    let mut out = Vec::with_capacity(chain.len() * 2 + inner.len());
-    for &id in &chain {
-        push_scope_open(&mut out, &scopes[id as usize].kind);
-    }
-    out.extend(inner);
-    for &id in chain.iter().rev() {
-        push_scope_close(&mut out, &scopes[id as usize].kind);
-    }
-    out
+/// Only explicit fragment extraction expands compact scatter batches.
+#[derive(Default)]
+pub(crate) struct FragmentStream {
+    pub(crate) ops: Vec<DrawOp>,
+    pub(crate) members: Vec<MemberSpan>,
 }
 
 /// Coalescing emitter that keeps adjacent ops sharing an ancestor scope inside a single `Begin*`/`End*`.
@@ -1073,6 +985,7 @@ struct ScopedOpEmitter<'a> {
     scratch: Vec<u32>,
     current_head: Option<u32>,
     out: Vec<DrawOp>,
+    members: Vec<MemberSpan>,
 }
 
 impl<'a> ScopedOpEmitter<'a> {
@@ -1083,6 +996,7 @@ impl<'a> ScopedOpEmitter<'a> {
             scratch: Vec::new(),
             current_head: None,
             out: Vec::new(),
+            members: Vec::new(),
         }
     }
 
@@ -1108,16 +1022,39 @@ impl<'a> ScopedOpEmitter<'a> {
         self.current_head = head;
     }
 
-    fn push(&mut self, scope: Option<u32>, op: DrawOp) {
+    fn push(&mut self, scope: Option<u32>, op: DrawOp, member: Option<MemberSpan>) -> Result<()> {
         self.ensure_scope(scope);
+        crate::layout::fit::reserve_growth(&mut self.out, 1, "fragment operations")?;
         self.out.push(op);
+        if let Some(mut span) = member {
+            span.end = u32::try_from(self.out.len())
+                .map_err(|_| Error::Render("fragment member span overflow".into()))?;
+            span.start = span.end - 1;
+            if let Some(last) = self.members.last_mut() {
+                if last.end == span.start
+                    && last.row_id == span.row_id
+                    && last.row_slot == span.row_slot
+                    && last.group_id == span.group_id
+                    && last.member_id == span.member_id
+                {
+                    last.end = span.end;
+                    return Ok(());
+                }
+            }
+            crate::layout::fit::reserve_growth(&mut self.members, 1, "fragment members")?;
+            self.members.push(span);
+        }
+        Ok(())
     }
 
-    fn finish(mut self) -> Vec<DrawOp> {
+    fn finish(mut self) -> FragmentStream {
         for &id in self.active.iter().rev() {
             push_scope_close(&mut self.out, &self.scopes[id as usize].kind);
         }
-        self.out
+        FragmentStream {
+            ops: self.out,
+            members: self.members,
+        }
     }
 }
 

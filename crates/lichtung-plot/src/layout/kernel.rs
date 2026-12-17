@@ -462,6 +462,7 @@ impl PreparedStage<'_> {
 }
 
 pub(crate) struct FinalStage<'a> {
+    pub(crate) capture_picking: bool,
     reservations: &'a mut ReservationDriver,
 }
 
@@ -970,6 +971,7 @@ pub(crate) fn plan_root_with_shared_builds<Plan, FinalPlan, Prepared>(
     reservations.phase = ReservationStage::Final;
     let mut allocation = Vec::new();
     let mut final_stage = FinalStage {
+        capture_picking,
         reservations: &mut reservations,
     };
     final_stage.reserve_final(&mut allocation, 1, "frozen root plan")?;

@@ -7,6 +7,13 @@ use crate::render::primitives::{CanonicalMarkers, CanonicalPlannedText};
 use crate::render::svg_backend::{CountBuffer, SvgSerializer};
 use crate::{Error, Result};
 
+/// A closed serializer position and the corresponding replay cursor.
+pub(super) struct ReplayCut {
+    pub call: usize,
+    pub buffer: usize,
+    pub offset: usize,
+}
+
 pub(super) struct PaintCapture {
     pub reference: PaintBatchRef,
     pub start: usize,
@@ -435,6 +442,7 @@ pub(super) fn emit(
     captures: &[PaintCapture],
     serializer: &mut SvgSerializer<CountBuffer>,
     viewport: Option<Rect>,
+    mut cuts: Option<&mut Vec<ReplayCut>>,
 ) -> Result<Vec<PaintBatch>> {
     let Some(viewport) = viewport else {
         emit_calls(calls, serializer)?;
@@ -471,6 +479,19 @@ pub(super) fn emit(
             return Err(Error::Render(
                 "paint batch crosses reordered native emission buffers".into(),
             ));
+        }
+        if let Some(cuts) = cuts.as_deref_mut() {
+            crate::layout::fit::reserve_growth(cuts, 2, "pick paint cuts")?;
+            cuts.push(ReplayCut {
+                call: capture.start,
+                buffer,
+                offset: before[buffer],
+            });
+            cuts.push(ReplayCut {
+                call: capture.end,
+                buffer,
+                offset: after[buffer],
+            });
         }
         batches.push(PaintBatch {
             reference: capture.reference.clone(),

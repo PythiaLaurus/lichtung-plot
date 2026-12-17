@@ -6,6 +6,7 @@
 //! [`crate::Output::drawn_element`] / [`crate::Output::drawn_element_in`] and
 //! compose them without re-running user callbacks, statistics, or font discovery.
 
+mod picking;
 mod text;
 
 use std::fmt;
@@ -157,6 +158,7 @@ impl DrawnSelector {
 /// synthesizing a `1×1` placeholder.
 #[derive(Clone)]
 pub struct DrawnElement {
+    parts: Arc<[picking::Part]>,
     panel: PanelPath,
     layer_slot: Option<LayerSlot>,
     role: ElementRole,
@@ -212,6 +214,7 @@ impl DrawnElement {
             ops: Arc::from([]),
             source_root_height,
             cached_output: Arc::new(OnceLock::new()),
+            parts: Arc::from([]),
             view: None,
             source: None,
         }
@@ -275,6 +278,7 @@ impl DrawnElement {
             ops: ops.into(),
             source_root_height,
             cached_output: Arc::new(OnceLock::new()),
+            parts: Arc::from([]),
             view: None,
             source: None,
         }
@@ -499,11 +503,23 @@ impl FragmentInk {
 /// Replay captured operations in a transparent viewport, shifting its
 /// top-down CSS origin to (0, 0).
 pub(crate) fn render_ops_to_output(
-    ops: Vec<DrawOp>,
+    mut ops: Vec<DrawOp>,
     bounds: OpBounds,
     source_root_height: f64,
     fonts: Option<&Arc<FrozenFontRegistry>>,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<Output> {
+    if let Some(picks) = picks {
+        picks.set_scene(pick_ops(
+            &ops,
+            bounds.rect,
+            source_root_height,
+            fonts,
+            None,
+            None,
+        )?);
+        ops.retain(|op| !matches!(op, DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner));
+    }
     render_ops_in_view(ops, bounds, source_root_height, fonts, None)
 }
 
@@ -530,52 +546,14 @@ fn render_ops_in_view(
     if let Some(view) = view {
         backend.begin_native_view(view)?;
     }
-    let y_shift = h - source_root_height;
-    let mut vector_only = true;
-    for op in ops.as_ref() {
-        crate::operation::check()?;
-        match op {
-            DrawOp::BeginRectClip(r) => {
-                // `SvgBackend::begin_clip` converts y-up `r` via `top = self.height - r.y1`.
-                // Adjusting by `h - source_root_height` yields the exact original CSS top/bottom
-                // inside the outer `<g transform="translate(-ox -oy)">` frame.
-                let adjusted = PixelRect::new(r.x0, r.x1, r.y0 + y_shift, r.y1 + y_shift);
-                backend.begin_clip(adjusted)?;
-            }
-            DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                backend.begin_path_clip(svg_d, *fill_rule)?;
-            }
-            DrawOp::EndClip => backend.end_clip()?,
-            DrawOp::BeginGroup {
-                opacity,
-                blend,
-                isolation,
-            } => backend.begin_composite_group(*opacity, *blend, *isolation)?,
-            DrawOp::EndGroup => backend.end_composite_group()?,
-            DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner => {}
-            DrawOp::Path(vp) => backend.draw_vector_path(vp)?,
-            DrawOp::Image(img) => {
-                vector_only = false;
-                backend.draw_inline_image(img)?;
-            }
-            DrawOp::Frozen(placed) => backend.draw_fixed_content(placed)?,
-            DrawOp::Text {
-                placed,
-                fonts: op_fonts,
-                ..
-            } => {
-                vector_only = false;
-                let shifted = placed.shifted(0.0, y_shift);
-                let source_fonts = op_fonts.as_ref().or(fonts).ok_or_else(|| {
-                    Error::Render(
-                        "frozen text capture: frozen text fragment is missing its retained font registry"
-                            .into(),
-                    )
-                })?;
-                backend.draw_frozen_text(shifted.placement, &shifted.plan, source_fonts)?;
-            }
-        }
-    }
+    let vector_only = emit_fragment(
+        &mut backend,
+        ops.as_ref(),
+        h,
+        source_root_height,
+        fonts,
+        None,
+    )?;
     if view.is_some() {
         backend.end_layer()?;
     }
@@ -599,6 +577,109 @@ fn render_ops_in_view(
         });
     }
     Ok(Output::new(scene))
+}
+
+fn pick_ops(
+    ops: &[DrawOp],
+    bounds: Rect,
+    source_root_height: f64,
+    fonts: Option<&Arc<FrozenFontRegistry>>,
+    view: Option<crate::composition::NativeViewport>,
+    owners: Option<&mut picking::Owners<'_>>,
+) -> Result<crate::elements::picking_scene::PickScene> {
+    let (w, h) = (bounds.width(), bounds.height());
+    let mut backend = crate::elements::picking_scene::PickSceneBuilder::new(fonts.cloned());
+    backend.begin(w, h)?;
+    let object = Rect::new(0., 0., w, h)?;
+    backend.begin_native_view(crate::composition::NativeViewport {
+        local: bounds,
+        object,
+        frame: object,
+        layout_height: h,
+    })?;
+    if let Some(view) = view {
+        backend.begin_native_view(view)?;
+    }
+    emit_fragment(&mut backend, ops, h, source_root_height, fonts, owners)?;
+    if view.is_some() {
+        backend.end_layer()?;
+    }
+    backend.end_layer()?;
+    backend.end()?;
+    backend.finish()
+}
+
+fn emit_fragment(
+    backend: &mut dyn Backend,
+    ops: &[DrawOp],
+    h: f64,
+    source_root_height: f64,
+    fonts: Option<&Arc<FrozenFontRegistry>>,
+    mut owners: Option<&mut picking::Owners<'_>>,
+) -> Result<bool> {
+    let y_shift = h - source_root_height;
+    let mut vector_only = true;
+    for (index, op) in ops.iter().enumerate() {
+        crate::operation::check()?;
+        let owner = if let Some(owners) = owners.as_deref_mut() {
+            // IDs from an earlier operation have no meaning in this arena.
+            if matches!(op, DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner) {
+                continue;
+            }
+            owners.owner(index, op)?
+        } else {
+            None
+        };
+        if let Some(id) = owner {
+            backend.begin_pick_owner(id);
+        }
+        match op {
+            DrawOp::BeginRectClip(r) => {
+                // `SvgBackend::begin_clip` converts y-up `r` via `top = self.height - r.y1`.
+                // Adjusting by `h - source_root_height` yields the exact original CSS top/bottom
+                // inside the outer `<g transform="translate(-ox -oy)">` frame.
+                let adjusted = PixelRect::new(r.x0, r.x1, r.y0 + y_shift, r.y1 + y_shift);
+                backend.begin_clip(adjusted)?;
+            }
+            DrawOp::BeginPathClip { svg_d, fill_rule } => {
+                backend.begin_path_clip(svg_d, *fill_rule)?;
+            }
+            DrawOp::EndClip => backend.end_clip()?,
+            DrawOp::BeginGroup {
+                opacity,
+                blend,
+                isolation,
+            } => backend.begin_composite_group(*opacity, *blend, *isolation)?,
+            DrawOp::EndGroup => backend.end_composite_group()?,
+            DrawOp::BeginPickOwner(id) => backend.begin_pick_owner(*id),
+            DrawOp::EndPickOwner => backend.end_pick_owner(),
+            DrawOp::Path(vp) => backend.draw_vector_path(vp)?,
+            DrawOp::Image(img) => {
+                vector_only = false;
+                backend.draw_inline_image(img)?;
+            }
+            DrawOp::Frozen(placed) => backend.draw_fixed_content(placed)?,
+            DrawOp::Text {
+                placed,
+                fonts: op_fonts,
+                ..
+            } => {
+                vector_only = false;
+                let shifted = placed.shifted(0.0, y_shift);
+                let source_fonts = op_fonts.as_ref().or(fonts).ok_or_else(|| {
+                    Error::Render(
+                        "frozen text capture: frozen text fragment is missing its retained font registry"
+                            .into(),
+                    )
+                })?;
+                backend.draw_frozen_text(shifted.placement, &shifted.plan, source_fonts)?;
+            }
+        }
+        if owner.is_some() {
+            backend.end_pick_owner();
+        }
+    }
+    Ok(vector_only)
 }
 
 /// Captured frozen operation payload inside one [`DrawnEntry`].
@@ -779,22 +860,6 @@ impl DrawnEntry {
         match &self.payload {
             DrawnPayload::Owned(_) => false,
             DrawnPayload::Indexed(idx) => idx.has_member(sel),
-        }
-    }
-
-    fn extract_member_ops(&self, sel: &ElementSelection) -> Option<Vec<DrawOp>> {
-        if self.reference.selection() == Some(sel) {
-            return Some(match &self.payload {
-                DrawnPayload::Owned(ops) => ops.to_vec(),
-                DrawnPayload::Indexed(idx) => idx.materialize_all(),
-            });
-        }
-        if self.reference.selection().is_some() {
-            return None;
-        }
-        match &self.payload {
-            DrawnPayload::Owned(_) => None,
-            DrawnPayload::Indexed(idx) => idx.extract_member(sel),
         }
     }
 }
@@ -2105,11 +2170,9 @@ impl<'a> DrawnView<'a> {
                 }
             }
         }
-        let mut combined = Vec::new();
+        let mut combined = picking::Fragment::default();
         for entry in children {
-            if let Some(ops) = entry.extract_member_ops(sel) {
-                combined.extend(ops);
-            }
+            combined.append(entry, Some(sel))?;
         }
         self.fragment(
             children[0],
@@ -2243,13 +2306,8 @@ impl<'a> DrawnView<'a> {
                 .into(),
             ));
         }
-        let ops = match selection {
-            Some(sel) => entry.extract_member_ops(sel).unwrap_or_default(),
-            None => match &entry.payload {
-                DrawnPayload::Owned(ops) => ops.to_vec(),
-                DrawnPayload::Indexed(idx) => idx.materialize_all(),
-            },
-        };
+        let mut ops = picking::Fragment::default();
+        ops.append(entry, selection)?;
         self.fragment(
             entry,
             entry.panel.clone(),
@@ -2267,8 +2325,9 @@ impl<'a> DrawnView<'a> {
         slot: Option<LayerSlot>,
         role: ElementRole,
         name: Option<Arc<str>>,
-        ops: Vec<DrawOp>,
+        fragment: picking::Fragment,
     ) -> Result<DrawnElement> {
+        let picking::Fragment { ops, parts } = fragment;
         let fonts = self.fonts;
         let bounds = |clips: &[Rect]| {
             measure_op_bounds(
@@ -2301,6 +2360,7 @@ impl<'a> DrawnView<'a> {
         );
         element.tight = ink_bounds.is_some_and(|ink| ink.tight);
         element.view.clone_from(&entry.placed);
+        element.parts = parts.into();
         Ok(element)
     }
 }

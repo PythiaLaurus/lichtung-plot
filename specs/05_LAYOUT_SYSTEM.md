@@ -5472,6 +5472,33 @@ propagate original callback exceptions without swallowing or cross-frame
 overwriting. A Composite used as content elsewhere has its complete final
 viewport.
 
+Rust `CompositionPlan::render_for_picking` (or
+`render_for_picking_with_operation`) returns a `PickFrame` whose `output()`
+is the complete composition from that preparation. Normal `compose` does
+not build a pick index. Native sources contribute owners from their accepted
+drawing calls, with no second layout, scientific callback or font selection.
+`PickedElement::placement_index()` and `Hit::placement_index()` are `None`
+for the base and `Some(i)` for the zero-based placement in declaration order
+across steps, counting even empty and non-pickable sources. An existing
+Composite supplied as the base consumes no new indices. Panel paths remain
+local to the actual source. Hit order follows the closed paint cuts and
+stable insertion order used by publication, not the declaration indices.
+
+The frame maps ink and clips through each fitted object and frame, its
+boundary scope and its own accepted viewport. Expansion moves hits and bounds
+into final output coordinates. `PickFrame::project` and `unproject` (including
+their panel-specific forms) use only the original base projections with that
+same output translation. Previously sealed images, whole Outputs and
+Composites can occlude by their actual alpha but do not recover observation
+owners. Explicit `DrawnElement` fragments and base `ElementRef` shorthand
+retain the selected declaration and any member ranges recorded for it;
+a capture with only whole-object identity contributes only that identity.
+No neighbouring declaration, matching coordinate, pixel or SVG identifier
+supplies missing scientific metadata. Standalone guides and axes use their
+existing guide-hit contracts. A borrowed axis can expose aligned original
+category keys or retained numeric operands; a sealed temporal axis without
+exact tick operands contributes only the painted tick coverage.
+
 An editable Canvas registers a complete `Placement` through `panel_placement`
 (`impl Into<PanelPlacement>`) or failure-safe `place_panel_placement`, and the
 named double-argument `panel_at(item, (name, PlacePoint|BoxTarget))` short

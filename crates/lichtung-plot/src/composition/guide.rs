@@ -26,6 +26,7 @@ pub(crate) enum Source {
 struct PreparedGuide {
     panel: GuidePanel,
     base: StandaloneBase,
+    picking: Option<std::sync::Arc<std::sync::Mutex<crate::elements::picking::PickCollector>>>,
 }
 
 fn plan_guide(
@@ -33,16 +34,17 @@ fn plan_guide(
     request: RootRequest,
     theme: Option<&Theme>,
     builds: &SharedLegendBuilds,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<FrozenRoot<TextReplayPlan>> {
-    let (frozen, _, _) = plan_root_with_shared_builds(
+    let (frozen, collector, _) = plan_root_with_shared_builds(
         request,
         false,
-        false,
+        picks.is_some(),
         builds.clone(),
         |stage| {
             let base = StandaloneBase::resolve(theme)?;
+            let operation = stage.operation();
             let panel = {
-                let operation = stage.operation();
                 match source {
                     Source::Legend(legend) => match legend.source() {
                         LegendSource::Groups(groups) => GuidePanel::authored_detached(
@@ -82,7 +84,11 @@ fn plan_guide(
             let mut requirements = Vec::new();
             panel.append_requirements(&mut requirements, &context, stage)?;
             base.prepare_fonts(requirements, stage, "prepared guide census")?;
-            Ok(PreparedGuide { panel, base })
+            Ok(PreparedGuide {
+                panel,
+                base,
+                picking: operation.pick_collector,
+            })
         },
         |prepared, assigned, round| {
             let context = TextRequestContext::new(&prepared.base.theme, &prepared.base.text);
@@ -94,11 +100,14 @@ fn plan_guide(
                 &prepared.base.text,
                 stage,
                 |root, (_, layout_height)| plan.report_node(root, layout_height),
-                |backend| plan.paint(backend, &PanelPath::root(), None),
+                |backend| plan.paint(backend, &PanelPath::root(), prepared.picking.as_deref()),
             )
         },
     )?;
     standalone::validate_replay(&frozen, "prepared guide scene Null replay")?;
+    if let (Some(target), Some(collector)) = (picks, collector) {
+        *target = collector;
+    }
     Ok(frozen)
 }
 
@@ -107,14 +116,16 @@ pub(super) fn prepare(
     constraint: Option<RootRequest>,
     theme: Option<&Theme>,
     builds: &SharedLegendBuilds,
+    mut picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<Output> {
     let frozen = plan_guide(
         source,
         constraint.unwrap_or(RootRequest::Natural),
         theme,
         builds,
+        picks.as_deref_mut(),
     )?;
-    standalone::finish_output(&frozen, "prepared guide scene replay")
+    standalone::finish_output(&frozen, "prepared guide scene replay", picks)
 }
 
 pub(super) fn layout_report(source: &Source, theme: Option<&Theme>) -> Result<LayoutReport> {
@@ -123,6 +134,7 @@ pub(super) fn layout_report(source: &Source, theme: Option<&Theme>) -> Result<La
         RootRequest::Natural,
         theme,
         &SharedLegendBuilds::default(),
+        None,
     )?;
     standalone::layout_report(&frozen, "guide")
 }

@@ -16,6 +16,7 @@ pub(super) fn train(
     parent_theme: Option<&crate::Theme>,
     constraint: Option<crate::layout::RootRequest>,
     mut installation: Option<super::placement::Installation<'_>>,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<super::StandaloneOutput> {
     let mut theme = parent_theme
         .cloned()
@@ -29,8 +30,11 @@ pub(super) fn train(
     if let Some(capture) = installation.as_mut().and_then(|site| site.capture.as_mut()) {
         return crate::orchestrator::lifecycle::place_trained_panel(&host, capture);
     }
-    let scene =
-        crate::orchestrator::render_scene(crate::orchestrator::root::RootSource::Plot(&host))?;
+    let scene = crate::orchestrator::render_scene_with_builds(
+        crate::orchestrator::root::RootSource::Plot(&host),
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
+        picks,
+    )?;
     Ok(super::StandaloneOutput::Frozen(
         crate::composition::FixedSource::frozen(crate::Output::new(scene)),
     ))
@@ -42,6 +46,7 @@ pub(super) fn prepare_single_axis(
     borrowed: AxisSide,
     theme: &ResolvedTheme,
     installation: Option<super::placement::Installation<'_>>,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<super::StandaloneOutput> {
     let provider = &captured.projection.0;
     let (side, axis, name) = match borrowed {
@@ -141,5 +146,6 @@ pub(super) fn prepare_single_axis(
         &selected,
         theme,
         installation,
+        picks,
     )
 }
