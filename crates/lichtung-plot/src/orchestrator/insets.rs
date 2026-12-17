@@ -627,23 +627,6 @@ pub(crate) fn prepare_plot_intrinsics_for_insets(
     Ok(())
 }
 
-pub(crate) fn validate_standalone_inset_grid_lines(
-    insets: &PreparedInsets,
-    plots: &mut [PlotRegistration<'_>],
-) -> Result<(), Error> {
-    for level in &insets.levels {
-        crate::operation::checkpoint()?;
-        let slot = level.plot_id.slot;
-        let source = plots
-            .get(slot)
-            .filter(|plot| plot.scope.id == level.plot_id)
-            .ok_or_else(|| Error::Render("prepared inset occurrence missing".into()))?
-            .source;
-        crate::layout::panel::validate_standalone_plot_grid_lines(source, &mut plots[slot..=slot])?;
-    }
-    Ok(())
-}
-
 fn inset_target_outer(parent_area: PixelRect, rect: LayoutRect) -> Result<PixelRect, Error> {
     let (left, top, width, height) = if rect.is_fraction() {
         (

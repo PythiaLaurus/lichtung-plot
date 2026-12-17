@@ -650,9 +650,6 @@ pub(crate) fn validate_borrowed_axis_source(
             return Err(fail("floating axes are not yet supported"));
         }
     };
-    if plot.has_facets() {
-        return Err(fail("faceted plots are not yet supported"));
-    }
     if !plot.coordinates_spec().is_cartesian() {
         return Err(fail(&format!(
             "requires an ordinary Cartesian Plot, not {} coordinates",
@@ -716,8 +713,12 @@ fn validate_borrowed_secondary_axis(
                 index
             ))
         })?;
-    let panel_path = registered.scope.panel_path();
-    let effective = plot.effective_secondary_axis_cow(decl, index, None, &panel_path)?;
+    let effective = plot.effective_secondary_axis_cow(
+        decl,
+        index,
+        registered.scope.numeric_owner.original_facet.as_ref(),
+        &registered.scope.local_panel_path(),
+    )?;
     let options = effective.get_options();
     if !registered.secondary_has_domain(&reference, &effective) {
         return Err(fail("Drawing secondary axis has no scientific domain"));
@@ -767,17 +768,25 @@ fn validate_borrowed_secondary_axis(
     Ok(())
 }
 
-pub(crate) fn validate_standalone_plot_grid_lines(
-    source: &crate::builder::PlotDescription,
+/// Canvas resolves cross-panel references first. All remaining grids, including
+/// each occupied facet and inset, bind to their own prepared axes.
+pub(crate) fn validate_local_grid_lines(
     panels: &mut [crate::orchestrator::registration::PlotRegistration<'_>],
 ) -> Result<(), Error> {
-    let declarations = source.grid_lines_spec();
-    if declarations.is_empty() {
-        return Ok(());
+    for registered in panels {
+        crate::operation::check()?;
+        if !registered.policy.defer_grid_lines && !registered.source.grid_lines_spec().is_empty() {
+            validate_local_grid(registered)?;
+        }
     }
-    let registered = panels
-        .first_mut()
-        .ok_or_else(|| Error::Render("standalone Plot has no prepared registration".into()))?;
+    Ok(())
+}
+
+fn validate_local_grid(
+    registered: &mut crate::orchestrator::registration::PlotRegistration<'_>,
+) -> Result<(), Error> {
+    let source = registered.source;
+    let declarations = source.grid_lines_spec();
     let mut replace_default = [false; 2];
     for (index, grid) in declarations.iter().enumerate() {
         crate::operation::check()?;
@@ -795,9 +804,22 @@ pub(crate) fn validate_standalone_plot_grid_lines(
                 reference.path, reference.axis
             )
         };
-        let fail = |message: &str| Error::Data(format!("{}: {message}", prefix()).into());
+        let fail = |message: &str| {
+            Error::Data(
+                format!(
+                    "{} at {:?}: {message}",
+                    prefix(),
+                    registered.scope.panel_path()
+                )
+                .into(),
+            )
+        };
         if !reference.path.steps().is_empty() {
-            return Err(fail("non-root panel paths require a Canvas"));
+            return Err(fail(if source.has_facets() {
+                "a row-faceted Plot requires a root path for per-panel gridlines"
+            } else {
+                "non-root panel paths require a Canvas"
+            }));
         }
         validate_borrowed_axis_source(
             source,

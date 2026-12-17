@@ -336,11 +336,6 @@ impl PlotDescription {
             ));
         }
         if !self.grid_lines_spec().is_empty() {
-            if self.has_facets() {
-                return Err(Error::Data(
-                    "GridLines components are not yet supported on faceted plots".into(),
-                ));
-            }
             if !self.coordinates_spec().is_cartesian() {
                 return Err(Error::Data(
                     format!(
@@ -354,10 +349,8 @@ impl PlotDescription {
                 .supports_primary_axis_components()
             {
                 return Err(Error::Data(
-                    format!(
-                        "GridLines components require an ordinary single-panel Cartesian coordinate Plot, not {kind:?}"
-                    )
-                    .into(),
+                    format!("GridLines components require Cartesian panel axes, not {kind:?}")
+                        .into(),
                 ));
             }
         }

@@ -4208,7 +4208,7 @@ context ownership and `GuideHit::AxisTick` hits; title-override and independent
 part switches follow the ordinary borrowed-axis rules. Temporal options on
 non-temporal secondary axes, numeric exact ticks or nonlinear numeric scales on
 temporal secondary axes, minor bands on temporal secondary axes, converted
-secondary axes on categorical primaries, floating axes, faceted plots,
+secondary axes on categorical primaries, floating axes, whole facet groups,
 non-Cartesian coordinate systems, and the other specialized grid families
 (`Matrix`, `Marginal`)
 are rejected with explicit errors.
@@ -4235,7 +4235,7 @@ at the destination panel's canonical anchor with the borrowed axis's scientific
 tick identity, lossless mathematical operands, exact temporal `AxisValue`s
 (including original nanoseconds and timezone metadata), or original category
 `RawKey`s, and original pre-filter major/minor source slots. Independently of
-pick indexing, every eligible captured single-panel Cartesian producer
+pick indexing, every eligible captured Cartesian panel producer
 retains compact frozen primary-axis state for later composition (title, selected
 major/minor ticks and rich labels, source kind, explanation and temporal
 context text, category count and label eligibility, frozen mapping and
@@ -4259,11 +4259,19 @@ prepared temporal bounds and ordered category/series metadata needed by typed
 
 `coordinates::GridLines::major(&axis)` and `coordinates::GridLines::minor(&axis)`
 capture an independent or panel-borrowed `Axis` (inspected via `get_axis()` and
-`is_minor()`). Attach them to an eligible single-panel Cartesian
+`is_minor()`). Attach them to an eligible Cartesian
 `Plot` via `Plot::component(item)?` (accepting `GridLines` or `&GridLines`
 through `layout::PlotComponent`, inspected in declaration order via
 `Plot::get_grid_lines()` and forwarded in place by the ndarray and Polars
 adapters).
+
+On a row-faceted Plot, each occupied cell receives each declaration, including
+when the Plot is mounted in a Canvas. Independent axes use the cell's own span
+and numeric context. `Axis::from_panel(PanelPath::root(), axis)` refers to
+that cell's own primary or secondary axis, with its effective domain, direction,
+local edits and ticks. Validation applies to every cell, even for hidden grids.
+A non-root gridline source on this Plot is rejected; there is no implicit
+choice of a sibling, outer Canvas anchor or first occupied cell.
 
 Gridlines default to the target Plot's data area (`plot_area`), drawing above
 the panel surface and below data marks inside standard `PaintRole::Grid` /
@@ -4337,7 +4345,7 @@ prefixed diagnostics reject temporal or categorical `GridLines::minor` (primary
 or secondary), `GridLines::minor` without enabled numeric `MinorTicks` (even
 when hidden), temporal options on non-temporal secondary axes, numeric exact
 ticks or nonlinear numeric scales on temporal secondary axes, floating axes,
-faceted or non-Cartesian target Plots, unsupported specialized grid families
+non-Cartesian target Plots, unsupported specialized grid families
 (`Matrix`, `Marginal`), non-root `PanelPath`
 on a standalone `Plot`, non-Canvas intermediate steps, subpaths into non-Canvas
 panels (facets, matrix cells or marginal regions), inset steps without a
@@ -5547,7 +5555,9 @@ Finalized `compose` / `Placement` accepts borrowed
 `Axis::from_panel(path, AxisRef::X | AxisRef::Y | AxisRef::secondary(side,
 index))` and `Ticks::major`/`Ticks::minor` copies resolved against the first
 frozen base Output's canonical `LayoutReport` and captured winning panel; the
-original supplier output and its own axis remain unchanged. Copies re-project
+original supplier output and its own axis remain unchanged. An occupied
+row-facet cell is a supplier at its complete original-key path, including
+any Canvas prefix. A group anchor alone has no single axis. Copies re-project
 and re-measure on the destination span from the captured frozen ticks, rich
 labels, title, category/temporal identity, direction, breaks, pre-evaluated
 scaled coordinates, explanations and temporal context without re-running
@@ -5566,7 +5576,7 @@ same borrowed-axis contract as live panels. A Drawing copy resolves the
 requested axis alone; two-dimensional point projection still requires both
 scientific coordinates. Floating and
 `projection_from`-qualified standalone axis placements, flat image bases,
-unknown or covered paths, non-Plot, faceted or non-Cartesian sources and
+unknown or covered paths, non-Plot, whole facet groups or non-Cartesian sources and
 other specialized grids are rejected with explicit errors. Portable
 independent-axis placement recipes explicitly reject pending the unified 36a
 declaration codec. `GridLines` remains a Plot component.

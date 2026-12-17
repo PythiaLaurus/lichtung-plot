@@ -2483,8 +2483,7 @@ fn emit_secondary_axis(
         }
     };
     crate::data::source::reserve_source(&mut snap.secondary_axes, 1)?;
-    let borrowable = !source.has_facets()
-        && source.coordinates_spec().is_cartesian()
+    let borrowable = source.coordinates_spec().is_cartesian()
         && crate::layout::interior::InteriorRoute::classify(source.kind())
             .supports_secondary_axis_components()
         && registered.secondary_has_domain(&sec_axis_ref, sec)

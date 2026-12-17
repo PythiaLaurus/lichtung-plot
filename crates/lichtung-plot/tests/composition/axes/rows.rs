@@ -213,3 +213,63 @@ fn row_plot_secondary_grid_uses_the_supplier_direction() -> Result<()> {
     assert!((xs[0] - area.left() - area.width() * 0.8).abs() < 0.01);
     Ok(())
 }
+
+#[test]
+fn mounted_grid_uses_each_facet_secondary_axis_and_freezes_its_direction() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisValue,
+        layout::{FacetSpec, InkExtent, PaintRole},
+    };
+    let secondary = AxisRef::secondary(AxisSide::Top, 0);
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1., 2., 3.]),
+        NumericValues::new("y", [1., 2., 2., 1.]),
+    )
+    .facet(FacetSpec::column(CategoryValues::new(
+        "key",
+        ["a", "a", "b", "b"],
+    )?))
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Top).options(
+            AxisOptions::new()
+                .limits(0., 10.)?
+                .major(MajorTicks::exact([AxisTick::new(2., "tag")]))?,
+        )?,
+    )?
+    .axis_in(
+        ViewTarget::panel(PanelPath::root().facet("b")),
+        secondary.clone(),
+        AxisOptions::new().reversed(true),
+    )?
+    .component(GridLines::major(&Axis::from_panel(
+        PanelPath::root(),
+        secondary.clone(),
+    )))?
+    .component(GridLines::major(
+        &Axis::left((0., 1.))?.options(AxisOptions::new().visible(false)),
+    ))?;
+    let out = Canvas::grid(1, 1)?
+        .panel(0, 0, plot)?
+        .size(1120, 500)
+        .render()?;
+    let report = out.layout_report()?;
+    for (key, fraction) in [("a", 0.2), ("b", 0.8)] {
+        let owner = PanelPath::from((0, 0)).facet(key);
+        let area = report.rect(&RectRef::plot_area(owner.clone()))?;
+        let grid = report
+            .paint_order()
+            .iter()
+            .find(|batch| batch.owner() == &owner && batch.role() == PaintRole::Grid)
+            .unwrap();
+        let InkExtent::Bounds(ink) = grid.ink() else {
+            panic!("missing facet grid")
+        };
+        assert!((ink.left() + ink.width() / 2. - area.left() - fraction * area.width()).abs() < 1.);
+        let ruler = Axis::from_panel(owner, secondary.clone());
+        let copy = super::copy_axis(&out, ruler, 500., 90.)?;
+        let hit = super::copied_tick(&copy, (500. * fraction, 45.), 46.)?;
+        assert_eq!(hit.axis(), &secondary);
+        assert_eq!(hit.value(), Some(&AxisValue::Numeric(2.)));
+    }
+    Ok(())
+}

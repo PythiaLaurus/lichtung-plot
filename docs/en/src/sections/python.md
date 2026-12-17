@@ -206,6 +206,10 @@ at every band center, even when only some labels are shown. Minor gridlines
 require a numeric axis with minor ticks enabled. They use the native
 gridline path, so unsupported targets and types report native errors, callbacks
 stay with real plot/Canvas/readback roots, and tick formatters are never called.
+On a row-faceted plot, `GridLines.major(Axis.from_panel(PanelPath.root(), "x"))`
+uses each occupied panel's own x ticks, including after mounting the plot in a
+Canvas. Use a root path for self-borrowed grids. To copy one panel's frozen
+axis in `compose`, specify its full `PanelPath`, including the original facet key.
 
 To line up a notes column with a waterfall chart, borrow the stage centers
 and align the two plot areas vertically. Borrowing alone maps the centers

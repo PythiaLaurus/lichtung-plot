@@ -231,7 +231,7 @@ pub(crate) fn check_plot(source: &crate::builder::PlotDescription) -> Result<()>
     )?;
     if !source.grid_lines_spec().is_empty() {
         let mut plots = registry.finish()?;
-        crate::layout::panel::validate_standalone_plot_grid_lines(source, &mut plots)?;
+        crate::layout::panel::validate_local_grid_lines(&mut plots)?;
     }
     Ok(())
 }

@@ -496,7 +496,7 @@ impl AxisSystemPlan {
 mod grid;
 mod independent;
 pub(crate) use grid::{
-    build_plot_grid_lines, validate_borrowed_axis_source, validate_standalone_plot_grid_lines,
+    build_plot_grid_lines, validate_borrowed_axis_source, validate_local_grid_lines,
 };
 pub(crate) use independent::AxisPanelPlan;
 

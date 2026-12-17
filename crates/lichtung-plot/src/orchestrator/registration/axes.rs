@@ -56,8 +56,7 @@ pub(crate) struct PreparedAxes {
 
 impl super::PlotRegistration<'_> {
     pub(crate) fn freezes_primary_axes(&self, projection: &crate::layout::Projection) -> bool {
-        !self.source.has_facets()
-            && self.source.coordinates_spec().is_cartesian()
+        self.source.coordinates_spec().is_cartesian()
             && crate::layout::interior::InteriorRoute::classify(self.source.kind())
                 .supports_primary_axis_components()
             && !projection.has_custom_coordinates()

@@ -6528,7 +6528,7 @@ impl Canvas {
             &mut insets,
             &pending_refs,
         )?;
-        crate::orchestrator::insets::validate_standalone_inset_grid_lines(&insets, &mut plots)?;
+        crate::layout::panel::validate_local_grid_lines(&mut plots)?;
         let scientific_results = crate::orchestrator::science::collect(&plots, &operation)?;
         let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
             Ok((

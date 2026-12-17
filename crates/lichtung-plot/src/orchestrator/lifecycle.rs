@@ -753,8 +753,7 @@ pub(super) fn complete_plot_root<'src>(
     }
     let mut plots = registry.finish()?;
     crate::canvas::axis::resolve_standalone_rails(&mut plots)?;
-    crate::layout::panel::validate_standalone_plot_grid_lines(source, &mut plots[..parent_count])?;
-    super::insets::validate_standalone_inset_grid_lines(&insets, &mut plots)?;
+    crate::layout::panel::validate_local_grid_lines(&mut plots)?;
     let scientific_results = super::science::collect(&plots, &prepared_stage.operation())?;
     let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
         Ok((
