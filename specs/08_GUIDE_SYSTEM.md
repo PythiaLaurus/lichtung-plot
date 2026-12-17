@@ -170,6 +170,28 @@ text geometry, including under nonuniform fit. Query the same text by source
 or destination. These rules also apply to a level's `Legend::shared()`.
 Independent authored keys and groups do not claim an owner.
 
+On a row-faceted Plot, `component_with(placement, target)` puts a live
+legend on the selected occupied panel. Use the original facet keys. A
+`Members` selection names each destination once even if its path repeats.
+Each occurrence retains its full mounted host path and the original floating
+declaration index, including when earlier placements skip that host.
+
+`Legend::from_panel(PanelPath::root())` selects the receiving panel's own
+effective legend. A local `facet(key)` refers to a sibling in the same Plot
+mount, and `facet(key).inset(slot)` to that sibling's actual inset. Other
+mounted source paths start in the containing Canvas. These rules also
+allow self, sibling and inset sources without a Canvas. A kept empty
+intersection is neither a source nor a floating destination.
+
+Selection expands destinations, not copies of a live guide. For example,
+`Each` can move every Heatmap or Beeswarm panel's own guide, but two
+destinations for an ordinary merged legend or the same Canvas Shared
+legend conflict. Check these claims together with Canvas destinations
+before scientific callbacks. A moved merged guide keeps the partition and
+all occupied children as text and frozen-copy aliases. An incoming guide
+does not replace a host's own guide address. Its floating frame, paint,
+clipping and hits belong to the destination panel.
+
 Resolve the current mounts on each operation. `"profile"`, `(0, 1)` and
 `PanelPath::root().panel(0, 1)` select the same Plot occurrence here.
 An actual Marginal Joint, Top or Right path selects its owning Plot's one

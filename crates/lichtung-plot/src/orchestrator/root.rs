@@ -372,9 +372,18 @@ pub(crate) enum CanvasAnchor {
     Fixed,
 }
 
-impl CanvasAnchor {
+impl PreparedFacetTopology {
     /// Registration appends a row partition's occupied producers as one
     /// uninterrupted batch, irrespective of holes in the displayed grid.
+    pub(crate) fn plot_slots(&self) -> Option<std::ops::Range<usize>> {
+        let first = self.producers.first()?.1.slot;
+        let end = self.producers.last()?.1.slot + 1;
+        debug_assert_eq!(end - first, self.producers.len());
+        Some(first..end)
+    }
+}
+
+impl CanvasAnchor {
     pub(crate) fn plot_slots(&self) -> Option<std::ops::Range<usize>> {
         match self {
             Self::Plot(id) => Some(id.slot..id.slot + 1),
@@ -382,10 +391,7 @@ impl CanvasAnchor {
                 let PreparedComposition::Facets(grid) = content.as_ref() else {
                     unreachable!("row partition")
                 };
-                let first = grid.producers.first()?.1.slot;
-                let end = grid.producers.last()?.1.slot + 1;
-                debug_assert_eq!(end - first, grid.producers.len());
-                Some(first..end)
+                grid.plot_slots()
             }
             _ => None,
         }

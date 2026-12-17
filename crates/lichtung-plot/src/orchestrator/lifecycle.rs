@@ -670,7 +670,7 @@ pub(super) fn prepare_plot_root_with_theme<'src>(
         None,
     )?;
     let mut root = complete_plot_root(source, theme, text, registry, composition, prepared_stage)?;
-    root.floating_guides = claims.install(&mut root.plots, &mut [])?;
+    root.floating_guides = claims.install(&mut root.plots, &mut [], Some(&mut root.composition))?;
     Ok(root)
 }
 

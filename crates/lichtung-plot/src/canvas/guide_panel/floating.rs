@@ -8,7 +8,10 @@ use super::{
 use crate::builder::PlotDescription;
 use crate::canvas::CanvasNodeMeta;
 use crate::guides::{CanvasLegendPolicy, LegendSource};
+use crate::layout::{PanelSelection, PanelStep};
+use crate::orchestrator::root::{CanvasAnchor, PreparedComposition};
 use crate::{Error, Result};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -33,6 +36,145 @@ pub(crate) struct FloatingGuide {
     pub(crate) shared: Option<usize>,
     pub(crate) owner: PanelPath,
     pub(super) alias_host: bool,
+}
+
+// A row partition shares a declaring path, but each producer has its own
+// floating placements. Independent series still use their declaring anchor.
+pub(super) fn registered_path<'a>(plot: &'a PlotRegistration<'_>) -> Cow<'a, PanelPath> {
+    if plot.source.has_facets() {
+        Cow::Owned(plot.scope.panel_path())
+    } else {
+        Cow::Borrowed(&plot.scope.occurrence.declaring_panel)
+    }
+}
+
+struct Origin<'a> {
+    plot: &'a PlotDescription,
+    base: PanelPath,
+    parent: Option<&'a PlotDescription>,
+    mount: Option<(usize, usize)>,
+}
+
+impl<'src> Origin<'src> {
+    fn resolve(
+        &self,
+        legend: &crate::guides::Legend,
+        host: &PanelPath,
+        nodes: &[CanvasNodeMeta<'src>],
+        names: &mut super::SourceIndex<'src>,
+    ) -> Result<(PanelPath, Option<Source>)> {
+        let direct = self.mount.filter(|_| self.parent.is_none());
+        let anchor = direct.map(|(level, index)| Source::Plot { level, index });
+        let path = match legend.source() {
+            LegendSource::Shared => {
+                let Some((level, _)) = direct.filter(|&(level, _)| {
+                    nodes[level].canvas.legend_policy == CanvasLegendPolicy::Shared
+                }) else {
+                    return Err(Error::Data(
+                        "Legend::shared() requires a Shared host Canvas".into(),
+                    ));
+                };
+                return Ok((nodes[level].prefix_path.clone(), Some(Source::Shared)));
+            }
+            LegendSource::Panel(path) => path,
+            LegendSource::Groups(_) => unreachable!("authored legend is not a route"),
+        };
+        let (owner, source, policy) = if path.is_root() {
+            let owner = if super::individual_guides(self.plot) {
+                host
+            } else {
+                &self.base
+            };
+            (owner.clone(), anchor, self.plot.legend_policy_spec())
+        } else if let (Some(spec), [PanelStep::Facet(cell), rest @ ..]) =
+            (self.plot.facet_spec(), path.steps())
+        {
+            names.check_facet(spec, cell, path)?;
+            let panel = self.base.clone().facet(cell.clone());
+            if rest.is_empty() {
+                let owner = if super::individual_guides(self.plot) {
+                    panel
+                } else {
+                    self.base.clone()
+                };
+                (owner, anchor, self.plot.legend_policy_spec())
+            } else {
+                let (owner, policy) = inset_path(self.plot, &panel, rest)?;
+                (owner, None, policy)
+            }
+        } else if let Some((level, _)) = direct {
+            let (owner, source, policy) = super::mounted_source(nodes, level, path, names)?;
+            (owner, Some(source), policy)
+        } else {
+            // An inset resolves sibling slots from its parent Plot.
+            let scope =
+                PanelPath::from_steps(host.steps().split_last().map_or(&[], |(_, parent)| parent));
+            let (owner, policy) =
+                inset_path(self.parent.unwrap_or(self.plot), &scope, path.steps())?;
+            (owner, None, policy)
+        };
+        if policy == crate::guides::LegendPolicy::Hidden
+            || matches!(source, Some(Source::Plot { level, .. }) if nodes[level].canvas.legend_policy != CanvasLegendPolicy::PerPlot)
+        {
+            return Err(Error::Data(
+                format!("Legend::from_panel({owner:?}): no effective PerPlot legend").into(),
+            ));
+        }
+        Ok((owner, source))
+    }
+}
+
+impl Pin {
+    // Native cells, direct Plots and insets already have a registered slot.
+    // Only a merged guide lives on a partition instead of a producer.
+    fn take(
+        &self,
+        slot: Option<usize>,
+        plots: &mut [PlotRegistration<'_>],
+        levels: &mut [PreparedCanvasTopology],
+        standalone: Option<&mut PreparedComposition>,
+        location: &str,
+    ) -> Result<GuidePanel> {
+        if let Some(level) = self.shared {
+            let slot = levels[level].shared_guide.take().ok_or_else(|| {
+                Error::Data(
+                    format!("Legend::shared(): no effective Shared legend for {location}").into(),
+                )
+            })?;
+            return Ok(GuidePanel::routed(slot, None));
+        }
+        let panel = if let Some(id) = slot {
+            super::take_local_guide(plots, id)?
+        } else {
+            let composition = match self.anchor {
+                Some(Source::Plot { level, index }) => match levels[level].slots[index].as_mut() {
+                    Some(CanvasAnchor::Facets(grid)) => Some(grid.as_mut()),
+                    _ => None,
+                },
+                None => standalone,
+                _ => None,
+            };
+            match composition {
+                Some(PreparedComposition::Facets(grid)) if grid.owner == self.source => {
+                    super::take_parent_guide(grid)
+                }
+                _ => {
+                    return Err(Error::Data(
+                        format!("no actual Plot at {:?}", self.source).into(),
+                    ))
+                }
+            }
+        };
+        panel.ok_or_else(|| {
+            Error::Data(
+                format!(
+                    "Legend::from_panel({:?}): no effective PerPlot legend for {location}",
+                    self.source
+                )
+                .into(),
+            )
+        })
+    }
 }
 
 impl Claims {
@@ -82,74 +224,75 @@ impl Claims {
             panel_path(nodes, level, index)
         });
         let mut stack = vec![(plot, root, None)];
-        while let Some((current, host, parent)) = stack.pop() {
+        while let Some((current, base, parent)) = stack.pop() {
             crate::operation::check()?;
+            let origin = Origin {
+                plot: current,
+                base,
+                parent,
+                mount,
+            };
+            let mut occupied = None;
             for (ordinal, float) in current.floating_components_spec().iter().enumerate() {
-                let placement = &float.placement;
                 crate::operation::check()?;
-                let Some(legend) = placement.legend_route() else {
+                let Some(legend) = float.placement.legend_route() else {
                     continue;
                 };
+                let mut pin = |host: PanelPath| -> Result<()> {
+                    let location = mount.map_or_else(
+                        || format!("{host:?}"),
+                        |(level, index)| {
+                            format!("{} ({host:?})", panel_location(nodes, level, index))
+                        },
+                    );
+                    let location = format!("Plot component placement {ordinal} on {location}");
+                    let (source, anchor) = origin
+                        .resolve(legend, &host, nodes, names)
+                        .map_err(|e| e.with_prefix(&location))?;
+                    self.claim(&source, location, nodes, anchor)?;
+                    let shared = mount
+                        .filter(|_| anchor == Some(Source::Shared))
+                        .map(|(level, _)| level);
+                    crate::layout::fit::reserve_growth(
+                        &mut self.pins,
+                        1,
+                        "floating legend claims",
+                    )?;
+                    self.pins.push(Pin {
+                        anchor,
+                        source,
+                        shared,
+                        host,
+                        ordinal,
+                    });
+                    Ok(())
+                };
                 if current.has_facets() {
-                    return Err(Error::Data("unresolved floating facet guide".into()));
-                }
-                let location = mount.map_or_else(
-                    || format!("{host:?}"),
-                    |(level, index)| format!("{} ({host:?})", panel_location(nodes, level, index)),
-                );
-                let location = format!("Plot component placement {ordinal} on {location}");
-                let direct = mount.filter(|_| parent.is_none());
-                let (source, anchor) = match legend.source() {
-                    LegendSource::Shared => {
-                        let Some((level, _)) = direct.filter(|&(level, _)| {
-                            nodes[level].canvas.legend_policy == CanvasLegendPolicy::Shared
-                        }) else {
-                            return Err(Error::Data(
-                                format!(
-                                    "Legend::shared() at {location} requires a Shared host Canvas"
-                                )
-                                .into(),
-                            ));
-                        };
-                        (nodes[level].prefix_path.clone(), Some(Source::Shared))
+                    // Expand the occupied paths once per mount, in display order.
+                    // Repeated Members paths identify one physical destination.
+                    if occupied.is_none() {
+                        occupied = Some(current.select_panels(&PanelSelection::new())?);
                     }
-                    LegendSource::Panel(path) if path.is_root() => (
-                        host.clone(),
-                        direct.map(|(level, index)| Source::Plot { level, index }),
-                    ),
-                    LegendSource::Panel(path) => {
-                        if let Some((level, _)) = direct {
-                            super::mounted_source(nodes, level, path, names)
-                                .map(|(owner, source)| (owner, Some(source)))
-                                .map_err(|e| e.with_prefix(&location))?
-                        } else {
-                            // An inset resolves sibling slots from its parent Plot.
-                            let scope = PanelPath::from_steps(
-                                host.steps().split_last().map_or(&[], |(_, parent)| parent),
-                            );
-                            let owner = inset_path(parent.unwrap_or(plot), &scope, path.steps())
-                                .map_err(|e| e.with_prefix(&location))?;
-                            (owner, None)
+                    for path in occupied.as_ref().expect("occupied paths") {
+                        crate::operation::check()?;
+                        let [PanelStep::Facet(cell)] = path.steps() else {
+                            unreachable!("local facet")
+                        };
+                        if float
+                            .target
+                            .as_ref()
+                            .is_none_or(|t| t.matches_plot_panel(Some(cell)))
+                        {
+                            pin(origin.base.prefixed(path))?;
                         }
                     }
-                    LegendSource::Groups(_) => unreachable!("authored legend is not a route"),
-                };
-                self.claim(&source, location, nodes, anchor)?;
-                let shared = direct
-                    .filter(|_| anchor == Some(Source::Shared))
-                    .map(|(level, _)| level);
-                crate::layout::fit::reserve_growth(&mut self.pins, 1, "floating legend claims")?;
-                self.pins.push(Pin {
-                    anchor,
-                    source,
-                    shared,
-                    host: host.clone(),
-                    ordinal,
-                });
+                } else {
+                    pin(origin.base.clone())?;
+                }
             }
             current.visit_insets_rev(|cell, slot, _, child| {
                 crate::layout::fit::reserve_growth(&mut stack, 1, "inset guide claims")?;
-                let mut path = host.clone();
+                let mut path = origin.base.clone();
                 if let Some(key) = cell {
                     path = path.facet(key.clone());
                 }
@@ -164,6 +307,7 @@ impl Claims {
         self,
         plots: &mut [PlotRegistration<'_>],
         levels: &mut [PreparedCanvasTopology],
+        mut standalone: Option<&mut PreparedComposition>,
     ) -> Result<FloatingGuides> {
         use crate::decorations::legend::discrete::scoped::GuideUse;
         let mut guides = HashMap::new();
@@ -190,64 +334,39 @@ impl Claims {
         }
         for entry in plots.iter() {
             crate::operation::check()?;
-            if let Some(slot) = registered.get_mut(&entry.scope.occurrence.declaring_panel) {
+            if let Some(slot) = registered.get_mut(registered_path(entry).as_ref()) {
                 *slot = Some(entry.scope.id.slot);
             }
         }
-        let mut facets = super::FacetGuides::default();
-        let lookup = |path: &PanelPath| {
-            registered[path]
-                .ok_or_else(|| Error::Data(format!("no actual Plot at {path:?}").into()))
-        };
         guides
             .try_reserve(self.pins.len())
             .map_err(|e| Error::Render(format!("floating guides: {e}").into()))?;
         for pin in &self.pins {
             crate::operation::check()?;
             let Pin {
-                anchor,
                 ref host,
                 ref source,
                 shared,
                 ordinal,
+                ..
             } = *pin;
-            let host_id = lookup(host)?;
+            let host_id = registered[host]
+                .ok_or_else(|| Error::Data(format!("no actual Plot at {host:?}").into()))?;
+            let host_plot = &plots[host_id];
             let alias_host = counts[host] == 1
                 && !self.locations.contains_key(host)
-                && (plots[host_id].guide.descriptor.is_none()
-                    || plots[host_id].policy.discrete_guide_use != GuideUse::Local);
-            let partition = match anchor {
-                Some(Source::Plot { level, index }) => levels[level].slots[index]
-                    .as_mut()
-                    .filter(|v| matches!(v, super::CanvasAnchor::Facets(_))),
-                _ => None,
-            };
-            let no_legend = || {
-                Error::Data(
-                    format!(
-                        "Legend::from_panel({source:?}): no effective PerPlot legend for {}",
-                        self.locations[source]
-                    )
-                    .into(),
-                )
-            };
-            let panel = if let Some(anchor) = partition {
-                facets.take(anchor, source, plots)?.ok_or_else(no_legend)?
-            } else if let Some(level) = shared {
-                let slot = levels[level].shared_guide.take().ok_or_else(|| {
-                    Error::Data(
-                        format!(
-                            "Legend::shared(): no effective Shared legend for {}",
-                            self.locations[source]
-                        )
-                        .into(),
-                    )
-                })?;
-                GuidePanel::routed(slot, None)
-            } else {
-                let index = lookup(source)?;
-                super::take_local_guide(plots, index)?.ok_or_else(no_legend)?
-            };
+                && !self
+                    .locations
+                    .contains_key(&host_plot.scope.occurrence.declaring_panel)
+                && (host_plot.guide.descriptor.is_none()
+                    || host_plot.policy.discrete_guide_use != GuideUse::Local);
+            let panel = pin.take(
+                registered.get(source).copied().flatten(),
+                plots,
+                levels,
+                standalone.as_deref_mut(),
+                &self.locations[source],
+            )?;
             guides.insert(
                 (host_id, ordinal),
                 FloatingGuide {

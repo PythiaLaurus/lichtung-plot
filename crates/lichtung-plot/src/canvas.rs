@@ -6753,7 +6753,7 @@ impl Canvas {
         )?;
         crate::orchestrator::insets::prepare_root_text_intrinsics(&mut insets, &plots, &text)?;
         guide_panel::install_legend_routes(level_routes, &mut topologies, &mut plots, &nodes)?;
-        let floating_guides = claims.install(&mut plots, &mut topologies)?;
+        let floating_guides = claims.install(&mut plots, &mut topologies, None)?;
         let mut nodes_iter = nodes.into_iter();
         let mut themes_iter = themes.into_iter();
         let mut topologies_iter = topologies.into_iter();

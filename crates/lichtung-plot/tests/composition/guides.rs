@@ -520,8 +520,9 @@ fn facet_legend_claims_follow_the_merged_or_cell_owner() -> lichtung_plot::Resul
 #[test]
 fn moving_an_inset_legend_leaves_the_merged_parent_guide_in_place() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
+        composition::Placement,
         guides::Legend,
-        layout::{FacetSpec, LayoutRect, PanelPath},
+        layout::{FacetSpec, LayoutRect, PaintRole, PanelPath},
         Canvas, CategoryValues as C, InsetOptions, NumericValues as N, Plot, TextTarget,
     };
     let points = Plot::scatter(N::new("x", [0., 1., 2., 3.]), N::new("y", [3., 2., 0., 1.]))
@@ -538,11 +539,179 @@ fn moving_an_inset_legend_leaves_the_merged_parent_guide_in_place() -> lichtung_
     let child = parent.clone().facet("b").inset(0);
     let out = Canvas::grid(1, 2)?
         .size(2180, 800)
-        .panel(0, 0, host)?
+        .panel(0, 0, &host)?
         .panel(0, 1, Legend::from_panel(&child))?
         .render()?;
     let key = |path: &PanelPath| out.text_metrics_in(path, TextTarget::guide_entry(0, 0));
     assert_eq!(key(&child)?, key(&PanelPath::from((0, 1)))?);
     assert_ne!(key(&child)?, key(&parent)?);
+
+    let root = PanelPath::root();
+    let inset = root.clone().facet("b").inset(0);
+    let dest = root.clone().facet("a");
+    let pin = Placement::at(Legend::from_panel(&inset), (25., 25.))?;
+    let out = host
+        .component_with(pin, dest.clone())?
+        .size(1700, 780)
+        .render()?;
+    let owner = out
+        .layout_report()?
+        .paint_order()
+        .iter()
+        .find(|b| b.role() == PaintRole::Legend)
+        .unwrap()
+        .owner();
+    let key = |path: &PanelPath| out.text_metrics_in(path, TextTarget::guide_entry(0, 0));
+    assert_eq!(key(&inset)?, key(owner)?);
+    assert_eq!(key(&dest)?, key(&root)?);
+    assert_ne!(key(&dest)?, key(&inset)?);
+    Ok(())
+}
+
+#[test]
+fn floating_facet_legend_claims_one_merged_owner_before_callbacks() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::Placement,
+        elements::ViewTarget,
+        guides::{Legend, LegendContent, LegendEntry, LegendGroup, LegendSymbol},
+        layout::{Anchor, FacetSpec, PaintRole, PanelPath, PlacePoint, RectRef},
+        output::Format,
+        Canvas, CategoryValues as C, Element, NumericValues as N, Plot, TextTarget,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Arc,
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let key = LegendSymbol::build(move || {
+        seen.fetch_add(1, Relaxed);
+        Element::rect(0., 0., 8., 8.)
+    })
+    .key_size((12., 12.))?;
+    let extra = LegendGroup::entries([LegendEntry::new("Extra", key)])?;
+    let series = Plot::scatter(N::new("x", [0., 1., 2., 3.]), N::new("y", [1., 2., 3., 4.]))
+        .hue(C::new("group", ["Dry", "Dry", "Wet", "Wet"])?)
+        .legend_content(LegendContent::append(extra)?)
+        .facet(FacetSpec::column(C::new("site", ["a", "a", "b", "b"])?));
+    let root = PanelPath::root();
+    let a = root.clone().facet("a");
+    let b = root.clone().facet("b");
+    let pin = Placement::at(Legend::from_panel(&a), PlacePoint::project((1.5, 2.5))?)?
+        .anchor(Anchor::Center);
+    let many = series.clone().component_with(&pin, ViewTarget::each())?;
+    assert!(many
+        .preflight()
+        .unwrap_err()
+        .to_string()
+        .contains("claimed by both"));
+    let plot = series.component_with(pin, ViewTarget::members([b.clone(), b.clone()])?)?;
+    let conflict = Canvas::grid(1, 2)?.panel(0, 0, &plot)?.panel(
+        0,
+        1,
+        Legend::from_panel(PanelPath::from((0, 0)).facet("b")),
+    )?;
+    assert!(conflict
+        .preflight()
+        .unwrap_err()
+        .to_string()
+        .contains("claimed by both"));
+    assert_eq!(calls.load(Relaxed), 0);
+    let frame = plot.size(1480, 700).render_for_picking()?;
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let mut batches = report
+        .paint_order()
+        .iter()
+        .filter(|b| matches!(b.role(), PaintRole::Legend | PaintRole::SharedLegend));
+    let owner = batches.next().unwrap().owner();
+    assert!(batches.next().is_none());
+    let rect = report.rect(&RectRef::panel(owner))?;
+    let (x, y) = frame.project_in(&b, (1.5, 2.5))?.unwrap();
+    assert!((rect.left() + rect.width() / 2. - x).abs() < 0.001);
+    assert!((rect.top() + rect.height() / 2. - y).abs() < 0.001);
+    let label = TextTarget::guide_entry(0, 1);
+    for path in [&root, &a, &b] {
+        assert_eq!(
+            out.text_outline_in(path, label.clone())?,
+            out.text_outline_in(owner, label.clone())?
+        );
+    }
+    let copy = out.compose([Placement::at(Legend::from_panel(b), (10., 10.))?])?;
+    let svg = copy.output().encode(Format::svg().preserve_text(true))?;
+    for key in ["Dry", "Wet", "Extra"] {
+        assert_eq!(
+            String::from_utf8_lossy(&svg)
+                .matches(&format!(">{key}</text>"))
+                .count(),
+            2
+        );
+    }
+    assert_eq!(calls.load(Relaxed), 1);
+    Ok(())
+}
+
+#[test]
+fn floating_facet_native_guides_follow_each_mount_and_leave_holes_empty(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::Placement,
+        elements::ViewTarget,
+        guides::Legend,
+        layout::{FacetEmpty, FacetSpec, PaintRole, PanelPath},
+        Canvas, CategoryValues as C, NumericValues as N, Plot, TextTarget,
+    };
+    let heat = Plot::heatmap(
+        C::new("x", ["x", "y", "x", "y"])?,
+        C::new("y", ["row"; 4])?,
+        N::new("value", [1., 2., 30., 40.]),
+    )
+    .facet(
+        FacetSpec::grid(
+            C::new("site", ["a", "a", "b", "b"])?,
+            C::new("day", ["x", "x", "y", "y"])?,
+        )?
+        .empty(FacetEmpty::Keep),
+    );
+    let root = PanelPath::root();
+    let pin = |p| Placement::at(Legend::from_panel(p), (25., 25.));
+    let hole = root.clone().facet(("a", "y"));
+    let a = root.clone().facet(("a", "x"));
+    let b = root.clone().facet(("b", "y"));
+    assert!(heat
+        .clone()
+        .component_with(pin(hole)?, a.clone())?
+        .preflight()
+        .is_err());
+    let child = heat.component_with(pin(root)?, ViewTarget::each())?;
+    let page = Canvas::grid(1, 1)?.panel(0, 0, &child)?;
+    let out = Canvas::grid(1, 2)?
+        .panel(0, 0, &page)?
+        .panel(0, 1, &page)?
+        .size(2650, 1260)
+        .render()?;
+    let report = out.layout_report()?;
+    let mut owners = report
+        .paint_order()
+        .iter()
+        .filter(|batch| batch.role() == PaintRole::Legend)
+        .map(lichtung_plot::layout::PaintBatch::owner);
+    for col in 0..2 {
+        let base = PanelPath::from((0, col)).panel(0, 0);
+        for path in [&a, &b] {
+            let source = base.prefixed(path);
+            let owner = owners
+                .next()
+                .expect("one floating legend per occupied cell");
+            assert_ne!(owner, &source);
+            let target = TextTarget::guide_number(0, 0);
+            assert_eq!(
+                out.text_metrics_in(&source, target.clone())?,
+                out.text_metrics_in(owner, target)?
+            );
+        }
+        assert!(out.compose([pin(base.facet(("a", "y")))?]).is_err());
+    }
+    assert!(owners.next().is_none());
     Ok(())
 }

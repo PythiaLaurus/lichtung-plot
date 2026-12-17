@@ -91,7 +91,7 @@ impl PlotDescription {
         crate::elements::overlay::validate_plot_panel_target(self, target, context)
     }
 
-    pub(super) fn select_panels(&self, selection: &PanelSelection) -> Result<Vec<PanelPath>> {
+    pub(crate) fn select_panels(&self, selection: &PanelSelection) -> Result<Vec<PanelPath>> {
         let spec = self
             .facet_spec()
             .ok_or_else(|| Error::Data("select_panels requires a faceted plot".into()))?;
