@@ -3,7 +3,7 @@
 use super::{binding::SignificanceOrigin, SignificanceBinding, SignificanceFacetInput};
 use std::{marker::PhantomData, sync::Arc};
 
-use crate::{data::RawKey, Error};
+use crate::{data::RawKey, layout::FacetCell, Error};
 
 /// Exact significance text or the p-value used to derive it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -108,124 +108,6 @@ impl From<RawKey> for SignificanceTarget {
     }
 }
 
-/// One exact panel owned by a faceted significance annotation.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct FacetCell {
-    layout: FacetCellLayout,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum FacetCellLayout {
-    Single(RawKey),
-    Grid { row: RawKey, column: RawKey },
-}
-
-impl FacetCell {
-    pub(crate) fn try_copy(&self) -> crate::Result<Self> {
-        let copy = |key: &RawKey| match key {
-            RawKey::String(level) => {
-                crate::data::source::copy_source_string(level).map(RawKey::String)
-            }
-            _ => Ok(key.clone()),
-        };
-        match &self.layout {
-            FacetCellLayout::Single(level) => Ok(Self::single(copy(level)?)),
-            FacetCellLayout::Grid { row, column } => Ok(Self::grid(copy(row)?, copy(column)?)),
-        }
-    }
-
-    /// Actual original key of a single-dimensional address.
-    pub fn get_single(&self) -> Option<&RawKey> {
-        match &self.layout {
-            FacetCellLayout::Single(level) => Some(level),
-            FacetCellLayout::Grid { .. } => None,
-        }
-    }
-
-    /// Actual original keys of a crossed facet address.
-    pub fn get_grid(&self) -> Option<(&RawKey, &RawKey)> {
-        match &self.layout {
-            FacetCellLayout::Grid { row, column } => Some((row, column)),
-            FacetCellLayout::Single(_) => None,
-        }
-    }
-
-    /// String level of a single-dimensional facet address.
-    pub fn single_level(&self) -> Option<&str> {
-        match self.get_single()? {
-            RawKey::String(level) => Some(level),
-            _ => None,
-        }
-    }
-    /// String row and column levels of a crossed facet address.
-    pub fn grid_levels(&self) -> Option<(&str, &str)> {
-        match self.get_grid()? {
-            (RawKey::String(row), RawKey::String(column)) => Some((row, column)),
-            _ => None,
-        }
-    }
-    /// Select one actual level of a row, column, or wrapped facet.
-    #[must_use]
-    pub fn single(level: impl Into<RawKey>) -> Self {
-        Self {
-            layout: FacetCellLayout::Single(level.into()),
-        }
-    }
-
-    /// Select one actual row-by-column facet cell.
-    #[must_use]
-    pub fn grid(row: impl Into<RawKey>, column: impl Into<RawKey>) -> Self {
-        Self {
-            layout: FacetCellLayout::Grid {
-                row: row.into(),
-                column: column.into(),
-            },
-        }
-    }
-
-    pub(crate) const fn dimensions(&self) -> usize {
-        match self.layout {
-            FacetCellLayout::Single(_) => 1,
-            FacetCellLayout::Grid { .. } => 2,
-        }
-    }
-
-    fn validate(&self) -> Result<(), Error> {
-        let key = |role, key: &RawKey| match key {
-            RawKey::String(value) => validate_text(role, value),
-            _ => Ok(()),
-        };
-        match &self.layout {
-            FacetCellLayout::Single(level) => key("facet level", level),
-            FacetCellLayout::Grid { row, column } => {
-                key("facet row level", row)?;
-                key("facet column level", column)
-            }
-        }
-    }
-}
-
-impl From<&str> for FacetCell {
-    fn from(level: &str) -> Self {
-        Self::single(level)
-    }
-}
-impl From<String> for FacetCell {
-    fn from(level: String) -> Self {
-        Self::single(level)
-    }
-}
-impl From<RawKey> for FacetCell {
-    fn from(level: RawKey) -> Self {
-        Self::single(level)
-    }
-}
-impl<R: Into<RawKey>, C: Into<RawKey>> From<(R, C)> for FacetCell {
-    fn from((row, column): (R, C)) -> Self {
-        Self::grid(row, column)
-    }
-}
-
 /// Marker for a significance mark attached to one rendered target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Attached;
@@ -313,8 +195,8 @@ impl Significance<Pairwise> {
 impl<P> Significance<P> {
     /// Restrict this annotation to one exact configured facet cell.
     #[must_use]
-    pub fn facet(mut self, cell: FacetCell) -> Self {
-        *self.annotation.facet_mut() = Some(cell);
+    pub fn facet(mut self, cell: impl Into<FacetCell>) -> Self {
+        *self.annotation.facet_mut() = Some(cell.into());
         if let Some(origin) = self.annotation.origin_mut().as_mut() {
             origin.facet_overridden = true;
         }
@@ -428,7 +310,11 @@ impl SignificanceAnnotation {
             }
         }
         if let Some(cell) = self.facet_cell() {
-            cell.validate()?;
+            for key in cell.raw_keys() {
+                if let RawKey::String(value) = key {
+                    validate_text("facet level", value)?;
+                }
+            }
         }
         Ok(())
     }

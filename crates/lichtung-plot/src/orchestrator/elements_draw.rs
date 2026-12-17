@@ -1783,16 +1783,7 @@ fn expand_custom_element(
 ) -> Result<Arc<[crate::font::canonical::CachedCustomElementUnit]>> {
     let ord = *custom_ordinal;
     *custom_ordinal += 1;
-    let facet_cache_key = facet_cell.map(|c| {
-        if let Some(s) = c.get_single() {
-            s.clone()
-        } else if let Some((r, col)) = c.get_grid() {
-            RawKey::Tuple(vec![r.clone(), col.clone()])
-        } else {
-            RawKey::from("")
-        }
-    });
-    let cache_key = (layer.id.clone(), ord, facet_cache_key);
+    let cache_key = (layer.id.clone(), ord, facet_cell.cloned());
     let cache = || {
         operation
             .map(|op| {

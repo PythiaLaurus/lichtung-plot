@@ -965,7 +965,7 @@ impl<'src, 'op> FacetSelector<'src, 'op> {
     }
 
     pub(crate) fn fields(&self) -> Vec<(FacetRole, &'src crate::CategoryValues, &'op str)> {
-        if let Some((row, column)) = self.levels.grid_levels() {
+        if let Some((row, column)) = self.levels.prepared_grid() {
             [
                 (FacetRole::Row, self.schema.row_values(), row),
                 (FacetRole::Column, self.schema.column_values(), column),
@@ -974,7 +974,7 @@ impl<'src, 'op> FacetSelector<'src, 'op> {
             .filter_map(|(role, values, level)| values.map(|values| (role, values, level)))
             .collect()
         } else {
-            let level = self.levels.single_level().expect("checked single facet");
+            let level = self.levels.prepared_single().expect("checked single facet");
             [
                 (FacetRole::Row, self.schema.row_values()),
                 (FacetRole::Column, self.schema.column_values()),

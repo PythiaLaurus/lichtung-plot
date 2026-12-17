@@ -440,7 +440,7 @@ mod tests {
         assert_eq!(category.get_source().selected_indices(), Some(&[0][..]));
         assert_eq!(facet.get_source().selected_indices(), Some(&[1][..]));
         assert_eq!(values[1].get_annotation().binding_row(), Some(1));
-        let changed = values[1].clone().facet("elsewhere".into());
+        let changed = values[1].clone().facet("elsewhere");
         assert!(changed.get_annotation().get_significance_split().is_none());
         assert!(changed.get_annotation().binding().is_some());
     }

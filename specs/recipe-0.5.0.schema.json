@@ -1196,48 +1196,7 @@
             "additionalProperties": false,
             "properties": {
               "facet": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/RawKey"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "level": {
-                        "additionalProperties": false,
-                        "properties": {
-                          "key": {
-                            "$ref": "#/$defs/RawKey"
-                          }
-                        },
-                        "required": [
-                          "key"
-                        ],
-                        "type": "object"
-                      }
-                    },
-                    "required": [
-                      "level"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "column": {
-                        "$ref": "#/$defs/RawKey"
-                      },
-                      "row": {
-                        "$ref": "#/$defs/RawKey"
-                      }
-                    },
-                    "required": [
-                      "row",
-                      "column"
-                    ],
-                    "type": "object"
-                  }
-                ]
+                "$ref": "#/$defs/FacetCell"
               },
               "kind": {
                 "const": "attached"
@@ -1279,48 +1238,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "facet": {
-                      "anyOf": [
-                        {
-                          "$ref": "#/$defs/RawKey"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "level": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "key": {
-                                  "$ref": "#/$defs/RawKey"
-                                }
-                              },
-                              "required": [
-                                "key"
-                              ],
-                              "type": "object"
-                            }
-                          },
-                          "required": [
-                            "level"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "column": {
-                              "$ref": "#/$defs/RawKey"
-                            },
-                            "row": {
-                              "$ref": "#/$defs/RawKey"
-                            }
-                          },
-                          "required": [
-                            "row",
-                            "column"
-                          ],
-                          "type": "object"
-                        }
-                      ]
+                      "$ref": "#/$defs/FacetCell"
                     },
                     "index": {
                       "$ref": "#/$defs/usize"
@@ -1347,48 +1265,7 @@
                     ],
                     "properties": {
                       "fixed": {
-                        "anyOf": [
-                          {
-                            "$ref": "#/$defs/RawKey"
-                          },
-                          {
-                            "additionalProperties": false,
-                            "properties": {
-                              "level": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "key": {
-                                    "$ref": "#/$defs/RawKey"
-                                  }
-                                },
-                                "required": [
-                                  "key"
-                                ],
-                                "type": "object"
-                              }
-                            },
-                            "required": [
-                              "level"
-                            ],
-                            "type": "object"
-                          },
-                          {
-                            "additionalProperties": false,
-                            "properties": {
-                              "column": {
-                                "$ref": "#/$defs/RawKey"
-                              },
-                              "row": {
-                                "$ref": "#/$defs/RawKey"
-                              }
-                            },
-                            "required": [
-                              "row",
-                              "column"
-                            ],
-                            "type": "object"
-                          }
-                        ]
+                        "$ref": "#/$defs/FacetCell"
                       }
                     },
                     "required": [],
@@ -1662,48 +1539,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "facet": {
-                      "anyOf": [
-                        {
-                          "$ref": "#/$defs/RawKey"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "level": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "key": {
-                                  "$ref": "#/$defs/RawKey"
-                                }
-                              },
-                              "required": [
-                                "key"
-                              ],
-                              "type": "object"
-                            }
-                          },
-                          "required": [
-                            "level"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "column": {
-                              "$ref": "#/$defs/RawKey"
-                            },
-                            "row": {
-                              "$ref": "#/$defs/RawKey"
-                            }
-                          },
-                          "required": [
-                            "row",
-                            "column"
-                          ],
-                          "type": "object"
-                        }
-                      ]
+                      "$ref": "#/$defs/FacetCell"
                     },
                     "index": {
                       "$ref": "#/$defs/usize"
@@ -1871,7 +1707,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "cell": {
-                    "type": "object"
+                    "$ref": "#/$defs/FacetCell"
                   },
                   "kind": {
                     "const": "facet"
@@ -7626,6 +7462,46 @@
         }
       ]
     },
+    "FacetCell": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RawKey",
+          "allOf": [
+            {
+              "minProperties": 1
+            }
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "level": {
+              "$ref": "#/$defs/FacetKey"
+            }
+          },
+          "required": [
+            "level"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "column": {
+              "$ref": "#/$defs/FacetKey"
+            },
+            "row": {
+              "$ref": "#/$defs/FacetKey"
+            }
+          },
+          "required": [
+            "row",
+            "column"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "FacetDeclaration": {
       "additionalProperties": false,
       "allOf": [
@@ -7884,6 +7760,93 @@
       },
       "required": [],
       "type": "object"
+    },
+    "FacetKey": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RawKey",
+          "allOf": [
+            {
+              "minProperties": 1
+            }
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "$ref": "#/$defs/RawKey",
+              "allOf": [
+                {
+                  "minProperties": 1
+                }
+              ]
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "total": {
+              "const": true
+            }
+          },
+          "required": [
+            "total"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "nested": {
+              "items": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {
+                        "$ref": "#/$defs/RawKey",
+                        "allOf": [
+                          {
+                            "minProperties": 1
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "key"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "total": {
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "total"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "nested"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "FacetScales": {
       "enum": [
@@ -10536,7 +10499,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "cell": {
-                    "type": "object"
+                    "$ref": "#/$defs/FacetCell"
                   },
                   "kind": {
                     "const": "facet"
@@ -12072,48 +12035,7 @@
             "additionalProperties": false,
             "properties": {
               "facet": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/RawKey"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "level": {
-                        "additionalProperties": false,
-                        "properties": {
-                          "key": {
-                            "$ref": "#/$defs/RawKey"
-                          }
-                        },
-                        "required": [
-                          "key"
-                        ],
-                        "type": "object"
-                      }
-                    },
-                    "required": [
-                      "level"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "column": {
-                        "$ref": "#/$defs/RawKey"
-                      },
-                      "row": {
-                        "$ref": "#/$defs/RawKey"
-                      }
-                    },
-                    "required": [
-                      "row",
-                      "column"
-                    ],
-                    "type": "object"
-                  }
-                ]
+                "$ref": "#/$defs/FacetCell"
               },
               "kind": {
                 "const": "pairwise"
@@ -12171,48 +12093,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "facet": {
-                      "anyOf": [
-                        {
-                          "$ref": "#/$defs/RawKey"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "level": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "key": {
-                                  "$ref": "#/$defs/RawKey"
-                                }
-                              },
-                              "required": [
-                                "key"
-                              ],
-                              "type": "object"
-                            }
-                          },
-                          "required": [
-                            "level"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "column": {
-                              "$ref": "#/$defs/RawKey"
-                            },
-                            "row": {
-                              "$ref": "#/$defs/RawKey"
-                            }
-                          },
-                          "required": [
-                            "row",
-                            "column"
-                          ],
-                          "type": "object"
-                        }
-                      ]
+                      "$ref": "#/$defs/FacetCell"
                     },
                     "index": {
                       "$ref": "#/$defs/usize"
@@ -12239,48 +12120,7 @@
                     ],
                     "properties": {
                       "fixed": {
-                        "anyOf": [
-                          {
-                            "$ref": "#/$defs/RawKey"
-                          },
-                          {
-                            "additionalProperties": false,
-                            "properties": {
-                              "level": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "key": {
-                                    "$ref": "#/$defs/RawKey"
-                                  }
-                                },
-                                "required": [
-                                  "key"
-                                ],
-                                "type": "object"
-                              }
-                            },
-                            "required": [
-                              "level"
-                            ],
-                            "type": "object"
-                          },
-                          {
-                            "additionalProperties": false,
-                            "properties": {
-                              "column": {
-                                "$ref": "#/$defs/RawKey"
-                              },
-                              "row": {
-                                "$ref": "#/$defs/RawKey"
-                              }
-                            },
-                            "required": [
-                              "row",
-                              "column"
-                            ],
-                            "type": "object"
-                          }
-                        ]
+                        "$ref": "#/$defs/FacetCell"
                       }
                     },
                     "required": [],
@@ -12631,48 +12471,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "facet": {
-                      "anyOf": [
-                        {
-                          "$ref": "#/$defs/RawKey"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "level": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "key": {
-                                  "$ref": "#/$defs/RawKey"
-                                }
-                              },
-                              "required": [
-                                "key"
-                              ],
-                              "type": "object"
-                            }
-                          },
-                          "required": [
-                            "level"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "column": {
-                              "$ref": "#/$defs/RawKey"
-                            },
-                            "row": {
-                              "$ref": "#/$defs/RawKey"
-                            }
-                          },
-                          "required": [
-                            "row",
-                            "column"
-                          ],
-                          "type": "object"
-                        }
-                      ]
+                      "$ref": "#/$defs/FacetCell"
                     },
                     "index": {
                       "$ref": "#/$defs/usize"
@@ -12768,27 +12567,7 @@
             ],
             "properties": {
               "facet": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/RawKey"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "column": {
-                        "$ref": "#/$defs/RawKey"
-                      },
-                      "row": {
-                        "$ref": "#/$defs/RawKey"
-                      }
-                    },
-                    "required": [
-                      "row",
-                      "column"
-                    ],
-                    "type": "object"
-                  }
-                ]
+                "$ref": "#/$defs/FacetCell"
               },
               "free_panel": {
                 "$ref": "#/$defs/usize"
@@ -33378,7 +33157,7 @@
                         "additionalProperties": false,
                         "properties": {
                           "cell": {
-                            "type": "object"
+                            "$ref": "#/$defs/FacetCell"
                           },
                           "kind": {
                             "const": "facet"
@@ -33435,7 +33214,7 @@
                     "$ref": "#/$defs/PanelPath"
                   },
                   "source_view": {
-                    "type": "object"
+                    "$ref": "#/$defs/FacetCell"
                   },
                   "split": {
                     "$ref": "#/$defs/DataReference"
@@ -33525,7 +33304,7 @@
                         "additionalProperties": false,
                         "properties": {
                           "cell": {
-                            "type": "object"
+                            "$ref": "#/$defs/FacetCell"
                           },
                           "kind": {
                             "const": "facet"
@@ -36757,7 +36536,7 @@
                     "additionalProperties": false,
                     "properties": {
                       "cell": {
-                        "type": "object"
+                        "$ref": "#/$defs/FacetCell"
                       },
                       "kind": {
                         "const": "facet"
@@ -45458,48 +45237,7 @@
             "additionalProperties": false,
             "properties": {
               "facet": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/RawKey"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "level": {
-                        "additionalProperties": false,
-                        "properties": {
-                          "key": {
-                            "$ref": "#/$defs/RawKey"
-                          }
-                        },
-                        "required": [
-                          "key"
-                        ],
-                        "type": "object"
-                      }
-                    },
-                    "required": [
-                      "level"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "column": {
-                        "$ref": "#/$defs/RawKey"
-                      },
-                      "row": {
-                        "$ref": "#/$defs/RawKey"
-                      }
-                    },
-                    "required": [
-                      "row",
-                      "column"
-                    ],
-                    "type": "object"
-                  }
-                ]
+                "$ref": "#/$defs/FacetCell"
               },
               "kind": {
                 "const": "attached"
@@ -45541,48 +45279,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "facet": {
-                      "anyOf": [
-                        {
-                          "$ref": "#/$defs/RawKey"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "level": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "key": {
-                                  "$ref": "#/$defs/RawKey"
-                                }
-                              },
-                              "required": [
-                                "key"
-                              ],
-                              "type": "object"
-                            }
-                          },
-                          "required": [
-                            "level"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "column": {
-                              "$ref": "#/$defs/RawKey"
-                            },
-                            "row": {
-                              "$ref": "#/$defs/RawKey"
-                            }
-                          },
-                          "required": [
-                            "row",
-                            "column"
-                          ],
-                          "type": "object"
-                        }
-                      ]
+                      "$ref": "#/$defs/FacetCell"
                     },
                     "index": {
                       "$ref": "#/$defs/usize"
@@ -45609,48 +45306,7 @@
                     ],
                     "properties": {
                       "fixed": {
-                        "anyOf": [
-                          {
-                            "$ref": "#/$defs/RawKey"
-                          },
-                          {
-                            "additionalProperties": false,
-                            "properties": {
-                              "level": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "key": {
-                                    "$ref": "#/$defs/RawKey"
-                                  }
-                                },
-                                "required": [
-                                  "key"
-                                ],
-                                "type": "object"
-                              }
-                            },
-                            "required": [
-                              "level"
-                            ],
-                            "type": "object"
-                          },
-                          {
-                            "additionalProperties": false,
-                            "properties": {
-                              "column": {
-                                "$ref": "#/$defs/RawKey"
-                              },
-                              "row": {
-                                "$ref": "#/$defs/RawKey"
-                              }
-                            },
-                            "required": [
-                              "row",
-                              "column"
-                            ],
-                            "type": "object"
-                          }
-                        ]
+                        "$ref": "#/$defs/FacetCell"
                       }
                     },
                     "required": [],
@@ -45917,48 +45573,7 @@
             "additionalProperties": false,
             "properties": {
               "facet": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/RawKey"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "level": {
-                        "additionalProperties": false,
-                        "properties": {
-                          "key": {
-                            "$ref": "#/$defs/RawKey"
-                          }
-                        },
-                        "required": [
-                          "key"
-                        ],
-                        "type": "object"
-                      }
-                    },
-                    "required": [
-                      "level"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "column": {
-                        "$ref": "#/$defs/RawKey"
-                      },
-                      "row": {
-                        "$ref": "#/$defs/RawKey"
-                      }
-                    },
-                    "required": [
-                      "row",
-                      "column"
-                    ],
-                    "type": "object"
-                  }
-                ]
+                "$ref": "#/$defs/FacetCell"
               },
               "kind": {
                 "const": "pairwise"
@@ -46016,48 +45631,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "facet": {
-                      "anyOf": [
-                        {
-                          "$ref": "#/$defs/RawKey"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "level": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "key": {
-                                  "$ref": "#/$defs/RawKey"
-                                }
-                              },
-                              "required": [
-                                "key"
-                              ],
-                              "type": "object"
-                            }
-                          },
-                          "required": [
-                            "level"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "column": {
-                              "$ref": "#/$defs/RawKey"
-                            },
-                            "row": {
-                              "$ref": "#/$defs/RawKey"
-                            }
-                          },
-                          "required": [
-                            "row",
-                            "column"
-                          ],
-                          "type": "object"
-                        }
-                      ]
+                      "$ref": "#/$defs/FacetCell"
                     },
                     "index": {
                       "$ref": "#/$defs/usize"
@@ -46084,48 +45658,7 @@
                     ],
                     "properties": {
                       "fixed": {
-                        "anyOf": [
-                          {
-                            "$ref": "#/$defs/RawKey"
-                          },
-                          {
-                            "additionalProperties": false,
-                            "properties": {
-                              "level": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "key": {
-                                    "$ref": "#/$defs/RawKey"
-                                  }
-                                },
-                                "required": [
-                                  "key"
-                                ],
-                                "type": "object"
-                              }
-                            },
-                            "required": [
-                              "level"
-                            ],
-                            "type": "object"
-                          },
-                          {
-                            "additionalProperties": false,
-                            "properties": {
-                              "column": {
-                                "$ref": "#/$defs/RawKey"
-                              },
-                              "row": {
-                                "$ref": "#/$defs/RawKey"
-                              }
-                            },
-                            "required": [
-                              "row",
-                              "column"
-                            ],
-                            "type": "object"
-                          }
-                        ]
+                        "$ref": "#/$defs/FacetCell"
                       }
                     },
                     "required": [],
@@ -46476,48 +46009,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "facet": {
-                      "anyOf": [
-                        {
-                          "$ref": "#/$defs/RawKey"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "level": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "key": {
-                                  "$ref": "#/$defs/RawKey"
-                                }
-                              },
-                              "required": [
-                                "key"
-                              ],
-                              "type": "object"
-                            }
-                          },
-                          "required": [
-                            "level"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "column": {
-                              "$ref": "#/$defs/RawKey"
-                            },
-                            "row": {
-                              "$ref": "#/$defs/RawKey"
-                            }
-                          },
-                          "required": [
-                            "row",
-                            "column"
-                          ],
-                          "type": "object"
-                        }
-                      ]
+                      "$ref": "#/$defs/FacetCell"
                     },
                     "index": {
                       "$ref": "#/$defs/usize"

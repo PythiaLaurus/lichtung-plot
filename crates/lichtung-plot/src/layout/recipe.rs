@@ -20,7 +20,7 @@ use super::{
         RectAxisPosition, RectTarget,
     },
     report::{LayoutRole, Rect, RectRef, RefKind},
-    FacetCell, Insets, MarginalRegion, PanelPath, PanelStep,
+    FacetCell, FacetKey, FacetMargin, Insets, MarginalRegion, PanelPath, PanelStep,
 };
 
 impl Codec for AxisRef {
@@ -135,7 +135,7 @@ fn exact_pair<T: Codec>(item: &Item) -> Result<[T; 2]> {
 
 fn portable_key(item: &Item) -> Result<RawKey> {
     let key = RawKey::decode(item, None)?;
-    crate::recipe::capture::portable_key(&key)?;
+    crate::recipe::capture::check_portable_key(&key)?;
     Ok(key)
 }
 
@@ -160,10 +160,153 @@ impl Codec for LayerSlot {
     }
 }
 
-const PATH_FACET_FIELDS: &[grammar::Field] = &[
-    grammar::mandatory::<RawKey>("row"),
-    grammar::mandatory::<RawKey>("column"),
+// An empty raw-key placeholder can request a data binding, but cannot address a panel.
+fn facet_raw_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::with(
+        ctx.reference::<RawKey>(),
+        serde_json::json!({"minProperties": 1}),
+    )
+}
+
+// A nested dimension is tagged and deliberately cannot contain another nested side.
+const FACET_RAW: &[grammar::Field] = &[grammar::custom("key", true, facet_raw_schema)];
+const FACET_TOTAL: &[grammar::Field] = &[grammar::custom(
+    "total",
+    true,
+    |_| serde_json::json!({"const": true}),
+)];
+const FACET_NESTED: &[grammar::Field] = &[grammar::custom("nested", true, |ctx| {
+    let mut items = grammar::array(grammar::any_of([
+        grammar::record(ctx, FACET_RAW),
+        grammar::record(ctx, FACET_TOTAL),
+    ]));
+    items["minItems"] = 2.into();
+    items
+})];
+const FACET_SINGLE: &[grammar::Field] = &[grammar::custom("level", true, facet_side_schema)];
+const FACET_GRID: &[grammar::Field] = &[
+    grammar::custom("row", true, facet_side_schema),
+    grammar::custom("column", true, facet_side_schema),
 ];
+
+fn facet_side_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("FacetKey", |ctx| {
+        grammar::any_of([
+            facet_raw_schema(ctx),
+            grammar::record(ctx, FACET_RAW),
+            grammar::record(ctx, FACET_TOTAL),
+            grammar::record(ctx, FACET_NESTED),
+        ])
+    })
+}
+
+fn facet_dimension(item: &Item) -> Result<FacetKey> {
+    if let Some(key) = item.get("key") {
+        grammar::record_fields(item, FACET_RAW)?;
+        return portable_key(key).map(FacetKey::raw);
+    }
+    let fields = grammar::record_fields(item, FACET_TOTAL)?;
+    if !field::<bool>(fields, "total", None)? {
+        return Err(invalid("facet total must be true"));
+    }
+    Ok(FacetMargin::total())
+}
+
+fn facet_side(item: &Item) -> Result<FacetKey> {
+    if let Some(nested) = item.get("nested") {
+        grammar::record_fields(item, FACET_NESTED)?;
+        let levels = array_items(nested)?
+            .map(facet_dimension)
+            .collect::<Result<Vec<_>>>()?;
+        return FacetKey::nested(levels);
+    }
+    if item.get("key").is_some() || item.get("total").is_some() {
+        return facet_dimension(item);
+    }
+    portable_key(item).map(FacetKey::raw)
+}
+
+fn encode_dimension(level: &FacetKey) -> Value {
+    match level.get_raw() {
+        Some(key) => record_value("key", key.encode()),
+        None => record_value("total", true.encode()),
+    }
+}
+
+fn encode_side(level: &FacetKey) -> Value {
+    if let Some(levels) = level.get_nested() {
+        return record_value(
+            "nested",
+            Value::Array(levels.iter().map(encode_dimension).collect()),
+        );
+    }
+    if let Some(raw) = level.get_raw() {
+        let value = raw.encode();
+        return if value.is_array() || value.is_inline_table() {
+            record_value("key", value)
+        } else {
+            value
+        };
+    }
+    encode_dimension(level)
+}
+
+impl FacetCell {
+    pub(crate) fn check_portable(&self) -> Result<()> {
+        self.raw_keys()
+            .try_for_each(crate::recipe::capture::check_portable_key)
+    }
+
+    pub(crate) fn portable_value(&self) -> Result<Value> {
+        self.check_portable()?;
+        Ok(self.encode())
+    }
+}
+
+impl Codec for FacetCell {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            facet_raw_schema(ctx),
+            grammar::record(ctx, FACET_SINGLE),
+            grammar::record(ctx, FACET_GRID),
+        ])
+    }
+
+    fn encode(&self) -> Value {
+        if let Some((row, column)) = self.grid_levels() {
+            let mut fields = InlineTable::new();
+            fields.insert("row", encode_side(row));
+            fields.insert("column", encode_side(column));
+            return fields.into();
+        }
+        let level = encode_side(self.single_level().expect("single facet"));
+        if level.is_inline_table() {
+            record_value("level", level)
+        } else {
+            level
+        }
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if let Some(level) = item.get("level") {
+            grammar::record_fields(item, FACET_SINGLE)?;
+            return facet_side(level).map(Self::single);
+        }
+        if item.get("row").is_some() || item.get("column").is_some() {
+            let fields = grammar::record_fields(item, FACET_GRID)?;
+            let side = |name| {
+                facet_side(
+                    fields
+                        .get(name)
+                        .ok_or_else(|| invalid(format!("missing facet {name}")))?,
+                )
+            };
+            return Ok(Self::grid(side("row")?, side("column")?));
+        }
+        // Legacy paths and significance may carry a bare tuple. It is one raw key.
+        portable_key(item).map(Self::single)
+    }
+}
 
 const PATH_MATRIX_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<RawKey>("x"),
@@ -178,12 +321,7 @@ const PATH_SEGMENTS: &[grammar::Field] = &[
         ])
     }),
     grammar::optional::<usize>("free_panel"),
-    grammar::custom("facet", false, |ctx| {
-        grammar::any_of([
-            ctx.reference::<RawKey>(),
-            grammar::record(ctx, PATH_FACET_FIELDS),
-        ])
-    }),
+    grammar::optional::<FacetCell>("facet"),
     grammar::custom("matrix", false, |ctx| {
         grammar::record(ctx, PATH_MATRIX_FIELDS)
     }),
@@ -228,18 +366,7 @@ impl Codec for PanelPath {
                 PanelStep::Named(name) => record_value("panel", name.encode()),
                 PanelStep::Cell(row, column) => record_value("panel", array(&[*row, *column])),
                 PanelStep::Free(id) => record_value("free_panel", id.encode()),
-                PanelStep::Facet(cell) => {
-                    let value = if let Some(key) = cell.get_single() {
-                        key.encode()
-                    } else {
-                        let (row, column) = cell.get_grid().expect("actual facet");
-                        let mut fields = InlineTable::new();
-                        fields.insert("row", row.encode());
-                        fields.insert("column", column.encode());
-                        fields.into()
-                    };
-                    record_value("facet", value)
-                }
+                PanelStep::Facet(cell) => record_value("facet", cell.encode()),
                 PanelStep::Matrix(x, y) => {
                     let mut fields = InlineTable::new();
                     fields.insert("x", x.encode());
@@ -287,21 +414,7 @@ impl Codec for PanelPath {
                     }
                 }
                 "free_panel" => path.free_panel(usize::decode(value, None)?),
-                "facet" => {
-                    let cell = if value.get("row").is_some() || value.get("column").is_some() {
-                        let fields = grammar::record_fields(value, PATH_FACET_FIELDS)?;
-                        let row = fields
-                            .get("row")
-                            .ok_or_else(|| invalid("missing facet row"))?;
-                        let column = fields
-                            .get("column")
-                            .ok_or_else(|| invalid("missing facet column"))?;
-                        FacetCell::grid(portable_key(row)?, portable_key(column)?)
-                    } else {
-                        FacetCell::single(portable_key(value)?)
-                    };
-                    path.facet(cell)
-                }
+                "facet" => path.facet(FacetCell::decode(value, None)?),
                 "matrix" => {
                     let fields = grammar::record_fields(value, PATH_MATRIX_FIELDS)?;
                     path.matrix(
@@ -858,5 +971,25 @@ impl Codec for BoundaryRef {
             behind: field(fields, "behind", Some(None))?,
             ahead: field(fields, "ahead", Some(None))?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn facet_path_preserves_tuple_and_total_as_distinct_dimensions() -> Result<()> {
+        let key = FacetKey::raw(("N", "all"));
+        let nested = FacetKey::nested([key.clone(), FacetMargin::total()])?;
+        assert!(FacetKey::nested([key.clone()]).is_err());
+        assert!(FacetKey::nested([nested.clone(), key.clone()]).is_err());
+        let path = PanelPath::root().facet((nested, true));
+        assert_eq!(PanelPath::decode(&Item::Value(path.encode()), None)?, path);
+        let legacy = Item::Value(RawKey::from(("N", "all")).encode());
+        let cell = FacetCell::decode(&legacy, None)?;
+        assert_eq!(cell.single_level(), Some(&key));
+        assert_ne!(cell, FacetCell::grid("N", "all"));
+        Ok(())
     }
 }

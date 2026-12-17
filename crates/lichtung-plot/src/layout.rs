@@ -11,6 +11,7 @@ pub(crate) use component::{
     ChildMeasureResult, ComponentMeasureBackend, ComponentPlanToken, ConstraintKey, GroupChildPlan,
     LeafChildPlan, LeafTextPlan, SharedComponentLayout,
 };
+mod facet;
 mod facet_binding;
 pub(crate) mod fit;
 pub(crate) mod interior;
@@ -85,6 +86,6 @@ pub(crate) use text::{
 
 pub use crate::builder::{PlotComponent, PlotComponentIter, PlotComponentRef, PlotComponents};
 pub use crate::canvas::{CanvasCategoryLabels, PanelContent, PanelSlot, ReservedSlot, TextPanel};
-pub use crate::significance::FacetCell;
 pub use crate::spec::{FacetScales, FacetSpec};
 pub use crate::theme::spacing::RelativeSpacing;
+pub use facet::{FacetCell, FacetKey, FacetKeyKind, FacetMargin};

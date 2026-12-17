@@ -161,11 +161,8 @@ fn validate_owner_path(path: &PanelPath) -> Result<()> {
                 ));
             }
             PanelStep::Facet(cell) => {
-                if let Some(level) = cell.get_single() {
-                    validate_raw_key(level, "owner facet")?;
-                } else if let Some((row, column)) = cell.get_grid() {
-                    validate_raw_key(row, "owner facet row")?;
-                    validate_raw_key(column, "owner facet column")?;
+                for key in cell.raw_keys() {
+                    validate_raw_key(key, "owner facet")?;
                 }
             }
             PanelStep::Matrix(x, y) => {

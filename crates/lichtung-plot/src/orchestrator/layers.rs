@@ -102,10 +102,10 @@ pub(crate) fn guide_matches_facet(guide: &GuideSpec, facet: Option<&FacetCell>) 
     let Some(cell) = facet else {
         return false;
     };
-    if let Some(single) = cell.get_single() {
+    if let Some(single) = cell.raw_single() {
         return single == target;
     }
-    if let Some((r, c)) = cell.get_grid() {
+    if let Some((r, c)) = cell.raw_grid() {
         return matches!(
             target,
             crate::data::RawKey::Tuple(parts) if parts.len() == 2 && &parts[0] == r && &parts[1] == c

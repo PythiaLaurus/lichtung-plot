@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use super::{Attached, FacetCell, Pairwise, Significance, SignificanceMark, SignificanceTarget};
+use super::{Attached, Pairwise, Significance, SignificanceMark, SignificanceTarget};
+use crate::layout::FacetCell;
 use crate::{
     data::{KeyValues, RawKey},
     layout::FacetBinding,

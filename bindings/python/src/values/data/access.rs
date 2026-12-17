@@ -426,14 +426,16 @@ impl PyFacetCell {
 
     fn get_single(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.native
-            .get_single()
+            .single_level()
+            .and_then(|level| level.get_raw())
             .map(|key| key_object(py, key))
             .transpose()
     }
 
     fn get_grid(&self, py: Python<'_>) -> PyResult<Option<(Py<PyAny>, Py<PyAny>)>> {
         self.native
-            .get_grid()
+            .grid_levels()
+            .and_then(|(row, column)| Some((row.get_raw()?, column.get_raw()?)))
             .map(|(row, column)| Ok((key_object(py, row)?, key_object(py, column)?)))
             .transpose()
     }
