@@ -4271,7 +4271,7 @@ the side option, while passing an `Element` without an explicit side rejects
 with a diagnostic directing the caller to `component_with`. Supported rail
 elements are local static geometry, real `Element::text` declarations
 (including top-level text, distinct from the bare `Text` type), standalone
-local path labels, groups, and
+local path labels, `Element::image_asset`, `Element::frozen`, groups, and
 recursive `Element::group.layout` responsive groups at any nesting depth;
 validation is iterative rather than call-stack recursive. `Plot::component_with`
 also accepts owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and
@@ -4283,8 +4283,10 @@ fill rules and styles, actual measured size, picking, generated rail identity
 and view reattachment. Geometry has no inherent side, so `Plot::component`
 rejects a bare geometry argument with the same missing-side diagnostic; the
 ndarray and Polars adapters accept owned or borrowed geometries through their
-existing forwarding. Image elements, markers, host-dependent path labels,
-custom callbacks, frozen elements and faceted target plots are
+existing forwarding. An image or frozen fragment wrapped as an Element
+keeps its editable local attachment, viewport, offset and group membership.
+Its source stays immutable. Scientific pixel grids, markers, host-dependent
+path labels, custom scientific callbacks and faceted target plots are
 rejected explicitly. Nested scientific Canvas boards (including ordinary
 nested plot panels, not faceted plots) are supported without an added rail
 depth limit. Portable recipe capture (Full, Style, and Canvas Layout scopes)

@@ -787,7 +787,7 @@ impl AuthoredElementsSnapshot {
         parent_theme: Option<&crate::Theme>,
     ) -> Result<crate::composition::FixedSource> {
         use crate::composition::FixedSource;
-        if !element_is_standalone_local(&element) {
+        if !element_is_standalone_local(&element)? {
             return Err(Error::Data(
                 "responsive Element group layout requires an unhosted standalone local Element group"
                     .into(),
@@ -1063,54 +1063,39 @@ pub(crate) fn element_local_fields_valid(el: &Element) -> bool {
 /// True when an element is an unhosted standalone local geometry declaration
 /// without host/data coordinate spaces, data callbacks, markers, pixel images
 /// or default/host-bound path text.
-pub(crate) fn element_is_standalone_local(el: &Element) -> bool {
-    if !element_local_fields_valid(el) {
-        return false;
-    }
-    match &el.kind {
-        ElementKind::Markers { .. }
-        | ElementKind::Custom { .. }
-        | ElementKind::PixelImage { .. } => return false,
-        ElementKind::PathText { guide, .. } => {
-            return el
-                .transform
-                .as_ref()
-                .is_some_and(Transform2D::is_local_only)
-                && matches!(guide.carrier, crate::elements::PathTextCarrier::Path(_))
-                && !guide.visible_only
-                && !guide.repeat_groups
-                && guide.gap.is_none();
-        }
-        ElementKind::Group { children } if !children.is_empty() => {}
-        _ => return true,
-    }
-    let mut stack = vec![el];
-    while let Some(node) = stack.pop() {
+pub(crate) fn element_is_standalone_local(el: &Element) -> Result<bool> {
+    let mut stack = Vec::new();
+    let mut node = el;
+    loop {
+        crate::operation::check()?;
         if !element_local_fields_valid(node) {
-            return false;
+            return Ok(false);
         }
         match &node.kind {
             ElementKind::Markers { .. }
             | ElementKind::Custom { .. }
-            | ElementKind::PixelImage { .. } => return false,
+            | ElementKind::PixelImage { .. } => return Ok(false),
             ElementKind::PathText { guide, .. } => {
-                if !(node
-                    .transform
-                    .as_ref()
-                    .is_some_and(Transform2D::is_local_only)
-                    && matches!(guide.carrier, crate::elements::PathTextCarrier::Path(_))
-                    && !guide.visible_only
-                    && !guide.repeat_groups
-                    && guide.gap.is_none())
+                if node.transform.is_none()
+                    || !matches!(guide.carrier, crate::elements::PathTextCarrier::Path(_))
+                    || guide.visible_only
+                    || guide.repeat_groups
+                    || guide.gap.is_some()
                 {
-                    return false;
+                    return Ok(false);
                 }
             }
-            ElementKind::Group { children } => stack.extend(children),
+            ElementKind::Group { children } => {
+                fit::reserve_growth(&mut stack, children.len(), "local element validation stack")?;
+                stack.extend(children);
+            }
             _ => {}
         }
+        let Some(next) = stack.pop() else {
+            return Ok(true);
+        };
+        node = next;
     }
-    true
 }
 
 fn selected_host_domain_kind(

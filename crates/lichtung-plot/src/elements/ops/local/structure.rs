@@ -155,7 +155,7 @@ impl Target {
                 "a local Element can only be replaced by an Element".into(),
             ));
         };
-        if !crate::orchestrator::elements_draw::element_is_standalone_local(&element) {
+        if !crate::orchestrator::elements_draw::element_is_standalone_local(&element)? {
             return Err(Error::Data(
                 "replacement requires an unhosted standalone local Element".into(),
             ));

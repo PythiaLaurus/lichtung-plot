@@ -2210,13 +2210,21 @@ fn floating_elements_move_with_their_targets_between_fixed_slots() -> lichtung_p
     let short = short.remove_elements([b.clone()])?;
     assert_eq!(short.element_info(last)?.order(), 2);
     let frozen = Element::frozen(old.output().drawn_element(b)?);
-    assert!(short.clone().replace_element(last, frozen.clone()).is_err());
-    let edited = short.replace_element(a, frozen)?;
+    let edited = short
+        .replace_element(last, frozen.clone())?
+        .replace_element(a, frozen)?;
     let fresh = edited.elements(Q::root())?[1].clone();
     assert_eq!(edited.element_info(&fresh)?.order(), 1);
     assert!(edited.element_info(a).is_err() && old.output().drawn_element(&fresh).is_err());
     let out = edited.render()?;
     assert!(!out.drawn_element(&fresh)?.is_empty() && out.drawn_element(b).is_err());
+    let rail = &edited.elements(Q::root())?[2];
+    let bounds = out.drawn_element(rail)?.ink_bounds().unwrap();
+    let area = out
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    assert!(bounds.left() >= area.left() + area.width());
+    assert_eq!((bounds.width(), bounds.height()), (24., 16.));
     Ok(())
 }
 

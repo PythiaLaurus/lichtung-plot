@@ -143,44 +143,12 @@ pub(crate) fn validate_plot_rail_element(el: &Element) -> Result<()> {
             "Plot component rails require standalone local elements".into(),
         ));
     }
-    validate_component_declaration(el)?;
-    validate_rail_kinds(el)
-}
-
-pub(crate) fn validate_rail_kinds(el: &Element) -> Result<()> {
-    let mut stack = Vec::new();
-    fit::reserve_growth(&mut stack, 1, "Plot component rail validation stack")?;
-    stack.push(el);
-    while let Some(current) = stack.pop() {
-        crate::operation::check()?;
-        match &current.kind {
-            ElementKind::ImageAsset { .. }
-            | ElementKind::PixelImage { .. }
-            | ElementKind::Markers { .. }
-            | ElementKind::Custom { .. }
-            | ElementKind::Frozen { .. } => {
-                return Err(Error::Data(
-                    "Plot component rails support only local group, text, and static geometry elements"
-                        .into(),
-                ));
-            }
-            ElementKind::Group { children } => {
-                fit::reserve_growth(
-                    &mut stack,
-                    children.len(),
-                    "Plot component rail validation stack",
-                )?;
-                stack.extend(children.iter().rev());
-            }
-            _ => {}
-        }
-    }
-    Ok(())
+    validate_component_declaration(el)
 }
 
 impl ElementPanelSource {
     pub(crate) fn accepts(el: &Element) -> Result<bool> {
-        let local = crate::orchestrator::elements_draw::element_is_standalone_local(el);
+        let local = crate::orchestrator::elements_draw::element_is_standalone_local(el)?;
         if !local && el.has_component_layout_in_tree() {
             return Err(Error::Data(
                 "responsive Element group layout requires an unhosted standalone local Element group".into(),

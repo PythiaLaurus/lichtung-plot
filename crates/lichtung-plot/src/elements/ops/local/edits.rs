@@ -53,7 +53,7 @@ impl Element {
             }
             if !element_local_fields_valid(self)
                 || (matches!(self.kind, ElementKind::PathText { .. })
-                    && !crate::orchestrator::elements_draw::element_is_standalone_local(self))
+                    && !crate::orchestrator::elements_draw::element_is_standalone_local(self)?)
             {
                 return Err(Error::Data(
                     "edit requires a standalone local Element".into(),

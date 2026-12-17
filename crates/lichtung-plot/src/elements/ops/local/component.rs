@@ -211,17 +211,10 @@ pub(crate) fn replace(
 ) -> Result<ElementRef> {
     let target = tree.declaration(reference)?;
     let payload = desc.payload_mut();
-    let rail = matches!(
-        payload.component_order[tree.order],
-        ComponentOrder::Element(_)
-    );
     let source = payload.component_source_mut(tree.order)?;
     source.replace(&target, replacement)?;
     let element = ops::descendant_mut(&mut source.layer.elements[0], &target.path)
         .expect("replaced declaration");
-    if rail {
-        crate::canvas::element_panel::validate_rail_kinds(element)?;
-    }
     let fresh = tree
         .scope()
         .element(source.mount.clone(), reference.parent_id(), element);
