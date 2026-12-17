@@ -1,5 +1,7 @@
 //! Owned native inputs and authored configuration, separate from an operation.
 
+use std::path::{Path, PathBuf};
+
 use super::{
     Arc, AuthoredAxisSpec, BarPointLayer, BarSpacing, BooleanValues, Bounds, CategoryOrders,
     CategoryValues, FacetSpec, GuideSpec, HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins,
@@ -866,6 +868,19 @@ fixed_component!(
     crate::composition::Composite => Composite,
     crate::elements::DrawnElement => Drawn,
 );
+
+macro_rules! image_path_component {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl TryFrom<$ty> for PlotComponent {
+            type Error = crate::Error;
+
+            fn try_from(path: $ty) -> crate::Result<Self> {
+                Self::try_from(crate::composition::ImageAsset::read_path(path.as_ref())?)
+            }
+        }
+    )+};
+}
+image_path_component!(&str, String, &Path, PathBuf, &PathBuf);
 
 impl TryFrom<crate::Text> for PlotComponent {
     type Error = crate::Error;

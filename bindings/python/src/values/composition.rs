@@ -24,6 +24,16 @@ pub(crate) struct PyImageAsset {
     pub(crate) native: ImageAsset,
 }
 
+pub(crate) fn load_image_asset(
+    py: Python<'_>,
+    path: PathBuf,
+    options: OperationOptions,
+) -> PyResult<ImageAsset> {
+    crate::callbacks::with_operation(py, Vec::new(), None, options, move |operation| {
+        ImageAsset::from_path_with_operation(path, operation)
+    })
+}
+
 #[pyclass(
     frozen,
     eq,
@@ -85,14 +95,8 @@ impl PyImageAsset {
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<Self> {
         let native_path = path.extract::<PathBuf>()?;
-        crate::callbacks::with_operation(
-            path.py(),
-            Vec::new(),
-            None,
-            operation::options(cancel),
-            move |operation| ImageAsset::from_path_with_operation(native_path, operation),
-        )
-        .map(|native| Self { native })
+        load_image_asset(path.py(), native_path, operation::options(cancel))
+            .map(|native| Self { native })
     }
 
     #[staticmethod]
@@ -281,13 +285,7 @@ pub(crate) fn panel_image(
             ));
         }
         let path = source.extract::<PathBuf>()?;
-        let asset = crate::callbacks::with_operation(
-            source.py(),
-            Vec::new(),
-            None,
-            OperationOptions::default(),
-            move |operation| ImageAsset::from_path_with_operation(path, operation),
-        )?;
+        let asset = load_image_asset(source.py(), path, OperationOptions::default())?;
         PanelImage::new(asset)
     };
     let image = match (width, height) {

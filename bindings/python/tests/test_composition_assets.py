@@ -32,6 +32,11 @@ def test_fixed_image_panel_captures_path_before_replacing_and_keeps_actual_frame
     canvas.reserve(0, 1, min_width=100, min_height=100).name_panel(0, 1, "sample")
     canvas.panel("sample", source, width=120, height=100, fit="contain",
                  position=ObjectPosition(PositionComponent.percent(100), PositionComponent.percent(50)))
+    plot = (
+        scatter(x=[0, 1], y=[1, 0]).size(360, 240)
+        .component(source, side="right", gap=4.0)
+        .component(str(source), side="left")
+    )
     slots = canvas.slots()
     assert slots[1].is_filled
     source.unlink()
@@ -46,6 +51,13 @@ def test_fixed_image_panel_captures_path_before_replacing_and_keeps_actual_frame
     image = svg.find(".//{http://www.w3.org/2000/svg}image")
     assert image is not None
     assert base64.b64decode(image.attrib["href"].split(",", 1)[1]) == original
+
+    rails = plot.get_components()
+    assert [(rail.side, rail.gap) for rail in rails] == [("right", 4.0), ("left", 0.0)]
+    assert all(rail.get_image_asset().width == 1.0 for rail in rails)
+    assert plot.render().encode("svg")
+    reattached = scatter(x=[0, 1], y=[1, 0]).size(360, 240).component(rails[0])
+    assert reattached.render().encode("svg")
 
     with pytest.raises(FileNotFoundError):
         canvas.panel("sample", source, overwrite=True)

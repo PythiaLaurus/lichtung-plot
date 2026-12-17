@@ -784,7 +784,12 @@ Fixed `composition.ImageAsset`, frozen `Output`, `composition.Composite` and
 fixed rail pipeline without re-rendering or copying payloads; readback exposes
 the exact selected source through `get_image_asset()`, `get_output()`,
 `get_composite()` or `get_drawn_element()` (only the matching getter is
-non-`None`) and reattaching preserves its source type, side and gap. Independent
+non-`None`) and reattaching preserves its source type, side and gap. Local
+image paths (`str` or `os.PathLike[str]`; bare strings always name files)
+use the same rail options, read once through the existing `ImageAsset` path
+reader and read back as `ImageAsset`; `__fspath__` converts once after the
+receiver snapshot, preserving original exceptions and inner reentrant edits
+while rejecting stale outer attachments. Independent
 `coordinates.Axis` and `Ticks.major`/`Ticks.minor` rails use their declared
 physical side with zero gap by default; a `gap` alone keeps that same side,
 same-side rails coexist, and a conflicting explicit `side` rejects including

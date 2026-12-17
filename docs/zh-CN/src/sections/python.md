@@ -152,7 +152,10 @@ Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 
 `elements.DrawnElement` 声明沿用同一 side／gap 选项与原生固定边轨通路，不重渲染、
 不拷贝大载荷；读回通过 `get_image_asset()`、`get_output()`、`get_composite()` 或
 `get_drawn_element()` 只返回所选精确来源（仅对应 getter 为 `Some`），重新附加保留
-来源类型、side 与 gap。独立 `coordinates.Axis` 与
+来源类型、side 与 gap。本地图片路径（`str` 或 `os.PathLike[str]`，裸字符串始终
+表示文件）也走同一 side／gap 选项，经现有 `ImageAsset` 路径读取器读取一次并读回为
+`ImageAsset`，渲染、读回与重挂均不重读；`__fspath__` 在接收者快照后仅转换一次，
+保留原始异常与内部重入编辑，并拒绝过期外层附加。独立 `coordinates.Axis` 与
 `Ticks.major`／`Ticks.minor` 边轨默认使用声明物理侧与零 gap；只给 `gap` 保留该声明侧，
 同侧边轨可并存，显式冲突的 `side` 即使重挂视图也拒绝。借用 `Axis.from_panel` 轴及其
 刻度带也走同一 Python 通路与原生借用边轨契约：根自借、本级、嵌套／inset 与重复挂载均在
