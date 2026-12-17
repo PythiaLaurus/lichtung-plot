@@ -1438,6 +1438,47 @@ fn nearest_point_on_filled(
 }
 
 impl PickLeaf {
+    /// Search bounds include worst-case miter reach and a numerical pad. Report
+    /// the actual pen in its local space, then apply the whole viewport once.
+    fn ink_bounds(&self) -> Option<KRect> {
+        match &self.geom {
+            PickLeafGeom::Placed { local, transform } => {
+                local.ink_bounds().map(|b| transform.transform_rect_bbox(b))
+            }
+            PickLeafGeom::PathStroke {
+                bez,
+                stroke,
+                expanded,
+                object_bbox,
+                ..
+            } => {
+                // A solid round line sweeps a disk. Keep long scientific lines
+                // lazy rather than tessellating them just for the bounding box.
+                if stroke.dashes.is_empty()
+                    && stroke.cap == LineCap::Round
+                    && stroke.join == LineJoin::Round
+                    && bez.segments().next().is_some()
+                {
+                    let radius = stroke.width * 0.5;
+                    return Some(object_bbox.inflate(radius, radius));
+                }
+                if !stroke.dashes.is_empty() {
+                    // Don't expand a compact SVG dash pattern beyond the
+                    // rasterizer's capacity merely to tighten an enclosure.
+                    use crate::render::vector::{dash_demand, MAX_RASTER_DASHES};
+                    let length = bez.segments().map(|s| s.arclen(1e-4)).sum();
+                    if dash_demand(length, &stroke.dashes) > f64::from(MAX_RASTER_DASHES) {
+                        return Some(self.bounds);
+                    }
+                }
+                expanded
+                    .get_or_init(|| ExpandedStroke::build(bez, stroke))
+                    .bounds
+            }
+            _ => Some(self.bounds),
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "evaluates exact binary64 coverage and spatial paint alpha for each leaf geometry variant"
@@ -1916,13 +1957,16 @@ impl PickScene {
                         .last_op_order
                         .map_or(leaf.op_order, |p| p.max(leaf.op_order)),
                 );
-                let has_alpha = leaf.geom.max_possible_alpha() > ALPHA_EPS;
-                if has_alpha {
-                    entry.ink = Some(entry.ink.map_or(leaf.bounds, |a| a.union(leaf.bounds)));
-                    if parent_visible {
-                        if let Some(vis) = krect_intersect(leaf.bounds, clip_bbox) {
-                            entry.visible = Some(entry.visible.map_or(vis, |a| a.union(vis)));
-                        }
+                if leaf.geom.max_possible_alpha() <= ALPHA_EPS {
+                    return;
+                }
+                let Some(ink) = leaf.ink_bounds() else {
+                    return;
+                };
+                entry.ink = Some(entry.ink.map_or(ink, |a| a.union(ink)));
+                if parent_visible {
+                    if let Some(vis) = krect_intersect(ink, clip_bbox) {
+                        entry.visible = Some(entry.visible.map_or(vis, |a| a.union(vis)));
                     }
                 }
             },
@@ -3328,10 +3372,10 @@ mod tests {
                 .render_for_picking()
                 .expect("pick")
         };
-        assert!(cap_frame(LineCap::Butt)
-            .hit_test((62.0, 40.0))
-            .expect("b")
-            .is_empty());
+        let butt = cap_frame(LineCap::Butt);
+        let ink = butt.elements()[0].ink_bounds().expect("butt stroke");
+        assert_eq!((ink.left(), ink.width(), ink.height()), (20., 40., 10.));
+        assert!(butt.hit_test((62.0, 40.0)).expect("b").is_empty());
         assert_eq!(
             cap_frame(LineCap::Round)
                 .hit_test((64.0, 40.0))
