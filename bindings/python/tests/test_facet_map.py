@@ -78,6 +78,31 @@ def test_factory_cycle_is_collectible_while_generated_plot_survives():
     assert tuple(child.data(DataRole.Y)) == (2.,)
 
 
+def test_recipe_rebinds_coincident_key_and_signed_position_independently(tmp_path):
+    from lichtung_plot.data import PanelRole
+    from lichtung_plot.recipe import Recipe
+
+    path = tmp_path / "pair.toml"
+    path.write_text(
+        'recipe_version="0.5.0"\n[bindings.data]\n'
+        '[bindings.pair]\nbinding="data"\nindices=[-1,1]\n'
+        '[plot]\nkind="scatter"\n'
+        'input.xy={binding="data",x="t",y={binding="pair",key="t"}}\n'
+    )
+    draw = PanelDraw.recipe(Recipe.read(path), bind={"data": PanelRole.DATA})
+    table = pd.DataFrame(dict(g=[1, 2, 1], v=[2., 4., 6.], t=[1., 3., 5.]))
+    root = lp.facet_map(table, row="g", draw=draw)
+    a = PanelPath.root().facet(1)
+    child = root.get_panel(a)
+    assert child.data(DataRole.X).info.selector.key == "t"
+    assert child.data(DataRole.Y).info.selector.index == -1
+
+    rebuilt = root.get_recipe().build({"data": table[["g", "t", "v"]]})
+    child = rebuilt.get_panel(a)
+    assert tuple(child.data(DataRole.X)) == (1., 5.)
+    assert tuple(child.data(DataRole.Y)) == (2., 6.)
+
+
 def test_recipe_overlay_does_not_steal_python_factory_on_row_rebind(tmp_path):
     from lichtung_plot.data import PanelRole
     from lichtung_plot.recipe import Recipe

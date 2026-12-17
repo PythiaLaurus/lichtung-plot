@@ -1,8 +1,10 @@
 //! Resolve the recipe's effective table paths against column metadata first.
 //! Only the final vectors enter the draw, never the table or a file reader.
+use std::collections::HashSet;
+
 use lichtung_plot::{
     data::{BindingSelector as Selector, PanelDraw, PanelInputs, PanelRole, RawKey},
-    recipe::{BindingRequirement, BindingSource, BindingValueType as Type, Recipe},
+    recipe::{BindingRequirement, BindingSource, BindingValueType as Type},
 };
 use pyo3::{exceptions::PyTypeError, prelude::*};
 
@@ -25,6 +27,11 @@ fn locate(source: &Source<'_>, req: &BindingRequirement) -> PyResult<Selected> {
     let error = |message: String| crate::data_error(format!("{}: {message}", req.role()));
     for selector in req.selectors() {
         let width = subset.as_ref().map_or(source.shape().1, Vec::len);
+        let original = |index: usize, selector| {
+            subset
+                .as_ref()
+                .map_or_else(|| (index, selector), |fields| fields[index].clone())
+        };
         let position = |i: isize| {
             let index = if i < 0 {
                 width.checked_sub(i.unsigned_abs())
@@ -33,10 +40,7 @@ fn locate(source: &Source<'_>, req: &BindingRequirement) -> PyResult<Selected> {
             }
             .filter(|&index| index < width)
             .ok_or_else(|| error(format!("column {i} outside width {width}")))?;
-            Ok::<_, PyErr>(subset.as_ref().map_or_else(
-                || (index, Selector::Index(i)),
-                |indices| indices[index].clone(),
-            ))
+            Ok::<_, PyErr>(original(index, Selector::Index(i)))
         };
         let key = |query: &RawKey| {
             let mut found = None;
@@ -51,12 +55,12 @@ fn locate(source: &Source<'_>, req: &BindingRequirement) -> PyResult<Selected> {
                     }
                     Source::Numpy { .. } => false,
                 };
-                if exact && found.replace(index).is_some() {
+                if exact && found.replace(i).is_some() {
                     return Err(error(format!("ambiguous source key {query:?}")));
                 }
             }
             let index = found.ok_or_else(|| error(format!("no exact source key {query:?}")))?;
-            Ok::<_, PyErr>((index, Selector::Key(query.clone())))
+            Ok::<_, PyErr>(original(index, Selector::Key(query.clone())))
         };
         let fields = match selector {
             Selector::Whole => continue,
@@ -83,47 +87,32 @@ fn locate(source: &Source<'_>, req: &BindingRequirement) -> PyResult<Selected> {
     Err(error("expected an explicit vector".into()))
 }
 
-// A sparse projection can change positional addresses. Keep the logical
-// binding edges, and express those selections relative to the captured
-// vectors. Different interpretations of one column also need distinct slots.
+// Selections have already run on the outer table. Keep the binding paths,
+// but address the attached vectors from the end, after any parent fields.
 fn compact(
     draw: &PanelDraw,
-    columns: &[Column<'_>],
+    width: usize,
     slots: &[(&BindingRequirement, usize)],
 ) -> lichtung_plot::Result<PanelDraw> {
-    let mut updated: Option<Recipe> = None;
+    let mut recipe = draw.get_recipe().expect("panel recipe").clone();
+    let mut cleared = HashSet::new();
     for &(req, slot) in slots {
-        let column = &columns[slot];
-        let split = columns
-            .iter()
-            .enumerate()
-            .any(|(i, c)| i != slot && c.selected.indices == column.selected.indices);
-        if !split && matches!(req.selector(), Selector::Key(_)) {
-            continue;
-        }
-        let recipe =
-            updated.get_or_insert_with(|| draw.get_recipe().expect("panel recipe").clone());
         for ((parent, child), selector) in req
             .binding_path()
             .zip(req.binding_path().skip(1))
             .zip(req.selectors())
         {
-            if !matches!(selector, Selector::Whole) {
+            if !matches!(selector, Selector::Whole) && cleared.insert(child) {
                 recipe.set_binding_source(child, BindingSource::binding(parent))?;
             }
         }
-        let selector =
-            match &column.selected.selector {
-                Selector::Key(key) if !split => Selector::Key(key.clone()),
-                _ => Selector::Index(isize::try_from(slot).map_err(|_| {
-                    lichtung_plot::Error::Data("panel column index overflow".into())
-                })?),
-            };
-        recipe.set_selector(req.role(), selector)?;
+        let offset = isize::try_from(width - slot).map_err(|_| {
+            lichtung_plot::Error::Data(
+                format!("{}: panel column index overflow", req.role()).into(),
+            )
+        })?;
+        recipe.set_selector(req.role(), Selector::Index(-offset))?;
     }
-    let Some(recipe) = updated else {
-        return Ok(draw.clone());
-    };
     let mut projected = PanelDraw::recipe(&recipe);
     for (name, role) in draw.recipe_bindings() {
         projected = projected.bind(name, *role)?;
@@ -156,7 +145,7 @@ pub(super) fn capture(
         };
         let slot = columns
             .iter()
-            .position(|c| c.selected.indices == selected.indices && c.kind == kind)
+            .position(|c| c.selected.selector == selected.selector && c.kind == kind)
             .unwrap_or_else(|| {
                 columns.push(Column {
                     selected,
@@ -167,7 +156,7 @@ pub(super) fn capture(
             });
         slots.push((req, slot));
     }
-    let projected = compact(draw, &columns, &slots).map_err(crate::native_error)?;
+    let projected = compact(draw, columns.len(), &slots).map_err(crate::native_error)?;
     let mut inputs = PanelInputs::observations(source.shape().0);
     for column in columns {
         let role = column.role;
