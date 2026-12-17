@@ -3986,7 +3986,7 @@ pub(crate) fn read_element(
         resolve_ref(desc, root, ancestors, placement, declaring_panel, reference)?;
     let snapshot: Result<_> = match target {
         ResolvedTarget::PrimaryRoot => Ok(ElementSnapshot::Layer(Layer {
-            declaration: LayerDeclaration::Primary(desc.clone(), None),
+            declaration: LayerDeclaration::Primary(desc.primary_snapshot(placement), None),
             reference: canonical,
         })),
         ResolvedTarget::PointLayer { vec_index, .. } => {
@@ -4147,7 +4147,7 @@ pub(crate) fn read_element(
             let sci = desc.payload.added_layers[vec_index]
                 .as_scientific()
                 .expect("scientific layer entry");
-            let mut cloned = sci.source.clone();
+            let mut cloned = sci.source.primary_snapshot(&sci.source.identity);
             cloned.set_primary_visible(
                 sci.source
                     .primary_visible_override()

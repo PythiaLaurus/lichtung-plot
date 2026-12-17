@@ -580,12 +580,6 @@ impl AuthoredElementsSnapshot {
                 if !desc.primary_visible_spec() {
                     return Ok(FixedSource::Empty);
                 }
-                let mut owned = desc.clone();
-                if owned.theme_spec().is_none() {
-                    if let Some(t) = parent_theme {
-                        owned.payload_mut().default_theme = Some(Arc::new(t.clone()));
-                    }
-                }
                 let resolved_panel = Self::resolve_content_provider(
                     projection_from,
                     axes,
@@ -596,11 +590,15 @@ impl AuthoredElementsSnapshot {
                 if let Some(captured) = resolved_panel {
                     let selected = captured.select_axes(axes.x.as_ref(), axes.y.as_ref())?;
                     return prepare_standalone_projected_layer(
-                        &owned,
+                        desc,
                         captured,
                         &selected,
                         parent_theme,
                     );
+                }
+                let mut owned = crate::canvas::panel_host(snapshot, None)?;
+                if let Some(theme) = parent_theme {
+                    owned.payload_mut().default_theme = Some(Arc::new(theme.clone()));
                 }
                 if let Some(req) = constraint {
                     owned.set_sizing_request(req);
@@ -2250,8 +2248,7 @@ fn standalone_scientific_layer(
     owned: &PlotDescription,
     projection: &Projection,
 ) -> crate::builder::ScientificLayer {
-    let mut sci = crate::builder::ScientificLayer::from_description(owned.clone(), 0);
-    sci.from_read_element = true;
+    let mut sci = crate::builder::ScientificLayer::from_snapshot(owned.clone(), 0);
     let kinds = crate::elements::overlay::plot_axis_domain_kinds(&sci.source);
     let ranges = [projection.x_range(), projection.y_range()];
     for side in 0..2 {

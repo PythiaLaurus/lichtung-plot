@@ -261,7 +261,7 @@ fn panel_content_from_snapshot(snapshot: ElementSnapshot) -> crate::Result<Panel
 
 /// Prepare a single direct declaration using Drawing's domain machinery.
 /// The public root is chosen before conversion to training content.
-pub(super) fn panel_host(
+pub(crate) fn panel_host(
     snapshot: ElementSnapshot,
     attachment_name: Option<&str>,
 ) -> crate::Result<PlotDescription> {
@@ -304,15 +304,6 @@ pub(super) fn panel_host(
             // sibling layers or other layout owners of the original Plot.
             sci.name = name;
             host.inherit_panel_projection(&sci.source);
-            let payload = sci.source.payload_mut();
-            payload.insets.clear();
-            payload.point_layers.clear();
-            payload.point_layer_slots.clear();
-            payload.bar_point_layers.clear();
-            payload.bar_point_layer_slots.clear();
-            payload
-                .layer_draw_order
-                .retain(|slot| *slot == crate::elements::LayerSlot::Primary);
         }
     }
     host.panel_root = Some(root);
