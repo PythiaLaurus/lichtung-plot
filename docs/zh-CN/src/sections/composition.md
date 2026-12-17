@@ -44,8 +44,8 @@ Shared 图例保留原始身份／画笔兼容要求，使用 Canvas 的组合�
 
 Python 用 `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")`，
 Rust 用 `Canvas::align(AxisRef::X, ["upper", "lower"])?`，对齐同一 Canvas 层级上直接
-兄弟 Plot 实际科学绘图区的两端。Python 的 `edges` 还接受 `"start"`、`"end"`、`"center"`；
-起边／末边采用物理 CSS 左／右或上／下，不随科学轴反向改变。面板选择器接受名称、
+兄弟 Plot 实际科学绘图区的两端。Python 的 `edges` 还接受 `"start"`、`"end"`、`"center"`、
+`"baseline"`；起边／末边采用物理 CSS 左／右或上／下，不随科学轴反向改变。面板选择器接受名称、
 `(row, column)` 锚点或 `PanelPath`；`alignments()` 按声明顺序读回不可变
 `layout.AlignmentGroup` 值（`axis`、规范 `panels`、`box`、`edges`），
 `clear_alignments()` 与 `clear_alignment(axis)` 返回同一 `Canvas`。对齐只改变几何，
@@ -78,6 +78,37 @@ fn align_notes(page: Canvas) -> lichtung_plot::Result<Canvas> {
 `Canvas::align` 在其结果面板内对齐科学绘图区。`group.get_box()` 告知声明目标是
 `AlignmentBox::Allocated` 还是默认的 `AlignmentBox::PlotArea`。Python 用相同的
 `box="allocated"` 目标，并通过 `AlignmentGroup.box` 读回。
+
+要对齐公式与较小标签的首行文字基线，在 Y 轴上对齐它们的首行文字基线。Rust 中
+通过核心以及 ndarray 和 Polars 适配器均可使用：
+
+```rust
+use lichtung_plot::{coordinates::AxisRef, AlignmentOptions, Canvas, Text};
+
+fn reading() -> lichtung_plot::Result<Canvas> {
+    Canvas::grid(1, 2)?
+        .size(540, 260)
+        .panel(0, 0, Text::new("Reading"))?
+        .panel(0, 1, Text::math(r"\frac{8}{3}"))?
+        .align_with(AxisRef::Y, [(0, 0), (0, 1)], AlignmentOptions::baseline())
+}
+```
+
+Python 明确使用相同的 allocated 目标：
+
+```python
+page = (Canvas.grid(1, 2).size(540, 260)
+    .panel(0, 0, Text("Reading"))
+    .panel(0, 1, Text.math(r"\frac{8}{3}")))
+page.align("y", [(0, 0), (0, 1)], box="allocated", edges="baseline")
+```
+
+`TextPanel` 优先使用标题的首行，没有标题行时使用正文首行。具有真实水平文字基线的
+本地文字元素与响应组也可加入同一对齐。每个面板保留在分配宽度下选定的行。各面板框
+的起始高度可不同，其他边或中心约束仍可同时生效。缺少或倾斜基线、或选定内容无法容纳
+在原框中时布局失败。可用 `clear_alignment(&AxisRef::Y)` 清除所有 Y 对齐并保留 X
+对齐。Python 的 `edges="baseline"` 直接映射到同一原生基线模式，且从不隐式改用
+allocated 框：X、`"plot_area"` 及没有真实水平基线的成员都由原生层拒绝。
 
 应在插入前配置精确类型的子图。Canvas 克隆共享不可变放置数据，编辑时分离；未改变的
 原生 Plot 载荷仍共享，但不会与外部子图形成实时别名。需要借用式、失败安全编辑时，使用

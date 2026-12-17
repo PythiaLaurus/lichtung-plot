@@ -135,22 +135,26 @@ reject invalid values, indices, booleans and split cut conflicts through the
 native error protocol.
 
 `Canvas.align(axis, panels, *, box="plot_area", edges="both")` aligns the
-selected physical edges or centers of direct sibling panels on that Canvas level
-and returns the same Canvas; `panels` accepts an iterable of names,
-`(row, column)` anchors or canonical `PanelPath` selectors. `box="plot_area"`
-targets the actual scientific plot areas of direct sibling Plots;
-`box="allocated"` targets the boxes assigned to direct filled grid anchors or
-free panels, including text, elements, axes, images and nested Canvases, before
-child measurement. `edges` accepts `"both"`, `"start"`, `"end"` or `"center"`
-using physical CSS directions (`start` is left/top, `end` is right/bottom,
-independent of reversed axes). `alignments()` returns immutable
-`layout.AlignmentGroup(axis, panels, box, edges)` NamedTuple values in declaration
-order, with canonical `PanelPath` tuples, `"x"`/`"y"` axis, the native
-`"plot_area"` or `"allocated"` box and the native edges option.
-`clear_alignments()` / `clear_alignment(axis)` return the same Canvas. Invalid
-options, selectors, duplicate addresses, fewer than two members and cross-level
-targets reject without changing the configuration, as do non-Plot `"plot_area"`
-targets; layout fails if an allocated target cannot satisfy its hard minimum.
+selected physical edges, centers, or Y text baselines of direct sibling panels
+on that Canvas level and returns the same Canvas; `panels` accepts an iterable
+of names, `(row, column)` anchors or canonical `PanelPath` selectors.
+`box="plot_area"` targets the actual scientific plot areas of direct sibling
+Plots; `box="allocated"` targets the boxes assigned to direct filled grid
+anchors or free panels, including text, elements, axes, images and nested
+Canvases, before child measurement. `edges` accepts `"both"`, `"start"`, `"end"`,
+`"center"` or `"baseline"` using physical CSS directions (`start` is left/top,
+`end` is right/bottom, independent of reversed axes). `"baseline"` aligns actual
+first horizontal text baselines and is accepted only with primary `"y"` and
+`box="allocated"`; X, `"plot_area"` and members without a real horizontal
+baseline reject natively, without implicitly changing `box`. `alignments()`
+returns immutable `layout.AlignmentGroup(axis, panels, box, edges)` NamedTuple
+values in declaration order, with canonical `PanelPath` tuples, `"x"`/`"y"`
+axis, the native `"plot_area"` or `"allocated"` box and the native edges option
+(including `"baseline"`). `clear_alignments()` / `clear_alignment(axis)` return
+the same Canvas. Invalid options, selectors, duplicate addresses, fewer than
+two members and cross-level targets reject without changing the configuration,
+as do non-Plot `"plot_area"` targets; layout fails if an allocated target cannot
+satisfy its hard minimum or a selected baseline is missing or cannot fit.
 Alignment changes geometry only, leaving domains, ticks and labels independent;
 Python performs argument conversion before borrowing the owner so re-entrant
 edits are retained and failed batches commit nothing.

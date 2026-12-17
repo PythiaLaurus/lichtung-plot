@@ -55,9 +55,9 @@ styles fail rather than being merged heuristically. See [themes](#themes).
 Use `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")` in
 Python, or `Canvas::align(AxisRef::X, ["upper", "lower"])?` in Rust, to align
 both edges of the direct sibling Plots' actual scientific plot areas on one
-Canvas level. Python `edges` also accepts `"start"`, `"end"` and `"center"`;
-start/end use physical CSS left/right or top/bottom and never follow a reversed
-scientific axis. Panel selectors accept names, `(row, column)` anchors or
+Canvas level. Python `edges` also accepts `"start"`, `"end"`, `"center"` and
+`"baseline"`; start/end use physical CSS left/right or top/bottom and never
+follow a reversed scientific axis. Panel selectors accept names, `(row, column)` anchors or
 `PanelPath`; `alignments()` reads immutable `layout.AlignmentGroup` values
 (`axis`, canonical `panels`, `box`, `edges`) in declaration order, while
 `clear_alignments()` and `clear_alignment(axis)` return the same `Canvas`.
@@ -99,7 +99,8 @@ whether a declaration targets `AlignmentBox::Allocated` or the default `Alignmen
 Python uses the same target with `box="allocated"`, read back through `AlignmentGroup.box`.
 
 To line up a formula with a smaller label, align their first text baselines
-on Y. This works through the Rust core and both the ndarray and Polars adapters:
+on Y. In Rust, this works through the core and both the ndarray and Polars
+adapters:
 
 ```rust
 use lichtung_plot::{coordinates::AxisRef, AlignmentOptions, Canvas, Text};
@@ -113,6 +114,15 @@ fn reading() -> lichtung_plot::Result<Canvas> {
 }
 ```
 
+Python uses the same explicit allocated target:
+
+```python
+page = (Canvas.grid(1, 2).size(540, 260)
+    .panel(0, 0, Text("Reading"))
+    .panel(0, 1, Text.math(r"\frac{8}{3}")))
+page.align("y", [(0, 0), (0, 1)], box="allocated", edges="baseline")
+```
+
 A `TextPanel` uses its first title line when present, otherwise its first
 body line. Local text elements and responsive groups with a measured
 horizontal text baseline can join the same alignment. Each panel keeps
@@ -120,7 +130,9 @@ the lines selected at its assigned width. The boxes may start at different
 heights, and any edge or center constraints still apply. Layout fails if a
 baseline is missing or tilted, or the selected content cannot fit inside
 the original boxes. Use `clear_alignment(&AxisRef::Y)` to remove all Y
-alignments while keeping X alignments.
+alignments while keeping X alignments. Python's `edges="baseline"` maps to the
+same native baseline mode and never implies an allocated box: X,
+`"plot_area"` and members without a real horizontal baseline reject natively.
 
 Configure exact children before insertion. Canvas clones share immutable placements
 until an edit separates them; unchanged native Plot payloads remain shared, without

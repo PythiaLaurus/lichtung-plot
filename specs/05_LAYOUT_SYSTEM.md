@@ -2983,10 +2983,15 @@ Python exposes `Canvas.align(axis, panels, *, box="plot_area", edges="both")`,
 `(row, column)` anchors and canonical `PanelPath` selectors. `box` accepts
 `"plot_area"` and `"allocated"`, mapping to `AlignmentBox::PlotArea` and
 `AlignmentBox::Allocated` with the same validation rules as Rust above; `edges`
-accepts `"both"`, `"start"`, `"end"` and `"center"`, mapping to the same physical
-CSS directions as Rust and read from the native `AlignmentOptions`. Calls return
-the same `Canvas` on success and reject invalid options or selections without
-changing it. `alignments()` returns one representation: an immutable
+accepts `"both"`, `"start"`, `"end"`, `"center"` and `"baseline"`, mapping to
+the same physical CSS directions and first-text-baseline mode as Rust and read
+from the native `AlignmentOptions`. A `"baseline"` declaration requires primary
+`"y"` and `box="allocated"` with the same member and feasibility validation as
+Rust above; X, `"plot_area"`, members without a real horizontal baseline and
+infeasible allocations reject natively without changing the Canvas, and
+`"baseline"` never implicitly selects the allocated box. Calls return the same
+`Canvas` on success and reject invalid options or selections without changing
+it. `alignments()` returns one representation: an immutable
 `layout.AlignmentGroup` `typing.NamedTuple` tuple in declaration order, with
 fields `axis` (`"x"`/`"y"`), `panels` (tuple of canonical `PanelPath`), `box`
 (`"plot_area"`/`"allocated"`, native-read through `get_box()`) and native-read
