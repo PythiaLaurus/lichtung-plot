@@ -191,6 +191,8 @@ One side of the spec can be a single `CategoryValues` or
 from outermost to innermost. Only the latter produces a nested key. Fields
 are distinct by original identity across both sides. Column, row, wrap and
 grid use the same occupied layout and original addressing as `facet_series`.
+`FacetSpec::space` feeds the same scientific track solver, including when
+additional totals introduce new tracks or the training policy changes.
 
 `Faceted::facet_margins(over)` adds subtotals by original field key.
 The default `FacetMarginMode::Nested` folds each named field and all inner

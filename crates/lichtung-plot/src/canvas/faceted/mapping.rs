@@ -14,7 +14,7 @@ use crate::{
     },
     layout::{
         fit::reserve_growth, FacetCell, FacetDimension, FacetEmpty, FacetKey, FacetMarginMode,
-        FacetSpace, FacetSpec, PanelPath,
+        FacetSpec, PanelPath,
     },
     spec::{FacetDimensions, FacetMembers},
     Error, Plot, Result,
@@ -69,9 +69,9 @@ impl Plot {
                 .into(),
             ));
         }
-        if spec.get_empty() != FacetEmpty::Drop || spec.get_space() != FacetSpace::Equal {
+        if spec.get_empty() != FacetEmpty::Drop {
             return Err(Error::Data(
-                "facet_map: generated panels require occupied cells and equal space".into(),
+                "facet_map: generated panels require occupied cells".into(),
             ));
         }
         let members = collect_source(dimensions.ordinary()?.into_iter().map(source_arc))?;
@@ -88,8 +88,9 @@ impl Plot {
             .members
             .iter()
             .map(|group| Ok((group.cell.try_copy()?, mapping.draw(group)?)));
-        let mut root =
-            Plot::collect_facets(plots, mapping.dimensions.layout)?.facet_axes(spec.get_axes());
+        let mut root = Plot::collect_facets(plots, mapping.dimensions.layout)?
+            .facet_axes(spec.get_axes())
+            .facet_space(spec.get_space());
         if spec.scale_policy() != root.scales {
             root = root.facet_scales(spec.scale_policy())?;
         }
