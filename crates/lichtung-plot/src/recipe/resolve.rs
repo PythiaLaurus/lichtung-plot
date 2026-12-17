@@ -324,6 +324,11 @@ impl<'a> Resolver<'a> {
                 let source = definition
                     .ok_or_else(|| invalid(format!("binding {current:?} requires an input")))?;
                 match &source.source {
+                    Source::File(_) if self.inputs.panel_only => {
+                        return Err(invalid(format!(
+                            "panel draw requires an explicit binding for {current:?}"
+                        )));
+                    }
                     Source::File(file) => match content {
                         Some(super::declaration::BindingValueType::Asset) => {
                             if file.format.is_some()
@@ -691,6 +696,7 @@ impl<'a> Resolver<'a> {
             &selection,
             info,
             &mut projection,
+            self.inputs.panel_only,
             super::bindings::Column::category_values,
         )?;
         self.copies(values.len())?;
@@ -785,6 +791,7 @@ impl<'a> Resolver<'a> {
             &selection,
             info,
             &mut super::bindings::KeyProjection::default(),
+            self.inputs.panel_only,
             super::bindings::Column::key_category,
         )?;
         if reference.scope == Some(ValueScope::Rows) {
@@ -875,7 +882,7 @@ impl<'a> Resolver<'a> {
         self.vector(reference, |column, _, _| column.source_rows())
     }
 
-    fn vector<T: CapturedValue>(
+    fn vector<T: crate::values::ProjectedValue>(
         &mut self,
         reference: &DataReference,
         convert: impl FnOnce(
@@ -885,14 +892,22 @@ impl<'a> Resolver<'a> {
         ) -> Result<T>,
     ) -> Result<T> {
         let (selection, info) = self.selected(reference, false)?;
-        Self::convert_vector(reference, &selection, info, &mut self.projection, convert)
+        Self::convert_vector(
+            reference,
+            &selection,
+            info,
+            &mut self.projection,
+            self.inputs.panel_only,
+            convert,
+        )
     }
 
-    fn convert_vector<T: CapturedValue>(
+    fn convert_vector<T: crate::values::ProjectedValue>(
         reference: &DataReference,
         selection: &Selection<'a>,
         info: DataSourceInfo,
         projection: &mut super::bindings::KeyProjection,
+        panel_only: bool,
         convert: impl FnOnce(
             &super::bindings::Column,
             &str,
@@ -905,8 +920,14 @@ impl<'a> Resolver<'a> {
             .as_deref()
             .or_else(|| selection.name())
             .unwrap_or_else(|| column.name());
+        let panel = panel_only.then(|| column.panel_source()).transpose()?;
         let field = selection
             .field()
+            .or_else(|| {
+                panel
+                    .as_ref()
+                    .map(|(_, key)| (key.clone(), column.name().to_owned()))
+            })
             .map(|(key, display)| (key, reference.value_name.clone().unwrap_or(display)))
             .or_else(|| {
                 reference
@@ -922,7 +943,12 @@ impl<'a> Resolver<'a> {
             }
             _ => name.to_owned(),
         };
-        convert(column, &token, projection)?.retain(info, 1, field)
+        let value = convert(column, &token, projection)?;
+        if let Some((source, _)) = panel {
+            value.projected(source, field.expect("projected field"))
+        } else {
+            value.retain(info, 1, field)
+        }
     }
 
     pub(crate) fn variables(&mut self, reference: &DataReference) -> Result<Vec<NumericValues>> {

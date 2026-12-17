@@ -1,0 +1,357 @@
+//! Explicit substitutions into a Full Plot's existing binding graph.
+use crate::{
+    data::{DataRole, PanelColumn, PanelData, PanelInputs, PanelRole, RawKey, VectorSource},
+    plots::PlotKind,
+    Plot, Result,
+};
+
+use super::{
+    bindings::Column, codec::invalid, figure::plot_kind, BindingField, BindingInput, BindingObject,
+    BindingRequirement, BindingSelector, BindingSource, BindingValueType as Type, Bindings, Recipe,
+};
+
+#[derive(Clone)]
+pub(crate) struct PanelRecipe {
+    pub(crate) recipe: Recipe,
+    pub(crate) bindings: Vec<(String, PanelRole)>,
+}
+
+impl PanelRole {
+    fn positional(self) -> Option<DataRole> {
+        match self {
+            Self::X => Some(DataRole::X),
+            Self::Y => Some(DataRole::Y),
+            Self::Value => Some(DataRole::Value),
+            Self::Data => None,
+        }
+    }
+}
+
+impl PanelRecipe {
+    pub(crate) fn new(recipe: &Recipe) -> Self {
+        Self {
+            recipe: recipe.clone(),
+            bindings: Vec::new(),
+        }
+    }
+
+    pub(crate) fn bind(&mut self, name: String, role: PanelRole) -> Result<()> {
+        if !self
+            .recipe
+            .bindings()
+            .iter()
+            .any(|info| info.name() == name)
+        {
+            return Err(invalid(format!("unknown panel recipe binding {name:?}")));
+        }
+        if self.role(&name).is_some() {
+            return Err(invalid(format!("duplicate panel recipe binding {name:?}")));
+        }
+        self.bindings.push((name, role));
+        Ok(())
+    }
+
+    fn role(&self, name: &str) -> Option<PanelRole> {
+        self.bindings
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, role)| *role)
+    }
+
+    pub(crate) fn requirements(&self) -> Result<Vec<(PanelRole, &BindingRequirement)>> {
+        let plot = self
+            .recipe
+            .document
+            .get("plot")
+            .filter(|item| !super::style::is_style(item))
+            .ok_or_else(|| invalid("panel draw requires a Full Plot recipe"))?;
+        let kind = plot
+            .get("kind")
+            .and_then(toml_edit::Item::as_str)
+            .ok_or_else(|| invalid("panel recipe requires a Plot kind"))?;
+        if plot.get("facet").is_some()
+            || matches!(plot_kind(kind)?, PlotKind::Matrix | PlotKind::Marginal)
+        {
+            return Err(invalid("panel recipe requires a single scientific area"));
+        }
+
+        // Inventory already propagated each requirement up its reference chain.
+        // Adopt only the nearest explicit replacement, never a file default.
+        let mut result = Vec::new();
+        for binding in self.recipe.bindings() {
+            let role = self.role(binding.name());
+            if role.is_none()
+                && binding
+                    .source()
+                    .and_then(BindingSource::reference)
+                    .is_some()
+            {
+                continue;
+            }
+            for requirement in binding.requirements() {
+                crate::operation::check()?;
+                if requirement
+                    .binding_path()
+                    .skip(1)
+                    .any(|name| self.role(name).is_some())
+                {
+                    continue;
+                }
+                let role = role.ok_or_else(|| {
+                    requirement.context(invalid(format!(
+                        "panel draw requires an explicit binding for {:?}",
+                        binding.name()
+                    )))
+                })?;
+                check_selection(role, requirement).map_err(|error| requirement.context(error))?;
+                result.push((role, requirement));
+            }
+        }
+        for (name, _) in &self.bindings {
+            if !result
+                .iter()
+                .any(|(_, r)| r.binding_path().next() == Some(name.as_str()))
+            {
+                return Err(invalid(format!("unused panel recipe binding {name:?}")));
+            }
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn validate_inputs(&self, base: &PanelInputs) -> Result<()> {
+        let mut table = None;
+        for (role, requirement) in self.requirements()? {
+            let mut check = || {
+                let mut object = if let Some(position) = role.positional() {
+                    let (_, column) = base
+                        .columns()
+                        .find(|(key, _)| *key == Some(position))
+                        .ok_or_else(|| invalid(format!("missing panel role {role:?}")))?;
+                    BindingObject::panel_column(column)
+                } else {
+                    table
+                        .get_or_insert_with(|| {
+                            panel_table(base.len(), base.columns().map(|(_, c)| c))
+                        })
+                        .clone()
+                };
+                for selector in requirement.selectors() {
+                    object = object.select(selector)?.value;
+                }
+                match (object.column()?, requirement.value_type()) {
+                    (Column::Numeric(_), Type::Numeric)
+                    | (Column::Category(_), Type::Category | Type::EstimateStatus)
+                    | (Column::Boolean(_), Type::Boolean)
+                    | (Column::Integer(_), Type::RecordId)
+                    | (_, Type::Key) => Ok(()),
+                    (column, expected) => Err(invalid(format!(
+                        "panel field {:?} cannot supply {expected:?}",
+                        column.name()
+                    ))),
+                }
+            };
+            check().map_err(|error| requirement.context(error))?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn build(&self, panel: &PanelData) -> Result<Plot> {
+        let mut inputs = Bindings::new();
+        inputs.panel_only = true;
+        for (name, role) in &self.bindings {
+            inputs = if let Some(position) = role.positional() {
+                inputs.bind(name.as_str(), panel.numeric(position)?)?
+            } else {
+                inputs.bind(name.as_str(), PanelTable(panel))?
+            };
+        }
+        self.recipe.build_inner(&inputs)?.into_panel_plot()
+    }
+}
+
+fn check_selection(role: PanelRole, requirement: &BindingRequirement) -> Result<()> {
+    let mut vector = role != PanelRole::Data;
+    match requirement.value_type() {
+        Type::Numeric | Type::Key => {}
+        Type::Category | Type::Boolean | Type::EstimateStatus | Type::RecordId if !vector => {}
+        expected => {
+            return Err(invalid(format!(
+                "panel role {role:?} cannot supply {expected:?}"
+            )))
+        }
+    }
+    for selector in requirement.selectors() {
+        if super::keys::selector_pending(selector) {
+            return Err(invalid("original key is still required"));
+        }
+        match selector {
+            BindingSelector::Whole => {}
+            BindingSelector::Key(_) | BindingSelector::Index(_) if !vector => vector = true,
+            BindingSelector::Keys(_) | BindingSelector::Indices(_) if !vector => {}
+            _ => {
+                return Err(invalid(format!(
+                    "panel role {role:?} cannot supply {selector:?}"
+                )))
+            }
+        }
+    }
+    if !vector || requirement.reference.scope.is_some() {
+        return Err(invalid(format!(
+            "panel role {role:?} requires an explicit vector selection"
+        )));
+    }
+    Ok(())
+}
+
+struct PanelTable<'a>(&'a PanelData);
+
+impl BindingInput for PanelTable<'_> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(panel_table(self.0.len(), self.0.columns().iter()))
+    }
+}
+
+fn panel_table<'a>(
+    rows: usize,
+    columns: impl Iterator<Item = &'a PanelColumn>,
+) -> BindingObject<'a> {
+    let fields = columns
+        .map(|column| {
+            let object = BindingObject::panel_column(column);
+            let native = object.column().expect("native panel vector");
+            BindingField::new(
+                Some(column.key()),
+                native.name().to_owned(),
+                native.is_numeric(),
+                object,
+            )
+        })
+        .collect();
+    BindingObject::table(rows, fields)
+}
+
+impl Column {
+    pub(super) fn panel_source(&self) -> Result<(&VectorSource, RawKey)> {
+        let (source, field) = match self {
+            Self::Numeric(v) => (v.vector_source(), v.field_key()),
+            Self::Category(v) => (v.vector_source(), v.field_key()),
+            Self::Boolean(v) => (v.vector_source(), v.field_key()),
+            Self::Integer(v) => (v.vector_source(), None),
+            _ => return Err(invalid("expected a projected panel column")),
+        };
+        Ok((source, source.panel_key(field, self.name())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        data::{DataSourceInfo, DataSourceRef, PanelDraw, SourceRows},
+        layout::{FacetMargin, FacetSpec, PanelPath},
+        orchestrator::registration::PreparedFamily,
+        CategoryValues, NumericValues,
+    };
+
+    #[test]
+    fn sample_recipe_retrains_from_projected_fields_and_actual_bootstrap_units() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("summary.toml");
+        std::fs::write(
+            &path,
+            r#"
+recipe_version="0.5.0"
+[bindings.data]
+path="absent.csv"
+[bindings.measurement]
+binding="data"
+key="v"
+[plot]
+kind="bar"
+binding="data"
+[plot.input.samples]
+category="t"
+value={binding="measurement",value_name="reading"}
+units="unit"
+error_bar={kind="confidence_interval",algorithm="bootstrap",resamples=100}
+"#,
+        )?;
+        let draw = PanelDraw::recipe(&Recipe::read(path)?).bind("data", PanelRole::Data)?;
+        let requirements = draw.recipe_requirements()?;
+        assert_eq!(requirements.len(), 3);
+        let (_, value) = requirements
+            .iter()
+            .find(|(_, r)| r.role() == "plot.input.samples.value")
+            .unwrap();
+        assert_eq!(
+            value.binding_path().collect::<Vec<_>>(),
+            ["data", "measurement"]
+        );
+        assert_eq!(value.selector(), &BindingSelector::key("v"));
+        let source = DataSourceInfo::selected(
+            DataSourceRef::capture(),
+            BindingSelector::index(3),
+            Some(vec!["v".into()]),
+            vec![3],
+            vec![5, 4],
+            vec![5],
+        );
+        let build = |reading| {
+            let inputs = PanelInputs::new()
+                .category("local", CategoryValues::new("t", ["a"; 5])?)?
+                .numeric(
+                    "observed",
+                    NumericValues::new("signal", [0., 2., reading, 12., 18.])
+                        .with_source_slots(source.clone(), vec![4, 3, 2, 1, 0])?,
+                )?
+                .category(
+                    "v",
+                    CategoryValues::new("unit", ["u1", "u1", "u2", "u3", "u4"])?,
+                )?
+                .source_rows(SourceRows::new([10, 11, 12, 13, 14])?)?;
+            Plot::facet_map(
+                FacetSpec::column(CategoryValues::new("site", ["N", "N", "S", "S", "S"])?),
+                inputs,
+                draw.clone(),
+            )?
+            .facet_margins(["site"])
+        };
+        let summary = |plot: &Plot| -> Result<_> {
+            let (registry, _) = crate::plots::shared_x::prepare_plot(
+                plot.description(),
+                &crate::font::canonical::OperationContext::new(),
+                &plot.description().resolve_theme()?,
+            )?;
+            let Some(PreparedFamily::Bars { marks, .. }) = &registry.panels[0].family else {
+                panic!("prepared bar samples")
+            };
+            Ok((marks.bars[0].end, marks.bars[0].interval.is_some()))
+        };
+        let first = build(8.)?;
+        let south = first.get_panel(&PanelPath::root().facet("S"))?;
+        let samples = south.data(DataRole::Samples)?;
+        let values = samples.numeric()?;
+        assert_eq!(samples.info().source(), Some(source.reference()));
+        assert_eq!(samples.info().selector(), Some(&BindingSelector::index(3)));
+        assert_eq!(values.field_key(), Some(&RawKey::from("v")));
+        assert_eq!(values.name(), "reading");
+        assert_eq!(
+            (values.row_slot(2), values.source_slot(2)),
+            (Some(4), Some(0))
+        );
+        let units = south.data(DataRole::SamplingUnits)?;
+        assert_eq!(
+            units.category()?.iter().collect::<Vec<_>>(),
+            [Some("u2"), Some("u3"), Some("u4")]
+        );
+        assert_eq!(units.source_rows().unwrap().as_slice(), [12, 13, 14]);
+        assert_eq!(units.info().domain(), samples.info().domain());
+        // Both northern observations belong to one unit: no estimable interval.
+        let north = first.get_panel(&PanelPath::root().facet("N"))?;
+        assert_eq!(summary(&north)?, (1., false));
+        let total = PanelPath::root().facet(FacetMargin::total());
+        assert_eq!(summary(&build(20.)?.get_panel(&total)?)?, (10.4, true));
+        assert_eq!(summary(&first.get_panel(&total)?)?, (8., true));
+        Ok(())
+    }
+}

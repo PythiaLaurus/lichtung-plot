@@ -801,6 +801,12 @@ impl Blueprint {
         resolver.begin_plot();
         let mut description = PlotDescription::new((self.input)(resolver)?, self.kind);
         (self.configure)(&mut description, resolver)?;
+        // Configuration writes roles directly, including explicit record IDs.
+        // Resolve the complete set once, as on native role replacement.
+        if description.payload.panel_rows.is_some() {
+            description.payload_mut().panel_rows = None;
+            description.refresh_panel_rows();
+        }
         let payload = description.payload_mut();
         payload.labels = std::mem::take(&mut payload.labels)
             .with_captured_aliases_from(&resolver.take_captured_labels());

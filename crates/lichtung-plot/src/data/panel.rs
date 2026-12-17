@@ -63,7 +63,7 @@ impl PanelRows {
 }
 
 #[derive(Debug, Clone)]
-enum Column {
+pub(crate) enum Column {
     Numeric(NumericValues),
     Category(CategoryValues),
     Boolean(BooleanValues),
@@ -126,20 +126,14 @@ impl Column {
         }
     }
 
-    fn key(&self) -> RawKey {
+    pub(crate) fn key(&self) -> RawKey {
         let (field, name) = match self {
             Self::Numeric(v) => (v.field_key(), v.name()),
             Self::Category(v) => (v.field_key(), v.original_name()),
             Self::Boolean(v) => (v.field_key(), v.name()),
             Self::Id(v) => (None, v.name()),
         };
-        field
-            .or_else(|| match self.source().info().selected_keys()? {
-                [key] => Some(key),
-                _ => None,
-            })
-            .cloned()
-            .unwrap_or_else(|| name.into())
+        self.source().panel_key(field, name)
     }
 
     fn project(&self, indices: &[usize], rows: &Arc<PanelRows>) -> Result<Column> {
@@ -161,6 +155,20 @@ impl Column {
             }
             Self::Id(v) => Self::Id(v.project(indices, rows)?),
         })
+    }
+}
+
+impl VectorSource {
+    // Whole-vector adoption after a reference selection must identify the
+    // same original field as direct lookup on the panel.
+    pub(crate) fn panel_key(&self, field: Option<&RawKey>, name: &str) -> RawKey {
+        field
+            .or_else(|| match self.info().selected_keys()? {
+                [key] => Some(key),
+                _ => None,
+            })
+            .cloned()
+            .unwrap_or_else(|| name.into())
     }
 }
 
@@ -320,6 +328,12 @@ impl PanelInputs {
         Ok(self)
     }
 
+    pub(crate) fn columns(&self) -> impl Iterator<Item = (Option<DataRole>, &Column)> {
+        self.columns
+            .iter()
+            .map(|binding| (binding.role, &binding.column))
+    }
+
     /// Number of aligned parent observations.
     pub fn len(&self) -> usize {
         self.count.unwrap_or(0)
@@ -458,6 +472,10 @@ pub struct PanelData {
 }
 
 impl PanelData {
+    pub(crate) fn columns(&self) -> &[Column] {
+        &self.columns
+    }
+
     /// Actual target of this projection.
     pub fn path(&self) -> &PanelPath {
         &self.path

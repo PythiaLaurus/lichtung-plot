@@ -40,6 +40,7 @@ impl<T: BindingInput<M>, M> Provider for Input<T, M> {
 /// It can also supply a structured object as one binding.
 #[derive(Default)]
 pub struct Bindings<'a> {
+    pub(super) panel_only: bool,
     inputs: Vec<(RawKey, Box<dyn Provider + 'a>)>,
 }
 
@@ -299,6 +300,7 @@ pub(super) enum Column {
     TextValues(TextValues),
     Boolean(BooleanValues),
     Rows(SourceRows),
+    Integer(crate::data::IntegerValues),
     SignificanceTargets(std::sync::Arc<[crate::elements::SignificanceTarget]>),
     SignificanceMarks(std::sync::Arc<[crate::elements::SignificanceMark]>),
     FacetCells(std::sync::Arc<[crate::layout::FacetCell]>),
@@ -812,6 +814,16 @@ impl BindingInput for Vec<NumericValues> {
 }
 
 impl<'a> BindingObject<'a> {
+    pub(super) fn panel_column(column: &crate::data::PanelColumn) -> Self {
+        use crate::data::PanelColumn;
+        match column {
+            PanelColumn::Numeric(v) => Self::numeric(v.clone()),
+            PanelColumn::Category(v) => Self::category(v.clone()),
+            PanelColumn::Boolean(v) => Self::boolean(v.clone()),
+            PanelColumn::Id(v) => Self(Rc::new(Object::Column(Column::Integer(v.clone())))),
+        }
+    }
+
     /// Register a source whose values are read only if actually used.
     pub fn deferred(load: impl Fn() -> Result<Self> + 'a) -> Self {
         Self(Rc::new(Object::Deferred {
@@ -1522,6 +1534,7 @@ impl KeyProjection {
 impl Column {
     pub(super) fn len(&self) -> usize {
         match self {
+            Self::Integer(values) => values.len(),
             Self::Numeric(values) => values.len(),
             Self::TextValues(values) => values.len(),
             Self::Category(values) | Self::Text { values, .. } => values.len(),
@@ -1541,6 +1554,7 @@ impl Column {
             Self::Category(values) | Self::Text { values, .. } => values.original_name(),
             Self::Boolean(values) => values.name(),
             Self::Rows(_) => "row_id",
+            Self::Integer(values) => values.name(),
             Self::SignificanceTargets(_) => "targets",
             Self::SignificanceMarks(_) => "marks",
             Self::FacetCells(_) => "facets",
@@ -1664,6 +1678,12 @@ impl Column {
             Self::Boolean(values) => {
                 RawKeyValues::nullable(name, values.iter().map(|value| value.map(RawKey::Boolean)))?
             }
+            Self::Integer(values) => RawKeyValues::nullable(
+                name,
+                values
+                    .iter()
+                    .map(|value| value.cloned().map(RawKey::Integer)),
+            )?,
             Self::Rows(values) => RawKeyValues::new(
                 name,
                 values.iter().map(|value| RawKey::Integer(value.into())),
@@ -1825,6 +1845,10 @@ impl Column {
 
     pub(super) fn exact_indices(&self, role: &str) -> Result<Vec<usize>> {
         match self {
+            Self::Integer(values) => crate::data::source::collect_source(values.iter().map(|v| {
+                v.and_then(crate::data::ExactInteger::to_usize)
+                    .ok_or_else(|| invalid(format!("{role} require present native indices")))
+            })),
             Self::Rows(values) => Ok(values.iter().collect()),
             Self::Keys { values, .. } => values
                 .iter()

@@ -869,6 +869,26 @@ entire corresponding default, including paths, format inference, key mapping
 and reading options; no fallback is consulted after a replacement fails.
 Unused registry values need not be converted.
 
+For an inner Full Plot, `PanelDraw::recipe(&recipe).bind("data", PanelRole::Data)?`
+snapshots the declaration and maps that logical binding to the immutable
+panel projection. `X`, `Y` and `Value` supply the corresponding explicit
+numeric roles as vectors. `Data` selects declared fields by original key
+or position in the ordered projection, never by a local alias or display
+label. Only explicit selections ending in a vector are admitted; there is
+no dynamic discovery or access to the parent table. Reference chains may
+select from an explicitly mapped binding. A file default never supplies
+missing data. `get_recipe`, `recipe_bindings` and `recipe_requirements`
+expose the inner declaration, mappings and effective typed selection chains
+without evaluating a panel.
+
+`Plot::facet_map` checks the single-area Full Plot, all mappings, required
+fields and role types before mounting children. Each occupied panel and
+new subtotal then runs native construction on its actual members. The
+values keep their original selection, validity and column slots independently
+of aligned observation slots and IDs. A declared `source_rows` vector takes
+precedence over inherited IDs. Sampling units are actual categorical inputs
+on that same observation domain.
+
 The selection grammar distinguishes original keys, signed logical indices,
 ordered collections, slices, all columns, and numeric-only discovery. Named
 members of a structured object have no implied table axis. Dynamic discovery

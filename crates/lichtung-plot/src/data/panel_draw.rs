@@ -3,7 +3,11 @@
 use std::sync::Arc;
 
 use super::{panel::PanelField, DataSelector, IntegerValues, PanelData, PanelInputs};
-use crate::{layout::FacetPlotSource, BooleanValues, CategoryValues, NumericValues, Plot, Result};
+use crate::{
+    layout::FacetPlotSource,
+    recipe::{panel::PanelRecipe, BindingRequirement, Recipe},
+    BooleanValues, CategoryValues, Error, NumericValues, Plot, Result,
+};
 
 /// An explicit input set or numeric columns addressed by their native names.
 pub trait IntoPanelInputs {
@@ -27,12 +31,31 @@ impl<I: IntoIterator<Item = NumericValues>> IntoPanelInputs for I {
     }
 }
 
-type Factory = dyn Fn(&PanelData) -> Result<Plot> + Send + Sync;
+/// Explicit source for one named binding of a panel recipe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelRole {
+    /// The panel's numeric horizontal variable.
+    X,
+    /// The panel's numeric vertical variable.
+    Y,
+    /// The panel's numeric univariate variable.
+    Value,
+    /// Declared columns, selected by their original field keys.
+    Data,
+}
+
+type Function = dyn Fn(&PanelData) -> Result<Plot> + Send + Sync;
+
+#[derive(Clone)]
+enum Factory {
+    Function(Arc<Function>),
+    Recipe(Arc<PanelRecipe>),
+}
 
 /// A reusable scientific drawing declaration for an immutable panel projection.
 #[derive(Clone)]
 pub struct PanelDraw {
-    factory: Arc<Factory>,
+    factory: Factory,
     fields: Vec<PanelField>,
 }
 
@@ -43,8 +66,52 @@ impl PanelDraw {
         f: impl Fn(&PanelData) -> Result<S> + Send + Sync + 'static,
     ) -> Self {
         Self {
-            factory: Arc::new(move |panel| f(panel)?.into_facet_plot()),
             fields: Vec::new(),
+            factory: Factory::Function(Arc::new(move |panel| f(panel)?.into_facet_plot())),
+        }
+    }
+
+    /// Snapshot a Full Plot recipe. Explicitly bind every required source
+    /// before mounting; panel draws never fall back to file data.
+    #[must_use]
+    pub fn recipe(recipe: &Recipe) -> Self {
+        Self {
+            fields: Vec::new(),
+            factory: Factory::Recipe(Arc::new(PanelRecipe::new(recipe))),
+        }
+    }
+
+    /// Connect a declared recipe binding to one panel role.
+    pub fn bind(mut self, name: impl Into<String>, role: PanelRole) -> Result<Self> {
+        let Factory::Recipe(recipe) = &mut self.factory else {
+            return Err(Error::Data("bind requires a recipe panel draw".into()));
+        };
+        Arc::make_mut(recipe).bind(name.into(), role)?;
+        Ok(self)
+    }
+
+    /// Original inner declaration, absent for process-local functions.
+    pub fn get_recipe(&self) -> Option<&Recipe> {
+        match &self.factory {
+            Factory::Function(_) => None,
+            Factory::Recipe(recipe) => Some(&recipe.recipe),
+        }
+    }
+
+    /// Explicit mappings in declaration order, empty for a function.
+    pub fn recipe_bindings(&self) -> &[(String, PanelRole)] {
+        match &self.factory {
+            Factory::Function(_) => &[],
+            Factory::Recipe(recipe) => &recipe.bindings,
+        }
+    }
+
+    /// Required panel sources and their actual recipe selection chains.
+    /// Does not read any observations. A function has no recipe requirements.
+    pub fn recipe_requirements(&self) -> Result<Vec<(PanelRole, &BindingRequirement)>> {
+        match &self.factory {
+            Factory::Function(_) => Ok(Vec::new()),
+            Factory::Recipe(recipe) => recipe.requirements(),
         }
     }
 
@@ -80,12 +147,20 @@ impl PanelDraw {
     /// is uniform and deferred until this batch boundary; the base alignment and
     /// observation IDs remain authoritative.
     pub(crate) fn bind_inputs(&self, base: &PanelInputs) -> Result<PanelInputs> {
-        base.bind_fields(&self.fields)
+        let inputs = base.bind_fields(&self.fields)?;
+        if let Factory::Recipe(recipe) = &self.factory {
+            recipe.validate_inputs(&inputs)?;
+        }
+        Ok(inputs)
     }
 
     pub(crate) fn generate(&self, panel: &PanelData) -> Result<Plot> {
         crate::operation::checkpoint()?;
-        let result = crate::operation::external(|| (self.factory)(panel)).map_err(|error| {
+        let result = match &self.factory {
+            Factory::Function(f) => crate::operation::external(|| f(panel)),
+            Factory::Recipe(recipe) => recipe.build(panel),
+        }
+        .map_err(|error| {
             let path = panel.path();
             let mut error = error.with_prefix(&format!("draw at {path:?}"));
             if let crate::Error::Data(d) | crate::Error::Render(d) = &mut error {

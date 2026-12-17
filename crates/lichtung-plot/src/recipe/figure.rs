@@ -31,6 +31,13 @@ macro_rules! families {
                 }
             }
 
+            pub(super) fn into_panel_plot(self) -> Result<Plot> {
+                match self {
+                    $(Self::$family(plot)=>Ok(plot.erase()),)+
+                    _=>Err(super::codec::invalid("panel draw requires a Full Plot recipe")),
+                }
+            }
+
             /// Inspect the actual plot family, if this declaration is a plot.
             pub const fn kind(&self)->Option<PlotKind> {
                 match self {

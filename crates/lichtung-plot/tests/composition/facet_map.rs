@@ -4,9 +4,10 @@ use std::sync::{
 };
 
 use lichtung_plot::{
-    data::{DataRole, PanelData, PanelInputs, SourceRows},
-    elements::{ElementQuery, LayerSlot},
+    data::{DataRole, PanelData, PanelDraw, PanelInputs, PanelRole, SourceRows},
+    elements::{ElementQuery, ElementRole, LayerSlot},
     layout::{FacetMargin, FacetSpec, PanelPath},
+    recipe::Recipe,
     CategoryValues, NumericValues, Plot, Result,
 };
 
@@ -168,5 +169,137 @@ fn kept_crossings_follow_subtotal_tracks_without_generating_members() -> Result<
     out.layout_report()?.rect(&RectRef::plot_area(&hole))?;
     out.text_metrics_in(&hole, TextTarget::panel_annotation(0))?;
     assert_eq!(calls.load(Relaxed), 7);
+    Ok(())
+}
+
+#[test]
+fn scatter_recipe_uses_explicit_variables_and_picks_original_records() -> Result<()> {
+    let mut recipe = Plot::scatter(
+        NumericValues::new("time", [9.]),
+        NumericValues::new("response", [3.]),
+    )
+    .get_recipe()?;
+    let draw = PanelDraw::recipe(&recipe)
+        .bind("x", PanelRole::X)?
+        .bind("y", PanelRole::Y)?;
+    recipe.rename_binding("x", "other")?;
+    assert_eq!(draw.get_recipe().unwrap().bindings()[0].name(), "x");
+    assert_eq!(draw.recipe_bindings()[1], ("y".to_owned(), PanelRole::Y));
+    let inputs = PanelInputs::new()
+        .numeric(DataRole::X, NumericValues::new("day", [1., 2., 3.]))?
+        .numeric(
+            DataRole::Y,
+            NumericValues::nullable("v", [None, Some(3.), Some(8.)]),
+        )?
+        .source_rows(SourceRows::new([10, 11, usize::MAX])?)?;
+    let root = Plot::facet_map(
+        FacetSpec::column(CategoryValues::new("site", ["N", "S", "N"])?),
+        inputs,
+        draw,
+    )?;
+    let child = root.get_panel(&PanelPath::root().facet("N"))?;
+    let values = child.data(DataRole::Y)?.numeric()?;
+    assert_eq!(values.iter().collect::<Vec<_>>(), [None, Some(8.)]);
+    assert_eq!(values.row_slot(1), Some(2));
+    assert_eq!(child.data(DataRole::X)?.numeric()?.get(1), Some(Some(3.)));
+    let frame = child.render_for_picking()?;
+    let point = frame
+        .elements()
+        .iter()
+        .find(|e| e.role() == ElementRole::Point)
+        .unwrap();
+    assert_eq!(point.source_rows().unwrap().as_slice(), [usize::MAX]);
+    Ok(())
+}
+
+#[test]
+fn recipe_checks_fail_before_mount_even_with_a_readable_default() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("scatter.toml");
+    std::fs::write(directory.path().join("fallback.csv"), "t,v\n1,2\n")?;
+    std::fs::write(
+        &path,
+        r#"
+recipe_version="0.5.0"
+[bindings.data]
+path="fallback.csv"
+[plot]
+kind="scatter"
+input.xy={binding="data",x="t",y="v"}
+"#,
+    )?;
+    let recipe = Recipe::read(&path)?;
+    let draw = PanelDraw::recipe(&recipe);
+    assert!(draw.clone().bind("other", PanelRole::Data).is_err());
+    let data = draw.clone().bind("data", PanelRole::Data)?;
+    assert!(data.clone().bind("data", PanelRole::X).is_err());
+    let check = |draw, expected: &str| -> Result<()> {
+        let inputs = PanelInputs::new()
+            .numeric(DataRole::Value, NumericValues::new("t", [0.]))?
+            .numeric("v", NumericValues::new("other", [1.]))?;
+        let spec = FacetSpec::column(CategoryValues::new("site", ["A"])?);
+        let Err(lichtung_plot::Error::Data(error)) = Plot::facet_map(spec, inputs, draw) else {
+            panic!("expected static binding error: {expected}")
+        };
+        assert!(error.context().panel().is_none());
+        assert!(error.to_string().contains(expected), "{error}");
+        Ok(())
+    };
+    check(draw.clone(), "data")?;
+    check(draw.bind("data", PanelRole::Value)?, "plot.input.xy.x")?;
+    check(data, "plot.input.xy.y")?;
+    check(PanelDraw::recipe(&recipe.style()?), "Full Plot")?;
+    check(
+        PanelDraw::recipe(&lichtung_plot::Theme::nature().get_recipe()?),
+        "Full Plot",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn selected_boolean_and_record_columns_keep_the_projected_order() -> Result<()> {
+    use lichtung_plot::{data::IntegerValues, BooleanValues};
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("cells.toml");
+    std::fs::write(
+        &path,
+        r#"
+recipe_version="0.5.0"
+[bindings.data]
+[plot]
+kind="heatmap"
+binding="data"
+input.cells={x="x",y="y",fill="v"}
+highlight_cells={key=7}
+source_rows="rid"
+"#,
+    )?;
+    let inputs = PanelInputs::new()
+        .category("col", CategoryValues::new("x", ["a", "b", "c"])?)?
+        .category("row", CategoryValues::new("y", ["A"; 3])?)?
+        .numeric("fill", NumericValues::new("v", [1., 2., 3.]))?
+        .boolean(
+            "flag",
+            BooleanValues::new("on", [false, false, true]).with_field_key(7.into(), "7"),
+        )?
+        .boolean("decoy", BooleanValues::new("7", [false; 3]))?
+        .id(
+            "id",
+            IntegerValues::new("rid", [21.into(), 22.into(), usize::MAX.into()])?,
+        )?
+        .source_rows(SourceRows::new([10, 11, 12])?)?;
+    let root = Plot::facet_map(
+        FacetSpec::column(CategoryValues::new("site", ["N", "S", "N"])?),
+        inputs,
+        PanelDraw::recipe(&Recipe::read(path)?).bind("data", PanelRole::Data)?,
+    )?;
+    let child = root.get_panel(&PanelPath::root().facet("N"))?;
+    let flags = child.data(DataRole::HighlightCells)?;
+    assert_eq!(
+        flags.boolean()?.iter().collect::<Vec<_>>(),
+        [Some(false), Some(true)]
+    );
+    assert_eq!(flags.boolean()?.row_slot(1), Some(2));
+    assert_eq!(flags.source_rows().unwrap().as_slice(), [21, usize::MAX]);
     Ok(())
 }

@@ -1038,8 +1038,36 @@ impl PartialEq for BooleanValues {
 
 impl Eq for BooleanValues {}
 
+/// A resolver may change the display projection, but an aligned panel
+/// vector already owns its complete source, validity and observation map.
+pub(crate) trait ProjectedValue: crate::data::CapturedValue {
+    fn projected(self, source: &VectorSource, field: (RawKey, String)) -> crate::Result<Self>;
+}
+
+impl ProjectedValue for SourceRows {
+    fn projected(mut self, source: &VectorSource, _: (RawKey, String)) -> crate::Result<Self> {
+        self.source = source.clone();
+        Ok(self)
+    }
+}
+
+impl ProjectedValue for crate::data::TextValues {
+    fn projected(self, _: &VectorSource, _: (RawKey, String)) -> crate::Result<Self> {
+        Err(Error::Data(
+            "panel inputs do not supply native TextValues".into(),
+        ))
+    }
+}
+
 macro_rules! panel_values {
     ($($ty:ident),+) => {$(
+        impl ProjectedValue for $ty {
+            fn projected(mut self, source: &VectorSource, (key, name): (RawKey, String)) -> crate::Result<Self> {
+                self.source = source.clone();
+                Ok(self.with_field_key(key, name))
+            }
+        }
+
         impl $ty {
             pub(crate) fn bind_panel(&mut self, rows: &Arc<crate::data::PanelRows>) {
                 self.source.bind_panel(rows);
