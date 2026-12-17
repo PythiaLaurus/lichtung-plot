@@ -1,65 +1,63 @@
 use lichtung_plot_ndarray::{
-    data::KeyValues,
-    elements::{BarPointLayerAdapter, PointLayerAdapter, ViewTarget},
-    layout::{FacetBinding, FacetCell},
-    AdapterError,
+    binding::{ArraySource, ColumnProjection},
+    data::{BindingSelector, DataRole, KeyValues},
+    elements::{ElementQuery, ElementSnapshot, LayerSlot, PointLayerAdapter},
+    layout::FacetBinding,
+    AdapterError, Line,
 };
-use ndarray::array;
+use ndarray::{array, s};
 
 #[test]
-fn point_adapters_route_and_read_back_their_own_source() -> Result<(), AdapterError> {
-    let x = array![1., 2., 3.];
-    let y = array![2., 3., 4.];
-    let table = array![["B", "N", "a"], ["all", "S", "b"], ["B", "N", "a"]];
+fn negative_stride_crossed_split_keeps_selected_source_relation() -> Result<(), AdapterError> {
+    let x = array![[1.], [2.], [3.]];
+    let y = array![[2.], [3.], [4.]];
+    let site = array![["B"], ["all"], ["C"]];
+    let x_view = x.view();
+    let y_view = y.view();
+    let site_view = site.view();
+    let columns: [(usize, &dyn ArraySource); 3] = [
+        (0, &x_view as &dyn ArraySource),
+        (1, &y_view),
+        (2, &site_view),
+    ];
+    let identities = [(0, "x"), (1, "y"), (2, "site")];
+    let source = ColumnProjection::new((3, 3), &columns)?.with_identities(&identities)?;
+    let external = array!["a", "b", "c"];
+    let reversed = external.slice(s![..;-1]);
 
-    let layer = PointLayerAdapter::from_data(table.view(), x.view(), y.view())?;
-    let split = layer.clone().split(0)?;
-    let KeyValues::Strings(values) = split
-        .get_split()
-        .and_then(FacetBinding::get_wrap)
-        .expect("wrapped split")
-    else {
-        panic!("expected string split keys");
+    let adapter = PointLayerAdapter::from_data(source, 0usize, 1usize)?
+        .split_grid(2usize, reversed.view())?;
+    let host = Line::new(array![0., 1.].view(), array![0., 1.].view())?.point_layer(adapter);
+    let target = host.element_ref(ElementQuery::root().slot(LayerSlot::Added(0)))?;
+    let ElementSnapshot::Layer(layer) = host.read_element(&target)? else {
+        panic!("expected added layer");
     };
-    assert_eq!(
-        values.iter().collect::<Vec<_>>(),
-        [Some("B"), Some("all"), Some("B")]
-    );
-
-    let grid = layer.split_grid(0, 2)?;
-    let (rows, columns) = grid
-        .get_split()
+    let (rows, columns) = layer
+        .get_point_split()
         .and_then(FacetBinding::get_grid)
         .expect("grid split");
     let KeyValues::Strings(rows) = rows else {
-        panic!("expected string row keys");
+        panic!("expected selected string row keys");
     };
     let KeyValues::Strings(columns) = columns else {
-        panic!("expected string column keys");
+        panic!("expected direct string column keys");
     };
     assert_eq!(
         rows.iter().collect::<Vec<_>>(),
-        [Some("B"), Some("all"), Some("B")]
+        [Some("B"), Some("all"), Some("C")]
     );
     assert_eq!(
         columns.iter().collect::<Vec<_>>(),
-        [Some("a"), Some("b"), Some("a")]
+        [Some("c"), Some("b"), Some("a")]
     );
-
-    let facet = PointLayerAdapter::new(x.view(), y.view())?.facet(FacetCell::single("B"));
-    assert_eq!(
-        facet.get_target(),
-        Some(&ViewTarget::facet(FacetCell::single("B")))
-    );
-    assert!(facet.get_split().is_none());
-    let broadcast = PointLayerAdapter::new(x.view(), y.view())?.target(ViewTarget::each());
-    assert_eq!(broadcast.get_target(), Some(&ViewTarget::each()));
-    assert!(PointLayerAdapter::new(x.view(), y.view())?
-        .split(array!["B"].view())
-        .is_err());
-
-    let bar = BarPointLayerAdapter::new(array!["A", "B", "A"].view(), y.view())?
-        .split(array!["B", "all", "B"].view())?;
-    assert!(bar.get_split().and_then(FacetBinding::get_wrap).is_some());
+    let row_source = rows.get_source();
+    let x_source = layer.numeric(DataRole::X)?.get_source().clone();
+    assert_eq!(row_source.selected_indices(), Some(&[2usize][..]));
+    assert_eq!(row_source.selector(), Some(&BindingSelector::Index(2)));
+    assert!(row_source.reference().same_source(x_source.reference()));
+    assert!(!columns
+        .get_source()
+        .reference()
+        .same_source(row_source.reference()));
     Ok(())
 }

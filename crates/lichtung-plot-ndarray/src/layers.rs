@@ -10,6 +10,45 @@ use crate::{
     AdapterError, CategoryValues, Color, NumericValues, Text,
 };
 
+fn split_binding(
+    source: Option<&dyn ArraySource>,
+    source_ref: &mut Option<crate::data::DataSourceRef>,
+    field: impl CategoryInput,
+    role: &'static str,
+    expected: usize,
+) -> std::result::Result<FacetBinding, AdapterError> {
+    let capture = Capture::recapture(source, source_ref.as_ref());
+    let field = capture.bind(field, 1, |input, source| input.bind_category(source, role))?;
+    *source_ref = capture.reference();
+    length(role, field.name(), expected, field.len())?;
+    Ok(FacetBinding::Wrap(field.key_values()))
+}
+
+fn split_grid_binding(
+    source: Option<&dyn ArraySource>,
+    source_ref: &mut Option<crate::data::DataSourceRef>,
+    row: impl CategoryInput,
+    column: impl CategoryInput,
+    row_role: &'static str,
+    column_role: &'static str,
+    expected: usize,
+) -> std::result::Result<FacetBinding, AdapterError> {
+    let capture = Capture::recapture(source, source_ref.as_ref());
+    let row = capture.bind(row, 1, |input, source| {
+        input.bind_category(source, row_role)
+    })?;
+    let column = capture.bind(column, 1, |input, source| {
+        input.bind_category(source, column_role)
+    })?;
+    *source_ref = capture.reference();
+    length(row_role, row.name(), expected, row.len())?;
+    length(column_role, column.name(), expected, column.len())?;
+    Ok(FacetBinding::Grid {
+        row: row.key_values(),
+        column: column.key_values(),
+    })
+}
+
 /// An independent native point layer with its own optional array label context.
 #[derive(Clone)]
 pub struct PointLayerAdapter<'source> {
@@ -87,9 +126,8 @@ impl<'source> PointLayerAdapter<'source> {
 
     /// Route the whole layer to one original facet cell.
     #[must_use]
-    pub fn facet(mut self, cell: impl Into<FacetCell>) -> Self {
-        self.layer = self.layer.facet(cell);
-        self
+    pub fn facet(self, cell: impl Into<FacetCell>) -> Self {
+        self.target(ViewTarget::facet(cell))
     }
 
     /// Route the whole layer through an explicit native target or broadcast.
@@ -101,13 +139,14 @@ impl<'source> PointLayerAdapter<'source> {
 
     /// Assign each point by one categorical field from this layer's own source or direct values.
     pub fn split(mut self, field: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
-        let capture = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
-        let field = capture.bind(field, 1, |input, source| {
-            input.bind_category(source, "point layer split")
-        })?;
-        self.source_ref = capture.reference();
-        length("point layer split", field.name(), self.len, field.len())?;
-        self.layer = self.layer.split(FacetBinding::Wrap(field.key_values()));
+        let binding = split_binding(
+            self.source.as_deref(),
+            &mut self.source_ref,
+            field,
+            "point layer split",
+            self.len,
+        )?;
+        self.layer = self.layer.split(binding);
         Ok(self)
     }
 
@@ -117,25 +156,16 @@ impl<'source> PointLayerAdapter<'source> {
         row: impl CategoryInput,
         column: impl CategoryInput,
     ) -> std::result::Result<Self, AdapterError> {
-        let capture = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
-        let row = capture.bind(row, 1, |input, source| {
-            input.bind_category(source, "point layer split row")
-        })?;
-        let column = capture.bind(column, 1, |input, source| {
-            input.bind_category(source, "point layer split column")
-        })?;
-        self.source_ref = capture.reference();
-        length("point layer split row", row.name(), self.len, row.len())?;
-        length(
+        let binding = split_grid_binding(
+            self.source.as_deref(),
+            &mut self.source_ref,
+            row,
+            column,
+            "point layer split row",
             "point layer split column",
-            column.name(),
             self.len,
-            column.len(),
         )?;
-        self.layer = self.layer.split(FacetBinding::Grid {
-            row: row.key_values(),
-            column: column.key_values(),
-        });
+        self.layer = self.layer.split(binding);
         Ok(self)
     }
 
@@ -148,6 +178,7 @@ impl<'source> PointLayerAdapter<'source> {
     pub fn get_split(&self) -> Option<&FacetBinding> {
         self.layer.get_split()
     }
+
     /// Replace the native exact-paint override.
     #[must_use]
     pub fn color(mut self, color: Color) -> Self {
@@ -273,9 +304,8 @@ impl<'source> BarPointLayerAdapter<'source> {
 
     /// Route the whole layer to one original facet cell.
     #[must_use]
-    pub fn facet(mut self, cell: impl Into<FacetCell>) -> Self {
-        self.layer = self.layer.facet(cell);
-        self
+    pub fn facet(self, cell: impl Into<FacetCell>) -> Self {
+        self.target(ViewTarget::facet(cell))
     }
 
     /// Route the whole layer through an explicit native target or broadcast.
@@ -287,18 +317,14 @@ impl<'source> BarPointLayerAdapter<'source> {
 
     /// Assign each bar point by one categorical field from this layer's own source or direct values.
     pub fn split(mut self, field: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
-        let capture = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
-        let field = capture.bind(field, 1, |input, source| {
-            input.bind_category(source, "bar point layer split")
-        })?;
-        self.source_ref = capture.reference();
-        length(
+        let binding = split_binding(
+            self.source.as_deref(),
+            &mut self.source_ref,
+            field,
             "bar point layer split",
-            field.name(),
             self.layer.values().len(),
-            field.len(),
         )?;
-        self.layer = self.layer.split(FacetBinding::Wrap(field.key_values()));
+        self.layer = self.layer.split(binding);
         Ok(self)
     }
 
@@ -308,30 +334,16 @@ impl<'source> BarPointLayerAdapter<'source> {
         row: impl CategoryInput,
         column: impl CategoryInput,
     ) -> std::result::Result<Self, AdapterError> {
-        let capture = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
-        let row = capture.bind(row, 1, |input, source| {
-            input.bind_category(source, "bar point layer split row")
-        })?;
-        let column = capture.bind(column, 1, |input, source| {
-            input.bind_category(source, "bar point layer split column")
-        })?;
-        self.source_ref = capture.reference();
-        length(
+        let binding = split_grid_binding(
+            self.source.as_deref(),
+            &mut self.source_ref,
+            row,
+            column,
             "bar point layer split row",
-            row.name(),
-            self.layer.values().len(),
-            row.len(),
-        )?;
-        length(
             "bar point layer split column",
-            column.name(),
             self.layer.values().len(),
-            column.len(),
         )?;
-        self.layer = self.layer.split(FacetBinding::Grid {
-            row: row.key_values(),
-            column: column.key_values(),
-        });
+        self.layer = self.layer.split(binding);
         Ok(self)
     }
 
