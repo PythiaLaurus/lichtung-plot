@@ -2459,6 +2459,23 @@ owner_api! {
     fn read_element(&self, py: Python<'_>, reference: &values::data::access::PyElementRef) -> PyResult<Py<PyAny>> {
         let native = native_snapshot(self.native.as_ref())?;
         let snap = all_families!(call_configs, native.as_ref(), config => config.native.read_element(&reference.native)).map_err(crate::native_error)?;
+        let snap = match snap {
+            core::elements::ElementSnapshot::Element(element) => {
+                let attachment = all_families!(
+                    call_configs,
+                    native.as_ref(),
+                    config => config.native.element_info(&reference.native)
+                )
+                .map_err(crate::native_error)?
+                .attachment();
+                if attachment == core::elements::ElementAttachment::Component {
+                    let selected = PyElement::local_snapshot(py, element)?;
+                    return Ok(Py::new(py, selected)?.into_any());
+                }
+                core::elements::ElementSnapshot::Element(element)
+            }
+            snap => snap,
+        };
         let declaration = reference.native.declaration();
         let panel = declaration.panel();
         let roots = match self.roots.roots_at(panel)? {

@@ -10,7 +10,7 @@ from lichtung_plot.composition import ImageAsset, Placement
 from lichtung_plot.coordinates import (
     Axis, AxisRef, AxisScale, SecondaryAxis, TickGeneration, Ticks,
 )
-from lichtung_plot.elements import LayerSlot
+from lichtung_plot.elements import ElementAttachment, LayerSlot
 from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import BadgeLayout, PanelPath, PlacePoint
 from lichtung_plot.scales import AlphaMapping
@@ -66,6 +66,25 @@ def test_readback_keeps_only_selected_rail_callback_across_reattach_and_gc() -> 
     del attached
     gc.collect()
     assert selected_ref() is None
+
+    read_a, read_b = Tracker(), Tracker()
+    a_ref, b_ref = weakref.ref(read_a), weakref.ref(read_b)
+    plot = (
+        chart()
+        .component(rail(read_a).name("a"), side="right")
+        .component(rail(read_b).name("b"), side="top")
+    )
+    a, b = plot.element_ref("a"), plot.element_ref("b")
+    assert plot.element_info(a).attachment == ElementAttachment.COMPONENT
+    assert plot.element_info(b).attachment == ElementAttachment.COMPONENT
+    read = plot.read_element(a)
+    del plot, a, b, read_a, read_b
+    gc.collect()
+    assert isinstance(read, Element)
+    assert a_ref() is not None and b_ref() is None
+    del read
+    gc.collect()
+    assert a_ref() is None
 
 
 def test_independent_axis_and_ticks_rails_preserve_selection_roots_and_remount() -> None:
