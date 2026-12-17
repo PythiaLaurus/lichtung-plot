@@ -2431,10 +2431,11 @@ fn measure_free_only(
     )))
 }
 
+// Dispatch before entering the large Grid solver frame: a free-only
+// child can synchronously measure another free child at its assigned width.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "one Canvas Grid owns canonical sparse topology, root TextPanels, per-Plot minima, and measured gutters"
+    reason = "dispatch the same Canvas measurement inputs to the active solver"
 )]
 fn measure(
     outer: PixelRect,
@@ -2483,6 +2484,47 @@ fn measure(
             outer, top_origin, placements, root, round, request, scope, content, phase, parity,
         );
     }
+    measure_grid(
+        outer,
+        top_origin,
+        cuts,
+        placements,
+        root,
+        round,
+        column_headers,
+        row_headers,
+        row_titles,
+        gutters,
+        request,
+        scope,
+        content,
+        phase,
+        parity,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one Canvas Grid owns canonical sparse topology, root TextPanels, per-Plot minima, and measured gutters"
+)]
+fn measure_grid(
+    outer: PixelRect,
+    top_origin: i64,
+    cuts: (&[PositionComponent], &[PositionComponent]),
+    placements: &super::placement::Placements,
+    root: CanvasScope<'_, '_>,
+    round: Option<&crate::layout::kernel::FeedbackRound>,
+    column_headers: &[CanvasHeader],
+    row_headers: &[CanvasHeader],
+    row_titles: &[CanvasHeader],
+    gutters: &[(usize, usize, EdgeSpaceRequirements)],
+    request: &crate::text::TextRequestContext<'_, '_>,
+    scope: &FitScope,
+    content: Option<&ContentSizing<'_, '_>>,
+    phase: Phase,
+    parity: &mut OriginParity,
+) -> Result<FitOutcome<Measurement>, Error> {
     let (rows, columns) = placements.shape();
     let count = rows
         .checked_mul(columns)

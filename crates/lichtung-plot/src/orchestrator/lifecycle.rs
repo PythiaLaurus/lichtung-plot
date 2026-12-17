@@ -22,6 +22,34 @@ use crate::spec::{DecorationMode, PlotKind};
 use crate::text::{TextRequestContext, TextService};
 use crate::theme::ResolvedTheme;
 
+// Budget the next synchronous descent, including error unwinding. Debug
+// builds retain large layout and font-shaping frames across nested calls.
+pub(crate) enum RenderStack {
+    NativeRoot,
+    CanvasPlots,
+    CanvasChild,
+}
+
+impl RenderStack {
+    pub(crate) fn check(self) -> Result<(), Error> {
+        let kib = if cfg!(debug_assertions) {
+            match self {
+                Self::NativeRoot => 640,
+                Self::CanvasPlots => 704,
+                Self::CanvasChild => 384,
+            }
+        } else {
+            192
+        };
+        if stacker::remaining_stack().is_some_and(|remaining| remaining < kib * 1024) {
+            return Err(Error::Render(
+                "insufficient thread stack space for nested native rendering".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn plan_scene(
     source: RootSource<'_>,
 ) -> Result<crate::layout::FrozenRoot<TextReplayPlan>, Error> {
@@ -61,6 +89,8 @@ fn plan_scene_captured(
     capture_picking: bool,
     builds: &crate::decorations::legend::build::SharedLegendBuilds,
 ) -> Result<PlannedSceneCapture, Error> {
+    // Preflight and layout readback enter here too, including callback reentry.
+    RenderStack::NativeRoot.check()?;
     let mut results = std::sync::Arc::from([]);
     let (frozen, collector, drawn) = crate::layout::kernel::plan_root_with_shared_builds(
         source.request(),

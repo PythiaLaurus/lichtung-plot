@@ -558,6 +558,23 @@ fn cached_shared_failure(
         .then(|| entry.clone())
 }
 
+// A trial can be abandoned before paint, including on cancellation. Steal
+// the existing child buffers so unwinding never follows the plan recursively.
+impl Drop for OwnedCanvasPlan {
+    fn drop(&mut self) {
+        let mut pending = std::mem::take(&mut self.nested);
+        while let Some(child) = pending.pop() {
+            if let Some(mut child) = child {
+                if pending.is_empty() {
+                    std::mem::swap(&mut pending, &mut child.content.nested);
+                } else {
+                    pending.append(&mut child.content.nested);
+                }
+            }
+        }
+    }
+}
+
 impl OwnedCanvasPlan {
     pub(crate) fn visit_plots(
         &self,
@@ -566,11 +583,20 @@ impl OwnedCanvasPlan {
             &crate::decorations::plan::MeasuredPlotPlan,
         ) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        for plot in &self.plots {
-            visit(self.level_id, plot.plot.as_ref())?;
-        }
-        for nested in self.nested.iter().flatten() {
-            nested.content.visit_plots(visit)?;
+        let mut pending = Vec::new();
+        let mut current = self;
+        loop {
+            for plot in &current.plots {
+                visit(current.level_id, plot.plot.as_ref())?;
+            }
+            for nested in current.nested.iter().rev().flatten() {
+                crate::layout::fit::reserve_growth(&mut pending, 1, "Canvas plot traversal")?;
+                pending.push(nested.content.as_ref());
+            }
+            let Some(next) = pending.pop() else {
+                break;
+            };
+            current = next;
         }
         Ok(())
     }
@@ -2196,6 +2222,17 @@ fn prepare_deferred_canvas_placements(
 }
 
 impl Canvas {
+    pub(crate) fn take_recursive_contents(
+        self,
+        pending: &mut Vec<crate::composition::release::Pending>,
+    ) {
+        if let Some(placements) = Arc::into_inner(self.placements) {
+            if placements.has_recursive_contents() {
+                pending.push(crate::composition::release::Pending::Canvas(placements));
+            }
+        }
+    }
+
     /// Replace a guide role's layout default for Shared and independent Canvas guides.
     #[must_use]
     pub fn guide_text_layout(
@@ -5964,6 +6001,11 @@ impl Canvas {
         heights: &mut sizing::HeightMeasurements,
         insets: &mut crate::orchestrator::insets::MeasuredInsets,
     ) -> Result<MeasuredOwnedPlan, Error> {
+        // Plot trials keep the Canvas solver alive through axis layout and
+        // font shaping. Placement-only roots do not need this larger budget.
+        if !root.plots.is_empty() {
+            crate::orchestrator::RenderStack::CanvasPlots.check()?;
+        }
         let scope = CanvasScope::root(root);
         let assigned = sizing::measure(scope, requested, round, heights)?;
         if let Some(guide) = scope.canvas_guide() {
@@ -8414,6 +8456,7 @@ impl Canvas {
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
+        crate::orchestrator::RenderStack::CanvasChild.check()?;
         let mut clipped = FreePanelBackend::new(backend, nested.outer);
         let owner = scope.prefix_path();
         with_paint(

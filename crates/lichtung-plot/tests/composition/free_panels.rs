@@ -457,6 +457,40 @@ fn free_placement_replacement_keeps_external_top_axis() -> lichtung_plot::Result
 }
 
 #[test]
+fn nested_placement_render_and_final_snapshot_drop_are_stack_safe() -> lichtung_plot::Result<()> {
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| -> lichtung_plot::Result<()> {
+            let wrap = |child: Canvas| {
+                Canvas::free()
+                    .size(500, 400)
+                    .panel_placement(Pin::at(child, (0., 0.))?)
+            };
+            let check = |canvas: &Canvas| {
+                if let Err(error) = canvas.render() {
+                    assert!(matches!(error, lichtung_plot::Error::Render(_)), "{error}");
+                    assert!(error.to_string().contains("thread stack"), "{error}");
+                }
+            };
+            let leaf = Canvas::grid(1, 1)?.panel(0, 0, scatter())?;
+            let shallow = wrap(leaf)?;
+            shallow.render()?;
+            let mut tree = wrap(shallow)?;
+            check(&tree); // The natural-size plot still needs axis and text layout.
+            for _ in 0..2000 {
+                tree = wrap(Canvas::grid(1, 1)?.size(500, 400).panel(0, 0, tree)?)?;
+            }
+            let snapshot = tree.clone();
+            check(&tree);
+            drop(tree);
+            drop(snapshot);
+            Ok(())
+        })?
+        .join()
+        .unwrap()
+}
+
+#[test]
 fn implicit_projection_ignores_an_axisless_drawing() -> lichtung_plot::Result<()> {
     let rect = LayoutRect::pixels(0., 0., 440., 360.)?;
     let page = Canvas::free()

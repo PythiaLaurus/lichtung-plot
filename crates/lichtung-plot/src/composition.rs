@@ -11,6 +11,7 @@ mod ink;
 mod placement;
 mod plan;
 pub(crate) mod recipe;
+pub(crate) mod release;
 pub(crate) mod standalone;
 pub(crate) mod style;
 mod text;
