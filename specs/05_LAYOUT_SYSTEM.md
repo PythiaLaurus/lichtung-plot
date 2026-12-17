@@ -2712,9 +2712,10 @@ overlapping scopes, an invalid field or a stale reference fail the entire
 batch. A successful property edit preserves every birth and sibling position,
 including those in an independently mounted copy. Python `Plot` and `Canvas`
 `edit_elements`, `move_elements` and `remove_elements` accept a single
-`ElementRef` or any `Iterable[ElementRef]`, materialize a one-shot iterator
-once before baseline validation, preserve iteration exceptions unchanged and
-commit no partial batch when target conversion or validation fails.
+`ElementRef` or any `Iterable[ElementRef]`. They capture the receiver before
+opening the iterator and consume it once. A reentrant edit invalidates the
+outer commit. Exceptions from opening or advancing the iterator propagate
+unchanged; a failed batch does not roll back a completed inner edit.
 
 A local root occupies its grid anchor (including its span) or free
 `LayoutRect` address. It is not a sibling of the other panels.

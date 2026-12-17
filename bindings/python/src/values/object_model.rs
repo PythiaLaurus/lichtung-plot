@@ -2055,19 +2055,16 @@ pub(crate) fn extract_target_refs(value: &Bound<'_, PyAny>) -> PyResult<Vec<Elem
     {
         return Err(PyTypeError::new_err(TARGET_MESSAGE));
     }
-    let iter = value.try_iter().map_err(|error| {
-        if error.is_instance_of::<PyTypeError>(value.py()) {
-            PyTypeError::new_err(TARGET_MESSAGE)
-        } else {
-            error
-        }
-    })?;
     let mut out = Vec::new();
-    for item in iter {
+    // __iter__ itself can raise a user exception, including TypeError.
+    for item in value.try_iter()? {
         let item = item?;
         let r = item
-            .extract::<PyRef<'_, PyElementRef>>()
-            .map_err(|_| PyTypeError::new_err(TARGET_MESSAGE))?;
+            .cast::<PyElementRef>()
+            .map_err(|_| PyTypeError::new_err(TARGET_MESSAGE))?
+            .try_borrow()?;
+        out.try_reserve(1)
+            .map_err(|e| pyo3::exceptions::PyMemoryError::new_err(e.to_string()))?;
         out.push(r.native.clone());
     }
     Ok(out)

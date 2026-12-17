@@ -119,14 +119,14 @@ def test_birth_identity_copy_fork_and_atomic_batch_rollback():
     # One-shot iterables materialize once; iteration failures stay atomic.
     p.edit_elements((ref for ref in (pt,)), point_size=6.0)
     assert p.element_properties(pt).point_size == 6.0
-    failure = LookupError("target iteration failed")
+    failure = TypeError("cannot open target iterator")
 
-    def failing_targets():
-        yield pt
-        raise failure
+    class BrokenTargets:
+        def __iter__(self):
+            raise failure
 
-    with pytest.raises(LookupError) as caught:
-        p.edit_elements(failing_targets(), point_size=11.0)
+    with pytest.raises(TypeError) as caught:
+        p.edit_elements(BrokenTargets(), point_size=11.0)
     assert caught.value is failure
     assert p.element_properties(pt).point_size == 6.0
     with pytest.raises(TypeError, match="ElementRef or iterable of ElementRef"):
