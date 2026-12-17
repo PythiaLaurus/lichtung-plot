@@ -668,6 +668,11 @@ fn plot_floating_target_tracks_editable_frame_without_changing_paint_order(
         super::assets::sample(&moved.pixels()?, center.0, center.1),
         [242, 7, 52, 255]
     );
+    assert!(page.clone().remove_elements([spot.clone()]).is_err());
+    page.clone()
+        .remove_free_panels(["copy"])?
+        .remove_elements([spot])?
+        .remove_free_panels(["marker"])?;
     page.remove_free_panels(["marker", "chart", "copy"])?;
     Ok(())
 }

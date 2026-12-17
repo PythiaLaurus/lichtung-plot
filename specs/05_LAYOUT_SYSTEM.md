@@ -4147,24 +4147,33 @@ scientific declarations and other installations; publish all changes together
 only after validating the complete batch. Editing one mounting does not
 modify another mounting of the same Plot.
 
-Within a group, only direct sibling declarations can move together. At the
-Plot boundary, Element rail roots form a separate sibling list in attachment
-order, across sides of that Plot. A move permutes whole rails, including their
-side and gap, among the existing Element rail positions. Other components
-stay in place. `Before` and `After` require a live sibling in that list;
-`Below` and `Above` refer to its beginning and end. The selected rails keep
-their relative order and identity. Neither a scientific slot nor a root on
-another Plot occurrence can serve as an anchor.
+Within a group, only direct sibling declarations can move together. Each
+Plot occurrence has two distinct root sibling lists:
 
-Removal of a rail root removes its component entry and compacts the ordered
-view without changing surviving bindings. Replacement keeps the attachment
-name and position, and the containing rail's side and gap. Validate the
-resulting rail, renew the entire inserted subtree, and retain all other
-births. The root index and child indexes must reflect the current order;
-frozen captures retain the old identities. The Canvas live-source check
-also applies to Component roots, descendants and members at every enclosing
-Canvas. A valid link prevents retirement of its target, not reordering or
-editing an independent occurrence.
+- Element rails move with their side and gap among Element rail positions
+  across sides of the Plot.
+- Floating Elements move with their entire `Placement`, including target,
+  anchor and fit, among local Element positions in the Plot's floating
+  paint order. Bare text, legends and other non-Element placements keep
+  their slots. Picking follows the resulting paint order.
+
+`Before` and `After` require a live sibling in the same list; `Below` and
+`Above` refer to its beginning and end. Selected roots retain their relative
+order and identity. Cross-list moves and anchors, scientific slots and roots
+on another Plot occurrence reject even if their numeric positions coincide.
+
+Removing a component root removes its attachment. Compact the mixed view
+and update the positions of surviving roots in **both** lists. Only removal
+of a placement changes subsequent floating ordinals. Replacement keeps the
+attachment name, position and options, renews the inserted subtree and
+preserves all other births. Validate the resulting local tree, including
+responsive layout constraints. The additional rail kind restrictions apply
+only inside a rail. Frozen captures retain their original identities.
+
+A live placement in any enclosing Canvas prevents retirement of its valid
+source, including a component root, descendant or member. Moving or editing
+the source in place remains valid, as does editing an independent mounting.
+Deleting a float releases its own target dependencies.
 
 `Plot::component(item)` keeps its existing data-area behavior for
 `GridLines`; passing `ComponentOptions` with `GridLines` explicitly rejects

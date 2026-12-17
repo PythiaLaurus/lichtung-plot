@@ -754,7 +754,7 @@ impl Canvas {
     }
 
     /// Atomically reorder sibling declarations within one placed panel (`02`).
-    /// Local siblings share a group or the Element rail list of one Plot.
+    /// Local siblings share a group, the Element rails or the floating Elements of one Plot.
     /// Panel roots use grid or free-panel operations.
     #[allow(
         clippy::needless_pass_by_value,
@@ -823,7 +823,7 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Atomically remove scientific layers, Element rail roots or child declarations (`02`).
+    /// Atomically remove scientific layers, Element component roots or child declarations (`02`).
     /// Removing a whole local panel requires the grid or free-panel address.
     pub fn remove_elements(
         mut self,

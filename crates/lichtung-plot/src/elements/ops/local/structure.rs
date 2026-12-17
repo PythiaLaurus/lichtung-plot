@@ -40,7 +40,7 @@ impl LocalTree<'_> {
 }
 
 /// The owner supplies the sibling domain and validates each address. Stable
-/// relative order and anchor semantics are identical for groups and rails.
+/// relative order and anchor semantics are identical for groups and components.
 pub(super) struct Siblings {
     selected: HashSet<usize>,
     position: ops::ReorderTarget,
@@ -90,6 +90,12 @@ impl Siblings {
 
     pub(super) fn apply<T>(self, siblings: &mut [T]) -> bool {
         ops::reorder_siblings(siblings, &self.selected, self.position)
+    }
+
+    pub(super) fn apply_at<T>(self, siblings: &mut [T], slots: &[usize]) -> bool {
+        ops::reorder_siblings_with(slots.len(), &self.selected, self.position, |a, b| {
+            siblings.swap(slots[a], slots[b]);
+        })
     }
 }
 
