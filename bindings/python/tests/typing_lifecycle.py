@@ -519,6 +519,10 @@ def owner_contract(destination: str) -> None:
         free.replace_free_panel(panels[0].path, Placement(plot, at=(0.0, 0.0))),
         Canvas,
     )
+    assert_type(
+        free.replace_free_panel("free", plot.element_ref(0)),
+        Canvas,
+    )
     free.move_free_panels("free", to="top")  # type: ignore[arg-type]
     free.move_free_panels("free", before=["free"])  # type: ignore[arg-type]
     free.remove_free_panels("free", 1)  # type: ignore[call-arg]
@@ -527,6 +531,7 @@ def owner_contract(destination: str) -> None:
     free.panel(plot, rect=fraction, overwrite=True)  # type: ignore[call-overload]
     free.panel("free", plot, rect=fraction)  # type: ignore[call-overload]
     free.panel(plot, at=(0.0, 0.0), box=(0.0, 0.0, 1.0, 1.0))  # type: ignore[call-overload]
+    free.panel(plot, at=(0.0, 0.0), box=None)  # type: ignore[call-overload]
     free.panel(Placement(plot, at=(0.0, 0.0)), fit="contain")  # type: ignore[call-overload]
     free.panel(Placement(plot, at=(0.0, 0.0)), rect=fraction)  # type: ignore[call-overload]
     split = Canvas.split(

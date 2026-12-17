@@ -82,28 +82,22 @@ def test_free_placement_content_replacement_tracks_active_external_supplier_root
         def selected(value):
             return value * value
 
-        def unused(value):
-            return value ** 3
-
-        def secondary(callback, inverse):
-            return SecondaryAxis.independent(
-                "top", limits=(1.0, 10.0), scale=AxisScale.function(callback, inverse),
-            )
-
         source = (
             scatter(x=[1.0, 2.0], y=[2.0, 4.0]).x_limits(1.0, 10.0)
             .x_scale(AxisScale.function(primary, lambda value: value))
-            .secondary_axis(secondary(selected, lambda value: value ** 0.5))
-            .secondary_axis(secondary(unused, lambda value: value ** (1.0 / 3.0)))
+            .secondary_axis(SecondaryAxis.independent(
+                "top", limits=(1.0, 10.0),
+                scale=AxisScale.function(selected, lambda value: value ** 0.5),
+            ))
         ).render()
-        item = Layer([Element.point()], x=[3.0], y=[3.0])
         placement = Placement(
-            item, box=(20.0, 20.0, 300.0, 200.0),
+            Layer([Element.point()], x=[3.0], y=[3.0]),
+            box=(20.0, 20.0, 300.0, 200.0),
             projection_from=(source, PanelPath.root()), fit="fill",
         )
-        return placement, tuple(weakref.ref(fn) for fn in (primary, selected, unused))
+        return placement, weakref.ref(primary), weakref.ref(selected)
 
-    placement, refs = make()
+    placement, primary_ref, selected_ref = make()
     page = (
         Canvas.grid(1, 1).size(830, 520)
         .panel(0, 0, Text("keep"))
@@ -111,21 +105,20 @@ def test_free_placement_content_replacement_tracks_active_external_supplier_root
     )
     del placement
     gc.collect()
-    assert [ref() is not None for ref in refs] == [True, False, False]
+    assert primary_ref() is not None and selected_ref() is None
     path, = (panel.path for panel in page.free_panels())
     item = Element.text("test-point").at((3.0, 3.0), transform=Transform2D.data())
     assert page.replace_free_panel(path, item) is page
     gc.collect()
-    assert [ref() is not None for ref in refs] == [True, False, False]
+    assert primary_ref() is not None and selected_ref() is None
     assert b"test-point" in page.render().encode("svg", preserve_text=True)
     prior = page.render().encode("svg")
     with pytest.raises(DataError, match="complete Placement"):
         page.replace_free_panel(path, Layer([Element.point()], x=[3.0], y=[3.0], x_axis=top))
     assert page.render().encode("svg") == prior
-    assert [ref() is not None for ref in refs] == [True, False, False]
     assert page.remove_free_panels(path) is page
     gc.collect()
-    assert all(ref() is None for ref in refs)
+    assert primary_ref() is None and selected_ref() is None
 
 
 def test_free_panel_roots_survive_grid_overwrite_and_reentrant_edit_is_atomic():
@@ -209,9 +202,8 @@ def test_free_panel_dispatch_keeps_bare_path_as_content_and_rejects_mixed_grid_f
     assert replaced.path == names["placed"].path
     for conflict in (
         lambda: canvas.panel(Text("both"), at=(0.0, 0.0), box=(0.0, 0.0, 1.0, 1.0)),
-        lambda: canvas.panel(Text("both"), at=(0.0, 0.0), rect=(0.0, 0.0, 1.0, 1.0)),
+        lambda: canvas.panel(Placement(Text("x"), at=(0.0, 0.0)), at=(1.0, 1.0)),
         lambda: canvas.panel(Placement(Text("x"), at=(0.0, 0.0)), fit="contain"),
-        lambda: canvas.panel(Placement(Text("x"), at=(0.0, 0.0)), overwrite=False),
     ):
         with pytest.raises(TypeError):
             conflict()

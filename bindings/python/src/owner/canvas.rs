@@ -715,13 +715,12 @@ impl PyCanvasOwner {
         canonical: &PanelPath,
         candidate: Arc<Canvas>,
         mut incoming: RootCapture,
-        mut new_supplier_projection_roots: CallbackRoots,
-        preserve_supplier: bool,
+        mut supplier_projection_roots: CallbackRoots,
     ) -> PyResult<()> {
         incoming.scoped.retain(|(_, _, roots)| !roots.is_empty());
         let unscoped = !incoming.roots.is_empty()
             || !incoming.projection_roots.is_empty()
-            || !new_supplier_projection_roots.is_empty();
+            || !supplier_projection_roots.is_empty();
         let new_entries = incoming
             .scoped
             .len()
@@ -737,61 +736,30 @@ impl PyCanvasOwner {
                     "canvas changed during configuration preparation; the stale replacement was not committed",
                 ));
             }
-            let reserve_entries = new_entries
-                .checked_add(1)
-                .ok_or_else(|| PyMemoryError::new_err("callback root entry count overflow"))?;
             retired
                 .try_reserve(owner.roots.len())
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             owner
                 .roots
-                .try_reserve(reserve_entries)
+                .try_reserve(new_entries)
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            let mut supplier_count = 0usize;
-            if preserve_supplier {
-                for panel in &owner.roots {
-                    if matches!(&panel.anchor, PanelAnchor::Free(existing) if existing == canonical)
-                    {
-                        supplier_count = supplier_count
-                            .checked_add(panel.supplier_projection_roots.len())
-                            .ok_or_else(|| {
-                                PyMemoryError::new_err("callback root count overflows storage")
-                            })?;
-                    }
-                }
-            }
-            let mut supplier_projection_roots = Vec::new();
-            if preserve_supplier {
-                supplier_projection_roots
-                    .try_reserve(supplier_count)
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            }
             retired_native = owner.native.replace(candidate);
             let mut index = 0;
             while index < owner.roots.len() {
                 if matches!(&owner.roots[index].anchor, PanelAnchor::Free(existing) if existing == canonical)
                 {
-                    let mut entry = owner.roots.swap_remove(index);
-                    if preserve_supplier {
-                        supplier_projection_roots.append(&mut entry.supplier_projection_roots);
-                    }
-                    retired.push(entry);
+                    retired.push(owner.roots.swap_remove(index));
                 } else {
                     index += 1;
                 }
             }
-            if unscoped || !supplier_projection_roots.is_empty() {
-                let supplier = if preserve_supplier {
-                    supplier_projection_roots
-                } else {
-                    std::mem::take(&mut new_supplier_projection_roots)
-                };
+            if unscoped {
                 owner.roots.push(PanelRoots {
                     anchor: PanelAnchor::Free(canonical.clone()),
                     key: None,
                     roots: std::mem::take(&mut incoming.roots),
                     projection_roots: std::mem::take(&mut incoming.projection_roots),
-                    supplier_projection_roots: supplier,
+                    supplier_projection_roots: std::mem::take(&mut supplier_projection_roots),
                 });
             }
             for (relative, slot, group_roots) in incoming.scoped.drain(..) {
@@ -809,12 +777,7 @@ impl PyCanvasOwner {
             Ok(())
         })();
         drop(expected);
-        drop((
-            retired,
-            incoming,
-            retired_native,
-            new_supplier_projection_roots,
-        ));
+        drop((retired, incoming, retired_native, supplier_projection_roots));
         result
     }
 
@@ -909,7 +872,6 @@ impl PyCanvasOwner {
                 projection_roots,
             },
             supplier_projection_roots,
-            false,
         )
     }
 
@@ -932,15 +894,7 @@ impl PyCanvasOwner {
                 "canvas free-panel identity could not be resolved for callback roots",
             )
         })?;
-        Self::commit_free_replacement(
-            slf,
-            expected,
-            &canonical,
-            candidate,
-            incoming,
-            Vec::new(),
-            true,
-        )
+        Self::commit_free_replacement(slf, expected, &canonical, candidate, incoming, Vec::new())
     }
 
     fn update(
@@ -1943,7 +1897,6 @@ impl PyCanvasOwner {
                 projection_roots,
             },
             supplier_projection_roots,
-            false,
         )
     }
 

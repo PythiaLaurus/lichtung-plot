@@ -3977,7 +3977,7 @@ class Canvas:
     def panel(
         self,
         item: Plot | Canvas | _NativePanelInput | _ImageInput | _native.ElementRef,
-        /, *, at: _Point, box: None = None, name: str | None = None,
+        /, *, at: _Point, name: str | None = None,
         width: float | None = None, height: float | None = None,
         fit: ObjectFit | None = None, position: PositionInput | None = None,
         anchor: _AnchorInput | None = None,
@@ -3991,7 +3991,7 @@ class Canvas:
     def panel(
         self,
         item: Plot | Canvas | _NativePanelInput | _ImageInput | _native.ElementRef,
-        /, *, box: _Box, at: None = None, name: str | None = None,
+        /, *, box: _Box, name: str | None = None,
         width: float | None = None, height: float | None = None,
         fit: ObjectFit | None = None, position: PositionInput | None = None,
         anchor: _AnchorInput | None = None,
@@ -4256,7 +4256,7 @@ class Canvas:
     def replace_free_panel(
         self,
         path: PanelPath | str,
-        item: Plot | Canvas | _NativePanelInput | _ImageInput | Placement,
+        item: Plot | Canvas | _NativePanelInput | _ImageInput | _native.ElementRef | Placement,
         /,
     ) -> Canvas:
         """Replace one free panel's content or complete placement, preserving path and name."""
@@ -4266,7 +4266,7 @@ class Canvas:
             self._owner.replace_free_panel_plot(path, item._owner)
         elif isinstance(item, Canvas):
             self._owner.replace_free_panel_canvas(path, item._owner)
-        elif isinstance(item, _NativePanelInput):
+        elif isinstance(item, _NativePanelInput) or isinstance(item, _native.ElementRef):
             self._owner.replace_free_panel_native_content(path, item)
         else:
             self._owner.replace_free_panel_fixed(path, item)
