@@ -92,13 +92,17 @@ pub(super) fn close(bytes: &[u8], path: Option<&Path>) -> Result<String> {
     let mut closure = Closure::default();
     let base = path.map(file_url).transpose()?;
     if let Some(path) = path {
-        closure.active.insert(std::fs::canonicalize(path)?);
+        closure.active.insert(
+            std::fs::canonicalize(path)
+                .map_err(|error| Error::from(error).with_input_path(path))?,
+        );
     }
     closure.svg(utf8(bytes)?, base.as_ref())
 }
 
 fn file_url(path: &Path) -> Result<Url> {
-    let absolute = std::path::absolute(path)?;
+    let absolute =
+        std::path::absolute(path).map_err(|error| Error::from(error).with_input_path(path))?;
     Url::from_file_path(&absolute).map_err(|()| {
         invalid(format!(
             "cannot resolve local SVG resource {}",
@@ -177,7 +181,8 @@ impl Closure {
         let path = url
             .to_file_path()
             .map_err(|()| invalid(format!("invalid local resource path: {reference}")))?;
-        let path_key = crate::operation::external(|| std::fs::canonicalize(&path))?;
+        let path_key = crate::operation::external(|| std::fs::canonicalize(&path))
+            .map_err(|error| Error::from(error).with_input_path(&path))?;
         if self.active.contains(&path_key) {
             return Err(invalid(format!(
                 "cyclic SVG/CSS resource reference: {}",
@@ -186,7 +191,8 @@ impl Closure {
         }
         let mime = mime_type(&path)?.to_owned();
         if !self.files.contains_key(&path_key) {
-            let bytes = crate::operation::external(|| std::fs::read(&path))?;
+            let bytes = crate::operation::external(|| std::fs::read(&path))
+                .map_err(|error| Error::from(error).with_input_path(&path))?;
             self.files.insert(path_key.clone(), bytes);
         }
         let fragment = url.fragment().map(str::to_owned);

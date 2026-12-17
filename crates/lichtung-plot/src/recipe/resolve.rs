@@ -431,8 +431,10 @@ impl<'a> Resolver<'a> {
 
     pub(crate) fn asset_path(&self, path: &Path) -> Result<crate::composition::ImageAsset> {
         let path = super::source::expand_path(path, self.base)?;
-        crate::composition::ImageAsset::read_path(&path)
-            .map_err(|error| error.with_input_path(&path))
+        crate::composition::ImageAsset::read_path(&path).map_err(|error| match error {
+            crate::Error::InputIo { .. } => error,
+            error => error.with_input_path(&path),
+        })
     }
 
     pub(crate) fn path2d(&mut self, reference: &DataReference) -> Result<crate::elements::Path2D> {

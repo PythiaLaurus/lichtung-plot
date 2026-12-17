@@ -176,8 +176,10 @@ impl ImageAsset {
     }
 
     pub(crate) fn read_path(path: &Path) -> Result<Self> {
-        let path = std::path::absolute(path)?;
-        let bytes = crate::operation::external(|| std::fs::read(&path))?;
+        let path = std::path::absolute(path)
+            .map_err(|error| crate::Error::from(error).with_input_path(path))?;
+        let bytes = crate::operation::external(|| std::fs::read(&path))
+            .map_err(|error| crate::Error::from(error).with_input_path(&path))?;
         crate::operation::checkpoint()?;
         let mut asset = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             Self::read_png(&bytes)?

@@ -1,9 +1,11 @@
 """Fixed-source Canvas panels use the native allocation and frozen resources."""
 
 import base64
+import errno
 import struct
 import xml.etree.ElementTree as ET
 import zlib
+from pathlib import Path
 
 import pytest
 
@@ -59,8 +61,30 @@ def test_fixed_image_panel_captures_path_before_replacing_and_keeps_actual_frame
     reattached = scatter(x=[0, 1], y=[1, 0]).size(360, 240).component(rails[0])
     assert reattached.render().encode("svg")
 
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError) as failure:
         canvas.panel("sample", source, overwrite=True)
+    assert failure.value.errno == errno.ENOENT
+    assert Path(failure.value.filename) == source
+    assert source.name in str(failure.value)
+
+    with pytest.raises(FileNotFoundError) as failure:
+        scatter(x=[0, 1], y=[1, 0]).component(source, side="right")
+    assert failure.value.errno == errno.ENOENT
+    assert Path(failure.value.filename) == source
+    assert source.name in str(failure.value)
+
+    parent = tmp_path / "parent.svg"
+    missing_child = tmp_path / "missing-child.svg"
+    parent.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">'
+        '<image href="missing-child.svg" width="20" height="20"/></svg>'
+    )
+    with pytest.raises(FileNotFoundError) as failure:
+        scatter(x=[0, 1], y=[1, 0]).component(parent, side="right")
+    assert failure.value.errno == errno.ENOENT
+    assert Path(failure.value.filename) == missing_child
+    assert missing_child.name in str(failure.value)
+    assert str(parent) in failure.value.recipe_context
     assert [(slot.name, slot.is_filled) for slot in canvas.slots()] == [
         (slot.name, slot.is_filled) for slot in slots
     ]

@@ -4920,7 +4920,8 @@ and supplies the optional fixed-image keywords there, and also attaches
 `plot.component(item, side=..., gap=...)` as fixed Plot component rails with
 matching readback getters and source-release-safe projection roots. Strings and
 PathLike values are paths; encoded memory inputs use the explicit PNG/SVG byte
-factories.
+factories. Local I/O failures retain the original OS error and actual absolute
+input path, including parent SVG/CSS context for nested resources.
 
 A supplied pair of positive finite CSS-pixel dimensions is a hard frame
 requirement. One supplied dimension uses the intrinsic aspect ratio to

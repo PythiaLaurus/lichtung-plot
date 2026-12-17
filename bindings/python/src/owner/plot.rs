@@ -523,7 +523,7 @@ fn component_snapshot(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<Compo
         return Ok(snapshot);
     }
     Err(PyTypeError::new_err(
-        "Plot.component expects a coordinates.GridLines, coordinates.Axis, coordinates.Ticks, Element, Path2D, Polygon, MultiPolygon, Geometry2D, composition.ImageAsset, Output, composition.Composite, elements.DrawnElement, Text, TextPanel, guides.Legend, LegendGroup, LegendEntry, LegendSymbol, composition.Placement, or layout.PlotComponent",
+        "Plot.component expects a coordinates.GridLines, coordinates.Axis, coordinates.Ticks, Element, Path2D, Polygon, MultiPolygon, Geometry2D, composition.ImageAsset, local image path (str or PathLike[str]), Output, composition.Composite, elements.DrawnElement, Text, TextPanel, guides.Legend, LegendGroup, LegendEntry, LegendSymbol, composition.Placement, or layout.PlotComponent",
     ))
 }
 
