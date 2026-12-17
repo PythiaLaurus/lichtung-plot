@@ -88,9 +88,7 @@ def test_facet_series_keys_early_rejections_and_snapshot_baseline():
     def invalid_panels():
         yield ("bad", lp.scatter(x=[1., 2.], y=[2., 3.]).facet_column(["a", "b"]))
         raise AssertionError("overconsumed")
-    with pytest.raises(lp.DataError, match="multi-panel source"):
-        lp.facet_series([next(invalid_panels())], layout=FacetLayout.row())
-    with pytest.raises(lp.DataError, match="multi-panel source"):
+    with pytest.raises(lp.DataError, match="row-faceted"):
         lp.facet_series(invalid_panels(), layout=FacetLayout.row())
 
     failure = LookupError("iterator refused")

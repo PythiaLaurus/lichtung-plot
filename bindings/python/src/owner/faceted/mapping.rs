@@ -193,13 +193,22 @@ fn all_panel_paths(native: &Faceted) -> PyResult<Vec<PanelPath>> {
     super::selected_panel_paths(native, &ViewTarget::each())
 }
 
-fn active_slots(native: &Faceted, path: &PanelPath) -> PyResult<HashSet<usize>> {
-    Ok(native
-        .get_panel(path)
+fn last_overlay_slots(
+    native: &Faceted,
+    path: &PanelPath,
+    kind: PanelDrawKind,
+) -> PyResult<Vec<usize>> {
+    let Some((draw, slots)) = native
+        .mapped_live_overlay_draws(path)
         .map_err(crate::native_error)?
-        .active_added_layer_slots()
-        .into_iter()
-        .collect())
+        .next_back()
+    else {
+        return Err(crate::data_error("missing mapped overlay"));
+    };
+    if draw.kind() != kind {
+        return Err(crate::data_error("mapped overlay draw changed"));
+    }
+    Ok(slots)
 }
 
 fn set_layer_roots(
@@ -235,55 +244,27 @@ fn copy_layer_roots(
     Ok(())
 }
 
-fn active_overlay_groups(native: &Faceted, path: &PanelPath) -> PyResult<Vec<Vec<usize>>> {
-    let active = active_slots(native, path)?;
-    let mut groups = Vec::new();
-    for (draw, slots) in native
-        .mapped_active_overlay_draws(path)
-        .map_err(crate::native_error)?
-    {
-        if draw.kind() != PanelDrawKind::Function {
-            continue;
+fn mount_primary_plots(
+    py: Python<'_>,
+    mapping: &mut Roots,
+    panels: &mut HashMap<PanelPath, FacetedPanelRoots>,
+    paths: Vec<PanelPath>,
+    template: &FacetedPanelRoots,
+) -> PyResult<()> {
+    panels.try_reserve(paths.len()).map_err(|e| memory(&e))?;
+    for path in paths {
+        let fresh = clone_panel_roots(py, template)?;
+        if let Some(member) = mapping.panels.get_mut(&path) {
+            member.primary = None;
+            member.overlays.clear();
         }
-        let slots: Vec<usize> = slots
-            .iter()
-            .copied()
-            .filter(|slot| active.contains(slot))
-            .collect();
-        if !slots.is_empty() {
-            groups.push(slots);
-        }
+        panels.insert(path, fresh);
     }
-    Ok(groups)
-}
-
-fn active_overlay_slots(
-    native: &Faceted,
-    path: &PanelPath,
-    kind: PanelDrawKind,
-) -> PyResult<Vec<usize>> {
-    let active = active_slots(native, path)?;
-    let mut slots = Vec::new();
-    for (draw, group) in native
-        .mapped_active_overlay_draws(path)
-        .map_err(crate::native_error)?
-    {
-        if draw.kind() != kind {
-            continue;
-        }
-        slots.extend(group.iter().copied().filter(|slot| active.contains(slot)));
-    }
-    slots.sort_unstable();
-    slots.dedup();
-    Ok(slots)
+    Ok(())
 }
 
 // Install callback snapshots only after all draws have succeeded. Native
 // declarations decide which events and independent plot roots are live.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one transaction installs primary, overlay and independent plot roots"
-)]
 fn install(
     py: Python<'_>,
     owner: &mut PyFacetedOwner,
@@ -291,7 +272,6 @@ fn install(
     events: Vec<DrawnPanel>,
     change: Change,
 ) -> PyResult<()> {
-    let old_native = owner.native.clone();
     let mapping = owner.mapping.as_mut().expect("mapped owner");
     let rebind = matches!(change, Change::Rebind);
     let mut grouped: HashMap<PanelPath, Vec<DrawnPanel>> = HashMap::new();
@@ -314,47 +294,22 @@ fn install(
         .panels
         .try_reserve(grouped.len())
         .map_err(|e| memory(&e))?;
-    let ctx = InstallContext {
-        py,
-        native,
-        old_native: old_native.as_deref(),
-        rebind,
-    };
+    let ctx = InstallContext { py, native, rebind };
     for (path, events) in grouped {
         process_events(&ctx, mapping, &mut owner.panels, &path, events)?;
     }
     match change {
         Change::Create => {
-            if let Some(template) = mapping.default_plot.as_ref() {
+            let template = mapping.default_plot.take();
+            if let Some(template) = template.as_ref() {
                 let paths = all_panel_paths(native)?;
-                owner
-                    .panels
-                    .try_reserve(paths.len())
-                    .map_err(|e| memory(&e))?;
-                for path in paths {
-                    let fresh = clone_panel_roots(py, template)?;
-                    if let Some(member) = mapping.panels.get_mut(&path) {
-                        member.primary = None;
-                        member.overlays.clear();
-                    }
-                    owner.panels.insert(path, fresh);
-                }
+                mount_primary_plots(py, mapping, &mut owner.panels, paths, template)?;
             }
+            mapping.default_plot = template;
         }
         Change::Primary { paths, plot, reset } => {
             if let Some(template) = plot.as_ref() {
-                owner
-                    .panels
-                    .try_reserve(paths.len())
-                    .map_err(|e| memory(&e))?;
-                for path in paths {
-                    let fresh = clone_panel_roots(py, template)?;
-                    if let Some(member) = mapping.panels.get_mut(&path) {
-                        member.primary = None;
-                        member.overlays.clear();
-                    }
-                    owner.panels.insert(path, fresh);
-                }
+                mount_primary_plots(py, mapping, &mut owner.panels, paths, template)?;
             } else if reset {
                 for path in paths {
                     if primary_paths.contains(&path) {
@@ -371,21 +326,15 @@ fn install(
         Change::Overlay { paths, plot } => {
             if let Some(template) = plot.as_ref() {
                 let pins = template.roots.pins(py)?;
-                for path in paths {
-                    let before = match old_native.as_deref() {
-                        Some(old) if old.mapped_primary_draw(&path).is_ok() => {
-                            active_slots(old, &path)?
+                if !pins.is_empty() {
+                    for path in paths {
+                        let slots = last_overlay_slots(native, &path, PanelDrawKind::Plot)?;
+                        if slots.is_empty() {
+                            continue;
                         }
-                        _ => HashSet::new(),
-                    };
-                    let after = active_slots(native, &path)?;
-                    let mut added: Vec<usize> = after.difference(&before).copied().collect();
-                    added.sort_unstable();
-                    if added.is_empty() {
-                        continue;
+                        let panel = owner.panels.entry(path).or_default();
+                        set_layer_roots(py, panel, &slots, &pins)?;
                     }
-                    let panel = owner.panels.entry(path).or_default();
-                    set_layer_roots(py, panel, &added, &pins)?;
                 }
             }
         }
@@ -397,7 +346,6 @@ fn install(
 struct InstallContext<'a> {
     py: Python<'a>,
     native: &'a Faceted,
-    old_native: Option<&'a Faceted>,
     rebind: bool,
 }
 
@@ -408,12 +356,7 @@ fn process_events(
     path: &PanelPath,
     events: Vec<DrawnPanel>,
 ) -> PyResult<()> {
-    let InstallContext {
-        py,
-        native,
-        old_native,
-        rebind,
-    } = *ctx;
+    let InstallContext { py, native, rebind } = *ctx;
     let mut primary_event = None;
     let mut overlay_events = Vec::new();
     for event in events {
@@ -423,69 +366,79 @@ fn process_events(
             return Err(crate::data_error("duplicate mapped primary event"));
         }
     }
-    let new_kind = native
-        .mapped_primary_draw(path)
-        .map_err(crate::native_error)?
-        .map(PanelDraw::kind);
+    // Independent layers reserve their original slots. Only a new primary
+    // snapshot needs their pins copied; projected overlays get fresh events.
+    let mut independent = Vec::new();
+    let mut function_groups = Vec::new();
+    if rebind {
+        for (draw, slots) in native
+            .mapped_live_overlay_draws(path)
+            .map_err(crate::native_error)?
+        {
+            match draw.kind() {
+                PanelDrawKind::Plot if primary_event.is_some() => independent.extend(slots),
+                PanelDrawKind::Function if !slots.is_empty() => function_groups.push(slots),
+                _ => {}
+            }
+        }
+    }
+    let had_primary = primary_event.is_some();
     if let Some(event) = primary_event {
         let mut new_panel = event.snapshot;
-        if rebind {
-            let old_panel = panels.remove(path).unwrap_or_default();
-            let independent = active_overlay_slots(native, path, PanelDrawKind::Plot)?;
-            copy_layer_roots(py, &old_panel, &mut new_panel, &independent)?;
+        if !independent.is_empty() {
+            if let Some(old_panel) = panels.get(path) {
+                copy_layer_roots(py, old_panel, &mut new_panel, &independent)?;
+            }
         }
         panels.insert(path.clone(), new_panel);
         let member = mapping.panels.entry(path.clone()).or_default();
         member.primary = event.factory;
         member.overlays.clear();
-    } else if rebind && !overlay_events.is_empty() && new_kind != Some(PanelDrawKind::Function) {
-        if let Some(old) = old_native {
-            let old_slots: Vec<usize> = old
-                .mapped_active_overlay_draws(path)
-                .map_err(crate::native_error)?
-                .filter(|(draw, _)| draw.kind() == PanelDrawKind::Function)
-                .flat_map(|(_, slots)| slots.iter().copied())
-                .collect();
+    }
+    if overlay_events.is_empty() {
+        return Ok(());
+    }
+    let groups = if rebind {
+        if !had_primary {
+            let old_slots: Vec<usize> = mapping
+                .panels
+                .get(path)
+                .map(|member| {
+                    member
+                        .overlays
+                        .iter()
+                        .flat_map(|(slots, _)| slots.iter().copied())
+                        .collect()
+                })
+                .unwrap_or_default();
             if !old_slots.is_empty() {
                 if let Some(panel) = panels.get_mut(path) {
                     panel.roots.root.remove_layers(&old_slots);
                 }
             }
-        }
-        if let Some(member) = mapping.panels.get_mut(path) {
-            member.primary = None;
-            member.overlays.clear();
-        }
-    }
-    if overlay_events.is_empty() {
-        return Ok(());
-    }
-    let mut groups = active_overlay_groups(native, path)?;
-    if rebind {
-        if groups.len() != overlay_events.len() {
-            return Err(crate::data_error("missing mapped overlay"));
-        }
-    } else {
-        let before = match old_native {
-            Some(old) if old.mapped_primary_draw(path).is_ok() => {
-                active_overlay_groups(old, path)?.len()
+            if let Some(member) = mapping.panels.get_mut(path) {
+                member.overlays.clear();
             }
-            _ => 0,
-        };
-        if groups.len() == before {
-            return Ok(());
         }
-        if groups.len() != before + overlay_events.len() {
+        if function_groups.len() != overlay_events.len() {
             return Err(crate::data_error("missing mapped overlay"));
         }
-        groups = groups.drain(before..).collect();
-    }
+        function_groups
+    } else {
+        if overlay_events.len() != 1 {
+            return Err(crate::data_error("missing mapped overlay"));
+        }
+        vec![last_overlay_slots(native, path, PanelDrawKind::Function)?]
+    };
     let member = mapping.panels.entry(path.clone()).or_default();
     member
         .overlays
         .try_reserve(overlay_events.len())
         .map_err(|e| memory(&e))?;
     for (event, slots) in overlay_events.into_iter().zip(groups) {
+        if slots.is_empty() {
+            continue;
+        }
         let pins = event.snapshot.roots.pins(py)?;
         let panel = panels.entry(path.clone()).or_default();
         set_layer_roots(py, panel, &slots, &pins)?;

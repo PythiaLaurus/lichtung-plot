@@ -318,6 +318,30 @@ impl Faceted {
             .filter(move |(_, slots)| slots.iter().any(|s| active.contains(s))))
     }
 
+    /// Overlay declarations in install order, each with its actual live slots.
+    #[doc(hidden)]
+    pub fn mapped_live_overlay_draws(
+        &self,
+        path: &PanelPath,
+    ) -> Result<impl DoubleEndedIterator<Item = (&PanelDraw, Vec<usize>)>> {
+        let host = self
+            .canvas
+            .placements
+            .plot(self.index(path)?)
+            .expect("mapped plot");
+        let active = installed_slots(host)?;
+        Ok(self.mapped_overlay_draws(path)?.map(move |(draw, slots)| {
+            (
+                draw,
+                slots
+                    .iter()
+                    .copied()
+                    .filter(|slot| active.contains(slot))
+                    .collect(),
+            )
+        }))
+    }
+
     fn take_mapping(&mut self, operation: &str) -> Result<Arc<Mapping>> {
         self.mapping.take().ok_or_else(|| {
             let message = format!(
