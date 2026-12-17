@@ -24,6 +24,7 @@ use crate::{
 pub(super) struct Mapping {
     dimensions: Arc<FacetDimensions>,
     draw: PanelDraw,
+    shrink: Option<bool>,
     inputs: PanelInputs,
     members: Vec<Arc<FacetMembers>>,
     detached: HashSet<FacetCell>,
@@ -41,7 +42,9 @@ impl Mapping {
     fn draw(&self, group: &FacetMembers) -> Result<Plot> {
         let path = PanelPath::root().facet(group.cell.try_copy()?);
         let panel = self.inputs.project(path, &group.slots)?;
-        self.draw.generate(&panel)
+        let plot = self.draw.generate(&panel)?;
+        let shrink = self.shrink.or(plot.get_facet_shrink()).unwrap_or(true);
+        Ok(plot.facet_shrink(shrink))
     }
 }
 
@@ -75,6 +78,7 @@ impl Plot {
         let mapping = Mapping {
             dimensions,
             draw: draw.into_panel_draw(),
+            shrink: None,
             members,
             inputs,
             detached: HashSet::new(),
@@ -121,6 +125,40 @@ impl Faceted {
             );
             Error::Data(message.into())
         })
+    }
+
+    /// Select statistical-output training (`true`) or include the raw
+    /// same-quantity observations (`false`) on every data-derived panel.
+    /// This changes the training request without redrawing any member.
+    pub fn facet_shrink(mut self, shrink: bool) -> Result<Self> {
+        let mut mapping = self.take_mapping("facet_shrink")?;
+        if mapping.shrink != Some(shrink) {
+            Arc::make_mut(&mut mapping).shrink = Some(shrink);
+            let placements = Arc::make_mut(&mut self.canvas.placements);
+            for index in 0..placements.grid_len() {
+                crate::operation::check()?;
+                if !mapping
+                    .detached
+                    .contains(placements.facet_cell(index).expect("occupied facet"))
+                {
+                    placements
+                        .plot_mut(index)
+                        .expect("mapped plot")
+                        .facet_shrink = Some(shrink);
+                }
+            }
+        }
+        self.mapping = Some(mapping);
+        Ok(self)
+    }
+
+    /// The data facet's default policy, or `None` for independent plots.
+    /// Individual draws may specify their own policy until explicitly overridden.
+    #[must_use]
+    pub fn get_facet_shrink(&self) -> Option<bool> {
+        self.mapping
+            .as_ref()
+            .map(|mapping| mapping.shrink.unwrap_or(true))
     }
 
     /// Rebind exact observation identities on the parent input. Explicit

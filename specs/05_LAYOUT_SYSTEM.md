@@ -200,7 +200,12 @@ An initial draw runs once per occupied combination. Adding totals appends
 new tracks after the current side order and retains existing mounts and
 edits. Rebinding parent `source_rows` regenerates derived children from the
 new projection. A child replaced by `replace_panel` owns independent rows.
-Changing display order, themes, scales or size, measuring, rendering,
+Data facets default to `facet_shrink(true)` for generated plots without a
+more specific training request. An explicit `Faceted::facet_shrink` overrides
+the generated plots, including future subtotals, and leaves independently
+replaced children on their own policies. Independent `facet_series` panels
+have no parent observations. See the [training contract](02_RENDERING_CONTRACT.md).
+Changing display order, themes, training, scales or size, measuring, rendering,
 mounting and replaying frozen output do not call the function again.
 
 `Faceted::row_order(keys)` (Row or Grid) and `column_order(keys)` (Column,
