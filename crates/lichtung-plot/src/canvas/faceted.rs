@@ -92,7 +92,7 @@ pub struct Faceted {
 #[derive(Clone, Default)]
 pub(super) struct FacetPositions {
     pub(super) slots: HashMap<Arc<FacetCell>, usize>,
-    pub(super) cells: Vec<Option<Arc<FacetCell>>>,
+    pub(super) cells: Vec<Option<Arc<super::strip::FacetSlot>>>,
     missing_guide: Option<FacetCell>,
     pub(super) edits: HashMap<usize, PanelEdits>,
 }
@@ -106,7 +106,7 @@ impl FacetPositions {
                     |e| {
                         e.with_prefix(&format!(
                             "facet {:?} {axis:?}",
-                            self.cells[index].as_deref().expect("facet")
+                            self.cells[index].as_deref().expect("facet").cell
                         ))
                     },
                 )?;
@@ -267,7 +267,7 @@ impl Plot {
         for (cell, row, col, _) in &panels {
             let slot = row * width + col;
             *positions.slots.get_mut(cell).expect("collected cell") = slot;
-            positions.cells[slot] = Some(cell.clone());
+            positions.cells[slot] = Some(Arc::new(super::strip::FacetSlot::new(cell.clone())));
         }
         placements.facets = Some(Arc::new(positions));
         for (_, row, column, plot) in panels {

@@ -42,6 +42,11 @@ fn mounted_facets_preserve_original_keys_occurrences_and_records() -> Result<()>
     let frame = host.render_for_picking()?;
     for i in 0..2 {
         let path = PanelPath::from((0, i)).facet(1);
+        assert!(frame
+            .output()
+            .text_metrics_in(&path, lichtung_plot::TextTarget::facet_strip(0))?
+            .visible_bounds()
+            .is_some());
         let xy = frame.project_in(&path, (2., 4.))?.unwrap();
         let hits = frame.hit_test(xy)?;
         assert_eq!(hits[0].source_rows().unwrap().as_slice(), [908]);

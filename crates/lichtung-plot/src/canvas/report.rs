@@ -503,6 +503,17 @@ fn report_plot(
     let mut node =
         LayoutNode::from_plot(&plot.plot, &plot.borrowed_rails, source, allocated, height)?;
     let owner = &plot.plot.panel_path;
+    if let Some(strip) = &plot.strip {
+        node.children.push(LayoutNode::text_decoration(
+            owner,
+            LayoutRole::FacetStrip,
+            0,
+            strip.bounds,
+            strip.text.placement,
+            &strip.text.plan,
+            height,
+        )?);
+    }
     if let Some((_, legend)) = &plot.legend {
         node.children
             .push(legend.report_node(owner, height, false)?);

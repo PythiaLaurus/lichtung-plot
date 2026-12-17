@@ -924,7 +924,11 @@ impl Placements {
     }
 
     pub(crate) fn facet_cell(&self, index: usize) -> Option<&crate::layout::FacetCell> {
-        self.facets.as_ref()?.cells.get(index)?.as_deref()
+        Some(&self.facets.as_ref()?.cells.get(index)?.as_ref()?.cell)
+    }
+
+    pub(super) fn facet_strip(&self, index: usize) -> Option<&crate::Text> {
+        Some(&self.facets.as_ref()?.cells.get(index)?.as_ref()?.title)
     }
 
     pub fn owner_path(&self, index: usize) -> PanelPath {

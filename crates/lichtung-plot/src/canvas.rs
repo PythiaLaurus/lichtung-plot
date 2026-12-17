@@ -83,6 +83,7 @@ pub(crate) mod recipe;
 mod report;
 mod scale;
 mod sizing;
+mod strip;
 pub(crate) mod style;
 pub(crate) use sizing::HeightMeasurements;
 mod text_clear;
@@ -107,6 +108,7 @@ struct OwnedCanvasPlot {
     borrowed_rails: Box<[plot_rail::PlotRailPlan]>,
     prose: crate::decorations::title_block::plan::RootTitleBlockPlan,
     prose_layer: String,
+    strip: Option<strip::Strip>,
     legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
 }
 
@@ -6959,6 +6961,17 @@ impl Canvas {
                 plot_at(plots, slots, index).expect("configured canvas panel has a resolved theme");
             let theme = &crate::text::TextRequestContext::new(&registered.appearance, request.text);
             let cell = self.placements.owner_address_prefixed(&root, index)?;
+            if let Some(strip) = self.placements.facet_strip(index) {
+                crate::layout::PreparedTextRequirement::push_authored(
+                    requirements,
+                    cell.child(crate::layout::AddressRole::FacetHeader, 0)?,
+                    crate::layout::PreparedTextRole::Header,
+                    Some(strip),
+                    &request.typography.composition.facet_header,
+                    false,
+                    Some(prepared_stage),
+                )?;
+            }
             let filter_point_label_x_to_limits = registered.axes.sources()[0].canvas.is_none();
             let intrinsic = plot_intrinsics
                 .get(registered.scope.id.slot)
@@ -8472,7 +8485,8 @@ impl Canvas {
                 intrinsic,
                 &root.operation,
                 cell,
-                theme,
+                self.placements.facet_strip(index),
+                request,
                 [self.panel_title_alignment, self.panel_subtitle_alignment],
                 root.canvas_prose(&registered.scope.id),
                 &child_scope,
@@ -8891,6 +8905,7 @@ impl Canvas {
                 extra_grid,
                 borrowed_rails: Box::default(),
                 prose: local.text,
+                strip: local.strip,
                 prose_layer: header_layer,
                 legend,
             });
@@ -9047,6 +9062,10 @@ impl Canvas {
 
             let mut geometry = crate::render::geometry::GeometrySnapshot::new();
             panel.prose.geometry(&mut geometry)?;
+            if let Some(strip) = &panel.strip {
+                round.observe_text(&strip.text.plan)?;
+                geometry.text(strip.text.placement, &strip.text.plan, None)?;
+            }
             if let Some((_, legend)) = &panel.legend {
                 legend.geometry(&mut geometry)?;
             }
@@ -9503,6 +9522,15 @@ impl Canvas {
         for rail in &panel.plot.rails {
             rail.panel(&mut borrowed)?
                 .paint(backend, &rail.owner, picking)?;
+        }
+        if let Some(strip) = &panel.strip {
+            with_paint(backend, owner, PaintRole::FacetStrip, None, |backend| {
+                backend.draw_layout_text(
+                    LayoutTextSlot::Decoration(crate::layout::LayoutRole::FacetStrip, 0),
+                    strip.text.placement,
+                    &strip.text.plan,
+                )
+            })?;
         }
         with_paint(backend, owner, PaintRole::Prose, None, |backend| {
             with_layer(backend, &panel.prose_layer, |backend| {

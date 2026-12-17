@@ -56,6 +56,13 @@ supply real ancestor identity and theme inheritance. `get_panel` snapshots
 the actual family as `Plot<kind::Any>`; `replace_panel` retires only that
 occurrence. Neither operation prepares the source or changes frozen output.
 
+The composite's resolved theme supplies the facet gaps and strip typography,
+padding and clearance. Each occupied slot measures a strip above the child's
+own title block; the strip participates in the text census, grid minima,
+content sizing, feedback and frozen paint and layout reports. Its text is
+addressed by `TextTarget::facet_strip(0)` at that occurrence. Labels may
+coincide and have no role in lookup or grouping.
+
 `theme_in` sets or clears the actual panel's explicit theme. Clearing recovers
 the live parent chain without changing the captured construction default.
 `axis_in` overrides and parent guides are installed on selected occurrences
