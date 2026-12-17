@@ -486,6 +486,9 @@ impl PyRecipe {
                 retained.plan_roots,
                 retained.base_proj,
             ),
+            RecipeFigure::Faceted(faceted) => {
+                crate::owner::PyFacetedOwner::from_recipe(slf.py(), faceted)
+            }
             figure => crate::owner::PyPlotOwner::from_recipe(slf.py(), figure),
         }
     }

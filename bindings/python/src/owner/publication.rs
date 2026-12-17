@@ -19,7 +19,9 @@ use pyo3::{
     types::{PyBytes, PyDict},
 };
 
-use super::{canvas::PyCanvasOwner, composition::PyComposite, NativePlot, PyPlotOwner};
+use super::{
+    canvas::PyCanvasOwner, composition::PyComposite, NativePlot, PyFacetedOwner, PyPlotOwner,
+};
 use crate::{
     callbacks,
     operation::{self, PyCancelToken},
@@ -280,6 +282,10 @@ macro_rules! apply_request {
     }};
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one explicit publication transaction for each native receiver"
+)]
 fn dispatch(
     receiver: &Bound<'_, PyAny>,
     request: Request,
@@ -310,6 +316,33 @@ fn dispatch(
             Some((owner.as_ptr() as usize, context)),
             options,
             move |operation| all_families!(call_configs,native.as_ref(),config=>apply_request!(config.native,request,operation)),
+        )?;
+        let keep = match &resp {
+            Response::Output(out) => callbacks::retain_frozen_projection_roots(py, keep, out)?,
+            _ => Vec::new(),
+        };
+        return Ok((resp, keep));
+    }
+    if let Ok(owner) = receiver.cast::<PyFacetedOwner>() {
+        let wants_output = matches!(request, Request::Save(..) | Request::Stream(..));
+        let (native, pins, keep) = {
+            let guard = owner.try_borrow()?;
+            let (native, pins) = guard.snapshot(py)?;
+            let keep = if wants_output {
+                guard.projection_pins(py)?
+            } else {
+                Vec::new()
+            };
+            (native, pins, keep)
+        };
+        let context = lichtung_plot::errors::ErrorContext::new()
+            .with_panel(lichtung_plot::layout::PanelPath::root());
+        let resp = callbacks::with_operation(
+            py,
+            pins,
+            Some((owner.as_ptr() as usize, context)),
+            options,
+            move |operation| apply_request!(native.as_ref(), request, operation),
         )?;
         let keep = match &resp {
             Response::Output(out) => callbacks::retain_frozen_projection_roots(py, keep, out)?,
@@ -390,6 +423,35 @@ pub(crate) fn save_format(
     format: Format,
     options: OperationOptions,
 ) -> PyResult<PyOutput> {
+    if let Ok(owner) = receiver.cast::<PyFacetedOwner>() {
+        let py = receiver.py();
+        let (native, pins, keep) = {
+            let guard = owner.try_borrow()?;
+            let (native, pins) = guard.snapshot(py)?;
+            let keep = guard.projection_pins(py)?;
+            (native, pins, keep)
+        };
+        let path = path.extract::<PathBuf>()?;
+        let context = lichtung_plot::errors::ErrorContext::new()
+            .with_panel(lichtung_plot::layout::PanelPath::root());
+        let response = callbacks::with_operation(
+            py,
+            pins,
+            Some((owner.as_ptr() as usize, context)),
+            options,
+            move |operation| {
+                apply_request!(native.as_ref(), Request::Save(path, format), operation)
+            },
+        )?;
+        let keep = match &response {
+            Response::Output(out) => callbacks::retain_frozen_projection_roots(py, keep, out)?,
+            _ => Vec::new(),
+        };
+        return match response {
+            Response::Output(output) => Ok(PyOutput::with_roots(output, keep)),
+            _ => unreachable!("save publication output"),
+        };
+    }
     let path = path.extract::<PathBuf>()?;
     dispatch(receiver, Request::Save(path, format), options).map(output)
 }

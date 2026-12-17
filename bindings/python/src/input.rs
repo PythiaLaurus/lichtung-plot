@@ -175,6 +175,16 @@ impl InputRoots {
         }
     }
 
+    /// Clone the Python key registry without retaining the source table.
+    pub(crate) fn detached(&self, py: Python<'_>) -> Self {
+        Self {
+            source: None,
+            keys: self.keys.as_ref().map(|keys| keys.clone_ref(py)),
+            source_ref: self.source_ref.clone(),
+            field_keys: self.field_keys.clone(),
+        }
+    }
+
     pub(crate) fn from_source_with_ref(
         data: Option<&Bound<'_, PyAny>>,
         source_ref: Option<DataSourceRef>,

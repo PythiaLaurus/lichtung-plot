@@ -139,6 +139,33 @@ unsupported boundaries.
 
 Facet addresses use the shared levels-only model in `layout`: `FacetKey.raw(key)` keeps a complete raw key (including a tuple) as one level, `FacetKey.nested(*levels)` combines at least two raw or total levels, and `FacetMargin.total()` selects an aggregate total distinct from literal `"all"`. `FacetCell.single(level)` and `FacetCell.grid(row, column)` build addresses; `.single_level` and `.grid_levels` read `FacetKey` values, and the callback `FacetCellView` returns the same key shape. Equality and hashing preserve `True`, `1`, `1.0`, `-0.0` and `0.0` distinctly. `PanelPath.facet` accepts a single key, a `FacetKey` or `FacetCell`, explicit row and column arguments (positional or `row=`/`column=` keywords), or a runtime one-level/two-level address tuple; a two-tuple is a grid, so tuple-valued single keys use `FacetCell.single(...)` or `FacetKey.raw(...)`. Overlay, `source_view`, guides, significance and paths share this address validation, while literal `"all"` remains a raw key and `target="all"` broadcasts. The old `FacetCell.get_single()`/`get_grid()` readers are removed.
 
+### Independent heterogeneous faceted roots
+
+`facet_series(panels, *, layout=...)` accepts an ordered iterable of
+`(original key, Plot)` pairs and returns an independent `Faceted`, not a `Plot`
+or `Canvas`. `layout.FacetLayout.row()`, `.column()`, `.grid()` and
+`.wrap(columns=...)` select placement: single keys for row/column/wrap and
+crossed cells for grid. Use `FacetCell.single(...)` for one tuple-valued key;
+`True` and `1` remain distinct original keys. Each item is snapshotted when
+iterated, retaining its bound selections, explicit and default theme slots and
+callback roots without retaining the Python Plot or source table. Duplicate,
+wrong-dimension, empty and non-Plot inputs reject early, stopping iteration,
+and conversion exceptions propagate unchanged.
+
+`Faceted` supports `copy`, `size`, `theme`/`default_theme` with paired getters,
+`theme_in(theme, facet=... | target=...)`, `facet_scales("fixed" | "free_x" |
+"free_y" | "free")`, `preflight`, `layout_report`, `render`,
+`render_for_picking`, `render_with_results`, the standard file/bytes/stream/pixel
+publication methods, and Full `get_recipe`/`recipe`. `get_panel(PanelPath)`
+returns the latest independent exact-family Plot with its own callbacks and
+dual themes; `replace_panel(path, plot)` replaces only that original key,
+returns the same `Faceted`, and keeps old snapshots and callback roots isolated.
+Full recipes keep acquisition order and `Recipe.build` returns a `Faceted`
+through the native `RecipeFigure::Faceted` route. Shared scale conflicts are
+checked at preparation; choosing `free_y` before retrying shares only the
+compatible axes. Guides, annotations, `axis_in`, ordering and Canvas/element
+access are deferred to the next slice.
+
 `Element.group(children).layout(layout)` attaches a responsive component layout
 to a standalone local `Canvas` group (in a grid, split or free panel) or to a
 root `Element.group` attached as a Plot component rail. Pass the built-in

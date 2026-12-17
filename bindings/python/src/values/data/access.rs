@@ -9,7 +9,8 @@ use lichtung_plot::{
     },
     elements::{ElementRef, Layer, LayerSlot},
     layout::{
-        FacetCell, FacetKey, FacetKeyKind, FacetMargin, MarginalRegion, PanelPath, PanelSlot,
+        FacetCell, FacetKey, FacetKeyKind, FacetLayout, FacetMargin, MarginalRegion, PanelPath,
+        PanelSlot,
     },
 };
 use pyo3::{
@@ -52,6 +53,17 @@ macro_rules! reference {
 
 reference!(PyGroupKey, "GroupKey", "lichtung_plot.data", GroupKey);
 reference!(PyFacetKey, "FacetKey", "lichtung_plot.layout", FacetKey);
+#[pyclass(
+    name = "FacetLayout",
+    module = "lichtung_plot.layout",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyFacetLayout {
+    pub(crate) native: FacetLayout,
+}
 reference!(PyFacetCell, "FacetCell", "lichtung_plot.layout", FacetCell);
 reference!(PyPanelPath, "PanelPath", "lichtung_plot.layout", PanelPath);
 record!(PyPanelSlot, "PanelSlot", "lichtung_plot.layout", PanelSlot);
@@ -491,6 +503,39 @@ impl PyFacetKey {
 
     fn is_total(&self) -> bool {
         self.native.is_total()
+    }
+}
+
+#[pymethods]
+impl PyFacetLayout {
+    #[staticmethod]
+    fn row() -> Self {
+        Self {
+            native: FacetLayout::row(),
+        }
+    }
+
+    #[staticmethod]
+    fn column() -> Self {
+        Self {
+            native: FacetLayout::column(),
+        }
+    }
+
+    #[staticmethod]
+    fn grid() -> Self {
+        Self {
+            native: FacetLayout::grid(),
+        }
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (columns))]
+    fn wrap(columns: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let columns = crate::input::numeric_argument::<usize>(columns)?;
+        Ok(Self {
+            native: FacetLayout::wrap(columns).map_err(crate::native_error)?,
+        })
     }
 }
 
@@ -2097,6 +2142,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyGroupKey>()?;
     module.add_class::<PyGroupKeys>()?;
     module.add_class::<PyFacetKey>()?;
+    module.add_class::<PyFacetLayout>()?;
     module.add_class::<PyFacetMargin>()?;
     module.add_class::<PyFacetCell>()?;
     module.add_class::<PyPanelPath>()?;
