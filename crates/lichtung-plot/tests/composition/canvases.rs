@@ -412,6 +412,110 @@ fn grid_panel(group: Element, theme: Theme) -> lichtung_plot::Result<Canvas> {
 }
 
 #[test]
+fn local_placement_reuses_the_selected_plan_and_mounted_children() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::{ObjectFit, Placement},
+        elements::{ElementAttachment, ElementQuery},
+        layout::{BadgeLayout, PanelPath, RectRef},
+    };
+    struct Badge(Arc<Mutex<Vec<Option<f64>>>>);
+    impl ComponentLayout for Badge {
+        fn intrinsic(
+            &self,
+            ctx: &mut ComponentIntrinsicContext<'_>,
+        ) -> lichtung_plot::Result<Requirements> {
+            BadgeLayout.intrinsic(ctx)
+        }
+        fn measure(
+            &self,
+            ctx: &mut ComponentMeasureContext<'_>,
+            c: Constraints,
+        ) -> lichtung_plot::Result<ComponentOutcome> {
+            self.0.lock().unwrap().push(c.max_width);
+            BadgeLayout.measure(ctx, c)
+        }
+    }
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let badge = Element::group([
+        red(-5., -1.)?.name("patch")?,
+        Element::text("x").name("label")?,
+    ])
+    .layout(Badge(calls.clone()))?;
+    let child = Canvas::free()
+        .panel_placement((
+            "key",
+            Placement::boxed(&badge, (0., 0., 120., 48.))?.fit(ObjectFit::Fill),
+        ))?
+        .panel_placement(("note", Placement::at(badge, (0., 54.))?.width(18.)))?;
+    let page = Canvas::grid(1, 2)?
+        .size(400, 160)
+        .panel(0, 0, &child)?
+        .panel(0, 1, &child)?;
+    let root = |column| {
+        page.element_ref(
+            ElementQuery::root().panel(PanelPath::from((0, column)).panel_named("key")),
+        )
+    };
+    let group = root(1)?;
+    let label = page.element_ref(ElementQuery::children(&group).name("label"))?;
+    let info = page.element_info(&label)?;
+    assert_eq!(info.attachment(), ElementAttachment::Panel);
+    assert_eq!(info.parent(), Some(&group));
+    assert!(page.read_element(&label)?.get_element().is_some());
+    assert!(calls.lock().unwrap().is_empty());
+    let out = page.render()?;
+    let area = out.layout_report()?.rect(&RectRef::panel(group.panel()))?;
+    let ink = out.text_metrics(&label)?.visible_bounds().unwrap();
+    assert!(ink.left() > area.left() && ink.left() + ink.width() <= area.left() + area.width());
+    assert!((out.text_outline(&label)?.bounds().unwrap().0 - ink.left()).abs() < 0.01);
+    assert!((out.drawn_element(&label)?.width() - ink.width()).abs() < 0.01);
+    let mut widths = std::mem::take(&mut *calls.lock().unwrap());
+    widths.sort_by_key(Option::is_some);
+    assert_eq!(widths, [None, None, Some(18.), Some(18.)]);
+    let replaced = page.clone().set_panel(0, 0, child)?;
+    assert!(replaced.element_info(&root(0)?).is_err());
+    replaced.element_info(&label)?;
+    Ok(())
+}
+
+#[test]
+fn local_placement_live_copy_can_paint_below_its_supplier() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::{ObjectFit, Placement},
+        elements::ElementQuery,
+        layout::PanelOrder,
+    };
+    let page = Canvas::grid(1, 1)?
+        .theme(flat_theme()?)
+        .size(180, 100)
+        .reserve(0, 0, (20., 20.))?
+        .panel_placement((
+            "source",
+            Placement::in_slot(red(-3., -4.)?, 0, 0)?.fit(ObjectFit::Fill),
+        ))?;
+    let mark = page.element_ref(ElementQuery::root())?;
+    let page = page.panel_placement(("copy", Placement::at(&mark, (0., 0.))?))?;
+    assert!(page.clone().remove_free_panels(["source"]).is_err());
+    assert!(page.render_for_picking()?.hit_test((90., 50.))?.is_empty());
+    let moved = page.move_free_panels(["copy"], PanelOrder::Below)?;
+    let frame = moved.render_for_picking()?;
+    let hits = frame.hit_test((90., 50.))?;
+    assert_eq!(hits[0].element().unwrap().reference(), Some(&mark));
+    assert!(hits[0].layer_slot().is_none());
+    let fragment = frame.output().drawn_element(&mark)?;
+    assert_px(fragment.width(), 180.);
+    let frozen = Canvas::free()
+        .size(200, 120)
+        .panel_placement(Placement::at(&fragment, (0., 0.))?)?;
+    assert!(frozen.elements(ElementQuery::root())?.is_empty());
+    let wrapped = grid_panel(Element::frozen(fragment), flat_theme()?)?;
+    let fresh = wrapped.element_ref(ElementQuery::root())?;
+    assert_ne!(mark, fresh);
+    assert_px(wrapped.render()?.drawn_element(&fresh)?.width(), 180.);
+    Ok(())
+}
+
+#[test]
 fn responsive_badge_wraps_and_reports_real_hard_minimum() -> lichtung_plot::Result<()> {
     use super::assets::sample;
     use lichtung_plot::{

@@ -1,4 +1,6 @@
-//! Native grid placement for standalone local bare geometry elements.
+//! Native Canvas and rail placement for standalone local elements.
+
+mod placement;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -44,7 +46,7 @@ fn check_component_stack() -> Result<()> {
     Ok(())
 }
 
-/// Validated standalone local geometry owned by a Canvas grid anchor.
+/// Validated standalone local geometry owned by one attachment.
 #[derive(Clone)]
 pub(crate) struct ElementPanelSource {
     pub(crate) layer: AuthoredLayer,
@@ -185,7 +187,17 @@ pub(crate) fn validate_plot_rail_element(el: &Element) -> Result<()> {
 }
 
 impl ElementPanelSource {
-    pub(super) fn root(&self) -> &Element {
+    pub(crate) fn accepts(el: &Element) -> Result<bool> {
+        let local = crate::orchestrator::elements_draw::element_is_standalone_local(el);
+        if !local && el.has_component_layout_in_tree() {
+            return Err(Error::Data(
+                "responsive Element group layout requires an unhosted standalone local Canvas Element group".into(),
+            ));
+        }
+        Ok(local)
+    }
+
+    pub(crate) fn root(&self) -> &Element {
         &self.layer.elements[0]
     }
 
@@ -1671,9 +1683,12 @@ impl ElementPanelIntrinsics {
             false,
             ops,
         )?;
-        let has_drawable = ops
-            .iter()
-            .any(|op| matches!(op, DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Text { .. }));
+        let has_drawable = ops.iter().any(|op| {
+            matches!(
+                op,
+                DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Frozen(_) | DrawOp::Text { .. }
+            )
+        });
         if !has_drawable {
             ops.clear();
         }
@@ -1853,7 +1868,7 @@ fn emit_responsive_panel_plan(
 
 pub(crate) struct ElementPanelPlan {
     pub(crate) anchor: usize,
-    pub(super) layer: String,
+    layer: String,
     ops: Vec<DrawOp>,
 }
 
@@ -1868,38 +1883,54 @@ impl ElementPanelPlan {
         intrinsic: &ElementPanelIntrinsics,
         cell: PixelRect,
         root_size: (f64, f64),
-        root_id: &InstanceId,
-        ancestors: &crate::elements::AncestorChain,
-        placement_id: &InstanceId,
+        canvas: super::CanvasScope<'_, '_>,
         panel_path: &PanelPath,
         request: &TextRequestContext<'_, '_>,
         operation: &OperationContext,
         scope: &FitScope,
         owner_address: &crate::layout::ComponentAddress,
-        round: &mut FeedbackRound,
+        round: Option<&mut FeedbackRound>,
         selected: Option<ComponentPlan>,
         automatic_height: bool,
     ) -> Result<FitOutcome<Self>> {
+        use std::fmt::Write;
+        // Only allocation feedback revisits a panel. A deferred placement
+        // binds once and must not scan the existing root capture for a reset.
+        let reset = round.is_some();
+        if let Some(round) = round {
+            round.observe_box(cell)?;
+        }
+        let placement_id = canvas
+            .canvas()
+            .placements
+            .owner_identity(anchor)
+            .expect("element owner identity");
+        let mut layer = String::new();
+        crate::data::source::reserve_source_string(&mut layer, 64)?;
+        if !canvas.is_root_level() {
+            write!(layer, "canvas-{}-", canvas.level_id())
+                .expect("admitted nested Canvas element layer");
+        }
+        write!(layer, "panel-{anchor}-element").expect("admitted Canvas element layer");
         Self::select_inner(
             anchor,
             source,
             intrinsic,
             cell,
             root_size,
-            root_id,
-            ancestors,
+            canvas.canvas_root_id(),
+            canvas.ancestors(),
             placement_id,
             panel_path,
             panel_path,
-            format!("panel-{anchor}-element"),
+            layer,
             request,
             operation,
             scope,
             owner_address,
-            round,
             selected,
             automatic_height,
-            true,
+            reset,
             false,
         )
     }
@@ -1926,6 +1957,7 @@ impl ElementPanelPlan {
         round: &mut FeedbackRound,
         automatic_height: bool,
     ) -> Result<FitOutcome<Self>> {
+        round.observe_box(cell)?;
         Self::select_inner(
             0,
             source,
@@ -1942,7 +1974,6 @@ impl ElementPanelPlan {
             operation,
             scope,
             owner_address,
-            round,
             None,
             automatic_height,
             false,
@@ -1971,7 +2002,6 @@ impl ElementPanelPlan {
         operation: &OperationContext,
         scope: &FitScope,
         owner_address: &crate::layout::ComponentAddress,
-        round: &mut FeedbackRound,
         selected: Option<ComponentPlan>,
         automatic_height: bool,
         reset_authored: bool,
@@ -1987,7 +2017,6 @@ impl ElementPanelPlan {
                 }
             }
         }
-        round.observe_box(cell)?;
         let pick_ref = ElementScope {
             root: root_id,
             ancestors,
@@ -2066,9 +2095,12 @@ impl ElementPanelPlan {
                 capturing_picks,
                 &mut ops,
             )?;
-            let has_drawable = ops
-                .iter()
-                .any(|op| matches!(op, DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Text { .. }));
+            let has_drawable = ops.iter().any(|op| {
+                matches!(
+                    op,
+                    DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Frozen(_) | DrawOp::Text { .. }
+                )
+            });
             if !has_drawable {
                 ops.clear();
                 if reset_authored {
@@ -2147,9 +2179,12 @@ impl ElementPanelPlan {
         if clip_to_viewport {
             ops.push(DrawOp::EndClip);
         }
-        let has_drawable = ops
-            .iter()
-            .any(|op| matches!(op, DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Text { .. }));
+        let has_drawable = ops.iter().any(|op| {
+            matches!(
+                op,
+                DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Frozen(_) | DrawOp::Text { .. }
+            )
+        });
         if !has_drawable {
             ops.clear();
             if reset_authored {

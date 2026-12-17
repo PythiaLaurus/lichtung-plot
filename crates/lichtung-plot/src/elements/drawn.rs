@@ -168,6 +168,7 @@ pub struct DrawnElement {
     pub(crate) ops: Arc<[DrawOp]>,
     pub(crate) source_root_height: f64,
     cached_output: Arc<OnceLock<Output>>,
+    view: Option<Arc<crate::composition::ClippedView>>,
     source: Option<crate::data::DataSourceInfo>,
 }
 
@@ -209,6 +210,7 @@ impl DrawnElement {
             ops: Arc::from([]),
             source_root_height,
             cached_output: Arc::new(OnceLock::new()),
+            view: None,
             source: None,
         }
     }
@@ -245,11 +247,17 @@ impl DrawnElement {
                 capture,
             } = op
             {
+                if op_fonts.is_none() {
+                    // Deferred native placements seal their own source registry.
+                    *op_fonts = capture
+                        .as_ref()
+                        .and_then(|c| c.get())
+                        .and_then(|cmd| cmd.retained_fonts())
+                        .or(fonts)
+                        .cloned();
+                }
                 *capture = None;
                 placed.plan = placed.plan.without_analysis();
-                if op_fonts.is_none() {
-                    *op_fonts = fonts.cloned();
-                }
             }
         }
         Self {
@@ -264,6 +272,7 @@ impl DrawnElement {
             ops: ops.into(),
             source_root_height,
             cached_output: Arc::new(OnceLock::new()),
+            view: None,
             source: None,
         }
     }
@@ -352,12 +361,39 @@ impl DrawnElement {
             && self.origin_css.1.to_bits() == other.origin_css.1.to_bits()
             && self.width.to_bits() == other.width.to_bits()
             && self.height.to_bits() == other.height.to_bits()
+            && self.view == other.view
             && self.ops.len() == other.ops.len()
             && self
                 .ops
                 .iter()
                 .zip(other.ops.iter())
                 .all(|(a, b)| super::drawn_store::draw_op_eq(a, b))
+    }
+
+    /// A non-uniformly fitted fragment cannot be translated op by op: doing
+    /// so would lose its stroke, gradient and glyph transforms. Reuse its
+    /// frozen vector output when embedded in another authored element.
+    pub(crate) fn placed_fragment(
+        &self,
+        dx: f64,
+        dy: f64,
+    ) -> Result<Option<crate::composition::PlacedContent>> {
+        use crate::composition::{FixedSource, PlacedContent};
+        if self.view.is_none() {
+            return Ok(None);
+        }
+        let Some(output) = self.to_output()? else {
+            return Ok(None);
+        };
+        let (x, y) = self.origin();
+        PlacedContent::at(
+            FixedSource::frozen(output),
+            (x + dx, y + dy),
+            [None, None],
+            crate::layout::Anchor::TopLeft,
+            crate::composition::ImageRendering::Auto,
+        )
+        .map(Some)
     }
 
     /// Materialize this frozen fragment into a standalone transparent [`Output`]
@@ -370,12 +406,13 @@ impl DrawnElement {
         if let Some(existing) = self.cached_output.get() {
             return Ok(Some(existing.clone()));
         }
-        let out = render_ops_to_output(
+        let out = render_ops_in_view(
             &self.ops,
             self.origin_css,
             (self.width, self.height),
             self.source_root_height,
             None,
+            self.view.as_ref().map(|v| v.view),
         )?;
         let _ = self.cached_output.set(out.clone());
         Ok(Some(out))
@@ -395,6 +432,17 @@ pub(crate) fn render_ops_to_output(
     source_root_height: f64,
     fonts: Option<&Arc<FrozenFontRegistry>>,
 ) -> Result<Output> {
+    render_ops_in_view(ops, origin_css, size, source_root_height, fonts, None)
+}
+
+fn render_ops_in_view(
+    ops: &[DrawOp],
+    origin_css: (f64, f64),
+    size: (f64, f64),
+    source_root_height: f64,
+    fonts: Option<&Arc<FrozenFontRegistry>>,
+    view: Option<crate::composition::NativeViewport>,
+) -> Result<Output> {
     let (w, h) = size;
     if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
         return Err(Error::Render(
@@ -407,6 +455,9 @@ pub(crate) fn render_ops_to_output(
     let needs_shift = ox != 0.0 || oy != 0.0;
     if needs_shift {
         backend.begin_translate_group(-ox, -oy)?;
+    }
+    if let Some(view) = view {
+        backend.begin_native_view(view)?;
     }
     let y_shift = h - source_root_height;
     for op in ops {
@@ -431,6 +482,7 @@ pub(crate) fn render_ops_to_output(
             DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner => {}
             DrawOp::Path(vp) => backend.draw_vector_path(vp)?,
             DrawOp::Image(img) => backend.draw_inline_image(img)?,
+            DrawOp::Frozen(placed) => backend.draw_fixed_content(placed)?,
             DrawOp::Text {
                 placed,
                 fonts: op_fonts,
@@ -446,6 +498,9 @@ pub(crate) fn render_ops_to_output(
                 backend.draw_frozen_text(shifted.placement, &shifted.plan, source_fonts)?;
             }
         }
+    }
+    if view.is_some() {
+        backend.end_layer()?;
     }
     if needs_shift {
         backend.end_translate_group()?;
@@ -478,6 +533,7 @@ pub(crate) struct BracketText {
 /// One captured drawable entry retained by a rendered scene's [`DrawnRegistry`].
 #[derive(Debug, Clone)]
 pub(crate) struct DrawnEntry {
+    placed: Option<Arc<crate::composition::ClippedView>>,
     pub(crate) reference: ElementRef,
     /// A declaration excluded before emission owns no extractable fragment.
     pub(crate) metadata_only: bool,
@@ -552,6 +608,7 @@ impl DrawnEntry {
             blocked_by_group: None,
             hidden_members: None,
             brackets: None,
+            placed: None,
         }
     }
 
@@ -582,6 +639,7 @@ impl DrawnEntry {
             blocked_by_group,
             hidden_members,
             brackets: None,
+            placed: None,
         }
     }
 
@@ -1443,6 +1501,26 @@ impl DrawnCollector {
         self.entries.push(entry);
     }
 
+    // Only visit the new occurrence, never all previously captured panels.
+    pub(crate) fn append_local(
+        &mut self,
+        local: &mut Self,
+        viewport: Option<crate::composition::ClippedView>,
+    ) -> Result<()> {
+        let placed = viewport.map(Arc::new);
+        crate::layout::fit::reserve_growth(
+            &mut self.entries,
+            local.entries.len(),
+            "placed Element capture",
+        )?;
+        for mut entry in local.entries.drain(..) {
+            crate::operation::check()?;
+            entry.placed.clone_from(&placed);
+            self.entries.push(entry);
+        }
+        Ok(())
+    }
+
     /// Freeze this collector into an immutable [`DrawnRegistry`].
     pub(crate) fn finish(self, fonts: Option<Arc<FrozenFontRegistry>>) -> DrawnRegistry {
         DrawnRegistry {
@@ -1969,13 +2047,25 @@ impl<'a> DrawnView<'a> {
                 DrawnPayload::Indexed(idx) => idx.materialize_all(),
             },
         };
-        let ink_bounds = compute_clipped_ink_bounds(
-            &ops,
-            &[],
-            entry.source_root_height,
-            self.fonts.map(Arc::as_ref),
-        )?;
-        Ok(DrawnElement::from_captured(
+        let fonts = self.fonts;
+        let bounds = |clips: &[Rect]| {
+            compute_clipped_ink_bounds(
+                &ops,
+                clips,
+                entry.source_root_height,
+                fonts.map(Arc::as_ref),
+            )
+        };
+        let ink_bounds = if let Some(tree) = &entry.placed {
+            let view = tree.view;
+            match tree.visible(view.frame)? {
+                Some(clip) => bounds(&[clip])?.map(|r| view.page(r)).transpose()?,
+                None => None,
+            }
+        } else {
+            bounds(&[])?
+        };
+        let mut element = DrawnElement::from_captured(
             entry.panel.clone(),
             entry.reference.layer_slot(),
             entry.reference.role(),
@@ -1983,8 +2073,10 @@ impl<'a> DrawnView<'a> {
             ink_bounds,
             ops,
             entry.source_root_height,
-            self.fonts,
-        ))
+            fonts,
+        );
+        element.view.clone_from(&entry.placed);
+        Ok(element)
     }
 }
 
@@ -2345,6 +2437,17 @@ fn clipped_ink_bounds_inner(
                     y0 - pad_y,
                     x1 + pad_x,
                     y1 + pad_y,
+                    &clip_stack,
+                );
+            }
+            DrawOp::Frozen(placed) => {
+                let r = placed.frame;
+                include_box(
+                    &mut acc,
+                    r.left(),
+                    r.top(),
+                    r.left() + r.width(),
+                    r.top() + r.height(),
                     &clip_stack,
                 );
             }
