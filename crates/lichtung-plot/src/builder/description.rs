@@ -102,30 +102,62 @@ impl ScientificLayer {
         }
     }
 
-    pub(crate) fn from_description(mut source: PlotDescription, color_offset: usize) -> Self {
-        let vis_override = source.payload.primary_visible;
-        let visible = vis_override.unwrap_or(true);
-        // Constructor/context `default_theme` inherits host theme; explicit `theme` stays intact.
-        {
-            let p = source.payload_mut();
-            p.default_theme = None;
-            p.overlay_row_mask = None;
-            p.added_layers.clear();
-            p.layer_draw_order.retain(|s| {
-                *s == crate::elements::LayerSlot::Primary
-                    || matches!(s, crate::elements::LayerSlot::Added(id)
-                        if p.point_layer_slots.contains(id) || p.bar_point_layer_slots.contains(id))
-            });
-            p.primary_present = true;
-            p.primary_visible = vis_override;
-            p.grid_lines = None;
-            p.component_order.clear();
-            p.element_components.clear();
-            p.fixed_components.clear();
-            p.floating_components.clear();
-            p.text_components.clear();
-            p.guide_components.clear();
-        }
+    /// Whole-plot overlay also transfers the native point additions and the
+    /// source's guide settings. A read of one primary never requests those.
+    pub(crate) fn from_overlay(source: &PlotDescription, color_offset: usize) -> Self {
+        let mut primary = source.primary_snapshot(&source.identity);
+        let original = &source.payload;
+        let p = primary.payload_mut();
+        p.point_layers.clone_from(&original.point_layers);
+        p.point_layer_slots.clone_from(&original.point_layer_slots);
+        p.bar_point_layers.clone_from(&original.bar_point_layers);
+        p.bar_point_layer_slots
+            .clone_from(&original.bar_point_layer_slots);
+        p.layer_draw_order = original
+            .layer_draw_order
+            .iter()
+            .copied()
+            .filter(|slot| match slot {
+                crate::elements::LayerSlot::Primary => true,
+                crate::elements::LayerSlot::Added(id) => {
+                    p.point_layer_slots.contains(id) || p.bar_point_layer_slots.contains(id)
+                }
+            })
+            .collect();
+        p.element_overrides.extend(
+            original
+                .element_overrides
+                .iter()
+                .filter(|(key, _)| {
+                    p.point_layers.iter().any(|pl| pl.identity == key.instance)
+                        || p.bar_point_layers
+                            .iter()
+                            .any(|pl| pl.identity == key.instance)
+                })
+                .map(|(key, edit)| (key.clone(), edit.clone())),
+        );
+        p.alpha_label_formats
+            .clone_from(&original.alpha_label_formats);
+        p.color_label_format
+            .clone_from(&original.color_label_format);
+        p.point_size_label_format
+            .clone_from(&original.point_size_label_format);
+        p.line_width_label_format
+            .clone_from(&original.line_width_label_format);
+        p.scale_color_formats
+            .clone_from(&original.scale_color_formats);
+        p.legend_policy = original.legend_policy;
+        p.legend_content.clone_from(&original.legend_content);
+        p.text_layouts.clone_from(&original.text_layouts);
+        Self::new(primary, color_offset, false)
+    }
+
+    pub(crate) fn from_snapshot(source: PlotDescription, color_offset: usize) -> Self {
+        Self::new(source, color_offset, true)
+    }
+
+    fn new(source: PlotDescription, color_offset: usize, from_read_element: bool) -> Self {
+        let visible = source.primary_visible_spec();
         // The attachment operation mints the whole subtree together.
         Self {
             source,
@@ -142,20 +174,13 @@ impl ScientificLayer {
             domain_use: crate::elements::DomainUse::Include,
             key_from_overlay: false,
             color_offset,
-            from_read_element: false,
+            from_read_element,
         }
     }
 
     pub(crate) fn row_count(&self) -> Option<usize> {
         let n = self.source.input_ref().len();
         (n > 0).then_some(n)
-    }
-
-    pub(crate) fn strip_attachment_metadata(&mut self) {
-        self.name = None;
-        self.facet_target = None;
-        self.split = None;
-        self.split_col = None;
     }
 
     pub(crate) fn set_visible(&mut self, visible: Option<bool>) {
@@ -1553,6 +1578,111 @@ impl SharedPayload {
 }
 
 impl PlotDescription {
+    /// Close over the family declaration at read time. Start with the shared
+    /// input, not a clone of the donor tree: even an unused sibling may own
+    /// callbacks, nested plots or other live resources.
+    pub(crate) fn primary_snapshot(&self, placement: &crate::data::InstanceId) -> Self {
+        let src = &self.payload;
+        let mut primary = Self::with_input(Arc::clone(&src.input), self.kind);
+        primary.identity.clone_from(&self.identity);
+        primary.significance_mark_style = self.significance_mark_style;
+        primary.raw_overlay = self.raw_overlay;
+        primary.regression_band = self.regression_band;
+        primary.line_path_style = self.line_path_style;
+        primary.interaction_connectors = self.interaction_connectors;
+        primary.inherit_panel_projection(self);
+
+        let dst = primary.payload_mut();
+        dst.binding_revisions.clone_from(&src.binding_revisions);
+        dst.domain_revisions.clone_from(&src.domain_revisions);
+        dst.source_rows.clone_from(&src.source_rows);
+        dst.overlay_row_mask.clone_from(&src.overlay_row_mask);
+        dst.series.clone_from(&src.series);
+        dst.hue.clone_from(&src.hue);
+        dst.group.clone_from(&src.group);
+        dst.facet.clone_from(&src.facet);
+        dst.category_orders.clone_from(&src.category_orders);
+        dst.labels.clone_from(&src.labels);
+        dst.theme.clone_from(&src.theme);
+        dst.default_theme = None;
+        dst.alpha.clone_from(&src.alpha);
+        dst.significance.clone_from(&src.significance);
+        dst.bar_spacing = src.bar_spacing;
+        dst.histogram_bins.clone_from(&src.histogram_bins);
+        dst.histogram_stat = src.histogram_stat;
+        dst.histogram_composite.clone_from(&src.histogram_composite);
+        dst.qq_line = src.qq_line;
+        dst.point_outline_visible = src.point_outline_visible;
+        dst.color_label.clone_from(&src.color_label);
+        dst.raincloud_hue_label.clone_from(&src.raincloud_hue_label);
+        dst.continuous_color_scale
+            .clone_from(&src.continuous_color_scale);
+        dst.heatmap_layout = src.heatmap_layout;
+        dst.heatmap_annotations = src.heatmap_annotations;
+        dst.cell_value_format.clone_from(&src.cell_value_format);
+        dst.heatmap_null_row_annotations
+            .clone_from(&src.heatmap_null_row_annotations);
+        dst.highlight_cells.clone_from(&src.highlight_cells);
+        dst.estimate_labels = src.estimate_labels;
+        dst.estimate_label_format
+            .clone_from(&src.estimate_label_format);
+        dst.color_by_sign = src.color_by_sign;
+        dst.zero_line = src.zero_line;
+        dst.line_band.clone_from(&src.line_band);
+        dst.estimate_status.clone_from(&src.estimate_status);
+        dst.markers_visible = src.markers_visible;
+        dst.coefficient_reference_line = src.coefficient_reference_line;
+        dst.point_size.clone_from(&src.point_size);
+        dst.point_size_legend = src.point_size_legend;
+        dst.point_size_label.clone_from(&src.point_size_label);
+        dst.point_color.clone_from(&src.point_color);
+        dst.line_width.clone_from(&src.line_width);
+        dst.line_width_legend = src.line_width_legend;
+        dst.line_width_label.clone_from(&src.line_width_label);
+        dst.interaction_styles.clone_from(&src.interaction_styles);
+        dst.categorical_color_scale
+            .clone_from(&src.categorical_color_scale);
+        dst.waterfall_labels.clone_from(&src.waterfall_labels);
+        dst.total_format.clone_from(&src.total_format);
+        dst.series_key.clone_from(&src.series_key);
+        dst.point_labels.clone_from(&src.point_labels);
+        dst.primary_visible = src.primary_visible;
+        dst.primary_child_ids.clone_from(&src.primary_child_ids);
+        dst.point_shape_override
+            .clone_from(&src.point_shape_override);
+        dst.point_outline_stroke
+            .clone_from(&src.point_outline_stroke);
+        dst.primary_path_effects
+            .clone_from(&src.primary_path_effects);
+        dst.text_layouts.value.clone_from(&src.text_layouts.value);
+        dst.text_layouts
+            .null_row
+            .clone_from(&src.text_layouts.null_row);
+        dst.text_layouts
+            .estimate
+            .clone_from(&src.text_layouts.estimate);
+        dst.text_layouts.total.clone_from(&src.text_layouts.total);
+        dst.text_layouts
+            .significance
+            .clone_from(&src.text_layouts.significance);
+
+        for (key, edit) in &src.element_overrides {
+            let mut key = key.clone();
+            if &key.instance == placement {
+                key.instance.clone_from(&self.identity);
+            } else if key.instance != self.identity
+                && !src
+                    .primary_child_ids
+                    .iter_all()
+                    .any(|(_, _, id)| id == &key.instance)
+            {
+                continue;
+            }
+            dst.element_overrides.insert(key, edit.clone());
+        }
+        primary
+    }
+
     /// Retain the standalone layer's projection without adopting the
     /// source Plot's visible axes, tick callbacks, or layout components.
     pub(crate) fn inherit_panel_projection(&mut self, source: &Self) {
@@ -1561,6 +1691,8 @@ impl PlotDescription {
         host.aspect = source.payload.aspect;
         for (axis, original) in host.axes.iter_mut().zip(&source.payload.axes) {
             axis.window = original.window;
+            axis.window_type_error
+                .clone_from(&original.window_type_error);
             axis.temporal_window.clone_from(&original.temporal_window);
             axis.scale.clone_from(&original.scale);
             axis.reversed = original.reversed;
@@ -1576,11 +1708,15 @@ impl PlotDescription {
         self.legend_composition
     }
 
+    pub(super) fn new(input: PlotInput, kind: PlotKind) -> Self {
+        Self::with_input(Arc::new(input), kind)
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "initializes every independent PlotDescription field to its explicit default"
     )]
-    pub(super) fn new(input: PlotInput, kind: PlotKind) -> Self {
+    fn with_input(input: Arc<PlotInput>, kind: PlotKind) -> Self {
         Self {
             identity: crate::data::InstanceId::new(),
             panel_root: None,
@@ -1595,7 +1731,7 @@ impl PlotDescription {
             line_path_style: LinePathStyle::default(),
             interaction_connectors: None,
             payload: Arc::new(SharedPayload {
-                input: Arc::new(input),
+                input,
                 binding_revisions: std::collections::HashMap::new(),
                 domain_revisions: std::collections::HashMap::new(),
                 alpha: crate::alpha::AlphaInputs::default(),

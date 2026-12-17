@@ -1248,7 +1248,7 @@ pub(crate) fn build_overlay_entries(
     let make_primary = |desc: PlotDescription| -> (AddedLayerContent, bool) {
         // Use base_ordinal + 1 so the very first overlaid unstyled single-series gets a
         // distinct accent color offset from the host primary (which uses accent 0).
-        let mut sci = ScientificLayer::from_description(desc, base_ordinal.saturating_add(1));
+        let mut sci = ScientificLayer::from_overlay(&desc, base_ordinal.saturating_add(1));
         sci.source_view.clone_from(&options.source_view);
         sci.source_region.clone_from(&options.source_region);
         (AddedLayerContent::Scientific(Box::new(sci)), true)

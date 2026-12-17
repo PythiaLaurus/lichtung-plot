@@ -261,7 +261,7 @@ fn panel_content_from_snapshot(snapshot: ElementSnapshot) -> crate::Result<Panel
 
 /// Prepare a single direct declaration using Drawing's domain machinery.
 /// The public root is chosen before conversion to training content.
-pub(super) fn panel_host(snapshot: ElementSnapshot) -> crate::Result<PlotDescription> {
+pub(crate) fn panel_host(snapshot: ElementSnapshot) -> crate::Result<PlotDescription> {
     let (root, name) = match &snapshot {
         ElementSnapshot::Layer(layer) => (PanelRoot::Layer, layer.get_name().map(str::to_owned)),
         ElementSnapshot::Element(el) => (PanelRoot::Element, el.get_name().map(str::to_owned)),
@@ -286,20 +286,7 @@ pub(super) fn panel_host(snapshot: ElementSnapshot) -> crate::Result<PlotDescrip
                 }
             }
         }
-        AddedLayerContent::Scientific(sci) => {
-            // A primary snapshot contributes its family and input, never its
-            // sibling layers or other layout owners of the original Plot.
-            host.inherit_panel_projection(&sci.source);
-            let payload = sci.source.payload_mut();
-            payload.insets.clear();
-            payload.point_layers.clear();
-            payload.point_layer_slots.clear();
-            payload.bar_point_layers.clear();
-            payload.bar_point_layer_slots.clear();
-            payload
-                .layer_draw_order
-                .retain(|slot| *slot == crate::elements::LayerSlot::Primary);
-        }
+        AddedLayerContent::Scientific(sci) => host.inherit_panel_projection(&sci.source),
     }
     host.panel_root = Some(root);
     host.push_added_content(content.with_fresh_identity())?;

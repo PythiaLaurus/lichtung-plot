@@ -630,6 +630,76 @@ fn external_output_projection_supplier_preserves_named_reversed_scale_and_recipe
 }
 
 #[test]
+fn detached_primary_owns_its_row_edits_without_donor_callbacks() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        data::SourceRows,
+        elements::{
+            CustomElementCallback, CustomElementScope, ElementEdit, ElementQuery, ElementRole,
+            LayerSlot,
+        },
+        Color, Element, NumericFormat,
+    };
+
+    let scatter = || {
+        Plot::scatter(
+            NumericValues::new("x", [1., 2., 3.]),
+            NumericValues::new("y", [1., 2., 3.]),
+        )
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let ticks = Arc::clone(&calls);
+    let sibling = Arc::clone(&calls);
+    let donor = scatter()
+        .source_rows(SourceRows::new([10, 52, 90])?)
+        .title("donor title")
+        .x_tick_format(NumericFormat::default().value_function(move |ctx| {
+            ticks.fetch_add(1, Ordering::Relaxed);
+            ctx.format_builtin()
+        }))
+        .add(Element::custom(
+            CustomElementScope::Group,
+            CustomElementCallback::new(move |_| {
+                sibling.fetch_add(1, Ordering::Relaxed);
+                Ok(vec![Element::text("donor sibling")])
+            }),
+        ))?;
+    let root = donor.element_ref(LayerSlot::Primary)?;
+    let points = donor.element_ref(ElementQuery::children(&root).role(ElementRole::Point))?;
+    let donor = donor.edit_elements(
+        [points.row_id(52)],
+        [
+            ElementEdit::point_color_fixed(Color::rgb(245, 7, 109)),
+            ElementEdit::point_size(8.)?,
+        ],
+    )?;
+    let primary = donor.read_element(&root)?;
+    let base = Composite::new(&primary, [])?;
+    let flat =
+        image(400, 240, [255; 4]).compose([Placement::boxed(&primary, (0., 0., 400., 240.))?])?;
+    for output in [base.output(), flat.output()] {
+        let svg = output.encode(Format::svg().preserve_text(true))?;
+        assert!(!String::from_utf8_lossy(&svg).contains("donor"));
+        assert!(output
+            .pixels()?
+            .as_bytes()
+            .chunks_exact(4)
+            .any(|px| px[..3] == [245, 7, 109]));
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert_eq!(donor.elements(ElementQuery::root())?.len(), 2);
+    drop(donor);
+    assert_eq!(Arc::strong_count(&calls), 1);
+    let mounted = scatter().add(primary)?;
+    assert_eq!(mounted.elements(ElementQuery::root())?.len(), 2);
+    let installed = mounted.read_element(&mounted.element_ref(LayerSlot::Added(0))?)?;
+    let page = Canvas::grid(1, 1)?.panel(0, 0, installed)?;
+    let root = page.element_ref(ElementQuery::root())?;
+    let point = page.element_ref(ElementQuery::children(&root).role(ElementRole::Point))?;
+    assert!(!page.render()?.drawn_element(&point.row_id(52))?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn projected_scientific_layer_keeps_frozen_panel_geometry() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         coordinates::TickGeneration,
