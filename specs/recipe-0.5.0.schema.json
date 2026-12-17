@@ -12107,6 +12107,34 @@
                       }
                     }
                   }
+                },
+                "plot": {
+                  "properties": {
+                    "kind": {
+                      "not": {
+                        "enum": [
+                          "matrix",
+                          "marginal"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "recipe": {
+                  "properties": {
+                    "plot": {
+                      "properties": {
+                        "kind": {
+                          "not": {
+                            "enum": [
+                              "matrix",
+                              "marginal"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -12197,6 +12225,34 @@
                       "properties": {
                         "kind": {
                           "const": "estimate_status"
+                        }
+                      }
+                    }
+                  }
+                },
+                "plot": {
+                  "properties": {
+                    "kind": {
+                      "not": {
+                        "enum": [
+                          "matrix",
+                          "marginal"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "recipe": {
+                  "properties": {
+                    "plot": {
+                      "properties": {
+                        "kind": {
+                          "not": {
+                            "enum": [
+                              "matrix",
+                              "marginal"
+                            ]
+                          }
                         }
                       }
                     }
@@ -39836,6 +39892,98 @@
             }
           ],
           "properties": {
+            "joint": {
+              "additionalProperties": false,
+              "properties": {
+                "draw": {
+                  "$ref": "#/$defs/PanelDraw",
+                  "allOf": [
+                    {
+                      "properties": {
+                        "bind": {
+                          "additionalProperties": {
+                            "enum": [
+                              "x",
+                              "y",
+                              "data"
+                            ]
+                          },
+                          "type": "object"
+                        },
+                        "fields": {
+                          "items": {
+                            "else": {
+                              "properties": {
+                                "values": {
+                                  "$ref": "#/$defs/VectorReference"
+                                }
+                              }
+                            },
+                            "if": {
+                              "properties": {
+                                "kind": {
+                                  "const": "estimate_status"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "plot": {
+                          "properties": {
+                            "kind": {
+                              "not": {
+                                "enum": [
+                                  "matrix",
+                                  "marginal"
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        "recipe": {
+                          "properties": {
+                            "plot": {
+                              "properties": {
+                                "kind": {
+                                  "not": {
+                                    "enum": [
+                                      "matrix",
+                                      "marginal"
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "element_overrides": {
+                  "$ref": "#/$defs/MountedElementOverrides"
+                },
+                "layer_draw_order": {
+                  "$ref": "#/$defs/Vec_LayerSlot"
+                },
+                "local_axis_overrides": {
+                  "$ref": "#/$defs/MountedAxes"
+                },
+                "overlays": {
+                  "$ref": "#/$defs/MountedOverlays"
+                },
+                "removed_layers": {
+                  "$ref": "#/$defs/Vec_LayerSlot"
+                },
+                "theme": {
+                  "$ref": "#/$defs/Option_Theme"
+                }
+              },
+              "required": [
+                "draw"
+              ],
+              "type": "object"
+            },
             "right": {
               "$ref": "#/$defs/MarginalStrip"
             },
@@ -39929,6 +40077,34 @@
                               "properties": {
                                 "kind": {
                                   "const": "estimate_status"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "plot": {
+                          "properties": {
+                            "kind": {
+                              "not": {
+                                "enum": [
+                                  "matrix",
+                                  "marginal"
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        "recipe": {
+                          "properties": {
+                            "plot": {
+                              "properties": {
+                                "kind": {
+                                  "not": {
+                                    "enum": [
+                                      "matrix",
+                                      "marginal"
+                                    ]
+                                  }
                                 }
                               }
                             }
@@ -40050,6 +40226,34 @@
                                 "properties": {
                                   "kind": {
                                     "const": "estimate_status"
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "plot": {
+                            "properties": {
+                              "kind": {
+                                "not": {
+                                  "enum": [
+                                    "matrix",
+                                    "marginal"
+                                  ]
+                                }
+                              }
+                            }
+                          },
+                          "recipe": {
+                            "properties": {
+                              "plot": {
+                                "properties": {
+                                  "kind": {
+                                    "not": {
+                                      "enum": [
+                                        "matrix",
+                                        "marginal"
+                                      ]
+                                    }
                                   }
                                 }
                               }

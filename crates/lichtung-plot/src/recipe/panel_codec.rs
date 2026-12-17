@@ -213,15 +213,43 @@ pub(crate) enum Projection {
 }
 
 impl Projection {
+    pub(crate) fn read(
+        self,
+        item: &Item,
+        path: &str,
+        fallback: Option<&str>,
+        inputs: &mut Inputs,
+        domain: &str,
+    ) -> Result<DrawBlueprint> {
+        let owner = item.get("recipe").unwrap_or(item);
+        if matches!(
+            owner
+                .get("plot")
+                .and_then(|p| p.get("kind"))
+                .and_then(Item::as_str),
+            Some("matrix" | "marginal")
+        ) {
+            return Err(invalid(format!(
+                "{path}.plot: regional draw requires a single scientific area"
+            )));
+        }
+        let draw = DrawBlueprint::read(item, path, fallback, inputs, PanelDomain::Rows(domain))?;
+        draw.require_projection(self, path)?;
+        Ok(draw)
+    }
+
     pub(crate) fn schema(self, ctx: &mut Schema) -> serde_json::Value {
         let roles: &[&str] = match self {
             Self::Value => &["value", "data"],
             Self::Pair => &["x", "y", "data"],
             Self::Either => &["value", "x", "y", "data"],
         };
+        let area = json!({"properties":{"kind":{"not":{"enum":["matrix","marginal"]}}}});
         grammar::with(
             DrawBlueprint::schema(ctx),
             json!({"properties":{
+                "plot":area,
+                "recipe":{"properties":{"plot":area}},
                 "fields":{"items":{
                     "if":{"properties":{"kind":{"const":"estimate_status"}}},
                     "else":{"properties":{"values":DataReference::vector_schema(ctx)}}
@@ -276,7 +304,7 @@ impl DrawBlueprint {
         Ok(Self(DrawSource::Projected { draw, fields }))
     }
 
-    pub(crate) fn require_projection(&self, projection: Projection, path: &str) -> Result<()> {
+    fn require_projection(&self, projection: Projection, path: &str) -> Result<()> {
         if let DrawSource::Projected { draw, .. } = &self.0 {
             for (name, role) in draw.recipe_bindings() {
                 if matches!(

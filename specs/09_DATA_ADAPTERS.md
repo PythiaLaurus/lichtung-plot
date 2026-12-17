@@ -1723,14 +1723,15 @@ mount. Never substitute a captured cell for its producer.
 ### Marginal Full Recipes
 
 A Full `kind="marginal"` Plot keeps the paired `input.xy` measurements.
-Omit `marginal` for two native KDE strips. Otherwise declare `top`, `right`
-or both, each with one logical `draw`. Rebuilding a mounted Plot returns
+Omit `marginal` for native scatter and KDEs. Otherwise declare one or more
+of `joint`, `top`, `right`, each with one logical `draw`. Rebuilding returns
 `RecipeFigure::MappedMarginal` with `PlotKind::Marginal`.
 
-- `plot.marginal.top.draw.plot` (and likewise on Right) is an independent
+- `plot.marginal.joint.draw.plot` (likewise on Top and Right) is an independent
   single-area Full Plot. Its requirements have their own observation domain.
 - `draw.recipe` and `draw.bind` use the [panel projection](#mapped-panels)
-  protocol. `value` selects paired X on Top and paired Y on Right. `data`
+  protocol. Joint provides `x` and `y` in paired order; `value` selects
+  paired X on Top and paired Y on Right. `data`
   selects from that projection, including available Hue, Group and named
   `draw.fields`. Each attached field binds the full parent row domain before
   gathering paired slots. The nested recipe's bindings are private.
@@ -1738,6 +1739,9 @@ or both, each with one logical `draw`. Rebuilding a mounted Plot returns
   without executing it or substituting its last result.
 
 Mount the logical drawing once, then apply physical parent controls.
+The Right child returned by `get_panel` is already transposed. Standalone
+Full capture rejects that physical snapshot; export its parent to retain
+the logical draw and the axis exchange.
 `theme` sets the explicit slot, `theme=false` restores inheritance, and
 omission leaves the producer's theme intact. `local_axis_overrides` target
 the child with `target={kind="each"}`. Ordered `overlays` retain their own

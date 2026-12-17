@@ -14,7 +14,7 @@ use crate::{
     },
     recipe::{
         capture::portable_key,
-        panel_codec::{DrawBlueprint, PanelDomain, Projection},
+        panel_codec::{DrawBlueprint, Projection},
     },
 };
 use toml_edit::{Array, TableLike};
@@ -95,9 +95,7 @@ impl Mark {
             (Some(mark), None) if mark.as_str() == Some("pair") => Ok(Self::Pair),
             (None, Some(item)) => {
                 let path = format!("{path}.draw");
-                let draw =
-                    DrawBlueprint::read(item, &path, fallback, inputs, PanelDomain::Rows(domain))?;
-                draw.require_projection(projection, &path)?;
+                let draw = projection.read(item, &path, fallback, inputs, domain)?;
                 Ok(Self::Draw(Box::new(draw)))
             }
             _ => Err(invalid(format!(

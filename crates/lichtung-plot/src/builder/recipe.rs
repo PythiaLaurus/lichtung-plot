@@ -433,6 +433,7 @@ pub(crate) struct Blueprint {
     binding: Option<String>,
     input: BuildInput,
     configure: ConfigurePlot,
+    strips: Vec<marginal::Strip>,
     matrix: Option<Box<matrix::Plan>>,
 }
 
@@ -780,7 +781,7 @@ impl Blueprint {
                 for note in panel_text_annotations {
                     description.push_panel_annotation(note);
                 }
-                marginal::install(strips, description, resolver)
+                Ok(())
             },
         );
         Ok(Self {
@@ -790,6 +791,7 @@ impl Blueprint {
             binding,
             input,
             configure,
+            strips,
             matrix,
         })
     }
@@ -821,6 +823,7 @@ impl Blueprint {
         let payload = description.payload_mut();
         payload.labels = std::mem::take(&mut payload.labels)
             .with_captured_aliases_from(&resolver.take_captured_labels());
+        marginal::install(self.strips, &mut description, resolver)?;
         if let Some(matrix) = self.matrix {
             matrix.install(&mut description, resolver)?;
         }
