@@ -1267,6 +1267,8 @@ fn linux_standalone_compose_canonical_text_lifecycle_and_zero_discovery_for_froz
         .x(crate::NumericValues::new("x", [1.0, 2.0]))
         .unwrap()
         .y(crate::NumericValues::new("y", [3.0, 4.0]))
+        .unwrap()
+        .transform(Transform2D::figure_px())
         .unwrap();
         let _ = base_v1
             .compose([
@@ -1388,6 +1390,8 @@ fn linux_standalone_compose_canonical_text_lifecycle_and_zero_discovery_for_froz
         .x(crate::NumericValues::new("x", [1.0, 2.0]))
         .unwrap()
         .y(crate::NumericValues::new("y", [3.0, 4.0]))
+        .unwrap()
+        .transform(Transform2D::figure_px())
         .unwrap();
         FONT_DISCOVERY_CALLS.with(|c| c.set(0));
         let comp_cb = base_v1
