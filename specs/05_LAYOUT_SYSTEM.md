@@ -2650,6 +2650,12 @@ slot. A primary layer snapshot contributes only that family's marks and
 projection dependencies, not sibling layers, insets or plot decorations.
 Data roles refer to the actual mounted root. Original source rows remain
 selectable for edits, picking, drawn fragments and text measurements.
+Visual groups in a scientific Layer use iterative traversal for installation,
+declaration readback and edits, axis training, paint capture and release.
+Nesting alone consumes no additional call stack and has no depth limit,
+whether the Layer is mounted directly, placed on a Canvas or floated on a
+Plot. Group-local visibility, range exclusions and coordinate transforms
+apply only to their own branches.
 Replacing a direct root requires the same declaration type and preserves
 the panel address and existing attachment name. An anonymous root stays
 anonymous even when the incoming declaration has a name. The replacement

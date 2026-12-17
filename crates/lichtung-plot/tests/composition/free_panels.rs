@@ -759,6 +759,39 @@ fn bound_layer_slot_does_not_hold_an_unrelated_free_panel() -> lichtung_plot::Re
 }
 
 #[test]
+fn deep_scientific_placement_keeps_edited_rows_pickable() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::ElementEdit, Layer};
+
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| -> lichtung_plot::Result<()> {
+            let mut group = Element::point();
+            for _ in 0..4000 {
+                group = Element::group([group]);
+            }
+            let layer = Layer::new([group])
+                .name("observations")?
+                .x(NumericValues::new("time", [1., 3.]))?
+                .y(NumericValues::new("temperature", [4., 9.]))?;
+            let page = Canvas::free()
+                .size(480, 320)
+                .panel_placement(Pin::boxed(layer, (10., 10., 310., 225.))?)?;
+            let root = page.element_ref("observations")?;
+            let group = page.element_ref(ElementQuery::children(&root))?;
+            let page = page.edit_elements([group.clone()], ElementEdit::visible(true))?;
+            assert_eq!(page.read_element(&root)?.data_roles().len(), 2);
+            let child = page.read_element(&group)?;
+            assert_eq!(child.get_element().unwrap().get_visible(), Some(true));
+            let frame = page.render_for_picking()?;
+            assert!(!frame.output().drawn_element(&group)?.is_empty());
+            assert_eq!(frame.elements().len(), 2);
+            Ok(())
+        })?
+        .join()
+        .unwrap()
+}
+
+#[test]
 fn scientific_placement_uses_one_live_domain_and_emits_each_original_row_once(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{

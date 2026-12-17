@@ -2390,18 +2390,21 @@ fn emit_secondary_axis(
                         .secondary_auto_ranges
                         .get(&sec_axis_ref)
                         .copied()
-                        .or_else(|| {
-                            let slices = [registered.scientific_overlays.as_slice()];
-                            crate::elements::overlay::independent_secondary_auto_bounds(
-                                source,
-                                sec.side(),
-                                axis_index,
-                                &opts.scale,
-                                original_facet,
-                                Some(panel_path),
-                                &slices,
-                            )
-                        })
+                        .map_or_else(
+                            || {
+                                let slices = [registered.scientific_overlays.as_slice()];
+                                crate::elements::overlay::independent_secondary_auto_bounds(
+                                    source,
+                                    sec.side(),
+                                    axis_index,
+                                    &opts.scale,
+                                    original_facet,
+                                    Some(panel_path),
+                                    &slices,
+                                )
+                            },
+                            |range| Ok(Some(range)),
+                        )?
                         .unwrap_or(base_range);
                     (auto, RangeProvenance::Automatic)
                 };

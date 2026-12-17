@@ -1160,11 +1160,70 @@ pub(crate) fn authored_declarations(mut elements: &[Element]) -> impl Iterator<I
         let (el, rest) = elements.split_first()?;
         elements = rest;
         if let ElementKind::Group { children } = &el.kind {
-            siblings.push(rest);
+            if !rest.is_empty() {
+                siblings.push(rest);
+            }
             elements = children;
         }
         Some(el)
     })
+}
+
+/// Preorder with branch-local state. A visitor can skip a whole branch by
+/// returning None. Save only pending siblings, never a copy of the subtree.
+pub(crate) fn visit_authored<'a, S: Copy>(
+    mut elements: &'a [Element],
+    mut state: S,
+    mut visit: impl FnMut(&'a Element, S) -> Result<Option<S>>,
+) -> Result<()> {
+    let mut pending = Vec::new();
+    loop {
+        while let Some((el, rest)) = elements.split_first() {
+            crate::operation::check()?;
+            elements = rest;
+            if let (Some(next), ElementKind::Group { children }) = (visit(el, state)?, &el.kind) {
+                if !rest.is_empty() {
+                    crate::layout::fit::reserve_growth(&mut pending, 1, "authored siblings")?;
+                    pending.push((rest, state));
+                }
+                state = next;
+                elements = children;
+            }
+        }
+        let Some(saved) = pending.pop() else {
+            return Ok(());
+        };
+        (elements, state) = saved;
+    }
+}
+
+/// Visit a declaration before taking its (possibly edited) children.
+/// Marker prototypes are not declarations in the enclosing layer.
+pub(crate) fn visit_authored_mut(
+    mut elements: &mut [Element],
+    mut visit: impl FnMut(&mut Element) -> Result<()>,
+) -> Result<()> {
+    let mut pending = Vec::new();
+    loop {
+        let Some((el, rest)) = elements.split_first_mut() else {
+            let Some(saved) = pending.pop() else {
+                return Ok(());
+            };
+            elements = saved;
+            continue;
+        };
+        crate::operation::check()?;
+        visit(el)?;
+        if let ElementKind::Group { children } = &mut el.kind {
+            if !rest.is_empty() {
+                crate::layout::fit::reserve_growth(&mut pending, 1, "authored siblings")?;
+                pending.push(rest);
+            }
+            elements = children;
+        } else {
+            elements = rest;
+        }
+    }
 }
 
 fn collect_element_subtree_ids(el: &Element, out: &mut HashSet<InstanceId>) {
@@ -1189,20 +1248,32 @@ fn collect_added_content_subtree_ids(
     }
 }
 
-fn find_element_path_by_id(elements: &[Element], id: &InstanceId, prefix: &mut Vec<usize>) -> bool {
-    for (idx, el) in elements.iter().enumerate() {
-        prefix.push(idx);
-        if &el.id == id {
-            return true;
-        }
-        if let ElementKind::Group { children } = &el.kind {
-            if find_element_path_by_id(children, id, prefix) {
-                return true;
+fn find_element_path_by_id(elements: &[Element], id: &InstanceId) -> Result<Vec<usize>> {
+    let mut path = Vec::new();
+    let mut parents = Vec::new();
+    let mut siblings = elements.iter().enumerate();
+    loop {
+        if let Some((index, el)) = siblings.next() {
+            crate::operation::check()?;
+            if &el.id == id {
+                crate::layout::fit::reserve_growth(&mut path, 1, "authored path")?;
+                path.push(index);
+                return Ok(path);
             }
+            if let ElementKind::Group { children } = &el.kind {
+                crate::layout::fit::reserve_growth(&mut path, 1, "authored path")?;
+                crate::layout::fit::reserve_growth(&mut parents, 1, "authored parents")?;
+                path.push(index);
+                parents.push(siblings);
+                siblings = children.iter().enumerate();
+            }
+        } else if let Some(saved) = parents.pop() {
+            siblings = saved;
+            path.pop();
+        } else {
+            return Ok(path);
         }
-        prefix.pop();
     }
-    false
 }
 
 impl ElementScope<'_> {
@@ -1568,16 +1639,12 @@ pub(crate) fn resolve_ref(
                             }
                             return Err(stale_ref_error(reference));
                         }
-                        let mut path = Vec::new();
-                        if let Some(super::PanelRoot::Component(root)) = &desc.panel_root {
-                            path = root.index.layer_path(layer, reference)?;
+                        let path = if let Some(super::PanelRoot::Component(root)) = &desc.panel_root
+                        {
+                            root.index.layer_path(layer, reference)?
                         } else {
-                            find_element_path_by_id(
-                                &layer.elements,
-                                reference.instance(),
-                                &mut path,
-                            );
-                        }
+                            find_element_path_by_id(&layer.elements, reference.instance())?
+                        };
                         if !path.is_empty() {
                             let expected_parent = if path.len() == 1 {
                                 &layer.id
@@ -3701,22 +3768,23 @@ fn apply_local_record_to_snapshot_element(
 }
 
 fn apply_snapshot_element_overrides(
-    el: &mut Element,
-    overrides: &std::collections::HashMap<OverrideKey, LocalEditRecord>,
+    elements: &mut [Element],
+    overrides: &HashMap<OverrideKey, LocalEditRecord>,
     default_theme: Option<&crate::theme::ResolvedTheme>,
-) {
-    if let Some(rec) = overrides.get(&OverrideKey {
-        instance: el.id.clone(),
-        occurrence: None,
-        selection: None,
-    }) {
-        apply_local_record_to_snapshot_element(el, rec, default_theme);
+) -> Result<()> {
+    if overrides.is_empty() {
+        return Ok(());
     }
-    if let ElementKind::Group { children } = &mut el.kind {
-        for child in children {
-            apply_snapshot_element_overrides(child, overrides, default_theme);
+    visit_authored_mut(elements, |el| {
+        if let Some(rec) = overrides.get(&OverrideKey {
+            instance: el.id.clone(),
+            occurrence: None,
+            selection: None,
+        }) {
+            apply_local_record_to_snapshot_element(el, rec, default_theme);
         }
-    }
+        Ok(())
+    })
 }
 
 fn primary_child_data(
@@ -4110,7 +4178,7 @@ pub(crate) fn read_element(
             let mut cloned = desc.payload.added_layers[vec_index]
                 .as_authored()
                 .expect("authored layer entry")
-                .clone();
+                .try_snapshot()?;
             let resolved_theme = (!desc.payload.element_overrides.is_empty())
                 .then(|| desc.resolve_theme().ok())
                 .flatten();
@@ -4132,13 +4200,11 @@ pub(crate) fn read_element(
                     apply_local_record_to_snapshot_element(child, rec, resolved_theme.as_ref());
                 }
             }
-            for child in &mut cloned.elements {
-                apply_snapshot_element_overrides(
-                    child,
-                    &desc.payload.element_overrides,
-                    resolved_theme.as_ref(),
-                );
-            }
+            apply_snapshot_element_overrides(
+                &mut cloned.elements,
+                &desc.payload.element_overrides,
+                resolved_theme.as_ref(),
+            )?;
             cloned.from_read_element = true;
             Ok(ElementSnapshot::Layer(Layer {
                 declaration: LayerDeclaration::Authored(Box::new(cloned)),
@@ -4314,30 +4380,33 @@ pub(crate) fn read_element(
                 .expect("authored layer entry");
             let mut el = element_at_path(layer, path)
                 .expect("resolved element")
-                .clone();
+                .try_snapshot()?;
             // Check non-isolated ancestor groups: inherit transform/clip, and detect
             // isolated multi-sibling blend coupling that prevents lossless extraction.
             let mut dependency_error = None;
             let mut inherited_transform = None;
-            for depth in 1..path.len() {
-                if let Some(anc) = element_at_path(layer, &path[..depth]) {
-                    let is_isolated_blend = anc
-                        .blend
-                        .is_some_and(|b| b != crate::style::BlendMode::Normal)
-                        || anc.isolation == Some(crate::style::Isolation::Isolate);
-                    let multi_sibling = matches!(&anc.kind, ElementKind::Group { children: kids } if kids.len() > 1);
-                    if is_isolated_blend && multi_sibling {
-                        dependency_error = Some(
+            let mut siblings = layer.elements.as_slice();
+            for &index in &path[..path.len() - 1] {
+                crate::operation::check()?;
+                let anc = &siblings[index];
+                siblings = anc.get_elements().expect("resolved ancestor group");
+                let is_isolated_blend = anc
+                    .blend
+                    .is_some_and(|b| b != crate::style::BlendMode::Normal)
+                    || anc.isolation == Some(crate::style::Isolation::Isolate);
+                let multi_sibling =
+                    matches!(&anc.kind, ElementKind::Group { children: kids } if kids.len() > 1);
+                if is_isolated_blend && multi_sibling {
+                    dependency_error = Some(
                             "element belongs to an isolated/blended multi-sibling Group and cannot be extracted independently without breaking compositing; read the owning Group or Layer instead"
                                 .to_owned(),
                         );
-                        break;
-                    }
-                    // A complete inner transform replaces the outer frame.
-                    inherited_transform = anc.get_transform().or(inherited_transform);
-                    if el.clip.is_none() {
-                        el.clip.clone_from(&anc.clip);
-                    }
+                    break;
+                }
+                // A complete inner transform replaces the outer frame.
+                inherited_transform = anc.get_transform().or(inherited_transform);
+                if el.clip.is_none() {
+                    el.clip.clone_from(&anc.clip);
                 }
             }
             if el.transform.is_none() {
@@ -4347,10 +4416,10 @@ pub(crate) fn read_element(
                 .then(|| desc.resolve_theme().ok())
                 .flatten();
             apply_snapshot_element_overrides(
-                &mut el,
+                std::slice::from_mut(&mut el),
                 &desc.payload.element_overrides,
                 resolved_theme.as_ref(),
-            );
+            )?;
             let owner = ElementScope {
                 root,
                 ancestors,
@@ -4362,13 +4431,12 @@ pub(crate) fn read_element(
             let data_values = authored_layer_data(layer, &owner);
             let props = element_properties_resolved(desc, placement, &target, &canonical);
             let bindings = || AuthoredLayer {
-                elements: Vec::new(),
                 name: None,
                 facet_target: None,
                 split: None,
                 split_col: None,
                 from_read_element: true,
-                ..layer.clone()
+                ..layer.clone_with_elements(Vec::new())
             };
             // Reading a succession of leaves must not clone all their siblings
             // for every closed environment.
@@ -5638,8 +5706,8 @@ pub(crate) fn apply_authored_root_edit(
         .as_authored()
         .expect("authored layer entry");
     if let Some(el) = authored_field_plan(layer).delegates.get(&edit.field) {
-        let mut path = Vec::new();
-        if !find_element_path_by_id(&layer.elements, &el.id, &mut path) {
+        let path = find_element_path_by_id(&layer.elements, &el.id)?;
+        if path.is_empty() {
             return Err(Error::Data("missing delegated authored element".into()));
         }
         return apply_authored_element_edit(desc, vec_index, &path, edit);
@@ -7218,7 +7286,7 @@ pub(crate) fn remove_elements(
                 continue;
             };
             let had_any = !layer.elements.is_empty();
-            prune_elements_by_id(&mut layer.elements, &remove_element_ids);
+            prune_elements_by_id(&mut layer.elements, &remove_element_ids)?;
             if had_any && layer.elements.is_empty() {
                 return Err(Error::Data(
                     "cannot remove the last element from an authored Layer; remove the Layer itself instead"
@@ -7245,13 +7313,14 @@ pub(crate) fn remove_elements(
     Ok(())
 }
 
-fn prune_elements_by_id(list: &mut Vec<Element>, remove: &HashSet<InstanceId>) {
+fn prune_elements_by_id(list: &mut Vec<Element>, remove: &HashSet<InstanceId>) -> Result<()> {
     list.retain(|el| !remove.contains(&el.id));
-    for el in list {
+    visit_authored_mut(list, |el| {
         if let ElementKind::Group { children } = &mut el.kind {
-            prune_elements_by_id(children, remove);
+            children.retain(|child| !remove.contains(&child.id));
         }
-    }
+        Ok(())
+    })
 }
 
 // ── Per-row override resolution helper for renderers ─────────────────────────

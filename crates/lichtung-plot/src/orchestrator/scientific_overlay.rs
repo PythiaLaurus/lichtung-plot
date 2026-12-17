@@ -1231,7 +1231,7 @@ pub(crate) fn populate_secondary_auto_ranges(
                         facet_cell,
                         Some(&panel_path),
                         &[&panel.scientific_overlays],
-                    ) {
+                    )? {
                         opts.scale.validate_observations(raw)?;
                     }
                 }
@@ -1266,7 +1266,7 @@ pub(crate) fn populate_secondary_auto_ranges(
                 facet_cell,
                 Some(&panel_path),
                 &overlay_slices,
-            ) {
+            )? {
                 map.try_reserve(1)
                     .map_err(|error| Error::Render(format!("secondary bounds: {error}").into()))?;
                 map.insert(axis, bounds);
@@ -1348,14 +1348,13 @@ fn build_overlay_projection(
     sci: &ScientificLayer,
     registered: &PlotRegistration<'_>,
 ) -> Result<Projection> {
-    let resolve_axis = |assigned: Option<&AxisRef>,
-                        horizontal: bool|
-     -> (
+    type ProjectedAxis = (
         (f64, f64),
         AxisScale,
         bool,
         Vec<crate::coordinates::AxisInterval>,
-    ) {
+    );
+    let resolve_axis = |assigned: Option<&AxisRef>, horizontal: bool| -> Result<ProjectedAxis> {
         let default = if horizontal {
             (
                 host_proj.x_range(),
@@ -1372,7 +1371,7 @@ fn build_overlay_projection(
             )
         };
         let Some(axis @ AxisRef::Secondary { side, index }) = assigned else {
-            return default;
+            return Ok(default);
         };
         let Some(base_sec) = host_source
             .secondary_axes_spec()
@@ -1380,15 +1379,15 @@ fn build_overlay_projection(
             .filter(|s| s.side() == *side)
             .nth(*index)
         else {
-            return default;
+            return Ok(default);
         };
         let Ok(sec) =
             host_source.effective_secondary_axis(base_sec, *index, facet_cell, active_panel)
         else {
-            return default;
+            return Ok(default);
         };
         if !matches!(sec.kind(), SecondaryAxisKind::Independent) {
-            return default;
+            return Ok(default);
         }
         let opts = sec.get_options();
         let side_idx = usize::from(!horizontal);
@@ -1408,30 +1407,33 @@ fn build_overlay_projection(
             })
             .or(opts.window)
             .or_else(|| host_registered.secondary_auto_ranges.get(axis).copied())
-            .or_else(|| {
-                let slices = [host_registered.scientific_overlays.as_slice()];
-                independent_secondary_auto_bounds(
-                    host_source,
-                    *side,
-                    *index,
-                    &opts.scale,
-                    facet_cell,
-                    Some(active_panel),
-                    &slices,
-                )
-            })
+            .map_or_else(
+                || {
+                    let slices = [host_registered.scientific_overlays.as_slice()];
+                    independent_secondary_auto_bounds(
+                        host_source,
+                        *side,
+                        *index,
+                        &opts.scale,
+                        facet_cell,
+                        Some(active_panel),
+                        &slices,
+                    )
+                },
+                |range| Ok(Some(range)),
+            )?
             .or(src_fallback)
             .unwrap_or(default.0);
-        (
+        Ok((
             range,
             opts.scale.clone(),
             opts.reversed,
             opts.breaks.clone(),
-        )
+        ))
     };
 
-    let (x_range, x_scale, x_rev, x_breaks) = resolve_axis(sci.x_axis.as_ref(), true);
-    let (y_range, y_scale, y_rev, y_breaks) = resolve_axis(sci.y_axis.as_ref(), false);
+    let (x_range, x_scale, x_rev, x_breaks) = resolve_axis(sci.x_axis.as_ref(), true)?;
+    let (y_range, y_scale, y_rev, y_breaks) = resolve_axis(sci.y_axis.as_ref(), false)?;
     let mut proj = Projection::new(x_range, y_range, host_proj.pixel_box()).with_axis_transforms(
         x_scale,
         y_scale,

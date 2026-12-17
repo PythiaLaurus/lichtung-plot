@@ -250,7 +250,7 @@ impl<'a> NativeLayers<'a> {
                     overrides,
                     cell.map(|_| panel),
                     theme,
-                );
+                )?;
                 (Cow::Owned(patched), group)
             };
             layers.insert(

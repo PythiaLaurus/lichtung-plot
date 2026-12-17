@@ -1525,7 +1525,7 @@ fn prepare(
                     active_facet,
                     scientific_overlays,
                     &mut ranges[0],
-                );
+                )?;
             }
             if !temporal_y && windows[1].is_none() {
                 extend_range_with_guides(
@@ -1534,7 +1534,7 @@ fn prepare(
                     active_facet,
                     scientific_overlays,
                     &mut ranges[1],
-                );
+                )?;
             }
             [
                 if temporal_x {
@@ -1576,7 +1576,7 @@ fn prepare(
                     active_facet,
                     scientific_overlays,
                     &mut ranges[0],
-                );
+                )?;
             }
             if !temporal_y && windows[1].is_none() {
                 extend_range_with_guides(
@@ -1585,7 +1585,7 @@ fn prepare(
                     active_facet,
                     scientific_overlays,
                     &mut ranges[1],
-                );
+                )?;
             }
             [
                 windows[0].unwrap_or(ranges[0]),
@@ -1806,7 +1806,7 @@ fn prepare(
                         scientific_overlays,
                         OverlayBounds::Observed,
                         &mut observed,
-                    );
+                    )?;
                     if let Some(range) = observed {
                         specs[side].scale.validate_observations(range)?;
                     }
@@ -1822,7 +1822,7 @@ fn prepare(
                     active_facet,
                     scientific_overlays,
                     levels,
-                );
+                )?;
                 if levels.len() > before {
                     #[expect(
                         clippy::cast_precision_loss,
@@ -1853,7 +1853,7 @@ fn prepare(
                     scientific_overlays,
                     OverlayBounds::Automatic,
                     &mut acc,
-                );
+                )?;
                 if let Some((lo, hi)) = acc {
                     let prev = ranges[side];
                     let new_lo = prev.0.min(lo);
@@ -2046,7 +2046,7 @@ pub(crate) fn extend_range_with_guides(
     facet_cell: Option<&crate::layout::FacetCell>,
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     range: &mut (f64, f64),
-) {
+) -> crate::Result<()> {
     use crate::elements::{GuideGeometry, GuideRangeEffect, InfiniteLineSpec};
     let mut include = |value: f64| {
         if value.is_finite() {
@@ -2099,11 +2099,12 @@ pub(crate) fn extend_range_with_guides(
         scientific_overlays,
         OverlayBounds::Automatic,
         &mut acc,
-    );
+    )?;
     if let Some((lo, hi)) = acc {
         include(lo);
         include(hi);
     }
+    Ok(())
 }
 
 fn collect_added_layer_numeric_bounds(
@@ -2113,7 +2114,7 @@ fn collect_added_layer_numeric_bounds(
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     kind: OverlayBounds,
     acc: &mut Option<(f64, f64)>,
-) {
+) -> crate::Result<()> {
     let default_path = crate::layout::PanelPath::root();
     let active_path = facet_cell.map(|c| crate::layout::PanelPath::root().facet(c.clone()));
     let path_ref = active_path.as_ref().unwrap_or(&default_path);
@@ -2151,7 +2152,7 @@ fn collect_added_layer_numeric_bounds(
         match content {
             crate::builder::AddedLayerContent::Authored(layer) => {
                 let row_mask = layer.row_mask(facet_cell);
-                layer.axis_numeric_bounds_masked(is_x, row_mask.as_deref(), acc);
+                layer.axis_numeric_bounds_for_axis(is_x, None, row_mask.as_deref(), acc)?;
             }
             crate::builder::AddedLayerContent::Scientific(_) => {
                 if let Some(ov) = crate::orchestrator::scientific_overlay::find_prepared_overlay(
@@ -2165,6 +2166,7 @@ fn collect_added_layer_numeric_bounds(
             }
         }
     }
+    Ok(())
 }
 
 fn collect_added_layer_categories(
@@ -2173,7 +2175,7 @@ fn collect_added_layer_categories(
     facet_cell: Option<&crate::layout::FacetCell>,
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     out: &mut Vec<CategoryEntry>,
-) {
+) -> crate::Result<()> {
     let default_path = crate::layout::PanelPath::root();
     let active_path = facet_cell.map(|c| crate::layout::PanelPath::root().facet(c.clone()));
     let path_ref = active_path.as_ref().unwrap_or(&default_path);
@@ -2216,12 +2218,12 @@ fn collect_added_layer_categories(
                 } else {
                     crate::coordinates::AxisRef::Y
                 };
-                let _ = layer.visit_axis_values(is_x, &target_axis, |col, include_bounds| {
+                layer.visit_axis_values(is_x, &target_axis, |col, include_bounds| {
                     if include_bounds {
                         push_authored_axis_categories(chart, Some(col), row_mask.as_deref(), out);
                     }
                     Ok(())
-                });
+                })?;
             }
             crate::builder::AddedLayerContent::Scientific(_) => {
                 if let Some(src_cats) =
@@ -2238,4 +2240,5 @@ fn collect_added_layer_categories(
             }
         }
     }
+    Ok(())
 }

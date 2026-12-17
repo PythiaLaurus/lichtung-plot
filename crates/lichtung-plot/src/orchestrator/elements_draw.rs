@@ -200,21 +200,24 @@ impl AuthoredElementsSnapshot {
                                 .and_then(|ctx| ctx.registered.secondary_auto_ranges.get(axis))
                                 .copied()
                         })
-                        .or_else(|| {
-                            let overlay_slice = host_context.map_or(&[][..], |ctx| {
-                                ctx.registered.scientific_overlays.as_slice()
-                            });
-                            let slices = [overlay_slice];
-                            crate::elements::overlay::independent_secondary_auto_bounds(
-                                source,
-                                *side,
-                                *index,
-                                &opts.scale,
-                                facet_cell,
-                                Some(active_panel),
-                                &slices,
-                            )
-                        })
+                        .map_or_else(
+                            || {
+                                let overlay_slice = host_context.map_or(&[][..], |ctx| {
+                                    ctx.registered.scientific_overlays.as_slice()
+                                });
+                                let slices = [overlay_slice];
+                                crate::elements::overlay::independent_secondary_auto_bounds(
+                                    source,
+                                    *side,
+                                    *index,
+                                    &opts.scale,
+                                    facet_cell,
+                                    Some(active_panel),
+                                    &slices,
+                                )
+                            },
+                            |range| Ok(Some(range)),
+                        )?
                         .unwrap_or_else(|| {
                             if horiz {
                                 projection.x_range()
@@ -338,7 +341,7 @@ impl AuthoredElementsSnapshot {
                 crate::builder::AddedLayerContent::Authored(layer) => layer.as_ref(),
             };
             let owned_layer;
-            let mut layer_group: Option<(f64, BlendMode, Isolation)> = None;
+            let mut layer_group: Option<LayerComposite> = None;
             let layer = if let Some(view) = lines.carriers.get(raw_layer) {
                 layer_group = view.group;
                 view.layer.as_ref()
@@ -351,7 +354,7 @@ impl AuthoredElementsSnapshot {
                     &source.payload.element_overrides,
                     occ,
                     theme,
-                );
+                )?;
                 layer_group = grp;
                 owned_layer = patched;
                 &owned_layer
@@ -1893,7 +1896,7 @@ pub(crate) fn collect_plot_authored_layer_text_requirements(
                     &source.payload.element_overrides,
                     occ,
                     theme,
-                );
+                )?;
                 owned_layer = patched;
                 &owned_layer
             };
@@ -2751,7 +2754,7 @@ fn prepare_standalone_authored_layer(
                 &host.payload.element_overrides,
                 None,
                 resolved_theme,
-            );
+            )?;
             layer = &patched;
             members = MemberOverrides::new(host, None);
         }
@@ -3128,11 +3131,6 @@ fn apply_authored_element_override(
         }
     }
     apply_authored_record(el, &rec, theme);
-    if let ElementKind::Group { children } = &mut el.kind {
-        for c in children {
-            apply_authored_element_override(c, overrides, occ, theme);
-        }
-    }
 }
 
 /// Resolve only the edited leaf, against the actual theme of this operation.
@@ -3284,6 +3282,8 @@ fn apply_authored_record(
     }
 }
 
+type LayerComposite = (f64, BlendMode, Isolation);
+
 fn apply_authored_layer_overrides(
     layer: &AuthoredLayer,
     overrides: &std::collections::HashMap<
@@ -3292,8 +3292,8 @@ fn apply_authored_layer_overrides(
     >,
     occ: Option<&crate::layout::PanelPath>,
     theme: &ResolvedTheme,
-) -> (AuthoredLayer, Option<(f64, BlendMode, Isolation)>) {
-    let mut out = layer.clone();
+) -> Result<(AuthoredLayer, Option<LayerComposite>)> {
+    let mut out = layer.try_snapshot()?;
     let mut lrec = crate::elements::model::LocalEditRecord::default();
     if let Some(r) = overrides.get(&crate::elements::model::OverrideKey {
         instance: layer.id.clone(),
@@ -3347,9 +3347,12 @@ fn apply_authored_layer_overrides(
                 el.anchor = Some(anc);
             }
         }
-        apply_authored_element_override(el, overrides, occ, theme);
     }
-    (out, grp)
+    crate::elements::ops::visit_authored_mut(&mut out.elements, |el| {
+        apply_authored_element_override(el, overrides, occ, theme);
+        Ok(())
+    })?;
+    Ok((out, grp))
 }
 
 type PickSpanTuple = (usize, usize, Option<usize>, Option<usize>, Option<u32>);
