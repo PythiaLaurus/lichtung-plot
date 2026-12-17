@@ -229,31 +229,6 @@ impl crate::orchestrator::registration::BaseAxisRef<'_> {
         self.numeric_probe_on(theme, numeric, axis_side)
     }
 
-    pub(crate) fn numeric_probe_with(
-        self,
-        theme: &crate::text::TextRequestContext<'_, '_>,
-        numeric: crate::numeric::source::NumericBinding<'_>,
-        authored: &crate::layout::AuthoredAxisSpec,
-    ) -> Result<Option<crate::numeric::set::FormattedSet>, Error> {
-        let (AxisSlot::Pair(axis_side) | AxisSlot::MarginalCentral(axis_side)) =
-            self.source.witness.slot
-        else {
-            unreachable!("numeric coordinate source")
-        };
-        if authored.exact_ticks.is_some()
-            || self.source.categories.is_some()
-            || self.source.temporal.is_some()
-        {
-            return Ok(None);
-        }
-        let Some(request) =
-            crate::numeric::source::AxisRequest::base_authored(numeric, self, axis_side, authored)?
-        else {
-            return Ok(None);
-        };
-        request.numeric_probe(theme)
-    }
-
     pub(crate) fn numeric_probe_on(
         self,
         theme: &crate::text::TextRequestContext<'_, '_>,
@@ -266,6 +241,15 @@ impl crate::orchestrator::registration::BaseAxisRef<'_> {
         {
             return Ok(None);
         }
+        let numeric = if let Some(group) = self.source.tick_group() {
+            crate::numeric::source::NumericBinding::shared(
+                &numeric.operation.root_identity(),
+                numeric.operation,
+                &group.owner,
+            )?
+        } else {
+            numeric
+        };
         let Some(request) = crate::numeric::source::AxisRequest::base(numeric, self, axis_side)?
         else {
             return Ok(None);
@@ -523,6 +507,7 @@ struct ReferenceAxisConfig<'a, 'src> {
     estimate_fallback: Option<(f64, f64)>,
     // Only range-group members defer numeric tick bounds to the parent.
     grouped: [bool; 2],
+    local: [Option<&'a crate::layout::AuthoredAxisSpec>; 2],
     labels: Option<&'a crate::formatting::Labels>,
     scientific_overlays:
         &'a [crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'src>],
@@ -549,7 +534,18 @@ pub(crate) fn prepare_panel_axes(
             _ => {}
         }
     }
+    let local = std::array::from_fn(|side| {
+        if !grouped[side] || source.local_axis_overrides_spec().is_empty() {
+            return None;
+        }
+        let (spec, _, visible, touched) =
+            source.effective_primary_axis_spec(side, None, &panel.scope.panel_path());
+        touched.then(|| Box::new((spec, visible)))
+    });
     let config = ReferenceAxisConfig {
+        local: local
+            .each_ref()
+            .map(|edit| edit.as_ref().map(|pair| &pair.0)),
         grouped,
         labels: Some(&panel.policy.labels),
         scientific_overlays: &panel.scientific_overlays,
@@ -560,7 +556,7 @@ pub(crate) fn prepare_panel_axes(
         ],
         ..ReferenceAxisConfig::default()
     };
-    let axes = prepare(
+    let mut axes = prepare(
         source,
         &panel.scope.id,
         None,
@@ -568,6 +564,14 @@ pub(crate) fn prepare_panel_axes(
         Some(config),
         panel.axes.take(),
     )?;
+    for (side, edit) in local.into_iter().enumerate() {
+        if grouped[side] {
+            axes.sources_mut()[side]
+                .canvas
+                .get_or_insert_default()
+                .local = edit;
+        }
+    }
     panel.axes = Some(axes);
     Ok(())
 }
@@ -1487,10 +1491,13 @@ fn prepare(
         .as_ref()
         .map_or([None, None], |config| config.temporal_axes);
     let reference = reference_config.as_ref().and(family);
-    let x_window = chart
-        .x_axis_spec()
-        .window
-        .map(crate::layout::RawWindow::pair);
+    let specs = [0, 1].map(|side| {
+        reference_config
+            .as_ref()
+            .and_then(|config| config.local[side])
+            .unwrap_or_else(|| [chart.x_axis_spec(), chart.y_axis_spec()][side])
+    });
+    let x_window = specs[0].window.map(crate::layout::RawWindow::pair);
     let mut categories: [Option<Vec<CategoryEntry>>; 2] = [None, None];
     let mut ranges = match chart.kind() {
         PlotKind::Drawing => {
@@ -1504,7 +1511,7 @@ fn prepare(
             categories = [marks.x_categories.clone(), marks.y_categories.clone()];
             [
                 x_window.unwrap_or_else(|| marks.x_range.unwrap_or((0.0, 1.0))),
-                chart.y_axis_spec().window.map_or_else(
+                specs[1].window.map_or_else(
                     || marks.y_range.unwrap_or((0.0, 1.0)),
                     crate::layout::RawWindow::pair,
                 ),
@@ -1514,11 +1521,9 @@ fn prepare(
             marks!(family, PreparedFamily::Regression(marks) => marks, "Regression axes require prepared semantics");
             let ranges = prepared_axes.as_ref().expect("prepared Regression axes").ranges();
             [
-                chart
-                    .x_axis_spec()
+                specs[0]
                     .window.map_or(ranges[0], crate::layout::RawWindow::pair),
-                chart
-                    .y_axis_spec()
+                specs[1]
                     .window.map_or(ranges[1], crate::layout::RawWindow::pair),
             ]
         }
@@ -1546,9 +1551,9 @@ fn prepare(
                     &mut ranges[1],
                 );
             }
-            let x_scale = &chart.x_axis_spec().scale;
-            let y_scale = &chart.y_axis_spec().scale;
-            let y_window = chart.y_axis_spec().window.map(crate::layout::RawWindow::pair);
+            let x_scale = &specs[0].scale;
+            let y_scale = &specs[1].scale;
+            let y_window = specs[1].window.map(crate::layout::RawWindow::pair);
             [
                 if temporal_x {
                     ranges[0]
@@ -1576,11 +1581,9 @@ fn prepare(
             marks!(family, PreparedFamily::Histogram(marks) => marks, "Histogram axes require prepared semantics");
             let ranges = prepared_axes.as_ref().expect("prepared Histogram axes").ranges();
             [
-                chart
-                    .x_axis_spec()
+                specs[0]
                     .window.map_or(ranges[0], crate::layout::RawWindow::pair),
-                chart
-                    .y_axis_spec()
+                specs[1]
                     .window.map_or(ranges[1], crate::layout::RawWindow::pair),
             ]
         }
@@ -1619,15 +1622,14 @@ fn prepare(
                     win
                 } else if categories[0].is_none()
                     && !temporal_x
-                    && chart.x_axis_spec().scale.is_nonlinear()
+                    && specs[0].scale.is_nonlinear()
                 {
-                    let _ = chart.x_axis_spec().scale.validate_range(ranges[0], "x-axis")?;
+                    let _ = specs[0].scale.validate_range(ranges[0], "x-axis")?;
                     ranges[0]
                 } else {
                     ranges[0]
                 },
-                chart
-                    .y_axis_spec()
+                specs[1]
                     .window
                     .map_or(ranges[1], crate::layout::RawWindow::pair),
             ]
@@ -1658,9 +1660,9 @@ fn prepare(
             let values = crate::layout::anchored_auto_range(
                 range,
                 (if horizontal {
-                    chart.x_axis_spec()
+                    specs[0]
                 } else {
-                    chart.y_axis_spec()
+                    specs[1]
                 }).window.map(crate::layout::RawWindow::pair),
                 0.0,
             )?;
@@ -1686,7 +1688,7 @@ fn prepare(
             categories[0] = Some(levels);
             [
                 slots,
-                crate::layout::continuous_auto_range(values, chart.y_axis_spec().window.map(crate::layout::RawWindow::pair))?,
+                crate::layout::continuous_auto_range(values, specs[1].window.map(crate::layout::RawWindow::pair))?,
             ]
         }
         PlotKind::Dumbbell => {
@@ -1705,7 +1707,7 @@ fn prepare(
             [
                 crate::layout::continuous_auto_range(
                     marks.range,
-                    chart.x_axis_spec().window.map(crate::layout::RawWindow::pair),
+                    specs[0].window.map(crate::layout::RawWindow::pair),
                 )?,
                 slots,
             ]
@@ -1745,7 +1747,7 @@ fn prepare(
                 slots,
                 crate::layout::continuous_auto_range(
                     marks.range,
-                    chart.y_axis_spec().window.map(crate::layout::RawWindow::pair),
+                    specs[1].window.map(crate::layout::RawWindow::pair),
                 )?,
             ]
         }
@@ -1760,14 +1762,13 @@ fn prepare(
                     .take()
                     .expect("prepared Beeswarm categories"),
             );
-            let slots = chart
-                .y_axis_spec()
+            let slots = specs[1]
                 .window.map_or((0.0, levels.len() as f64), crate::layout::RawWindow::pair);
             categories[1] = Some(levels);
             [
                 crate::layout::continuous_auto_range(
                     marks.x_data,
-                    chart.x_axis_spec().window.map(crate::layout::RawWindow::pair),
+                    specs[0].window.map(crate::layout::RawWindow::pair),
                 )?,
                 slots,
             ]
@@ -1783,14 +1784,13 @@ fn prepare(
                     .take()
                     .expect("prepared Waterfall categories"),
             );
-            let slots = chart
-                .y_axis_spec()
+            let slots = specs[1]
                 .window.map_or((0.0, levels.len() as f64), crate::layout::RawWindow::pair);
             categories[1] = Some(levels);
             [
                 crate::layout::continuous_auto_range(
                     marks.range,
-                    chart.x_axis_spec().window.map(crate::layout::RawWindow::pair),
+                    specs[0].window.map(crate::layout::RawWindow::pair),
                 )?,
                 slots,
             ]
@@ -1825,7 +1825,6 @@ fn prepare(
     } = reference_config.unwrap_or_default();
     let logarithmic =
         chart.kind() == PlotKind::Forest && chart.axis_scale_spec() == AxisScale::Log10;
-    let specs = [chart.x_axis_spec(), chart.y_axis_spec()];
     let provenance = specs.map(|spec| {
         if spec.window.is_some() || spec.temporal_window.is_some() {
             crate::layout::RangeProvenance::Configured
@@ -2025,6 +2024,7 @@ fn prepare(
     let mut axes = prepared_axes.unwrap_or_else(|| {
         PreparedAxesOwner::Pair(PreparedAxes {
             sources: std::array::from_fn(|side| PreparedAxisSource {
+                canvas: None,
                 witness: AxisSourceWitness {
                     plot_id: plot_id.clone(),
                     slot: AxisSlot::Pair(if side == 0 {

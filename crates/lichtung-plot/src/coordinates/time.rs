@@ -1152,6 +1152,33 @@ impl TimeTicks {
         self
     }
 
+    /// A locator, timezone and format can come from different members.
+    pub(crate) fn merge_shared(&mut self, other: &Self, context: &str) -> Result<()> {
+        if !other.automatic_locator() {
+            if !self.automatic_locator() && self.kind != other.kind {
+                return Err(Error::Data(
+                    format!("{context}: conflicting explicit time locators").into(),
+                ));
+            }
+            self.kind = other.kind.clone();
+        }
+        if let Some(zone) = &other.zone {
+            if self.zone.get_or_insert_with(|| zone.clone()) != zone {
+                return Err(Error::Data(
+                    format!("{context}: conflicting explicit time zones").into(),
+                ));
+            }
+        }
+        if let Some(format) = &other.format {
+            if self.format.get_or_insert_with(|| format.clone()) != format {
+                return Err(Error::Data(
+                    format!("{context}: conflicting explicit time formats").into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) const fn automatic_locator(&self) -> bool {
         matches!(self.kind, TimeTickKind::Automatic)
     }

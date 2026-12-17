@@ -82,8 +82,11 @@ pub(crate) struct CanvasHeaderSource {
     pub(crate) declaration: usize,
 }
 
-pub(crate) type CanvasSecondaryRangeEntry = (crate::coordinates::AxisRef, (f64, f64));
-pub(crate) type CanvasSecondaryRangeList = Vec<CanvasSecondaryRangeEntry>;
+pub(crate) type CanvasSecondaryRangeList = std::collections::HashMap<
+    crate::coordinates::AxisRef,
+    crate::orchestrator::assignment::SharedSecondaryRange,
+>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PreparedGridLineSource {
     Standalone,
@@ -110,11 +113,6 @@ pub(crate) struct PreparedCanvasTopology {
         Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
     pub(crate) secondary_tick_groups:
         Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
-    /// Direct actual slot/axis lookup for mounted shared tick groups.
-    pub(crate) shared_tick_groups_by_slot: std::collections::HashMap<
-        (usize, crate::coordinates::AxisRef),
-        std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>,
-    >,
     /// Per-level shared range-group indices keyed by actual plot slot.
     pub(crate) x_group_index_by_slot: std::collections::HashMap<usize, usize>,
     pub(crate) y_group_index_by_slot: std::collections::HashMap<usize, usize>,

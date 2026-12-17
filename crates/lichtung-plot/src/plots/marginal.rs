@@ -1131,6 +1131,7 @@ pub(crate) fn prepare(
     chart.validate_categorical_colors(hues.iter().map(String::as_str))?;
     let ranges = ranges_from_groups(chart, &groups)?;
     let axis_source = |slot, range, range_policy, base_provenance, label| PreparedAxisSource {
+        canvas: None,
         witness: AxisSourceWitness {
             plot_id: plot_id.clone(),
             slot,

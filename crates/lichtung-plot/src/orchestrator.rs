@@ -128,43 +128,12 @@ pub(crate) fn measure_probe(
                 context.axis_range(crate::layout::AxisSide::Left)?,
             ]
         };
-        let panel_path_pre = factory.registered.scope.panel_path();
-        let orig_facet_pre = factory
-            .registered
-            .scope
-            .numeric_owner
-            .original_facet
-            .as_ref();
-        let (eff_x, _, _, _) =
-            source.effective_primary_axis_spec(0, orig_facet_pre, &panel_path_pre);
-        let (eff_y, _, _, _) =
-            source.effective_primary_axis_spec(1, orig_facet_pre, &panel_path_pre);
-        let is_forest_log10 = source.kind() == crate::plots::PlotKind::Forest
-            && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10;
-        let x_scale = if is_forest_log10 {
-            crate::coordinates::AxisScale::Linear
-        } else {
-            eff_x.scale
-        };
-        let y_scale = eff_y.scale;
-        frame.projection = crate::layout::Projection::new(
-            x,
-            y,
-            coordinates_extras::inset_panel_box_for_panel(
-                entry.body.as_tuple(),
-                factory.registered,
-            ),
-        )
-        .with_axis_transforms(
-            x_scale,
-            y_scale,
-            eff_x.reversed,
-            eff_y.reversed,
-            eff_x.breaks,
-            eff_y.breaks,
-            source.aspect_spec(),
-        )?
-        .with_coordinates(source.coordinates_spec())?;
+        frame.projection = crate::layout::interior::coordinate::projection_for_panel(
+            factory.registered,
+            entry.body,
+            [x, y],
+            [None, None],
+        )?;
     }
     let appearance = factory.registered.appearance.clone();
     let request = crate::text::TextRequestContext::new(&appearance, factory.text);

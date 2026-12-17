@@ -223,20 +223,10 @@ impl Intrinsics {
                 // using the same indivisible numeric formatter as tick selection.
                 let value = f64::midpoint(axes.ranges()[side].0, axes.ranges()[side].1);
                 let power = axes.logarithmic() && side == 0;
-                let label = if let Some(probe) =
-                    if let Some(shared) = input.registered.shared_primary_ticks[side].as_ref() {
-                        let binding = crate::numeric::source::NumericBinding::shared(
-                            &input.operation.root_identity(),
-                            input.operation,
-                            &shared.owner,
-                        )?;
-                        axis.numeric_probe_with(theme, binding, effective.as_ref())?
-                    } else {
-                        axis.numeric_probe(
-                            theme,
-                            input.registered.axis_numeric_binding(input.operation)?,
-                        )?
-                    } {
+                let label = if let Some(probe) = axis.numeric_probe(
+                    theme,
+                    input.registered.axis_numeric_binding(input.operation)?,
+                )? {
                     crate::data::source::copy_source_string(&probe.labels[1])?
                 } else {
                     crate::layout::panel::format_label(value, power, false, 0)?
@@ -421,18 +411,16 @@ pub(crate) fn projection_for_panel(
     categories: [Option<usize>; 2],
 ) -> Result<Projection, crate::Error> {
     let source = registered.source;
-    let panel_path = registered.scope.panel_path();
-    let orig_facet = registered.scope.numeric_owner.original_facet.as_ref();
-    let (horiz, _, _, _) = source.effective_primary_axis_spec(0, orig_facet, &panel_path);
-    let (vert, _, _, _) = source.effective_primary_axis_spec(1, orig_facet, &panel_path);
+    let (horiz, _) = registered.local_ticks(0);
+    let (vert, _) = registered.local_ticks(1);
     let forest_log10 = source.kind() == crate::plots::PlotKind::Forest
         && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10;
     let x_scale = if forest_log10 {
         crate::coordinates::AxisScale::Linear
     } else {
-        horiz.scale
+        horiz.scale.clone()
     };
-    let y_scale = vert.scale;
+    let y_scale = vert.scale.clone();
     let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
         panel.as_tuple(),
         registered,
@@ -444,8 +432,8 @@ pub(crate) fn projection_for_panel(
             y_scale,
             horiz.reversed,
             vert.reversed,
-            horiz.breaks,
-            vert.breaks,
+            crate::data::source::collect_source(horiz.breaks.iter().copied().map(Ok))?,
+            crate::data::source::collect_source(vert.breaks.iter().copied().map(Ok))?,
             source.aspect_spec(),
         )?
         .with_coordinates(source.coordinates_spec())
@@ -530,21 +518,10 @@ impl InteriorRoute {
                 context.axis_range(side)
             }
         });
-        let source = context.registered.source;
-        let panel_path = context.registered.scope.panel_path();
-        let orig_facet = context
-            .registered
-            .scope
-            .numeric_owner
-            .original_facet
-            .as_ref();
-        let (horiz_spec, _, horiz_visible, horiz_touched) =
-            source.effective_primary_axis_spec(0, orig_facet, &panel_path);
-        let (vert_spec, _, vert_visible, vert_touched) =
-            source.effective_primary_axis_spec(1, orig_facet, &panel_path);
+        let (horiz_spec, horiz_visible) = context.registered.local_ticks(0);
+        let (vert_spec, vert_visible) = context.registered.local_ticks(1);
         let eff_specs = [horiz_spec, vert_spec];
         let eff_visible = [horiz_visible, vert_visible];
-        let eff_touched = [horiz_touched, vert_touched];
         let projection = projection_for_panel_cached(
             context.registered,
             context.intrinsic().projection_cache(),
@@ -600,22 +577,13 @@ impl InteriorRoute {
                 let assigned = assigned[side];
                 // A title-only edit must not replace the prepared tick source
                 // (including the raw-to-display projection of exact ticks).
-                let authored_override = eff_touched[side]
-                    .then_some(&eff_specs[side])
-                    .filter(|spec| Some(*spec) != base.authored());
-                let merged_policy = if authored_override.is_none() {
-                    assigned
-                        .domain
-                        .shared_tick_group
-                        .as_ref()
-                        .map(|group| group.policy.apply_to_primary(&eff_specs[side]))
-                } else {
-                    None
-                };
-                let authored = merged_policy
-                    .as_ref()
-                    .or(authored_override)
-                    .unwrap_or_else(|| base.authored().expect("coordinate authored intent"));
+                let shared = base.source.tick_group();
+                let authored_override = (shared.is_none()
+                    && matches!(eff_specs[side], std::borrow::Cow::Owned(_))
+                    && Some(eff_specs[side].as_ref()) != base.authored())
+                .then_some(eff_specs[side].as_ref());
+                let authored =
+                    shared.map_or(eff_specs[side].as_ref(), |group| group.policy.primary());
                 let has_exact_ticks = authored.has_exact();
                 let tick_labels_visible =
                     eff_visible[side] && context.registered.policy.axis_text.tick_labels[side];
@@ -623,187 +591,87 @@ impl InteriorRoute {
                     && borrowed_channels[side]
                     && capture_picking
                     && eff_visible[side];
-                let (ticks, temporal_values) = if side == 0
-                    && inputs.logarithmic()
-                    && !has_exact_ticks
-                    && authored_override.is_none()
-                {
-                    let binding = context.registered.axis_numeric_binding(context.operation)?;
-                    let plan = if let Some(group) = assigned.domain.shared_tick_group.as_ref() {
-                        let shared_proj = assigned
-                            .domain
-                            .shared_tick_span
-                            .filter(|s| s.is_finite() && *s > 0.0)
-                            .map(|span| projection.with_axis_span(true, span));
-                        let eff_projection = shared_proj.as_ref().unwrap_or(&projection);
-                        let view = crate::orchestrator::shared_ticks::SharedTickView::new(
-                            assigned.domain.extent,
-                            assigned.domain.provenance,
-                            eff_projection.panel_box().width(),
-                            true,
-                            base.source.temporal.as_ref(),
-                        );
-                        let operation = context.operation;
-                        group
-                            .major
-                            .resolve(
-                                &group.owner,
-                                view,
-                                |owner| -> std::result::Result<
-                                    (
-                                        crate::layout::NumericTickPlan,
-                                        Vec<crate::coordinates::AxisValue>,
-                                    ),
-                                    PlanError,
-                                > {
-                                    let shared = crate::numeric::source::NumericBinding::shared(
-                                        &operation.root_identity(),
-                                        operation,
-                                        owner,
-                                    )
-                                    .map_err(PlanError::Fatal)?;
-                                    let log_panel = if shared_proj.is_some() {
-                                        crate::layout::PixelRect::new(
-                                            panel.x0,
-                                            panel.x0 + eff_projection.panel_box().width(),
-                                            panel.y0,
-                                            panel.y1,
-                                        )
-                                    } else {
-                                        panel
-                                    };
-                                    let plan = crate::plots::interval_estimate::log_tick_plan(
-                                        projection.x_range(),
-                                        assigned,
-                                        log_panel,
-                                        request,
-                                        context.fit_scope(),
-                                        shared,
-                                    )?;
-                                    Ok((plan, Vec::new()))
-                                },
-                            )?
-                            .0
+                let (ticks, temporal_values) = assigned.layout_ticks_with_override_values(
+                    supplied,
+                    &projection,
+                    if side == 0 {
+                        AxisSide::Bottom
                     } else {
-                        crate::plots::interval_estimate::log_tick_plan(
-                            projection.x_range(),
-                            assigned,
-                            panel,
-                            request,
-                            context.fit_scope(),
-                            binding,
-                        )?
-                    };
-                    (plan, Vec::new())
-                } else {
-                    assigned.layout_ticks_with_override_values(
-                        supplied,
-                        &projection,
-                        if side == 0 {
-                            AxisSide::Bottom
-                        } else {
-                            AxisSide::Left
-                        },
-                        request,
-                        context.fit_scope(),
-                        context.registered.axis_numeric_binding(context.operation)?,
-                        authored_override,
-                        tick_labels_visible,
-                        capture_temporal,
-                    )?
-                };
+                        AxisSide::Left
+                    },
+                    request,
+                    context.fit_scope(),
+                    context.registered.axis_numeric_binding(context.operation)?,
+                    authored_override,
+                    tick_labels_visible,
+                    capture_temporal,
+                )?;
                 let minor_enabled = eff_visible[side]
                     && inputs.categories(side).is_none()
                     && base.source.temporal.is_none();
-                let minor = if authored_override.is_none() {
-                    if let Some(group) = assigned.domain.shared_tick_group.as_ref() {
-                        let shared_proj = assigned
-                            .domain
-                            .shared_tick_span
-                            .filter(|s| s.is_finite() && *s > 0.0)
-                            .map(|span| {
-                                projection.with_axis_span(
-                                    if side == 0 {
-                                        AxisSide::Bottom
-                                    } else {
-                                        AxisSide::Left
-                                    } == AxisSide::Bottom,
-                                    span,
-                                )
-                            });
-                        let eff_projection = shared_proj.as_ref().unwrap_or(&projection);
-                        let span = if side == 0 {
-                            eff_projection.panel_box().width()
-                        } else {
-                            eff_projection.panel_box().height()
-                        };
-                        let major_view = crate::orchestrator::shared_ticks::SharedTickView::new(
-                            assigned.domain.extent,
-                            assigned.domain.provenance,
-                            span,
-                            base.source.temporal.is_some() && tick_labels_visible,
-                            base.source.temporal.as_ref(),
-                        );
-                        let show_minor_labels =
-                            tick_labels_visible && authored.minor_ticks.labels_visible();
-                        let minor_view = crate::orchestrator::shared_ticks::SharedMinorView::new(
-                            major_view,
-                            minor_enabled,
-                            show_minor_labels,
-                        );
-                        let operation = context.operation;
-                        let plan = group.minor.resolve(
-                            &group.owner,
-                            minor_view,
-                            |owner| -> std::result::Result<
-                                crate::orchestrator::shared_ticks::SharedMinorPlan,
-                                PlanError,
-                            > {
-                                let binding = crate::numeric::source::NumericBinding::shared(
-                                    &operation.root_identity(),
-                                    operation,
-                                    owner,
-                                )
-                                .map_err(PlanError::Fatal)?;
-                                let records = Axis::minor_records(
-                                    authored,
-                                    &ticks.ticks,
-                                    &projection,
-                                    side,
-                                    assigned.domain.provenance,
-                                    minor_enabled,
-                                    tick_labels_visible,
-                                    request,
-                                    || Ok(binding),
-                                )?;
-                                crate::orchestrator::shared_ticks::SharedMinorPlan::from_records(
-                                    records,
-                                )
-                                .map_err(PlanError::Fatal)
-                            },
-                        )?;
-                        if show_minor_labels {
-                            if let Some(set) = &plan.numeric {
-                                set.admit_explanation(
-                                    request,
-                                    &request.typography.axes.tick_label,
-                                )?;
-                            }
-                        }
-                        plan.into_records()?
+                let minor = if let Some(group) = shared {
+                    let shared_proj = assigned
+                        .domain
+                        .shared_tick_span
+                        .filter(|s| s.is_finite() && *s > 0.0)
+                        .map(|span| projection.with_axis_span(side == 0, span));
+                    let eff_projection = shared_proj.as_ref().unwrap_or(&projection);
+                    let span = if side == 0 {
+                        eff_projection.panel_box().width()
                     } else {
-                        Axis::minor_records(
-                            authored,
-                            &ticks.ticks,
-                            &projection,
-                            side,
-                            assigned.domain.provenance,
-                            minor_enabled,
-                            tick_labels_visible,
-                            request,
-                            || context.registered.axis_numeric_binding(context.operation),
-                        )?
+                        eff_projection.panel_box().height()
+                    };
+                    let major_view = crate::orchestrator::shared_ticks::SharedTickView::new(
+                        assigned.domain.extent,
+                        assigned.domain.provenance,
+                        span,
+                        base.source.temporal.is_some() && tick_labels_visible,
+                        base.source.temporal.as_ref(),
+                    );
+                    let show_minor_labels =
+                        tick_labels_visible && authored.minor_ticks.labels_visible();
+                    let minor_view = crate::orchestrator::shared_ticks::SharedMinorView::new(
+                        major_view,
+                        minor_enabled,
+                        show_minor_labels,
+                    );
+                    let operation = context.operation;
+                    let plan = group.minor.resolve(
+                        &group.owner,
+                        minor_view,
+                        |owner| -> std::result::Result<
+                            crate::orchestrator::shared_ticks::SharedMinorPlan,
+                            PlanError,
+                        > {
+                            let binding = crate::numeric::source::NumericBinding::shared(
+                                &operation.root_identity(),
+                                operation,
+                                owner,
+                            )
+                            .map_err(PlanError::Fatal)?;
+                            let records = Axis::minor_records(
+                                authored,
+                                &ticks.ticks,
+                                eff_projection,
+                                side,
+                                assigned.domain.provenance,
+                                minor_enabled,
+                                tick_labels_visible,
+                                request,
+                                || Ok(binding),
+                            )?;
+                            crate::orchestrator::shared_ticks::SharedMinorPlan::from_records(
+                                records,
+                            )
+                            .map_err(PlanError::Fatal)
+                        },
+                    )?;
+                    if show_minor_labels {
+                        if let Some(set) = &plan.numeric {
+                            set.admit_explanation(request, &request.typography.axes.tick_label)?;
+                        }
                     }
+                    plan.into_records()?
                 } else {
                     Axis::minor_records(
                         authored,

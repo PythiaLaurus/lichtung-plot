@@ -68,8 +68,8 @@ pub(crate) fn label_windows(
                     let options = sec.get_options();
                     *window = host
                         .shared_secondary_ranges
-                        .iter()
-                        .find_map(|(target, range)| (target == axis).then_some(*range))
+                        .get(axis)
+                        .map(|entry| entry.range)
                         .or(options.window);
                     breaks.clone_from(&options.breaks);
                 }

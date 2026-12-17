@@ -2319,8 +2319,7 @@ fn emit_secondary_axis(
     let shared_entry = shared_secondary.get(&sec_axis_ref);
     let shared_sec = shared_entry.map(|entry| (entry.range, entry.tick_span));
     let shared_group = shared_entry.and_then(|entry| entry.tick_group.as_ref());
-    let merged_opts = shared_group.map(|group| group.policy.apply_to_secondary(opts));
-    let opts = merged_opts.as_ref().unwrap_or(opts);
+    let tick_opts = shared_group.map_or(opts, |group| group.policy.secondary());
 
     // Determine secondary value range, effective spacing scale, and provenance.
     let mut independent_scaled_range = None;
@@ -2420,11 +2419,11 @@ fn emit_secondary_axis(
         } else {
             None
         };
-    let authored = if let Some(ticks) = &opts.inherited_ticks {
+    let authored = if let Some(ticks) = &tick_opts.inherited_ticks {
         Some(crate::data::source::collect_source(
             ticks.iter().map(crate::layout::DisplayTick::try_copy),
         )?)
-    } else if let Some(exact) = opts.temporal_exact_ticks.as_deref() {
+    } else if let Some(exact) = tick_opts.temporal_exact_ticks.as_deref() {
         let temp = temporal_axis.ok_or_else(|| {
             Error::Data(format!("{ctx_name}: exact temporal ticks require a temporal axis").into())
         })?;
@@ -2622,7 +2621,7 @@ fn emit_secondary_axis(
         )
     });
     if temporal_axis.is_none()
-        && opts
+        && tick_opts
             .time_generation
             .as_ref()
             .is_some_and(crate::coordinates::TimeTicks::uses_concise)
@@ -2723,10 +2722,10 @@ fn emit_secondary_axis(
         explicit_ticks = true;
         let positions =
             crate::data::source::collect_source(ticks.iter().map(|tick| Ok(tick.position)))?;
-        let exact_temporal = opts
+        let exact_temporal = tick_opts
             .inherited_ticks
             .is_none()
-            .then_some(opts.temporal_exact_ticks.as_deref())
+            .then_some(tick_opts.temporal_exact_ticks.as_deref())
             .flatten();
         if capture {
             crate::data::source::reserve_source(&mut captured_major, ticks.len())?;
@@ -2800,7 +2799,7 @@ fn emit_secondary_axis(
             },
         )?;
         (positions, Vec::new(), None, None)
-    } else if let Some(exact) = &opts.exact_ticks {
+    } else if let Some(exact) = &tick_opts.exact_ticks {
         explicit_ticks = true;
         let positions = crate::data::source::collect_source(exact.iter().map(|t| Ok(t.position)))?;
         let labels = crate::data::source::collect_source(
@@ -2820,7 +2819,8 @@ fn emit_secondary_axis(
         (positions, labels, None, None)
     } else if let Some(temp) = &temporal_axis {
         tick_source = crate::layout::TickSource::temporal(
-            opts.time_generation
+            tick_opts
+                .time_generation
                 .as_ref()
                 .is_none_or(crate::coordinates::TimeTicks::automatic_locator),
         );
@@ -2835,7 +2835,7 @@ fn emit_secondary_axis(
                 binding,
                 eff_span,
                 sec_range,
-                opts.time_generation.as_ref(),
+                tick_opts.time_generation.as_ref(),
                 capture_values,
                 Some(
                     |candidate: &crate::coordinates::time::GeneratedTemporalTicks| match place_time(
@@ -2866,7 +2866,8 @@ fn emit_secondary_axis(
                     let (generated, values) =
                         generate_temporal(shared, true).map_err(fit::PlanError::Fatal)?;
                     let source = crate::layout::TickSource::temporal(
-                        opts.time_generation
+                        tick_opts
+                            .time_generation
                             .as_ref()
                             .is_none_or(crate::coordinates::TimeTicks::automatic_locator),
                     );
@@ -2966,8 +2967,8 @@ fn emit_secondary_axis(
                         NumericRole::SecondaryAxis,
                         sec_range,
                         &scale_used,
-                        &opts.generation,
-                        opts.format.as_deref(),
+                        &tick_opts.generation,
+                        tick_opts.format.as_deref(),
                         &opts.breaks,
                         provenance,
                         eff_span,
@@ -2986,8 +2987,8 @@ fn emit_secondary_axis(
                 NumericRole::SecondaryAxis,
                 sec_range,
                 &scale_used,
-                &opts.generation,
-                opts.format.as_deref(),
+                &tick_opts.generation,
+                tick_opts.format.as_deref(),
                 &opts.breaks,
                 provenance,
                 eff_span,
@@ -3073,18 +3074,19 @@ fn emit_secondary_axis(
     let mut captured_minor_source_indices = Vec::new();
     let record_minor = capture && temporal_axis.is_none();
     let record_minor_picking = capture_picking && temporal_axis.is_none();
-    if opts.minor_ticks.is_enabled() {
+    if tick_opts.minor_ticks.is_enabled() {
         let generate_minor = |binding: NumericBinding<'_>| -> Result<SharedMinorPlan> {
             let generated =
-                opts.minor_ticks
+                tick_opts
+                    .minor_ticks
                     .generate(&positions, sec_range, &scale_used, &opts.breaks)?;
             let mpos = generated.positions;
             if let SecondaryAxisKind::Converted(transform) = sec.kind() {
                 transform.validate_inverse_points(&mpos)?;
             }
             let (labels, numeric): (Vec<String>, Option<Arc<FormattedSet>>) =
-                if opts.minor_ticks.labels_visible() {
-                    if let Some(mfmt) = opts.minor_ticks.get_format() {
+                if tick_opts.minor_ticks.labels_visible() {
+                    if let Some(mfmt) = tick_opts.minor_ticks.get_format() {
                         let set = format_minor_axis_ticks(
                             binding,
                             &sec_axis_ref,
@@ -3128,7 +3130,7 @@ fn emit_secondary_axis(
             let operation = binding.operation;
             group.minor.resolve(
                 &group.owner,
-                SharedMinorView::new(view, true, opts.minor_ticks.labels_visible()),
+                SharedMinorView::new(view, true, tick_opts.minor_ticks.labels_visible()),
                 |owner| -> std::result::Result<SharedMinorPlan, fit::PlanError> {
                     let shared =
                         NumericBinding::shared(&operation.root_identity(), operation, owner)
@@ -3144,7 +3146,7 @@ fn emit_secondary_axis(
         minor_numeric = plan.numeric;
         let minor_source_indices_base = plan.source_indices;
         if let Some(set) = &minor_numeric {
-            if opts.minor_ticks.labels_visible() {
+            if tick_opts.minor_ticks.labels_visible() {
                 set.admit_explanation(request, &titles::role(theme, generated_time)?)?;
             }
         }

@@ -9,7 +9,7 @@ use crate::builder::PlotDescription;
 use crate::coordinates::{AxisRef, AxisScale};
 use crate::layout::fit::PlanError;
 use crate::layout::interior::SelectedMarkPlan;
-use crate::layout::{Layout, PixelRect, Projection};
+use crate::layout::{Layout, PixelRect};
 use crate::render::backend::Backend;
 use crate::spec::{AxisDomain, DecorationMode, PlotMeasureContext, PlotRenderResult};
 use crate::text::TextRequestContext;
@@ -303,17 +303,8 @@ pub(crate) fn measure(
     } else {
         PixelRect::new(0.0, canvas_w, 0.0, canvas_h)
     };
-    let panel_path = context.registered.scope.panel_path();
-    let orig_facet = context
-        .registered
-        .scope
-        .numeric_owner
-        .original_facet
-        .as_ref();
-    let (horiz_spec, _, horiz_visible, _) =
-        source.effective_primary_axis_spec(0, orig_facet, &panel_path);
-    let (vert_spec, _, vert_visible, _) =
-        source.effective_primary_axis_spec(1, orig_facet, &panel_path);
+    let (horiz_spec, horiz_visible) = context.registered.local_ticks(0);
+    let (vert_spec, vert_visible) = context.registered.local_ticks(1);
     let show_x = show_x && horiz_visible;
     let show_y = show_y && vert_visible;
     let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
@@ -334,21 +325,26 @@ pub(crate) fn measure(
         .map(|w| (w.lower, w.upper))
         .or(prepared.y_range)
         .unwrap_or((0.0, ph));
-    let projection = Projection::new(x_range, y_range, inset_box)
-        .with_categories([
+    let mut ranges = [x_range, y_range];
+    for (side, axis) in context.registered.axes.sources().iter().enumerate() {
+        if axis.canvas.is_some() {
+            ranges[side] = context.axis_range(
+                [
+                    crate::layout::AxisSide::Bottom,
+                    crate::layout::AxisSide::Left,
+                ][side],
+            )?;
+        }
+    }
+    let projection = crate::layout::interior::coordinate::projection_for_panel(
+        context.registered,
+        raw_panel,
+        ranges,
+        [
             prepared.x_categories.as_ref().map(Vec::len),
             prepared.y_categories.as_ref().map(Vec::len),
-        ])
-        .with_axis_transforms(
-            horiz_spec.scale,
-            vert_spec.scale,
-            horiz_spec.reversed,
-            vert_spec.reversed,
-            horiz_spec.breaks,
-            vert_spec.breaks,
-            source.aspect_spec(),
-        )?
-        .with_coordinates(source.coordinates_spec())?;
+        ],
+    )?;
 
     let mut layout = Layout::envelope(raw_panel);
     layout.projection = projection;

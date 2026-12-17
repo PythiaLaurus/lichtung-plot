@@ -306,7 +306,7 @@ fn shared_owner_scope(
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum SharedNumericExact {
+enum SharedNumericExact {
     Rich(Vec<crate::layout::DisplayTick>),
     Plain(Vec<crate::coordinates::AxisTick>),
 }
@@ -315,7 +315,7 @@ pub(crate) enum SharedNumericExact {
 /// Automatic member defaults participate as absence; explicit declarations win
 /// when they agree and reject before any locator or formatter callback runs.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SharedTickPolicy {
+struct MergedTicks {
     pub(crate) numeric_exact: Option<SharedNumericExact>,
     pub(crate) temporal_exact: Option<Vec<crate::coordinates::time::TemporalExactTick>>,
     pub(crate) generation: crate::coordinates::TickGeneration,
@@ -342,10 +342,17 @@ impl SharedNumericRef<'_> {
     fn copy(self) -> Result<SharedNumericExact> {
         match self {
             Self::Rich(values) => Ok(SharedNumericExact::Rich(
-                crate::data::source::collect_source(values.iter().cloned().map(Ok))?,
+                crate::data::source::collect_source(
+                    values.iter().map(crate::layout::DisplayTick::try_copy),
+                )?,
             )),
             Self::Plain(values) => Ok(SharedNumericExact::Plain(
-                crate::data::source::collect_source(values.iter().cloned().map(Ok))?,
+                crate::data::source::collect_source(values.iter().map(|tick| {
+                    Ok(crate::coordinates::AxisTick::new(
+                        tick.position,
+                        crate::data::source::copy_source_string(&tick.label)?,
+                    ))
+                }))?,
             )),
         }
     }
@@ -360,7 +367,7 @@ struct SharedPolicySource<'a> {
     minor: &'a crate::coordinates::MinorTicks,
 }
 
-impl SharedTickPolicy {
+impl MergedTicks {
     #[expect(
         clippy::too_many_lines,
         reason = "one merge resolves explicit tick sources, generated policies, formats and minor strategies with conflict diagnostics"
@@ -371,10 +378,8 @@ impl SharedTickPolicy {
     ) -> Result<Self> {
         let mut numeric_ref: Option<SharedNumericRef<'a>> = None;
         let mut temporal_ref: Option<&'a [crate::coordinates::time::TemporalExactTick]> = None;
-        let mut generated: Option<(
-            &'a crate::coordinates::TickGeneration,
-            Option<&'a crate::coordinates::TimeTicks>,
-        )> = None;
+        let mut generated = None;
+        let mut time = crate::coordinates::TimeTicks::automatic();
         let mut format: Option<&'a Arc<crate::NumericFormat>> = None;
         let mut minor: Option<&'a crate::coordinates::MinorTicks> = None;
         let mut minor_format: Option<&'a Arc<crate::NumericFormat>> = None;
@@ -398,7 +403,13 @@ impl SharedTickPolicy {
             }
             if let Some(temporal) = source.temporal {
                 if let Some(previous) = temporal_ref {
-                    if previous != temporal {
+                    if previous.len() != temporal.len()
+                        || previous.iter().zip(temporal).any(|(a, b)| {
+                            a.position.temporal_kind() != b.position.temporal_kind()
+                                || a.position.exact_temporal() != b.position.exact_temporal()
+                                || a.label != b.label
+                        })
+                    {
                         return Err(Error::Data(
                             format!("{context}: conflicting explicit temporal tick sources").into(),
                         ));
@@ -408,22 +419,16 @@ impl SharedTickPolicy {
                 }
             }
             let has_exact = source.numeric.is_some() || source.temporal.is_some();
-            if !has_exact && (!source.generation.is_automatic() || source.time_generation.is_some())
-            {
-                match generated {
-                    Some((generation, time_generation)) => {
-                        if generation != source.generation
-                            || time_generation != source.time_generation
-                        {
-                            return Err(Error::Data(
-                                format!(
-                                    "{context}: conflicting explicit tick positioning policies"
-                                )
-                                .into(),
-                            ));
-                        }
-                    }
-                    None => generated = Some((source.generation, source.time_generation)),
+            if !has_exact {
+                if !source.generation.is_automatic()
+                    && *generated.get_or_insert(source.generation) != source.generation
+                {
+                    return Err(Error::Data(
+                        format!("{context}: conflicting explicit tick positioning policies").into(),
+                    ));
+                }
+                if let Some(other) = source.time_generation {
+                    time.merge_shared(other, context)?;
                 }
             }
             if let Some(candidate) = source.format {
@@ -473,7 +478,7 @@ impl SharedTickPolicy {
             ));
         }
         let exact = numeric_ref.is_some() || temporal_ref.is_some();
-        if exact && generated.is_some() {
+        if exact && (generated.is_some() || !time.automatic_locator()) {
             return Err(Error::Data(
                 format!("{context}: conflicting explicit manual and generated tick policies")
                     .into(),
@@ -481,18 +486,25 @@ impl SharedTickPolicy {
         }
         let numeric_exact = numeric_ref.map(SharedNumericRef::copy).transpose()?;
         let temporal_exact = temporal_ref
-            .map(|ticks| crate::data::source::collect_source(ticks.iter().cloned().map(Ok)))
+            .map(|ticks| {
+                crate::data::source::collect_source(
+                    ticks.iter().map(crate::layout::DisplayTick::try_copy),
+                )
+            })
             .transpose()?;
-        let (generation, time_generation) = if exact {
-            (crate::coordinates::TickGeneration::automatic(), None)
-        } else if let Some((generation, time_generation)) = generated {
-            (generation.clone(), time_generation.cloned())
-        } else {
-            (crate::coordinates::TickGeneration::automatic(), None)
-        };
-        let mut minor_ticks = minor
-            .cloned()
-            .unwrap_or_else(crate::coordinates::MinorTicks::none);
+        let generation = generated.cloned().unwrap_or_default();
+        let time_generation = (!time.is_automatic()).then_some(time);
+        let mut minor_ticks = crate::coordinates::MinorTicks::none();
+        if let Some(minor) = minor {
+            use crate::coordinates::scale::MinorTickKind;
+            minor_ticks.kind = match &minor.kind {
+                MinorTickKind::Positions(values) => MinorTickKind::Positions(
+                    crate::data::source::collect_source(values.iter().copied().map(Ok))?,
+                ),
+                other => other.clone(),
+            };
+            minor_ticks.show_labels = minor.show_labels;
+        }
         minor_ticks.format = minor_format.cloned();
         Ok(Self {
             numeric_exact,
@@ -503,12 +515,36 @@ impl SharedTickPolicy {
             minor_ticks,
         })
     }
+}
+
+/// One immutable policy per group. Secondary geometry, visibility and
+/// titles remain local; only tick fields are shared.
+#[derive(Debug)]
+pub(crate) enum SharedTickPolicy {
+    Primary(crate::layout::AuthoredAxisSpec),
+    Secondary(crate::coordinates::AxisOptions),
+}
+
+impl SharedTickPolicy {
+    pub(crate) fn primary(&self) -> &crate::layout::AuthoredAxisSpec {
+        let Self::Primary(spec) = self else {
+            unreachable!("primary group")
+        };
+        spec
+    }
+
+    pub(crate) fn secondary(&self) -> &crate::coordinates::AxisOptions {
+        let Self::Secondary(opts) = self else {
+            unreachable!("secondary group")
+        };
+        opts
+    }
 
     pub(crate) fn resolve_primary(
         context: &str,
         specs: &[&crate::layout::AuthoredAxisSpec],
     ) -> Result<Self> {
-        Self::resolve(
+        let merged = MergedTicks::resolve(
             context,
             specs.iter().map(|spec| SharedPolicySource {
                 numeric: spec.exact_ticks.as_deref().map(SharedNumericRef::Rich),
@@ -518,16 +554,49 @@ impl SharedTickPolicy {
                 format: spec.format.as_ref(),
                 minor: &spec.minor_ticks,
             }),
-        )
+        )?;
+        let base = specs[0];
+        let mut categories = None;
+        for spec in specs {
+            if !spec.category_labels.is_all()
+                && *categories.get_or_insert(&spec.category_labels) != &spec.category_labels
+            {
+                return Err(Error::Data(
+                    format!("{context}: conflicting category label selections").into(),
+                ));
+            }
+        }
+        Ok(Self::Primary(crate::layout::AuthoredAxisSpec {
+            scale: base.scale.clone(),
+            reversed: base.reversed,
+            breaks: crate::data::source::collect_source(base.breaks.iter().copied().map(Ok))?,
+            window: specs.iter().find_map(|spec| spec.window),
+            temporal_window: specs
+                .iter()
+                .find_map(|spec| spec.temporal_window.as_ref())
+                .cloned(),
+            category_labels: categories.cloned().unwrap_or_default(),
+            exact_ticks: match merged.numeric_exact {
+                Some(SharedNumericExact::Rich(ticks)) => Some(ticks),
+                Some(SharedNumericExact::Plain(_)) => unreachable!("primary tick labels use Text"),
+                None => None,
+            },
+            temporal_exact_ticks: merged.temporal_exact,
+            time_generation: merged.time_generation,
+            generation: merged.generation,
+            format: merged.format,
+            minor_ticks: merged.minor_ticks,
+            window_type_error: None,
+        }))
     }
 
-    pub(crate) fn resolve_secondary(
+    pub(crate) fn resolve_secondary<'a>(
         context: &str,
-        options: &[&crate::coordinates::AxisOptions],
+        options: impl Iterator<Item = &'a crate::coordinates::AxisOptions>,
     ) -> Result<Self> {
-        Self::resolve(
+        let merged = MergedTicks::resolve(
             context,
-            options.iter().map(|options| SharedPolicySource {
+            options.map(|options| SharedPolicySource {
                 numeric: options
                     .inherited_ticks
                     .as_deref()
@@ -539,69 +608,20 @@ impl SharedTickPolicy {
                 format: options.format.as_ref(),
                 minor: &options.minor_ticks,
             }),
-        )
-    }
-
-    pub(crate) fn apply_to_primary(
-        &self,
-        base: &crate::layout::AuthoredAxisSpec,
-    ) -> crate::layout::AuthoredAxisSpec {
-        let mut out = base.clone();
-        out.exact_ticks = match &self.numeric_exact {
-            Some(SharedNumericExact::Rich(values)) => Some(values.clone()),
-            Some(SharedNumericExact::Plain(values)) => Some(
-                values
-                    .iter()
-                    .map(|tick| {
-                        crate::layout::DisplayTick::new(
-                            tick.position,
-                            crate::Text::new(tick.label.clone()),
-                        )
-                    })
-                    .collect(),
-            ),
-            None => None,
-        };
-        out.temporal_exact_ticks.clone_from(&self.temporal_exact);
-        out.generation.clone_from(&self.generation);
-        out.time_generation.clone_from(&self.time_generation);
-        out.format.clone_from(&self.format);
-        out.minor_ticks.clone_from(&self.minor_ticks);
-        out
-    }
-
-    pub(crate) fn apply_to_secondary(
-        &self,
-        base: &crate::coordinates::AxisOptions,
-    ) -> crate::coordinates::AxisOptions {
-        let mut out = base.clone();
-        match &self.numeric_exact {
-            Some(SharedNumericExact::Plain(values)) => {
-                out.exact_ticks = Some(values.clone());
-                out.inherited_ticks = None;
-            }
-            Some(SharedNumericExact::Rich(values)) => {
-                out.inherited_ticks = Some(values.clone());
-                out.exact_ticks = None;
-            }
-            None => {
-                out.exact_ticks = None;
-                out.inherited_ticks = None;
-            }
+        )?;
+        let mut opts = crate::coordinates::AxisOptions::new();
+        match merged.numeric_exact {
+            Some(SharedNumericExact::Rich(ticks)) => opts.inherited_ticks = Some(ticks),
+            Some(SharedNumericExact::Plain(ticks)) => opts.exact_ticks = Some(ticks),
+            None => {}
         }
-        out.temporal_exact_ticks.clone_from(&self.temporal_exact);
-        out.generation.clone_from(&self.generation);
-        out.time_generation.clone_from(&self.time_generation);
-        out.format.clone_from(&self.format);
-        out.minor_ticks.clone_from(&self.minor_ticks);
-        out
+        opts.temporal_exact_ticks = merged.temporal_exact;
+        opts.time_generation = merged.time_generation;
+        opts.generation = merged.generation;
+        opts.format = merged.format;
+        opts.minor_ticks = merged.minor_ticks;
+        Ok(Self::Secondary(opts))
     }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct SharedCanvasTick {
-    pub(crate) policy: SharedTickPolicy,
-    pub(crate) owner: OwnerInfo,
 }
 
 #[derive(Debug)]

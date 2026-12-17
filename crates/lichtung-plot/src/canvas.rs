@@ -1656,24 +1656,33 @@ fn install_shared_range_topology(
         &*registrations,
         "Canvas secondary tick groups",
     )?;
-    for group in &topology.x_tick_groups {
-        for member in &group.members {
-            crate::operation::check()?;
-            registrations[member.slot].shared_primary_ticks[0] =
-                Some(crate::orchestrator::shared_ticks::SharedCanvasTick {
-                    policy: group.policy.clone(),
-                    owner: group.owner.clone(),
-                });
+    for (side, groups) in [&topology.x_tick_groups, &topology.y_tick_groups]
+        .into_iter()
+        .enumerate()
+    {
+        for group in groups {
+            for member in &group.members {
+                crate::operation::check()?;
+                registrations[member.slot]
+                    .axes
+                    .as_mut()
+                    .expect("prepared axes")
+                    .sources_mut()[side]
+                    .canvas
+                    .as_mut()
+                    .expect("shared domain")
+                    .ticks = Some(Arc::clone(group));
+            }
         }
     }
-    for group in &topology.y_tick_groups {
+    for group in &topology.secondary_tick_groups {
         for member in &group.members {
             crate::operation::check()?;
-            registrations[member.slot].shared_primary_ticks[1] =
-                Some(crate::orchestrator::shared_ticks::SharedCanvasTick {
-                    policy: group.policy.clone(),
-                    owner: group.owner.clone(),
-                });
+            registrations[member.slot]
+                .shared_secondary_ranges
+                .get_mut(&group.axis)
+                .expect("shared secondary domain")
+                .tick_group = Some(Arc::clone(group));
         }
     }
     fill_canvas_group_index(
@@ -1686,35 +1695,6 @@ fn install_shared_range_topology(
         &topology.y_range_groups,
         "Canvas y range group slot index",
     )?;
-    let mut shared_slots = 0usize;
-    for group in topology
-        .x_tick_groups
-        .iter()
-        .chain(&topology.y_tick_groups)
-        .chain(&topology.secondary_tick_groups)
-    {
-        shared_slots = shared_slots
-            .checked_add(group.members.len())
-            .ok_or_else(|| Error::Render("Canvas shared tick group slot index overflow".into()))?;
-    }
-    reserve_canvas_range_map(
-        &mut topology.shared_tick_groups_by_slot,
-        shared_slots,
-        "Canvas shared tick group slot index",
-    )?;
-    for group in topology
-        .x_tick_groups
-        .iter()
-        .chain(&topology.y_tick_groups)
-        .chain(&topology.secondary_tick_groups)
-    {
-        for member in &group.members {
-            crate::operation::check()?;
-            topology
-                .shared_tick_groups_by_slot
-                .insert((member.slot, group.axis.clone()), Arc::clone(group));
-        }
-    }
     Ok(())
 }
 
@@ -4641,7 +4621,6 @@ impl Canvas {
             x_tick_groups: Vec::new(),
             y_tick_groups: Vec::new(),
             secondary_tick_groups: Vec::new(),
-            shared_tick_groups_by_slot: std::collections::HashMap::new(),
             x_group_index_by_slot: std::collections::HashMap::new(),
             y_group_index_by_slot: std::collections::HashMap::new(),
             x_group_domains: std::sync::Mutex::default(),

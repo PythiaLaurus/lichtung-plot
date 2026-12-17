@@ -630,6 +630,7 @@ pub(crate) fn prepare_axes(
         )?);
     }
     let axis_source = |slot, (lower, upper), label| PreparedAxisSource {
+        canvas: None,
         witness: AxisSourceWitness {
             plot_id: plot_id.clone(),
             slot,

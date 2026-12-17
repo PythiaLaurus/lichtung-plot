@@ -987,10 +987,9 @@ fn prepare_overlay_registration<'src>(
         axes: None,
         guide: None,
         scientific_overlays: Vec::new(),
-        shared_secondary_ranges: Vec::new(),
+        shared_secondary_ranges: std::collections::HashMap::new(),
         secondary_auto_ranges: std::collections::HashMap::new(),
         secondary_temporal: std::collections::HashMap::new(),
-        shared_primary_ticks: [None, None],
     };
     let shared_cat = panel.scope.scales.primary_categorical_scale_arc().cloned();
     let shared_order = panel.scope.scales.primary_categorical_order().cloned();
@@ -1075,10 +1074,9 @@ fn prepare_overlay_registration<'src>(
         family,
         guide,
         scientific_overlays: Vec::new(),
-        shared_secondary_ranges: Vec::new(),
+        shared_secondary_ranges: std::collections::HashMap::new(),
         secondary_auto_ranges: std::collections::HashMap::new(),
         secondary_temporal: std::collections::HashMap::new(),
-        shared_primary_ticks: [None, None],
         fixed_raw_windows: None,
     };
     Ok(PreparedScientificOverlay {
@@ -1738,7 +1736,6 @@ pub(crate) fn measure_scientific_layer(
             },
             provenance: RangeProvenance::Configured,
             shared_tick_span: None,
-            shared_tick_group: None,
         },
         AxisDomainAssignment {
             extent: DisplayExtent {
@@ -1747,7 +1744,6 @@ pub(crate) fn measure_scientific_layer(
             },
             provenance: RangeProvenance::Configured,
             shared_tick_span: None,
-            shared_tick_group: None,
         },
     ]);
     let ov_ctx = PlotMeasureContext {
@@ -1910,7 +1906,6 @@ pub(crate) fn measure_standalone_scientific_layer(
                 },
                 provenance: RangeProvenance::Configured,
                 shared_tick_span: None,
-                shared_tick_group: None,
             },
             AxisDomainAssignment {
                 extent: DisplayExtent {
@@ -1919,7 +1914,6 @@ pub(crate) fn measure_standalone_scientific_layer(
                 },
                 provenance: RangeProvenance::Configured,
                 shared_tick_span: None,
-                shared_tick_group: None,
             },
         ]),
         guide: crate::orchestrator::assignment::GuideTrialAssignment {

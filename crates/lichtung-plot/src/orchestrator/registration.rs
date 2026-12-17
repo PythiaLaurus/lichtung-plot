@@ -369,8 +369,6 @@ pub(crate) struct PlotRegistration<'src> {
         crate::coordinates::AxisRef,
         crate::coordinates::time::PreparedTemporalAxis,
     >,
-    pub(crate) shared_primary_ticks:
-        [Option<crate::orchestrator::shared_ticks::SharedCanvasTick>; 2],
     /// Frozen content-provider axes have fixed domains; measurement must not
     /// treat their unset source windows as automatic expansion opportunities.
     pub(crate) fixed_raw_windows: Option<[crate::layout::RawWindow; 2]>,
@@ -648,8 +646,6 @@ pub(crate) struct PlotRegistrationBuild<'src> {
         crate::coordinates::AxisRef,
         crate::coordinates::time::PreparedTemporalAxis,
     >,
-    pub(crate) shared_primary_ticks:
-        [Option<crate::orchestrator::shared_ticks::SharedCanvasTick>; 2],
 }
 
 impl<'src> PlotRegistrationBuild<'src> {
@@ -747,10 +743,9 @@ impl<'src> PlotRegistryBuilder<'src> {
             axes: None,
             guide: None,
             scientific_overlays: Vec::new(),
-            shared_secondary_ranges: Vec::new(),
+            shared_secondary_ranges: std::collections::HashMap::new(),
             secondary_auto_ranges: std::collections::HashMap::new(),
             secondary_temporal: std::collections::HashMap::new(),
-            shared_primary_ticks: [None, None],
         });
         Ok(id)
     }
@@ -796,7 +791,6 @@ impl<'src> PlotRegistryBuilder<'src> {
                 shared_secondary_ranges: panel.shared_secondary_ranges,
                 secondary_auto_ranges: panel.secondary_auto_ranges,
                 secondary_temporal: panel.secondary_temporal,
-                shared_primary_ticks: panel.shared_primary_ticks,
                 fixed_raw_windows: None,
             })
         }))

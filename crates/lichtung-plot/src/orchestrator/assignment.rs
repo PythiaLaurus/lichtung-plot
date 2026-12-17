@@ -21,8 +21,6 @@ pub(crate) struct AxisDomainAssignment {
     pub(crate) extent: DisplayExtent,
     pub(crate) provenance: crate::layout::RangeProvenance,
     pub(crate) shared_tick_span: Option<f64>,
-    pub(crate) shared_tick_group:
-        Option<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
 }
 
 #[derive(Debug, Clone)]
@@ -314,8 +312,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         consumed: &FeedbackRound,
         measurement_phase: Option<MeasurementPhase>,
     ) -> Result<PlotMeasureAssignment, Error> {
-        let mut domains = self.entry_domains(consumed, measurement_phase)?;
-        self.attach_shared_tick_groups(&mut domains);
+        let domains = self.entry_domains(consumed, measurement_phase)?;
         let shared_secondary_ranges = self.collect_shared_secondary_ranges()?;
         Ok(PlotMeasureAssignment {
             plot_id: self.registered.scope.id.clone(),
@@ -498,6 +495,9 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         preflight: bool,
     ) -> Result<AxisDomainAssignment, Error> {
         let mut domain = seed_domain(source);
+        if source.canvas.is_some() {
+            return Ok(domain);
+        }
         let authored = if side == 0 {
             self.registered.source.x_axis_spec()
         } else {
@@ -523,6 +523,10 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         source: &crate::orchestrator::registration::PreparedAxisSource,
         domain: &mut AxisDomainAssignment,
     ) -> Result<(), Error> {
+        // Group members already contributed their matched edits before pooling.
+        if source.canvas.is_some() {
+            return Ok(());
+        }
         let overrides = self.registered.source.local_axis_overrides_spec();
         if overrides.is_empty() {
             return Ok(());
@@ -691,59 +695,22 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         Ok(())
     }
 
-    fn attach_shared_tick_groups(&self, domains: &mut AxisDomainAssignments) {
-        let PreparedComposition::Canvas(topology) = self.composition else {
-            return;
-        };
-        let AxisDomainAssignments::Pair(pair) = domains else {
-            return;
-        };
-        let slot = self.registered.scope.id.slot;
-        pair[0].shared_tick_group = topology
-            .shared_tick_groups_by_slot
-            .get(&(slot, crate::coordinates::AxisRef::X))
-            .cloned();
-        pair[1].shared_tick_group = topology
-            .shared_tick_groups_by_slot
-            .get(&(slot, crate::coordinates::AxisRef::Y))
-            .cloned();
-    }
-
     fn collect_shared_secondary_ranges(
         &self,
     ) -> Result<std::collections::HashMap<crate::coordinates::AxisRef, SharedSecondaryRange>, Error>
     {
-        crate::operation::check()?;
-        let mut out = std::collections::HashMap::new();
-        if let PreparedComposition::Canvas(topology) = self.composition {
-            let slot = self.registered.scope.id.slot;
-            let ranges = &self.registered.shared_secondary_ranges;
-            if ranges.is_empty() {
-                return Ok(out);
-            }
+        let mut out = copy_shared_secondary_ranges(&self.registered.shared_secondary_ranges)?;
+        if !out.is_empty() {
+            let PreparedComposition::Canvas(topology) = self.composition else {
+                unreachable!("shared secondary ranges belong to a Canvas")
+            };
             let spans = topology.secondary_tick_spans.lock().map_err(|_| {
                 Error::Render("Canvas secondary tick span cache synchronization failed".into())
             })?;
-            crate::operation::check()?;
-            out.try_reserve(ranges.len()).map_err(|error| {
-                Error::Render(
-                    format!("Canvas shared secondary range cache reservation failed: {error}")
-                        .into(),
-                )
-            })?;
-            for (axis, range) in ranges {
-                crate::operation::check()?;
-                let lookup = (slot, axis.clone());
-                let span = spans.get(&lookup).copied();
-                let tick_group = topology.shared_tick_groups_by_slot.get(&lookup).cloned();
-                out.insert(
-                    axis.clone(),
-                    SharedSecondaryRange {
-                        range: *range,
-                        tick_span: span,
-                        tick_group,
-                    },
-                );
+            for (axis, entry) in &mut out {
+                entry.tick_span = spans
+                    .get(&(self.registered.scope.id.slot, axis.clone()))
+                    .copied();
             }
         }
         Ok(out)
@@ -903,7 +870,6 @@ pub(crate) fn seed_domain(
         extent: source.base_seed.expect("prepared axis display seed"),
         provenance: source.base_provenance,
         shared_tick_span: None,
-        shared_tick_group: None,
     }
 }
 

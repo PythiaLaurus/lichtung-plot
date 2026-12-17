@@ -271,6 +271,11 @@ fn install_primary(
                 upper: range.1,
             });
         }
+        axes.sources_mut()[side]
+            .canvas
+            .as_mut()
+            .expect("group member")
+            .window = window.explicit.map(crate::layout::RawWindow::from_pair);
         axes.sources_mut()[side].base_provenance = if configured {
             RangeProvenance::Configured
         } else {
@@ -296,7 +301,7 @@ fn primary_policy(
             .sources()[side]
             .temporal
             .as_ref()
-            .and_then(|axis| axis.effective_zone(policy.time_generation.as_ref()))
+            .and_then(|axis| axis.effective_zone(policy.primary().time_generation.as_ref()))
     };
     let first_zone = zone(&members[0]);
     for (spec, id) in specs.iter().zip(members).skip(1) {
@@ -350,34 +355,17 @@ fn reconcile_secondary(
         window.include_secondary(panel, axis, primary, &sec, &context)?;
         declarations.push(sec);
     }
-    // An untyped first member cannot bridge two incompatible units.
-    let mut units = declarations
-        .iter()
-        .filter_map(|sec| sec.get_options().result_unit.as_deref());
-    if let Some(first) = units.next() {
-        if units.any(|other| other != first) {
-            return Err(Error::Data(format!("{context}: conflicting units").into()));
-        }
-    }
-    let range = window
-        .explicit
-        .or(window.automatic)
-        .expect("nonempty secondary group");
-    if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
-        return Err(Error::Data(
-            format!("{context}: domain must be finite and strictly ascending").into(),
-        ));
-    }
+    let range = window.secondary_range(&declarations, &context)?;
     let policy = if share == RangeShare::Ticks {
-        let options = crate::data::source::collect_source(
-            declarations.iter().map(|sec| Ok(sec.get_options())),
+        let policy = SharedTickPolicy::resolve_secondary(
+            &context,
+            declarations.iter().map(|sec| sec.get_options()),
         )?;
-        let policy = SharedTickPolicy::resolve_secondary(&context, &options)?;
         let zone = |id: &PlotOccurrenceId| {
             panels[id.slot]
                 .secondary_temporal
                 .get(axis)
-                .and_then(|temp| temp.effective_zone(policy.time_generation.as_ref()))
+                .and_then(|temp| temp.effective_zone(policy.secondary().time_generation.as_ref()))
         };
         let reference = zone(&members[0]);
         if members.iter().skip(1).any(|id| zone(id) != reference) {
@@ -405,8 +393,15 @@ fn reconcile_secondary(
     }
     for id in &members {
         let entries = &mut panels[id.slot].shared_secondary_ranges;
-        fit::reserve_growth(entries, 1, "Canvas secondary range entries")?;
-        entries.push((axis.clone(), range));
+        super::reserve_canvas_range_map(entries, 1, "Canvas secondary range entries")?;
+        entries.insert(
+            axis.clone(),
+            crate::orchestrator::assignment::SharedSecondaryRange {
+                range,
+                tick_span: None,
+                tick_group: None,
+            },
+        );
     }
     if let Some(policy) = policy {
         fit::reserve_growth(ticks, 1, "Canvas secondary tick groups")?;
@@ -421,6 +416,32 @@ fn reconcile_secondary(
 }
 
 impl NumericWindow {
+    fn secondary_range(
+        &self,
+        declarations: &[std::borrow::Cow<'_, crate::coordinates::SecondaryAxis>],
+        context: &str,
+    ) -> Result<(f64, f64)> {
+        // An untyped first member cannot bridge two incompatible units.
+        let mut units = declarations
+            .iter()
+            .filter_map(|sec| sec.get_options().result_unit.as_deref());
+        if let Some(first) = units.next() {
+            if units.any(|other| other != first) {
+                return Err(Error::Data(format!("{context}: conflicting units").into()));
+            }
+        }
+        let range = self
+            .explicit
+            .or(self.automatic)
+            .expect("nonempty secondary group");
+        if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
+            return Err(Error::Data(
+                format!("{context}: domain must be finite and strictly ascending").into(),
+            ));
+        }
+        Ok(range)
+    }
+
     fn include_secondary(
         &mut self,
         panel: &PlotRegistrationBuild<'_>,
