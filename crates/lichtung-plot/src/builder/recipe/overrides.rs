@@ -7113,12 +7113,7 @@ impl PortableOverrideEntry {
                     .position(|&s| s == *slot)
                 {
                     let pl = &staged_desc.payload.point_layers[pos];
-                    let mut allowed = crate::elements::ops::point_layer_fields(pl);
-                    allowed.extend([
-                        ElementEditField::PointColor,
-                        ElementEditField::PointSize,
-                        ElementEditField::Opacity,
-                    ]);
+                    let allowed = crate::elements::ops::point_layer_fields(pl, is_scoped);
                     (
                         TargetKind::PointLayer { vec_idx: pos },
                         pl.identity.clone(),
@@ -7137,14 +7132,7 @@ impl PortableOverrideEntry {
                     let bpl = &staged_desc.payload.bar_point_layers[pos];
                     let (_, gkeys) =
                         crate::elements::ops::collect_group_keys(None, None, bpl.series_values());
-                    let allowed = vec![
-                        ElementEditField::Visible,
-                        ElementEditField::PointLayerColor,
-                        ElementEditField::PointLayerRadius,
-                        ElementEditField::PointColor,
-                        ElementEditField::PointSize,
-                        ElementEditField::Opacity,
-                    ];
+                    let allowed = crate::elements::ops::bar_point_layer_fields(is_scoped);
                     (
                         TargetKind::BarPointLayer { vec_idx: pos },
                         bpl.identity.clone(),

@@ -671,6 +671,12 @@ impl BarPayload {
                             LayerSlot::Added(slot),
                             layer.identity.clone(),
                             ElementRole::Point,
+                        )
+                        .with_group(
+                            layer
+                                .series_values()
+                                .and_then(|s| s.key_at(entry.row_index))
+                                .map(crate::data::GroupKey::single),
                         ),
                         None => PrimaryMarkTag::chrome(),
                     };

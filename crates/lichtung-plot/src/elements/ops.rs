@@ -2506,15 +2506,15 @@ fn apply_label_defaults(rec: &mut LocalEditRecord, options: &super::PointLabels)
     }
 }
 
-pub(crate) fn point_layer_fields(layer: &PointLayer) -> Vec<ElementEditField> {
+pub(crate) fn point_layer_fields(layer: &PointLayer, scoped: bool) -> Vec<ElementEditField> {
     use ElementEditField as F;
-    let mut supported = vec![
-        F::Visible,
-        F::TextLayout,
-        F::PointLayerColor,
-        F::PointLayerRadius,
-        F::PointLayerAlpha,
-    ];
+    let mut supported = vec![F::Visible];
+    if !scoped {
+        supported.extend([F::PointLayerColor, F::PointLayerRadius, F::PointLayerAlpha]);
+    }
+    if !scoped || layer.get_point_labels().is_some() {
+        supported.push(F::TextLayout);
+    }
     if layer.get_point_labels().is_some() {
         supported.extend([
             F::Text,
@@ -2547,22 +2547,30 @@ fn point_layer_properties(layer: &PointLayer, ov: Option<&LocalEditRecord>) -> E
     }
     ElementProperties {
         label: "point layer".to_string(),
-        supported: point_layer_fields(layer),
+        supported: point_layer_fields(layer, false),
         ambiguous: HashMap::new(),
         record: rec,
     }
+}
+
+pub(crate) fn bar_point_layer_fields(scoped: bool) -> Vec<ElementEditField> {
+    use ElementEditField as F;
+    let mut supported = vec![F::Visible];
+    if !scoped {
+        supported.extend([F::PointLayerColor, F::PointLayerRadius]);
+    }
+    sort_fields(&mut supported);
+    supported
 }
 
 fn bar_point_layer_properties(
     layer: &BarPointLayer,
     ov: Option<&LocalEditRecord>,
 ) -> ElementProperties {
-    use ElementEditField as F;
     let mut rec = ov.cloned().unwrap_or_default();
     rec.point_layer_color = layer.color;
     rec.point_layer_radius = layer.radius;
-    let mut supported = vec![F::Visible, F::PointLayerColor, F::PointLayerRadius];
-    sort_fields(&mut supported);
+    let supported = bar_point_layer_fields(false);
     ElementProperties {
         label: "bar point layer".to_string(),
         supported,
@@ -3024,6 +3032,26 @@ pub(crate) fn element_info(
     let occurrence = reference
         .is_occurrence_restricted()
         .then(|| reference.panel().clone());
+    let supplemental_visible = |id: &InstanceId| {
+        use super::primary_emit::{
+            aux_layer_override, aux_slot_visible, resolve_aux_layer_visible,
+        };
+        let panel = occurrence.as_ref();
+        resolve_aux_layer_visible(desc, id, panel)
+            && match reference.selection() {
+                Some(ElementSelection::RowSlot(slot)) => aux_slot_visible(
+                    desc,
+                    id,
+                    panel,
+                    *slot,
+                    selection_row_group(desc, &target, *slot).as_ref(),
+                ),
+                Some(ElementSelection::Group(key)) => {
+                    aux_layer_override(desc, id, None, Some(key), panel).visible != Some(false)
+                }
+                _ => true,
+            }
+    };
     let decl_ref = canonical.declaration();
     let label_groups = decl_ref
         .is_repeated_label()
@@ -3150,11 +3178,7 @@ pub(crate) fn element_info(
             vec_index, order, ..
         } => {
             let layer = &desc.payload.point_layers[*vec_index];
-            let vis = super::primary_emit::resolve_aux_layer_visible(
-                desc,
-                &layer.identity,
-                occurrence.as_ref(),
-            );
+            let vis = supplemental_visible(&layer.identity);
             let roles = crate::builder::data_access::point_layer_data(layer, &decl_ref)
                 .into_iter()
                 .map(|v| v.info().clone())
@@ -3180,11 +3204,7 @@ pub(crate) fn element_info(
         } => {
             let layer = &desc.payload.bar_point_layers[*vec_index];
             let (dims, keys) = collect_group_keys(None, None, layer.series_values());
-            let vis = super::primary_emit::resolve_aux_layer_visible(
-                desc,
-                &layer.identity,
-                occurrence.as_ref(),
-            );
+            let vis = supplemental_visible(&layer.identity);
             let roles = crate::builder::data_access::bar_point_layer_data(layer, &decl_ref)
                 .into_iter()
                 .map(|v| v.info().clone())
@@ -3442,18 +3462,15 @@ fn element_properties_resolved(
             ResolvedTarget::PointLayer { vec_index, .. } => {
                 let mut properties =
                     point_layer_properties(&desc.payload.point_layers[*vec_index], None);
-                properties.supported.retain(|field| {
-                    !matches!(
-                        field,
-                        ElementEditField::PointLayerColor
-                            | ElementEditField::PointLayerAlpha
-                            | ElementEditField::PointLayerRadius
-                    )
-                });
+                properties.supported =
+                    point_layer_fields(&desc.payload.point_layers[*vec_index], true);
                 properties
             }
             ResolvedTarget::BarPointLayer { vec_index, .. } => {
-                bar_point_layer_properties(&desc.payload.bar_point_layers[*vec_index], None)
+                let mut properties =
+                    bar_point_layer_properties(&desc.payload.bar_point_layers[*vec_index], None);
+                properties.supported = bar_point_layer_fields(true);
+                properties
             }
             ResolvedTarget::AuthoredRoot { vec_index, .. } => authored_root_properties(
                 desc.payload.added_layers[*vec_index]

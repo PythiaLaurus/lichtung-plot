@@ -68,6 +68,51 @@ fn bound_labels_use_line_positions_and_only_their_own_visible_slots() -> Result<
 }
 
 #[test]
+fn broadcast_literal_labels_and_points_share_the_original_slot_visibility() -> Result<()> {
+    use crate::{
+        elements::{ElementEdit, ElementRole, ElementSelection, ViewTarget},
+        layout::{FacetSpec, PanelPath},
+    };
+    let plot = Plot::line(
+        NumericValues::new("x", [0., 10., 0., 10.]),
+        NumericValues::new("y", [0., 10., 0., 10.]),
+    )
+    .source_rows(SourceRows::new([92, 17, 301, 904])?)
+    .facet(FacetSpec::column(CategoryValues::new(
+        "site",
+        ["left", "left", "right", "right"],
+    )?))
+    .point_layer(
+        layer()
+            .labels(CategoryValues::new("note", ["near", "middle", "far"])?)
+            .target(ViewTarget::each()),
+    )
+    .size(1200, 500);
+    let left = PanelPath::root().facet("left");
+    let slot = LayerSlot::Added(0);
+    let selected = plot
+        .element_ref(ElementQuery::root().slot(slot).panel(left.clone()))?
+        .row_slot(2);
+    let plot = plot.edit_elements([selected.clone()], [ElementEdit::visible(false)])?;
+    assert!(!plot.element_info(&selected)?.visible());
+    let frame = plot.render_for_picking()?;
+    let mut roles = Vec::new();
+    for mark in frame
+        .elements()
+        .iter()
+        .filter(|m| m.layer_slot() == Some(slot))
+    {
+        assert!(mark.source_rows().is_none());
+        if mark.reference().unwrap().selection() == Some(&ElementSelection::RowSlot(2)) {
+            assert_eq!(mark.panel(), &PanelPath::root().facet("right"));
+            roles.push(mark.role());
+        }
+    }
+    assert_eq!(roles, [ElementRole::Point, ElementRole::DataLabel]);
+    Ok(())
+}
+
+#[test]
 fn split_point_labels_follow_independent_slots_across_rebinding() -> Result<()> {
     use crate::{
         elements::ElementEdit,

@@ -75,7 +75,7 @@ struct LineOverlayPayload {
     points: Vec<Point2D>,
     style: PointStyle,
     labels: LayerText,
-    meta: Option<Vec<crate::elements::drawn_store::ScatterPointMeta>>,
+    meta: Vec<crate::elements::drawn_store::ScatterPointMeta>,
 }
 
 #[derive(Debug)]
@@ -132,8 +132,17 @@ pub(crate) fn label_census(
                 crate::text::TextAppearance::from(&role).layout(source.label_layout.as_ref());
             let eligible =
                 crate::data::source::collect_source(rows.iter().map(|&(slot, ())| Ok(slot)))?;
+            let panel = reg.scope.source_facet_path(reg.source);
             for &slot in &eligible {
-                if appearance.includes(slot, &eligible) {
+                if appearance.includes(slot, &eligible)
+                    && crate::elements::primary_emit::aux_slot_visible(
+                        reg.source,
+                        &source.identity,
+                        panel.as_ref(),
+                        slot,
+                        None,
+                    )
+                {
                     let label = values
                         .get(slot)
                         .flatten()
@@ -1616,16 +1625,14 @@ fn project(
             layer.points.iter().map(|&(_, (x, y))| Ok(project(x, y))),
         )?;
         let bound = LabelGroup::supplemental(context.registered, index);
-        let meta = (bound.is_some() || source.get_split().is_some())
-            .then(|| {
-                crate::data::source::collect_source(layer.points.iter().map(|&(row, xy)| {
-                    Ok(
-                        crate::elements::drawn_store::ScatterPointMeta::row(row, None)
-                            .with_data_pos(Some(xy)),
-                    )
-                }))
-            })
-            .transpose()?;
+        // Picking and member edits address the independent source slots,
+        // including on unlabelled and explicitly broadcast layers.
+        let meta = crate::data::source::collect_source(layer.points.iter().map(|&(row, xy)| {
+            Ok(
+                crate::elements::drawn_store::ScatterPointMeta::row(row, None)
+                    .with_data_pos(Some(xy)),
+            )
+        }))?;
         if let Some(group) = bound {
             let dimensions = context.assignment.local.dimensions;
             let (w, h) = dimensions.canvas_size().layout_dimensions()?;
@@ -1690,6 +1697,7 @@ fn project(
             let appearance =
                 source.label_appearance(&theme.typography.annotations.point_layer_label)?;
             let label_layout = source.label_layout.as_ref();
+            let panel = context.registered.scope.source_facet_path(chart);
             crate::data::source::reserve_source(&mut text, points.len())?;
             crate::data::source::reserve_source(&mut label_indices, points.len())?;
             let x_range = layout.projection.x_range();
@@ -1726,9 +1734,6 @@ fn project(
                     continue;
                 }
 
-                let source = label_source.get_or_insert([(x, x), (y, y)]);
-                source[0] = (source[0].0.min(x), source[0].1.max(x));
-                source[1] = (source[1].0.min(y), source[1].1.max(y));
                 let mut buffer = [0_u8; 80];
                 let mut cursor = std::io::Cursor::new(buffer.as_mut_slice());
                 std::io::Write::write_fmt(
@@ -1739,7 +1744,13 @@ fn project(
                 let length = usize::try_from(cursor.position()).expect("bounded layer index");
                 let owner = std::str::from_utf8(&buffer[..length]).expect("ASCII layer index");
                 let selected = crate::text::TextAppearance::from(&appearance).layout(label_layout);
-                let plan = if label_layout
+                let plan = if !crate::elements::primary_emit::aux_slot_visible(
+                    chart,
+                    &source.identity,
+                    panel.as_ref(),
+                    source_index,
+                    None,
+                ) || label_layout
                     .and_then(|request| request.instructions().visibility.as_ref())
                     .is_some_and(|policy| !policy.includes(source_index, &eligible))
                 {
@@ -1750,6 +1761,9 @@ fn project(
                         owner,
                     )?
                 } else {
+                    let domain = label_source.get_or_insert([(x, x), (y, y)]);
+                    domain[0] = (domain[0].0.min(x), domain[0].1.max(x));
+                    domain[1] = (domain[1].0.min(y), domain[1].1.max(y));
                     theme.measure_appearance_text(
                         label,
                         selected,
@@ -2102,14 +2116,13 @@ impl LinePayload {
                             ),
                             None => PrimaryMarkTag::chrome(),
                         };
-                        with_mark_tag(backend, &pt_tag, |b| match &layer.meta {
-                            Some(meta) => b.draw_scatter_tagged(&layer.points, &layer.style, meta),
-                            None => b.draw_scatter(&layer.points, &layer.style),
+                        with_mark_tag(backend, &pt_tag, |b| {
+                            b.draw_scatter_tagged(&layer.points, &layer.style, &layer.meta)
                         })?;
                         match &layer.labels {
                             LayerText::Literal { text, slots } => {
                                 for (label, &row) in text.iter().zip(slots) {
-                                    let tag = lbl_tag.clone().literal_label(row);
+                                    let tag = lbl_tag.clone().with_label_row(row, None);
                                     tag.draw_label(backend, label)?;
                                 }
                             }

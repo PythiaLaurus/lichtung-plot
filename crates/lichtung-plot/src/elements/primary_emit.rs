@@ -64,20 +64,13 @@ use crate::style::{
 };
 use crate::{Color, Result};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LabelBinding {
-    Literal,
-    Bound,
-}
-
 /// Semantic tag pushed onto a [`Backend`] around each primary scientific mark primitive.
 #[derive(Debug, Clone)]
 pub(crate) struct PrimaryMarkTag {
     pub(crate) role: ElementRole,
     pub(crate) side: Option<ElementSide>,
     /// A selected text occurrence, bound by observation or scientific member.
-    /// Literal supplemental text still uses the legacy layer-wide edits.
-    label: Option<LabelBinding>,
+    label: bool,
     connector: Option<usize>,
     pub(crate) row_slot: Option<usize>,
     pub(crate) row_id: Option<usize>,
@@ -157,7 +150,7 @@ impl PrimaryMarkTag {
         Self {
             role,
             side: None,
-            label: None,
+            label: false,
             connector: None,
             row_slot: None,
             row_id: None,
@@ -185,23 +178,17 @@ impl PrimaryMarkTag {
 
     #[must_use]
     pub(crate) const fn with_label_row(mut self, slot: usize, id: Option<usize>) -> Self {
-        self.label = Some(LabelBinding::Bound);
+        self.label = true;
         self.with_row(slot, id)
     }
 
     pub(crate) fn draw_label(mut self, backend: &mut dyn Backend, text: &PlacedText) -> Result<()> {
-        self.label.get_or_insert(LabelBinding::Bound);
+        self.label = true;
         if text.plan.lines.is_empty() {
             backend.hidden_label(&self, text.plan.style.font_size)
         } else {
             with_mark_tag(backend, &self, |b| text.draw(b))
         }
-    }
-
-    #[must_use]
-    pub(crate) const fn literal_label(mut self, slot: usize) -> Self {
-        self.label = Some(LabelBinding::Literal);
-        self.with_row(slot, None)
     }
 
     #[must_use]
@@ -237,7 +224,7 @@ impl PrimaryMarkTag {
         Self {
             role,
             side: None,
-            label: None,
+            label: false,
             connector: None,
             row_slot: None,
             row_id: None,
@@ -255,7 +242,7 @@ impl PrimaryMarkTag {
         Self {
             role: ElementRole::Layer,
             side: None,
-            label: None,
+            label: false,
             connector: None,
             row_slot: None,
             row_id: None,
@@ -341,6 +328,18 @@ pub(crate) fn aux_layer_override(
         }
     }
     rec
+}
+
+/// A selected member cannot unhide a hidden parent.
+pub(crate) fn aux_slot_visible(
+    source: &PlotDescription,
+    id: &InstanceId,
+    panel: Option<&PanelPath>,
+    slot: usize,
+    group: Option<&GroupKey>,
+) -> bool {
+    source.payload.element_overrides.is_empty()
+        || aux_layer_override(source, id, Some(slot), group, panel).visible != Some(false)
 }
 
 /// Resolve visibility override for a legacy `PointLayer` or `BarPointLayer`.
@@ -923,11 +922,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             return None;
         }
         if let Some((_, id)) = &tag.auxiliary_layer {
-            let row = if tag.label == Some(LabelBinding::Literal) {
-                None
-            } else {
-                tag.row_slot
-            };
+            let row = tag.row_slot;
             let rec = aux_layer_override(
                 self.source,
                 id,
@@ -1143,7 +1138,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
     ) -> Result<()> {
         let mut capture = None;
         if let Some(tag) = self.current_tag().filter(|t| !t.is_chrome) {
-            if tag.label.is_some() {
+            if tag.label {
                 capture = Some(Arc::default());
             }
             self.record_drawn_op(DrawOp::Text {
@@ -2837,11 +2832,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
         if self.is_suppressed_by_visibility()
             || rec.as_ref().is_some_and(|r| r.visible == Some(false))
         {
-            if let Some(tag) = self
-                .current_tag()
-                .filter(|tag| tag.label.is_some())
-                .cloned()
-            {
+            if let Some(tag) = self.current_tag().filter(|tag| tag.label).cloned() {
                 self.hidden_label(&tag, plan.style.font_size)?;
             }
             return Ok(());
