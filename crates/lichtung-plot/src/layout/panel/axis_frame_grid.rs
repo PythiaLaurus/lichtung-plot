@@ -228,7 +228,7 @@ pub(super) fn minor_label_plan(
     scope: &FitScope,
 ) -> Result<ResolvedTextPlan, PlanError> {
     let mut minor_style = standard.tick_label.clone();
-    minor_style.font_size = (minor_style.font_size * 0.8).max(6.0);
+    minor_style.font_size = standard.minor_label_size;
     let align = match side {
         AxisSide::Bottom => crate::text::TextAlignment::Center,
         AxisSide::Left => crate::text::TextAlignment::End,
