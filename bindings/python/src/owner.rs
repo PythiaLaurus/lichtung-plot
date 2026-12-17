@@ -57,6 +57,7 @@ pub(crate) mod composition;
 mod plot;
 mod policy;
 pub(crate) mod publication;
+mod rails;
 
 pub(crate) use canvas::PyCanvasOwner;
 pub(crate) use plot::PyPlotOwner;
@@ -78,6 +79,7 @@ impl NativePlot {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ElementRootSlot {
     Direct,
+    Component(usize),
     PointColor(LayerSlot),
     LayerExtra(usize),
     Extra(LayerSlot),
@@ -894,7 +896,9 @@ impl PlotScopeRoots {
     }
 
     fn is_empty(&self) -> bool {
-        self.all().flatten().next().is_none()
+        // Even a callback-free inset needs its slot shape when a later
+        // replacement introduces the first Python layout.
+        self.components.is_empty() && self.all().flatten().next().is_none()
     }
 
     // Match PlotDescription::primary_snapshot. A plot and its Canvas capture
@@ -971,6 +975,7 @@ impl PlotScopeRoots {
             .chain(
                 self.components
                     .iter()
+                    .filter(|component| !matches!(component, ComponentRoots::Element(_)))
                     .flat_map(ComponentRoots::non_projection_root_groups),
             )
             .chain(self.legend_content.iter())
@@ -1033,6 +1038,16 @@ impl PlotScopeRoots {
                     panel,
                     ElementRootSlot::LayerExtra(slot_id),
                     clone_roots(py, roots)?,
+                )?;
+            }
+        }
+        for (order, component) in self.components.iter().enumerate() {
+            if let ComponentRoots::Element(pins) = component {
+                Self::push_capture(
+                    scoped,
+                    panel,
+                    ElementRootSlot::Component(order),
+                    clone_roots(py, pins)?,
                 )?;
             }
         }

@@ -509,6 +509,15 @@ impl PyCanvasOwner {
         native_snapshot(owner.native.as_ref())
     }
 
+    fn check_structure_version(&self, expected: &Arc<Canvas>) -> PyResult<()> {
+        if !Arc::ptr_eq(self.native.as_ref().ok_or_else(cleared_owner)?, expected) {
+            return Err(PyRuntimeError::new_err(
+                "canvas changed during configuration preparation; the stale edit was not committed",
+            ));
+        }
+        Ok(())
+    }
+
     fn commit_declarations(
         slf: &Bound<'_, Self>,
         expected: &Arc<Canvas>,
@@ -519,11 +528,7 @@ impl PyCanvasOwner {
         let candidate = Arc::new(candidate);
         {
             let mut owner = slf.try_borrow_mut()?;
-            if !Arc::ptr_eq(owner.native.as_ref().ok_or_else(cleared_owner)?, expected) {
-                return Err(PyRuntimeError::new_err(
-                    "canvas changed during configuration preparation; the stale edit was not committed",
-                ));
-            }
+            owner.check_structure_version(expected)?;
             changes.apply(&mut owner.roots, &mut retired)?;
             owner.native.replace(candidate);
         }
@@ -2088,6 +2093,18 @@ impl PyCanvasOwner {
         let snap = native
             .read_element(&reference.native)
             .map_err(crate::native_error)?;
+        if reference.native.layer_slot().is_none()
+            && native
+                .element_info(&reference.native)
+                .map_err(crate::native_error)?
+                .attachment()
+                == lichtung_plot::elements::ElementAttachment::Component
+        {
+            if let ElementSnapshot::Element(element) = snap {
+                let selected = values::elements::PyElement::local_snapshot(py, element)?;
+                return Ok(Py::new(py, selected)?.into_any());
+            }
+        }
         values::object_model::snapshot_to_py_with_roots(
             py,
             snap,
@@ -2142,7 +2159,14 @@ impl PyCanvasOwner {
             .clone()
             .replace_element(target, snap)
             .map_err(crate::native_error)?;
-        let changes = Changes::replace(py, &candidate, &slf.try_borrow()?.roots, target, roots)?;
+        let changes = Changes::replace(
+            py,
+            &expected,
+            &candidate,
+            &slf.try_borrow()?.roots,
+            target,
+            roots,
+        )?;
         Self::commit_declarations(slf, &expected, candidate, changes)
     }
 
@@ -2154,20 +2178,44 @@ impl PyCanvasOwner {
         after: Option<&Bound<'_, PyAny>>,
         to: Option<&str>,
     ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
         let refs = values::object_model::extract_target_refs(targets)?;
         let order = values::object_model::extract_layer_order(before, after, to)?;
-        Self::update(slf, |native| native.move_elements(refs, order))
+        slf.try_borrow()?.check_structure_version(&expected)?;
+        let first = refs.first().cloned();
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .move_elements(refs, order)
+            .map_err(crate::native_error)?;
+        let changes = {
+            let owner = slf.try_borrow()?;
+            owner.check_structure_version(&expected)?;
+            Changes::movement(
+                slf.py(),
+                &expected,
+                &candidate,
+                &owner.roots,
+                first.as_ref(),
+            )?
+        };
+        Self::commit_declarations(slf, &expected, candidate, changes)
     }
 
     fn remove_elements(slf: &Bound<'_, Self>, targets: &Bound<'_, PyAny>) -> PyResult<()> {
-        let refs = values::object_model::extract_target_refs(targets)?;
         let expected = Self::current_native(slf)?;
+        let refs = values::object_model::extract_target_refs(targets)?;
+        slf.try_borrow()?.check_structure_version(&expected)?;
         let candidate = expected
             .as_ref()
             .clone()
             .remove_elements(refs.iter().cloned())
             .map_err(crate::native_error)?;
-        let changes = Changes::remove(slf.py(), &candidate, &slf.try_borrow()?.roots, &refs)?;
+        let changes = {
+            let owner = slf.try_borrow()?;
+            owner.check_structure_version(&expected)?;
+            Changes::remove(slf.py(), &expected, &candidate, &owner.roots, &refs)?
+        };
         Self::commit_declarations(slf, &expected, candidate, changes)
     }
 
