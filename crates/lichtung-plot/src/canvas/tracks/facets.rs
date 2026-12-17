@@ -191,7 +191,8 @@ impl AxisInputs {
                 root.plot_intrinsic(&plot.scope.id)?,
                 &root.operation,
                 theme,
-                Some(super::super::sizing::axis_inputs(root, plot, round, false)?.0),
+                super::super::sizing::axis_inputs(root, plot, round, false)?
+                    .map(|axes| axes.ranges),
             )?;
             let spec = &mut tracks[track];
             spec.min = spec.min.max(required([body.0, body.1][side])?);

@@ -82,8 +82,8 @@ invalid scientific input may not.
 Heatmap/Beeswarm own measured native right guide tracks; Matrix its native trailing
 grid track. Transporting their descriptor for identity, census or Shared union
 must not create another outer panel guide. Hidden suppresses native placement.
-Matrix remains standalone native, Marginal nongeneric-facetable; no parent
-capability is inferred from the common guide representation.
+A Matrix mounted in Canvas uses its native track only for local placement;
+Shared consumes its contribution once per mount.
 
 ## Python legend placement
 

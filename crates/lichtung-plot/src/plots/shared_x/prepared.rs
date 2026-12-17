@@ -326,6 +326,26 @@ pub(crate) fn prepare_plot_registration(
         .scope
         .numeric_binding(panel.source, &panel.row_source, operation)?;
     let family = match source.kind() {
+        PlotKind::Matrix => {
+            let (marks, axes, hues) = crate::plots::matrix::prepare_axes(
+                source,
+                data,
+                &panel.policy.labels,
+                &panel.scope.id,
+                panel
+                    .parent_orders
+                    .collectives
+                    .as_deref()
+                    .map(Vec::as_slice),
+            )?;
+            panel.axes = Some(axes);
+            panel
+                .categorical
+                .as_mut()
+                .expect("prepared color binding")
+                .set_local_hues(hues)?;
+            Ok(PreparedFamily::Matrix(marks))
+        }
         PlotKind::Drawing => {
             let marks = crate::plots::drawing::prepare(
                 source,
@@ -567,6 +587,10 @@ pub(crate) fn prepare_panel_axes(
     let source = panel.source;
     let family = panel.family.as_mut().expect("prepared family");
     InteriorRoute::classify(family.kind()).validate(source)?;
+    if matches!(family, PreparedFamily::Matrix(_)) {
+        // Variable and density axes are already complete; there is no outer pair.
+        return Ok(());
+    }
     if override_labels {
         match family {
             PreparedFamily::Beeswarm(marks) => {
@@ -655,6 +679,7 @@ pub(crate) fn prepare_single_plot_axes(
     if matches!(
         kind,
         PlotKind::Histogram
+            | PlotKind::Matrix
             | PlotKind::Waterfall
             | PlotKind::Beeswarm
             | PlotKind::Heatmap
@@ -714,26 +739,6 @@ pub(crate) fn prepare_single_plot_axes(
         )?);
         panel.family = Some(PreparedFamily::Line { kind, marks });
         prepare_panel_axes(panel, false)?;
-        return Ok(());
-    }
-    if kind == PlotKind::Matrix {
-        let (marks, axes, hues) = crate::plots::matrix::prepare_axes(
-            source,
-            source_data,
-            &panel.scope.id,
-            panel
-                .parent_orders
-                .collectives
-                .as_deref()
-                .map(Vec::as_slice),
-        )?;
-        panel.family = Some(PreparedFamily::Matrix(marks));
-        panel.axes = Some(axes);
-        panel
-            .categorical
-            .as_mut()
-            .expect("prepared color binding")
-            .set_local_hues(hues)?;
         return Ok(());
     }
     let axes = prepare(

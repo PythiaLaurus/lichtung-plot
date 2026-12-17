@@ -4111,12 +4111,11 @@ impl Canvas {
                 }
                 [step] => {
                     let index = self.placements.resolve_step(step)?;
-                    if self
-                        .placements
-                        .plot(index)
-                        .is_some_and(crate::builder::PlotDescription::has_facets)
-                    {
-                        return Err(ranges::facet_required(&panel));
+                    if let Some(plot) = self.placements.plot(index) {
+                        if plot.has_facets() {
+                            return Err(ranges::facet_required(&panel));
+                        }
+                        ranges::validate_range_owner(plot)?;
                     }
                     if self.placements.canvas(index).is_some() {
                         return Err(Error::Data(
@@ -5015,7 +5014,7 @@ impl Canvas {
                         stack.push(child.as_ref());
                     }
                     Some(placement::Payload::Plot(plot)) => {
-                        if matches!(plot.kind(), PlotKind::Matrix | PlotKind::Marginal) {
+                        if plot.kind() == PlotKind::Marginal {
                             return Err(Error::Data(
                                 format!(
                                     "nested Canvas does not support {} plots",
@@ -5164,7 +5163,6 @@ impl Canvas {
                     plots.filter_map(|(_, plot)| plot),
                 ));
             }
-            crate::layout::interior::CompositionChildPolicy::Canvas.validate_child(plot)?;
             self.validate_shared_child(plot)?;
         }
         for (group_index, group) in self.range_groups.x_groups.iter().enumerate() {
@@ -5757,10 +5755,6 @@ impl Canvas {
                 }
                 owner.canvas_occurrence = Some(level);
             }
-            if plot.kind() == PlotKind::Matrix {
-                slots.push(None);
-                continue;
-            }
             let declaring_panel = self.placements.owner_path_prefixed(prefix_path, index);
             let placement = self
                 .placements
@@ -5790,14 +5784,16 @@ impl Canvas {
                 declaring_panel,
             };
             self.configure_mounted_guides(plot, &mut panel.policy);
-            // An outer grid gutter would put the host axes on top of the
-            // ruler tracks. Keep those gutters inside the remaining body.
-            panel.policy.gutter_owner =
-                if self.placements.free_order(index).is_some() || plot.has_axis_rails() {
-                    crate::orchestrator::registration::GutterOwner::LocalPanel
-                } else {
-                    crate::orchestrator::registration::GutterOwner::Composition
-                };
+            // Matrix owns the gutters around its variable tracks. An outer
+            // grid gutter would also put host axes on top of ruler tracks.
+            panel.policy.gutter_owner = if plot.kind() == PlotKind::Matrix
+                || self.placements.free_order(index).is_some()
+                || plot.has_axis_rails()
+            {
+                crate::orchestrator::registration::GutterOwner::LocalPanel
+            } else {
+                crate::orchestrator::registration::GutterOwner::Composition
+            };
             panel.policy.axis_text.tick_labels[1] = self.placements.free_order(index).is_some()
                 || self.category_labels != CanvasCategoryLabels::FirstColumnPerRow
                 || index.is_multiple_of(self.columns);
@@ -7258,7 +7254,10 @@ impl Canvas {
                     Some(prepared_stage),
                 )?;
             }
-            let filter_point_label_x_to_limits = registered.axes.sources()[0].canvas.is_none();
+            let filter_point_label_x_to_limits = registered
+                .axes
+                .coordinate()
+                .is_none_or(|axes| axes.sources()[0].canvas.is_none());
             let intrinsic = plot_intrinsics
                 .get(registered.scope.id.slot)
                 .filter(|(id, _)| id == &registered.scope.id)
@@ -8776,7 +8775,7 @@ impl Canvas {
                 [self.panel_title_alignment, self.panel_subtitle_alignment],
                 root.canvas_prose(&registered.scope.id),
                 &child_scope,
-                sizing::axis_inputs(root, registered, round, false)?.0,
+                sizing::axis_inputs(root, registered, round, false)?.map(|axes| axes.ranges),
             )? {
                 FitOutcome::Measured(local) => local,
                 FitOutcome::Miss(reason) => {
@@ -8804,7 +8803,10 @@ impl Canvas {
             let fill_content_height = content_sizing
                 && row_flexible
                 && self.legend_policy == CanvasLegendPolicy::PerPlot
-                && !matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm);
+                && !matches!(
+                    kind,
+                    PlotKind::Heatmap | PlotKind::Beeswarm | PlotKind::Matrix
+                );
             let factory = root.plot_assignment_factory(&measurement, &registered.scope.id)?;
             let mut allocation = probe_allocation(dimensions, local.body, round, owner);
             let space = self
@@ -8874,6 +8876,7 @@ impl Canvas {
                         content_insets[index],
                     )
                 };
+                let axes = sizing::axis_inputs(root, registered, round, false)?;
                 let preferred = sizing::measured_preference(
                     registered,
                     intrinsic,
@@ -8883,18 +8886,14 @@ impl Canvas {
                     round,
                     owner,
                     theme,
-                    sizing::axis_inputs(root, registered, round, false)?.0,
+                    axes.map(|axes| axes.ranges),
                 )?;
                 if let Some(measurements) = measurements.as_deref_mut() {
-                    let (ranges, provenance, resolved_x) =
-                        sizing::axis_inputs(root, registered, round, false)?;
                     measurements.record(
                         registered,
                         Some(self),
                         dimensions.output_override,
-                        ranges,
-                        provenance,
-                        resolved_x,
+                        axes,
                         cell.width(),
                         preferred,
                         parent_insets,

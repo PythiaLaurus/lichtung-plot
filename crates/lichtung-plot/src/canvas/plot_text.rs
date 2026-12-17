@@ -29,7 +29,7 @@ impl PlotLocalTextPlan {
         panel_alignments: [Option<TextAlignment>; 2],
         intrinsics: RootTitleBlockIntrinsics,
         scope: &FitScope,
-        ranges: [(f64, f64); 2],
+        ranges: Option<[(f64, f64); 2]>,
     ) -> Result<FitOutcome<Self>, Error> {
         let (strip, cell) = if let Some(strip) = strip {
             match fit::outcome(super::strip::measure(strip, parent, cell, scope))? {
@@ -68,11 +68,7 @@ impl PlotLocalTextPlan {
             return Ok(FitOutcome::Miss(reason));
         }
         let minimum = crate::layout::interior::intrinsic_body_minimum_for_ranges(
-            registered,
-            intrinsic,
-            operation,
-            theme,
-            Some(ranges),
+            registered, intrinsic, operation, theme, ranges,
         )?;
         let alignments = RootAlignments::resolve(
             theme,

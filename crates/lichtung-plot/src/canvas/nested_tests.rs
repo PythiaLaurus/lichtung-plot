@@ -160,12 +160,19 @@ fn nested_canvas_measures_in_parent_content_box_and_fraction() -> crate::Result<
 
 #[test]
 fn nested_canvas_prepares_each_registered_plot_once() -> crate::Result<()> {
-    let child = Canvas::grid(1, 1)?.panel(0, 0, scatter())?;
-    let parent = Canvas::grid(1, 1)?.subgrid(0, 0, child)?.size(400, 300);
+    let x = NumericValues::new("x", [1., 2., 3.]);
+    let grid = Plot::matrix_pairs(vec![x.clone(), NumericValues::new("y", [2.; 3])], vec![x]);
+    let child = Canvas::grid(1, 2)?
+        .panel(0, 0, scatter())?
+        .panel(0, 1, &grid)?;
+    let parent = Canvas::grid(1, 2)?
+        .subgrid(0, 0, child)?
+        .panel(0, 1, grid)?
+        .size(1800, 600);
     let before = crate::plots::shared_x::AXIS_PREPARATIONS.with(std::cell::Cell::get);
     parent.preflight()?;
     let after = crate::plots::shared_x::AXIS_PREPARATIONS.with(std::cell::Cell::get);
-    assert_eq!(after - before, 1);
+    assert_eq!(after - before, 3);
     Ok(())
 }
 

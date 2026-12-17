@@ -111,16 +111,16 @@ impl super::PlotRegistration<'_> {
     /// A tree span is an input to every assignment, including legend probes
     /// and retained height measurements made before sibling allocation.
     pub(crate) fn has_tree_ticks(&self) -> bool {
-        self.axes
-            .sources()
-            .iter()
-            .any(|axis| axis.tick_group().is_some_and(|group| group.cross_level))
-            || self.shared_secondary_ranges.values().any(|entry| {
-                entry
-                    .tick_group
-                    .as_ref()
-                    .is_some_and(|group| group.cross_level)
-            })
+        self.axes.coordinate().is_some_and(|axes| {
+            axes.sources()
+                .iter()
+                .any(|axis| axis.tick_group().is_some_and(|group| group.cross_level))
+        }) || self.shared_secondary_ranges.values().any(|entry| {
+            entry
+                .tick_group
+                .as_ref()
+                .is_some_and(|group| group.cross_level)
+        })
     }
 }
 

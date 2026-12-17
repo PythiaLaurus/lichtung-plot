@@ -633,8 +633,10 @@ impl PlotDescription {
         &self,
         mounted: Option<&crate::layout::FacetCell>,
     ) -> Result<(), Error> {
+        if self.has_facets() || (mounted.is_some() && self.kind() == PlotKind::Matrix) {
+            crate::layout::interior::validate_facet_child(self)?;
+        }
         if self.has_facets() {
-            crate::layout::interior::CompositionChildPolicy::Facet.validate_child(self)?;
             // Replacing the split may have retired a previously valid member.
             for (target, _, _) in self.local_axis_overrides_spec() {
                 self.validate_axis_target(target)?;

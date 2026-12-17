@@ -290,7 +290,7 @@ impl Canvas {
             }
             steps.push(step);
             if let Some(plot) = canvas.placements.plot(index) {
-                crate::layout::interior::CompositionChildPolicy::Canvas.validate_child(plot)?;
+                validate_range_owner(plot)?;
                 let tail = &path.steps()[depth + 1..];
                 if let Some(spec) = plot.facet_spec() {
                     let [PanelStep::Facet(key)] = tail else {
@@ -463,6 +463,15 @@ impl Canvas {
     }
 }
 
+pub(super) fn validate_range_owner(plot: &crate::builder::PlotDescription) -> Result<()> {
+    if plot.kind() == crate::plots::PlotKind::Matrix {
+        return Err(Error::Data(
+            "Canvas range sharing requires a single axis pair; Matrix owns variable axes".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn declare_group<'src>(
     panels: &mut [PlotRegistrationBuild<'src>],
     groups: &mut Vec<RangeGroup<'src>>,
@@ -486,6 +495,7 @@ fn declare_group<'src>(
     for id in &members {
         crate::operation::check()?;
         let panel = &mut panels[id.slot];
+        validate_range_owner(panel.source)?;
         match &axis {
             AxisRef::X | AxisRef::Y => {
                 let side = usize::from(axis == AxisRef::Y);

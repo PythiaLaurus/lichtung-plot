@@ -655,9 +655,12 @@ pub(crate) fn plan_plot(
         crate::text::TextRequestContext::new(&factory.registered.appearance, factory.text);
     let discrete_guide = guides.local_guide;
 
-    // Native color families place the common descriptor in their own measured
-    // right track. Transporting that descriptor does not create an outer guide.
-    let discrete_guide = if matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm) {
+    // Native tracks place their own descriptor. Transporting it does not
+    // create a second, outer guide on a Canvas mount.
+    let discrete_guide = if matches!(
+        kind,
+        PlotKind::Heatmap | PlotKind::Beeswarm | PlotKind::Matrix
+    ) {
         None
     } else {
         discrete_guide
@@ -978,6 +981,29 @@ pub(crate) fn check_assigned_body(
     scope: &FitScope,
 ) -> Result<crate::layout::fit::FitOutcome<()>, Error> {
     use crate::layout::fit::{self, FitOutcome};
+    use crate::orchestrator::assignment::{AxisDomainAssignments, AxisPairScope};
+    let pair = match context.assignment.local.domains {
+        AxisDomainAssignments::Pair(_) => AxisPairScope::Pair,
+        AxisDomainAssignments::Marginal { .. } => AxisPairScope::MarginalCentral,
+        AxisDomainAssignments::Matrix { .. } => {
+            // The probe has no outer axes. Check the occupied track minima;
+            // the complete trial selects and measures each cell's ticks.
+            let minimum = crate::plots::matrix::intrinsic_body_minimum(
+                context.registered.source,
+                Some(context.registered),
+                context.operation,
+                theme,
+            )?;
+            let frame = FrameRequirements {
+                minimum_body: minimum,
+                natural_insets: [0.; 4],
+            };
+            return Ok(match frame.assign_fit(assigned, [0.; 4], scope)? {
+                FitOutcome::Measured(_) => FitOutcome::Measured(()),
+                FitOutcome::Miss(failure) => FitOutcome::Miss(failure),
+            });
+        }
+    };
     let old = discovered.layout.projection.panel_box();
     let width = assigned.width() - (cell.width() - old.width());
     let height = assigned.height() - (cell.height() - old.height());
@@ -1010,16 +1036,9 @@ pub(crate) fn check_assigned_body(
     if discovered.y_domain == crate::spec::AxisDomain::Continuous && !layout.y_axis.explicit_ticks {
         layout.y_axis.ticks.clear();
     }
-    if let FitOutcome::Miss(reason) = fit::outcome(layout.measure_axes(
-        theme,
-        scope,
-        context.semantic_inputs(match &context.assignment.local.domains {
-            crate::orchestrator::assignment::AxisDomainAssignments::Marginal { .. } => {
-                crate::orchestrator::assignment::AxisPairScope::MarginalCentral
-            }
-            _ => crate::orchestrator::assignment::AxisPairScope::Pair,
-        })?,
-    ))? {
+    if let FitOutcome::Miss(reason) =
+        fit::outcome(layout.measure_axes(theme, scope, context.semantic_inputs(pair)?))?
+    {
         FitFailure::retain_least(&mut miss, reason);
     }
     // The discovery pass already resolved typed anchors on its actual axes.
@@ -1357,12 +1376,13 @@ fn plan_plot_attempt(
                 .ceil();
         }
     }
-    let gutter_request = round.request_panel_gutters(
-        address,
-        gutters,
-        selected.content_height,
-        panel_axes.as_ref(),
-    )?;
+    // A Canvas assigns Matrix its full track, but for automatic page
+    // height those tracks still depend on the remaining width. Keep the
+    // admitted horizontal axis envelope across tick reselection.
+    let width_driven_height = selected.content_height
+        || (kind == PlotKind::Matrix && factory.root.request.automatic_height());
+    let gutter_request =
+        round.request_panel_gutters(address, gutters, width_driven_height, panel_axes.as_ref())?;
     if gutter_request.is_some() {
         round.miss(
             address,

@@ -69,6 +69,15 @@ pub(crate) struct HeightMeasurements {
     next_stamp: u64,
 }
 
+/// Only single-pair panels consume coordinated windows. Matrix domains
+/// are immutable within the registered occurrence, like its source data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct AxisInputs<T = f64> {
+    pub(super) ranges: [(T, T); 2],
+    provenance: [crate::layout::RangeProvenance; 2],
+    resolved_x: Option<(T, T)>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct HeightInputs {
     plot_id: PlotOccurrenceId,
@@ -77,11 +86,9 @@ struct HeightInputs {
     prose: [crate::Text; 3],
     axis_titles: [crate::Text; 2],
     width: i64,
-    ranges: [[u64; 2]; 2],
-    provenance: [crate::layout::RangeProvenance; 2],
+    axes: Option<AxisInputs<u64>>,
     generation: [crate::coordinates::TickGeneration; 2],
     category_labels: [crate::coordinates::CategoryLabelSelection; 2],
-    resolved_x: Option<[u64; 2]>,
     own_insets: [[i64; 4]; 2],
     parent_insets: [i64; 4],
     y_labels: bool,
@@ -108,11 +115,9 @@ impl HeightInputs {
             || self.text_layouts != other.text_layouts
             || self.output_dimensions != other.output_dimensions
             || self.axis_titles != other.axis_titles
-            || self.ranges != other.ranges
-            || self.provenance != other.provenance
+            || self.axes != other.axes
             || self.generation != other.generation
             || self.category_labels != other.category_labels
-            || self.resolved_x != other.resolved_x
             || self.own_insets != other.own_insets
             || self.parent_insets != other.parent_insets
             || self.y_labels != other.y_labels
@@ -145,18 +150,13 @@ impl HeightInputs {
         registered: &PlotRegistration<'_>,
         canvas: Option<&Canvas>,
         output_dimensions: Option<RootSize>,
-        ranges: [(f64, f64); 2],
-        provenance: [crate::layout::RangeProvenance; 2],
-        resolved_x: Option<(f64, f64)>,
+        axes: Option<AxisInputs>,
         width: f64,
         parent_insets: [i64; 4],
         round: &FeedbackRound,
         guides: GuideConsumption<'_>,
     ) -> Result<Self, Error> {
-        registered.axes.coordinate().ok_or_else(|| {
-            Error::Render("height measurement requires prepared cell axes".into())
-        })?;
-        let ranges = ranges.map(|range| [range.0.to_bits(), range.1.to_bits()]);
+        let bits = |(lo, hi): (f64, f64)| (lo.to_bits(), hi.to_bits());
         let source = registered.source;
         // A Canvas grid reserves its external gutters on the cell container, while
         // the assigned cell width is already the plot's own track. Read the plot
@@ -174,8 +174,11 @@ impl HeightInputs {
             output_dimensions,
             axis_titles: source.copy_axis_titles()?,
             width: crate::layout::kernel::nearest_spatial_quanta(width)?,
-            ranges,
-            provenance,
+            axes: axes.map(|axis| AxisInputs {
+                ranges: axis.ranges.map(bits),
+                provenance: axis.provenance,
+                resolved_x: axis.resolved_x.map(bits),
+            }),
             generation: [
                 source.x_axis_spec().generation.clone(),
                 source.y_axis_spec().generation.clone(),
@@ -184,7 +187,6 @@ impl HeightInputs {
                 source.x_axis_spec().category_labels.clone(),
                 source.y_axis_spec().category_labels.clone(),
             ],
-            resolved_x: resolved_x.map(|range| [range.0.to_bits(), range.1.to_bits()]),
             own_insets,
             parent_insets,
             y_labels: registered.policy.axis_text.tick_labels[1],
@@ -243,9 +245,7 @@ impl HeightMeasurements {
         registered: &PlotRegistration<'_>,
         canvas: Option<&Canvas>,
         output_dimensions: Option<RootSize>,
-        ranges: [(f64, f64); 2],
-        provenance: [crate::layout::RangeProvenance; 2],
-        resolved_x: Option<(f64, f64)>,
+        axes: Option<AxisInputs>,
         width: f64,
         height: f64,
         parent_insets: [i64; 4],
@@ -257,9 +257,7 @@ impl HeightMeasurements {
             registered,
             canvas,
             output_dimensions,
-            ranges,
-            provenance,
-            resolved_x,
+            axes,
             width,
             parent_insets,
             round,
@@ -310,15 +308,11 @@ pub(super) fn measured_preference(
     round: &FeedbackRound,
     owner: &ComponentAddress,
     theme: &crate::text::TextRequestContext<'_, '_>,
-    ranges: [(f64, f64); 2],
+    ranges: Option<[(f64, f64); 2]>,
 ) -> Result<f64, Error> {
     let source = registered.source;
     let hard = crate::layout::interior::intrinsic_body_minimum_for_ranges(
-        registered,
-        intrinsic,
-        operation,
-        theme,
-        Some(ranges),
+        registered, intrinsic, operation, theme, ranges,
     )?;
     let preference = body_preference(source, Some(registered), intrinsic, operation, theme, hard)?;
     let mut height = source.natural_body_height(
@@ -328,7 +322,7 @@ pub(super) fn measured_preference(
         theme,
         plan.panel_box.width(),
         preference.1,
-        Some(ranges),
+        ranges,
     )?;
     if let Some(guide) = &plan.legend {
         let panel = plan.panel_box;
@@ -358,8 +352,7 @@ pub(super) fn measured_preference(
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::type_complexity,
-    reason = "keep the ordered hard/preference/prose/key/lookup program and its three original narrow axis operands together"
+    reason = "keep the ordered hard/preference/prose/key/lookup program together"
 )]
 #[expect(
     clippy::too_many_lines,
@@ -373,11 +366,7 @@ pub(super) fn cell_height(
     width: f64,
     intrinsic: &crate::orchestrator::root::PlotIntrinsics,
     output_dimensions: Option<RootSize>,
-    axes: (
-        [(f64, f64); 2],
-        [crate::layout::RangeProvenance; 2],
-        Option<(f64, f64)>,
-    ),
+    axes: Option<AxisInputs>,
     use_kind: GuideUse,
     round: &FeedbackRound,
     owner: &ComponentAddress,
@@ -392,7 +381,7 @@ pub(super) fn cell_height(
         intrinsic,
         operation,
         theme,
-        Some(axes.0),
+        axes.map(|axis| axis.ranges),
     )?;
     let preference = body_preference(source, Some(registered), intrinsic, operation, theme, hard)?;
     let sources = registered.source.prose();
@@ -418,9 +407,7 @@ pub(super) fn cell_height(
         registered,
         Some(canvas),
         output_dimensions,
-        axes.0,
-        axes.1,
-        axes.2,
+        axes,
         width,
         parent_insets,
         round,
@@ -476,7 +463,7 @@ pub(super) fn cell_height(
             body_width,
             guide.as_ref(),
             &FitScope::new(owner, 0),
-            Some(axes.0),
+            axes.map(|axis| axis.ranges),
         )?
     } else {
         source.natural_body_height(
@@ -486,7 +473,7 @@ pub(super) fn cell_height(
             theme,
             body_width,
             preference.1,
-            Some(axes.0),
+            axes.map(|axis| axis.ranges),
         )?
     };
     let content_height = height + local[2] + local[3];
@@ -509,27 +496,19 @@ pub(super) fn cell_height(
 
 /// Original working windows, including the raw Forest window that a resolved
 /// x override can mask. These are sizing/key operands, not assigned domains.
-#[expect(
-    clippy::type_complexity,
-    reason = "the original three narrow axis operands need no new retained input type"
-)]
 pub(super) fn axis_inputs(
     root: CanvasScope<'_, '_>,
     registered: &PlotRegistration<'_>,
     round: &FeedbackRound,
     initial_sizing: bool,
-) -> Result<
-    (
-        [(f64, f64); 2],
-        [crate::layout::RangeProvenance; 2],
-        Option<(f64, f64)>,
-    ),
-    Error,
-> {
+) -> Result<Option<AxisInputs>, Error> {
     use crate::layout::RangeProvenance::{Automatic, Configured};
     let source = registered.source;
     let authored = [source.x_axis_spec(), source.y_axis_spec()];
-    let base = registered.axes.ranges();
+    let Some(axes) = registered.axes.coordinate() else {
+        return Ok(None);
+    };
+    let base = axes.ranges();
     let mut ranges = std::array::from_fn(|side| {
         authored[side]
             .window
@@ -594,7 +573,11 @@ pub(super) fn axis_inputs(
             ranges[1] = range;
         }
     }
-    Ok((ranges, provenance, resolved_x))
+    Ok(Some(AxisInputs {
+        ranges,
+        provenance,
+        resolved_x,
+    }))
 }
 
 pub(super) fn grid_gutters(

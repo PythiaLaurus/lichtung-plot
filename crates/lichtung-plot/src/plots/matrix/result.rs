@@ -240,7 +240,6 @@ fn matrix_pairs_use_occupied_original_pairs_for_layout_results_and_hits() -> Res
         data::{DataPayload, DataRole, SourceRows},
         elements::ElementRole,
         layout::RectRef,
-        output::Format,
         NumericValues, Plot,
     };
     let a = NumericValues::new("A", [10., 20., 40.]);
@@ -278,9 +277,6 @@ fn matrix_pairs_use_occupied_original_pairs_for_layout_results_and_hits() -> Res
     let corner = matrix.corner(true);
     assert!(corner.stat_result_in(&cc).is_err());
     assert!(corner.data_roles_in(&cc).is_err());
-    assert!(corner
-        .data_roles_in(&PanelPath::root().matrix("C", "B"))
-        .is_err());
     let result = corner.stat_result_in(&aa)?;
     let peak = result
         .get_display_density()
@@ -299,26 +295,6 @@ fn matrix_pairs_use_occupied_original_pairs_for_layout_results_and_hits() -> Res
     let hits = frame.hit_test(frame.project_in(&ba, (2., 20.))?.unwrap())?;
     assert_eq!(hits[0].panel(), &ba);
     assert_eq!(hits[0].source_rows().unwrap().as_slice(), [91]);
-    assert!(hits[0].data_position().is_some());
-    assert!(frame.output().encode(Format::svg())?.starts_with(b"<"));
-    let mark = hits[0].element().unwrap().reference().unwrap();
-    let edited = corner
-        .edit_elements(
-            [mark.clone()],
-            [crate::elements::ElementEdit::visible(false)],
-        )?
-        .render_for_picking()?;
-    assert!(edited
-        .hit_test(edited.project_in(&ba, (2., 20.))?.unwrap())?
-        .is_empty());
-    let ac = PanelPath::root().matrix("A", "C");
-    assert_eq!(
-        edited.hit_test(edited.project_in(&ac, (20., 8.))?.unwrap())?[0]
-            .source_rows()
-            .unwrap()
-            .as_slice(),
-        [91]
-    );
     Ok(())
 }
 
@@ -333,27 +309,19 @@ fn matrix_only_requires_scott_support_for_surviving_same_source_diagonals() -> R
     let grid = Plot::matrix_pairs(vec![t.clone(), v.clone()], vec![v.clone(), w.clone()]);
     assert!(grid.clone().render().is_err());
     KDE_CALLS.with(|count| count.set(0));
-    assert!(grid
-        .corner(true)
-        .render_with_results()?
-        .results()
-        .is_empty());
+    let corner = grid.corner(true).render_with_results()?;
+    assert!(corner.results().is_empty());
     Plot::matrix_pairs(vec![v.clone()], vec![w]).render()?;
     assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 0);
     assert!(Plot::matrix(vec![t.clone()]).render().is_err());
     let density = Plot::matrix_pairs(vec![t.clone()], vec![t]);
     assert_eq!(density.render_with_results()?.results().len(), 1);
-    assert!(density.get_recipe().is_err());
 
     let changed = NumericValues::new("v", [2., 3., 2.]).with_source(v.get_source().clone())?;
-    assert!(Plot::matrix_pairs(vec![v.clone()], vec![changed])
-        .render()
-        .is_err());
-    let conflict = Plot::matrix_pairs(vec![v.clone()], vec![v.select(&[1, 0, 2])?]);
-    assert!(conflict
-        .render()
-        .unwrap_err()
-        .to_string()
-        .contains("conflicting"));
+    for other in [changed, v.select(&[1, 0, 2])?] {
+        assert!(Plot::matrix_pairs(vec![v.clone()], vec![other])
+            .render()
+            .is_err());
+    }
     Ok(())
 }

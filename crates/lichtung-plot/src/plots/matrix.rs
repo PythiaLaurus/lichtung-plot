@@ -400,6 +400,12 @@ pub(crate) fn natural_guide_preference(
     registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
+    if registered.is_some_and(|plot| {
+        plot.policy.discrete_guide_use
+            != crate::decorations::legend::discrete::scoped::GuideUse::Local
+    }) {
+        return Ok((0., 0.));
+    }
     let Some(descriptor) = crate::orchestrator::registration::guide_descriptor(registered)? else {
         return Ok((0.0, 0.0));
     };
@@ -664,6 +670,7 @@ impl MatrixPayload {
 pub(crate) fn prepare_axes(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
+    labels: &crate::formatting::Labels,
     plot_id: &PlotOccurrenceId,
     collectives: Option<&[crate::data::CollectivePair]>,
 ) -> Result<(PreparedMatrixAxes, PreparedAxesOwner, Vec<String>), Error> {
@@ -676,7 +683,7 @@ pub(crate) fn prepare_axes(
         .expect("matrix plot owns variables");
     crate::data::source::reserve_source(&mut cols, variables.len())?;
     cols.extend(variables.columns().map(crate::NumericValues::raw_name));
-    let labels = chart.resolve_axis_label_domain("matrix variables", cols.iter().copied())?;
+    let labels = labels.resolve_domain("matrix variables", cols.iter().copied())?;
     let (mut groups, hues) =
         build_groups(chart, &cols, data, collectives, |i| variables.diagonal(i))?;
     if variables.has_density() {
@@ -805,7 +812,7 @@ pub(crate) fn measure(
             .map(|group| PreparedMatrixAxes::group_color(group, &colors, &accents)),
     )?;
     let legend = match matrix_legend(
-        Some(context.registered),
+        context,
         (
             context.assignment.local.body.width(),
             (!context.assignment.local.content_height)
@@ -1381,13 +1388,18 @@ fn matrix_ticks<'a>(
 }
 
 fn matrix_legend(
-    registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
+    context: &PlotMeasureContext<'_, '_>,
     available: (f64, Option<f64>),
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
 ) -> Result<crate::layout::fit::FitOutcome<Option<Legend>>, Error> {
     use crate::layout::fit::FitOutcome;
-    let Some(descriptor) = crate::orchestrator::registration::guide_descriptor(registered)? else {
+    if context.guides.use_kind != crate::decorations::legend::discrete::scoped::GuideUse::Local {
+        return Ok(FitOutcome::Measured(None));
+    }
+    let Some(descriptor) =
+        crate::orchestrator::registration::guide_descriptor(Some(context.registered))?
+    else {
         return Ok(FitOutcome::Measured(None));
     };
     let scope = scope.child(crate::layout::AddressRole::InsideGuide, 0)?;

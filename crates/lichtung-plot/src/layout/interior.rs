@@ -222,33 +222,17 @@ pub(crate) fn measure_for_test(
 }
 
 /// Composition support is independent of the child's interior route.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CompositionChildPolicy {
-    Facet,
-    Canvas,
-}
-
-impl CompositionChildPolicy {
-    pub(crate) fn validate_child(
-        self,
-        plot: &crate::builder::PlotDescription,
-    ) -> Result<(), Error> {
-        match self {
-            Self::Canvas if plot.kind() == PlotKind::Matrix => Err(Error::Render(
-                "Matrix manages its own canvas and cannot be nested in a composed canvas".into(),
-            )),
-            Self::Facet if matches!(plot.kind(), PlotKind::Matrix | PlotKind::Marginal) => {
-                Err(Error::Render(
-                    format!(
-                        "{:?} manages its own panels and cannot be nested in generic faceting",
-                        plot.kind()
-                    )
-                    .into(),
-                ))
-            }
-            Self::Canvas | Self::Facet => Ok(()),
-        }
+pub(crate) fn validate_facet_child(plot: &crate::builder::PlotDescription) -> Result<(), Error> {
+    if matches!(plot.kind(), PlotKind::Matrix | PlotKind::Marginal) {
+        return Err(Error::Render(
+            format!(
+                "{:?} manages its own panels and cannot be nested in generic faceting",
+                plot.kind()
+            )
+            .into(),
+        ));
     }
+    Ok(())
 }
 
 pub(crate) fn intrinsic_body_minimum(

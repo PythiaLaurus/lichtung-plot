@@ -114,30 +114,25 @@ pub(crate) fn measure_probe(
 ) -> Result<(assignment::PlotMeasureAssignment, PlotRenderResult), crate::layout::fit::PlanError> {
     let source = factory.registered.source;
     crate::layout::interior::InteriorRoute::classify(source.kind()).validate(source)?;
+    let appearance = factory.registered.appearance.clone();
+    let request = crate::text::TextRequestContext::new(&appearance, factory.text);
     let mut frame = crate::layout::Layout::envelope(entry.body);
-    {
+    let request = if factory.registered.axes.coordinate().is_some() {
         let context = factory.context(&entry, guides, scope)?;
-        let [x, y] = if matches!(
-            entry.domains,
-            assignment::AxisDomainAssignments::Matrix { .. }
-        ) {
-            [(0.0, 1.0); 2]
-        } else {
-            [
-                context.axis_range(crate::layout::AxisSide::Bottom)?,
-                context.axis_range(crate::layout::AxisSide::Left)?,
-            ]
-        };
+        let ranges = [
+            context.axis_range(crate::layout::AxisSide::Bottom)?,
+            context.axis_range(crate::layout::AxisSide::Left)?,
+        ];
         frame.projection = crate::layout::interior::coordinate::projection_for_panel(
             factory.registered,
             entry.body,
-            [x, y],
+            ranges,
             [None, None],
         )?;
-    }
-    let appearance = factory.registered.appearance.clone();
-    let request = crate::text::TextRequestContext::new(&appearance, factory.text);
-    let request = request.with_text_projection(factory.registered, &frame, entry.dimensions);
+        request.with_text_projection(factory.registered, &frame, entry.dimensions)
+    } else {
+        request
+    };
     let guides = if factory.canvas.is_some() {
         // Canvas probes resolve the same-level routed guide use before measuring.
         guides

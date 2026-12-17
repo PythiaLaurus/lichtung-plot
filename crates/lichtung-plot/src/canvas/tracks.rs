@@ -476,15 +476,11 @@ fn plot_minimum(
     operation: &crate::font::canonical::OperationContext,
     title: crate::decorations::title_block::plan::RootTitleBlockIntrinsics,
     theme: &crate::text::TextRequestContext<'_, '_>,
-    ranges: [(f64, f64); 2],
+    ranges: Option<[(f64, f64); 2]>,
     local_space: crate::layout::FacetSpace,
 ) -> Result<(f64, f64), Error> {
     let mut hard = crate::layout::interior::sizing::combined_body_minimum(
-        registered,
-        intrinsic,
-        operation,
-        theme,
-        Some(ranges),
+        registered, intrinsic, operation, theme, ranges,
     )?;
     if local_space != crate::layout::FacetSpace::Equal {
         facets::guide_minimum(local_space, registered, theme, &mut hard)?;
@@ -950,7 +946,7 @@ fn owner_hard_minimum(
             &root.operation,
             root.canvas_prose(&registered.scope.id),
             &crate::text::TextRequestContext::new(&registered.appearance, request.text),
-            super::sizing::axis_inputs(root, registered, round, false)?.0,
+            super::sizing::axis_inputs(root, registered, round, false)?.map(|axes| axes.ranges),
             facets::local_space(root, index, registered),
         )?;
         if let Some(strip) = placements.facet_strip(index) {
@@ -965,7 +961,7 @@ fn owner_hard_minimum(
                 root.plot_intrinsic(&registered.scope.id)?,
                 &root.operation,
                 &crate::text::TextRequestContext::new(&registered.appearance, request.text),
-                Some(super::sizing::axis_inputs(root, registered, round, false)?.0),
+                super::sizing::axis_inputs(root, registered, round, false)?.map(|axes| axes.ranges),
             )?;
             hard.0 = hard
                 .0
@@ -1083,7 +1079,7 @@ fn prepare_free_requirements(
                 round,
                 content.is_some_and(|value| value.initial_sizing),
             )?
-            .0;
+            .map(|axes| axes.ranges);
             let child_theme =
                 &crate::text::TextRequestContext::new(&registered.appearance, request.text);
             let body_min = crate::layout::interior::sizing::combined_body_minimum(
@@ -1091,7 +1087,7 @@ fn prepare_free_requirements(
                 intrinsic,
                 &root.operation,
                 child_theme,
-                Some(ranges),
+                ranges,
             )?;
             let mut hard = plot_minimum(
                 registered,
@@ -1118,7 +1114,7 @@ fn prepare_free_requirements(
                     intrinsic,
                     &root.operation,
                     child_theme,
-                    Some(ranges),
+                    ranges,
                 )?;
                 let mut width = body.0;
                 if root.canvas_guide_use(index, registered) == GuideUse::Local {
@@ -2781,7 +2777,7 @@ fn measure_grid(
                 round.expect("Plot tracks consume their root round"),
                 content.is_some_and(|value| value.initial_sizing),
             )?
-            .0;
+            .map(|axes| axes.ranges);
             let child_theme =
                 &crate::text::TextRequestContext::new(&registered.appearance, request.text);
             let mut hard = plot_minimum(
@@ -2806,7 +2802,7 @@ fn measure_grid(
                     intrinsic,
                     &root.operation,
                     child_theme,
-                    Some(ranges),
+                    ranges,
                 )?;
                 let mut width = body.0;
                 if root.canvas_guide_use(index, registered) == GuideUse::Local {

@@ -946,11 +946,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
             }
             return (!rec.is_empty()).then_some(rec);
         }
-        let facet_panel = if self.source.kind() == crate::plots::PlotKind::Matrix {
-            tag.panel_override.as_ref()
-        } else {
-            self.ctx.local_facet.as_ref()
-        };
+        let local_cell = tag
+            .panel_override
+            .as_ref()
+            .filter(|_| self.source.kind() == crate::plots::PlotKind::Matrix)
+            .map(|panel| panel.local_to(&self.ctx.declaring_panel));
+        let facet_panel = local_cell.as_ref().or(self.ctx.local_facet.as_ref());
         let mut rec = crate::elements::ops::resolve_primary_mark_override(
             self.source,
             Some(&self.ctx.placement_id),

@@ -452,7 +452,12 @@ Matrix/Marginal do not support generic facets. Supplied Histogram/Raincloud
 geometry rejects them at runtime. A Plot with `FacetSpec` can occupy a
 Canvas anchor. Its domain coordination is local to the mounted partition;
 a multi-panel anchor is not a single member of a Canvas range group.
-Matrix remains standalone native. Canvas retains explicit row-major topology,
+A Matrix mount is one registered occurrence with its own variable axes.
+Each occupied pair extends its declaring path with `matrix(x, y)` for
+layout, projections, marks, picks and scientific results. Its envelope has
+no single plot area or shareable axis pair. Repeated mounts retain separate
+ancestor chains and edits, including under nested Canvas placements.
+Canvas retains explicit row-major topology,
 empty/trailing cells and spans, and does not compact scientific absence.
 
 Canvas `range_group(axis, panels)` (Python

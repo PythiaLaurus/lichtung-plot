@@ -1258,6 +1258,9 @@ fn push_deferred_plot_requirements(
     }
     if kind == PlotKind::Matrix {
         let grid = plot.matrix_variables().expect("Matrix variables");
+        let labels = plots
+            .and_then(|plots| plots.first())
+            .map_or(plot.get_labels(), |registered| &registered.policy.labels);
         for (index, variable) in grid.columns().enumerate() {
             let [x, y] = grid.directions(index);
             for (role, active) in [y, x].into_iter().enumerate() {
@@ -1271,7 +1274,7 @@ fn push_deferred_plot_requirements(
                     address,
                     PreparedTextRole::AxisTitle,
                     body_index,
-                    plot.resolve_label(variable)?,
+                    labels.resolve(variable)?,
                     &[],
                     crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
                         .layout(theme.text_layouts.matrix[role].as_ref()),
