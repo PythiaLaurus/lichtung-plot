@@ -247,6 +247,48 @@ fn field_scope<'py>(
     }
 }
 
+fn parse_field<'py>(
+    entry: &Bound<'py, PyAny>,
+    index: usize,
+    seen: &mut HashSet<String>,
+) -> PyResult<(String, String, Bound<'py, PyAny>)> {
+    let entry = entry.cast::<PyTuple>().map_err(|_| {
+        PyTypeError::new_err(format!(
+            "panel field {index} must be a (kind, alias, selector) tuple"
+        ))
+    })?;
+    if entry.len() != 3 {
+        return Err(PyTypeError::new_err(format!(
+            "panel field {index} must have exactly three items (kind, alias, selector)"
+        )));
+    }
+    let kind = entry
+        .get_item(0)?
+        .extract::<String>()
+        .map_err(|_| PyTypeError::new_err(format!("panel field {index} kind must be str")))?;
+    let alias = entry
+        .get_item(1)?
+        .extract::<String>()
+        .map_err(|_| PyTypeError::new_err(format!("panel field {index} alias must be str")))?;
+    if alias.trim().is_empty() {
+        return Err(crate::data_error(format!(
+            "panel field {index} alias must be nonempty"
+        )));
+    }
+    if !seen.insert(alias.clone()) {
+        return Err(crate::data_error(format!(
+            "duplicate panel field alias {alias:?}"
+        )));
+    }
+    let selector = entry.get_item(2)?;
+    if selector.is_none() {
+        return Err(PyTypeError::new_err(format!(
+            "panel field {alias:?} cannot be None"
+        )));
+    }
+    Ok((kind, alias, selector))
+}
+
 fn capture_fields(
     source: Option<&Source<'_>>,
     fields: &Bound<'_, PyAny>,
@@ -278,40 +320,7 @@ fn capture_fields(
     );
     let mut seen = HashSet::new();
     for (index, entry) in entries.iter().enumerate() {
-        let entry = entry.cast::<PyTuple>().map_err(|_| {
-            PyTypeError::new_err(format!(
-                "panel field {index} must be a (kind, alias, selector) tuple"
-            ))
-        })?;
-        if entry.len() != 3 {
-            return Err(PyTypeError::new_err(format!(
-                "panel field {index} must have exactly three items (kind, alias, selector)"
-            )));
-        }
-        let kind = entry
-            .get_item(0)?
-            .extract::<String>()
-            .map_err(|_| PyTypeError::new_err(format!("panel field {index} kind must be str")))?;
-        let alias = entry
-            .get_item(1)?
-            .extract::<String>()
-            .map_err(|_| PyTypeError::new_err(format!("panel field {index} alias must be str")))?;
-        if alias.trim().is_empty() {
-            return Err(crate::data_error(format!(
-                "panel field {index} alias must be nonempty"
-            )));
-        }
-        if !seen.insert(alias.clone()) {
-            return Err(crate::data_error(format!(
-                "duplicate panel field alias {alias:?}"
-            )));
-        }
-        let selector = entry.get_item(2)?;
-        if selector.is_none() {
-            return Err(PyTypeError::new_err(format!(
-                "panel field {alias:?} cannot be None"
-            )));
-        }
+        let (kind, alias, selector) = parse_field(&entry, index, &mut seen)?;
         let role = format!("panel field {alias:?}");
         let (selector, repeat) = match field_scope(selector, wide, &kind, &role)? {
             FieldScope::Columns(v) => {
