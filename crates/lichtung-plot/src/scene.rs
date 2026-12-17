@@ -32,6 +32,7 @@ pub(crate) struct RenderedScene {
     outlined_svg: OnceLock<Arc<[u8]>>,
     layout_texts: Arc<LayoutTexts>,
     layout_report: Option<crate::layout::LayoutReport>,
+    fragment_ink: Option<Box<crate::elements::drawn::FragmentInk>>,
     drawn_registry: Option<Arc<crate::elements::drawn::DrawnRegistry>>,
     captured_legends: Option<Arc<crate::decorations::legend::CapturedLegends>>,
 }
@@ -49,6 +50,7 @@ impl fmt::Debug for RenderedScene {
             .field("outlined_svg_cached", &self.outlined_svg.get().is_some())
             .field("layout_text_count", &self.layout_texts.len())
             .field("has_layout_report", &self.layout_report.is_some())
+            .field("has_fragment_ink", &self.fragment_ink.is_some())
             .field("has_drawn_registry", &self.drawn_registry.is_some())
             .field("has_captured_legends", &self.captured_legends.is_some())
             .finish()
@@ -76,6 +78,7 @@ impl RenderedScene {
             outlined_svg: OnceLock::new(),
             layout_texts: Arc::default(),
             layout_report: None,
+            fragment_ink: None,
             drawn_registry: None,
             captured_legends: None,
         })
@@ -194,6 +197,11 @@ impl RenderedScene {
         self
     }
 
+    pub(crate) fn with_fragment_ink(mut self, ink: crate::elements::drawn::FragmentInk) -> Self {
+        self.fragment_ink = Some(Box::new(ink));
+        self
+    }
+
     pub(crate) fn with_drawn_registry(
         mut self,
         registry: crate::elements::drawn::DrawnRegistry,
@@ -263,26 +271,38 @@ impl RenderedScene {
         &self,
         clip: crate::layout::Rect,
     ) -> Result<crate::layout::InkExtent, Error> {
-        use crate::layout::{InkExtent, PaintRole, Rect};
-        let (w, h) = self.size.dimensions()?;
-        let Some(clip) = clip.intersection(Rect::new(0., 0., w, h)?) else {
+        use crate::layout::{InkExtent, PaintRole};
+        let viewport = self.viewport()?;
+        let Some(clip) = clip.intersection(viewport) else {
             return Ok(InkExtent::Empty);
         };
         if let Some(plan) = self.composition() {
             return plan.exact_ink(clip);
         }
-        let Some(report) = &self.layout_report else {
+        if let Some(fragment) = &self.fragment_ink {
+            let ink = fragment.exact_ink(clip, viewport)?;
+            if ink != InkExtent::Unknown {
+                return Ok(ink);
+            }
+        }
+        if let Some(report) = &self.layout_report {
+            if report.paint_order().iter().any(|batch| {
+                batch.role() == PaintRole::RootSurface
+                    && batch.ink() == InkExtent::Bounds(report.viewport())
+            }) {
+                return Ok(InkExtent::Bounds(clip));
+            }
+            if report.nodes()[0].ink().clipped(clip) == InkExtent::Empty {
+                return Ok(InkExtent::Empty);
+            }
+        }
+        // A baked SVG preview of a deferred pixel field is not its
+        // continuous alpha support.
+        if self.native_outline_source()?.has_deferred_images() {
             return Ok(InkExtent::Unknown);
-        };
-        if report.paint_order().iter().any(|batch| {
-            batch.role() == PaintRole::RootSurface
-                && batch.ink() == InkExtent::Bounds(report.viewport())
-        }) {
-            return Ok(InkExtent::Bounds(clip));
         }
-        if report.nodes()[0].ink().clipped(clip) == InkExtent::Empty {
-            return Ok(InkExtent::Empty);
-        }
+        // Standalone scientific layers and fragments can have frozen
+        // paint without a report. Only the shortcuts above need metadata.
         let bytes = self.svg_variant(crate::render::svg_backend::ReplayPolicy {
             unknown_images: true,
             parser_limit: Some(MAX_CONVERSION_SCENE_BYTES),
@@ -292,7 +312,7 @@ impl RenderedScene {
             .map_err(|error| Error::Render(format!("frozen SVG UTF-8: {error}").into()))?;
         crate::render::ink::svg_ink(
             source,
-            self.viewport()?,
+            viewport,
             clip,
             true,
             crate::render::ink::Precision::Continuous,

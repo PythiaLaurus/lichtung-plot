@@ -720,6 +720,10 @@ pub(crate) struct SvgOutlineSource {
 }
 
 impl SvgOutlineSource {
+    pub(crate) fn has_deferred_images(&self) -> bool {
+        !self.inline_fields.is_empty()
+    }
+
     pub(crate) fn fonts(&self) -> Option<Arc<FrozenFontRegistry>> {
         self.fonts.clone()
     }

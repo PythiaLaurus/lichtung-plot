@@ -5392,7 +5392,12 @@ that translation. Subsequent placements still use the first origin. Each
 addition retains the outer viewport accepted when it was composed, so
 later expansion cannot uncover previously clipped material. Expansion
 uses proven visible support of the added items after their own clipping.
-Unknown support requires a proof only if it could change the resulting
+A frozen fragment or standalone layer need not own a layout report to
+establish support. Reuse proven extrema for an uncropped fragment; a
+new crop must intersect the actual frozen paint in its source coordinates,
+not just its enclosing rectangle. Transparent paint, gaps and holes add
+no ink. Neither a layout allocation nor a sampled output proves continuous
+support. Unknown support requires a proof only if it could change the resulting
 extent. The original native layout report and frozen scientific panel projections remain
 in that first base coordinate frame across frozen outputs, `PickFrame` outputs,
 and native-base `Composite` chains; Python bindings retain only callback roots
