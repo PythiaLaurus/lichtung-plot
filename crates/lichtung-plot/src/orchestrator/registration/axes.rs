@@ -427,7 +427,8 @@ impl<'a> BaseAxisRef<'a> {
     }
 
     pub(crate) fn can_expand(&self) -> bool {
-        self.raw_window().is_none()
+        self.provenance() != RangeProvenance::Configured
+            && self.raw_window().is_none()
             && self
                 .authored()
                 .is_none_or(|spec| spec.temporal_window.is_none())

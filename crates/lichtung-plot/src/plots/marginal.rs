@@ -1196,18 +1196,11 @@ pub(crate) fn prepare(
 }
 
 pub(crate) fn finish(
-    mut prepared: PreparedMarginal,
-    axes: &mut PreparedAxesOwner,
-    x_limits: Option<(f64, f64)>,
-) -> Result<PreparedMarginal, Error> {
-    if let Some(limits) = x_limits {
-        axes.sources_mut()[0].base_seed = Some(DisplayExtent {
-            lower: limits.0,
-            upper: limits.1,
-        });
-    }
+    prepared: &mut PreparedMarginal,
+    axes: &PreparedAxesOwner,
+) -> Result<(), Error> {
     prepared.curves = render_curves(&prepared.groups, axes.ranges())?;
-    Ok(prepared)
+    Ok(())
 }
 
 fn render_curves(groups: &[HueGroup], ranges: [(f64, f64); 2]) -> Result<MarginalCurves, Error> {

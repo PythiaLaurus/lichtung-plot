@@ -649,10 +649,9 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                             Error::Render("Canvas shared x domain cache is missing".into())
                         })?
                     };
-                    domains[0].extent = DisplayExtent {
-                        lower: range.0,
-                        upper: range.1,
-                    };
+                    if let Some((lower, upper)) = range {
+                        domains[0].extent = DisplayExtent { lower, upper };
+                    }
                 } else if let Some(range) = consumed.feedback_domain(
                     &self.registered.scope.address,
                     FeedbackKind::AutomaticDomainX,
@@ -670,10 +669,9 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                             Error::Render("Canvas shared y domain cache is missing".into())
                         })?
                     };
-                    domains[1].extent = DisplayExtent {
-                        lower: range.0,
-                        upper: range.1,
-                    };
+                    if let Some((lower, upper)) = range {
+                        domains[1].extent = DisplayExtent { lower, upper };
+                    }
                 } else if let Some(range) = consumed.feedback_domain(
                     &self.registered.scope.address,
                     FeedbackKind::AutomaticDomainY,
@@ -795,9 +793,8 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                         Some(FacetScales::Fixed | FacetScales::FreeY)
                     ),
                     PreparedComposition::Canvas(topology) => topology
-                        .range_groups
-                        .iter()
-                        .any(|group| group.contains(&self.registered.scope.id)),
+                        .x_group_index_by_slot
+                        .contains_key(&self.registered.scope.id.slot),
                 };
             let working = match self.composition {
                 PreparedComposition::Single { .. } => {
@@ -854,6 +851,15 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             AxisDomainAssignments::Matrix { .. } => return None,
         };
         Some(std::array::from_fn(|side| {
+            if let PreparedComposition::Canvas(topology) = self.composition {
+                let groups = [
+                    &topology.x_group_index_by_slot,
+                    &topology.y_group_index_by_slot,
+                ];
+                if groups[side].contains_key(&self.registered.scope.id.slot) {
+                    return pair[side].extent.pair();
+                }
+            }
             consumed
                 .feedback_domain(
                     &self.registered.scope.address,

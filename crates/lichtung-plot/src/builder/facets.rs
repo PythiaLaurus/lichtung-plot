@@ -177,7 +177,7 @@ fn working_axes(
             AxisDomainAssignments::Marginal { central, .. } => central,
             AxisDomainAssignments::Matrix { .. } => return (windows, provenance, resolved_x),
         };
-        let grouped_y = pair[1].provenance == RangeProvenance::Shared;
+        let grouped_y = canvas.range_group_member_exists(&crate::coordinates::AxisRef::Y, slot);
         if grouped {
             let shared = if initial {
                 registered.axes.sources()[0]
@@ -187,9 +187,7 @@ fn working_axes(
             } else {
                 pair[0].extent.pair()
             };
-            if authored[0].window.is_none() {
-                provenance[0] = RangeProvenance::Shared;
-            }
+            provenance[0] = registered.axes.sources()[0].base_provenance;
             if forest {
                 resolved_x = Some(shared);
             } else {
@@ -205,9 +203,7 @@ fn working_axes(
             } else {
                 pair[1].extent.pair()
             };
-            if authored[1].window.is_none() {
-                provenance[1] = RangeProvenance::Shared;
-            }
+            provenance[1] = registered.axes.sources()[1].base_provenance;
             windows[1] = Some(shared);
         }
         if initial {

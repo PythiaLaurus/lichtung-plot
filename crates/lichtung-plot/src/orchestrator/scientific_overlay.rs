@@ -35,8 +35,7 @@ use crate::orchestrator::registration::{
     PlotRegistration, PlotRegistrationBuild, PlotScopePolicy, PreparedFamily, RowSelection, Scope,
 };
 use crate::plots::shared_x::prepared::{
-    prepare_line_plot, prepare_pair_axes, prepare_plot_registration, prepare_reference_plot,
-    prepare_scatter_plot,
+    finish_panel, prepare_pair_axes, prepare_panel_axes, prepare_plot_registration,
 };
 use crate::render::backend::Backend;
 use crate::spec::{PlotKind, PlotMeasureContext};
@@ -1201,17 +1200,8 @@ fn prepare_overlay_registration<'src>(
         }
     }
     let raw_bounds = extract_raw_bounds(source, &panel);
-    match source.kind() {
-        PlotKind::Scatter => {
-            prepare_scatter_plot(source, &mut panel, None)?;
-        }
-        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
-            prepare_line_plot(source, &mut panel, None)?;
-        }
-        _ => {
-            prepare_reference_plot(source, &mut panel, None, false, operation)?;
-        }
-    }
+    prepare_panel_axes(&mut panel, [false; 2], false)?;
+    finish_panel(&mut panel, operation)?;
     let guide = crate::layout::interior::guide::prepare_guide_contribution(
         source,
         &panel.scope,

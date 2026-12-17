@@ -1546,8 +1546,8 @@ pub(crate) fn validate_primary_ticks_compatible(
     axis_label: &str,
     a: &AuthoredAxisSpec,
     b: &AuthoredAxisSpec,
-    zone_a: Option<&str>,
-    zone_b: Option<&str>,
+    zone_a: Option<&crate::data::TimeZone>,
+    zone_b: Option<&crate::data::TimeZone>,
 ) -> Result<()> {
     if a.scale != b.scale {
         return Err(Error::Data(

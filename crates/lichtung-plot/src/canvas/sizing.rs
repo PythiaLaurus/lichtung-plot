@@ -500,7 +500,7 @@ pub(super) fn axis_inputs(
     ),
     Error,
 > {
-    use crate::layout::RangeProvenance::{Automatic, Configured, Shared};
+    use crate::layout::RangeProvenance::{Automatic, Configured};
     let source = registered.source;
     let authored = [source.x_axis_spec(), source.y_axis_spec()];
     let base = registered.axes.ranges();
@@ -524,9 +524,10 @@ pub(super) fn axis_inputs(
         let cached = topology.x_group_domains.lock().map_err(|_| {
             Error::Render("Canvas shared x domain cache synchronization failed".into())
         })?;
-        let shared = *cached
+        let shared = cached
             .get(group_index)
-            .ok_or_else(|| Error::Render("Canvas shared x domain cache is missing".into()))?;
+            .ok_or_else(|| Error::Render("Canvas shared x domain cache is missing".into()))?
+            .unwrap_or(base[0]);
         if source.kind() == crate::plots::PlotKind::Forest
             && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10
         {
@@ -537,9 +538,7 @@ pub(super) fn axis_inputs(
         } else {
             ranges[0] = shared;
         }
-        if authored[0].window.is_none() && authored[0].temporal_window.is_none() {
-            provenance[0] = Shared;
-        }
+        provenance[0] = registered.axes.sources()[0].base_provenance;
         grouped = true;
     }
     if !grouped {
@@ -554,13 +553,12 @@ pub(super) fn axis_inputs(
         let cached = topology.y_group_domains.lock().map_err(|_| {
             Error::Render("Canvas shared y domain cache synchronization failed".into())
         })?;
-        let shared = *cached
+        let shared = cached
             .get(group_index)
-            .ok_or_else(|| Error::Render("Canvas shared y domain cache is missing".into()))?;
+            .ok_or_else(|| Error::Render("Canvas shared y domain cache is missing".into()))?
+            .unwrap_or(base[1]);
         ranges[1] = shared;
-        if authored[1].window.is_none() && authored[1].temporal_window.is_none() {
-            provenance[1] = Shared;
-        }
+        provenance[1] = registered.axes.sources()[1].base_provenance;
         grouped_y = true;
     }
     if !grouped_y {

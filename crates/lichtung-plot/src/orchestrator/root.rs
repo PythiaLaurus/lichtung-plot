@@ -123,8 +123,8 @@ pub(crate) struct PreparedCanvasTopology {
     pub(crate) x_group_index_by_slot: std::collections::HashMap<usize, usize>,
     pub(crate) y_group_index_by_slot: std::collections::HashMap<usize, usize>,
     /// Once-per-round resolved shared destinations read by every member assignment.
-    pub(crate) x_group_domains: std::sync::Mutex<Vec<(f64, f64)>>,
-    pub(crate) y_group_domains: std::sync::Mutex<Vec<(f64, f64)>>,
+    pub(crate) x_group_domains: std::sync::Mutex<Vec<Option<(f64, f64)>>>,
+    pub(crate) y_group_domains: std::sync::Mutex<Vec<Option<(f64, f64)>>>,
     /// Shortest available CSS pixel span per `(panel_slot, side)` (`0=X, 1=Y`) for `RangeShare::Ticks`.
     pub(crate) tick_spans: std::sync::Mutex<std::collections::HashMap<(usize, usize), f64>>,
     /// Shortest available CSS pixel span per `(panel_slot, AxisRef)` for secondary `RangeShare::Ticks`.
