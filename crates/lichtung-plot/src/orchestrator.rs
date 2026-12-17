@@ -374,6 +374,7 @@ fn finish_selected_interior(
         clip_override: None,
     });
     let host_categories = [host_cat_vecs[0].as_deref(), host_cat_vecs[1].as_deref()];
+    let mut notes = elements_draw::panel_annotation::Batch::default();
     let authored = if !source.added_layers_spec().is_empty()
         && matches!(source.kind(), PlotKind::Marginal | PlotKind::Matrix)
     {
@@ -405,6 +406,7 @@ fn finish_selected_interior(
                 context.assignment.local.dimensions,
             );
             if let Some(part) = elements_draw::AuthoredElementsSnapshot::measure(
+                &mut notes,
                 source,
                 Some(context),
                 &sub_layout.projection,
@@ -456,6 +458,7 @@ fn finish_selected_interior(
             context.assignment.local.dimensions,
         );
         elements_draw::AuthoredElementsSnapshot::measure(
+            &mut notes,
             source,
             Some(context),
             &result.layout.projection,
@@ -490,23 +493,7 @@ fn finish_selected_interior(
         .transpose()?
     };
     validate_frozen_axes_and_guides(Some(context.registered), &mut result)?;
-    result.panel_text = crate::decorations::panel_text::measure_plans(
-        context.registered,
-        context.assignment.local.dimensions,
-        &result.layout,
-        request,
-        context.fit_scope,
-    )?;
-    let panel_clip = if source.panel_text_annotations().iter().any(|annotation| {
-        annotation.position().as_corner().is_none()
-            || annotation.content().get_layout().is_some_and(|layout| {
-                layout
-                    .instructions()
-                    .overflow
-                    .as_ref()
-                    .is_some_and(|overflow| overflow.failure == crate::text::TextFailure::Visible)
-            })
-    }) {
+    let panel_clip = if notes.figure_clip {
         let (width, height) = context
             .assignment
             .local
@@ -518,12 +505,13 @@ fn finish_selected_interior(
         result.layout.projection.panel_box()
     };
     let canonical_clip = crate::render::backend::validate_clip_region(panel_clip)?.panel();
-    let text = crate::data::source::collect_source(result.panel_text.iter().map(|plan| {
-        let placed = plan.retained_placement();
-        geometry.text(placed.placement, &placed.plan, Some(canonical_clip))?;
-        Ok(placed)
-    }))?;
-    let panel_layer = if source.panel_text_annotations().is_empty() {
+    let text = notes.finish(
+        &mut result.panel_text,
+        context.fit_scope,
+        canonical_clip,
+        &mut geometry,
+    )?;
+    let panel_layer = if text.is_empty() {
         None
     } else {
         let mut name = String::new();

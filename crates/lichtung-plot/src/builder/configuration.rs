@@ -913,16 +913,14 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
-    /// Add a caller-owned text block at one corner inside the chart panel.
+    /// Attach a single text element at its authored corner or typed coordinates.
+    /// The new added layer and its text child can both be read and edited.
     #[must_use]
     pub fn text_annotation(mut self, annotation: PlotTextAnnotation) -> Self
     where
         K: crate::kind::TextAnnotation,
     {
-        self.description
-            .payload_mut()
-            .panel_text_annotations
-            .push(annotation);
+        self.description.push_panel_annotation(annotation);
         self
     }
 

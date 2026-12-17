@@ -427,7 +427,7 @@ fn attach(
         if let ElementKind::Group { children } = &mut el.kind {
             attach(plot, children, target, links)?;
         } else if let Some(link) = links.remove(&el.id) {
-            let ElementKind::Text { text } = &el.kind else {
+            let ElementKind::Text { text, .. } = &el.kind else {
                 unreachable!("decoded label text")
             };
             let result = (|| {

@@ -184,7 +184,7 @@ pub(crate) fn component_baseline<'a>(
         }
         let resolved = super::local_leaf(child, request.theme);
         let child = resolved.as_ref();
-        let (ElementKind::Text { text }, Some(leaf)) = (&child.kind, placed.plan.text_plan())
+        let (ElementKind::Text { text, .. }, Some(leaf)) = (&child.kind, placed.plan.text_plan())
         else {
             return Ok(None);
         };
@@ -351,6 +351,25 @@ fn append(
     Ok(())
 }
 
+pub(super) fn emit_panel(
+    frame: &FrameContext<'_>,
+    recorder: Option<&mut MemberSpanRecorder>,
+    ops: &mut Vec<DrawOp>,
+) -> Result<()> {
+    let Some(ComponentText::Panel(placed)) = frame.component_text else {
+        return Err(crate::Error::Data(
+            "a panel annotation requires a single-element layer".into(),
+        ));
+    };
+    append(
+        ops,
+        recorder,
+        None,
+        Some(placed.retained_placement()),
+        placed.text_plan.style.font_size,
+    )
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "one element's transform, layer membership, text request and output spans"
@@ -433,7 +452,7 @@ pub(super) fn emit(
         }
         let edited = members.and_then(|m| edited_row(m, el, layer, idx, request.theme));
         let row = edited.as_ref().unwrap_or(el);
-        let ElementKind::Text { text } = &row.kind else {
+        let ElementKind::Text { text, .. } = &row.kind else {
             unreachable!()
         };
         let Some(placed) = measure(row, text, Some(label), point, frame, request, scope)? else {
@@ -554,11 +573,7 @@ impl<'a> HiddenCapture<'a> {
                 let resolved = super::local_leaf(el, self.theme);
                 let el = resolved.as_ref();
                 let text = el.kind.declared_text().expect("text leaf");
-                if hidden
-                    || text
-                        .appearance(&self.theme.typography.axes.tick_label)
-                        .hidden()
-                {
+                if hidden || text.appearance(el.text_role(self.theme)).hidden() {
                     self.record_text(el, parent, &path, text, entries)?;
                 }
             }
@@ -594,7 +609,7 @@ impl<'a> HiddenCapture<'a> {
         );
         let mut entry = self.entry(reference, path);
         entry.name = element.name.as_deref().map(Into::into);
-        let role = &self.theme.typography.axes.tick_label;
+        let role = element.text_role(self.theme);
         let size = text.appearance(role).theme.get_font_size();
         let mut hidden = Vec::new();
         if super::label_ops::repeated(element) {
@@ -629,7 +644,9 @@ impl<'a> HiddenCapture<'a> {
                 });
                 Ok(())
             })?;
-        } else if matches!(element.kind, ElementKind::Text { .. }) && is_text_template(text) {
+        } else if matches!(element.kind, ElementKind::Text { position: None, .. })
+            && is_text_template(text)
+        {
             if let (Some(column), Some(x), Some(y)) =
                 (&self.layer.text, &self.layer.x, &self.layer.y)
             {

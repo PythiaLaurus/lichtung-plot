@@ -89,13 +89,22 @@ struct Leaves {
 }
 
 impl Leaves {
-    fn text(&mut self, role: ElementRole, text: &Text, compositing: Compositing) -> Result<()> {
+    fn text(
+        &mut self,
+        role: ElementRole,
+        text: Option<&Text>,
+        compositing: Compositing,
+    ) -> Result<()> {
         let mut row = InlineTable::new();
         let owner = format!("elements element_path {}", self.path.encode());
-        if role == ElementRole::PathText {
-            path_text::check_layout(text.get_layout()).map_err(|e| e.with_prefix(&owner))?;
+        // Panel-note prose has its own ordered Style slots. The layer still
+        // owns compositing and explicit element edits.
+        if let Some(text) = text {
+            if role == ElementRole::PathText {
+                path_text::check_layout(text.get_layout()).map_err(|e| e.with_prefix(&owner))?;
+            }
+            ProseStyle::insert(&mut row, "text", text).map_err(|e| e.with_prefix(&owner))?;
         }
-        ProseStyle::insert(&mut row, "text", text).map_err(|e| e.with_prefix(&owner))?;
         compositing.insert(&mut row);
         if !row.is_empty() {
             if role == ElementRole::PathText {
@@ -110,8 +119,12 @@ impl Leaves {
     fn capture(&mut self, step: Step, element: &Element) -> Result<()> {
         self.path.push(step);
         match &element.kind {
-            ElementKind::Text { text } | ElementKind::PathText { text, .. } => {
-                self.text(element.role(), text, Compositing::from(element))?;
+            ElementKind::Text { text, .. } | ElementKind::PathText { text, .. } => {
+                self.text(
+                    element.role(),
+                    element.get_at().is_none().then_some(text),
+                    Compositing::from(element),
+                )?;
             }
             ElementKind::Group { children } => {
                 for (i, child) in children.iter().enumerate() {
@@ -140,7 +153,12 @@ impl Leaves {
             Some(kind @ ("text" | path_text::KIND)) => {
                 self.text(
                     ElementRole::from_name(kind).expect("native text role"),
-                    &Text::decode(required("text")?, None)?,
+                    element
+                        .get("text_position")
+                        .is_none()
+                        .then(|| Text::decode(required("text")?, None))
+                        .transpose()?
+                        .as_ref(),
                     Compositing::read(element.as_table_like().expect("element declaration"))?,
                 )?;
             }

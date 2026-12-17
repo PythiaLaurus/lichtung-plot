@@ -6256,6 +6256,9 @@
             "text": {
               "$ref": "#/$defs/TextContent"
             },
+            "text_position": {
+              "$ref": "#/$defs/TextPosition"
+            },
             "transform": {},
             "viewport": {
               "$ref": "#/$defs/Rect"

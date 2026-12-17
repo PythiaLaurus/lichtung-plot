@@ -70,7 +70,10 @@ fn other_rows(el: &Element) -> bool {
             scope: crate::elements::CustomElementScope::Row,
             ..
         } => true,
-        ElementKind::Text { text } => !text.needs_prose() && text.as_str().is_empty(),
+        ElementKind::Text {
+            text,
+            position: None,
+        } => !text.needs_prose() && text.as_str().is_empty(),
         _ => false,
     }
 }

@@ -621,7 +621,7 @@ impl PlotDescription {
         if self.has_facets() {
             crate::layout::interior::CompositionChildPolicy::Facet.validate_child(self)?;
         }
-        if self.has_facets() && !self.panel_text_annotations().is_empty() {
+        if self.has_facets() && self.has_panel_annotations() {
             return Err(Error::Data(
                 "panel text annotations are not supported with faceting; each annotation requires one unambiguous chart panel owner"
                     .into(),
@@ -679,7 +679,7 @@ impl PlotDescription {
         reason = "one exhaustive pre-backend validator covers every typed chart channel"
     )]
     pub(crate) fn validate_channel_configuration(&self, kind: PlotKind) -> Result<(), Error> {
-        if !self.panel_text_annotations().is_empty() && kind == PlotKind::Matrix {
+        if self.has_panel_annotations() && kind == PlotKind::Matrix {
             return Err(Error::Data(
                 "matrix: panel text annotations require one standard chart panel".into(),
             ));

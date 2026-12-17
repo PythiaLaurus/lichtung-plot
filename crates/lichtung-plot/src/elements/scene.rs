@@ -1318,6 +1318,8 @@ pub enum ElementKind {
     Text {
         /// Complete text value.
         text: Text,
+        /// Semantic reference for a panel annotation, including corner inset semantics.
+        position: Option<Box<crate::text::TextPosition>>,
     },
     /// A single text unit placed along a non-painting path.
     PathText {
@@ -1402,14 +1404,14 @@ impl ElementKind {
 
     pub(crate) fn declared_text(&self) -> Option<&Text> {
         match self {
-            ElementKind::Text { text } | ElementKind::PathText { text, .. } => Some(text),
+            ElementKind::Text { text, .. } | ElementKind::PathText { text, .. } => Some(text),
             _ => None,
         }
     }
 
     pub(crate) fn declared_text_mut(&mut self) -> Option<&mut Text> {
         match self {
-            ElementKind::Text { text } | ElementKind::PathText { text, .. } => Some(text),
+            ElementKind::Text { text, .. } | ElementKind::PathText { text, .. } => Some(text),
             _ => None,
         }
     }
@@ -1986,7 +1988,38 @@ impl Element {
     /// Native text element.
     #[must_use]
     pub fn text(text: impl Into<Text>) -> Self {
-        Self::new(ElementKind::Text { text: text.into() })
+        Self::new(ElementKind::Text {
+            text: text.into(),
+            position: None,
+        })
+    }
+
+    pub(crate) fn panel_annotation(annotation: crate::elements::PlotTextAnnotation) -> Self {
+        let (position, text) = annotation.into_parts();
+        Self::new(ElementKind::Text {
+            text,
+            position: Some(Box::new(position)),
+        })
+    }
+
+    /// Original typed reference of an attached panel annotation.
+    #[must_use]
+    pub fn get_at(&self) -> Option<&crate::text::TextPosition> {
+        match &self.kind {
+            ElementKind::Text { position, .. } => position.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn text_role<'a>(
+        &self,
+        theme: &'a crate::theme::ResolvedTheme,
+    ) -> &'a crate::theme::TextTheme {
+        if self.get_at().is_some() {
+            &theme.typography.annotations.panel_text
+        } else {
+            &theme.typography.axes.tick_label
+        }
     }
 
     /// Visit declared text even in hidden branches. Callback products are
@@ -1997,7 +2030,7 @@ impl Element {
     ) -> Result<()> {
         match &self.kind {
             ElementKind::PathText { text, .. } => return visit(text, "path text element"),
-            ElementKind::Text { text } => return visit(text, "text element"),
+            ElementKind::Text { text, .. } => return visit(text, "text element"),
             ElementKind::Group { children } if !children.is_empty() => {}
             ElementKind::Markers { .. } => {}
             _ => return Ok(()),
@@ -2009,7 +2042,7 @@ impl Element {
             crate::operation::check()?;
             match &el.kind {
                 ElementKind::PathText { text, .. } => visit(text, "path text element")?,
-                ElementKind::Text { text } => visit(text, "text element")?,
+                ElementKind::Text { text, .. } => visit(text, "text element")?,
                 ElementKind::Group { children } => {
                     crate::layout::fit::reserve_growth(
                         &mut stack,
@@ -3281,7 +3314,16 @@ fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
             ElementKind::PathText { text: a, guide: g },
             ElementKind::PathText { text: b, guide: h },
         ) => a == b && g == h,
-        (ElementKind::Text { text: t1 }, ElementKind::Text { text: t2 }) => t1 == t2,
+        (
+            ElementKind::Text {
+                text: t1,
+                position: p1,
+            },
+            ElementKind::Text {
+                text: t2,
+                position: p2,
+            },
+        ) => t1 == t2 && p1 == p2,
         (
             ElementKind::ImageAsset {
                 asset: a1,
@@ -3423,6 +3465,13 @@ pub(crate) struct AuthoredLayer {
 }
 
 impl AuthoredLayer {
+    pub(crate) fn panel_annotation(&self) -> Option<&Element> {
+        match self.elements.as_slice() {
+            [element] if element.get_at().is_some() => Some(element),
+            _ => None,
+        }
+    }
+
     pub(crate) fn try_snapshot(&self) -> Result<Self> {
         let mut elements = Vec::new();
         crate::layout::fit::reserve(

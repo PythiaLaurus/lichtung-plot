@@ -2057,7 +2057,7 @@ fn capture_element(
                 t.insert("upper", vec_f64_encode(v));
             }
         }
-        ElementKind::Text { text } | ElementKind::PathText { text, .. } => {
+        ElementKind::Text { text, .. } | ElementKind::PathText { text, .. } => {
             if let ElementKind::PathText { guide, .. } = &el.kind {
                 t.insert("kind", path_text::KIND.into());
                 t.insert(
@@ -2067,6 +2067,9 @@ fn capture_element(
                 );
             } else {
                 t.insert("kind", "text".into());
+                if let Some(position) = el.get_at() {
+                    t.insert("text_position", position.encode());
+                }
             }
             text.validate_recipe_text(path)?;
             t.insert("text", text.encode());
@@ -2706,6 +2709,9 @@ fn read_element_template(
         table(item, FROZEN_ELEMENT_FIELDS)?
     } else {
         table_checked(item, |k| {
+            if k == "text_position" {
+                return kind_str == "text" && allow_data_bindings;
+            }
             matches!(
                 k,
                 "kind"
@@ -2964,7 +2970,14 @@ fn read_element_template(
         "text" | path_text::KIND => {
             let text = field::<Text>(t, "text", None)?.require_recipe_content(path)?;
             if kind_str == "text" {
-                Element::text(text)
+                if let Some(position) = t.get("text_position") {
+                    Element::panel_annotation(crate::elements::PlotTextAnnotation::at(
+                        crate::text::TextPosition::decode(position, None)?,
+                        text,
+                    )?)
+                } else {
+                    Element::text(text)
+                }
             } else {
                 let links = match owner {
                     ElementOwner::Layer { links, .. } => Some(&mut **links),
@@ -3942,7 +3955,13 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
             ),
             variant(
                 "text",
-                vec![("text", Text::recipe_content_schema(ctx))],
+                vec![
+                    ("text", Text::recipe_content_schema(ctx)),
+                    (
+                        "text_position",
+                        ctx.reference::<crate::text::TextPosition>(),
+                    ),
+                ],
                 &["text"],
             ),
             grammar::with(

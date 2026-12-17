@@ -853,6 +853,7 @@ pub trait Backend {
         placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
         _capture: &crate::text::target::TextCapture,
+        _annotation: Option<usize>,
     ) -> Result<(), Error> {
         self.draw_planned_text(placement, plan)
     }

@@ -2,7 +2,7 @@
 
 use crate::layout::{
     fit::{self, FitKind, FitScope, PlanError},
-    Layout, PixelRect, ResolvedTextPlan,
+    PixelRect, ResolvedTextPlan,
 };
 use crate::render::backend::{PlannedTextPlacement, Point2D};
 use crate::text::position::resolve::{self, ReferenceAxis};
@@ -18,7 +18,7 @@ mod tests;
 #[derive(Debug, Clone)]
 pub(crate) struct PlotTextAnnotationPlan {
     pub(crate) text_plan: ResolvedTextPlan,
-    placement: PlannedTextPlacement,
+    pub(crate) placement: PlannedTextPlacement,
     bounds: PixelRect,
     source: TextPosition,
     reference: PlotTextAnnotationReference,
@@ -126,68 +126,92 @@ fn corner_anchor(corner: DataAreaCorner) -> TextAnchor {
     }
 }
 
-pub(crate) fn measure_plans(
-    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
-    dimensions: crate::orchestrator::assignment::PlotMeasureDimensions,
-    layout: &Layout,
+/// A direction uses both axes even when the anchor itself is a corner.
+pub(crate) fn data_axes(element: &crate::elements::Element) -> [bool; 2] {
+    use crate::text::position::{Coordinate, Position};
+    let position = element.get_at().expect("panel annotation");
+    let text = element.kind.declared_text().expect("panel annotation");
+    if text
+        .get_layout()
+        .and_then(crate::text::TextLayout::get_orientation)
+        .is_some_and(|value| value.get_data_direction().is_some())
+    {
+        return [true; 2];
+    }
+    match &position.0 {
+        Position::Corner(_) => [false; 2],
+        Position::Coordinates(x, y) => [x, y].map(|c| matches!(c.0, Coordinate::Data(_))),
+    }
+}
+
+pub(crate) fn measure(
+    element: &crate::elements::Element,
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
-) -> Result<Vec<PlotTextAnnotationPlan>, PlanError> {
-    let plans = fit::collect(
-        "panel annotations",
-        registered
-            .source
-            .panel_text_annotations()
-            .iter()
-            .enumerate()
-            .map(|(index, annotation)| {
-                let scope = scope.child(crate::layout::AddressRole::Annotation, index)?;
-                measure(annotation, registered, dimensions, layout, theme, &scope)
-            }),
-    )?;
-    check_collisions(&plans, scope)?;
-    Ok(plans)
+) -> Result<PlotTextAnnotationPlan, PlanError> {
+    let position = element.get_at().expect("panel annotation");
+    let text = element.kind.declared_text().expect("panel annotation");
+    let reference = theme
+        .reference
+        .as_ref()
+        .expect("installed panel text reference");
+    let registered = reference.registered;
+    // An axisless Drawing has pixel fallback ranges for artwork only.
+    if let crate::orchestrator::registration::FamilyRef::Drawing(drawing) =
+        registered.family.as_ref()
+    {
+        for (side, needed) in data_axes(element).into_iter().enumerate() {
+            if needed
+                && [drawing.x_range, drawing.y_range][side].is_none()
+                && registered.local_ticks(side).0.window.is_none()
+                && registered.axes.sources()[side].canvas.is_none()
+            {
+                return Err(crate::Error::Data(
+                    format!(
+                        "panel annotation requires a {}-axis domain",
+                        ["x", "y"][side]
+                    )
+                    .into(),
+                )
+                .into());
+            }
+        }
+    }
+    let coordinates = position
+        .as_corner()
+        .is_none()
+        .then(|| resolve::resolve(position, reference, theme))
+        .transpose()?;
+    measure_block(
+        position,
+        text,
+        reference.layout.projection.panel_box(),
+        coordinates,
+        reference.dimensions.figure_size().layout_dimensions()?,
+        theme,
+        scope,
+    )
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "one annotation transaction resolves its actual reference, complete policy, measured transform and collision footprint"
 )]
-fn measure(
-    annotation: &crate::elements::PlotTextAnnotation,
-    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
-    dimensions: crate::orchestrator::assignment::PlotMeasureDimensions,
-    layout: &Layout,
+pub(crate) fn measure_block(
+    position: &TextPosition,
+    text: &crate::Text,
+    panel: PixelRect,
+    axes: Option<[ReferenceAxis; 2]>,
+    (width, height): (f64, f64),
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
 ) -> Result<PlotTextAnnotationPlan, PlanError> {
-    let mut directional = theme.with_text_projection(registered, layout, dimensions);
-    let panel = layout.projection.panel_box();
-    let appearance = annotation
-        .get_text()
-        .appearance(&theme.typography.annotations.panel_text);
-    let corner = annotation.position().as_corner();
-    let axes = if corner.is_some() {
+    let mut directional = *theme;
+    let appearance = text.appearance(&theme.typography.annotations.panel_text);
+    let corner = position.as_corner();
+    if corner.is_some() {
         directional.trial.padding = Some(theme.annotations.get_panel_text_padding());
-        None
-    } else {
-        Some(resolve::resolve(
-            annotation.position(),
-            directional
-                .reference
-                .as_ref()
-                .expect("installed panel text reference"),
-            theme,
-        )?)
-    };
-    let (width, height) = if axes.is_some_and(|axes| {
-        axes.iter()
-            .any(|axis| matches!(axis, ReferenceAxis::Figure(_)))
-    }) {
-        dimensions.figure_size().layout_dimensions()?
-    } else {
-        (0.0, 0.0)
-    };
+    }
     let available = if matches!(axes, Some([ReferenceAxis::Figure(_), _])) {
         width
     } else {
@@ -214,16 +238,13 @@ fn measure(
     };
     let mut text_plan = fit::measured(fit::single_authored(
         &directional,
-        annotation.get_text(),
+        text,
         crate::text::TextAppearance {
             layout: Some(&request),
             ..appearance
         },
         available,
-        annotation
-            .content()
-            .resolved_alignment(default_alignment)
-            .into(),
+        text.resolved_alignment(default_alignment).into(),
         "panel text annotation",
         scope,
     ))?;
@@ -340,7 +361,7 @@ fn measure(
         text_plan,
         placement,
         bounds,
-        source: annotation.position().clone(),
+        source: position.clone(),
         reference,
         panel,
         minimum_size,
@@ -348,7 +369,10 @@ fn measure(
     })
 }
 
-fn check_collisions(plans: &[PlotTextAnnotationPlan], scope: &FitScope) -> Result<(), PlanError> {
+pub(crate) fn check_collisions(
+    plans: &[PlotTextAnnotationPlan],
+    scope: &FitScope,
+) -> Result<(), PlanError> {
     for (index, left) in plans.iter().enumerate() {
         for right in &plans[index + 1..] {
             if !left.overlap && !right.overlap && overlap_predicate(left.bounds, right.bounds) {
@@ -364,6 +388,7 @@ fn check_collisions(plans: &[PlotTextAnnotationPlan], scope: &FitScope) -> Resul
     }
     Ok(())
 }
+
 fn overlap_predicate(left: PixelRect, right: PixelRect) -> bool {
     left.width() > 0.0
         && left.height() > 0.0
@@ -373,4 +398,45 @@ fn overlap_predicate(left: PixelRect, right: PixelRect) -> bool {
         && left.x1 > right.x0
         && left.y0 < right.y1
         && left.y1 > right.y0
+}
+
+/// Probe the same edited declarations as the selected panel when testing
+/// guide reservations and candidate legend positions.
+pub(crate) fn measure_plans(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    dimensions: crate::orchestrator::assignment::PlotMeasureDimensions,
+    layout: &crate::layout::Layout,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    scope: &FitScope,
+) -> Result<Vec<PlotTextAnnotationPlan>, PlanError> {
+    let request = theme.with_text_projection(registered, layout, dimensions);
+    let source = registered.source;
+    let mut plans = Vec::new();
+    for entry in source.added_layers_spec() {
+        let Some(layer) = entry
+            .as_authored()
+            .filter(|l| l.panel_annotation().is_some())
+        else {
+            continue;
+        };
+        let edited;
+        let layer = if source.payload.element_overrides.is_empty() {
+            layer
+        } else {
+            (edited, _) = crate::orchestrator::elements_draw::apply_authored_layer_overrides(
+                layer,
+                &source.payload.element_overrides,
+                None,
+                theme,
+            )?;
+            &edited
+        };
+        if layer.visible && layer.elements[0].visible != Some(false) {
+            let child = scope.child(crate::layout::AddressRole::Annotation, plans.len())?;
+            fit::reserve_growth(&mut plans, 1, "panel annotations")?;
+            plans.push(measure(&layer.elements[0], &request, &child)?);
+        }
+    }
+    check_collisions(&plans, scope)?;
+    Ok(plans)
 }

@@ -17,7 +17,7 @@ use crate::spec::{
     AxisScale, BarInput, BarSpacing, Bootstrap, CategoryOrder, ConfidenceIntervalAlgorithm,
     DumbbellEndpoints, ErrorBarKind, HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins,
     HistogramComposite, HistogramStat, LegendPolicy, LegendPosition, LinePathStyle, PlotKind,
-    PlotTextAnnotation, QqLine, RawOverlay, RegressionBand, WaterfallLabels,
+    QqLine, RawOverlay, RegressionBand, WaterfallLabels,
 };
 use crate::{
     plots::{HistogramGeometry, RaincloudGeometry},
@@ -1543,10 +1543,15 @@ impl PlotDescription {
         Ok(())
     }
 
-    /// Caller-owned panel-corner text annotations.
+    /// Whether any attachment needs a single chart panel for annotation layout.
     #[must_use]
-    pub(crate) fn panel_text_annotations(&self) -> &[PlotTextAnnotation] {
-        &self.payload.panel_text_annotations
+    pub(crate) fn has_panel_annotations(&self) -> bool {
+        self.payload.added_layers.iter().any(|entry| {
+            entry
+                .as_authored()
+                .and_then(crate::elements::AuthoredLayer::panel_annotation)
+                .is_some()
+        })
     }
 
     pub(crate) fn waterfall_base(&self) -> Option<f64> {
@@ -1680,9 +1685,6 @@ impl PlotDescription {
             if let crate::elements::LayerKey::Label(text) = key {
                 authored(text, "layer key")?;
             }
-        }
-        for annotation in &payload.panel_text_annotations {
-            authored(annotation.get_text(), "panel text")?;
         }
         for annotation in &payload.heatmap_null_row_annotations {
             authored(annotation.get_text(), "heatmap fully-null row annotation")?;

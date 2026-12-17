@@ -1,4 +1,5 @@
 use super::*;
+use crate::layout::Layout;
 use crate::orchestrator::assignment::PlotMeasureDimensions;
 use crate::Plot;
 

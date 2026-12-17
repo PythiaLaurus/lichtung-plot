@@ -330,10 +330,13 @@ fn apply_ordered<P, T>(
     Ok(())
 }
 
-fn capture_notes(notes: &[PlotTextAnnotation], fields: &mut InlineTable) -> Result<()> {
+fn capture_notes<'a>(
+    notes: impl Iterator<Item = &'a crate::Text>,
+    fields: &mut InlineTable,
+) -> Result<()> {
     let mut slots = toml_edit::Array::new();
-    for (index, note) in notes.iter().enumerate() {
-        let style = ProseStyle::capture(note.content())
+    for (index, note) in notes.enumerate() {
+        let style = ProseStyle::capture(note)
             .map_err(|e| e.with_prefix(&format!("panel_text_annotations[{index}]")))?;
         if style.is_empty() {
             continue;
@@ -428,7 +431,16 @@ pub(super) fn capture(description: &PlotDescription, fields: &mut InlineTable) -
         &payload.bar_point_layers,
         BarPointAppearance::capture,
     );
-    capture_notes(&payload.panel_text_annotations, fields)?;
+    capture_notes(
+        payload.added_layers.iter().filter_map(|entry| {
+            entry
+                .as_authored()?
+                .panel_annotation()?
+                .kind
+                .declared_text()
+        }),
+        fields,
+    )?;
     if description.primary_present_spec() {
         null_rows::capture(&payload.heatmap_null_row_annotations, fields)?;
         if let Some(labels) = &payload.waterfall_labels {
@@ -470,17 +482,23 @@ pub(super) fn read(fields: &dyn TableLike) -> Result<StyleEdit> {
                 Ok(())
             },
         )?;
-        apply_ordered(
-            "panel_text_annotations",
-            annotations,
-            &mut payload.panel_text_annotations,
-            |style, target: &mut PlotTextAnnotation| {
-                if !style.is_empty() {
-                    style.apply(target.content_mut(), "text")?;
-                }
-                Ok(())
-            },
-        )?;
+        let mut notes = payload.added_layers.iter_mut().filter_map(|entry| {
+            let layer = entry.as_authored_mut()?;
+            layer.panel_annotation()?;
+            layer.elements[0].kind.declared_text_mut()
+        });
+        for (index, style) in annotations.into_iter().enumerate() {
+            let target = notes.next().ok_or_else(|| {
+                invalid(format!(
+                    "panel_text_annotations[{index}]: target lacks an authored style slot"
+                ))
+            })?;
+            if !style.is_empty() {
+                style.apply(target, "text").map_err(|error| {
+                    error.with_prefix(&format!("panel_text_annotations[{index}]"))
+                })?;
+            }
+        }
         rows.apply(description)?;
         if let Some(styles) = waterfall {
             apply_waterfall(styles, description)?;
@@ -532,7 +550,27 @@ pub(super) fn project(source: &dyn TableLike, target: &mut InlineTable) -> Resul
     let notes = ordered(source, "panel_text_annotations", |item| {
         PlotTextAnnotation::decode(item, None)
     })?;
-    capture_notes(&notes, target)?;
+    let mut attached = Vec::new();
+    if let Some(layers) = source.get("added_layers") {
+        for layer in array_items(layers)? {
+            if let Some(elements) = layer.get("elements") {
+                for element in array_items(elements)? {
+                    if element.get("text_position").is_some() {
+                        let text = element
+                            .get("text")
+                            .ok_or_else(|| invalid("missing panel annotation text"))?;
+                        attached.push(crate::Text::decode(text, None)?);
+                    }
+                }
+            }
+        }
+    }
+    capture_notes(
+        attached
+            .iter()
+            .chain(notes.iter().map(PlotTextAnnotation::get_text)),
+        target,
+    )?;
     if source.get("primary_present").and_then(Item::as_bool) != Some(false) {
         null_rows::project(source, target)?;
         if let Some(labels) =
