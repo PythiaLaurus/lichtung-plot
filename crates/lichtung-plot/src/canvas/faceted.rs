@@ -1,6 +1,7 @@
 //! Independently owned scientific plots mounted at exact facet addresses.
 
 mod mapping;
+pub use mapping::FacetMapMode;
 mod order;
 pub(crate) mod recipe;
 
@@ -159,29 +160,12 @@ impl PanelEdits {
     }
 
     fn snapshot(&self, mut plot: PlotDescription) -> Result<PlotDescription> {
-        if !self.annotation_slots.is_empty() || self.axes != 0 {
+        if self.axes != 0 {
             let child_axes = self.child_axis_count(&plot)?;
-            let payload = plot.payload_mut();
-            payload.local_axis_overrides.truncate(child_axes);
-            if !self.annotation_slots.is_empty() {
-                let mut removed = std::collections::HashSet::new();
-                payload.added_layers.retain(|entry| {
-                    if !self.owns_annotation(entry.slot) {
-                        return true;
-                    }
-                    crate::elements::ops::collect_added_content_subtree_ids(
-                        &entry.content,
-                        &mut removed,
-                    );
-                    false
-                });
-                payload
-                    .element_overrides
-                    .retain(|key, _| !removed.contains(&key.instance));
-                payload.layer_draw_order.retain(
-                    |slot| !matches!(slot, LayerSlot::Added(i) if self.owns_annotation(*i)),
-                );
-            }
+            plot.payload_mut().local_axis_overrides.truncate(child_axes);
+        }
+        if !self.annotation_slots.is_empty() {
+            strip_layers(&mut plot, |slot| self.owns_annotation(slot));
         }
         Ok(plot)
     }
@@ -233,6 +217,26 @@ impl PanelEdits {
         }
         Ok(())
     }
+}
+
+/// Drop a set of contributed layers together with their ordering entries
+/// and descendant edits, leaving the host's own declarations in place.
+fn strip_layers(plot: &mut PlotDescription, owns: impl Fn(usize) -> bool) {
+    let payload = plot.payload_mut();
+    let mut removed = std::collections::HashSet::new();
+    payload.added_layers.retain(|entry| {
+        if !owns(entry.slot) {
+            return true;
+        }
+        crate::elements::ops::collect_added_content_subtree_ids(&entry.content, &mut removed);
+        false
+    });
+    payload
+        .element_overrides
+        .retain(|key, _| !removed.contains(&key.instance));
+    payload
+        .layer_draw_order
+        .retain(|slot| !matches!(slot, LayerSlot::Added(i) if owns(*i)));
 }
 
 fn dimension_index(indices: &mut HashMap<FacetKey, usize>, key: &FacetKey) -> Result<usize> {
@@ -313,9 +317,13 @@ impl Plot {
         positions.cells =
             collect_source(panels.iter().enumerate().map(|(slot, (cell, _, _, _))| {
                 let index = positions.slots.get_mut(cell).expect("collected cell");
-                positions.authored[*index] = slot;
+                let ordinal = *index;
+                positions.authored[ordinal] = slot;
                 *index = slot;
-                Ok(Arc::new(super::strip::FacetSlot::new(cell.clone())))
+                Ok(Arc::new(super::strip::FacetSlot::new(
+                    cell.clone(),
+                    ordinal,
+                )))
             }))?;
         let plots = panels.into_iter().map(|(_, row, column, plot)| {
             (
@@ -436,12 +444,8 @@ impl Faceted {
     pub fn replace_panel(mut self, path: &PanelPath, source: impl FacetPlotSource) -> Result<Self> {
         let index = self.index(path)?;
         if let Some(mapping) = &mut self.mapping {
-            Arc::make_mut(mapping).detach(
-                self.canvas
-                    .placements
-                    .facet_cell(index)
-                    .expect("occupied facet"),
-            )?;
+            let positions = self.canvas.placements.facets.as_ref().expect("facet root");
+            Arc::make_mut(mapping).detach(positions.cells[index].ordinal);
         }
         self.replace_child(index, source)?;
         Ok(self)

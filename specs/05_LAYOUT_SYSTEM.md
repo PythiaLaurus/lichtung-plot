@@ -201,6 +201,18 @@ folds only the selected fields. Each nonempty combination of folds groups the
 original input again; a slot contributes exactly once to its target, never
 through a previously computed statistic. Only a fully folded key denotes
 a grand total. Repeating a request does not regenerate existing panels.
+`facet_margins_draw(over, mode, draw)` chooses a different drawing for
+the newly created subtotals.
+
+`Faceted::map_facets(draw, target, mode)` resolves all addresses first,
+then visits each distinct selected panel once in current display order.
+`FacetMapMode::Replace` installs a new child and retires its prior layers,
+retaining parent controls and notes. `Overlay` appends the returned layers
+using the scientific overlay protocol without remounting the primary.
+A failed batch never changes the retained configuration. A later parent
+row rebind uses the effective primary and active overlay drawings on their
+own original slots; a removed overlay does not reappear. An independent
+replacement can also receive projected layers while keeping its own rows.
 
 An initial draw runs once per occupied combination. Adding totals appends
 new tracks after the current side order and retains existing mounts and

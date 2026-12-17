@@ -12,13 +12,23 @@ use crate::{
         source::{collect_source, source_arc},
         IntoPanelDraw, IntoPanelInputs, PanelDraw, PanelInputs, RawKey, SourceRows,
     },
+    elements::ViewTarget,
     layout::{
-        fit::reserve_growth, FacetCell, FacetDimension, FacetEmpty, FacetKey, FacetMarginMode,
-        FacetSpec, PanelPath,
+        fit::reserve_growth, FacetDimension, FacetEmpty, FacetKey, FacetMarginMode, FacetSpec,
+        PanelPath,
     },
     spec::{FacetDimensions, FacetMembers},
     Error, Plot, Result,
 };
+
+/// What a draw contributes to each addressed data facet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FacetMapMode {
+    /// Install a new child, retiring its previous drawing and appended layers.
+    Replace,
+    /// Append the returned scientific layers, preserving the mounted child.
+    Overlay,
+}
 
 #[derive(Clone)]
 pub(super) struct Mapping {
@@ -26,23 +36,72 @@ pub(super) struct Mapping {
     draw: PanelDraw,
     shrink: Option<bool>,
     inputs: PanelInputs,
-    members: Vec<Arc<FacetMembers>>,
-    detached: HashSet<FacetCell>,
+    // Indexed by the immutable acquisition ordinal, not a physical grid slot.
+    members: Vec<Member>,
+}
+
+#[derive(Clone)]
+struct Member {
+    group: Arc<FacetMembers>,
+    // A manually replaced child has independent rows. Later overlay draws
+    // still use this original group's slots.
+    primary: Option<PanelDraw>,
+    overlays: Vec<Append>,
+}
+
+#[derive(Clone)]
+struct Append {
+    draw: PanelDraw,
+    slots: Vec<usize>,
+}
+
+impl Member {
+    fn new(group: FacetMembers, draw: &PanelDraw) -> Result<Self> {
+        Ok(Self {
+            group: source_arc(group)?,
+            primary: Some(draw.clone()),
+            overlays: Vec::new(),
+        })
+    }
+
+    fn append(
+        &mut self,
+        host: &mut crate::builder::PlotDescription,
+        draw: &PanelDraw,
+        plot: Plot,
+    ) -> Result<()> {
+        let source = child_plot(&self.group.cell, plot)?;
+        let options = crate::elements::Overlay::default();
+        let slots = (|| {
+            let entries = crate::elements::overlay::build_overlay_entries(
+                host,
+                &source,
+                &options,
+                host.added_layers_spec().len(),
+            )?;
+            host.apply_overlay_and_push_contents(entries, &options, None, None)
+        })()
+        .map_err(|error: Error| error.with_prefix(&format!("overlay at {:?}", self.group.cell)))?;
+        reserve_growth(&mut self.overlays, 1, "mapped overlays")?;
+        self.overlays.push(Append {
+            draw: draw.clone(),
+            slots,
+        });
+        Ok(())
+    }
 }
 
 impl Mapping {
-    pub(super) fn detach(&mut self, cell: &FacetCell) -> Result<()> {
-        self.detached
-            .try_reserve(1)
-            .map_err(|e| Error::Data(format!("independent replacements: {e}").into()))?;
-        self.detached.insert(cell.try_copy()?);
-        Ok(())
+    pub(super) fn detach(&mut self, ordinal: usize) {
+        let member = &mut self.members[ordinal];
+        member.primary = None;
+        member.overlays.clear();
     }
 
-    fn draw(&self, group: &FacetMembers) -> Result<Plot> {
+    fn draw(&self, group: &FacetMembers, draw: &PanelDraw) -> Result<Plot> {
         let path = PanelPath::root().facet(group.cell.try_copy()?);
         let panel = self.inputs.project(path, &group.slots)?;
-        let plot = self.draw.generate(&panel)?;
+        let plot = draw.generate(&panel)?;
         let shrink = self.shrink.or(plot.get_facet_shrink()).unwrap_or(true);
         Ok(plot.facet_shrink(shrink))
     }
@@ -74,20 +133,27 @@ impl Plot {
                 "facet_map: generated panels require occupied cells".into(),
             ));
         }
-        let members = collect_source(dimensions.ordinary()?.into_iter().map(source_arc))?;
+        let draw = draw.into_panel_draw();
+        let members = collect_source(
+            dimensions
+                .ordinary()?
+                .into_iter()
+                .map(|g| Member::new(g, &draw)),
+        )?;
         let mapping = Mapping {
             dimensions,
-            draw: draw.into_panel_draw(),
+            draw,
             shrink: None,
             members,
             inputs,
-            detached: HashSet::new(),
         };
         // Validate each returned owner before asking for the next one.
-        let plots = mapping
-            .members
-            .iter()
-            .map(|group| Ok((group.cell.try_copy()?, mapping.draw(group)?)));
+        let plots = mapping.members.iter().map(|m| {
+            Ok((
+                m.group.cell.try_copy()?,
+                mapping.draw(&m.group, &mapping.draw)?,
+            ))
+        });
         let mut root = Plot::collect_facets(plots, mapping.dimensions.layout)?
             .facet_axes(spec.get_axes())
             .facet_space(spec.get_space());
@@ -138,10 +204,8 @@ impl Faceted {
             let placements = Arc::make_mut(&mut self.canvas.placements);
             for index in 0..placements.grid_len() {
                 crate::operation::check()?;
-                if !mapping
-                    .detached
-                    .contains(placements.facet_cell(index).expect("occupied facet"))
-                {
+                let ordinal = placements.facets.as_ref().expect("facet root").cells[index].ordinal;
+                if mapping.members[ordinal].primary.is_some() {
                     placements
                         .plot_mut(index)
                         .expect("mapped plot")
@@ -160,6 +224,44 @@ impl Faceted {
         self.mapping
             .as_ref()
             .map(|mapping| mapping.shrink.unwrap_or(true))
+    }
+
+    /// Apply one drawing declaration to a fixed set of data facets.
+    /// All addresses are resolved before the first call. Repeated addresses
+    /// are drawn once in display order. On error a retained clone is unchanged.
+    pub fn map_facets(
+        mut self,
+        draw: impl IntoPanelDraw,
+        target: impl Into<ViewTarget>,
+        mode: FacetMapMode,
+    ) -> Result<Self> {
+        let mut mapping = self.take_mapping("map_facets")?;
+        let indices = self.targets(target.into())?;
+        let draw = draw.into_panel_draw();
+        let data = Arc::make_mut(&mut mapping);
+        for index in indices {
+            let ordinal = self.positions().cells[index].ordinal;
+            let plot = data.draw(&data.members[ordinal].group, &draw)?;
+            let member = &mut data.members[ordinal];
+            match mode {
+                FacetMapMode::Replace => {
+                    self.replace_child(index, plot)?;
+                    member.primary = Some(draw.clone());
+                    member.overlays.clear();
+                }
+                FacetMapMode::Overlay => {
+                    member.append(self.mapped_plot_mut(index), &draw, plot)?;
+                }
+            }
+        }
+        self.mapping = Some(mapping);
+        Ok(self)
+    }
+
+    fn mapped_plot_mut(&mut self, index: usize) -> &mut crate::builder::PlotDescription {
+        Arc::make_mut(&mut self.canvas.placements)
+            .plot_mut(index)
+            .expect("mapped plot")
     }
 
     /// Rebind exact observation identities on the parent input. Explicit
@@ -185,11 +287,40 @@ impl Faceted {
             return Ok(self);
         }
         let inputs = mapping.inputs.clone().source_rows(rows)?;
-        Arc::make_mut(&mut mapping).inputs = inputs;
-        for group in &mapping.members {
-            if !mapping.detached.contains(&group.cell) {
-                let slot = self.positions().slots[&group.cell];
-                self.replace_child(slot, mapping.draw(group)?)?;
+        let data = Arc::make_mut(&mut mapping);
+        data.inputs = inputs;
+        for ordinal in 0..data.members.len() {
+            crate::operation::check()?;
+            let slot = self.positions().authored[ordinal];
+            let group = data.members[ordinal].group.clone();
+            let mut overlays = std::mem::take(&mut data.members[ordinal].overlays);
+            if !overlays.is_empty() {
+                let host = self.canvas.placements.plot(slot).expect("mapped plot");
+                let mut installed = HashSet::new();
+                installed
+                    .try_reserve(host.added_layers_spec().len())
+                    .map_err(|e| Error::Data(format!("mapped layer indices: {e}").into()))?;
+                installed.extend(host.added_layers_spec().iter().map(|entry| entry.slot));
+                // A deleted occurrence must not return on a later rebind.
+                overlays.retain(|o| o.slots.iter().any(|id| installed.contains(id)));
+                if data.members[ordinal].primary.is_none() && !overlays.is_empty() {
+                    // Keep the independently mounted primary and its edits.
+                    installed.clear();
+                    for overlay in &overlays {
+                        installed.try_reserve(overlay.slots.len()).map_err(|e| {
+                            Error::Data(format!("mapped overlay slots: {e}").into())
+                        })?;
+                        installed.extend(overlay.slots.iter().copied());
+                    }
+                    super::strip_layers(self.mapped_plot_mut(slot), |id| installed.contains(&id));
+                }
+            }
+            if let Some(draw) = &data.members[ordinal].primary {
+                self.replace_child(slot, data.draw(&group, draw)?)?;
+            }
+            for overlay in overlays {
+                let plot = data.draw(&group, &overlay.draw)?;
+                data.members[ordinal].append(self.mapped_plot_mut(slot), &overlay.draw, plot)?;
             }
         }
         self.mapping = Some(mapping);
@@ -204,15 +335,36 @@ impl Faceted {
     /// Add only missing subtotals under the specified pooling rule. Repeating
     /// a request leaves already installed panels and their edits alive.
     pub fn facet_margins_with(
+        self,
+        over: impl IntoIterator<Item = impl Into<RawKey>>,
+        mode: FacetMarginMode,
+    ) -> Result<Self> {
+        self.add_margins(over, mode, None)
+    }
+
+    /// Choose a different drawing for newly created subtotals. Use
+    /// `map_facets` to change a subtotal that is already installed.
+    pub fn facet_margins_draw(
+        self,
+        over: impl IntoIterator<Item = impl Into<RawKey>>,
+        mode: FacetMarginMode,
+        draw: impl IntoPanelDraw,
+    ) -> Result<Self> {
+        self.add_margins(over, mode, Some(draw.into_panel_draw()))
+    }
+
+    fn add_margins(
         mut self,
         over: impl IntoIterator<Item = impl Into<RawKey>>,
         mode: FacetMarginMode,
+        draw: Option<PanelDraw>,
     ) -> Result<Self> {
         let mut mapping = self.take_mapping("facet_margins")?;
         let mut groups = mapping.dimensions.margins(over, mode)?;
         groups.retain(|group| !self.positions().slots.contains_key(&group.cell));
         if !groups.is_empty() {
-            self.extend_members(Arc::make_mut(&mut mapping), groups)?;
+            let draw = draw.unwrap_or_else(|| mapping.draw.clone());
+            self.extend_members(Arc::make_mut(&mut mapping), groups, &draw)?;
             let scales = self.scales;
             self = self.facet_scales(scales)?;
         }
@@ -220,7 +372,12 @@ impl Faceted {
         Ok(self)
     }
 
-    fn extend_members(&mut self, mapping: &mut Mapping, groups: Vec<FacetMembers>) -> Result<()> {
+    fn extend_members(
+        &mut self,
+        mapping: &mut Mapping,
+        groups: Vec<FacetMembers>,
+        draw: &PanelDraw,
+    ) -> Result<()> {
         // Existing physical coordinates, including explicit reorders, remain
         // fixed. A new side key starts one track, never a dense set of holes.
         let mut rows = HashMap::new();
@@ -248,7 +405,7 @@ impl Faceted {
         let placements = Arc::make_mut(&mut self.canvas.placements);
         reserve_growth(&mut mapping.members, groups.len(), "mapped membership")?;
         for group in groups {
-            let plot = child_plot(&group.cell, mapping.draw(&group)?)?;
+            let plot = child_plot(&group.cell, mapping.draw(&group, draw)?)?;
             let index = placements.grid_len();
             let (row, column) = match self.layout {
                 FacetLayout::Grid => {
@@ -287,7 +444,7 @@ impl Faceted {
                 },
                 plot,
             )?;
-            mapping.members.push(source_arc(group)?);
+            mapping.members.push(Member::new(group, draw)?);
         }
         if self.layout == FacetLayout::Grid {
             placements.reorder_facets(|_, _| {})?;

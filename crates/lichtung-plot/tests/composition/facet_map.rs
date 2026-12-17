@@ -44,3 +44,68 @@ fn adding_subtotals_keeps_existing_owners_and_draws_only_new_members() -> Result
     assert_eq!(calls.load(Relaxed), 3);
     Ok(())
 }
+
+#[test]
+fn mapped_overlay_prevalidates_every_address_and_rebinds_only_live_draws() -> Result<()> {
+    use lichtung_plot::{elements::ViewTarget, layout::FacetMapMode};
+
+    let spec = FacetSpec::column(CategoryValues::new("group", ["A", "B", "A"])?);
+    let base = Plot::facet_map(
+        spec,
+        [NumericValues::new("v", [1., 4., 2.])],
+        |p: &PanelData| Ok(Plot::scatter(p.numeric("v")?, p.numeric("v")?)),
+    )?;
+    let path = PanelPath::root().facet("A");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let draw = move |p: &PanelData| {
+        count.fetch_add(1, Relaxed);
+        assert_eq!(p.slots(), &[0, 2]);
+        Ok(Plot::scatter(p.numeric("v")?, p.numeric("v")?))
+    };
+    let batch = |last| ViewTarget::Members(vec![path.clone(), last]);
+    assert!(base
+        .clone()
+        .map_facets(
+            draw.clone(),
+            batch(PanelPath::root().facet("missing")),
+            FacetMapMode::Overlay,
+        )
+        .is_err());
+    assert_eq!(calls.load(Relaxed), 0);
+    let root = base.column_order(["B", "A"])?.map_facets(
+        draw,
+        batch(path.clone()),
+        FacetMapMode::Overlay,
+    )?;
+    let added = || {
+        ElementQuery::root()
+            .slot(LayerSlot::Added(0))
+            .panel(path.clone())
+    };
+    let layer = root.element_ref(added())?;
+    let rows = SourceRows::new([41, 17, 56])?;
+    let without = root
+        .clone()
+        .remove_elements([layer])?
+        .source_rows(rows.clone())?;
+    assert!(without.element_ref(added()).is_err());
+    assert_eq!(calls.load(Relaxed), 1);
+    let rebound = root.source_rows(rows)?;
+    let layer = rebound.element_ref(added())?;
+    let roles = rebound.data_roles_at(&layer)?;
+    let x = roles
+        .iter()
+        .find(|r| r.role() == Some(DataRole::X))
+        .unwrap();
+    assert_eq!(
+        rebound
+            .data(x.reference())?
+            .source_rows()
+            .unwrap()
+            .as_slice(),
+        &[41, 56]
+    );
+    assert_eq!(calls.load(Relaxed), 2);
+    Ok(())
+}

@@ -15,6 +15,8 @@ use crate::{
 };
 
 pub(super) struct FacetSlot {
+    // Stable acquisition index, even after both grid axes are reordered.
+    pub ordinal: usize,
     pub cell: Arc<FacetCell>,
     pub title: Text,
 }
@@ -30,13 +32,14 @@ fn level(key: &FacetKey) -> String {
 }
 
 impl FacetSlot {
-    pub(super) fn new(cell: Arc<FacetCell>) -> Self {
+    pub(super) fn new(cell: Arc<FacetCell>, ordinal: usize) -> Self {
         let label = match cell.grid_levels() {
             Some((row, column)) => format!("{} | {}", level(row), level(column)),
             None => level(cell.single_level().expect("single key")),
         };
         Self {
             cell,
+            ordinal,
             title: label.into(),
         }
     }

@@ -826,7 +826,7 @@ impl Placements {
         reserve_growth(&mut positions.authored, 1, "facet ordinals")?;
         positions
             .cells
-            .push(Arc::new(super::strip::FacetSlot::new(cell)));
+            .push(Arc::new(super::strip::FacetSlot::new(cell, index)));
         positions.authored.push(index);
         self.rows = self.rows.max(footprint.row + 1);
         self.columns = self.columns.max(footprint.column + 1);
