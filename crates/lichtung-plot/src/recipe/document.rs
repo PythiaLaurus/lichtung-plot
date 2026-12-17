@@ -34,6 +34,7 @@ const ROOT_FIELDS: &[grammar::Field] = &[
             crate::canvas::style::schema(ctx, true),
         ])
     }),
+    grammar::custom("faceted", false, crate::canvas::faceted::recipe::schema),
     grammar::custom("bindings", false, binding_schema),
     grammar::custom(
         "definitions",
@@ -74,8 +75,9 @@ pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
                 {"oneOf":[
                     {"required":["plot"]},
                     {"required":["canvas"]},
+                    {"required":["faceted"]},
                     {"allOf":[
-                        {"not":{"anyOf":[{"required":["plot"]},{"required":["canvas"]}]}},
+                        {"not":{"anyOf":[{"required":["plot"]},{"required":["canvas"]},{"required":["faceted"]}]}},
                         {"anyOf":[{"required":["theme"]},{"required":["base"]},{"required":["placements"]}]}
                     ]}
                 ]},
@@ -83,6 +85,7 @@ pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
                 {"if":{"required":["composition"],"properties":{"composition":{"required":["steps"]}}},"then":{"not":{"required":["placements"]}}},
                 {"if":{"required":["base"],"properties":{"base":{"required":["native"],"properties":{"native":{"const":true}}}}},
                  "then":{"anyOf":[
+                    {"required":["faceted"]},
                     {"required":["plot"],"properties":{"plot":{"properties":{"scope":{"not":{"const":"style"}}}}}},
                     {"required":["canvas"],"properties":{"canvas":{"properties":{"scope":{"not":{"const":"style"}}}}}}
                  ]}}
@@ -356,6 +359,13 @@ impl Recipe {
         if let Some(theme) = fields.get("theme") {
             Theme::decode(theme, None).map_err(|error| error.with_prefix("theme"))?;
         }
+        if fields.contains_key("faceted")
+            && (fields.contains_key("plot") || fields.contains_key("canvas"))
+        {
+            return Err(invalid(
+                "a Faceted root cannot be combined with a Plot or Canvas root",
+            ));
+        }
         if fields.contains_key("plot") && fields.contains_key("canvas") {
             return Err(invalid(
                 "recipe cannot contain both a Plot and a Canvas root",
@@ -503,6 +513,7 @@ impl Recipe {
 pub(super) enum FigureBlueprint {
     Plot(crate::builder::recipe::Blueprint),
     Canvas(Box<crate::canvas::recipe::Blueprint>),
+    Faceted(Box<crate::canvas::faceted::recipe::Blueprint>),
 }
 impl FigureBlueprint {
     pub(super) fn read(
@@ -532,12 +543,19 @@ impl FigureBlueprint {
             .map(Self::Canvas)
             .map(Some);
         }
+        if let Some(item) = fields.get("faceted") {
+            return crate::canvas::faceted::recipe::Blueprint::read(item, fallback, requirements)
+                .map(Box::new)
+                .map(Self::Faceted)
+                .map(Some);
+        }
         Ok(None)
     }
     pub(super) fn build(self, resolver: &mut Resolver<'_>) -> Result<RecipeFigure> {
         match self {
             Self::Plot(plot) => plot.build(resolver),
             Self::Canvas(canvas) => canvas.build(resolver).map(RecipeFigure::Canvas),
+            Self::Faceted(root) => root.build(resolver).map(RecipeFigure::Faceted),
         }
     }
 }
@@ -561,7 +579,7 @@ fn figure_requirements(
     let graph = super::graph::SourceGraphBlueprint::read(fields, registry.default.as_deref())?;
     if !fields.contains_key("base")
         && !fields.contains_key("placements")
-        && !["plot", "canvas", "theme"]
+        && !["plot", "canvas", "faceted", "theme"]
             .iter()
             .any(|name| fields.contains_key(name))
     {
@@ -675,7 +693,7 @@ fn rebase_content_assets(item: &mut Item, base: &Path) -> Result<()> {
         rebase_plot_assets(plot, base)?;
     }
     if let Some(canvas) = fields.get_mut("canvas") {
-        rebase_canvas_assets(canvas, base)?;
+        rebase_panel_assets(canvas, base)?;
     }
     Ok(())
 }
@@ -690,7 +708,7 @@ fn rebase_placement_assets(items: &mut Item, base: &Path) -> Result<()> {
     Ok(())
 }
 
-fn rebase_canvas_assets(item: &mut Item, base: &Path) -> Result<()> {
+fn rebase_panel_assets(item: &mut Item, base: &Path) -> Result<()> {
     if let Some(panels) = item
         .as_table_like_mut()
         .and_then(|fields| fields.get_mut("panels"))
@@ -756,8 +774,10 @@ fn rebase_document_assets(document: &mut DocumentMut, base: &Path) -> Result<()>
             }
         }
     }
-    if let Some(canvas) = document.get_mut("canvas") {
-        rebase_canvas_assets(canvas, base)?;
+    for name in ["canvas", "faceted"] {
+        if let Some(root) = document.get_mut(name) {
+            rebase_panel_assets(root, base)?;
+        }
     }
     if let Some(source) = document.get_mut("base") {
         rebase_content_assets(source, base)?;

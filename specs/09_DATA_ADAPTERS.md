@@ -1356,6 +1356,40 @@ text-owner and significance-placement declarations are rejected before data
 resolution. Static alpha mapping declarations likewise validate their domains,
 coefficients and complete tables before reading bound observation values.
 
+### Faceted Full Recipes
+
+`Faceted::get_recipe()` and `Faceted::recipe(path)` capture the independent
+scientific root. Both have `_with_operation` forms. The exclusive `[faceted]`
+figure declaration builds `RecipeFigure::Faceted`, with the same native
+check, layout, render, results, publication and recapture path as a Canvas.
+This is a Full root, distinct from `plot` with a row partition. The root
+does not declare a Canvas panel payload or a Style or Layout scope.
+
+`layout` is `"row"`, `"column"`, `"grid"` or `{wrap=N}` with the original
+positive native column request. `scales` defaults to `"fixed"` and also
+admits `"free_x"`, `"free_y"` and `"free"`. `size`, `theme` and
+`default_theme` are native requests. A nonempty ordered `panels` array
+stores each occupied `facet` (the common `FacetCell` grammar) and its full
+`plot` in acquisition order. A tuple-valued single key is not a crossed
+cell. The native constructor checks shape and uniqueness, recovers each
+dimension's first-occurrence order and leaves missing intersections empty.
+
+Each Plot owns its input modes, theme slots and editable declarations.
+The path `faceted.panels[i].plot.input.xy.y`, for example, selects that
+occurrence's Y role. Unrelated sources are disambiguated by acquisition
+ordinal; explicitly shared bindings keep one logical input. Reading and
+rebinding use the ordinary binding graph. Joint domains are trained from
+the current children at preparation, not recorded as old limits.
+
+A panel records ownership alongside the installed Plot declarations.
+`parent_axes` counts the trailing occurrence-local axis requests;
+`parent_theme` records an explicit set **or clear** that follows replacement.
+`parent_annotations` names the live added-layer slots of parent guides
+and notes. Their targets, drawing order and edits use the Plot codecs once.
+Removing an annotation retires its slot. Restoring these boundaries keeps
+`get_panel` independent and lets `replace_panel` transfer just the parent
+requests to a new occurrence. A stale slot or mismatched target is an error.
+
 ### Canvas Recipes
 
 Complete Canvas declarations retain actual named anchors, footprints, independent

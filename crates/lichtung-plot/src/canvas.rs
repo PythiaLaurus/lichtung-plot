@@ -44,7 +44,7 @@ mod alignment;
 pub(crate) mod axis;
 mod data_access;
 pub(crate) mod element_panel;
-mod faceted;
+pub(crate) mod faceted;
 pub use faceted::{FacetLayout, FacetPlotSource, Faceted};
 pub(crate) mod guide_panel;
 mod placement;

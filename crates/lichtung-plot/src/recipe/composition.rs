@@ -117,6 +117,7 @@ impl Recipe {
         self.document.get("base").is_some()
             && self.document.get("plot").is_none()
             && self.document.get("canvas").is_none()
+            && self.document.get("faceted").is_none()
     }
 }
 

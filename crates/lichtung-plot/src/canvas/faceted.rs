@@ -1,5 +1,7 @@
 //! Independently owned scientific plots mounted at exact facet addresses.
 
+pub(crate) mod recipe;
+
 use std::{collections::HashMap, num::NonZeroUsize, path::Path, sync::Arc};
 
 use super::{
@@ -88,6 +90,8 @@ impl<S: FacetPlotSource + ?Sized> FacetPlotSource for &S {
 #[derive(Clone)]
 pub struct Faceted {
     pub(crate) canvas: Canvas,
+    layout: FacetLayout,
+    scales: FacetScales,
 }
 
 /// The layout solver uses physical slots. Only occupied slots are addressable.
@@ -95,6 +99,9 @@ pub struct Faceted {
 pub(super) struct FacetPositions {
     pub(super) slots: HashMap<Arc<FacetCell>, usize>,
     pub(super) cells: Vec<Arc<super::strip::FacetSlot>>,
+    // Acquisition ordinal -> occupied slot. Sparse row-major order alone
+    // cannot reconstruct the order of first encounters along each axis.
+    authored: Vec<usize>,
     guide_error: Option<String>,
     pub(super) edits: HashMap<usize, PanelEdits>,
 }
@@ -287,9 +294,12 @@ impl Plot {
         if layout == FacetLayout::Grid {
             panels.sort_unstable_by_key(|(_, row, column, _)| (*row, *column));
         }
+        positions.authored = collect_source((0..count).map(Ok))?;
         positions.cells =
             collect_source(panels.iter().enumerate().map(|(slot, (cell, _, _, _))| {
-                *positions.slots.get_mut(cell).expect("collected cell") = slot;
+                let index = positions.slots.get_mut(cell).expect("collected cell");
+                positions.authored[*index] = slot;
+                *index = slot;
                 Ok(Arc::new(super::strip::FacetSlot::new(cell.clone())))
             }))?;
         let plots = panels.into_iter().map(|(_, row, column, plot)| {
@@ -304,7 +314,12 @@ impl Plot {
             )
         });
         let canvas = Canvas::from_placements(Placements::faceted(height, width, positions, plots)?);
-        Faceted { canvas }.facet_scales(FacetScales::Fixed)
+        Faceted {
+            canvas,
+            layout,
+            scales: FacetScales::Fixed,
+        }
+        .facet_scales(FacetScales::Fixed)
     }
 }
 
@@ -324,6 +339,7 @@ impl TryFrom<&Faceted> for PanelContent {
 impl Faceted {
     /// Share only the selected raw domains. Child formatting and direction remain local.
     pub fn facet_scales(mut self, scales: FacetScales) -> Result<Self> {
+        self.scales = scales;
         self.canvas.clear_range_groups_in_place();
         for (axis, free) in [
             (AxisRef::X, FacetScales::FreeX),

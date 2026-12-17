@@ -1,0 +1,298 @@
+use lichtung_plot::{
+    coordinates::{AxisOptions, AxisRef, DataAreaCorner},
+    data::DataRole,
+    elements::{ElementEdit, ElementQuery, GuideSpec, PlotTextAnnotation, ViewTarget},
+    kind,
+    layout::{FacetCell, FacetLayout, FacetPlotSource, FacetScales, PanelPath},
+    recipe::{Bindings, Recipe, RecipeFigure},
+    Faceted, NumericValues as N, Plot, Result, Text, Theme,
+};
+
+fn faceted(figure: RecipeFigure) -> Faceted {
+    let RecipeFigure::Faceted(root) = figure else {
+        panic!("expected native Faceted")
+    };
+    root
+}
+
+fn inputs(recipe: &Recipe, second: &[f64]) -> Result<Bindings<'static>> {
+    let mut bindings = Bindings::new();
+    for info in recipe.bindings() {
+        let [req] = info.requirements() else {
+            panic!("independent vectors")
+        };
+        let role = req.role();
+        let panel = role
+            .strip_prefix("faceted.panels[")
+            .unwrap()
+            .split_once(']')
+            .unwrap()
+            .0;
+        assert_eq!(req.shape(), [format!("faceted.panels[{panel}].plot.rows")]);
+        let values = if role.ends_with(".xy.x") {
+            N::new("x", [1., 2.])
+        } else {
+            assert!(role.ends_with(".xy.y"), "{role}");
+            N::new(
+                "y",
+                if panel == "1" {
+                    second.to_vec()
+                } else {
+                    vec![1., 2.]
+                },
+            )
+        };
+        bindings = bindings.bind(info.name(), values)?;
+    }
+    Ok(bindings)
+}
+
+#[test]
+fn acquisition_order_survives_sparse_physical_sort_and_rebinding() -> Result<()> {
+    let a = Plot::line(N::new("x", [1., 2.]), N::new("y", [1., 2.]));
+    let b = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [3., 4.]));
+    let entries: [((_, _), &dyn FacetPlotSource); 3] =
+        [(("S", 2), &a), (("N", 1), &b), (("S", 3), &a)];
+    let source = Plot::facet_series(entries, FacetLayout::grid())?.size(1480, 820);
+    let path = PanelPath::root().facet(("N", 1));
+    let other = PanelPath::root().facet(("S", 2));
+    let old = source.get_panel(&path)?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("series.toml");
+    let memory = source.get_recipe()?;
+    source.recipe(&file)?;
+    for mut recipe in [memory, Recipe::read(&file)?] {
+        assert_eq!(recipe.bindings().len(), 6);
+        let name = recipe
+            .bindings()
+            .iter()
+            .find(|b| b.requirements()[0].role() == "faceted.panels[1].plot.input.xy.y")
+            .unwrap()
+            .name()
+            .to_owned();
+        recipe.rename_binding(&name, "new_y")?;
+        let first = faceted(recipe.build_with(&inputs(&recipe, &[3., 4.])?)?);
+        let frozen = first.render_for_picking()?;
+        assert!(
+            frozen.project_in(&other, (1., 30.))?.unwrap().1
+                < frozen.output().layout_report()?.grid_cells()[0]
+                    .allocated()
+                    .top()
+        );
+        let values = inputs(&recipe, &[30., 40.])?;
+        recipe.check_with(&values)?;
+        let root = faceted(recipe.build_with(&values)?);
+        root.get_panel(&path)?.try_into_family::<kind::Scatter>()?;
+        assert!(root.get_panel(&PanelPath::root().facet(("N", 3))).is_err());
+        assert!(root
+            .get_panel(&PanelPath::root().facet(FacetCell::single(("N", 1))))
+            .is_err());
+        let y = root
+            .data_roles_in(&path)?
+            .into_iter()
+            .find(|role| role.role() == Some(DataRole::Y))
+            .unwrap();
+        assert_eq!(root.data(y.reference())?.numeric()?.get(0), Some(Some(30.)));
+        assert_eq!(
+            root.get_panel(&other)?.data(DataRole::Y)?.numeric()?.get(0),
+            Some(Some(1.))
+        );
+        let frame = root.render_for_picking()?;
+        let cells = frame.output().layout_report()?.grid_cells();
+        assert_eq!(
+            cells
+                .iter()
+                .map(|c| (c.row(), c.column()))
+                .collect::<Vec<_>>(),
+            [(0, 0), (0, 2), (1, 1)]
+        );
+        let actual = frame.project_in(&other, (1., 30.))?.unwrap().1;
+        let rect = cells[0].allocated();
+        assert!((rect.top()..rect.top() + rect.height()).contains(&actual));
+        assert!(
+            frozen.project_in(&other, (1., 30.))?.unwrap().1
+                < frozen.output().layout_report()?.grid_cells()[0]
+                    .allocated()
+                    .top()
+        );
+        let xy = frame.project_in(&path, (1., 30.))?.unwrap();
+        assert_eq!(frame.hit_test(xy)?[0].element().unwrap().panel(), &path);
+        let recaptured = root.get_recipe()?;
+        assert!(recaptured.bindings().iter().any(|b| b.name() == "new_y"
+            && b.requirements()[0].role() == "faceted.panels[1].plot.input.xy.y"));
+    }
+    assert_eq!(old.data(DataRole::Y)?.numeric()?.get(0), Some(Some(3.)));
+    Ok(())
+}
+
+fn check_edits(root: &Faceted, path: &PanelPath) -> Result<()> {
+    let layers = root.elements(ElementQuery::root().panel(path.clone()))?;
+    let guide = root.element_ref(ElementQuery::children(&layers[layers.len() - 2]))?;
+    let note = root.element_ref(ElementQuery::children(layers.last().unwrap()))?;
+    assert_eq!(root.element_properties(&guide)?.line_width()?, Some(3.5));
+    assert_eq!(
+        root.element_properties(&note)?.text()?,
+        Some(Text::new("edited"))
+    );
+    let frame = root.render_for_picking()?;
+    let x = frame.project_in(path, (8., 1.))?.unwrap().0;
+    let rect = frame.output().layout_report()?.grid_cells()[0].allocated();
+    assert!((rect.left()..rect.left() + rect.width()).contains(&x));
+    Ok(())
+}
+
+#[test]
+fn mounted_edits_do_not_leak_into_snapshots_or_disappear_on_replacement() -> Result<()> {
+    let child = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [1., 2.]))
+        .default_theme(Theme::publication())
+        .guide(GuideSpec::horizontal(1.));
+    let cell = FacetCell::single(("N", 1));
+    let path = PanelPath::root().facet(cell.clone());
+    let root = Plot::facet_series([(cell.clone(), &child)], FacetLayout::wrap(usize::MAX)?)?
+        .facet_scales(FacetScales::FreeY)?
+        .size(870, 520)
+        .theme(Theme::nature())
+        .default_theme(Theme::science())
+        .theme_in(path.clone(), Theme::chi())?
+        .axis_in(
+            ViewTarget::facet(cell.clone()),
+            AxisRef::X,
+            AxisOptions::new().limits(0., 10.)?,
+        )?
+        .guide(GuideSpec::vertical(5.).facet(cell.clone()))
+        .text_annotation(PlotTextAnnotation::new(DataAreaCorner::TopLeft, "old")?.facet(cell))?;
+    let layers = root.elements(ElementQuery::root().panel(path.clone()))?;
+    let guide = root.element_ref(ElementQuery::children(&layers[2]))?;
+    let note = root.element_ref(ElementQuery::children(&layers[3]))?;
+    let root = root
+        .edit_elements([guide], [ElementEdit::line_width(3.5)?])?
+        .edit_elements([note], [ElementEdit::text("edited")])?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("wrap.toml");
+    let recipe = root.recipe(&file)?;
+    for recipe in [recipe, Recipe::read(&file)?] {
+        let values = inputs(&recipe, &[])?;
+        let figure = Theme::chi().with_context(|| recipe.build_with(&values))?;
+        let again = dir.path().join("again.toml");
+        figure.recipe(&again)?;
+        let text = std::fs::read_to_string(again)?;
+        assert!(text.contains(&usize::MAX.to_string()) && text.contains("free_y"));
+        let restored = faceted(figure);
+        assert_eq!(restored.get_theme(), Some(&Theme::nature()));
+        assert_eq!(restored.get_default_theme(), Some(&Theme::science()));
+        let snapshot = restored.get_panel(&path)?;
+        assert_eq!(snapshot.get_theme(), Some(&Theme::chi()));
+        assert_eq!(snapshot.get_default_theme(), Some(&Theme::publication()));
+        assert_eq!(snapshot.elements(ElementQuery::root())?.len(), 2);
+        snapshot.render()?;
+        check_edits(&restored, &path)?;
+        let new = Plot::line(N::new("x", [1., 2.]), N::new("y", [1., 2.])).theme(Theme::science());
+        let replaced = restored.replace_panel(&path, new)?;
+        check_edits(&replaced, &path)?;
+        let fresh = replaced.get_panel(&path)?;
+        assert_eq!(fresh.get_theme(), Some(&Theme::chi()));
+        assert_eq!(fresh.elements(ElementQuery::root())?.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn one_explicit_table_stays_shared_while_selector_edits_are_local() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("plate.toml");
+    std::fs::write(
+        dir.path().join("data.csv"),
+        "x,y,other,id\n1,2,13,908\n2,3,11,27\n",
+    )?;
+    std::fs::write(
+        &path,
+        r#"
+recipe_version="0.5.0"
+[bindings.obs]
+path="data.csv"
+[faceted]
+layout="column"
+size={width=1200,height=560}
+[[faceted.panels]]
+facet=1
+plot={kind="line",binding="obs",input={xy={x="x",y="y"}}}
+[[faceted.panels]]
+facet="1"
+plot={kind="scatter",binding="obs",input={xy={x="x",y="y"}},source_rows="id"}
+"#,
+    )?;
+    let mut recipe = Recipe::read(&path)?;
+    recipe.set_selector("faceted.panels[1].plot.input.xy.y", "other")?;
+    let figure = recipe.build()?;
+    let captured = figure.get_recipe()?;
+    let [binding] = captured.bindings() else {
+        panic!("one explicit table")
+    };
+    assert_eq!(binding.name(), "obs");
+    assert_eq!(binding.requirements().len(), 5);
+    let root = faceted(figure);
+    let a = PanelPath::root().facet(1);
+    let b = PanelPath::root().facet("1");
+    assert_eq!(
+        root.get_panel(&a)?.data(DataRole::Y)?.numeric()?.get(0),
+        Some(Some(2.))
+    );
+    let frame = root.render_for_picking()?;
+    let xy = frame.project_in(&b, (1., 13.))?.unwrap();
+    assert_eq!(
+        frame.hit_test(xy)?[0].source_rows().unwrap().as_slice(),
+        [908]
+    );
+    Ok(())
+}
+
+#[test]
+fn invalid_ownership_and_nonportable_children_cannot_silently_publish() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("valid.toml");
+    let child = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [1., 2.]));
+    let plain = Plot::facet_series([("B", &child)], FacetLayout::row())?;
+    let root = plain.clone().guide(GuideSpec::horizontal(1.).facet("B"));
+    root.recipe(&path)?;
+    let original = std::fs::read_to_string(&path)?;
+    let invalid = plain
+        .clone()
+        .guide(GuideSpec::vertical(1.).facet("missing"));
+    assert!(invalid.recipe(&path).is_err());
+    let callback = child.y_tick_format(
+        lichtung_plot::NumericFormat::default()
+            .value_function(|_| panic!("capture never executes callbacks")),
+    );
+    let failure = plain
+        .replace_panel(&PanelPath::root().facet("B"), callback)?
+        .recipe(&path)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(failure.contains("faceted.panels[0]"), "{failure}");
+    assert_eq!(std::fs::read_to_string(&path)?, original);
+
+    let mut document = original.parse::<toml_edit::DocumentMut>().unwrap();
+    let panel = &mut document["faceted"]["panels"][0];
+    panel["parent_annotations"] = toml_edit::value(toml_edit::Array::new());
+    std::fs::write(&path, document.to_string())?;
+    let forged = Recipe::read(&path)?;
+    let error = forged
+        .build_with(&inputs(&forged, &[])?)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("parent_annotations"), "{error}");
+
+    let site = PanelPath::root().facet("B");
+    let guide = root.elements(ElementQuery::root().panel(site.clone()))?[1].clone();
+    let retired = root.remove_elements([guide])?.get_recipe()?;
+    let rebuilt = faceted(retired.build_with(&inputs(&retired, &[])?)?);
+    let snapshot = rebuilt.get_panel(&site)?;
+    let replaced = rebuilt.replace_panel(&site, snapshot)?;
+    assert_eq!(
+        replaced.elements(ElementQuery::root().panel(site))?.len(),
+        1
+    );
+    Ok(())
+}
