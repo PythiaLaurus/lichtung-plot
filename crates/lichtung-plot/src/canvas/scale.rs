@@ -356,16 +356,17 @@ fn drill_canvas_scale_ref<'a>(
     ))
 }
 
-fn resolve_tree_canvas_scale_ref<T: ScaleTopology>(
+/// Descend from the declaring mount and retain the actual child
+/// level and placement rather than the identity of its captured source.
+fn tree_plot<'p, T: ScaleTopology>(
     topology: &T,
-    bases: &[usize],
     start: usize,
-    sref: &ScaleRef,
-) -> Result<ResolvedCanvasScaleRef, Error> {
-    let steps = sref.panel().steps();
+    path: &'p PanelPath,
+) -> Result<(usize, usize, &'p [crate::layout::PanelStep]), Error> {
+    let steps = path.steps();
     if steps.is_empty() {
         return Err(Error::Data(
-            "Canvas ScaleRef requires a non-empty panel path".into(),
+            "Canvas panel path requires a non-empty panel path".into(),
         ));
     }
     let mut node = start;
@@ -377,31 +378,19 @@ fn resolve_tree_canvas_scale_ref<T: ScaleTopology>(
         let index = canvas.placements.resolve_step(step)?;
         if canvas.placements.vacant(index) {
             return Err(Error::Data(
-                format!("Canvas ScaleRef addresses vacant panel {:?}", sref.panel()).into(),
+                format!("Canvas panel path addresses vacant panel {path:?}").into(),
             ));
         }
-        if let Some(plot) = canvas.placements.plot(index) {
+        if canvas.placements.plot(index).is_some() {
             let rest = &steps[step_index + 1..];
-            plot.check_panel(rest)?;
-            let local_panel = PanelPath::from_steps(rest);
-            let resolved = resolve_plot_scale_in_panel(plot, &local_panel, sref)?;
-            let occurrence = bases
-                .get(node)
-                .and_then(|base| base.checked_add(index))
-                .ok_or_else(|| Error::Render("Canvas scale occurrence id overflowed".into()))?;
-            return Ok(ResolvedCanvasScaleRef {
-                node,
-                index,
-                occurrence,
-                resolved,
-            });
+            return Ok((node, index, rest));
         }
         if canvas.placements.canvas(index).is_some() {
             if step_index + 1 == steps.len() {
                 break;
             }
             node = topology.child(node, index).ok_or_else(|| {
-                Error::Render("nested Canvas scale path is missing its child level".into())
+                Error::Render("nested Canvas panel path is missing its child level".into())
             })?;
             step_index += 1;
             continue;
@@ -409,12 +398,49 @@ fn resolve_tree_canvas_scale_ref<T: ScaleTopology>(
         break;
     }
     Err(Error::Data(
-        format!(
-            "Canvas ScaleRef addresses non-plot or unconfigured panel {:?}",
-            sref.panel()
-        )
-        .into(),
+        format!("Canvas panel path addresses non-plot or unconfigured panel {path:?}").into(),
     ))
+}
+
+pub(super) fn resolve_plot_path(
+    nodes: &[CanvasNodeMeta<'_>],
+    start: usize,
+    path: &PanelPath,
+) -> Result<(usize, usize), Error> {
+    let (node, index, rest) = tree_plot(&RenderScaleTopology::new(nodes), start, path)?;
+    if !rest.is_empty() {
+        return Err(Error::Data(
+            format!("expected a direct Plot at {path:?}").into(),
+        ));
+    }
+    Ok((node, index))
+}
+
+fn resolve_tree_canvas_scale_ref<T: ScaleTopology>(
+    topology: &T,
+    bases: &[usize],
+    start: usize,
+    sref: &ScaleRef,
+) -> Result<ResolvedCanvasScaleRef, Error> {
+    let (node, index, rest) = tree_plot(topology, start, sref.panel())?;
+    let plot = topology
+        .canvas(node)
+        .placements
+        .plot(index)
+        .expect("resolved Plot");
+    plot.check_panel(rest)?;
+    let local_panel = PanelPath::from_steps(rest);
+    let resolved = resolve_plot_scale_in_panel(plot, &local_panel, sref)?;
+    let occurrence = bases
+        .get(node)
+        .and_then(|base| base.checked_add(index))
+        .ok_or_else(|| Error::Render("Canvas scale occurrence id overflowed".into()))?;
+    Ok(ResolvedCanvasScaleRef {
+        node,
+        index,
+        occurrence,
+        resolved,
+    })
 }
 
 fn push_resolved_groups<F>(
@@ -529,53 +555,6 @@ fn reconcile_tree_scale_groups<T: ScaleTopology>(
     } else {
         crate::scales::resolve::reconcile_resolved_groups(combined)
     }
-}
-
-pub(super) fn replacement_affects_scale_groups(
-    canvas: &Canvas,
-    row: usize,
-    column: usize,
-    row_span: usize,
-    column_span: usize,
-) -> Result<bool, Error> {
-    if canvas.scale_groups.is_empty() {
-        return Ok(false);
-    }
-    let (rows, columns) = canvas.placements.shape();
-    let (Some(row_end), Some(column_end)) =
-        (row.checked_add(row_span), column.checked_add(column_span))
-    else {
-        return Ok(false);
-    };
-    if row_span == 0 || column_span == 0 || row_end > rows || column_end > columns {
-        return Ok(false);
-    }
-    let grid_len = canvas.placements.grid_len();
-    for group in &canvas.scale_groups {
-        for member in &group.members {
-            crate::operation::check()?;
-            let Some(first) = member.panel().steps().first() else {
-                return Ok(true);
-            };
-            let Ok(index) = canvas.placements.resolve_step(first) else {
-                return Ok(true);
-            };
-            if index >= grid_len {
-                continue;
-            }
-            let Some(owner) = canvas.placements.footprint(index) else {
-                continue;
-            };
-            if owner.row < row_end
-                && row < owner.row.saturating_add(owner.row_span)
-                && owner.column < column_end
-                && column < owner.column.saturating_add(owner.column_span)
-            {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
 }
 
 pub(super) fn validate_edited_scale_groups<'a>(

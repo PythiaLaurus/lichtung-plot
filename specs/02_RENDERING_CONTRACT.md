@@ -368,13 +368,16 @@ Matrix remains standalone native. Canvas retains explicit row-major topology,
 empty/trailing cells and spans, and does not compact scientific absence.
 
 Canvas `range_group(axis, panels)` (Python `range_group(axis, panels)`)
-shares the scientific domain and drawing-area gutters of configured direct
-anchors on that Canvas level for primary X/Y, independent secondary axes and
-compatible converted axes. Select declared anchors by coordinate, name or
-`PanelPath`; they resolve to one level-local identity, so mixed aliases cannot
-duplicate a member.
-Covered cells and unknown names reject. Coordinate declarations may precede
-placement; final members must be anchors. Fully automatic continuous or
+shares scientific domains on primary X/Y,
+independent secondary axes and compatible converted axes. A name or cell
+selects a direct anchor of the declaring Canvas. In Rust a complete `PanelPath`
+can descend through nested Grid, Split and Free anchors to a Plot. Resolve
+names and cells to the same actual occurrence, separately for each mount.
+Reject covered cells, unknown names, container endpoints, duplicate members
+and overlapping groups on the same axis, including claims by different levels.
+Direct coordinate groups may precede placement; final members must be anchors.
+Resolve effective declarations across all participating levels before local
+automatic expansion or temporal conversion. Fully automatic continuous or
 temporal members union their scale-aware automatic domains in raw scientific
 units. Consistent explicit windows take priority over automatic members and
 conflicting explicit windows reject with a clear diagnostic before callbacks.
@@ -392,9 +395,9 @@ effective view with a common NumericOwner at the tightest actual plot-area span.
 Categorical groups share matching original ordered raw keys (and matching
 categorical ticks for `Ticks`) rather than display text; temporal groups share
 exact integer instants rather than formatted labels. Install the resolved
-domain before child measurement and align member gutters. Each member keeps its
-own formatting and tick instructions where the selected share mode does not
-merge them.
+domain before child measurement and align applicable sibling gutters within each
+Canvas. Each member keeps its own formatting and tick instructions where the
+selected share mode does not merge them.
 
 A converted secondary axis has no independent window. Members must use the
 same conversion and have a guaranteed common numeric primary window: identical

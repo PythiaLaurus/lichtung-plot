@@ -173,10 +173,24 @@ impl SharedMinorPlan {
 }
 
 pub(crate) trait SharedCacheValue: Sized {
+    fn pending() -> Self;
     fn try_copy(&self) -> Result<Self>;
 }
 
 impl SharedCacheValue for (NumericTickPlan, Vec<AxisValue>) {
+    fn pending() -> Self {
+        (
+            NumericTickPlan {
+                ticks: Vec::new(),
+                source: TickSource::EXACT,
+                numeric: None,
+                unlabelled: None,
+                temporal_context: None,
+            },
+            Vec::new(),
+        )
+    }
+
     fn try_copy(&self) -> Result<Self> {
         Ok((
             self.0.try_copy()?,
@@ -186,12 +200,32 @@ impl SharedCacheValue for (NumericTickPlan, Vec<AxisValue>) {
 }
 
 impl SharedCacheValue for SharedMinorPlan {
+    fn pending() -> Self {
+        Self {
+            positions: Vec::new(),
+            labels: Vec::new(),
+            numeric: None,
+            source_indices: None,
+        }
+    }
+
     fn try_copy(&self) -> Result<Self> {
         SharedMinorPlan::try_copy(self)
     }
 }
 
 impl SharedCacheValue for SecondaryTickPlan {
+    fn pending() -> Self {
+        Self {
+            positions: Vec::new(),
+            labels: Vec::new(),
+            numeric: None,
+            operands: Vec::new(),
+            source_indices: Vec::new(),
+            source: TickSource::EXACT,
+        }
+    }
+
     fn try_copy(&self) -> Result<Self> {
         SecondaryTickPlan::try_copy(self)
     }
@@ -219,18 +253,23 @@ fn cache_lock<T>(entries: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
 impl<K: Copy + PartialEq, V: SharedCacheValue> SharedTickCache<K, V> {
     pub(crate) fn resolve(
         &self,
-        owner: &OwnerInfo,
+        group: &CanvasSharedTickGroup,
         view: K,
         generate: impl FnOnce(&OwnerInfo) -> std::result::Result<V, PlanError>,
     ) -> std::result::Result<V, PlanError> {
         crate::operation::check().map_err(PlanError::Fatal)?;
+        // The first tree assignment only discovers the members' actual plot
+        // boxes. Do not generate or cache ticks for a partial/local span.
+        if group.cross_level && group.span()?.is_none() {
+            return Ok(V::pending());
+        }
         {
             let entries = cache_lock(&self.entries)?;
             if let Some((_, cached)) = entries.iter().find(|(cached, _)| *cached == view) {
                 return cached.try_copy().map_err(PlanError::Fatal);
             }
         }
-        let generated = generate(owner)?;
+        let generated = generate(&group.owner)?;
         crate::operation::check().map_err(PlanError::Fatal)?;
         let mut entries = cache_lock(&self.entries)?;
         if let Some((_, cached)) = entries.iter().find(|(cached, _)| *cached == view) {
@@ -253,14 +292,8 @@ fn decimal_digits(mut value: usize) -> usize {
     digits
 }
 
-fn shared_owner_scope(
-    axis: &AxisRef,
-    occurrence: Option<usize>,
-    ordinal: usize,
-    first_slot: usize,
-) -> Result<String> {
+fn shared_owner_scope(axis: &AxisRef, identity: usize, ordinal: usize) -> Result<String> {
     crate::operation::check()?;
-    let identity = occurrence.unwrap_or(first_slot);
     let axis_len = match axis {
         AxisRef::X | AxisRef::Y => 1,
         AxisRef::Secondary { side, index } => {
@@ -623,6 +656,7 @@ impl SharedTickPolicy {
 #[derive(Debug)]
 pub(crate) struct CanvasSharedTickGroup {
     span: Mutex<Option<f64>>,
+    pub(crate) cross_level: bool,
     pub(crate) axis: AxisRef,
     pub(crate) members: Vec<PlotOccurrenceId>,
     pub(crate) owner: OwnerInfo,
@@ -645,7 +679,7 @@ impl CanvasSharedTickGroup {
     pub(crate) fn new(
         axis: AxisRef,
         members: Vec<PlotOccurrenceId>,
-        ordinal: usize,
+        (level, ordinal): (usize, usize),
         policy: SharedTickPolicy,
         registrations: &[PlotRegistrationBuild<'_>],
     ) -> Result<Arc<Self>> {
@@ -655,19 +689,21 @@ impl CanvasSharedTickGroup {
             .ok_or_else(|| Error::Render("shared Canvas tick group is empty".into()))?;
         let first_owner = &registrations[first.slot].scope.axis_numeric_owner;
         let mut kind = first_owner.kind;
+        let mut cross_level = false;
         for member in &members {
             crate::operation::check()?;
-            if registrations[member.slot].scope.axis_numeric_owner.kind != kind {
+            let owner = &registrations[member.slot].scope.axis_numeric_owner;
+            cross_level |= owner.canvas_occurrence != Some(level);
+            if owner.kind != kind {
                 kind = None;
-                break;
             }
         }
-        let scope = shared_owner_scope(&axis, first_owner.canvas_occurrence, ordinal, first.slot)?;
+        let scope = shared_owner_scope(&axis, level, ordinal)?;
         let owner = OwnerInfo {
             kind,
             layer_slot: crate::elements::LayerSlot::Primary,
             canvas: None,
-            canvas_occurrence: first_owner.canvas_occurrence,
+            canvas_occurrence: Some(level),
             component_rail: None,
             plot_occurrence: None,
             free_panel: None,
@@ -684,6 +720,7 @@ impl CanvasSharedTickGroup {
             owner,
             policy,
             span: Mutex::default(),
+            cross_level,
             major: SharedTickCache::new(),
             minor: SharedTickCache::new(),
             secondary: SharedTickCache::new(),

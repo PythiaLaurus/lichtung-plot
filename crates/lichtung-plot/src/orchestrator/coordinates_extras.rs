@@ -2827,7 +2827,7 @@ fn emit_secondary_axis(
         let (generated, values) = if let (Some(group), Some(view)) = (shared_group, shared_view) {
             let operation = binding.operation;
             let (plan, values) = group.major.resolve(
-                &group.owner,
+                group,
                 view,
                 |owner| -> std::result::Result<
                     (
@@ -2928,7 +2928,7 @@ fn emit_secondary_axis(
         let generated = if let (Some(group), Some(view)) = (shared_group, shared_view) {
             let operation = binding.operation;
             group.secondary.resolve(
-                &group.owner,
+                group,
                 view,
                 |owner| -> std::result::Result<GeneratedSecondaryTicks, fit::PlanError> {
                     let shared =
@@ -3099,7 +3099,7 @@ fn emit_secondary_axis(
         let plan = if let (Some(group), Some(view)) = (shared_group, shared_view) {
             let operation = binding.operation;
             group.minor.resolve(
-                &group.owner,
+                group,
                 SharedMinorView::new(view, true, tick_opts.minor_ticks.labels_visible()),
                 |owner| -> std::result::Result<SharedMinorPlan, fit::PlanError> {
                     let shared =

@@ -94,7 +94,7 @@ struct HeightInputs {
 
 struct HeightMeasurement {
     inputs: HeightInputs,
-    rail_feedback: Option<Box<(ComponentAddress, crate::layout::kernel::ChildFeedbackInputs)>>,
+    plot_feedback: Option<Box<(ComponentAddress, crate::layout::kernel::ChildFeedbackInputs)>>,
     height: f64,
     stamp: u64,
 }
@@ -223,7 +223,7 @@ impl HeightMeasurements {
         let entry = self.records.get(owner)?;
         if entry.inputs.matches_assignment(inputs)
             && entry.inputs.guides.stable(round)
-            && entry.rail_feedback.as_ref().is_none_or(|feedback| {
+            && entry.plot_feedback.as_ref().is_none_or(|feedback| {
                 round.child_inputs_equal(&feedback.1, std::slice::from_ref(&feedback.0))
             })
         {
@@ -274,7 +274,7 @@ impl HeightMeasurements {
             .next_stamp
             .checked_add(1)
             .ok_or_else(|| Error::Render("content height measurement stamp overflowed".into()))?;
-        let rail_feedback = if registered.source.has_axis_rails() {
+        let plot_feedback = if registered.source.has_axis_rails() || registered.has_tree_ticks() {
             let plot = &registered.scope.address;
             Some(Box::new((
                 plot.clone(),
@@ -287,7 +287,7 @@ impl HeightMeasurements {
             owner.clone(),
             HeightMeasurement {
                 inputs,
-                rail_feedback,
+                plot_feedback,
                 height,
                 stamp,
             },
@@ -534,7 +534,7 @@ pub(super) fn axis_inputs(
         }
     });
     let mut resolved_x = None;
-    let topology = root.canvas_topology();
+    let topology = root.canvas_topology().domains();
     let slot = registered.scope.id.slot;
     let mut grouped = false;
     if let Some(&group_index) = topology.x_group_index_by_slot.get(&slot) {
@@ -619,7 +619,7 @@ pub(super) fn grid_gutters(
             },
         ));
     }
-    for (index, group) in scope.canvas_topology().range_groups.iter().enumerate() {
+    for (index, group) in scope.canvas_topology().gutter_groups().iter().enumerate() {
         let owner = grid_owner.child(
             AddressRole::CanvasRangeGroup,
             u32::try_from(index)

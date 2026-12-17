@@ -453,8 +453,10 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             )
         );
         let coordinate = match (self.composition, phase) {
-            (PreparedComposition::Single { .. }, _)
-            | (PreparedComposition::Canvas(_), Some(MeasurementPhase::Legend)) => false,
+            (PreparedComposition::Single { .. }, _) => false,
+            (PreparedComposition::Canvas(_), Some(MeasurementPhase::Legend)) => {
+                self.registered.has_tree_ticks()
+            }
             _ => !preflight,
         };
         let pair = |sources: &[crate::orchestrator::registration::PreparedAxisSource; 2]| {
@@ -642,6 +644,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 }
             }
             PreparedComposition::Canvas(topology) => {
+                let topology = topology.domains();
                 let slot = self.registered.scope.id.slot;
                 if let Some(&group_index) = topology.x_group_index_by_slot.get(&slot) {
                     let range = {
@@ -752,6 +755,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                         Some(FacetScales::Fixed | FacetScales::FreeY)
                     ),
                     PreparedComposition::Canvas(topology) => topology
+                        .domains()
                         .x_group_index_by_slot
                         .contains_key(&self.registered.scope.id.slot),
                 };
@@ -812,8 +816,8 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         Some(std::array::from_fn(|side| {
             if let PreparedComposition::Canvas(topology) = self.composition {
                 let groups = [
-                    &topology.x_group_index_by_slot,
-                    &topology.y_group_index_by_slot,
+                    &topology.domains().x_group_index_by_slot,
+                    &topology.domains().y_group_index_by_slot,
                 ];
                 if groups[side].contains_key(&self.registered.scope.id.slot) {
                     return pair[side].extent.pair();

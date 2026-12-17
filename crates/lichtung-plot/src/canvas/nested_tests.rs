@@ -714,6 +714,165 @@ fn nested_shared_ticks_generate_once_with_a_shared_owner_and_minor_labels() -> c
 }
 
 #[test]
+fn nested_range_paths_bind_mounts_and_protect_dependencies() -> crate::Result<()> {
+    use crate::layout::{PanelOrder, PositionComponent};
+    let leaf = Canvas::split([PositionComponent::fraction(0.5)?], [])?
+        .panel_span(0, 0, 1, 2, scatter())?
+        .name_panel(0, 0, "plot")?
+        .range_group(AxisRef::Y, ["plot"])?;
+    let child = Canvas::grid(1, 2)?.subgrid_span(0, 0, 1, 2, leaf)?;
+    let board = Canvas::free()
+        .size(1400, 600)
+        .panel_at(&child, ("a", LayoutRect::fraction(0., 0., 0.48, 1.)?))?
+        .panel_at(&child, ("b", LayoutRect::fraction(0.52, 0., 0.48, 1.)?))?;
+    let a = PanelPath::from("a").panel(0, 0);
+    let plot = a.clone().panel_named("plot");
+    let alias = a.clone().panel(0, 0);
+    let other = PanelPath::from("b").panel(0, 0).panel(0, 0);
+    assert!(board.clone().range_group(AxisRef::X, ["plot"]).is_err());
+    assert!(board
+        .clone()
+        .range_group(AxisRef::X, [a.clone().panel(0, 1)])
+        .is_err());
+    assert!(board
+        .clone()
+        .range_group(AxisRef::X, [alias.clone(), plot.clone()])
+        .is_err());
+    assert!(board
+        .clone()
+        .range_group(AxisRef::Y, [plot.clone()])
+        .is_err());
+    let board = board
+        .range_group(AxisRef::X, [alias])?
+        .move_free_panels(["a"], PanelOrder::Above)?
+        .remove_free_panels(["b"])?;
+    assert!(board.clone().replace_free_panel("a", &child).is_err());
+    assert!(board
+        .clone()
+        .range_group(AxisRef::X, [plot.clone()])
+        .is_err());
+    assert!(board.clone().range_group(AxisRef::X, [other]).is_err());
+    board
+        .clone()
+        .clear_range_group(&AxisRef::X)?
+        .remove_free_panels(["a"])?;
+    let mut parent = Canvas::grid(1, 2)?.subgrid_span(0, 0, 1, 2, &board)?;
+    let path = PanelPath::from((0, 0)).prefixed(&plot);
+    assert!(parent
+        .clone()
+        .range_group(AxisRef::X, [path.clone()])
+        .is_err());
+    parent = parent
+        .set_panel_span(0, 0, 1, 2, board.clear_range_groups())?
+        .range_group(AxisRef::X, [path.clone()])?;
+    assert!(parent.place_panel(0, 1, 1, 1, scatter(), true).is_err());
+    assert!(parent
+        .render_for_picking()?
+        .project_in(&path, (1., 0.5))?
+        .is_some());
+    Ok(())
+}
+
+#[test]
+fn tree_ticks_use_the_tightest_selected_view_and_keep_remounts_independent() -> crate::Result<()> {
+    use crate::coordinates::{Aspect, TickGeneration};
+    use crate::scales::RangeShare;
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let events = calls.clone();
+    let source = scatter()
+        .aspect(Aspect::Equal)
+        .x_tick_generation(TickGeneration::function(move |view| {
+            assert!(view.owner().is_shared());
+            events.lock().unwrap().push(view.span());
+            Ok(vec![1.].into())
+        }));
+    let child = Canvas::grid(1, 1)?
+        .legend_policy(crate::guides::CanvasLegendPolicy::Shared)
+        .panel(
+            0,
+            0,
+            scatter()
+                .hue(CategoryValues::new("group", ["a", "b", "a"])?)
+                .x_limits(0., 4.),
+        )?;
+    let target = PanelPath::from("a").panel(0, 0);
+    let other = PanelPath::from("b").panel(0, 0);
+    let direct = PanelPath::from("direct");
+    let frame = Canvas::free()
+        .size(1640, 850)
+        .panel_at(&child, ("a", LayoutRect::pixels(0., 0., 560., 380.)?))?
+        .panel_at(&child, ("b", LayoutRect::pixels(0., 390., 560., 380.)?))?
+        .panel_at(
+            source.y_limits(0., 8.),
+            ("direct", LayoutRect::pixels(580., 0., 900., 600.)?),
+        )?
+        .range_group_with(
+            AxisRef::X,
+            RangeShare::Ticks,
+            [target.clone(), direct.clone()],
+        )?
+        .render_for_picking()?;
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let mut min = f64::INFINITY;
+    for path in [&target, &direct] {
+        let area = report.rect(&RectRef::plot_area(path))?;
+        min = min.min(area.width());
+        let x = frame.project_in(path, (1., 0.5))?.unwrap().0;
+        assert!(((x - area.left()) / area.width() - 0.25).abs() < 0.001);
+        let label = out
+            .text_metrics_in(path, TextTarget::tick_label(AxisRef::X, 0))?
+            .page_ink_bounds()
+            .unwrap();
+        assert!((label.left() + label.width() / 2. - x).abs() < 0.01);
+    }
+    assert!(out
+        .text_metrics_in(&other, TextTarget::tick_label(AxisRef::X, 1))
+        .is_ok());
+    let calls = calls.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|span| (**span - min).abs() < 0.001)
+            .count(),
+        1
+    );
+    for (i, span) in calls.iter().enumerate() {
+        // Equal aspect limits width to half the direct member's 600px height.
+        // A Shared guide preflight must not use the entire child width.
+        assert!(*span <= 300.);
+        assert!(!calls[..i].contains(span));
+    }
+    Ok(())
+}
+
+#[test]
+fn converted_tree_ticks_require_the_same_primary_feedback_owner() -> crate::Result<()> {
+    use crate::coordinates::{AxisSide, SecondaryAxis, TickGeneration, UnitTransform};
+    let side = AxisSide::Right;
+    let converted = SecondaryAxis::converted(side, UnitTransform::affine(2., 1.)?)?.generation(
+        TickGeneration::function(|_| {
+            panic!("unrelated primary groups must reject before location")
+        }),
+    );
+    let child = Canvas::grid(1, 1)?
+        .panel(0, 0, scatter().secondary_axis(converted)?)?
+        .range_group(AxisRef::Y, [(0, 0)])?;
+    let paths = [0, 1].map(|col| PanelPath::from((0, col)).panel(0, 0));
+    let result = Canvas::grid(1, 2)?
+        .subgrid(0, 0, &child)?
+        .subgrid(0, 1, &child)?
+        .range_group_with(
+            AxisRef::secondary(side, 0),
+            crate::scales::RangeShare::Ticks,
+            paths,
+        )?
+        .render();
+    assert!(matches!(result, Err(crate::Error::Data(e)) if e.to_string().contains("primary")));
+    Ok(())
+}
+
+#[test]
 fn shared_temporal_y_domain_unions_feedback_across_panels() -> crate::Result<()> {
     use crate::coordinates::AxisRef;
     use crate::data::{TimeValues, Timestamp};
@@ -724,26 +883,41 @@ fn shared_temporal_y_domain_unions_feedback_across_panels() -> crate::Result<()>
             TimeValues::new("clock", [at(offset)?, at(offset + 2)?])?,
         ))
     };
-    let child = Canvas::free()
-        .panel_at(panel(0)?, ("a", LayoutRect::fraction(0., 0., 0.48, 1.)?))?
-        .panel_at(panel(11)?, ("b", LayoutRect::fraction(0.52, 0., 0.48, 1.)?))?
-        .range_group(AxisRef::Y, ["a", "b"])?;
-    let page = Canvas::grid(1, 1)?.size(1260, 960);
-    let frame = page.panel(0, 0, child)?.render_for_picking()?;
-    let report = frame.output().layout_report()?;
-    let q = |name: &str| -> crate::Result<[f64; 4]> {
-        let path = PanelPath::from((0, 0)).panel_named(name);
-        let area = report.rect(&RectRef::plot_area(&path))?;
-        let point = |offset: i128| -> crate::Result<f64> {
-            let p = frame.project_in(&path, (1., at(offset)?))?.unwrap();
-            Ok((p.1 - area.top()) / area.height())
+    for across in [false, true] {
+        let path = |name: &str| {
+            let path = PanelPath::from(name);
+            if across && name == "b" {
+                path.panel(0, 0)
+            } else {
+                path
+            }
         };
-        Ok([point(0)?, point(2)?, point(11)?, point(13)?])
-    };
-    let (a, b) = (q("a")?, q("b")?);
-    assert!(((a[1] - a[0]) / (a[3] - a[0]) - 2. / 13.).abs() < 1e-3);
-    assert!((a[3] - a[0]).abs() <= 1.001 && (a[3] - a[0]).abs() > 0.7);
-    assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-3));
+        let child =
+            Canvas::free().panel_at(panel(0)?, ("a", LayoutRect::fraction(0., 0., 0.48, 1.)?))?;
+        let b = ("b", LayoutRect::fraction(0.52, 0., 0.48, 1.)?);
+        let child = if across {
+            child.panel_at(Canvas::grid(1, 1)?.panel(0, 0, panel(11)?)?, b)?
+        } else {
+            child.panel_at(panel(11)?, b)?
+        }
+        .range_group(AxisRef::Y, [path("a"), path("b")])?;
+        let page = Canvas::grid(1, 1)?.size(1260, 960);
+        let frame = page.panel(0, 0, child)?.render_for_picking()?;
+        let report = frame.output().layout_report()?;
+        let q = |name: &str| -> crate::Result<[f64; 4]> {
+            let path = PanelPath::from((0, 0)).prefixed(&path(name));
+            let area = report.rect(&RectRef::plot_area(&path))?;
+            let point = |offset: i128| -> crate::Result<f64> {
+                let p = frame.project_in(&path, (1., at(offset)?))?.unwrap();
+                Ok((p.1 - area.top()) / area.height())
+            };
+            Ok([point(0)?, point(2)?, point(11)?, point(13)?])
+        };
+        let (a, b) = (q("a")?, q("b")?);
+        assert!(((a[1] - a[0]) / (a[3] - a[0]) - 2. / 13.).abs() < 1e-3);
+        assert!((a[3] - a[0]).abs() <= 1.001 && (a[3] - a[0]).abs() > 0.7);
+        assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-3));
+    }
     Ok(())
 }
 
@@ -766,6 +940,18 @@ fn shared_window_avoids_padding_outside_a_calibrated_scale() -> crate::Result<()
         .panel(0, 0, panel([1.25, 1.25]))?
         .panel(1, 0, panel([1., 1.5]).x_limits(1., 1.5))?
         .range_group(AxisRef::X, [(0, 0), (1, 0)])?
+        .render()?;
+    Canvas::grid(2, 1)?
+        .panel(0, 0, panel([1.25, 1.25]))?
+        .subgrid(
+            1,
+            0,
+            Canvas::grid(1, 1)?.panel(0, 0, panel([1., 1.5]).x_limits(1., 1.5))?,
+        )?
+        .range_group(
+            AxisRef::X,
+            [PanelPath::from((0, 0)), PanelPath::from((1, 0)).panel(0, 0)],
+        )?
         .render()?;
     Ok(())
 }

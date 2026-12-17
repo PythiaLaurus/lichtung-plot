@@ -637,7 +637,7 @@ impl InteriorRoute {
                     );
                     let operation = context.operation;
                     let plan = group.minor.resolve(
-                        &group.owner,
+                        group,
                         minor_view,
                         |owner| -> std::result::Result<
                             crate::orchestrator::shared_ticks::SharedMinorPlan,

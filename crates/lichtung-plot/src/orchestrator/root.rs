@@ -99,22 +99,64 @@ pub(crate) struct PreparedPlotGridLines {
     pub(crate) sources: Vec<PreparedGridLineSource>,
 }
 
-pub(crate) struct PreparedCanvasTopology {
-    pub(crate) slots: Vec<Option<CanvasAnchor>>,
-    pub(crate) producers: Vec<GridSlot>,
-    pub(crate) headers: Vec<CanvasHeaderSource>,
+#[derive(Default)]
+pub(crate) struct CanvasDomains {
     pub(crate) range_groups: Vec<Vec<PlotOccurrenceId>>,
     pub(crate) y_range_groups: Vec<Vec<PlotOccurrenceId>>,
-    /// Prepared direct-panel alignment constraints, indexed by primary axis (X, Y).
-    pub(crate) alignment_groups: crate::canvas::PreparedAlignment,
-    pub(crate) tick_groups:
-        Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
-    /// Per-level shared range-group indices keyed by actual plot slot.
+    /// Batch-wide shared range-group indices keyed by actual plot slot.
     pub(crate) x_group_index_by_slot: std::collections::HashMap<usize, usize>,
     pub(crate) y_group_index_by_slot: std::collections::HashMap<usize, usize>,
     /// Once-per-round resolved shared destinations read by every member assignment.
     pub(crate) x_group_domains: std::sync::Mutex<Vec<Option<(f64, f64)>>>,
     pub(crate) y_group_domains: std::sync::Mutex<Vec<Option<(f64, f64)>>>,
+}
+
+/// A local level retains its own domain table inline. Only declarations that
+/// descend into a child need a shared table and separate sibling gutter index.
+pub(crate) enum CanvasRanges {
+    Local(CanvasDomains),
+    Tree {
+        domains: std::sync::Arc<CanvasDomains>,
+        gutters: Vec<Vec<PlotOccurrenceId>>,
+        gutter_by_slot: std::collections::HashMap<usize, usize>,
+    },
+}
+
+impl PreparedCanvasTopology {
+    pub(crate) fn domains(&self) -> &CanvasDomains {
+        match &self.ranges {
+            CanvasRanges::Local(domains) => domains,
+            CanvasRanges::Tree { domains, .. } => domains,
+        }
+    }
+
+    pub(crate) fn gutter_groups(&self) -> &[Vec<PlotOccurrenceId>] {
+        match &self.ranges {
+            CanvasRanges::Local(domains) => &domains.range_groups,
+            CanvasRanges::Tree { gutters, .. } => gutters,
+        }
+    }
+
+    pub(crate) fn gutter_group(&self, slot: usize) -> Option<usize> {
+        match &self.ranges {
+            CanvasRanges::Local(domains) => domains.x_group_index_by_slot.get(&slot),
+            CanvasRanges::Tree { gutter_by_slot, .. } => gutter_by_slot.get(&slot),
+        }
+        .copied()
+    }
+}
+
+pub(crate) struct PreparedCanvasTopology {
+    pub(crate) slots: Vec<Option<CanvasAnchor>>,
+    pub(crate) producers: Vec<GridSlot>,
+    pub(crate) headers: Vec<CanvasHeaderSource>,
+    pub(crate) ranges: CanvasRanges,
+    pub(crate) tree_ticks:
+        Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
+    /// Prepared direct-panel alignment constraints, indexed by primary axis (X, Y).
+    pub(crate) alignment_groups: crate::canvas::PreparedAlignment,
+    pub(crate) tick_groups:
+        Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
     pub(crate) category_bands: Vec<Vec<PlotOccurrenceId>>,
     /// After the census, only the automatic outside track remains here.
     /// A routed guide moves into `slots` before sizing.

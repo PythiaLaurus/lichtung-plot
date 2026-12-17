@@ -11,6 +11,7 @@ pub(crate) enum FeedbackKind {
     AxisGutter,
     AxisHorizontalEnvelope,
     SharedAlignment,
+    SharedTickSpan(usize),
     OwnedInk,
     // The cell width and content height are one quantized, replaceable parent
     // input. They are not padding and never restart automatic width selection.
@@ -23,6 +24,7 @@ pub(crate) enum FeedbackKind {
 enum FeedbackValue {
     Insets([i64; 4]),
     Domain([u64; 2]),
+    Span(u64),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -868,6 +870,34 @@ impl FeedbackRound {
         let request =
             self.publish_request(source, target, kind, FeedbackValue::Insets(normalized))?;
         Ok(request)
+    }
+
+    pub(crate) fn shared_tick_span(&self, owner: &ComponentAddress, group: usize) -> Option<f64> {
+        self.state.consumed.iter().find_map(|entry| {
+            if entry.target == *owner && entry.kind == FeedbackKind::SharedTickSpan(group) {
+                if let FeedbackValue::Span(span) = entry.value {
+                    return Some(f64::from_bits(span));
+                }
+            }
+            None
+        })
+    }
+
+    /// Each member consumes this exact view, including in retained child plans.
+    /// Unlike a gutter, a changed span replaces rather than expands its predecessor.
+    pub(crate) fn request_tick_span(
+        &mut self,
+        owner: &ComponentAddress,
+        group: usize,
+        span: f64,
+    ) -> Result<(), Error> {
+        self.publish_request(
+            owner,
+            owner,
+            FeedbackKind::SharedTickSpan(group),
+            FeedbackValue::Span(number(span)?),
+        )?;
+        Ok(())
     }
 
     pub(crate) fn feedback_domain(
