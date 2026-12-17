@@ -124,8 +124,8 @@ pub(crate) enum PanelRoot {
     Component(std::sync::Arc<ComponentRoot>),
 }
 
-/// Derived only from one immutable scientific installation. Clones share the
-/// index; remounting creates a fresh root and starts with empty caches.
+/// Clones share the derived state of one scientific installation until an
+/// edit. Rebuild caches from the staged declaration, keeping surviving births.
 #[derive(Debug)]
 pub(crate) struct ComponentRoot {
     birth: InstanceId,

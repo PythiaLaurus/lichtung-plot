@@ -118,13 +118,8 @@ impl<'a> LocalTree<'a> {
             return Err(stale_ref_error(reference));
         }
         if desc.component_birth() == Some(id) {
-            // Already routed to the installed scientific host for a read.
+            // Already routed to the installed scientific host.
             return Ok(None);
-        }
-        if desc.scientific_component(id).is_some() {
-            return Err(Error::Data(
-                "editing a scientific Plot placement is not supported".into(),
-            ));
         }
         let (order, source) = desc
             .element_component(id)

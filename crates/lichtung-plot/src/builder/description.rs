@@ -1311,6 +1311,19 @@ pub(crate) struct PlotGuideComponent {
 }
 
 impl SharedPayload {
+    fn remap_overrides(
+        &mut self,
+        births: &std::collections::HashMap<crate::data::InstanceId, crate::data::InstanceId>,
+    ) {
+        self.element_overrides = std::mem::take(&mut self.element_overrides)
+            .into_iter()
+            .filter_map(|(mut key, value)| {
+                key.instance = births.get(&key.instance)?.clone();
+                Some((key, value))
+            })
+            .collect();
+    }
+
     pub(super) fn index_component(&mut self, root: &crate::data::InstanceId) -> crate::Result<()> {
         self.element_component_orders.try_reserve(1).map_err(|e| {
             crate::Error::Render(format!("Plot Element component index allocation: {e}").into())
@@ -1916,6 +1929,29 @@ impl PlotDescription {
         &self.payload.local_axis_overrides
     }
 
+    /// An installed placement is copied with its edits, including sparse row
+    /// records which live outside the authored Element tree.
+    pub(crate) fn refresh_placement_identity(&mut self) -> crate::Result<()> {
+        let payload = self.payload_mut();
+        let entry = payload
+            .added_layers
+            .first_mut()
+            .ok_or_else(|| crate::Error::Data("missing scientific placement root".into()))?;
+        if let Some(layer) = entry
+            .as_authored_mut()
+            .filter(|_| !payload.element_overrides.is_empty())
+        {
+            let mut births = std::collections::HashMap::new();
+            layer.refresh_identity(|old, new| {
+                births.insert(old, new);
+            });
+            payload.remap_overrides(&births);
+        } else {
+            entry.content.refresh_identity();
+        }
+        Ok(())
+    }
+
     /// Return the actual births minted for this installation. A scientific
     /// snapshot owns only these edits, never overrides of detached siblings.
     pub(crate) fn refresh_scientific_identity(
@@ -1938,15 +1974,7 @@ impl PlotDescription {
             bpl.identity = new_id;
         }
         p.primary_child_ids = new_children;
-        let old_overrides = std::mem::take(&mut p.element_overrides);
-        let mut new_overrides = std::collections::HashMap::with_capacity(old_overrides.len());
-        for (mut key, val) in old_overrides {
-            if let Some(mapped) = id_map.get(&key.instance) {
-                key.instance = mapped.clone();
-                new_overrides.insert(key, val);
-            }
-        }
-        p.element_overrides = new_overrides;
+        p.remap_overrides(&id_map);
         id_map
     }
 
@@ -2659,9 +2687,17 @@ impl PlotDescription {
         &self,
         root: &crate::data::InstanceId,
     ) -> Option<(usize, &Self)> {
+        let (order, float) = self.floating_component(root)?;
+        Some((order, float.scientific_host()?))
+    }
+
+    pub(crate) fn floating_component(
+        &self,
+        root: &crate::data::InstanceId,
+    ) -> Option<(usize, &crate::composition::Placement)> {
         let &order = self.payload.element_component_orders.get(root)?;
-        let host = self.component_placement(order)?.scientific_host()?;
-        (host.component_birth()? == root).then_some((order, host))
+        let float = self.component_placement(order)?;
+        (float.component_birth()? == root).then_some((order, float))
     }
 
     pub(crate) fn component_placement(

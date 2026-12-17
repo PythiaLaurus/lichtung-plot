@@ -119,6 +119,21 @@ impl PlotDescription {
         })
     }
 
+    fn validate_edited_floats<'a>(
+        &self,
+        refs: impl IntoIterator<Item = &'a ElementRef>,
+    ) -> Result<()> {
+        let owner = OccurrenceIdentity::root_plot(self);
+        crate::composition::PlotFloatingOccurrence::validate_edited(refs, |path| {
+            // A standalone Plot can be assembled before it has a containing Canvas.
+            if !path.is_root() && !matches!(path.steps().first(), Some(PanelStep::Inset(_))) {
+                return Ok(None);
+            }
+            self.resolve_inset_path(&owner, path.steps())
+                .map(|resolved| Some(resolved.plot))
+        })
+    }
+
     pub(crate) fn inset_child_mut<'a>(
         &'a mut self,
         inset_slots: &[usize],
@@ -1177,18 +1192,19 @@ impl<K: crate::kind::Marker> Plot<K> {
                 }
             }
         }
-        for (inset_slots, (occurrence, group)) in groups {
-            let leaf = staged.inset_child_mut(&inset_slots)?;
+        for (inset_slots, (occurrence, group)) in &groups {
+            let leaf = staged.inset_child_mut(inset_slots)?;
             crate::elements::ops::edit_elements(
                 leaf,
                 &occurrence.root,
                 &occurrence.ancestors,
                 &occurrence.placement,
                 &occurrence.declaring_panel,
-                &group,
+                group,
                 &edit_list,
             )?;
         }
+        staged.validate_edited_floats(groups.values().flat_map(|(_, group)| group))?;
         self.description = staged;
         Ok(self)
     }
@@ -1204,7 +1220,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         let inset_slots = resolved.inset_slots;
         let mut staged = self.description.clone();
         let leaf = staged.inset_child_mut(&inset_slots)?;
-        let _ = crate::elements::ops::replace_element(
+        let fresh = crate::elements::ops::replace_element(
             leaf,
             &occurrence.root,
             &occurrence.ancestors,
@@ -1213,12 +1229,13 @@ impl<K: crate::kind::Marker> Plot<K> {
             reference,
             replacement.into(),
         )?;
+        staged.validate_edited_floats([&fresh])?;
         self.description = staged;
         Ok(self)
     }
 
     /// Atomically reorder sibling declarations under the same immediate parent (`02`).
-    /// Element rails and floating Elements move in separate lists on one Plot occurrence.
+    /// Element rails and floating declarations move in separate lists on one Plot occurrence.
     #[allow(
         clippy::needless_pass_by_value,
         reason = "ergonomic public builder signature accepts LayerOrder by value"
@@ -1322,17 +1339,18 @@ impl<K: crate::kind::Marker> Plot<K> {
                 }
             }
         }
-        for (inset_slots, (occurrence, group)) in groups {
-            let leaf = staged.inset_child_mut(&inset_slots)?;
+        for (inset_slots, (occurrence, group)) in &groups {
+            let leaf = staged.inset_child_mut(inset_slots)?;
             crate::elements::ops::remove_elements(
                 leaf,
                 &occurrence.root,
                 &occurrence.ancestors,
                 &occurrence.placement,
                 &occurrence.declaring_panel,
-                &group,
+                group,
             )?;
         }
+        staged.validate_edited_floats(groups.values().flat_map(|(_, group)| group))?;
         self.description = staged;
         Ok(self)
     }

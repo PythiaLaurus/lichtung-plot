@@ -5,6 +5,20 @@ use super::{Canvas, ElementRef, Error, ResolvedPanel, Result};
 use crate::elements::ops;
 
 impl Canvas {
+    pub(super) fn validate_edited_floats<'a>(
+        &self,
+        refs: impl IntoIterator<Item = &'a ElementRef>,
+    ) -> Result<()> {
+        crate::composition::PlotFloatingOccurrence::validate_edited(refs, |path| {
+            match self.resolve_panel_path(path)? {
+                ResolvedPanel::Plot(plot) if plot.layout_panel => Ok(Some(plot.plot)),
+                _ => Err(Error::Data(
+                    format!("invalid Plot component provider: {path:?}").into(),
+                )),
+            }
+        })
+    }
+
     /// Validate the whole staged batch. Resolve an implicit supplier at most
     /// once per Canvas level, without enrolling any deferred training host.
     /// Returns whether this level lost any placement frames.

@@ -271,7 +271,7 @@ pub(crate) fn panel_host(
 }
 
 /// On replacement the installation's name, including anonymity, wins.
-pub(super) fn panel_host_named(
+pub(crate) fn panel_host_named(
     snapshot: ElementSnapshot,
     name: Option<String>,
     layout_panel: bool,

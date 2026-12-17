@@ -45,11 +45,7 @@ impl CompositionSource {
         // converting it to a read_element snapshot (which borrows a provider).
         if let Source::Panel(panel) = &mut self.0 {
             let host = &mut std::sync::Arc::make_mut(panel).host;
-            let entry =
-                host.payload_mut().added_layers.first_mut().ok_or_else(|| {
-                    crate::Error::Data("missing scientific placement root".into())
-                })?;
-            entry.content.refresh_identity();
+            host.refresh_placement_identity()?;
             return host.set_placement_mount(component);
         }
         let Source::Element(snapshot) = &self.0 else {
@@ -78,25 +74,79 @@ impl CompositionSource {
     }
 }
 
+impl super::PlotFloatingOccurrence<'_> {
+    /// Check just the surviving edited installations in the final transaction.
+    /// A component may occur several times under different local suppliers.
+    pub(crate) fn validate_edited<'a, 'b>(
+        references: impl IntoIterator<Item = &'a crate::elements::ElementRef>,
+        resolve: impl Fn(&crate::layout::PanelPath) -> Result<Option<&'b PlotDescription>>,
+    ) -> Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        for reference in references {
+            let Some(id) = reference.component_root() else {
+                continue;
+            };
+            let panel = reference.declaring_panel();
+            if !seen.insert((panel, id)) {
+                continue;
+            }
+            crate::operation::check()?;
+            let Some(plot) = resolve(panel)? else {
+                continue;
+            };
+            let Some((_, float)) = plot.floating_component(id) else {
+                continue;
+            };
+            if float.scientific_host().is_none() {
+                continue;
+            }
+            let provider = match float.projection_from_path() {
+                Some(path) if !path.is_root() => {
+                    let Some(provider) = resolve(&Self::prefix(panel).prefixed(path))? else {
+                        continue;
+                    };
+                    provider
+                }
+                Some(_) => plot,
+                None if float.content_borrows_unique_base_projection()? => plot,
+                None => continue,
+            };
+            float.validate_live_axes(provider)?;
+        }
+        Ok(())
+    }
+}
+
 impl Placement {
     pub(crate) fn empty_scientific_panel(&self) -> bool {
         self.scientific_host()
             .is_some_and(|host| host.added_layers_spec().is_empty())
     }
 
-    /// Called only on the staged Canvas. Keep the placement (including its
-    /// axes and target) while changing the declaration behind this occurrence.
-    pub(crate) fn edit_scientific(
+    /// Edit a staged Canvas or Plot placement. The placement retains its
+    /// target and axes; the new declaration determines the training policy.
+    pub(crate) fn edit_scientific<T>(
         &mut self,
-        edit: impl FnOnce(&mut PlotDescription) -> Result<()>,
-    ) -> Result<()> {
+        edit: impl FnOnce(&mut PlotDescription) -> Result<T>,
+    ) -> Result<T> {
         let Source::Panel(panel) = &mut self.source.0 else {
             return Err(Error::Data(
                 "placement has no scientific declaration".into(),
             ));
         };
         let panel = std::sync::Arc::make_mut(panel);
-        edit(&mut panel.host)?;
+        let component = panel.host.component_birth().is_some();
+        let result = edit(&mut panel.host)?;
+        // Bindings, sibling positions, row delegates and channel ownership
+        // are derived from this installation. Never reuse the old clone's caches.
+        if component {
+            if panel.host.added_layers_spec().is_empty() {
+                // The Plot transaction drops this placement by its original
+                // birth when it compacts the complete component list.
+                return Ok(result);
+            }
+            panel.host.set_placement_mount(true)?;
+        }
         let Some(entry) = panel.host.added_layers_spec().first() else {
             // Removing the declaration releases its scientific dependencies.
             // The empty mount retains its settings for replace_free_panel.
@@ -104,7 +154,7 @@ impl Placement {
             panel.host = crate::Drawing::new().into_description();
             panel.host.panel_root = root;
             panel.domain = StandaloneDomain::Local;
-            return Ok(());
+            return Ok(result);
         };
         if let Some(layer) = entry.as_authored() {
             if layer
@@ -132,7 +182,8 @@ impl Placement {
             panel.supports_axes = true;
         }
         self.validate()?;
-        self.validate_external_content()
+        self.validate_external_content()?;
+        Ok(result)
     }
 
     pub(crate) fn validate_live_axes(&self, provider: &PlotDescription) -> Result<()> {
