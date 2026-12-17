@@ -391,6 +391,12 @@ impl Capture {
         self.collection = None;
     }
 
+    /// Register a mapped primary before its dimensions and earlier ordered
+    /// fields. The primary itself is captured once at its ordinary role path.
+    pub(crate) fn begin_panel(&mut self, inputs: &crate::data::PanelInputs) {
+        self.collection = inputs.wide_source().cloned();
+    }
+
     /// Execute `f` for a nested plot (e.g. an attached scientific overlay layer) without
     /// clobbering the enclosing plot's active table/collection binding context.
     pub(crate) fn with_nested_plot<T>(
@@ -581,7 +587,7 @@ impl Capture {
         Ok(None)
     }
 
-    pub(crate) fn alpha_numeric(
+    pub(crate) fn numeric_or_positions(
         &mut self,
         values: &NumericValues,
         name: &str,
@@ -909,10 +915,10 @@ fn rectangle_snapshots(source: &DataSourceInfo, snapshot: &Snapshot) -> Result<V
 }
 
 pub(crate) fn with_value_name(mut value: Value, name: &str) -> Value {
-    value
-        .as_inline_table_mut()
-        .expect("data reference")
-        .insert("value_name", name.into());
+    let fields = value.as_inline_table_mut().expect("data reference");
+    if !fields.contains_key("generated") {
+        fields.insert("value_name", name.into());
+    }
     value
 }
 

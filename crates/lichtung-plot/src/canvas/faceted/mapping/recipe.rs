@@ -14,11 +14,11 @@ use crate::{
     recipe::{
         capture::{check_portable_key, portable_key, with_value_name, Capture},
         codec::{array_items, field, invalid, Codec},
+        collection::CategoryRequest,
         declaration::{Group, Inputs},
-        panel_codec::{DrawBlueprint, InputsBlueprint},
+        panel_codec::{DrawBlueprint, InputsBlueprint, PanelDomain},
         resolve::{DataReference, Resolver},
         schema::{self as grammar, Schema},
-        BindingRequirement, BindingValueType,
     },
     spec::FacetDimensions,
     CategoryValues, Plot, Result,
@@ -29,7 +29,7 @@ mod edits;
 const DIMENSION: &[grammar::Field] = &[
     grammar::optional::<String>("binding"),
     grammar::mandatory::<RawKey>("key"),
-    grammar::custom("field", true, DataReference::vector_schema),
+    grammar::custom("field", true, CategoryRequest::schema),
 ];
 const MARGIN: &[grammar::Field] = &[
     grammar::custom("over", true, |ctx| {
@@ -74,7 +74,7 @@ pub(crate) struct Blueprint {
 
 struct Dimension {
     key: RawKey,
-    field: BindingRequirement,
+    field: CategoryRequest,
 }
 
 struct Margin {
@@ -85,9 +85,35 @@ struct Margin {
 
 impl Blueprint {
     pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
+        use serde_json::json;
+        // Without a primary collection, all projections retain the ordinary
+        // vector grammar, including draws attached to subtotals or edits.
+        let vector = DataReference::vector_schema(ctx);
+        let side = json!({"items":{"properties":{"field":vector}}});
+        let unscoped = ctx.named("PanelVectorFields", |_| {
+            json!({
+                "properties":{
+                    "fields":{"items":{"properties":{"values":vector}}},
+                    "source_rows":vector
+                }
+            })
+        });
         grammar::with(
             grammar::record(ctx, FIELDS),
-            serde_json::json!({"anyOf":[{"required":["rows"]},{"required":["columns"]}]}),
+            json!({
+                "anyOf":[{"required":["rows"]},{"required":["columns"]}],
+                "if":{"properties":{"inputs":{
+                    "required":["fields"],
+                    "properties":{"fields":{"contains":{"required":["column_identity"]}}}
+                }}},
+                "else":{"properties":{
+                    "rows":side, "columns":side, "inputs":unscoped, "draw":unscoped,
+                    "margins":{"items":{"properties":{"draw":unscoped}}},
+                    "edits":{"items":{"properties":{
+                        "replace":unscoped,"overlay":{"items":unscoped}
+                    }}}
+                }}
+            }),
         )
     }
 
@@ -98,6 +124,10 @@ impl Blueprint {
         inputs: &mut Inputs,
     ) -> Result<Self> {
         let fields = grammar::record_fields(item, FIELDS)?;
+        let base_item = fields
+            .get("inputs")
+            .ok_or_else(|| invalid("missing faceted.map.inputs"))?;
+        let domain = PanelDomain::read(base_item)?;
         let mut side = |name: &str, required: bool| -> Result<Vec<Dimension>> {
             let path = format!("faceted.map.{name}");
             let Some(side) = fields.get(name) else {
@@ -111,19 +141,20 @@ impl Blueprint {
                 return Err(invalid(format!("{path} does not match {layout:?}")));
             }
             collect_source(items.enumerate().map(|(i, entry)| {
-                let mut group = Group::new(
+                let group = Group::new(
                     entry,
                     &["key", "field"],
                     format!("{path}[{i}]"),
-                    "faceted.rows",
+                    domain.observations(),
                     fallback,
                     &mut inputs.bindings,
                 )?;
+                let mut group = domain.scope(group);
                 let key = field(group.fields, "key", None)?;
                 check_portable_key(&key)?;
                 Ok(Dimension {
                     key,
-                    field: group.required("field", BindingValueType::Key)?,
+                    field: CategoryRequest::panel(&mut group, "field")?,
                 })
             }))
         };
@@ -132,14 +163,8 @@ impl Blueprint {
             matches!(layout, FacetLayout::Row | FacetLayout::Grid),
         )?;
         let columns = side("columns", layout != FacetLayout::Row)?;
-        let base = InputsBlueprint::read(
-            fields
-                .get("inputs")
-                .ok_or_else(|| invalid("missing faceted.map.inputs"))?,
-            "faceted.map.inputs",
-            fallback,
-            inputs,
-        )?;
+        let base =
+            InputsBlueprint::read(base_item, "faceted.map.inputs", fallback, inputs, domain)?;
         let draw = DrawBlueprint::read(
             fields
                 .get("draw")
@@ -147,6 +172,7 @@ impl Blueprint {
             "faceted.map.draw",
             fallback,
             inputs,
+            domain,
         )?;
         let mut margins = Vec::new();
         if let Some(items) = fields.get("margins") {
@@ -173,7 +199,9 @@ impl Blueprint {
                 };
                 let draw = table
                     .get("draw")
-                    .map(|d| DrawBlueprint::read(d, &format!("{path}.draw"), fallback, inputs))
+                    .map(|d| {
+                        DrawBlueprint::read(d, &format!("{path}.draw"), fallback, inputs, domain)
+                    })
                     .transpose()?;
                 Ok(Margin { over, mode, draw })
             }))?;
@@ -188,21 +216,23 @@ impl Blueprint {
                 .map(|v| bool::decode(v, None))
                 .transpose()?,
             margins,
-            edits: edits::read(fields.get("edits"), fallback, inputs)?,
+            edits: edits::read(fields.get("edits"), fallback, inputs, domain)?,
         })
     }
 
     pub(crate) fn build(self, layout: FacetLayout, resolver: &mut Resolver<'_>) -> Result<Faceted> {
+        resolver.begin_plot();
+        let primary = self.inputs.primary(resolver)?;
         let mut side = |fields: Vec<Dimension>| {
             collect_source(fields.into_iter().map(|d| {
-                let values = d.field.key_category(resolver)?;
+                let values = d.field.panel_values(resolver)?;
                 let name = values.original_name().to_owned();
                 Ok(values.with_field_key(d.key, name))
             }))
         };
         let dimensions =
             FacetDimensions::from_fields(layout, &side(self.rows)?, &side(self.columns)?)?;
-        let inputs = self.inputs.build(resolver, dimensions.len())?;
+        let inputs = self.inputs.build(resolver, dimensions.len(), primary)?;
         let draw = self.draw.build(resolver)?;
         let mut root = Plot::mapped_root(source_arc(dimensions)?, inputs, draw)?;
         if let Some(shrink) = self.shrink {
@@ -227,6 +257,7 @@ impl Mapping {
         }
         ctx.table_group("data", |ctx| {
             let mut fields = InlineTable::new();
+            ctx.begin_panel(&self.inputs);
             let (rows, columns) = self.dimensions.fields();
             capture_side(&mut fields, "rows", rows, ctx)?;
             capture_side(&mut fields, "columns", columns, ctx)?;

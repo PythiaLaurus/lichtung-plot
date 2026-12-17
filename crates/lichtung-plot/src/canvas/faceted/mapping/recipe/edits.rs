@@ -4,7 +4,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use super::{
     array_items, collect_source, field, grammar, invalid, Capture, Codec, DrawBlueprint, Faceted,
-    Inputs, Mapping, Resolver, Result, Schema,
+    Inputs, Mapping, PanelDomain, Resolver, Result, Schema,
 };
 use crate::{
     builder::{
@@ -104,6 +104,7 @@ pub(super) fn read(
     item: Option<&Item>,
     fallback: Option<&str>,
     inputs: &mut Inputs,
+    domain: PanelDomain,
 ) -> Result<Vec<Edit>> {
     let Some(item) = item else {
         return Ok(Vec::new());
@@ -130,13 +131,19 @@ pub(super) fn read(
             .transpose()?;
         let replace = fields
             .get("replace")
-            .map(|d| DrawBlueprint::read(d, &format!("{path}.replace"), fallback, inputs))
+            .map(|d| DrawBlueprint::read(d, &format!("{path}.replace"), fallback, inputs, domain))
             .transpose()?;
         let overlay = fields
             .get("overlay")
             .map(|a| {
                 collect_source(array_items(a)?.enumerate().map(|(j, d)| {
-                    DrawBlueprint::read(d, &format!("{path}.overlay[{j}]"), fallback, inputs)
+                    DrawBlueprint::read(
+                        d,
+                        &format!("{path}.overlay[{j}]"),
+                        fallback,
+                        inputs,
+                        domain,
+                    )
                 }))
             })
             .transpose()?
@@ -241,7 +248,7 @@ pub(super) fn apply(
             .index(&path)
             .map_err(|e| e.with_prefix(&format!("faceted.map.edits[{i}]")))?;
         if let Some(plot) = edit.plot {
-            let plot = plot.build_mounted_description(resolver, None)?;
+            let plot = resolver.with_nested_plot(|r| plot.build_mounted_description(r, None))?;
             root = root.replace_panel(
                 &path,
                 Plot::<crate::kind::Any>::from_recipe_description(plot),
@@ -379,7 +386,7 @@ pub(super) fn capture(
                 edit.insert(
                     "plot",
                     ctx.owner(&format!("facet_{ordinal}"), |ctx| {
-                        child.capture_recipe(ctx, &role)
+                        ctx.with_nested_plot(|ctx| child.capture_recipe(ctx, &role))
                     })?,
                 );
             }

@@ -369,7 +369,7 @@ impl<'a, 'r> Group<'a, 'r> {
         key: &str,
         value_type: BindingValueType,
     ) -> Result<BindingRequirement> {
-        self.optional_scoped(key, value_type, Some(ValueScope::Rows))?
+        self.optional_scoped(key, value_type, Some(ValueScope::Rows), false)?
             .ok_or_else(|| invalid(format!("{}.{} is required", self.path, key)))
     }
 
@@ -391,7 +391,17 @@ impl<'a, 'r> Group<'a, 'r> {
         key: &str,
         value_type: BindingValueType,
     ) -> Result<Option<BindingRequirement>> {
-        self.optional_scoped(key, value_type, None)
+        self.optional_scoped(key, value_type, None, false)
+    }
+
+    /// A projected panel scalar retains its typed row or cell relation.
+    pub(crate) fn panel_field(
+        &mut self,
+        key: &str,
+        value_type: BindingValueType,
+    ) -> Result<BindingRequirement> {
+        self.optional_scoped(key, value_type, None, true)?
+            .ok_or_else(|| invalid(format!("{}.{} is required", self.path, key)))
     }
 
     fn optional_scoped(
@@ -399,6 +409,7 @@ impl<'a, 'r> Group<'a, 'r> {
         key: &str,
         value_type: BindingValueType,
         default: Option<ValueScope>,
+        panel: bool,
     ) -> Result<Option<BindingRequirement>> {
         let Some(item) = self.fields.get(key) else {
             return Ok(None);
@@ -413,6 +424,7 @@ impl<'a, 'r> Group<'a, 'r> {
             )));
         }
         if matches!(reference.scope, Some(ValueScope::Rows))
+            && !(panel && value_type == BindingValueType::Boolean)
             && !matches!(
                 value_type,
                 BindingValueType::Numeric | BindingValueType::Category | BindingValueType::Key
@@ -422,7 +434,10 @@ impl<'a, 'r> Group<'a, 'r> {
                 "{role}: this value role does not broadcast source rows"
             )));
         }
-        if reference.scope == Some(ValueScope::Cells) && value_type == BindingValueType::Key {
+        if !panel
+            && reference.scope == Some(ValueScope::Cells)
+            && value_type == BindingValueType::Key
+        {
             return Err(invalid(format!(
                 "{role}: typed key roles do not flatten two-dimensional cell rectangles"
             )));

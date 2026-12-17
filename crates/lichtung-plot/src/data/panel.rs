@@ -239,7 +239,9 @@ impl VectorSource {
     pub(crate) fn panel_key(&self, field: Option<&RawKey>, name: &str) -> RawKey {
         field
             .or_else(|| match self.info().selected_keys()? {
-                [key] => Some(key),
+                // A one-column rectangle still supplies a whole dimension, not
+                // the current column's key as the flattened field identity.
+                [key] if self.info().selected_shape().len() == 1 => Some(key),
                 _ => None,
             })
             .cloned()
@@ -411,21 +413,12 @@ impl PanelInputs {
             .map(|binding| (binding.role, &binding.column))
     }
 
-    pub(crate) fn wide_primary(&self) -> Option<(usize, DataRole, &NumericValues)> {
-        let role = self.wide_role?;
-        self.columns()
-            .enumerate()
-            .find_map(|(i, (key, column))| match column {
-                Column::Numeric(v) if key == Some(role) => Some((i, role, v)),
-                _ => None,
-            })
-    }
-
     /// Original rectangular selection for resolving additional row-scoped inputs.
     #[doc(hidden)]
     pub fn wide_source(&self) -> Option<&super::DataSourceInfo> {
-        self.wide_primary()
-            .map(|(_, _, values)| values.get_source())
+        let role = self.wide_role?;
+        self.columns()
+            .find_map(|(key, column)| (key == Some(role)).then(|| column.source().info()))
     }
 
     /// Number of aligned parent observations.

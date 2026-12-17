@@ -548,7 +548,7 @@ fn capture_values(
     path: &str,
 ) -> Result<Value> {
     if let Some(source) = values.get_numeric_source() {
-        capture.alpha_numeric(source, name, &format!("{path}.values"))
+        capture.numeric_or_positions(source, name, &format!("{path}.values"))
     } else {
         capture.keys(
             values

@@ -8399,7 +8399,76 @@
                     "columns"
                   ]
                 }
-              ]
+              ],
+              "else": {
+                "properties": {
+                  "columns": {
+                    "items": {
+                      "properties": {
+                        "field": {
+                          "$ref": "#/$defs/VectorReference"
+                        }
+                      }
+                    }
+                  },
+                  "draw": {
+                    "$ref": "#/$defs/PanelVectorFields"
+                  },
+                  "edits": {
+                    "items": {
+                      "properties": {
+                        "overlay": {
+                          "items": {
+                            "$ref": "#/$defs/PanelVectorFields"
+                          }
+                        },
+                        "replace": {
+                          "$ref": "#/$defs/PanelVectorFields"
+                        }
+                      }
+                    }
+                  },
+                  "inputs": {
+                    "$ref": "#/$defs/PanelVectorFields"
+                  },
+                  "margins": {
+                    "items": {
+                      "properties": {
+                        "draw": {
+                          "$ref": "#/$defs/PanelVectorFields"
+                        }
+                      }
+                    }
+                  },
+                  "rows": {
+                    "items": {
+                      "properties": {
+                        "field": {
+                          "$ref": "#/$defs/VectorReference"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "if": {
+                "properties": {
+                  "inputs": {
+                    "properties": {
+                      "fields": {
+                        "contains": {
+                          "required": [
+                            "column_identity"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "fields"
+                    ]
+                  }
+                }
+              }
             }
           ],
           "properties": {
@@ -8416,7 +8485,7 @@
                     "$ref": "#/$defs/String"
                   },
                   "field": {
-                    "$ref": "#/$defs/VectorReference"
+                    "$ref": "#/$defs/CategoryReference"
                   },
                   "key": {
                     "$ref": "#/$defs/RawKey"
@@ -9150,7 +9219,7 @@
                     "$ref": "#/$defs/String"
                   },
                   "field": {
-                    "$ref": "#/$defs/VectorReference"
+                    "$ref": "#/$defs/CategoryReference"
                   },
                   "key": {
                     "$ref": "#/$defs/RawKey"
@@ -13980,6 +14049,18 @@
                 "required": [
                   "alias"
                 ]
+              },
+              {
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "column_identity"
+                    ]
+                  }
+                }
+              },
+              {
+                "$ref": "#/$defs/PanelFieldSupply"
               }
             ],
             "properties": {
@@ -13990,6 +14071,9 @@
               "binding": {
                 "$ref": "#/$defs/String"
               },
+              "column_identity": {
+                "$ref": "#/$defs/GeneratedColumns"
+              },
               "key": {
                 "$ref": "#/$defs/RawKey"
               },
@@ -13999,9 +14083,7 @@
               "role": {
                 "$ref": "#/$defs/String"
               },
-              "values": {
-                "$ref": "#/$defs/VectorReference"
-              }
+              "values": true
             },
             "required": [
               "kind",
@@ -14170,6 +14252,75 @@
       ],
       "type": "object"
     },
+    "PanelFieldSupply": {
+      "anyOf": [
+        {
+          "required": [
+            "column_identity"
+          ]
+        },
+        {
+          "properties": {
+            "values": {
+              "$ref": "#/$defs/VectorReference"
+            }
+          }
+        },
+        {
+          "properties": {
+            "values": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/DataReference"
+                }
+              ],
+              "required": [
+                "scope"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "category"
+            },
+            "values": {
+              "additionalProperties": false,
+              "properties": {
+                "generated": {
+                  "const": "columns"
+                }
+              },
+              "required": [
+                "generated"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "numeric"
+            },
+            "values": {
+              "additionalProperties": false,
+              "properties": {
+                "generated": {
+                  "const": "rows"
+                }
+              },
+              "required": [
+                "generated"
+              ],
+              "type": "object"
+            }
+          }
+        }
+      ]
+    },
     "PanelInputs": {
       "additionalProperties": false,
       "properties": {
@@ -14177,6 +14328,17 @@
           "$ref": "#/$defs/String"
         },
         "fields": {
+          "allOf": [
+            {
+              "contains": {
+                "required": [
+                  "column_identity"
+                ]
+              },
+              "maxContains": 1,
+              "minContains": 0
+            }
+          ],
           "items": {
             "additionalProperties": false,
             "allOf": [
@@ -14283,6 +14445,35 @@
                     ]
                   }
                 ]
+              },
+              {
+                "if": {
+                  "required": [
+                    "column_identity"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "kind": {
+                      "const": "numeric"
+                    },
+                    "role": {
+                      "enum": [
+                        "y",
+                        "value"
+                      ]
+                    },
+                    "values": {
+                      "$ref": "#/$defs/CollectionReference"
+                    }
+                  },
+                  "required": [
+                    "role"
+                  ]
+                }
+              },
+              {
+                "$ref": "#/$defs/PanelFieldSupply"
               }
             ],
             "properties": {
@@ -14293,6 +14484,9 @@
               "binding": {
                 "$ref": "#/$defs/String"
               },
+              "column_identity": {
+                "$ref": "#/$defs/GeneratedColumns"
+              },
               "key": {
                 "$ref": "#/$defs/RawKey"
               },
@@ -14302,9 +14496,7 @@
               "role": {
                 "$ref": "#/$defs/String"
               },
-              "values": {
-                "$ref": "#/$defs/VectorReference"
-              }
+              "values": true
             },
             "required": [
               "kind",
@@ -14316,7 +14508,7 @@
           "type": "array"
         },
         "source_rows": {
-          "$ref": "#/$defs/VectorReference"
+          "$ref": "#/$defs/DataReference"
         }
       },
       "required": [],
@@ -14438,6 +14630,22 @@
         "value",
         "data"
       ]
+    },
+    "PanelVectorFields": {
+      "properties": {
+        "fields": {
+          "items": {
+            "properties": {
+              "values": {
+                "$ref": "#/$defs/VectorReference"
+              }
+            }
+          }
+        },
+        "source_rows": {
+          "$ref": "#/$defs/VectorReference"
+        }
+      }
     },
     "Path2D": {
       "additionalProperties": false,

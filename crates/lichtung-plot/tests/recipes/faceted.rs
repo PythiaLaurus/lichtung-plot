@@ -677,3 +677,151 @@ fn mapped_recipe_repartitions_before_original_key_edits_and_totals() -> Result<(
     );
     Ok(())
 }
+
+fn projected_numbers(values: &N) -> Vec<f64> {
+    values.iter().map(Option::unwrap).collect()
+}
+
+fn map_wide_scatter(input: &str, bindings: &Bindings<'_>) -> Result<Faceted> {
+    use lichtung_plot::data::{PanelDraw, PanelRole};
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("wide.toml");
+    std::fs::write(
+        &file,
+        format!(
+            r#"
+recipe_version="0.5.0"
+[bindings.obs]
+[plot]
+kind="scatter"
+input.{input}
+facet.column={{generated="columns"}}
+"#
+        ),
+    )?;
+    let RecipeFigure::Scatter(parent) = Recipe::read(file)?.build_with(bindings)? else {
+        panic!("expected scatter")
+    };
+    let child = Plot::scatter(N::new("x", [0.]), N::new("y", [0.])).get_recipe()?;
+    parent.map_facets(
+        PanelDraw::recipe(&child)
+            .bind("x", PanelRole::X)?
+            .bind("y", PanelRole::Y)?,
+    )
+}
+
+#[test]
+fn mapped_wide_totals_follow_the_selected_columns_and_current_source_slots() -> Result<()> {
+    use lichtung_plot::layout::FacetMargin;
+    let original = Bindings::new().bind(
+        "obs",
+        vec![N::new("x", [1.]), N::new("v", [2.]), N::new("w", [3.])],
+    )?;
+    let mapped = map_wide_scatter(
+        r#"wide={binding="obs",x="x",y={keys=["v","w"]}}
+point_size={values={binding="obs",keys=["w","v"],scope="cells"}}"#,
+        &original,
+    )?
+    .facet_margins(["Variable"])?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("mapped.toml");
+    mapped.recipe(&file)?;
+    let changed = Bindings::new().bind(
+        "obs",
+        vec![
+            N::new("w", [8., 9.]),
+            N::new("x", [4., 5.]),
+            N::new("extra", [90., 91.]),
+            N::new("v", [6., 7.]),
+        ],
+    )?;
+    let rebuilt = faceted(Recipe::read(file)?.build_with(&changed)?);
+    let total = rebuilt.get_panel(&PanelPath::root().facet(FacetMargin::total()))?;
+    let x = total.data(DataRole::X)?.numeric()?;
+    assert_eq!(projected_numbers(&x), [4., 4., 5., 5.]);
+    assert_eq!((x.source_slot(3), x.row_slot(3)), (Some(1), Some(3)));
+    let columns = rebuilt
+        .mapped_inputs()
+        .unwrap()
+        .project(PanelPath::root(), &[1, 3])?;
+    assert_eq!(
+        projected_numbers(&columns.numeric(DataRole::PointSize)?),
+        [6., 7.]
+    );
+    assert_eq!(
+        projected_numbers(&total.data(DataRole::Y)?.numeric()?),
+        [6., 8., 7., 9.]
+    );
+    let w = rebuilt
+        .get_panel(&PanelPath::root().facet("w"))?
+        .data(DataRole::Y)?
+        .numeric()?;
+    assert_eq!([w.source_slot(0), w.source_slot(1)], [Some(1), Some(3)]);
+    Ok(())
+}
+
+#[test]
+fn mapped_indexed_discovery_repeats_draw_rows_and_replays_typed_key_edits() -> Result<()> {
+    use lichtung_plot::{
+        data::{CapturedValue, PanelDraw, PanelRole},
+        layout::{FacetMargin, FacetMarginMode},
+    };
+    let variable = |values| N::new("display", values).with_field_key(7.into(), "display");
+    let mapped = map_wide_scatter(
+        r#"indexed={binding="obs",y={numeric_only=true}}"#,
+        &Bindings::new().bind("obs", vec![variable(vec![8.])])?,
+    )?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("measurement.toml");
+    std::fs::write(
+        &file,
+        r#"
+recipe_version="0.5.0"
+[bindings.data]
+[plot]
+kind="scatter"
+input.xy={binding="data",x="time",y="y"}
+"#,
+    )?;
+    let draw = PanelDraw::recipe(&Recipe::read(file)?)
+        .bind("data", PanelRole::Data)?
+        .numeric("time", N::new("time", [0.]).row_scoped());
+    let path = PanelPath::root().facet(7);
+    let root = mapped
+        .theme_in(path.clone(), Theme::science())?
+        .facet_margins_draw(["Variable"], FacetMarginMode::Nested, draw)?;
+    let changed = Bindings::new()
+        .bind("obs", vec![N::new("7", [1., 2.]), variable(vec![3., 4.])])?
+        .bind("time", N::new("time", [2., 5.]))?;
+    let actual = faceted(root.get_recipe()?.build_with(&changed)?);
+    assert!(actual.get_panel(&path)?.get_theme().is_some());
+    let other = actual.get_panel(&PanelPath::root().facet("7"))?;
+    assert!(other.get_theme().is_none());
+    assert_eq!(
+        projected_numbers(&other.data(DataRole::X)?.numeric()?),
+        [0., 1.]
+    );
+    let total = actual.get_panel(&PanelPath::root().facet(FacetMargin::total()))?;
+    assert_eq!(
+        projected_numbers(&total.data(DataRole::X)?.numeric()?),
+        [2., 2., 5., 5.]
+    );
+    assert_eq!(
+        projected_numbers(&total.data(DataRole::Y)?.numeric()?),
+        [1., 3., 2., 4.]
+    );
+    // The integer panel was edited. Its string namesake cannot adopt that edit.
+    let stale = Bindings::new()
+        .bind("obs", vec![N::new("7", [1., 2.])])?
+        .bind("time", N::new("time", [2., 5.]))?;
+    let error = actual
+        .get_recipe()?
+        .build_with(&stale)
+        .err()
+        .expect("missing edited key");
+    assert!(
+        error.to_string().contains("faceted.map.edits[0]"),
+        "{error}"
+    );
+    Ok(())
+}

@@ -732,6 +732,23 @@ impl<'a> Resolver<'a> {
             .check_rows(len)
     }
 
+    fn project_rows<T: CapturedValue>(
+        &self,
+        reference: &DataReference,
+        values: T,
+        source: fn(&T) -> &DataSourceInfo,
+        gather: fn(&T, &[usize]) -> Result<T>,
+    ) -> Result<T> {
+        if reference.scope != Some(ValueScope::Rows) {
+            return Ok(values);
+        }
+        let copies = self.copies(values.len())?;
+        let expanded = gather(&values, &repeat_indices(values.len(), copies)?)?;
+        Ok(expanded
+            .retain(source(&values).clone(), copies, None)?
+            .row_scoped())
+    }
+
     pub(crate) fn numeric(&mut self, reference: &DataReference) -> Result<NumericValues> {
         if matches!(reference.scope, Some(ValueScope::Cells | ValueScope::Wide)) {
             let (rectangle, object) = self.selected_rectangle(reference, false)?;
@@ -742,14 +759,12 @@ impl<'a> Resolver<'a> {
             );
         }
         let values = self.vector(reference, |column, name, _| column.numeric_values(name))?;
-        if reference.scope == Some(ValueScope::Rows) {
-            let copies = self.copies(values.len())?;
-            let expanded = values
-                .select(&repeat_indices(values.len(), copies)?)?
-                .with_repeated_source(values.get_source().clone(), copies)?;
-            return Ok(expanded.row_scoped());
-        }
-        Ok(values)
+        self.project_rows(
+            reference,
+            values,
+            NumericValues::get_source,
+            NumericValues::select,
+        )
     }
 
     pub(crate) fn category(&mut self, reference: &DataReference) -> Result<CategoryValues> {
@@ -759,17 +774,16 @@ impl<'a> Resolver<'a> {
                 &object,
                 reference.value_name.as_deref().unwrap_or("Category"),
                 &mut self.projection,
+                super::bindings::Column::category_values,
             );
         }
         let values = self.vector(reference, super::bindings::Column::category_values)?;
-        if reference.scope == Some(ValueScope::Rows) {
-            let copies = self.copies(values.len())?;
-            let expanded = values
-                .select(&repeat_indices(values.len(), copies)?)?
-                .with_repeated_source(values.get_source().clone(), copies)?;
-            return Ok(expanded.row_scoped());
-        }
-        Ok(values)
+        self.project_rows(
+            reference,
+            values,
+            CategoryValues::get_source,
+            CategoryValues::select,
+        )
     }
 
     pub(crate) fn text_values(
@@ -783,6 +797,15 @@ impl<'a> Resolver<'a> {
     }
 
     pub(crate) fn key_category(&mut self, reference: &DataReference) -> Result<CategoryValues> {
+        if reference.scope == Some(ValueScope::Cells) {
+            let (rectangle, object) = self.selected_rectangle(reference, false)?;
+            return rectangle.category(
+                &object,
+                reference.value_name.as_deref().unwrap_or("Category"),
+                &mut super::bindings::KeyProjection::default(),
+                super::bindings::Column::key_category,
+            );
+        }
         // Result-address, temporal-axis, and opacity-selector keys never own display labels
         // in the plot. Their internal category projection is call-local.
         let (selection, info) = self.selected(reference, false)?;
@@ -794,14 +817,12 @@ impl<'a> Resolver<'a> {
             self.inputs.panel_only,
             super::bindings::Column::key_category,
         )?;
-        if reference.scope == Some(ValueScope::Rows) {
-            let copies = self.copies(values.len())?;
-            let expanded = values
-                .select(&repeat_indices(values.len(), copies)?)?
-                .with_repeated_source(values.get_source().clone(), copies)?;
-            return Ok(expanded.row_scoped());
-        }
-        Ok(values)
+        self.project_rows(
+            reference,
+            values,
+            CategoryValues::get_source,
+            CategoryValues::select,
+        )
     }
 
     pub(crate) fn supplied_column_keys(
@@ -871,13 +892,23 @@ impl<'a> Resolver<'a> {
                 reference.value_name.as_deref().unwrap_or("Boolean"),
             );
         }
-        self.vector(reference, |column, name, _| column.boolean_values(name))
+        let values = self.vector(reference, |column, name, _| column.boolean_values(name))?;
+        self.project_rows(
+            reference,
+            values,
+            BooleanValues::get_source,
+            BooleanValues::select,
+        )
     }
 
     pub(super) fn integer(
         &mut self,
         reference: &DataReference,
     ) -> Result<crate::data::IntegerValues> {
+        if reference.scope == Some(ValueScope::Cells) {
+            let (rectangle, object) = self.selected_rectangle(reference, false)?;
+            return rectangle.integer(&object, reference.value_name.as_deref().unwrap_or("ID"));
+        }
         let (selection, info) = self.selected(reference, false)?;
         let column = selection.value.column()?;
         let name = reference
@@ -885,7 +916,20 @@ impl<'a> Resolver<'a> {
             .as_deref()
             .or_else(|| selection.name())
             .unwrap_or_else(|| column.name());
-        column.integer_values(name)?.with_source(info)
+        let values = column.integer_values(name)?.with_source(info)?;
+        self.project_rows(
+            reference,
+            values,
+            crate::data::IntegerValues::get_source,
+            |v, slots| {
+                crate::data::IntegerValues::nullable(
+                    v.name(),
+                    slots
+                        .iter()
+                        .map(|&i| v.get(i).expect("validated row").cloned()),
+                )
+            },
+        )
     }
 
     pub(crate) fn source_rows(&mut self, reference: &DataReference) -> Result<SourceRows> {

@@ -7,15 +7,16 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
 
 use crate::{
     data::{
-        original_role_accepts, DataRole, DataSelector, PanelColumn, PanelColumnKind as Kind,
-        PanelDraw, PanelInputs, PanelRole, RawKey, ORIGINAL_PANEL_ROLES,
+        original_role_accepts, DataRole, DataSelector, GeneratedColumns, PanelColumn,
+        PanelColumnKind as Kind, PanelDraw, PanelInputs, PanelRole, RawKey, ORIGINAL_PANEL_ROLES,
     },
-    Result,
+    NumericValues, Result,
 };
 
 use super::{
     capture::{portable_key, with_value_name, Capture},
-    codec::{array_items, choice, field, invalid, Codec},
+    codec::{array_items, choice, field, invalid, table, Codec},
+    collection::CategoryRequest,
     declaration::{Group, Inputs},
     keys::{selector_shape, SELECTOR_FIELDS},
     resolve::{DataReference, Resolver},
@@ -26,10 +27,49 @@ use super::{
 
 choice!(PanelRole {X=>"x", Y=>"y", Value=>"value", Data=>"data"});
 
-const DOMAIN: &str = "faceted.rows";
+/// Scope all external projections of a mapped root to the same input domain.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PanelDomain {
+    Rows,
+    Wide,
+}
+
+impl PanelDomain {
+    pub(crate) fn read(item: &Item) -> Result<Self> {
+        let Some(fields) = item.get("fields") else {
+            return Ok(Self::Rows);
+        };
+        let mut domain = Self::Rows;
+        for field in array_items(fields)? {
+            crate::operation::check()?;
+            if field.get("column_identity").is_some() {
+                if domain == Self::Wide {
+                    return Err(invalid("faceted.map.inputs: multiple primary collections"));
+                }
+                domain = Self::Wide;
+            }
+        }
+        Ok(domain)
+    }
+
+    pub(crate) fn observations(self) -> &'static str {
+        match self {
+            Self::Rows => "faceted.rows",
+            Self::Wide => "faceted.cells",
+        }
+    }
+
+    pub(crate) fn scope<'a, 'r>(self, group: Group<'a, 'r>) -> Group<'a, 'r> {
+        match self {
+            Self::Rows => group,
+            Self::Wide => group.rectangular("faceted").with_generated_columns(true),
+        }
+    }
+}
+
 const INPUTS: &[grammar::Field] = &[
     grammar::custom("fields", false, |ctx| fields_schema(ctx, false)),
-    grammar::custom("source_rows", false, DataReference::vector_schema),
+    grammar::role("source_rows", false),
 ];
 const DRAW: &[grammar::Field] = &[
     grammar::custom("recipe", true, |ctx| grammar::record(ctx, INNER)),
@@ -64,22 +104,48 @@ impl InputsBlueprint {
         path: &str,
         fallback: Option<&str>,
         inputs: &mut Inputs,
+        domain: PanelDomain,
     ) -> Result<Self> {
-        let mut group = Group::new(
+        let group = Group::new(
             item,
             &grammar::names(INPUTS),
             path,
-            DOMAIN,
+            domain.observations(),
             fallback,
             &mut inputs.bindings,
         )?;
+        let mut group = domain.scope(group);
         let rows = group.optional("source_rows", BindingValueType::RecordId)?;
         let fallback = group.binding().map(str::to_owned);
-        let fields = read_fields(group.fields, path, fallback.as_deref(), inputs, false)?;
+        let fields = read_fields(
+            group.fields,
+            path,
+            fallback.as_deref(),
+            inputs,
+            domain,
+            false,
+        )?;
         Ok(Self { fields, rows })
     }
 
-    pub(crate) fn build(self, resolver: &mut Resolver<'_>, len: usize) -> Result<PanelInputs> {
+    // Establish the rectangle before resolving either side of the split.
+    pub(crate) fn primary(&self, resolver: &mut Resolver<'_>) -> Result<Option<NumericValues>> {
+        for field in &self.fields {
+            if let Supply::Wide(binding, identity) = &field.values {
+                return binding
+                    .primary_rectangle(resolver, "Value", Some(identity.clone()))
+                    .map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn build(
+        self,
+        resolver: &mut Resolver<'_>,
+        len: usize,
+        mut primary: Option<NumericValues>,
+    ) -> Result<PanelInputs> {
         let mut inputs = PanelInputs::observations(len);
         if let Some(rows) = self.rows {
             inputs = inputs
@@ -87,10 +153,20 @@ impl InputsBlueprint {
                 .map_err(|e| rows.context(e))?;
         }
         for field in self.fields {
-            let column = field.build(resolver)?;
+            let column = if let Supply::Wide(..) = field.values {
+                let DataSelector::Role(role) = field.selector else {
+                    unreachable!("checked primary role")
+                };
+                inputs.wide_role = Some(role);
+                let values = primary.take().expect("resolved primary collection");
+                let name = values.name().to_owned();
+                PanelColumn::Numeric(values.with_field_key(field.key, name))
+            } else {
+                field.build(resolver)?
+            };
             inputs = inputs
                 .bind(field.selector, column)
-                .map_err(|e| field.values.context(e))?;
+                .map_err(|e| e.with_prefix(&field.path))?;
         }
         Ok(inputs)
     }
@@ -103,7 +179,7 @@ impl InputsBlueprint {
                 ctx.rows(rows, "source_rows", &format!("{path}.source_rows"))?,
             );
         }
-        capture_fields(&mut table, inputs.fields(), path, ctx)?;
+        capture_fields(&mut table, inputs.fields(), path, ctx, inputs.wide_role)?;
         Ok(table.into())
     }
 }
@@ -123,18 +199,26 @@ impl DrawBlueprint {
         path: &str,
         fallback: Option<&str>,
         inputs: &mut Inputs,
+        domain: PanelDomain,
     ) -> Result<Self> {
         let group = Group::new(
             item,
             &grammar::names(DRAW),
             path,
-            DOMAIN,
+            domain.observations(),
             fallback,
             &mut inputs.bindings,
         )?;
         let draw = read_draw(group.fields).map_err(|e| e.with_prefix(path))?;
         let fallback = group.binding().map(str::to_owned);
-        let fields = read_fields(group.fields, path, fallback.as_deref(), inputs, true)?;
+        let fields = read_fields(
+            group.fields,
+            path,
+            fallback.as_deref(),
+            inputs,
+            domain,
+            true,
+        )?;
         Ok(Self { draw, fields })
     }
 
@@ -164,7 +248,7 @@ impl DrawBlueprint {
             capture_inner(recipe, &bind).map_err(|e| e.with_prefix(path))?,
         );
         table.insert("bind", bind.into());
-        capture_fields(&mut table, draw.fields(), path, ctx)?;
+        capture_fields(&mut table, draw.fields(), path, ctx, None)?;
         Ok(table.into())
     }
 }
@@ -259,12 +343,15 @@ fn check_assets(plot: &Item) -> Result<()> {
 
 choice!(Kind {Numeric=>"numeric", Category=>"category", Boolean=>"boolean", Id=>"id"});
 
+const WIDE_ROLES: [DataRole; 2] = [DataRole::Y, DataRole::Value];
+
 const FIELD: &[grammar::Field] = &[
     grammar::mandatory::<Kind>("kind"),
     grammar::custom("alias", false, |_| json!({"type":"string","pattern":r"\S"})),
     grammar::optional::<String>("role"),
     grammar::mandatory::<RawKey>("key"),
-    grammar::custom("values", true, DataReference::vector_schema),
+    grammar::optional::<GeneratedColumns>("column_identity"),
+    grammar::custom("values", true, |_| json!(true)),
 ];
 
 impl Kind {
@@ -297,14 +384,67 @@ fn fields_schema(ctx: &mut Schema, attached: bool) -> serde_json::Value {
         }
         grammar::one_of(alternatives)
     };
-    grammar::array(grammar::with(grammar::group(ctx, FIELD), target))
+    let mut record = grammar::with(grammar::group(ctx, FIELD), target);
+    if attached {
+        record = grammar::with(record, grammar::forbidden(&["column_identity"]));
+    } else {
+        record = grammar::with(
+            record,
+            json!({
+                "if":{"required":["column_identity"]},
+                "then":{
+                    "required":["role"],
+                    "properties":{
+                        "role":{"enum":WIDE_ROLES.map(DataRole::as_str)},
+                        "kind":{"const":"numeric"},
+                        "values":DataReference::collection_schema(ctx)
+                    }
+                }
+            }),
+        );
+    }
+    let scalar = ctx.named("PanelFieldSupply", |ctx| {
+        let generated = |kind, source| {
+            let values = grammar::object([("generated", grammar::literal(source))], &["generated"]);
+            json!({"properties":{"kind":{"const":kind},"values":values}})
+        };
+        grammar::any_of([
+            grammar::required(&["column_identity"]),
+            json!({"properties":{"values":DataReference::vector_schema(ctx)}}),
+            json!({"properties":{"values":{
+                "type":"object","required":["scope"],"allOf":[DataReference::schema(ctx)]
+            }}}),
+            generated("category", "columns"),
+            generated("numeric", "rows"),
+        ])
+    });
+    let fields = grammar::array(grammar::with(record, scalar));
+    if attached {
+        fields
+    } else {
+        grammar::with(
+            fields,
+            json!({
+                "contains":{"required":["column_identity"]},"minContains":0,"maxContains":1
+            }),
+        )
+    }
 }
 
 struct Scalar {
     selector: DataSelector,
     key: RawKey,
-    kind: Kind,
-    values: BindingRequirement,
+    path: String,
+    values: Supply,
+}
+
+enum Supply {
+    Wide(Box<BindingRequirement>, GeneratedColumns),
+    Positions,
+    Numeric(Box<BindingRequirement>),
+    Category(CategoryRequest),
+    Boolean(Box<BindingRequirement>),
+    Id(Box<BindingRequirement>),
 }
 
 fn read_fields(
@@ -312,6 +452,7 @@ fn read_fields(
     path: &str,
     fallback: Option<&str>,
     inputs: &mut Inputs,
+    domain: PanelDomain,
     attached: bool,
 ) -> Result<Vec<Scalar>> {
     let Some(fields) = owner.get("fields") else {
@@ -322,14 +463,15 @@ fn read_fields(
     for (index, item) in array_items(fields)?.enumerate() {
         crate::operation::check()?;
         let path = format!("{path}.fields[{index}]");
-        let mut group = Group::new(
+        let group = Group::new(
             item,
             &grammar::names(FIELD),
             &path,
-            DOMAIN,
+            domain.observations(),
             fallback,
             &mut inputs.bindings,
         )?;
+        let mut group = domain.scope(group);
         let kind: Kind = field(group.fields, "kind", None)?;
         let key = field(group.fields, "key", None)?;
         super::capture::check_portable_key(&key).map_err(|e| e.with_prefix(&path))?;
@@ -357,22 +499,57 @@ fn read_fields(
         } else {
             DataSelector::Named(name.to_owned())
         };
-        let values = group.required(
-            "values",
-            match kind {
-                Kind::Numeric => BindingValueType::Numeric,
-                Kind::Boolean => BindingValueType::Boolean,
-                Kind::Category | Kind::Id => BindingValueType::Key,
-            },
-        )?;
+        let values = Supply::read(&mut group, kind, &selector).map_err(|e| e.with_prefix(&path))?;
         result.push(Scalar {
             selector,
             key,
-            kind,
+            path,
             values,
         });
     }
     Ok(result)
+}
+
+impl Supply {
+    fn read(group: &mut Group<'_, '_>, kind: Kind, selector: &DataSelector) -> Result<Self> {
+        if let Some(identity) = group.fields.get("column_identity") {
+            if kind != Kind::Numeric
+                || !matches!(selector, DataSelector::Role(role) if WIDE_ROLES.contains(role))
+            {
+                return Err(invalid(
+                    "column_identity requires a primary numeric y or value role",
+                ));
+            }
+            return Ok(Self::Wide(
+                Box::new(group.required("values", BindingValueType::NumericVariables)?),
+                GeneratedColumns::decode(identity, None)?,
+            ));
+        }
+        if let Some(item) = group
+            .fields
+            .get("values")
+            .filter(|item| kind == Kind::Numeric && item.get("generated").is_some())
+        {
+            if !group.has_generated_columns()
+                || field::<String>(table(item, &["generated"])?, "generated", None)? != "rows"
+            {
+                return Err(invalid("generated row positions require a wide collection"));
+            }
+            return Ok(Self::Positions);
+        }
+        Ok(match kind {
+            Kind::Numeric => Self::Numeric(Box::new(
+                group.required("values", BindingValueType::Numeric)?,
+            )),
+            Kind::Boolean => Self::Boolean(Box::new(
+                group.panel_field("values", BindingValueType::Boolean)?,
+            )),
+            Kind::Category => Self::Category(CategoryRequest::panel(group, "values")?),
+            Kind::Id => Self::Id(Box::new(
+                group.panel_field("values", BindingValueType::Key)?,
+            )),
+        })
+    }
 }
 
 impl Scalar {
@@ -380,26 +557,31 @@ impl Scalar {
         // The projection's key is stable across outer selector edits. The
         // vector source still identifies the actual newly selected field.
         let key = self.key.clone();
-        Ok(match self.kind {
-            Kind::Numeric => {
-                let v = self.values.numeric(resolver)?;
+        Ok(match &self.values {
+            Supply::Wide(..) => unreachable!("primary is resolved before the split"),
+            Supply::Numeric(_) | Supply::Positions => {
+                let v = if let Supply::Numeric(binding) = &self.values {
+                    binding.numeric(resolver)?
+                } else {
+                    resolver.row_positions()?
+                };
                 let name = v.name().to_owned();
                 PanelColumn::Numeric(v.with_field_key(key, name))
             }
-            Kind::Category => {
-                let v = self.values.key_category(resolver)?;
+            Supply::Category(request) => {
+                let v = request.panel_values(resolver)?;
                 let name = v.original_name().to_owned();
                 PanelColumn::Category(v.with_field_key(key, name))
             }
-            Kind::Boolean => {
-                let v = self.values.boolean(resolver)?;
+            Supply::Boolean(binding) => {
+                let v = binding.boolean(resolver)?;
                 let name = v.name().to_owned();
                 PanelColumn::Boolean(v.with_field_key(key, name))
             }
-            Kind::Id => PanelColumn::Id(
+            Supply::Id(binding) => PanelColumn::Id(
                 resolver
-                    .integer(&self.values.reference)
-                    .map_err(|e| self.values.context(e))?
+                    .integer(&binding.reference)
+                    .map_err(|e| binding.context(e))?
                     .with_field_key(key),
             ),
         })
@@ -411,6 +593,7 @@ fn capture_fields<'a>(
     columns: impl Iterator<Item = (DataSelector, &'a PanelColumn)>,
     path: &str,
     ctx: &mut Capture,
+    primary: Option<DataRole>,
 ) -> Result<()> {
     let mut fields = Array::new();
     for (index, (selector, column)) in columns.enumerate() {
@@ -431,7 +614,19 @@ fn capture_fields<'a>(
             }
         };
         let (kind, name, values) = match column {
-            PanelColumn::Numeric(v) => (Kind::Numeric, v.name(), ctx.numeric(v, role, &path)?),
+            PanelColumn::Numeric(v) => {
+                let values = if matches!(selector, DataSelector::Role(key) if Some(key) == primary)
+                {
+                    let identity = v.get_source().column_generation().ok_or_else(|| {
+                        invalid(format!("{path}: missing generated-column policy"))
+                    })?;
+                    field.insert("column_identity", identity.encode());
+                    ctx.primary_rectangle(v, role, &path)?
+                } else {
+                    ctx.numeric_or_positions(v, role, &path)?
+                };
+                (Kind::Numeric, v.name(), values)
+            }
             PanelColumn::Category(v) => (
                 Kind::Category,
                 v.original_name(),
@@ -481,17 +676,30 @@ mod tests {
         tile.insert("kind", "tile".into());
         tile.insert("asset", "local.png".into());
         captured["recipe"]["plot"]["fill"] = Item::Value(tile.into());
-        let err = DrawBlueprint::read(&captured, "root.draw", None, &mut Inputs::default())
-            .err()
-            .expect("reject file assets before reading Plot configuration");
+        let err = DrawBlueprint::read(
+            &captured,
+            "root.draw",
+            None,
+            &mut Inputs::default(),
+            PanelDomain::Rows,
+        )
+        .err()
+        .expect("reject file assets before reading Plot configuration");
         assert!(err.to_string().contains("local asset file"));
         captured["recipe"]["plot"]
             .as_table_like_mut()
             .unwrap()
             .remove("fill");
         let mut inputs = Inputs::default();
-        let parent = InputsBlueprint::read(&Item::Value(empty), "root.inputs", None, &mut inputs)?;
-        let draw = DrawBlueprint::read(&captured, "root.draw", None, &mut inputs)?;
+        let parent = InputsBlueprint::read(
+            &Item::Value(empty),
+            "root.inputs",
+            None,
+            &mut inputs,
+            PanelDomain::Rows,
+        )?;
+        let draw =
+            DrawBlueprint::read(&captured, "root.draw", None, &mut inputs, PanelDomain::Rows)?;
         assert_eq!(inputs.bindings[1].role(), "root.draw.fields[1].values");
         let registry = Registry::read(Some(&Item::Table(ctx.bindings())))?;
         let ids = IntegerValues::nullable(
@@ -508,7 +716,7 @@ mod tests {
             BooleanValues::nullable("other", [None, Some(true), Some(false), None]),
         )?;
         let mut resolver = Resolver::new(&registry, &bindings, std::path::Path::new(""))?;
-        let parent = parent.build(&mut resolver, 4)?;
+        let parent = parent.build(&mut resolver, 4, None)?;
         assert_eq!(parent.len(), 4);
         let base = parent
             .numeric(DataRole::X, NumericValues::new("a", [0.; 4]))?

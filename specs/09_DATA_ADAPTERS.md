@@ -1594,7 +1594,7 @@ requests to a new occurrence. A stale slot or mismatched target is an error.
 `faceted.map` and `faceted.panels` are mutually exclusive. For a map, supply
 `rows` (row layout), `columns` (column or wrap), or both (grid). Each side is
 a nonempty ordered array of `{key, field}` declarations. The `key` is the
-original dimension identity for pooling; `field` is an editable vector
+original dimension identity for pooling; `field` is an editable category
 reference. One field produces a raw level, several a nested level. Rebuild
 the occupied cells from current rows before validating orders, retained empty
 crossings and original-key edits. Never serialize generated child data.
@@ -1606,6 +1606,24 @@ identities. Its `fields` and the separate `draw.fields` arrays bind each
 original `key` and a local `alias`. The common inputs also accept a compatible
 `role` instead of an alias. For example `faceted.map.draw.fields[0].values`
 may select a replacement measurement without changing its inner Plot key.
+
+When converting a wide row split, the primary numeric `y` or `value` entry
+in `inputs.fields` carries the original `column_identity` policy and an
+unscoped collection selector in `values`. Only that entry establishes the
+rectangle. Resolve it first, preserving field order for positional draws.
+For example, `values={binding="data",numeric_only=true}` discovers the
+current numeric columns on every build, including after a single-column
+capture. The field key identifies the projected role, not the current
+singleton column. No parent Plot or generated child data is required.
+
+The other fields, including draw-local fields and facet dimensions, use
+the original `rows`, `cells`, `wide` and `records` scopes as applicable.
+A numeric `{generated="rows"}` or categorical `{generated="columns"}`
+comes from this rectangle without another binding. Repeat a row-scoped
+attachment across the selected columns before gathering panel members.
+`source_rows` identifies expanded observations and cannot be broadcast.
+Subtotals gather each matching cell once in row-major order; column levels
+and edits use the generated raw keys, never their display labels.
 
 `draw.recipe` is a structured Full Plot with its own version and binding
 namespace. `draw.bind` substitutes the projected `data`, `x`, `y` or `value`

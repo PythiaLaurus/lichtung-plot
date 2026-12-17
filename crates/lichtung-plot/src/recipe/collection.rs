@@ -185,6 +185,18 @@ impl Rectangle {
         BooleanValues::nullable(name, values).with_source(self.origin.clone())
     }
 
+    pub(super) fn integer(
+        &self,
+        object: &BindingObject<'_>,
+        name: &str,
+    ) -> Result<crate::data::IntegerValues> {
+        let columns = self.columns(object, super::bindings::Column::integer_values)?;
+        let values = self.flatten(&columns, |column, row| {
+            column.get(row).expect("validated rectangular row").cloned()
+        })?;
+        crate::data::IntegerValues::nullable(name, values)?.with_source(self.origin.clone())
+    }
+
     pub(super) fn records(&self, object: &BindingObject<'_>) -> Result<SourceRows> {
         let columns = self.columns(object, |column, _| column.source_rows())?;
         let values = self.flatten(&columns, |column, row| {
@@ -198,13 +210,11 @@ impl Rectangle {
         object: &BindingObject<'_>,
         name: &str,
         projection: &mut KeyProjection,
+        convert: impl Fn(&super::bindings::Column, &str, &mut KeyProjection) -> Result<CategoryValues>,
     ) -> Result<CategoryValues> {
         let (_, fields) = object.table_fields()?;
         let columns = crate::data::source::collect_source(fields.iter().map(|field| {
-            let values = field
-                .object()
-                .column()?
-                .category_values(field.name(), projection)?;
+            let values = convert(field.object().column()?, field.name(), projection)?;
             self.check_rows(values.len())?;
             Ok(values)
         }))?;
@@ -391,6 +401,15 @@ impl CategoryRequest {
         let Some(item) = group.fields.get(key) else {
             return Ok(None);
         };
+        if Self::is_generated(group, item)? {
+            return Ok(Some(Self::Generated));
+        }
+        group
+            .optional(key, BindingValueType::Category)
+            .map(|value| value.map(Box::new).map(Self::Bound))
+    }
+
+    fn is_generated(group: &Group<'_, '_>, item: &Item) -> Result<bool> {
         if item.get("generated").is_some() {
             if !group.has_generated_columns() {
                 return Err(invalid(
@@ -401,11 +420,27 @@ impl CategoryRequest {
             if field::<String>(fields, "generated", None)? != "columns" {
                 return Err(invalid("unknown generated category request"));
             }
-            return Ok(Some(Self::Generated));
+            return Ok(true);
         }
-        group
-            .optional(key, BindingValueType::Category)
-            .map(|value| value.map(Box::new).map(Self::Bound))
+        Ok(false)
+    }
+
+    pub(crate) fn panel(group: &mut Group<'_, '_>, key: &str) -> Result<Self> {
+        if let Some(item) = group.fields.get(key) {
+            if Self::is_generated(group, item)? {
+                return Ok(Self::Generated);
+            }
+        }
+        Ok(Self::Bound(Box::new(
+            group.panel_field(key, BindingValueType::Key)?,
+        )))
+    }
+
+    pub(crate) fn panel_values(&self, resolver: &mut Resolver<'_>) -> Result<CategoryValues> {
+        match self {
+            Self::Bound(binding) => binding.key_category(resolver),
+            Self::Generated => resolver.generated_categories(),
+        }
     }
 
     pub(crate) fn category(&self, resolver: &mut Resolver<'_>) -> Result<CategoryValues> {
