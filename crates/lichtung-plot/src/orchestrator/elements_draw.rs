@@ -590,12 +590,11 @@ impl AuthoredElementsSnapshot {
         constraint: Option<crate::layout::RootRequest>,
         parent_theme: Option<&crate::Theme>,
     ) -> Result<StandaloneOutput> {
-        use crate::composition::FixedSource;
         use crate::elements::{ElementSnapshot, LayerDeclaration};
         use placement::Installation;
         use std::borrow::Cow;
 
-        let (snapshot, mut installation) = match input {
+        let (snapshot, installation) = match input {
             StandaloneInput::Detached(snapshot) => (Some(*snapshot), None),
             StandaloneInput::Frozen(host) => (
                 None,
@@ -642,25 +641,11 @@ impl AuthoredElementsSnapshot {
                     installation,
                 );
             }
-            let mut owned = match snapshot {
+            let owned = match snapshot {
                 Some(snapshot) => crate::canvas::panel_host(snapshot, false)?,
                 None => host.expect("installed host").clone(),
             };
-            if let Some(theme) = parent_theme {
-                owned.payload_mut().default_theme = Some(Arc::new(theme.clone()));
-            }
-            if let Some(req) = constraint {
-                owned.set_sizing_request(req);
-            }
-            if let Some(capture) = installation.as_mut().and_then(|site| site.capture.as_mut()) {
-                return super::lifecycle::place_trained_panel(&owned, capture);
-            }
-            let scene = crate::orchestrator::render_scene(
-                crate::orchestrator::root::RootSource::Plot(&owned),
-            )?;
-            return Ok(StandaloneOutput::Frozen(FixedSource::frozen(
-                crate::Output::new(scene),
-            )));
+            return standalone::train(owned, parent_theme, constraint, installation);
         }
         let mut layer = match snapshot {
             Some(snapshot) => Cow::Owned(snapshot.into_authored_layer()?),
@@ -702,32 +687,13 @@ impl AuthoredElementsSnapshot {
                     "scientific declaration needs a native panel projection; specify projection_from or supply trainable coordinates".into(),
                 ));
             }
-            let mut desc = if let Some(host) = host {
-                let mut trained = host.clone();
-                if let Some(theme) = parent_theme {
-                    trained.payload_mut().default_theme = Some(Arc::new(theme.clone()));
-                }
-                trained
-            } else {
-                let mut drawing =
-                    crate::Drawing::new().add(crate::Layer::from_authored(layer.into_owned()))?;
-                if let Some(theme) = parent_theme {
-                    drawing = drawing.theme(theme.clone());
-                }
-                drawing.into_description()
+            let desc = match host {
+                Some(host) => host.clone(),
+                None => crate::Drawing::new()
+                    .add(crate::Layer::from_authored(layer.into_owned()))?
+                    .into_description(),
             };
-            if let Some(req) = constraint {
-                desc.set_sizing_request(req);
-            }
-            if let Some(capture) = installation.as_mut().and_then(|site| site.capture.as_mut()) {
-                return super::lifecycle::place_trained_panel(&desc, capture);
-            }
-            let scene = crate::orchestrator::render_scene(
-                crate::orchestrator::root::RootSource::Plot(&desc),
-            )?;
-            return Ok(StandaloneOutput::Frozen(FixedSource::frozen(
-                crate::Output::new(scene),
-            )));
+            return standalone::train(desc, parent_theme, constraint, installation);
         }
 
         let resolved_theme = match parent_theme {

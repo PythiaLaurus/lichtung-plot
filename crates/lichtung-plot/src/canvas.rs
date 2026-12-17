@@ -1253,6 +1253,11 @@ fn resolve_appearances(
                         theme
                     }
                 };
+                // A directly mounted Layer or Element has no panel paper.
+                // Only the enclosing Canvas supplies a background.
+                if plot.panel_root.is_some() {
+                    theme.surfaces.plot_panel = crate::Color::TRANSPARENT;
+                }
                 theme.text_layouts = plot.text_layouts().clone();
                 theme.apply_text_defaults(plot.kind());
                 Ok(theme)

@@ -1,4 +1,4 @@
-//! Join one frozen supplier axis to a new Layer's own Drawing domain.
+//! Train an independent scientific placement, optionally borrowing one axis.
 use crate::coordinates::AxisScale;
 use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind};
 use crate::elements::projection::{CategoryProjectionMetadata, SelectedAxisBehavior};
@@ -7,6 +7,34 @@ use crate::layout::{AxisSide, FrozenProjectionAxis};
 use crate::orchestrator::registration::PrimaryInput;
 use crate::theme::ResolvedTheme;
 use crate::{Drawing, Error, Layer, Result};
+
+/// The private Drawing supplies a coordinate system, never a sheet of paper.
+/// Use only the destination's component theme, even when preparation happens
+/// inside a different construction context.
+pub(super) fn train(
+    mut host: crate::builder::PlotDescription,
+    parent_theme: Option<&crate::Theme>,
+    constraint: Option<crate::layout::RootRequest>,
+    mut installation: Option<super::placement::Installation<'_>>,
+) -> Result<super::StandaloneOutput> {
+    let mut theme = parent_theme
+        .cloned()
+        .unwrap_or_else(crate::Theme::publication);
+    theme.surfaces.canvas_root = crate::Color::TRANSPARENT;
+    theme.surfaces.plot_panel = crate::Color::TRANSPARENT;
+    host.payload_mut().default_theme = Some(std::sync::Arc::new(theme));
+    if let Some(req) = constraint {
+        host.set_sizing_request(req);
+    }
+    if let Some(capture) = installation.as_mut().and_then(|site| site.capture.as_mut()) {
+        return crate::orchestrator::lifecycle::place_trained_panel(&host, capture);
+    }
+    let scene =
+        crate::orchestrator::render_scene(crate::orchestrator::root::RootSource::Plot(&host))?;
+    Ok(super::StandaloneOutput::Frozen(
+        crate::composition::FixedSource::frozen(crate::Output::new(scene)),
+    ))
+}
 
 pub(super) fn prepare_single_axis(
     layer: std::borrow::Cow<'_, AuthoredLayer>,

@@ -5073,7 +5073,10 @@ values and alpha. It uses the same `Drawing` domain in a grid or free panel,
 a floating placement and final composition. Only visible, range-included
 data components of the inherited or explicit transform train these axes.
 An explicit local transform keeps local units; an `ImageAsset` keeps its
-own viewport.
+own viewport. When placing an `Element` or `Layer`, the private training
+Drawing contributes no root or panel paper. Gaps between marks and transparent
+pixels reveal the underlying paint. Placing a complete `Drawing` instead
+retains its own configured surfaces.
 
 Row and group custom builders use the same declared training coordinates as
 other marks. Selecting a domain never invokes the builder or inspects its output.

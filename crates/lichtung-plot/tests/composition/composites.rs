@@ -1759,8 +1759,11 @@ fn pixel_extent_trains_with_or_without_a_layer() -> lichtung_plot::Result<()> {
         .size(420, 200)
         .panel_placement(Placement::boxed(Layer::new([mark.clone()]), frame)?)?
         .render_for_picking()?;
-    let copy = image(420, 200, [255; 4]).compose([Placement::boxed(mark, frame)?])?;
-    for pixels in [grid.pixels()?, placed.output().pixels()?, copy.pixels()?] {
+    let paper = [17, 119, 65, 255];
+    let copy = image(420, 200, paper).compose([Placement::boxed(mark, frame)?])?;
+    let composite = copy.pixels()?;
+    assert_eq!(sample(&composite, 365., 145.), paper);
+    for pixels in [grid.pixels()?, placed.output().pixels()?, composite] {
         assert_eq!(sample(&pixels, 55., 55.), red);
         assert_eq!(sample(&pixels, 55., 145.), blue);
     }
