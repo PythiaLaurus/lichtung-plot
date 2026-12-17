@@ -17,7 +17,7 @@ pub(super) fn observe_arranged_chrome(
 ) -> Result<(), Error> {
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
     for child in &plan.children {
-        round.observe_box(plan.cells[child.slot.0])?;
+        round.observe_box(child.cell)?;
         for strip in &child.strips {
             geometry.text(strip.text.placement, &strip.text.plan, None)?;
         }

@@ -7,7 +7,7 @@ use super::plan::{MeasuredOwnedPlan, MeasuredRootContent};
 #[cfg(test)]
 use super::registration::PlotOccurrenceId;
 use super::registration::RowSelection;
-use super::root::{GridSlot, PreparedFacetTopology, Root};
+use super::root::{PreparedFacetTopology, Root};
 #[cfg(test)]
 use crate::builder::Plot;
 use crate::builder::PlotDescription;
@@ -278,7 +278,6 @@ pub(crate) fn prepare_discrete_guide(
 pub(crate) struct OwnedFacetPlan {
     owner: crate::layout::PanelPath,
     grid: crate::layout::PixelRect,
-    cells: Vec<crate::layout::PixelRect>,
     shared_axis_origin: (f64, f64),
     children: Vec<OwnedFacetChild>,
     shared_titles: Vec<rendering::SharedTitle>,
@@ -286,7 +285,7 @@ pub(crate) struct OwnedFacetPlan {
 }
 
 pub(super) struct OwnedFacetChild {
-    slot: GridSlot,
+    cell: crate::layout::PixelRect,
     plot: std::sync::Arc<crate::decorations::plan::MeasuredPlotPlan>,
     strips: Vec<rendering::FacetStripText>,
     strip_layer: String,
@@ -372,7 +371,7 @@ impl OwnedFacetPlan {
                 &child.plot,
                 &[],
                 registered.source,
-                Rect::from_panel(self.cells[child.slot.0], height)?,
+                Rect::from_panel(child.cell, height)?,
                 height,
             )?;
             if index != 0 || self.parent_guide.is_none() {
@@ -746,7 +745,7 @@ impl OwnedFacetPlan {
                     children,
                     content_sizing,
                 )?;
-                let (mut children, grid) = match measured {
+                let mut children = match measured {
                     FitOutcome::Measured(value) => value,
                     FitOutcome::Miss(failure) => {
                         round.record_failure(failure)?;
@@ -765,8 +764,8 @@ impl OwnedFacetPlan {
                 }
                 let mut strip_text = Vec::new();
                 crate::render::backend::reserve_text_records(&mut strip_text, panels.len())?;
-                for (index, (slot, _)) in panels.iter().enumerate() {
-                    let registered = &root.plots[children[index].plot.plot_id.slot];
+                for child in &children {
+                    let registered = &root.plots[child.plot.plot_id.slot];
                     strip_text.push(rendering::plan_facet_strip(
                         registered.source,
                         registered
@@ -776,7 +775,7 @@ impl OwnedFacetPlan {
                             .as_ref()
                             .expect("prepared facet occurrence"),
                         &registered.scope.address,
-                        grid.cells[slot.0],
+                        child.cell,
                         theme,
                     )?);
                 }
@@ -877,7 +876,6 @@ impl OwnedFacetPlan {
                 let plan = Self {
                     owner: topology.owner.clone(),
                     grid: outer,
-                    cells: grid.cells,
                     shared_axis_origin,
                     children,
                     shared_titles: shared_axis_text,

@@ -35,6 +35,7 @@ pub(super) struct ContentSizing<'a, 'src> {
 }
 
 pub(super) struct GridAssignment {
+    /// In producer order, never indexed by physical GridSlot.
     pub cells: Vec<PixelRect>,
     pub size: (f64, f64),
 }
@@ -140,8 +141,7 @@ fn measure(
             "facet Grid has invalid shape or intrinsic ownership".into(),
         ));
     }
-    let count = rows
-        .checked_mul(columns)
+    rows.checked_mul(columns)
         .ok_or_else(|| Error::Render("facet Grid topology overflowed".into()))?;
     theme.text.prepared_font_environment()?;
     let mut column_insets = Vec::new();
@@ -503,18 +503,19 @@ fn measure(
         }
     }
     let mut cells = Vec::new();
-    crate::data::source::reserve_source(&mut cells, count)?;
-
-    for &top in &y_positions {
-        for (&left, &width) in x_positions.iter().zip(&columns) {
-            let row = cells.len() / columns.len();
-            cells.push(PixelRect::new(
-                pixels(left),
-                pixels(checked(i128::from(left) + i128::from(width))?),
-                pixels(checked(i128::from(top) - i128::from(rows[row]))?),
-                pixels(top),
-            ));
-        }
+    crate::data::source::reserve_source(&mut cells, panels.len())?;
+    for (slot, _) in panels {
+        crate::operation::check()?;
+        let column = slot.0 % columns.len();
+        let row = slot.0 / columns.len();
+        let left = x_positions[column];
+        let top = y_positions[row];
+        cells.push(PixelRect::new(
+            pixels(left),
+            pixels(checked(i128::from(left) + i128::from(columns[column]))?),
+            pixels(checked(i128::from(top) - i128::from(rows[row]))?),
+            pixels(top),
+        ));
     }
     Ok(FitOutcome::Measured(Measurement::Complete(
         GridAssignment {

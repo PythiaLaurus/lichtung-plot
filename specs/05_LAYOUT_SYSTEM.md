@@ -57,7 +57,11 @@ nested Canvas. The anchor owns the Plot frame, headings, shared axis titles
 and parent guide. Its native facet grid allocates space within that frame
 using the resolved parent theme chain. Each observed cell owns its plot area,
 axes, strip and marks. Empty crosses retain their position without a producer,
-projection or selectable occurrence. Fixed and free axes are trained by this
+projection or selectable occurrence. Probe and assigned rectangles follow
+occupied producer order; derive their positions from the physical row and
+column tracks, and retain only the occupied rectangles for replay. Grid
+storage scales with occupied cells plus rows and columns, not their product.
+Fixed and free axes are trained by this
 partition on the selected rows of one source. A Canvas level with such a
 direct child cannot request `CanvasLegendPolicy::Shared` or
 `CanvasCategoryLabels::FirstColumnPerRow`.

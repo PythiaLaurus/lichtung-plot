@@ -251,10 +251,7 @@ pub(super) fn native_parent(
     scope: &crate::layout::fit::FitScope,
     children: &mut crate::decorations::plan::children::ChildPlans,
     content_sizing: bool,
-) -> Result<
-    crate::layout::fit::FitOutcome<(Vec<super::OwnedFacetChild>, super::tracks::GridAssignment)>,
-    Error,
-> {
+) -> Result<crate::layout::fit::FitOutcome<Vec<super::OwnedFacetChild>>, Error> {
     use crate::layout::fit::{self, FitOutcome};
     let (rows, columns) = shape;
     theme.text.prepared_font_environment()?;
@@ -281,7 +278,7 @@ pub(super) fn native_parent(
                 .as_ref()
                 .expect("prepared facet occurrence"),
             theme,
-            probe_cells[slot.0],
+            probe_cells[index],
             &scope.child(AddressRole::FacetCell, index)?,
         )
         .map_err(fit::PlanError::into_error)?;
@@ -329,11 +326,11 @@ pub(super) fn native_parent(
             )
         })
         .transpose()?;
-    for (index, (slot, id)) in panels.iter().enumerate() {
+    for (index, (_, id)) in panels.iter().enumerate() {
         let factory = root.plot_assignment_factory(measurement, id)?;
         let registered = root.plot(id)?;
         let domain_address = &registered.scope.address;
-        let cell = grid.cells[slot.0];
+        let cell = grid.cells[index];
         let assignment = factory.assign(
             PlotAllocationInputs {
                 dimensions: PlotMeasureDimensions {
@@ -365,7 +362,7 @@ pub(super) fn native_parent(
             if let FitOutcome::Miss(reason) = crate::decorations::plan::check_assigned_body(
                 &context,
                 &probes[index],
-                probe_cells[slot.0],
+                probe_cells[index],
                 cell,
                 theme,
                 &body_scope,
@@ -449,7 +446,6 @@ pub(super) fn native_parent(
         if result.legend.is_some() {
             legend_owner = false;
         }
-        let cell = grid.cells[slot.0];
         let requirement =
             match fit::outcome(super::rendering::strip_requirement(
                 result.result.axes.as_ref().ok_or_else(|| {
@@ -499,7 +495,7 @@ pub(super) fn native_parent(
             )?;
         }
         panel_plans.push(super::OwnedFacetChild {
-            slot: *slot,
+            cell,
             plot: result,
             strips: Vec::new(),
             strip_layer: String::new(),
@@ -509,7 +505,7 @@ pub(super) fn native_parent(
     if let Some(failure) = child_miss {
         return Ok(FitOutcome::Miss(failure));
     }
-    Ok(FitOutcome::Measured((panel_plans, grid)))
+    Ok(FitOutcome::Measured(panel_plans))
 }
 
 pub(super) fn feedback_domains(
