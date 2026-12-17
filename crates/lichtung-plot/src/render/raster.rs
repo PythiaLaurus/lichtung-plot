@@ -108,7 +108,7 @@ impl RasterImage {
     }
 }
 
-fn parse_svg_transform_attr(raw: &str) -> Result<Affine2D> {
+pub(crate) fn parse_svg_transform_attr(raw: &str) -> Result<Affine2D> {
     let mut acc = Affine2D::identity();
     for token in svgtypes::TransformListParser::from(raw) {
         let token = token.map_err(|error| {
@@ -130,7 +130,7 @@ fn parse_svg_transform_attr(raw: &str) -> Result<Affine2D> {
     Ok(acc)
 }
 
-fn parse_svg_viewport_transform(node: roxmltree::Node<'_, '_>) -> Result<Affine2D> {
+pub(crate) fn parse_svg_viewport_transform(node: roxmltree::Node<'_, '_>) -> Result<Affine2D> {
     let x = node
         .attribute("x")
         .and_then(|v| v.parse::<f64>().ok())

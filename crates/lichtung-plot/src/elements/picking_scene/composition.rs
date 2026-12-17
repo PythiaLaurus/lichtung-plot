@@ -1,7 +1,7 @@
 //! Splice closed pick ranges at the same physical cuts as publication.
 use super::{
-    assign_op_orders, rect_to_krect, PickClipKind, PickGroup, PickImageSource, PickLeaf,
-    PickLeafGeom, PickNode, PickScene, PickSceneBuilder, PickSceneInner,
+    assign_op_orders, rect_to_krect, PickClipKind, PickGroup, PickNode, PickScene,
+    PickSceneBuilder, PickSceneInner,
 };
 use crate::composition::{FrozenBase, FrozenComposition, FrozenPlacement};
 use crate::layout::fit::reserve_growth;
@@ -11,6 +11,8 @@ use crate::style::{BlendMode, Isolation};
 use crate::{Error, Result};
 use kurbo::Affine;
 use std::sync::Arc;
+
+mod sealed;
 
 type Position = (usize, usize);
 const END: Position = (4, 0);
@@ -77,30 +79,12 @@ impl PickScene {
                     // A sealed base owns no hits. Only the portions in front
                     // of an insertion can affect the new owners.
                     if let FrozenBase::Native(output) = &plan.base {
-                        let bytes = output
+                        let outline = output
                             .scene()
                             .native_outline_source()?
                             .closed_outline(output.scene().size(), cursor..cut)?;
-                        let tree =
-                            resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default())
-                                .map_err(|error| {
-                                    Error::Render(format!("sealed pick range: {error}").into())
-                                })?;
                         let bounds = translate.transform_rect_bbox(rect_to_krect(plan.original));
-                        reserve_growth(&mut roots, 1, "composition pick ranges")?;
-                        roots.push(PickNode::Leaf(Box::new(PickLeaf {
-                            op_order: 0,
-                            owner: None,
-                            bounds,
-                            geom: PickLeafGeom::Image {
-                                x: bounds.x0,
-                                y: bounds.y0,
-                                w: bounds.width(),
-                                h: bounds.height(),
-                                inv_transform: None,
-                                source: PickImageSource::Sealed(Box::new(tree)),
-                            },
-                        })));
+                        sealed::append(&mut roots, &outline, bounds)?;
                     }
                 }
                 cursor = cut;

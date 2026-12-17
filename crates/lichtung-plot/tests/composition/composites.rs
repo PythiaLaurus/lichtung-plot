@@ -287,6 +287,67 @@ fn nested_boundaries_restore_only_the_common_mounts() -> lichtung_plot::Result<(
 }
 
 #[test]
+fn sealed_inset_clips_same_gap_placements_and_occludes_them_after_expansion(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{composition::CompositionPlan, layout::LayoutRect, Color, Element};
+    let chart = Plot::scatter(
+        NumericValues::new("x", [0.3, 0.5, 0.7]),
+        NumericValues::new("y", [0.6, 0.5, 0.4]),
+    )
+    .x_limits(0., 1.)
+    .y_limits(0., 1.)
+    .point_alpha(1.)?;
+    let parent = chart
+        .clone()
+        .inset(chart, LayoutRect::fraction(0.21, 0.27, 0.56, 0.63)?)?;
+    let mut page = Canvas::free().size(1200, 890);
+    let child = page
+        .place_panel_at(parent, LayoutRect::fraction(0.08, 0.07, 0.83, 0.81)?)?
+        .inset(0);
+    let base = page.render()?;
+    let report = base.layout_report()?;
+    let clip = report.rect(&RectRef::panel(&child))?;
+    let cut = report
+        .boundaries()
+        .iter()
+        .find(|gap| {
+            gap.owner() == &child
+                && gap
+                    .ahead()
+                    .is_some_and(|batch| batch.role() == PaintRole::Primary)
+        })
+        .unwrap();
+    let flood = |color| -> lichtung_plot::Result<_> {
+        let block = Element::rect(0., 0., 1500., 1200.)?
+            .fill_paint(color)
+            .no_stroke();
+        Ok(Placement::at(block, (-80., -25.))?.at_boundary(cut.clone()))
+    };
+    let plan = CompositionPlan::new(&base, [flood(Color::rgb(22, 25, 75))?])?.then_with_options(
+        [
+            flood(Color::rgb(24, 156, 90))?,
+            Placement::at(image(10, 10, [255; 4]), (-60., -35.))?,
+        ],
+        ComposeOptions {
+            expand_canvas: true,
+        },
+    )?;
+    let frame = plan.render_for_picking()?;
+    let (x, y) = frame.project_in(&child, (0.5, 0.5))?.unwrap();
+    for dx in [-2., 0., 2.] {
+        assert!(
+            frame.hit_test((x + dx, y))?.is_empty(),
+            "sealed foreground at {dx}"
+        );
+    }
+    let hits = frame.hit_test((x + 15., y))?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].placement_index(), Some(1));
+    assert!(frame.hit_test((clip.left() + 55., y))?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn unknown_svg_ink_needs_the_final_union_of_visible_placements() -> lichtung_plot::Result<()> {
     let base = image(40, 30, [255; 4]);
     let blur = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="14"><defs><filter id="blur"><feGaussianBlur stdDeviation="2"/></filter></defs><circle cx="9" cy="7" r="4" filter="url(#blur)"/></svg>"#)?;
