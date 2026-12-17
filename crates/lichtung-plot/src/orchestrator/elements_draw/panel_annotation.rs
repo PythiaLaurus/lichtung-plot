@@ -92,7 +92,7 @@ pub(crate) struct Batch {
 
 #[derive(Debug)]
 pub(crate) struct Command {
-    pub(crate) slot: usize,
+    pub(crate) index: usize,
     ops: Vec<DrawOp>,
     size: f64,
 }
@@ -113,7 +113,7 @@ impl Command {
 impl Batch {
     pub(super) fn select(
         &mut self,
-        slot: usize,
+        index: usize,
         visible: bool,
         element: &Element,
         theme: &TextRequestContext<'_, '_>,
@@ -133,7 +133,7 @@ impl Batch {
                             overflow.failure == crate::text::TextFailure::Visible
                         })
                 });
-            let scope = scope.child(crate::layout::AddressRole::Annotation, self.entries.len())?;
+            let scope = scope.child(crate::layout::AddressRole::Annotation, index)?;
             let plan = panel_text::measure(element, theme, &scope)?;
             size = plan.text_plan.style.font_size;
             Some(plan)
@@ -144,7 +144,7 @@ impl Batch {
         self.entries.push((
             plan,
             Command {
-                slot,
+                index,
                 ops: Vec::new(),
                 size,
             },
@@ -152,9 +152,8 @@ impl Batch {
         Ok(self.entries.last().expect("selected annotation").0.as_ref())
     }
 
-    pub(super) fn record(&mut self, slot: usize, ops: Vec<DrawOp>) {
+    pub(super) fn record(&mut self, ops: Vec<DrawOp>) {
         let (_, command) = self.entries.last_mut().expect("selected annotation");
-        debug_assert_eq!(command.slot, slot);
         command.ops = ops;
     }
 
@@ -167,7 +166,7 @@ impl Batch {
     ) -> Result<Vec<Command>, PlanError> {
         // Metric targets use the original declaration index, even after moves.
         self.entries
-            .sort_unstable_by_key(|(_, command)| command.slot);
+            .sort_unstable_by_key(|(_, command)| command.index);
         fit::reserve(plans, self.entries.len(), "panel annotation geometry")?;
         let mut commands = Vec::new();
         fit::reserve(

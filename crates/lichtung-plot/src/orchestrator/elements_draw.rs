@@ -282,7 +282,7 @@ impl AuthoredElementsSnapshot {
             .with_secondary_temporal(host_context.map(|ctx| &ctx.registered.secondary_temporal));
         let panel_clip = projection.panel_box();
         let root_clip = PixelRect::new(0.0, root_size.0, 0.0, root_size.1);
-        let ordered_entries = ordered_added_layer_entries(source);
+        let ordered_entries = ordered_added_layer_entries(source)?;
         let mut before_primary: Vec<MeasuredAddedOp> = Vec::new();
         let mut after_primary: Vec<MeasuredAddedOp> = Vec::new();
         let capturing_picks = operation.is_some_and(|o| o.pick_collector.is_some());
@@ -341,8 +341,13 @@ impl AuthoredElementsSnapshot {
             }
         }
         lines.gaps = path_text::gap::prepare(source, owner, &lines, &frame, request, scope)?;
-        for (entry, is_before) in ordered_entries {
-            let target_items = if is_before {
+        for OrderedEntry {
+            entry,
+            before_primary: behind,
+            note_index,
+        } in ordered_entries
+        {
+            let target_items = if behind {
                 &mut before_primary
             } else {
                 &mut after_primary
@@ -421,8 +426,9 @@ impl AuthoredElementsSnapshot {
                 pick_ref
             };
             let placed = if let Some(element) = annotation {
-                target_items.push(MeasuredAddedOp::PanelNote(entry.slot));
-                notes.select(entry.slot, layer.visible, element, request, scope)?
+                let index = note_index.expect("declaration is a panel note");
+                target_items.push(MeasuredAddedOp::PanelNote(index));
+                notes.select(index, layer.visible, element, request, scope)?
             } else {
                 None
             };
@@ -505,7 +511,7 @@ impl AuthoredElementsSnapshot {
             }
             emit_res?;
             if annotation.is_some() {
-                notes.record(entry.slot, layer_ops);
+                notes.record(layer_ops);
             } else if !layer_ops.is_empty() {
                 target_items.push(MeasuredAddedOp::Authored(layer_ops));
             }
@@ -1333,32 +1339,58 @@ pub(crate) fn layer_uses_data_bindings(layer: &AuthoredLayer) -> bool {
             .any(|el| element_uses_data_space(el, layer.transform.as_ref()))
 }
 
-fn ordered_added_layer_entries(
-    source: &PlotDescription,
-) -> Vec<(&crate::builder::AddedLayerEntry, bool)> {
+struct OrderedEntry<'a> {
+    entry: &'a crate::builder::AddedLayerEntry,
+    before_primary: bool,
+    // Declaration ordinal among notes, independent of sparse attachment slots.
+    note_index: Option<usize>,
+}
+
+fn ordered_added_layer_entries(source: &PlotDescription) -> Result<Vec<OrderedEntry<'_>>> {
     let added = source.added_layers_spec();
-    let draw_order = source.layer_draw_order_spec();
-    let primary_pos = draw_order
-        .iter()
-        .position(|&s| s == crate::elements::LayerSlot::Primary);
-    if draw_order.is_empty() {
-        return added.iter().map(|e| (e, false)).collect();
+    let order = source.layer_draw_order_spec();
+    let mut list = Vec::new();
+    fit::reserve(&mut list, added.len(), "added layer order")?;
+    let mut pending = std::collections::HashMap::new();
+    pending
+        .try_reserve(added.len())
+        .map_err(|_| Error::Render("added layer order index allocation failed".into()))?;
+    let mut next_note = 0;
+    for entry in added {
+        crate::operation::check()?;
+        let note_index = entry
+            .as_authored()
+            .and_then(AuthoredLayer::panel_annotation)
+            .map(|_| {
+                let index = next_note;
+                next_note += 1;
+                index
+            });
+        pending.insert(
+            entry.slot,
+            OrderedEntry {
+                entry,
+                before_primary: false,
+                note_index,
+            },
+        );
     }
-    let mut list = Vec::with_capacity(added.len());
-    for (pos, &slot) in draw_order.iter().enumerate() {
-        if let crate::elements::LayerSlot::Added(s) = slot {
-            if let Some(entry) = added.iter().find(|e| e.slot == s) {
-                let before = primary_pos.is_some_and(|pp| pos < pp);
-                list.push((entry, before));
+    let mut before_primary = order.contains(&LayerSlot::Primary);
+    for slot in order {
+        match slot {
+            LayerSlot::Primary => before_primary = false,
+            LayerSlot::Added(slot) => {
+                if let Some(mut item) = pending.remove(slot) {
+                    item.before_primary = before_primary;
+                    list.push(item);
+                }
             }
         }
     }
-    for entry in added {
-        if !list.iter().any(|(e, _)| e.slot == entry.slot) {
-            list.push((entry, false));
-        }
+    if !pending.is_empty() {
+        list.extend(added.iter().filter_map(|e| pending.remove(&e.slot)));
     }
-    list
+    Ok(list)
 }
 
 /// The viewport is a placement only for one local root on an axisless
@@ -1918,7 +1950,7 @@ pub(crate) fn collect_plot_authored_layer_text_requirements(
     if source.added_layers_spec().is_empty() {
         return Ok(());
     }
-    let ordered = ordered_added_layer_entries(source);
+    let ordered = ordered_added_layer_entries(source)?;
     let is_subpanel_family = matches!(
         kind,
         crate::plots::PlotKind::Marginal | crate::plots::PlotKind::Matrix
@@ -1944,7 +1976,7 @@ pub(crate) fn collect_plot_authored_layer_text_requirements(
     };
     for (index, (facet_cell, active_panel, theme)) in panels.into_iter().enumerate() {
         let members = MemberOverrides::new(source, facet_cell.is_some().then_some(&active_panel));
-        for &(entry, _) in &ordered {
+        for &OrderedEntry { entry, .. } in &ordered {
             let crate::builder::AddedLayerContent::Authored(raw_layer) = &entry.content else {
                 continue;
             };
@@ -3089,14 +3121,14 @@ pub(crate) fn replay_added_ops(
             MeasuredAddedOp::PanelNote(_) => {
                 crate::render::backend::with_clip(backend, annotations.panel_clip, |backend| {
                     for op in run {
-                        let MeasuredAddedOp::PanelNote(slot) = op else {
+                        let MeasuredAddedOp::PanelNote(index) = op else {
                             unreachable!()
                         };
-                        let index = annotations
+                        let command = annotations
                             .text
-                            .binary_search_by_key(slot, |c| c.slot)
+                            .binary_search_by_key(index, |c| c.index)
                             .expect("measured panel annotation");
-                        annotations.text[index].draw(index, backend)?;
+                        annotations.text[command].draw(*index, backend)?;
                     }
                     Ok(())
                 })?;
