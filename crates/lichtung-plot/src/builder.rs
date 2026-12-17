@@ -538,6 +538,14 @@ impl Plot<crate::kind::Any> {
         }
     }
 
+    /// Whether exact family recovery requires a mounted-drawing marker.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn requires_mapped_family(&self) -> bool {
+        let config = &self.description.payload;
+        config.has_mounted_strips() || config.matrix_regions.is_some()
+    }
+
     /// Recover the exact marker of an erased plot without preparing it.
     ///
     /// The requested family must match [`Self::kind`] and the member-editing
@@ -553,8 +561,7 @@ impl Plot<crate::kind::Any> {
                 format!("expected {} plot, got {}", K::KIND.name(), actual.name()).into(),
             ));
         }
-        let config = &self.description.payload;
-        if (config.has_mounted_strips() || config.matrix_regions.is_some()) != K::MAPPED {
+        if self.requires_mapped_family() != K::MAPPED {
             if actual == crate::plots::PlotKind::Matrix {
                 let expected = if K::MAPPED { "Matrix" } else { "MappedMatrix" };
                 return Err(crate::Error::Data(

@@ -1864,15 +1864,9 @@ impl PyFacetedOwner {
         };
         if let Some(side) = bare_side {
             for path in selected.as_deref().expect("selected panels for bare side") {
-                let panel = expected
-                    .as_ref()
-                    .get_panel(path)
+                let count = expected
+                    .secondary_count_at(path, side)
                     .map_err(crate::native_error)?;
-                let count = panel
-                    .secondary_axes()
-                    .into_iter()
-                    .filter(|(_, secondary)| secondary.side() == side)
-                    .count();
                 if count > 1 {
                     return Err(PyValueError::new_err(format!(
                         "ambiguous bare axis side {side:?} in axis_in: {count} secondary axes exist; specify AxisRef.secondary({:?}, index)",
@@ -2139,7 +2133,18 @@ pub(super) fn restore_panel(
     roots: PlotRoots,
     inputs: input::InputRoots,
 ) -> PyResult<Py<PyAny>> {
-    let (class, native) = ordinary_families!(restore_panel_plot, plot);
+    let (class, native) = match plot.kind() {
+        core::plots::PlotKind::Marginal if plot.requires_mapped_family() => {
+            let family = plot
+                .try_into_family::<core::kind::MappedMarginal>()
+                .map_err(crate::native_error)?;
+            (
+                "Marginal",
+                NativePlot::MappedMarginal(input::Config::restored(family)?),
+            )
+        }
+        _ => ordinary_families!(restore_panel_plot, plot),
+    };
     let owner = PyPlotOwner::from_faceted_panel(native, roots, inputs);
     let owner = Py::new(py, owner)?;
     Ok(py

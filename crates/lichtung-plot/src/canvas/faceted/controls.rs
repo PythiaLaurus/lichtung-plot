@@ -120,6 +120,33 @@ impl PanelEdits {
 }
 
 impl Faceted {
+    /// Resolve a Python shorthand side on the same scientific child as axis_in.
+    #[doc(hidden)]
+    pub fn secondary_count_at(
+        &self,
+        path: &PanelPath,
+        side: crate::coordinates::AxisSide,
+    ) -> Result<usize> {
+        let (root, local) = path
+            .split_facet()
+            .ok_or_else(|| Error::Data("expected facet path".into()))?;
+        let plot = self
+            .canvas
+            .placements
+            .plot(self.index(&root)?)
+            .expect("occupied facet");
+        let child = if local.is_root() {
+            plot
+        } else {
+            region(plot, &local)?.plot
+        };
+        Ok(child
+            .secondary_axes_spec()
+            .iter()
+            .filter(|axis| axis.side() == side)
+            .count())
+    }
+
     // Only explicit regional paths descend. Whole-facet controls and retained
     // empty crossings are handled by the ordinary facet selectors.
     pub(super) fn edit_regions(
