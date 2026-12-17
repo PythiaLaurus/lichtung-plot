@@ -69,6 +69,24 @@ fn style_application_keeps_target_values_prose_units_windows_and_layer_geometry(
 }
 
 #[test]
+fn guide_local_width_cannot_style_an_unrelated_segment_at_the_same_slot(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::{Element, ElementEdit, ElementQuery, LayerSlot};
+    let base = Plot::line(series("x", [1., 2., 3.]), series("y", [2., 1., 3.]));
+    let source = base.clone().guide(GuideSpec::vertical(2.));
+    let layer = source.element_ref(LayerSlot::Added(0))?;
+    let leaf = source.element_ref(ElementQuery::children(&layer))?;
+    // A fractional f64 edit is a local override, not a rounded GuideStyle.
+    let edited = source.edit_elements([leaf], [ElementEdit::line_width(3.1)?])?;
+    let other = base
+        .add(Element::segment(1., 1., 2., 2.)?)?
+        .guide(GuideSpec::vertical(1.5));
+    let style = edited.get_recipe()?.style()?;
+    assert!(other.apply_style(&style).is_err());
+    Ok(())
+}
+
+#[test]
 fn path_label_style_keeps_the_receivers_guide_and_member_edits() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         elements::{ElementEdit, ElementKind, ElementQuery, LayerSlot, Path2D},

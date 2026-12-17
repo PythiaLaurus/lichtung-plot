@@ -1515,6 +1515,12 @@ a rendered mark. A native Element or Layer in a Canvas grid panel uses
 the same rules in the panel's Drawing. A bound text column remains an
 input, including when the authored element is its empty template.
 
+Reference guides keep their ordered guide appearance. A separate local
+element override on a guide targets its actual attachment and element path
+with `role="reference_line"` or `role="reference_band"`. Reject a mismatch
+before applying any style: a segment at the same slot cannot receive a
+reference line's width edit.
+
 Direct Style and Full-to-Style projection retain the same structured
 text appearance, including unique fragment styles and compatible fit
 and overflow requests. A text leaf may also specify `visible`, `opacity`,

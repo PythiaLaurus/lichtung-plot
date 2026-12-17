@@ -5384,6 +5384,16 @@ fn find_element_path(
     None
 }
 
+// These authored leaves share editable fields with ordinary geometry or text
+// but cannot exchange their local Style overrides with it.
+fn guarded_style_role(role: ElementRole) -> Option<ElementRole> {
+    matches!(
+        role,
+        ElementRole::PathText | ElementRole::ReferenceLine | ElementRole::ReferenceBand
+    )
+    .then_some(role)
+}
+
 fn instance_to_portable_target(
     desc: &PlotDescription,
     instance: &InstanceId,
@@ -5431,7 +5441,11 @@ fn instance_to_portable_target(
                 }
                 let mut path = Vec::new();
                 if let Some(role) = find_element_path(&layer.elements, instance, &mut path) {
-                    let guard = (style_only && role == ElementRole::PathText).then_some(role);
+                    let guard = if style_only {
+                        guarded_style_role(role)
+                    } else {
+                        None
+                    };
                     return Some((address(), guard, None, path));
                 }
             }
@@ -6819,11 +6833,11 @@ impl PortableSelector {
                     let leaf = entry
                         .as_authored()
                         .and_then(|a| resolve_element_at_path(&a.elements, &self.element_path));
-                    if leaf.is_some_and(|el| el.role() == ElementRole::PathText)
-                        != (self.role == Some(ElementRole::PathText))
-                    {
+                    let target = leaf.and_then(|el| guarded_style_role(el.role()));
+                    if target != self.role {
                         return Err(invalid(format!(
-                            "incompatible path_text role at element_path {:?}",
+                            "incompatible {} role at element_path {:?}",
+                            self.role.or(target).expect("different roles").as_str(),
                             self.element_path
                         )));
                     }
@@ -6832,7 +6846,7 @@ impl PortableSelector {
                         "element_path requires an existing authored attachment",
                     ));
                 }
-                if self.role.is_some_and(|r| r != ElementRole::PathText) || self.side.is_some() {
+                if (self.role.is_some() && self.element_path.is_empty()) || self.side.is_some() {
                     return Err(invalid("role and side require a scientific primary"));
                 }
             }
@@ -7755,7 +7769,7 @@ pub(crate) fn project_style_overrides_from_source(source: &dyn TableLike) -> Res
         if let Some(name) = layer.and_then(|l| l.get("name")).and_then(Item::as_str) {
             selector.layer = LayerAddress::AddedName(name.to_owned());
         }
-        // An override can be the only visual request on a path label.
+        // An override can be the only visual request on a path label or guide.
         // Inspect its declaration, without resolving any geometry.
         if let Some((&first, rest)) = selector.element_path.split_first() {
             let leaf = layer
@@ -7770,8 +7784,21 @@ pub(crate) fn project_style_overrides_from_source(source: &dyn TableLike) -> Res
                         selector.element_path
                     ))
                 })?;
-            if leaf.get("kind").and_then(Item::as_str) == Some(path_text::KIND) {
-                selector.role = Some(ElementRole::PathText);
+            match leaf.get("kind").and_then(Item::as_str) {
+                Some(path_text::KIND) => selector.role = Some(ElementRole::PathText),
+                Some("guide") => {
+                    let guide = leaf
+                        .get("guide")
+                        .ok_or_else(|| invalid("missing guide declaration"))?;
+                    selector.role = Some(
+                        if guide.get("x_band").is_some() || guide.get("y_band").is_some() {
+                            ElementRole::ReferenceBand
+                        } else {
+                            ElementRole::ReferenceLine
+                        },
+                    );
+                }
+                _ => {}
             }
         }
         rows.push(selector, &entry.record, true)?;
