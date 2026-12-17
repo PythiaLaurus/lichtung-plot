@@ -2366,6 +2366,7 @@ impl PlotDescription {
                 self,
                 content.facet_target(),
                 mounted,
+                "panel annotation",
             )?;
         }
         if let Some(name) = content.name() {

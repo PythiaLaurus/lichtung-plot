@@ -379,7 +379,7 @@ impl AuthoredElementsSnapshot {
                 use crate::layout::{MarginalRegion, PanelStep};
                 // The original guide projection on a Marginal is the joint
                 // scatter, not either density strip with a different domain.
-                if !super::layers::guide_matches_facet(guide, facet_cell)
+                if !guide.matches_destination(source, facet_cell)
                     || (raw_layer.facet_target.is_none()
                         && matches!(
                             active_panel.steps().last(),
@@ -8506,7 +8506,11 @@ pub(crate) fn validate_authored_projected_content(
         return Ok(());
     }
     if layer.panel_annotation().is_some() {
-        panel_annotation::check_provider(layer, &captured.panel)?;
+        panel_annotation::check_provider(
+            layer.facet_target.as_ref(),
+            &captured.panel,
+            "panel annotation",
+        )?;
     }
     let row_mask = layer.overlay_row_mask.as_deref();
     let mut numeric_rows_allowed = row_mask.is_none();
@@ -8570,25 +8574,7 @@ pub(crate) fn validate_authored_projected_content(
             }
 
             if let Some(guide) = element.get_guide() {
-                let facet = captured
-                    .panel
-                    .steps()
-                    .iter()
-                    .rev()
-                    .find_map(|step| match step {
-                        crate::layout::PanelStep::Facet(cell) => Some(cell),
-                        _ => None,
-                    });
-                if !super::layers::guide_matches_facet(guide, facet) {
-                    return Err(Error::Data(
-                        format!(
-                            "guide facet key {:?} does not match projection_from panel {:?}",
-                            guide.get_facet(),
-                            captured.panel
-                        )
-                        .into(),
-                    ));
-                }
+                panel_annotation::check_provider(guide.get_target(), &captured.panel, "guide")?;
             }
             let axis_x = effective_transform_axis(eff_tf, 0, &selected.axes[0].axis);
             let axis_y = effective_transform_axis(eff_tf, 1, &selected.axes[1].axis);
@@ -9092,9 +9078,16 @@ impl<'a, 'b> ExternalProjectionCollector<'a, 'b> {
         visit_element_auxiliary_transforms(element, eff_tf, |transform| {
             self.add_transform(transform)
         })?;
+        if let Some(guide) = element.get_guide() {
+            panel_annotation::check_provider(guide.get_target(), &self.captured.panel, "guide")?;
+        }
         if element.get_at().is_some() {
             if let Some(layer) = layer {
-                panel_annotation::check_provider(layer, &self.captured.panel)?;
+                panel_annotation::check_provider(
+                    layer.facet_target.as_ref(),
+                    &self.captured.panel,
+                    "panel annotation",
+                )?;
             }
             let needed = crate::decorations::panel_text::data_axes(element);
             let axes = panel_annotation::axes(layer, element, self.selected.frame_default_axes())?;

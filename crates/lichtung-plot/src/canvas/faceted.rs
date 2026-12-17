@@ -95,7 +95,7 @@ pub struct Faceted {
 pub(super) struct FacetPositions {
     pub(super) slots: HashMap<Arc<FacetCell>, usize>,
     pub(super) cells: Vec<Arc<super::strip::FacetSlot>>,
-    missing_guide: Option<FacetCell>,
+    guide_error: Option<String>,
     pub(super) edits: HashMap<usize, PanelEdits>,
 }
 
@@ -113,8 +113,8 @@ impl FacetPositions {
     }
 
     pub(super) fn validate_targets(&self) -> Result<()> {
-        if let Some(cell) = &self.missing_guide {
-            return Err(Error::Data(format!("guide: unknown facet {cell:?}").into()));
+        if let Some(message) = &self.guide_error {
+            return Err(Error::Data(message.clone().into()));
         }
         Ok(())
     }
@@ -412,40 +412,41 @@ impl Faceted {
 
     /// Install a native guide in the addressed scientific occurrences.
     #[must_use]
-    pub fn guide(mut self, guide: GuideSpec) -> Self {
-        if let Some(cell) = guide.get_facet() {
-            if let Some(&index) = self.positions().slots.get(cell) {
-                self.install_guide(index, guide);
-            } else {
+    pub fn guide(mut self, mut guide: GuideSpec) -> Self {
+        // Resolve every destination before installing any copies. Like other
+        // infallible guide builders, report declaration errors at preparation.
+        let indices = self.annotation_targets(guide.take_target());
+        match indices {
+            Ok(indices) => {
+                for index in indices {
+                    let cell = self.positions().cells[index].cell.as_ref().clone();
+                    self.edit_at(index, |plot, edits| {
+                        edits.annotation_slots.push(plot.payload.next_added_slot);
+                        plot.push_guide(guide.clone().facet(cell));
+                    });
+                }
+            }
+            Err(error) => {
                 let placements = Arc::make_mut(&mut self.canvas.placements);
                 Arc::make_mut(placements.facets.as_mut().expect("facet root"))
-                    .missing_guide
-                    .get_or_insert_with(|| cell.clone());
-            }
-        } else {
-            for index in 0..self.positions().cells.len() {
-                self.install_guide(index, guide.clone());
+                    .guide_error
+                    .get_or_insert_with(|| format!("guide: {error}"));
             }
         }
         self
     }
 
-    fn install_guide(&mut self, index: usize, guide: GuideSpec) {
-        self.edit_at(index, |plot, edits| {
-            edits.annotation_slots.push(plot.payload.next_added_slot);
-            plot.push_guide(guide);
-        });
+    fn annotation_targets(&self, target: Option<ViewTarget>) -> Result<Vec<usize>> {
+        self.targets(target.ok_or_else(|| {
+            Error::Data("faceted annotation requires a facet or explicit target".into())
+        })?)
     }
 
     /// Attach a parent-owned note to each selected plot. Each installation
     /// has its own identity and keeps the exact destination when read back.
     /// Replacing a child preserves the note and its local edits.
     pub fn text_annotation(mut self, mut note: PlotTextAnnotation) -> Result<Self> {
-        let target = note.take_target().ok_or_else(|| {
-            Error::Data("faceted text annotation requires a facet or explicit target".into())
-        })?;
-        let targets = self.targets(target)?;
-        for index in targets {
+        for index in self.annotation_targets(note.take_target())? {
             crate::operation::check()?;
             let cell = self.positions().cells[index].cell.as_ref().clone();
             self.edit_at(index, |plot, edits| {

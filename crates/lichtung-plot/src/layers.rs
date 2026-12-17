@@ -3,7 +3,7 @@
 mod points;
 pub(crate) use points::{PointRoute, SupplementalLayer};
 
-use crate::Error;
+use crate::{elements::ViewTarget, Error};
 
 use crate::style::LinePattern;
 use crate::{CategoryValues, Color, NumericValues};
@@ -192,8 +192,7 @@ pub struct GuideSpec {
     fill: Option<Color>,
     alpha: Option<f64>,
     range_effect: GuideRangeEffect,
-    facet: Option<crate::layout::FacetCell>,
-    target_all: bool,
+    target: Option<ViewTarget>,
 }
 
 impl GuideSpec {
@@ -236,8 +235,7 @@ impl GuideSpec {
             fill: None,
             alpha: None,
             range_effect: GuideRangeEffect::Exclude,
-            facet: None,
-            target_all: false,
+            target: None,
         }
     }
 
@@ -396,33 +394,58 @@ impl GuideSpec {
         Ok(self)
     }
 
-    /// Target one cell. A pair addresses a grid; use [`crate::layout::FacetCell::single`]
-    /// for a tuple-valued raw key. Only [`Self::target_all`] requests broadcast.
+    /// Address one facet; use an explicit single cell for a tuple-valued key.
     #[must_use]
-    pub fn facet(mut self, cell: impl Into<crate::layout::FacetCell>) -> Self {
-        self.facet = Some(cell.into());
-        self.target_all = false;
+    pub fn facet(self, cell: impl Into<crate::layout::FacetCell>) -> Self {
+        self.target(ViewTarget::facet(cell))
+    }
+
+    /// Address one or more plot panels, or broadcast with [`ViewTarget::each`].
+    #[must_use]
+    pub fn target(mut self, target: impl Into<ViewTarget>) -> Self {
+        self.target = Some(target.into());
         self
     }
 
-    /// Broadcast this guide to every facet panel explicitly (`target="all"`).
+    /// The explicit destination, if any.
     #[must_use]
-    pub fn target_all(mut self) -> Self {
-        self.facet = None;
-        self.target_all = true;
-        self
+    pub const fn get_target(&self) -> Option<&ViewTarget> {
+        self.target.as_ref()
     }
 
-    /// Borrow the exact target cell, if restricted to one facet panel.
+    /// The original key when the guide was addressed with [`Self::facet`].
     #[must_use]
     pub const fn get_facet(&self) -> Option<&crate::layout::FacetCell> {
-        self.facet.as_ref()
+        match self.get_target() {
+            Some(ViewTarget::Facet(cell)) => Some(cell),
+            _ => None,
+        }
     }
 
-    /// Whether this guide explicitly broadcasts to all facet panels.
-    #[must_use]
-    pub const fn is_target_all(&self) -> bool {
-        self.target_all
+    pub(crate) fn take_target(&mut self) -> Option<ViewTarget> {
+        self.target.take()
+    }
+
+    pub(crate) fn matches_destination(
+        &self,
+        source: &crate::builder::PlotDescription,
+        facet: Option<&crate::layout::FacetCell>,
+    ) -> bool {
+        self.get_target()
+            .is_none_or(|target| target.matches_annotation(source, facet))
+    }
+
+    /// Validate the destination against the current declaration without rendering.
+    pub fn validate_target<K: crate::kind::Marker>(
+        &self,
+        host: &crate::Plot<K>,
+    ) -> crate::Result<()> {
+        crate::elements::overlay::validate_annotation_target(
+            host.description(),
+            self.get_target(),
+            None,
+            "guide",
+        )
     }
 
     /// The explicitly supplied band fill color, if any.

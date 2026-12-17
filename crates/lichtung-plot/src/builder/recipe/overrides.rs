@@ -1933,8 +1933,8 @@ fn capture_element(
     match &el.kind {
         ElementKind::Guide { guide } => {
             // Never turn an unexportable facet selector into a broadcast.
-            if let Some(cell) = guide.get_facet() {
-                cell.check_portable().map_err(|e| e.with_prefix(path))?;
+            if let Some(target) = guide.get_target() {
+                target.check_portable().map_err(|e| e.with_prefix(path))?;
             }
             t.insert("kind", Value::from("guide"));
             t.insert("guide", guide.encode());
@@ -3418,6 +3418,23 @@ pub(super) fn read_local_axis_overrides(fields: &dyn TableLike) -> Result<Vec<Lo
         .unwrap_or_default())
 }
 
+impl ViewTarget {
+    fn check_portable(&self) -> Result<()> {
+        match self {
+            Self::Each => {}
+            Self::Facet(cell) => cell.check_portable()?,
+            Self::Members(paths) => {
+                for step in paths.iter().flat_map(PanelPath::steps) {
+                    if let crate::layout::PanelStep::Facet(cell) = step {
+                        cell.check_portable()?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn encode_view_target(vt: &ViewTarget) -> Result<Value> {
     let mut t = InlineTable::new();
     match vt {
@@ -3429,11 +3446,7 @@ pub(super) fn encode_view_target(vt: &ViewTarget) -> Result<Value> {
             t.insert("cell", cell.portable_value()?);
         }
         ViewTarget::Members(panels) => {
-            for step in panels.iter().flat_map(PanelPath::steps) {
-                if let crate::layout::PanelStep::Facet(cell) = step {
-                    cell.check_portable()?;
-                }
-            }
+            vt.check_portable()?;
             t.insert("kind", Value::from("members"));
             t.insert("panels", panels.encode());
         }

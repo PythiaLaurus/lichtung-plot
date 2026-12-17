@@ -642,6 +642,7 @@ impl PlotDescription {
                     self,
                     entry.content.facet_target(),
                     mounted,
+                    "panel annotation",
                 )
                 .map_err(|error| error.with_prefix(&format!("added layer {}", entry.slot)))?;
             }

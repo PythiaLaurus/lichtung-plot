@@ -8828,7 +8828,24 @@
           "type": "object"
         },
         "target": {
-          "const": "all"
+          "anyOf": [
+            {
+              "enum": [
+                "all"
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/PanelPath"
+              },
+              "type": "array"
+            }
+          ]
         },
         "vertical": {
           "$ref": "#/$defs/f64"

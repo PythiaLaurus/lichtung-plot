@@ -9,10 +9,11 @@ use crate::layout::fit::{self, FitScope, PlanError};
 use crate::text::position::{Coordinate, Position};
 
 pub(super) fn check_provider(
-    layer: &AuthoredLayer,
+    target: Option<&crate::elements::ViewTarget>,
     panel: &crate::layout::PanelPath,
+    context: &str,
 ) -> crate::Result<()> {
-    let Some(target) = &layer.facet_target else {
+    let Some(target) = target else {
         return Ok(());
     };
     let facet = panel.steps().iter().rev().find_map(|step| match step {
@@ -21,10 +22,8 @@ pub(super) fn check_provider(
     });
     if !target.matches_plot_panel(facet) {
         return Err(crate::Error::Data(
-            format!(
-                "panel annotation target {target:?} does not match projection_from panel {panel:?}"
-            )
-            .into(),
+            format!("{context} target {target:?} does not match projection_from panel {panel:?}")
+                .into(),
         ));
     }
     Ok(())

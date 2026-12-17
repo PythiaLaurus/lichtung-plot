@@ -224,6 +224,7 @@ impl PlotTextAnnotation {
             host.description(),
             self.get_target(),
             None,
+            "panel annotation",
         )
     }
 

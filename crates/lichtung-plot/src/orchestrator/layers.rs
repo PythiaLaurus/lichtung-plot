@@ -41,25 +41,19 @@ impl PlotDescription {
         }
         // Scale domains and slope ambiguity depend on the actual receiving
         // axes, which are resolved only in the panel's measurement pass.
-        for (index, guide) in self.guides().enumerate() {
-            if let Some(cell) = guide.get_facet() {
-                if let Some(receiving) = mounted {
-                    if receiving != cell {
-                        return Err(Error::Data(format!("guide {index}: target {cell:?} does not match mounted facet {receiving:?}").into()));
-                    }
+        for entry in self.added_layers_spec() {
+            if let Some(guide) = entry.guide() {
+                if guide.get_target().is_none() && entry.content.facet_target().is_some() {
+                    // Explicit overlay placement already validated the receiver.
                     continue;
                 }
-                let spec = self.facet_spec().ok_or_else(|| {
-                    Error::Data(
-                        format!("guide {index}: facet {cell:?} requires a faceted host plot")
-                            .into(),
-                    )
-                })?;
-                crate::elements::overlay::validate_facet_cell_exists(
-                    spec,
-                    cell,
-                    &format!("guide {index}"),
-                )?;
+                crate::elements::overlay::validate_annotation_target(
+                    self,
+                    guide.get_target(),
+                    mounted,
+                    "guide",
+                )
+                .map_err(|error| error.with_prefix(&format!("added layer {}", entry.slot)))?;
             }
         }
 
@@ -86,10 +80,6 @@ impl PlotDescription {
 #[derive(Default)]
 pub(crate) struct GuideSnapshot {
     pub(crate) pieces: Vec<GuidePiece>,
-}
-
-pub(crate) fn guide_matches_facet(guide: &GuideSpec, facet: Option<&FacetCell>) -> bool {
-    guide.get_facet().is_none_or(|target| Some(target) == facet)
 }
 
 impl GuideSnapshot {
