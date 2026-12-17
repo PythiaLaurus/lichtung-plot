@@ -393,7 +393,7 @@ fn nested_reserved_slot_ownership_theme_and_non_coverage() -> crate::Result<()> 
     assert!(!editable.has_free_placements());
 
     let before = preps();
-    editable.place_panel_placement(owned.clone())?;
+    let _ = editable.place_panel_placement(owned.clone())?;
     let out = editable.render()?;
     assert_eq!(preps() - before, 2);
     let report = out.layout_report()?;

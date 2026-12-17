@@ -288,6 +288,7 @@ pub(crate) struct PyPlacement {
     native: Option<Placement>,
     roots: CallbackRoots,
     projection_roots: CallbackRoots,
+    supplier_projection_roots: CallbackRoots,
 }
 
 impl PyPlacement {
@@ -300,6 +301,7 @@ impl PyPlacement {
             native: Some(native),
             roots,
             projection_roots,
+            supplier_projection_roots: Vec::new(),
         }
     }
     pub(super) fn snapshot(&self, py: Python<'_>) -> PyResult<(Placement, CallbackRoots)> {
@@ -312,10 +314,21 @@ impl PyPlacement {
         py: Python<'_>,
     ) -> PyResult<(Placement, CallbackRoots, CallbackRoots)> {
         let native = self.native.as_ref().ok_or_else(cleared_owner)?.clone();
+        let mut projection_roots = clone_roots(py, &self.projection_roots)?;
+        let supplier_projection_roots = clone_roots(py, &self.supplier_projection_roots)?;
+        append_roots(&mut projection_roots, supplier_projection_roots)?;
+        Ok((native, clone_roots(py, &self.roots)?, projection_roots))
+    }
+    pub(super) fn snapshot_canvas(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(Placement, CallbackRoots, CallbackRoots, CallbackRoots)> {
+        let native = self.native.as_ref().ok_or_else(cleared_owner)?.clone();
         Ok((
             native,
             clone_roots(py, &self.roots)?,
             clone_roots(py, &self.projection_roots)?,
+            clone_roots(py, &self.supplier_projection_roots)?,
         ))
     }
 }
@@ -456,7 +469,6 @@ impl PyPlacement {
         if let Some(axis) = y_axis.clone() {
             native = native.y_axis(axis).map_err(crate::native_error)?;
         }
-        let mut projection_roots = captured.projection_roots;
         let mut supplier_output = None;
         if let Some(value) = projection_from {
             let (projection, output) = parse_projection_from(value)?;
@@ -467,18 +479,20 @@ impl PyPlacement {
             native = native.image_rendering(rendering.parse().map_err(crate::native_error)?);
         }
         native.validate().map_err(crate::native_error)?;
+        let mut supplier_projection_roots = Vec::new();
         if let Some(output) = supplier_output {
             let identities = native
                 .external_projection_transform_ids()
                 .map_err(crate::native_error)?;
             let py = asset.py();
-            let roots = output.borrow(py).projection_roots(py, identities.iter())?;
-            append_roots(&mut projection_roots, roots)?;
+            supplier_projection_roots =
+                output.borrow(py).projection_roots(py, identities.iter())?;
         }
         Ok(Self {
             native: Some(native),
             roots: captured.roots,
-            projection_roots,
+            projection_roots: captured.projection_roots,
+            supplier_projection_roots,
         })
     }
 
@@ -521,7 +535,12 @@ impl PyPlacement {
         reason = "PyO3 GC traversal needs its owned visit"
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        for root in self.roots.iter().chain(self.projection_roots.iter()) {
+        for root in self
+            .roots
+            .iter()
+            .chain(self.projection_roots.iter())
+            .chain(self.supplier_projection_roots.iter())
+        {
             visit.call(root)?;
         }
         Ok(())
@@ -534,6 +553,7 @@ impl PyPlacement {
                 owner.native.take(),
                 std::mem::take(&mut owner.roots),
                 std::mem::take(&mut owner.projection_roots),
+                std::mem::take(&mut owner.supplier_projection_roots),
             )
         };
         drop(retired);
