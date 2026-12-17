@@ -6,7 +6,7 @@ use crate::{
     data::{
         self, AxisValues, ComponentPathPart, DataComponentInfo, DataDomainInfo, DataDomainRef,
         DataPayload, DataRole, DataRoleInfo, DataSelector, DataValue, DomainSlot, InstanceId,
-        KeyValues, RawKey, BAR_UNITS,
+        KeyValues, BAR_UNITS,
     },
     elements::{
         ElementQuery, ElementRef, ElementRole, ElementSnapshot, LayerSlot, OccurrenceIdentity,
@@ -158,35 +158,11 @@ impl PlotDescription {
     pub(crate) fn check_panel(&self, steps: &[PanelStep]) -> Result<()> {
         let valid = match steps {
             [] => true,
-            [PanelStep::Facet(cell)] => self.facet_spec().is_some_and(|facet| {
-                if let Some((row, column)) = cell.get_grid() {
-                    facet
-                        .row_values()
-                        .zip(facet.column_values())
-                        .is_some_and(|(rows, columns)| {
-                            // Independently observed row and column levels need
-                            // not form an actual occupied cell in a sparse grid.
-                            (0..rows.len().min(columns.len())).any(|slot| {
-                                rows.key_at(slot).as_ref() == Some(row)
-                                    && columns.key_at(slot).as_ref() == Some(column)
-                            })
-                        })
-                } else if let Some(level) = cell.get_single() {
-                    let single = match (
-                        facet.row_values(),
-                        facet.column_values(),
-                        facet.wrap_values(),
-                    ) {
-                        (Some(values), None, None)
-                        | (None, Some(values), None)
-                        | (None, None, Some(values)) => Some(values),
-                        _ => None,
-                    };
-                    single.is_some_and(|values| has_facet_key(values, level))
-                } else {
-                    false
-                }
-            }),
+            [PanelStep::Facet(cell)] => {
+                cell.require_raw_levels("panel path")?;
+                self.facet_spec()
+                    .is_some_and(|facet| facet.contains_cell(cell))
+            }
             [PanelStep::Matrix(x, y)] => self
                 .matrix_variables()
                 .is_some_and(|variables| variables.get(x).is_ok() && variables.get(y).is_ok()),
@@ -976,16 +952,6 @@ impl<'a> RoleInventory<'a> {
             Some(name),
             vec![domain],
         );
-    }
-}
-
-fn has_facet_key(values: &CategoryValues, key: &RawKey) -> bool {
-    match values.key_values() {
-        KeyValues::Strings(values) => match key {
-            RawKey::String(key) => values.levels().contains(key),
-            _ => false,
-        },
-        KeyValues::Raw(values) => values.levels().contains(key),
     }
 }
 

@@ -42,31 +42,18 @@ impl PlotDescription {
         // Scale domains and slope ambiguity depend on the actual receiving
         // axes, which are resolved only in the panel's measurement pass.
         for (index, guide) in self.guides().enumerate() {
-            if let Some(key) = guide.get_facet() {
-                if let Some(spec) = self.facet_spec() {
-                    let cell = if let crate::data::RawKey::Tuple(parts) = key {
-                        if parts.len() == 2
-                            && spec.row_values().is_some()
-                            && spec.column_values().is_some()
-                        {
-                            crate::layout::FacetCell::grid(parts[0].clone(), parts[1].clone())
-                        } else {
-                            crate::layout::FacetCell::single(key.clone())
-                        }
-                    } else {
-                        crate::layout::FacetCell::single(key.clone())
-                    };
-                    crate::elements::overlay::validate_facet_cell_exists(
-                        spec,
-                        &cell,
-                        &format!("guide {index}"),
-                    )?;
-                } else {
-                    return Err(Error::Data(
-                        format!("guide {index}: facet key {key:?} requires a faceted host plot")
+            if let Some(cell) = guide.get_facet() {
+                let spec = self.facet_spec().ok_or_else(|| {
+                    Error::Data(
+                        format!("guide {index}: facet {cell:?} requires a faceted host plot")
                             .into(),
-                    ));
-                }
+                    )
+                })?;
+                crate::elements::overlay::validate_facet_cell_exists(
+                    spec,
+                    cell,
+                    &format!("guide {index}"),
+                )?;
             }
         }
 
@@ -96,22 +83,7 @@ pub(crate) struct GuideSnapshot {
 }
 
 pub(crate) fn guide_matches_facet(guide: &GuideSpec, facet: Option<&FacetCell>) -> bool {
-    let Some(target) = guide.get_facet() else {
-        return true;
-    };
-    let Some(cell) = facet else {
-        return false;
-    };
-    if let Some(single) = cell.get_single() {
-        return single == target;
-    }
-    if let Some((r, c)) = cell.get_grid() {
-        return matches!(
-            target,
-            crate::data::RawKey::Tuple(parts) if parts.len() == 2 && &parts[0] == r && &parts[1] == c
-        );
-    }
-    false
+    guide.get_facet().is_none_or(|target| Some(target) == facet)
 }
 
 impl GuideSnapshot {

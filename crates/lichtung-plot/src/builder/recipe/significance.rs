@@ -60,17 +60,6 @@ const TARGET_VALUE: &[grammar::Field] = &[
     grammar::optional::<RawKey>("series"),
 ];
 
-const FACET_LEVEL_KEY: &[grammar::Field] = &[grammar::mandatory::<RawKey>("key")];
-
-const FACET_GRID: &[grammar::Field] = &[
-    grammar::mandatory::<RawKey>("row"),
-    grammar::mandatory::<RawKey>("column"),
-];
-
-const FACET_LEVEL: &[grammar::Field] = &[grammar::custom("level", true, |ctx| {
-    grammar::record(ctx, FACET_LEVEL_KEY)
-})];
-
 const TARGET_FIELDS: &[grammar::Field] = &[
     grammar::role("category", false),
     grammar::role("series", false),
@@ -94,7 +83,7 @@ const MARK_FIELDS: &[grammar::Field] = &[
 ];
 
 const FACET_FIELDS: &[grammar::Field] = &[
-    grammar::custom("fixed", false, facet_schema),
+    grammar::optional::<FacetCell>("fixed"),
     grammar::role("values", false),
     grammar::role("wrap", false),
     grammar::role("row", false),
@@ -103,14 +92,14 @@ const FACET_FIELDS: &[grammar::Field] = &[
 
 const FACET_OVERRIDE: &[grammar::Field] = &[
     grammar::mandatory::<usize>("index"),
-    grammar::custom("facet", true, facet_schema),
+    grammar::mandatory::<FacetCell>("facet"),
 ];
 
 const MANUAL_ATTACHED: &[grammar::Field] = &[
     grammar::custom("kind", true, |_| grammar::literal("attached")),
     grammar::custom("target", true, target_schema),
     grammar::mandatory::<SignificanceMark>("mark"),
-    grammar::custom("facet", false, facet_schema),
+    grammar::optional::<FacetCell>("facet"),
 ];
 
 const MANUAL_PAIRWISE: &[grammar::Field] = &[
@@ -118,7 +107,7 @@ const MANUAL_PAIRWISE: &[grammar::Field] = &[
     grammar::custom("left", true, target_schema),
     grammar::custom("right", true, target_schema),
     grammar::mandatory::<SignificanceMark>("mark"),
-    grammar::custom("facet", false, facet_schema),
+    grammar::optional::<FacetCell>("facet"),
 ];
 
 const BATCH_ATTACHED: &[grammar::Field] = &[
@@ -157,14 +146,6 @@ const BATCH_REF: &[grammar::Field] = &[
 
 fn target_schema(ctx: &mut Schema) -> serde_json::Value {
     grammar::record(ctx, TARGET_VALUE)
-}
-
-pub(crate) fn facet_schema(ctx: &mut Schema) -> serde_json::Value {
-    grammar::any_of([
-        ctx.reference::<RawKey>(),
-        grammar::record(ctx, FACET_LEVEL),
-        grammar::record(ctx, FACET_GRID),
-    ])
 }
 
 fn source_variants(
@@ -265,48 +246,6 @@ fn read_target_value(item: &Item) -> Result<SignificanceTarget> {
     } else {
         Ok(SignificanceTarget::category(category))
     }
-}
-
-pub(crate) fn facet_value(facet: &FacetCell) -> Result<Value> {
-    if let Some(level) = facet.get_single() {
-        let value = portable_key(level)?;
-        if value.is_array() || value.is_inline_table() {
-            let mut key = InlineTable::new();
-            key.insert("key", value);
-            let mut fields = InlineTable::new();
-            fields.insert("level", key.into());
-            return Ok(fields.into());
-        }
-        return Ok(value);
-    }
-    let (row, column) = facet.get_grid().expect("actual grid facet");
-    let mut fields = InlineTable::new();
-    fields.insert("row", portable_key(row)?);
-    fields.insert("column", portable_key(column)?);
-    Ok(fields.into())
-}
-
-pub(crate) fn read_facet_value(item: &Item) -> Result<FacetCell> {
-    let key = |item: &Item| {
-        let value = RawKey::decode(item, None)?;
-        portable_key(&value)?;
-        Ok::<_, crate::Error>(value)
-    };
-    if let Some(fields) = item.as_table_like() {
-        if let Some(level) = fields.get("level") {
-            grammar::record_fields(item, FACET_LEVEL)?;
-            let fields = grammar::record_fields(level, FACET_LEVEL_KEY)?;
-            return Ok(FacetCell::single(key(required(fields, "key")?)?));
-        }
-        if fields.contains_key("row") || fields.contains_key("column") {
-            grammar::record_fields(item, FACET_GRID)?;
-            return Ok(FacetCell::grid(
-                key(required(fields, "row")?)?,
-                key(required(fields, "column")?)?,
-            ));
-        }
-    }
-    key(item).map(FacetCell::single)
 }
 
 fn required<'a>(fields: &'a dyn TableLike, name: &str) -> Result<&'a Item> {
@@ -533,7 +472,7 @@ fn read_facets(
     )?;
     if let Some(fixed) = group.fields.get("fixed") {
         table(item, &["fixed"])?;
-        let cell = read_facet_value(fixed)?;
+        let cell = FacetCell::decode(fixed, None)?;
         return Ok(Box::new(move |_| {
             Ok((SignificanceFacetInput::Fixed(cell), None))
         }));
@@ -581,7 +520,7 @@ fn capture_facets(
     match facets {
         SignificanceFacetInput::Unfaceted => return Ok(None),
         SignificanceFacetInput::Fixed(facet) => {
-            fields.insert("fixed", facet_value(facet)?);
+            fields.insert("fixed", facet.portable_value()?);
         }
         SignificanceFacetInput::Values(values) => {
             fields.insert(
@@ -637,7 +576,7 @@ fn manual_value(annotation: &SignificanceAnnotation) -> Result<Value> {
     }
     fields.insert("mark", annotation.mark().encode());
     if let Some(facet) = annotation.facet_cell() {
-        fields.insert("facet", facet_value(facet)?);
+        fields.insert("facet", facet.portable_value()?);
     }
     Ok(fields.into())
 }
@@ -649,7 +588,10 @@ fn read_manual(item: &Item, kind: &str) -> Result<SignificanceAnnotation> {
         grammar::record_fields(item, MANUAL_PAIRWISE)?
     };
     let mark = field(fields, "mark", None)?;
-    let facet = fields.get("facet").map(read_facet_value).transpose()?;
+    let facet = fields
+        .get("facet")
+        .map(|item| FacetCell::decode(item, None))
+        .transpose()?;
     let value = if kind == "attached" {
         let mut annotation =
             Significance::at(read_target_value(required(fields, "target")?)?, mark);
@@ -761,7 +703,7 @@ fn read_overrides(
             if rows.is_some_and(|rows| index >= rows.len()) {
                 return Err(invalid("significance override index outside selected rows"));
             }
-            overrides.push((index, read_facet_value(required(fields, "facet")?)?));
+            overrides.push((index, field(fields, "facet", None)?));
         }
     }
     Ok(overrides)
@@ -941,7 +883,7 @@ fn capture_selection(
         .map(|(index, facet)| {
             let mut fields = InlineTable::new();
             fields.insert("index", index.encode());
-            fields.insert("facet", facet_value(facet)?);
+            fields.insert("facet", facet.portable_value()?);
             Ok(Value::from(fields))
         })
         .collect::<Result<toml_edit::Array>>()?;

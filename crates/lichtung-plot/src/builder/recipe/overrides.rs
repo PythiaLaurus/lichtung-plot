@@ -1933,8 +1933,8 @@ fn capture_element(
     match &el.kind {
         ElementKind::Guide { guide } => {
             // Never turn an unexportable facet selector into a broadcast.
-            if let Some(key) = guide.get_facet() {
-                crate::recipe::capture::portable_key(key).map_err(|e| e.with_prefix(path))?;
+            if let Some(cell) = guide.get_facet() {
+                cell.check_portable().map_err(|e| e.with_prefix(path))?;
             }
             t.insert("kind", Value::from("guide"));
             t.insert("guide", guide.encode());
@@ -3329,31 +3329,6 @@ fn read_element_template(
     Ok(PendingElement::Static(Box::new(el)))
 }
 
-fn encode_facet_cell(cell: &FacetCell) -> Result<Value> {
-    let mut t = InlineTable::new();
-    if let Some((r, c)) = cell.get_grid() {
-        t.insert("row", portable_key(r)?);
-        t.insert("column", portable_key(c)?);
-    } else if let Some(single) = cell.get_single() {
-        t.insert("level", portable_key(single)?);
-    }
-    Ok(Value::from(t))
-}
-
-fn decode_facet_cell(item: &Item) -> Result<FacetCell> {
-    let t = table(item, &["level", "row", "column"])?;
-    if let Some(lvl) = t.get("level") {
-        Ok(FacetCell::single(RawKey::decode(lvl, None)?))
-    } else if let (Some(r), Some(c)) = (t.get("row"), t.get("column")) {
-        Ok(FacetCell::grid(
-            RawKey::decode(r, None)?,
-            RawKey::decode(c, None)?,
-        ))
-    } else {
-        Err(invalid("facet cell requires 'level' or ('row', 'column')"))
-    }
-}
-
 pub(super) fn read_floating_axes(fields: &dyn TableLike) -> Result<Vec<FloatingAxis>> {
     Ok(fields
         .get("floating_axes")
@@ -3450,7 +3425,7 @@ pub(super) fn encode_view_target(vt: &ViewTarget) -> Result<Value> {
         }
         ViewTarget::Facet(cell) => {
             t.insert("kind", Value::from("facet"));
-            t.insert("cell", encode_facet_cell(cell)?);
+            t.insert("cell", cell.portable_value()?);
         }
         ViewTarget::Members(panels) => {
             t.insert("kind", Value::from("members"));
@@ -3471,10 +3446,7 @@ pub(super) fn decode_view_target(item: &Item) -> Result<ViewTarget> {
         }
         "facet" => {
             let t = table(item, &["kind", "cell"])?;
-            Ok(ViewTarget::Facet(decode_facet_cell(
-                t.get("cell")
-                    .ok_or_else(|| invalid("view target missing cell"))?,
-            )?))
+            Ok(ViewTarget::Facet(field(t, "cell", None)?))
         }
         "members" => {
             let t = table(item, &["kind", "panels"])?;
@@ -3497,7 +3469,7 @@ pub(super) fn view_target_schema(ctx: &mut crate::recipe::schema::Schema) -> ser
                 "type": "object",
                 "properties": {
                     "kind": { "const": "facet" },
-                    "cell": { "type": "object" }
+                    "cell": ctx.reference::<FacetCell>()
                 },
                 "required": ["kind", "cell"],
                 "additionalProperties": false
@@ -4151,7 +4123,7 @@ pub(super) fn added_layers_schema(ctx: &mut Schema) -> serde_json::Value {
             "facet_target": view_target_schema(ctx),
             "split": scoped_ref.clone(),
             "split_col": scoped_ref,
-            "source_view": { "type": "object" },
+            "source_view": ctx.reference::<FacetCell>(),
             "source_region": ctx.reference::<PanelPath>(),
             "x_axis": ctx.reference::<AxisRef>(),
             "y_axis": ctx.reference::<AxisRef>(),
@@ -4625,7 +4597,7 @@ fn encode_added_layer(
             t.insert("split_col", spc);
         }
         if let Some(sv) = &sci.source_view {
-            t.insert("source_view", encode_facet_cell(sv)?);
+            t.insert("source_view", sv.portable_value()?);
         }
         if let Some(sr) = &sci.source_region {
             t.insert("source_region", sr.encode());
@@ -4925,7 +4897,10 @@ fn decode_added_layer(
                     "scientific added_layer cannot combine facet_target with split",
                 ));
             }
-            let source_view = t.get("source_view").map(decode_facet_cell).transpose()?;
+            let source_view = t
+                .get("source_view")
+                .map(|item| FacetCell::decode(item, None))
+                .transpose()?;
             let source_region = t
                 .get("source_region")
                 .map(|v| PanelPath::decode(v, None))

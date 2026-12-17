@@ -405,9 +405,9 @@ fn member_matches_owner(
 }
 
 fn format_facet_cell(cell: &FacetCell) -> String {
-    if let Some(level) = cell.get_single() {
+    if let Some(level) = cell.raw_single() {
         format!("facet({level:?})")
-    } else if let Some((row, column)) = cell.get_grid() {
+    } else if let Some((row, column)) = cell.raw_grid() {
         format!("facet(({row:?}, {column:?}))")
     } else {
         format!("facet({cell:?})")

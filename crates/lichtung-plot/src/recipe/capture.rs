@@ -974,9 +974,14 @@ pub(crate) fn group_record(mode: &str, fields: InlineTable) -> Value {
     input.into()
 }
 
-pub(crate) fn portable_key(key: &crate::data::RawKey) -> Result<Value> {
-    if selector_pending(&BindingSelector::Key(key.clone())) {
+pub(crate) fn check_portable_key(key: &crate::data::RawKey) -> Result<()> {
+    if super::keys::unresolved(key) {
         return Err(invalid("original authored key has no portable declaration"));
     }
+    Ok(())
+}
+
+pub(crate) fn portable_key(key: &crate::data::RawKey) -> Result<Value> {
+    check_portable_key(key)?;
     Ok(key.encode())
 }

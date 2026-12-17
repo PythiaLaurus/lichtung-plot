@@ -8,7 +8,7 @@ pub use binding::{
 };
 
 pub use spec::SignificanceAnnotation;
-pub use spec::{Attached, FacetCell, Pairwise, Significance, SignificanceMark, SignificanceTarget};
+pub use spec::{Attached, Pairwise, Significance, SignificanceMark, SignificanceTarget};
 
 use crate::{data::RawKey, CategoryValues, Error};
 

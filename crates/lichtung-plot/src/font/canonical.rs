@@ -1417,8 +1417,11 @@ impl SealedTextVerifier<'_> {
 }
 
 /// Per-operation memoization key for [`crate::Element::custom`] expansion across fit trials.
-pub(crate) type CustomElementCacheKey =
-    (crate::data::InstanceId, usize, Option<crate::data::RawKey>);
+pub(crate) type CustomElementCacheKey = (
+    crate::data::InstanceId,
+    usize,
+    Option<crate::layout::FacetCell>,
+);
 
 /// One memoized row or group expansion unit of [`crate::Element::custom`], retaining
 /// its original member identity so one-pass capture requires zero callback re-execution.

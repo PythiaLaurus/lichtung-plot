@@ -25,6 +25,31 @@ Private owners are `crates/lichtung-plot/src/layout/kernel.rs`,
 `crates/lichtung-plot/src/layout/interior.rs`, `crates/lichtung-plot/src/decorations/plan.rs`,
 `crates/lichtung-plot/src/canvas.rs` and `crates/lichtung-plot/src/orchestrator/facets.rs`.
 
+### Facet addresses
+
+`layout::FacetCell` stores levels only: `single_level()` borrows one `FacetKey`,
+`grid_levels()` an ordered row and column. Each side is a complete `RawKey`,
+`FacetMargin::total()`, or `FacetKey::nested(levels)?` with at least two
+ordered raw or total dimensions. Nesting cannot recurse. `kind()`, `get_raw()`,
+`get_nested()` and `is_total()` expose this distinction. A raw tuple is one
+key, even inside a nested side. `.facet(("N", "all"))` addresses a grid;
+`FacetCell::single(("N", "all"))` or `FacetKey::raw(("N", "all"))` selects
+one tuple. Literal `"all"` is neither a total nor a broadcast.
+
+The receiving declaration supplies fields and must resolve the exact address.
+Current row, column, wrap and grid declarations accept only one raw key per
+side and require an observed cell. Prepared string levels serve row extraction
+and strips internally. Paths, selectors, overlay dispatch, significance,
+legend owners and formatter contexts use the original typed keys.
+
+Portable addresses use `facet="B"` for a simple single key,
+`facet={level={key=["N","all"]}}` for a single tuple and
+`facet={row="N",column="all"}` for a grid. Each side can also carry
+`{total=true}` or `{nested=[{key="N"},{total=true}]}`. Tagged single sides
+use `level`. Legacy bare raw keys (including arrays) and `level` containing
+a raw key still read as one side. Neither host shape nor array length
+changes a key into a grid or a nested address.
+
 ### Constraints And Results
 
 A length constraint has nonnegative minimum and optional maximum>=minimum. None

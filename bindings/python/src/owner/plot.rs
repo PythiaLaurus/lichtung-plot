@@ -4625,7 +4625,7 @@ fn guide_style(
         ));
     }
     if let Some(facet) = facet {
-        guide = guide.facet(values::data::capture_key(facet)?);
+        guide = guide.facet(values::data::access::parse_facet_cell(facet)?);
     } else if let Some(target) = target {
         if target != "all" {
             return Err(PyValueError::new_err(format!(

@@ -13,10 +13,10 @@ pub(super) fn fields<'a>(
     cell: &'a FacetCell,
 ) -> Vec<(&'static str, &'a crate::CategoryValues, &'a str)> {
     let (row, column, wrap, _) = source.facet_columns();
-    let levels = if let Some((row, column)) = cell.grid_levels() {
+    let levels = if let Some((row, column)) = cell.prepared_grid() {
         vec![row, column]
     } else {
-        vec![cell.single_level().expect("single facet selector")]
+        vec![cell.prepared_single().expect("single facet selector")]
     };
     [row, column, wrap]
         .into_iter()
@@ -275,6 +275,7 @@ pub(super) fn validate_significance_facet_anchors(
                 "faceted significance annotation must identify one FacetCell; annotations are never replicated across facets".into(),
             ));
         };
+        cell.require_raw_levels("significance")?;
         if cell.dimensions() != dimensions {
             return Err(Error::Render(
                 "significance FacetCell shape does not match the configured facet layout".into(),

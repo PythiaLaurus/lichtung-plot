@@ -1,6 +1,10 @@
 //! Closed generic-facet layouts.
 
-use crate::{CategoryValues, Error};
+use crate::{
+    data::{KeyValues, RawKey},
+    layout::FacetCell,
+    CategoryValues, Error,
+};
 
 /// Numeric-axis sharing policy for generic facet panels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -39,6 +43,16 @@ enum FacetLayout {
         values: CategoryValues,
         columns: usize,
     },
+}
+
+fn has_facet_key(values: &CategoryValues, key: &RawKey) -> bool {
+    match values.key_values() {
+        KeyValues::Strings(values) => match key {
+            RawKey::String(key) => values.levels().contains(key),
+            _ => false,
+        },
+        KeyValues::Raw(values) => values.levels().contains(key),
+    }
 }
 
 impl FacetSpec {
@@ -93,27 +107,35 @@ impl FacetSpec {
         self
     }
 
-    pub(crate) fn matches_original_cell(
-        &self,
-        panel: &crate::layout::FacetCell,
-        authored: &crate::layout::FacetCell,
-    ) -> bool {
+    /// Independent observations of a row and a column do not imply a populated cell.
+    pub(crate) fn contains_cell(&self, cell: &FacetCell) -> bool {
+        match &self.layout {
+            FacetLayout::Grid { row, column } => cell.raw_grid().is_some_and(|(r, c)| {
+                (0..row.len().min(column.len())).any(|slot| {
+                    row.key_at(slot).as_ref() == Some(r) && column.key_at(slot).as_ref() == Some(c)
+                })
+            }),
+            FacetLayout::Column(values)
+            | FacetLayout::Row(values)
+            | FacetLayout::Wrap { values, .. } => cell
+                .raw_single()
+                .is_some_and(|key| has_facet_key(values, key)),
+        }
+    }
+
+    pub(crate) fn matches_original_cell(&self, panel: &FacetCell, authored: &FacetCell) -> bool {
         self.original_cell(panel).as_ref() == Some(authored)
     }
 
     /// Convert a prepared renderer occurrence to its complete original keys.
-    pub(crate) fn original_cell(
-        &self,
-        panel: &crate::layout::FacetCell,
-    ) -> Option<crate::layout::FacetCell> {
-        use crate::layout::FacetCell;
-        if let Some((row, column)) = panel.grid_levels() {
+    pub(crate) fn original_cell(&self, panel: &FacetCell) -> Option<FacetCell> {
+        if let Some((row, column)) = panel.prepared_grid() {
             return Some(FacetCell::grid(
                 self.row_values()?.key_for_level(row)?,
                 self.column_values()?.key_for_level(column)?,
             ));
         }
-        let level = panel.single_level()?;
+        let level = panel.prepared_single()?;
         let mut fields = self.values();
         let field = fields.next()?;
         if fields.next().is_some() {

@@ -189,7 +189,7 @@ pub struct GuideSpec {
     fill: Option<Color>,
     alpha: Option<f64>,
     range_effect: GuideRangeEffect,
-    facet: Option<crate::data::RawKey>,
+    facet: Option<crate::layout::FacetCell>,
     target_all: bool,
 }
 
@@ -393,10 +393,11 @@ impl GuideSpec {
         Ok(self)
     }
 
-    /// Target one original facet key (distinct from broadcasting via [`Self::target_all`]).
+    /// Target one cell. A pair addresses a grid; use [`crate::layout::FacetCell::single`]
+    /// for a tuple-valued raw key. Only [`Self::target_all`] requests broadcast.
     #[must_use]
-    pub fn facet(mut self, key: impl Into<crate::data::RawKey>) -> Self {
-        self.facet = Some(key.into());
+    pub fn facet(mut self, cell: impl Into<crate::layout::FacetCell>) -> Self {
+        self.facet = Some(cell.into());
         self.target_all = false;
         self
     }
@@ -409,9 +410,9 @@ impl GuideSpec {
         self
     }
 
-    /// Borrow the literal target facet key, if restricted to one facet panel.
+    /// Borrow the exact target cell, if restricted to one facet panel.
     #[must_use]
-    pub const fn get_facet(&self) -> Option<&crate::data::RawKey> {
+    pub const fn get_facet(&self) -> Option<&crate::layout::FacetCell> {
         self.facet.as_ref()
     }
 

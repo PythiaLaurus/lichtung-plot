@@ -636,7 +636,8 @@ impl PyFacetCellView {
     #[getter]
     fn single_level(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.snapshot(py)?
-            .get_single()
+            .single_level()
+            .and_then(|level| level.get_raw())
             .map(|key| crate::values::data::key_object(py, key))
             .transpose()
     }
@@ -644,7 +645,8 @@ impl PyFacetCellView {
     #[getter]
     fn grid_levels(&self, py: Python<'_>) -> PyResult<Option<(Py<PyAny>, Py<PyAny>)>> {
         self.snapshot(py)?
-            .get_grid()
+            .grid_levels()
+            .and_then(|(row, column)| Some((row.get_raw()?, column.get_raw()?)))
             .map(|(row, column)| {
                 Ok((
                     crate::values::data::key_object(py, row)?,

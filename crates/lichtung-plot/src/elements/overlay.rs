@@ -376,13 +376,17 @@ pub(crate) fn validate_facet_cell_exists(
     cell: &FacetCell,
     context: &str,
 ) -> Result<()> {
+    cell.require_raw_levels(context)?;
+    if spec.contains_cell(cell) {
+        return Ok(());
+    }
     let contains_key = |col: &CategoryValues, needle: &RawKey| -> bool {
         let kv = col.key_values();
         (0..kv.len()).any(|i| kv.key_at(i).is_some_and(|k| k == *needle))
     };
     match (spec.row_values(), spec.column_values(), spec.wrap_values()) {
         (Some(row_col), Some(col_col), None) => {
-            let Some((rk, ck)) = cell.get_grid() else {
+            let Some((rk, ck)) = cell.raw_grid() else {
                 return Err(Error::Data(
                     format!(
                         "{context}: 2D facet grid requires a crossed (row, column) FacetCell, got {cell:?}"
@@ -396,10 +400,12 @@ pub(crate) fn validate_facet_cell_exists(
             if !contains_key(col_col, ck) {
                 return Err(unknown_facet_key_error(context, ck, col_col.name()));
             }
-            Ok(())
+            Err(Error::Data(
+                format!("{context}: no actual panel at facet ({rk:?}, {ck:?})").into(),
+            ))
         }
         (Some(single), None, None) | (None, Some(single), None) | (None, None, Some(single)) => {
-            let Some(k) = cell.get_single() else {
+            let Some(k) = cell.raw_single() else {
                 return Err(Error::Data(
                     format!(
                         "{context}: 1D facet plot requires a single original facet key, got crossed cell {cell:?}"
@@ -407,12 +413,9 @@ pub(crate) fn validate_facet_cell_exists(
                     .into(),
                 ));
             };
-            if !contains_key(single, k) {
-                return Err(unknown_facet_key_error(context, k, single.name()));
-            }
-            Ok(())
+            Err(unknown_facet_key_error(context, k, single.name()))
         }
-        _ => Ok(()),
+        _ => unreachable!("closed facet layout"),
     }
 }
 
@@ -1326,7 +1329,7 @@ pub(crate) fn build_overlay_entries(
 pub(crate) fn facet_mask_for_spec(spec: &FacetSpec, cell: &FacetCell) -> Vec<bool> {
     match (spec.row_values(), spec.column_values(), spec.wrap_values()) {
         (Some(row_col), Some(col_col), None) => {
-            let Some((rk, ck)) = cell.get_grid() else {
+            let Some((rk, ck)) = cell.raw_grid() else {
                 return Vec::new();
             };
             let rkv = row_col.key_values();
@@ -1339,7 +1342,7 @@ pub(crate) fn facet_mask_for_spec(spec: &FacetSpec, cell: &FacetCell) -> Vec<boo
                 .collect()
         }
         (Some(single), None, None) | (None, Some(single), None) | (None, None, Some(single)) => {
-            let Some(k) = cell.get_single() else {
+            let Some(k) = cell.raw_single() else {
                 return Vec::new();
             };
             let kv = single.key_values();
@@ -1485,7 +1488,7 @@ pub(crate) fn split_mask_for_cols(
 ) -> Option<Vec<bool>> {
     match (split, split_col) {
         (Some(row_col), Some(col_col)) => {
-            let (rk, ck) = cell.get_grid()?;
+            let (rk, ck) = cell.raw_grid()?;
             let rkv = row_col.key_values();
             let ckv = col_col.key_values();
             Some(
@@ -1498,7 +1501,7 @@ pub(crate) fn split_mask_for_cols(
             )
         }
         (Some(single), None) => {
-            let k = cell.get_single()?;
+            let k = cell.raw_single()?;
             let kv = single.key_values();
             Some(
                 (0..kv.len())
