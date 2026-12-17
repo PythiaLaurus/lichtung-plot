@@ -9,14 +9,12 @@ use crate::decorations::legend::discrete::scoped::{
 use crate::decorations::plan::LegendRole;
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::kernel::{FeedbackKind, FeedbackRound, FitKind, FrameRequirements};
-use crate::layout::FacetCell;
 use crate::layout::{AddressRole, ComponentAddress};
 use crate::layout::{PixelRect, RootFramePlan};
 use crate::orchestrator::assignment::{
     GuideTrialAssignment, ParentInsets, PlotAllocationInputs, PlotMeasureDimensions, RootAssignment,
 };
-use crate::orchestrator::registration::RowSelection;
-use crate::orchestrator::root::{GridSlot, PreparedFacetTopology, Root};
+use crate::orchestrator::root::{FacetProducer, Root};
 use crate::spec::FacetScales;
 
 pub(super) fn canvas_layout(
@@ -221,9 +219,8 @@ fn adjusted_shared_axis_panel(
 pub(super) fn native_parent(
     plot: &PlotDescription,
     root: &Root<'_>,
-    topology: &PreparedFacetTopology,
     measurement: &RootAssignment,
-    panels: &[(GridSlot, FacetCell, RowSelection)],
+    panels: &[FacetProducer],
     windows: [Option<(f64, f64)>; 2],
     outer: PixelRect,
     shape: (usize, usize),
@@ -247,7 +244,7 @@ pub(super) fn native_parent(
     let grid_owner = ComponentAddress::root().child(AddressRole::FacetGrid, 0)?;
     let mut requirements = Vec::new();
     crate::data::source::reserve_source(&mut requirements, panels.len())?;
-    for (index, (slot, _, _)) in panels.iter().enumerate() {
+    for (index, (slot, _)) in panels.iter().enumerate() {
         let address = grid_owner.child(
             AddressRole::FacetCell,
             u32::try_from(index).map_err(|_| Error::Render("facet address overflowed".into()))?,
@@ -284,7 +281,6 @@ pub(super) fn native_parent(
     }
     let track_sizing = content_sizing.then_some(super::tracks::ContentSizing {
         root,
-        topology,
         windows,
         round,
         natural_width: false,
@@ -316,11 +312,7 @@ pub(super) fn native_parent(
             )
         })
         .transpose()?;
-    for (index, (slot, _, _)) in panels.iter().enumerate() {
-        let id = topology.slots[slot.0]
-            .plot_id
-            .as_ref()
-            .expect("facet producer");
+    for (index, (slot, id)) in panels.iter().enumerate() {
         let factory = root.plot_assignment_factory(measurement, id)?;
         let registered = root.plot(id)?;
         let domain_address = &registered.scope.address;
@@ -505,7 +497,7 @@ pub(super) fn native_parent(
 
 pub(super) fn feedback_domains(
     plot: &PlotDescription,
-    panels: &[(GridSlot, FacetCell, RowSelection)],
+    panels: &[FacetProducer],
     shared: [Option<(f64, f64)>; 2],
     facet_scales: FacetScales,
     round: &FeedbackRound,

@@ -486,15 +486,16 @@ impl CategoryValues {
     /// an out-of-bounds slot and from a present empty string.
     #[must_use]
     pub fn get(&self, row: usize) -> Option<Option<&str>> {
-        self.codes.get(row).map(|code| {
-            if !self.validity.is_valid(row) {
-                return None;
-            }
-            usize::try_from(*code)
-                .ok()
-                .and_then(|index| self.levels.get(index))
-                .map(String::as_str)
+        (row < self.len()).then(|| {
+            self.level_index(row)
+                .map(|index| self.levels[index].as_str())
         })
+    }
+
+    /// First-observation ordinal in this column's own level dictionary.
+    pub(crate) fn level_index(&self, row: usize) -> Option<usize> {
+        let code = *self.codes.get(row)?;
+        self.validity.is_valid(row).then_some(code as usize)
     }
 
     /// Iterate the original categorical slots, not internal dictionary codes.

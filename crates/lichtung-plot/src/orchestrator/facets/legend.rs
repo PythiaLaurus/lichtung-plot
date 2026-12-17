@@ -7,8 +7,7 @@ use crate::decorations::plan::children::MeasurementPhase;
 use crate::orchestrator::assignment::{
     GuideTrialAssignment, ParentInsets, PlotAllocationInputs, PlotMeasureDimensions, RootAssignment,
 };
-use crate::orchestrator::registration::RowSelection;
-use crate::orchestrator::root::{GridSlot, PreparedFacetTopology, Root};
+use crate::orchestrator::root::{FacetProducer, Root};
 use crate::spec::{AxisDomain, PlotKind, PlotRenderResult};
 
 /// Prepare the real shared discrete identity and glyph set at the root's
@@ -120,9 +119,8 @@ pub(super) fn prepare_discrete_guide(
 pub(super) fn preflight_coordinated_panels(
     source: &PlotDescription,
     root: &Root<'_>,
-    topology: &PreparedFacetTopology,
     measurement: &RootAssignment,
-    panels: &[(GridSlot, crate::layout::FacetCell, RowSelection)],
+    panels: &[FacetProducer],
     cells: &[crate::layout::PixelRect],
     theme: &crate::text::TextRequestContext<'_, '_>,
     children: &mut crate::decorations::plan::children::ChildPlans,
@@ -130,7 +128,6 @@ pub(super) fn preflight_coordinated_panels(
 ) -> Result<Vec<std::sync::Arc<PlotRenderResult>>, crate::layout::fit::PlanError> {
     preflight_panels(
         root,
-        topology,
         measurement,
         panels,
         cells,
@@ -151,9 +148,8 @@ pub(super) fn preflight_coordinated_panels(
 )]
 fn preflight_panels(
     root: &Root<'_>,
-    topology: &PreparedFacetTopology,
     measurement: &RootAssignment,
-    panels: &[(GridSlot, crate::layout::FacetCell, RowSelection)],
+    panels: &[FacetProducer],
     cells: &[crate::layout::PixelRect],
     theme: &crate::text::TextRequestContext<'_, '_>,
     children: &mut crate::decorations::plan::children::ChildPlans,
@@ -164,11 +160,7 @@ fn preflight_panels(
 
     let mut preflight = Vec::new();
     crate::data::source::reserve_source(&mut preflight, panels.len())?;
-    for (slot, _, _) in panels {
-        let id = topology.slots[slot.0]
-            .plot_id
-            .as_ref()
-            .expect("facet producer");
+    for (slot, id) in panels {
         let factory = root.plot_assignment_factory(measurement, id)?;
         let registered = factory.registered;
         let panel = cells[slot.0];

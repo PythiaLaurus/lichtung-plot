@@ -14,7 +14,7 @@ use crate::orchestrator::insets::PreparedInsets;
 use crate::orchestrator::registration::{PlotOccurrenceId, PlotRegistration, RootIdentity};
 use crate::text::TextService;
 use crate::theme::ResolvedTheme;
-use crate::{layout::FacetCell, Canvas, Error};
+use crate::{Canvas, Error};
 use std::cell::{Cell, RefCell};
 
 #[cfg(test)]
@@ -167,52 +167,15 @@ pub(crate) struct PreparedCanvasTopology {
     pub(crate) cross_level_borrows: bool,
 }
 
-pub(crate) enum DeclaredFacetSelector {
-    Single {
-        #[expect(
-            dead_code,
-            reason = "retains the declared single-facet level ordinal as passive topology identity"
-        )]
-        level: usize,
-    },
-    Grid {
-        #[expect(
-            dead_code,
-            reason = "retains the declared row-level ordinal as passive crossed-facet identity"
-        )]
-        row_level: usize,
-        #[expect(
-            dead_code,
-            reason = "retains the declared column-level ordinal as passive crossed-facet identity"
-        )]
-        column_level: usize,
-    },
-}
-
-pub(crate) struct FacetSlot {
-    pub(crate) selector: Option<DeclaredFacetSelector>,
-    pub(crate) plot_id: Option<PlotOccurrenceId>,
-}
+pub(crate) type FacetProducer = (GridSlot, PlotOccurrenceId);
 
 pub(crate) struct PreparedFacetTopology {
     pub(crate) rows: usize,
     pub(crate) columns: usize,
-    pub(crate) slots: Vec<FacetSlot>,
-    pub(crate) producers: Vec<GridSlot>,
+    pub(crate) producers: Vec<FacetProducer>,
     pub(crate) shared_axis_members: [Vec<PlotOccurrenceId>; 2],
     pub(crate) shared_titles_from: PlotOccurrenceId,
     pub(crate) parent_guide: Option<GuideSlot>,
-}
-
-pub(crate) struct FacetTopologyShell {
-    pub(crate) rows: usize,
-    pub(crate) columns: usize,
-    pub(crate) slots: Vec<FacetSlot>,
-}
-
-pub(crate) struct FacetSelectors {
-    pub(crate) shell: FacetTopologyShell,
-    pub(crate) cells: Vec<(GridSlot, FacetCell)>,
 }
 
 pub(crate) enum CompositionIntrinsics {

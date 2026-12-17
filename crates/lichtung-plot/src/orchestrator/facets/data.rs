@@ -5,9 +5,7 @@ use crate::Error;
 use crate::builder::PlotDescription;
 use crate::layout::FacetCell;
 use crate::orchestrator::registration::{select_rows, RowSelection};
-use crate::orchestrator::root::{
-    DeclaredFacetSelector, FacetSelectors, FacetSlot, FacetTopologyShell, GridSlot,
-};
+use crate::orchestrator::root::GridSlot;
 use crate::spec::PlotKind;
 
 pub(super) fn fields<'a>(
@@ -80,151 +78,110 @@ pub(super) fn render_scope(source: &PlotDescription, rows: &RowSelection) -> Res
     Ok(scope)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one admitted selector owner preserves wrapped and crossed facet ordering"
-)]
-pub(super) fn facet_selectors(plot: &PlotDescription) -> Result<FacetSelectors, Error> {
-    let rows = plot.configured_source_rows()?;
-    let column = |key: &str| {
-        plot.data_column(key)
-            .ok_or_else(|| Error::Data(format!("unknown semantic value {key:?}").into()))
-    };
-    let strings = |key: &str| {
-        let column = column(key)?;
-        let crate::data::DataColumn::Category(values) = column else {
+pub(super) struct Partition {
+    pub(super) rows: usize,
+    pub(super) columns: usize,
+    pub(super) panels: Vec<(GridSlot, FacetCell, RowSelection)>,
+}
+
+/// A category dictionary is in first-observation order. Its codes locate
+/// declared grid slots, including the holes between observed pairs. Only
+/// occupied slots need a cell, a producer, or storage for source rows.
+pub(super) fn partition(plot: &PlotDescription) -> Result<Partition, Error> {
+    use crate::data::source::{collect_source, copy_source_string, reserve_source, sort_source_by};
+
+    let spec = plot.facet_spec().expect("faceted source");
+    let diagnostic_rows = plot.configured_source_rows()?;
+    plot.resolve_axis_label_domain(
+        "facet variables",
+        spec.values().map(crate::CategoryValues::name),
+    )?;
+    let wrap = spec.wrap_values();
+    let row = spec.row_values();
+    let column = spec.column_values();
+    for (field, domain) in [
+        (wrap, "facet levels"),
+        (row, "facet levels for \"__facet_row\""),
+        (column, "facet levels for \"__facet_column\""),
+    ] {
+        let Some(field) = field else { continue };
+        if field.len() != plot.row_count() {
             return Err(Error::Data(
-                format!("facet: value {:?} must be categorical", column.name()).into(),
-            ));
-        };
-        crate::data::strict_source_strings(values, rows, "facet")
-    };
-    let (row_column, column_column, wrap_column, wrap_columns) = plot.facet_columns();
-    let mut variable_names = Vec::new();
-    crate::data::source::reserve_source(&mut variable_names, 3)?;
-    for column in [row_column, column_column, wrap_column]
-        .into_iter()
-        .flatten()
-    {
-        variable_names.push(
-            plot.data_column(column)
-                .ok_or_else(|| Error::Data(format!("unknown semantic value {column:?}").into()))?
-                .name(),
-        );
-    }
-    plot.resolve_axis_label_domain("facet variables", variable_names.iter().copied())?;
-    let cells = if let Some(wrap) = wrap_column {
-        let levels = crate::data::source::source_levels(&strings(wrap)?)?;
-        plot.resolve_axis_label_domain("facet levels", levels.iter().map(String::as_str))?;
-        let columns = wrap_columns.unwrap_or(1);
-        if columns == 0 {
-            return Err(Error::Data(
-                "wrapped facets require at least one column".into(),
+                format!(
+                    "facet column {:?} has {} values for {} rows",
+                    field.name(),
+                    field.len(),
+                    plot.row_count()
+                )
+                .into(),
             ));
         }
-        crate::data::source::collect_source(levels.into_iter().enumerate().map(
-            |(index, level)| {
-                Ok((
-                    index / columns,
-                    index % columns,
-                    FacetCell::single(level),
-                    DeclaredFacetSelector::Single { level: index },
-                ))
-            },
-        ))?
-    } else {
-        let row_levels = row_column.map_or_else(
-            || crate::data::source::collect_source(std::iter::once(Ok(String::new()))),
-            |column| crate::data::source::source_levels(&strings(column)?),
-        )?;
-        let column_levels = column_column.map_or_else(
-            || crate::data::source::collect_source(std::iter::once(Ok(String::new()))),
-            |column| crate::data::source::source_levels(&strings(column)?),
-        )?;
-        if row_column.is_some() {
-            plot.resolve_axis_label_domain(
-                "facet levels for \"__facet_row\"",
-                row_levels.iter().map(String::as_str),
-            )?;
-        }
-        if column_column.is_some() {
-            plot.resolve_axis_label_domain(
-                "facet levels for \"__facet_column\"",
-                column_levels.iter().map(String::as_str),
-            )?;
-        }
-        let mut cells = Vec::new();
-        let count = row_levels
-            .len()
-            .checked_mul(column_levels.len())
-            .ok_or_else(|| Error::Render("facet cell count overflow".into()))?;
-        crate::data::source::reserve_source(&mut cells, count)?;
-        for (row_index, row_level) in row_levels.iter().enumerate() {
-            for (column_index, column_level) in column_levels.iter().enumerate() {
-                let (cell, selector) = match (row_column, column_column) {
-                    (Some(_), Some(_)) => (
-                        FacetCell::grid(
-                            crate::data::source::copy_source_string(row_level)?,
-                            crate::data::source::copy_source_string(column_level)?,
-                        ),
-                        DeclaredFacetSelector::Grid {
-                            row_level: row_index,
-                            column_level: column_index,
-                        },
-                    ),
-                    (Some(_), None) => (
-                        FacetCell::single(crate::data::source::copy_source_string(row_level)?),
-                        DeclaredFacetSelector::Single { level: row_index },
-                    ),
-                    (None, Some(_)) => (
-                        FacetCell::single(crate::data::source::copy_source_string(column_level)?),
-                        DeclaredFacetSelector::Single {
-                            level: column_index,
-                        },
-                    ),
-                    (None, None) => unreachable!("faceted source"),
-                };
-                cells.push((row_index, column_index, cell, selector));
+        if field.has_nulls() {
+            for slot in 0..field.len() {
+                crate::operation::check()?;
+                let id = diagnostic_rows.map_or(slot, |rows| rows.as_slice()[slot]);
+                crate::data::strict_category_at(field, slot, id, "facet")?;
             }
         }
-        cells
+        plot.resolve_axis_label_domain(domain, field.levels().iter().map(String::as_str))?;
+    }
+    let (rows, columns) = if let Some(values) = wrap {
+        let count = values.levels().len();
+        let columns = spec.wrap_columns().expect("wrap width");
+        (count.div_ceil(columns), count.min(columns))
+    } else {
+        (
+            row.map_or(1, |v| v.levels().len()),
+            column.map_or(1, |v| v.levels().len()),
+        )
     };
-    if cells.is_empty() {
+    if rows == 0 || columns == 0 {
         return Err(Error::Data(
             "faceting requires at least one observed level".into(),
         ));
     }
-
-    let rows = cells.iter().map(|(row, _, _, _)| *row).max().unwrap_or(0) + 1;
-    let columns = cells
-        .iter()
-        .map(|(_, column, _, _)| *column)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let count = rows
-        .checked_mul(columns)
+    rows.checked_mul(columns)
         .ok_or_else(|| Error::Render("facet cell count overflow".into()))?;
-    let mut slots = Vec::new();
-    crate::data::source::reserve_source(&mut slots, count)?;
-    slots.resize_with(count, || FacetSlot {
-        selector: None,
-        plot_id: None,
-    });
-    let cells = crate::data::source::collect_source(cells.into_iter().map(
-        |(row, column, cell, selector)| {
-            let slot = GridSlot(row * columns + column);
-            slots[slot.0].selector = Some(selector);
-            Ok((slot, cell))
-        },
-    ))?;
-    Ok(FacetSelectors {
-        shell: FacetTopologyShell {
-            rows,
-            columns,
-            slots,
-        },
-        cells,
+
+    let mut groups = std::collections::HashMap::<usize, Vec<usize>>::new();
+    for slot in 0..plot.row_count() {
+        if slot.is_multiple_of(1024) {
+            crate::operation::checkpoint()?;
+        }
+        crate::operation::check()?;
+        let level = |v: &crate::CategoryValues| v.level_index(slot).expect("validated facet value");
+        let index = match wrap {
+            Some(values) => level(values),
+            None => row.map_or(0, level) * columns + column.map_or(0, level),
+        };
+        groups
+            .try_reserve(1)
+            .map_err(|err| Error::Render(format!("facet partitions: {err}").into()))?;
+        let slots = groups.entry(index).or_default();
+        if slots.len() == slots.capacity() {
+            let additional = slots.len().max(1);
+            reserve_source(slots, additional)?;
+        }
+        slots.push(slot);
+    }
+    let mut panels = collect_source(groups.into_iter().map(|(index, slots)| {
+        let text = |values: &crate::CategoryValues| {
+            copy_source_string(crate::data::strict_category_at(
+                values, slots[0], slots[0], "facet",
+            )?)
+        };
+        let cell = match (row, column, wrap) {
+            (Some(r), Some(c), _) => FacetCell::grid(text(r)?, text(c)?),
+            (Some(v), _, _) | (_, Some(v), _) | (_, _, Some(v)) => FacetCell::single(text(v)?),
+            _ => unreachable!("faceted source"),
+        };
+        Ok((GridSlot(index), cell, select_rows(plot, slots)?))
+    }))?;
+    sort_source_by(&mut panels, |(a, ..), (b, ..)| a.0.cmp(&b.0))?;
+    Ok(Partition {
+        rows,
+        columns,
+        panels,
     })
 }
 
@@ -307,59 +264,6 @@ pub(super) fn parent_orders(
     Ok((groups, collectives, hues))
 }
 
-#[expect(
-    clippy::needless_range_loop,
-    clippy::type_complexity,
-    reason = "the fixed shell and cell/row tuples preserve ownership while each row index addresses every selector column"
-)]
-pub(super) fn extract_facet_rows(
-    plot: &PlotDescription,
-    selectors: FacetSelectors,
-) -> Result<(FacetTopologyShell, Vec<(GridSlot, FacetCell, RowSelection)>), Error> {
-    let configured_source_rows = plot.configured_source_rows()?;
-    let mut panels = Vec::new();
-    crate::data::source::reserve_source(&mut panels, selectors.cells.len())?;
-    for (slot, cell) in selectors.cells {
-        let fields = fields(plot, &cell);
-        let columns_data =
-            crate::data::source::collect_source(fields.iter().map(|(key, _, _)| {
-                let column = plot
-                    .data_column(key)
-                    .ok_or_else(|| Error::Data(format!("unknown semantic value {key:?}").into()))?;
-                let crate::data::DataColumn::Category(values) = column else {
-                    return Err(Error::Data(
-                        format!("facet: value {:?} must be categorical", column.name()).into(),
-                    ));
-                };
-                crate::data::strict_source_strings(values, configured_source_rows, "facet")
-            }))?;
-        let mut source_indices = Vec::new();
-        crate::data::source::reserve_source(&mut source_indices, plot.row_count())?;
-        for index in 0..plot.row_count() {
-            if index.is_multiple_of(1024) {
-                crate::operation::checkpoint()?;
-            }
-            crate::operation::check()?;
-            let mut matches = true;
-            for (selector_index, (_, _, level)) in fields.iter().enumerate() {
-                if columns_data[selector_index][index] != *level {
-                    matches = false;
-                    break;
-                }
-            }
-            if matches {
-                source_indices.push(index);
-            }
-        }
-        if source_indices.is_empty() {
-            continue;
-        }
-        let rows = select_rows(plot, source_indices)?;
-        panels.push((slot, cell, rows));
-    }
-    Ok((selectors.shell, panels))
-}
-
 pub(super) fn validate_significance_facet_anchors(
     plot: &PlotDescription,
     panels: &[(GridSlot, FacetCell, RowSelection)],
@@ -424,30 +328,26 @@ mod tests {
             )
             .unwrap(),
         );
-        let selectors = facet_selectors(source.description()).unwrap();
-        assert_eq!(
-            (
-                selectors.shell.rows,
-                selectors.shell.columns,
-                selectors.cells.len()
-            ),
-            (2, 2, 4)
-        );
-        let (shell, panels) = extract_facet_rows(source.description(), selectors).unwrap();
+        let Partition {
+            rows,
+            columns,
+            panels,
+        } = partition(source.description()).unwrap();
+        assert_eq!((rows, columns), (2, 2));
         assert_eq!(panels.len(), 2);
         assert_eq!(
             (
                 panels[0].0 .0,
-                panels[0].0 .0 / shell.columns,
-                panels[0].0 .0 % shell.columns
+                panels[0].0 .0 / columns,
+                panels[0].0 .0 % columns
             ),
             (0, 0, 0)
         );
         assert_eq!(
             (
                 panels[1].0 .0,
-                panels[1].0 .0 / shell.columns,
-                panels[1].0 .0 % shell.columns
+                panels[1].0 .0 / columns,
+                panels[1].0 .0 % columns
             ),
             (3, 1, 1)
         );

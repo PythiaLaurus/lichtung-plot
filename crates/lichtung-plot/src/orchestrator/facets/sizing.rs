@@ -9,9 +9,8 @@ use crate::layout::interior::sizing::text_width;
 use crate::layout::kernel::{root_dimension, FeedbackKind, FeedbackRound};
 use crate::layout::RootSize;
 use crate::layout::{AddressRole, ComponentAddress, PixelRect};
-use crate::orchestrator::registration::RowSelection;
-use crate::orchestrator::root::{GridSlot, PreparedFacetTopology, Root};
-use crate::{layout::FacetCell, Error};
+use crate::orchestrator::root::{FacetProducer, PreparedFacetTopology, Root};
+use crate::Error;
 
 #[expect(
     clippy::too_many_arguments,
@@ -19,8 +18,7 @@ use crate::{layout::FacetCell, Error};
 )]
 pub(super) fn grid_height(
     root: &Root<'_>,
-    topology: &PreparedFacetTopology,
-    panels: &[(GridSlot, FacetCell, RowSelection)],
+    panels: &[FacetProducer],
     windows: [Option<(f64, f64)>; 2],
     shape: (usize, usize),
     minima: &[(f64, f64)],
@@ -32,7 +30,7 @@ pub(super) fn grid_height(
     let owner = ComponentAddress::root().child(AddressRole::FacetGrid, 0)?;
     let mut gutters = Vec::new();
     crate::data::source::reserve_source(&mut gutters, panels.len())?;
-    for (index, (slot, _, _)) in panels.iter().enumerate() {
+    for (index, (slot, _)) in panels.iter().enumerate() {
         let address = owner.child(
             AddressRole::FacetCell,
             u32::try_from(index)
@@ -61,7 +59,6 @@ pub(super) fn grid_height(
             &FitScope::root(),
             Some(&tracks::ContentSizing {
                 root,
-                topology,
                 windows,
                 round,
                 natural_width: false,
@@ -88,8 +85,7 @@ pub(in crate::orchestrator) fn natural_size(
 ) -> Result<RootSize, Error> {
     theme.text.prepared_font_environment()?;
 
-    let selectors = data::facet_selectors(source)?;
-    let (_shell, panels) = data::extract_facet_rows(source, selectors)?;
+    let panels = topology.producers.as_slice();
     let labels = crate::orchestrator::registration::prepare_axis_labels(
         root.plot(&topology.shared_titles_from)?,
     )?;
@@ -101,11 +97,7 @@ pub(in crate::orchestrator) fn natural_size(
     let mut gutters = Vec::new();
     crate::data::source::reserve_source(&mut gutters, panels.len())?;
     let grid_owner = ComponentAddress::root().child(AddressRole::FacetGrid, 0)?;
-    for (index, (slot, _, _)) in panels.iter().enumerate() {
-        let id = topology.slots[slot.0]
-            .plot_id
-            .as_ref()
-            .expect("facet occurrence");
+    for (index, (slot, id)) in panels.iter().enumerate() {
         let registered = root.plot(id)?;
         minima.push(crate::layout::interior::intrinsic_body_minimum(
             registered,
@@ -157,14 +149,13 @@ pub(in crate::orchestrator) fn natural_size(
         fit::measured(tracks::allocate(
             PixelRect::new(0.0, width.unwrap_or(0.0), 0.0, 0.0),
             (topology.rows, topology.columns),
-            &panels,
+            panels,
             &minima,
             gutters,
             theme,
             &FitScope::root(),
             Some(&tracks::ContentSizing {
                 root,
-                topology,
                 windows,
                 round,
                 natural_width: width.is_none(),
@@ -188,13 +179,12 @@ pub(in crate::orchestrator) fn natural_size(
         } else {
             let width = fit::measured(tracks::natural_width(
                 (topology.rows, topology.columns),
-                &panels,
+                panels,
                 &minima,
                 theme,
                 &FitScope::root(),
                 &tracks::ContentSizing {
                     root,
-                    topology,
                     windows,
                     round,
                     natural_width: true,

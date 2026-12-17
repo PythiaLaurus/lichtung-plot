@@ -44,8 +44,7 @@ pub(super) fn scientific_rows(
     source: &PlotDescription,
     cell: &crate::layout::FacetCell,
 ) -> Result<(crate::layout::FacetCell, RowSelection), Error> {
-    let selectors = data::facet_selectors(source)?;
-    let (_, panels) = data::extract_facet_rows(source, selectors)?;
+    let panels = data::partition(source)?.panels;
     let facet = source.facet_spec().expect("validated facet selectors");
     panels
         .into_iter()
@@ -80,75 +79,67 @@ pub(crate) fn text_census_labels(
     plots: Option<&[super::registration::PlotRegistration<'_>]>,
     mut visit: impl FnMut(crate::font::canonical::CensusSource<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let selectors = data::facet_selectors(source)?;
-    for (index, (_, extracted_cell, _)) in data::extract_facet_rows(source, selectors)?
-        .1
-        .into_iter()
-        .enumerate()
-    {
-        let (source, cell) = match plots {
-            // Source-only census still visits authored facet labels without
-            // requiring an occurrence inventory.
-            None | Some([]) => (source, &extracted_cell),
-            Some(plots) => {
-                let registered = &plots[index];
-                (
-                    registered.source,
-                    registered
-                        .scope
-                        .numeric_owner
-                        .facet
+    let mut census =
+        |source: &PlotDescription, cell: &crate::layout::FacetCell| -> Result<(), Error> {
+            let fields = data::fields(source, cell);
+            if source.text_layouts().facet.iter().any(Option::is_some) {
+                for (index, (_, values, level)) in fields.iter().enumerate() {
+                    let role = if cell.dimensions() == 1 { 1 } else { index };
+                    if source.text_layouts().facet[role]
                         .as_ref()
-                        .expect("prepared facet occurrence"),
-                )
-            }
-        };
-        let fields = data::fields(source, cell);
-        if source.text_layouts().facet.iter().any(Option::is_some) {
-            for (index, (_, values, level)) in fields.iter().enumerate() {
-                let role = if cell.dimensions() == 1 { 1 } else { index };
-                if source.text_layouts().facet[role]
-                    .as_ref()
-                    .is_some_and(crate::text::TextLayout::hidden)
-                {
-                    continue;
+                        .is_some_and(crate::text::TextLayout::hidden)
+                    {
+                        continue;
+                    }
+                    visit(
+                        format_args!(
+                            "{} = {}",
+                            source.resolve_label(values.name())?,
+                            source.resolve_label(level)?
+                        )
+                        .into(),
+                    )?;
                 }
-                visit(
+                return Ok(());
+            }
+            match fields.as_slice() {
+                [] => visit("".into())?,
+                [(_, values, level)] => visit(
                     format_args!(
                         "{} = {}",
                         source.resolve_label(values.name())?,
                         source.resolve_label(level)?
                     )
                     .into(),
-                )?;
+                )?,
+                [(_, row, row_level), (_, column, column_level)] => visit(
+                    format_args!(
+                        "{} = {} | {} = {}",
+                        source.resolve_label(row.name())?,
+                        source.resolve_label(row_level)?,
+                        source.resolve_label(column.name())?,
+                        source.resolve_label(column_level)?
+                    )
+                    .into(),
+                )?,
+                _ => {
+                    return Err(Error::Render(
+                        "facet text census has more than two selectors".into(),
+                    ));
+                }
             }
-            continue;
+            Ok(())
+        };
+    if let Some(plots) = plots.filter(|plots| !plots.is_empty()) {
+        for plot in plots {
+            if let Some(cell) = &plot.scope.numeric_owner.facet {
+                census(plot.source, cell)?;
+            }
         }
-        match fields.as_slice() {
-            [] => visit("".into())?,
-            [(_, values, level)] => visit(
-                format_args!(
-                    "{} = {}",
-                    source.resolve_label(values.name())?,
-                    source.resolve_label(level)?
-                )
-                .into(),
-            )?,
-            [(_, row, row_level), (_, column, column_level)] => visit(
-                format_args!(
-                    "{} = {} | {} = {}",
-                    source.resolve_label(row.name())?,
-                    source.resolve_label(row_level)?,
-                    source.resolve_label(column.name())?,
-                    source.resolve_label(column_level)?
-                )
-                .into(),
-            )?,
-            _ => {
-                return Err(Error::Render(
-                    "facet text census has more than two selectors".into(),
-                ));
-            }
+    } else {
+        // A source-only census precedes registration.
+        for (_, cell, _) in data::partition(source)?.panels {
+            census(source, &cell)?;
         }
     }
     Ok(())
@@ -171,8 +162,11 @@ pub(crate) fn prepare_facet_scopes<'src>(
             .into(),
         ));
     }
-    let selectors = data::facet_selectors(source)?;
-    let (mut shell, panels) = data::extract_facet_rows(source, selectors)?;
+    let data::Partition {
+        rows,
+        columns,
+        panels,
+    } = data::partition(source)?;
     data::validate_significance_facet_anchors(source, &panels)?;
     let mut producers = Vec::new();
     crate::data::source::reserve_source(&mut producers, panels.len())?;
@@ -224,13 +218,11 @@ pub(crate) fn prepare_facet_scopes<'src>(
                 shared_axis_members[side].push(id.clone());
             }
         }
-        shell.slots[grid_slot.0].plot_id = Some(id);
-        producers.push(grid_slot);
+        producers.push((grid_slot, id));
     }
     Ok(PreparedFacetTopology {
-        rows: shell.rows,
-        columns: shell.columns,
-        slots: shell.slots,
+        rows,
+        columns,
         producers,
         shared_axis_members,
         shared_titles_from: shared_titles_from.expect("observed facet producer"),
@@ -352,7 +344,7 @@ impl OwnedFacetPlan {
             .into());
         }
 
-        let selectors = data::facet_selectors(source)?;
+        let panels = topology.producers.as_slice();
         let [horizontal_axis_label, vertical_axis_label] =
             super::registration::prepare_axis_labels(root.plot(&topology.shared_titles_from)?)?;
         let mut canvas_layout = planning::canvas_layout(
@@ -367,17 +359,10 @@ impl OwnedFacetPlan {
         round.observe_canvas(&canvas_layout)?;
         theme.text.prepared_font_environment()?;
         data::parent_orders(source, kind)?;
-        let (_shell, panels) = data::extract_facet_rows(source, selectors)?;
-        data::validate_significance_facet_anchors(source, &panels)?;
         let mut minima = Vec::new();
         crate::data::source::reserve_source(&mut minima, panels.len())?;
-        for index in 0..panels.len() {
-            let registered = root.plot(
-                topology.slots[topology.producers[index].0]
-                    .plot_id
-                    .as_ref()
-                    .expect("facet occurrence"),
-            )?;
+        for (_, id) in panels {
+            let registered = root.plot(id)?;
             minima.push(crate::layout::interior::intrinsic_body_minimum(
                 registered,
                 crate::builder::RootFrameDomainInput::Prepared,
@@ -388,7 +373,6 @@ impl OwnedFacetPlan {
         }
         let provisional_content = content_sizing.then_some(tracks::ContentSizing {
             root,
-            topology,
             windows: [source.x_axis_spec(), source.y_axis_spec()]
                 .map(|axis| axis.window.map(crate::layout::RawWindow::pair)),
             round,
@@ -398,7 +382,7 @@ impl OwnedFacetPlan {
         let provisional = fit::measured(tracks::allocate(
             outer,
             (topology.rows, topology.columns),
-            &panels,
+            panels,
             &minima,
             &[],
             theme,
@@ -411,9 +395,8 @@ impl OwnedFacetPlan {
         let preflight = legend::preflight_coordinated_panels(
             source,
             root,
-            topology,
             &measurement,
-            &panels,
+            panels,
             &provisional,
             theme,
             children,
@@ -425,7 +408,7 @@ impl OwnedFacetPlan {
         let vertical = legend::resolve_shared_facet_axis(&preflight, fix_y, false)?;
         let windows = planning::feedback_domains(
             source,
-            &panels,
+            panels,
             [horizontal, vertical],
             facet_scales,
             round,
@@ -455,7 +438,7 @@ impl OwnedFacetPlan {
         let mut rows =
             crate::data::source::collect_source((0..topology.rows).map(|_| Ok(positive_span)))?;
 
-        for ((slot, _, _), hard) in panels.iter().zip(&minima) {
+        for ((slot, _), hard) in panels.iter().zip(&minima) {
             columns[slot.0 % topology.columns] = columns[slot.0 % topology.columns].max(hard.0);
             rows[slot.0 / topology.columns] = rows[slot.0 / topology.columns].max(hard.1);
         }
@@ -478,7 +461,7 @@ impl OwnedFacetPlan {
         let mut rows = Vec::new();
         crate::data::source::reserve_source(&mut rows, topology.rows)?;
         rows.resize(topology.rows, [0.0_f64; 2]);
-        for (index, (slot, _, _)) in panels.iter().enumerate() {
+        for (index, (slot, _)) in panels.iter().enumerate() {
             let address = grid.child(
                 crate::layout::AddressRole::FacetCell,
                 u32::try_from(index)
@@ -560,8 +543,7 @@ impl OwnedFacetPlan {
                             };
                         let height = match sizing::grid_height(
                             root,
-                            topology,
-                            &panels,
+                            panels,
                             windows,
                             (topology.rows, topology.columns),
                             &minima,
@@ -612,8 +594,7 @@ impl OwnedFacetPlan {
                     if content_sizing {
                         let height = fit::measured(sizing::grid_height(
                             root,
-                            topology,
-                            &panels,
+                            panels,
                             windows,
                             (topology.rows, topology.columns),
                             &minima,
@@ -697,9 +678,8 @@ impl OwnedFacetPlan {
                 let measured = planning::native_parent(
                     source,
                     root,
-                    topology,
                     &measurement,
-                    &panels,
+                    panels,
                     windows,
                     outer,
                     (topology.rows, topology.columns),
@@ -733,7 +713,7 @@ impl OwnedFacetPlan {
                 }
                 let mut strip_text = Vec::new();
                 crate::render::backend::reserve_text_records(&mut strip_text, panels.len())?;
-                for (index, (slot, _, _)) in panels.iter().enumerate() {
+                for (index, (slot, _)) in panels.iter().enumerate() {
                     let registered = &root.plots[children[index].plot.plot_id.slot];
                     strip_text.push(rendering::plan_facet_strip(
                         registered.source,
@@ -789,7 +769,7 @@ impl OwnedFacetPlan {
 
                 crate::data::source::reserve_source(&mut legends, panels.len())?;
                 crate::data::source::reserve_source(&mut strip_layers, panels.len())?;
-                for (index, ((slot, _, _), child)) in panels.iter().zip(&children).enumerate() {
+                for (index, ((slot, _), child)) in panels.iter().zip(&children).enumerate() {
                     let panel = &child.plot;
                     let registered = &root.plots[child.plot.plot_id.slot];
                     let scope = registered

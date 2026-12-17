@@ -6,10 +6,8 @@ use crate::layout::fit::{FitOutcome, FitScope};
 use crate::layout::kernel::{
     allocate_grid_axis, nearest_spatial_quanta, FitKind, GridRequirement, TrackSpec,
 };
-use crate::layout::FacetCell;
 use crate::layout::{AddressRole, ComponentAddress, PixelRect};
-use crate::orchestrator::registration::RowSelection;
-use crate::orchestrator::root::{GridSlot, PreparedFacetTopology, Root};
+use crate::orchestrator::root::{FacetProducer, Root};
 use crate::Error;
 
 #[expect(
@@ -30,7 +28,6 @@ fn checked(value: i128) -> Result<i64, Error> {
 
 pub(super) struct ContentSizing<'a, 'src> {
     pub root: &'a Root<'src>,
-    pub topology: &'a PreparedFacetTopology,
     pub windows: [Option<(f64, f64)>; 2],
     pub round: &'a crate::layout::kernel::FeedbackRound,
     pub natural_width: bool,
@@ -49,7 +46,7 @@ pub(super) struct GridAssignment {
 pub(super) fn allocate(
     outer: PixelRect,
     shape: (usize, usize),
-    panels: &[(GridSlot, FacetCell, RowSelection)],
+    panels: &[FacetProducer],
     minima: &[(f64, f64)],
     gutters: &[(usize, usize, EdgeSpaceRequirements)],
     theme: &crate::text::TextRequestContext<'_, '_>,
@@ -79,7 +76,7 @@ pub(super) fn allocate(
 
 pub(super) fn natural_width(
     shape: (usize, usize),
-    panels: &[(GridSlot, FacetCell, RowSelection)],
+    panels: &[FacetProducer],
     minima: &[(f64, f64)],
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
@@ -129,7 +126,7 @@ enum Measurement {
 fn measure(
     outer: PixelRect,
     shape: (usize, usize),
-    panels: &[(GridSlot, FacetCell, RowSelection)],
+    panels: &[FacetProducer],
     minima: &[(f64, f64)],
     gutters: &[(usize, usize, EdgeSpaceRequirements)],
     theme: &crate::text::TextRequestContext<'_, '_>,
@@ -162,11 +159,7 @@ fn measure(
         // Initial root width owns the same external axis columns as assigned
         // layout. Feedback can refine those requirements, but cannot grow a
         // root whose natural selection omitted them entirely.
-        for (slot, _, _) in panels {
-            let id = content.topology.slots[slot.0]
-                .plot_id
-                .as_ref()
-                .expect("facet producer");
+        for (slot, id) in panels {
             let registered = content.root.plot(id)?;
             let (left, right) = crate::layout::interior::sizing::horizontal_gutter_preference(
                 registered.source,
@@ -197,7 +190,7 @@ fn measure(
     let grid = ComponentAddress::root().child(AddressRole::FacetGrid, 0)?;
     let mut owners = Vec::new();
     crate::data::source::reserve_source(&mut owners, panels.len())?;
-    for (slot, _, _) in panels {
+    for (slot, _) in panels {
         if slot.0 / columns >= rows {
             return Err(Error::Render(
                 "facet child is outside declared Grid topology".into(),
@@ -215,12 +208,8 @@ fn measure(
     let mut heights = Vec::new();
     crate::data::source::reserve_source(&mut widths, panels.len())?;
     crate::data::source::reserve_source(&mut heights, panels.len())?;
-    for (((slot, _, _), minimum), address) in panels.iter().zip(minima).zip(&owners) {
+    for (((slot, id), minimum), address) in panels.iter().zip(minima).zip(&owners) {
         let preferred = if let Some(content) = content {
-            let id = content.topology.slots[slot.0]
-                .plot_id
-                .as_ref()
-                .expect("facet producer");
             let registered = content.root.plot(id)?;
             let preference = crate::layout::interior::sizing::body_preference(
                 registered.source,
@@ -365,13 +354,9 @@ fn measure(
         ))));
     }
     if let Some(content) = content {
-        for (index, (((slot, _, _), child), minimum)) in
+        for (index, (((slot, id), child), minimum)) in
             panels.iter().zip(&mut heights).zip(minima).enumerate()
         {
-            let id = content.topology.slots[slot.0]
-                .plot_id
-                .as_ref()
-                .expect("facet producer");
             let registered = content.root.plot(id)?;
             let address = ComponentAddress::root().child(
                 AddressRole::FacetCell,
