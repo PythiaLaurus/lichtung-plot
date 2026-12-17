@@ -2645,6 +2645,19 @@ gives every node a fresh identity, including repeated copies of one child.
 Canvas clones preserve installed identities. Replacement retires the whole
 subtree in that branch; existing frozen outputs still resolve its references.
 
+Native `Canvas::edit_elements` uses the same authored field ownership and
+clear rules for these declarations as for authored geometry. The fields in
+`ElementInfo` describe the actual role or selected inline row. Local panels
+accept fixed directives, not mapped channels or host coordinates. A group
+edit changes the group itself. Independent subfields and row overrides travel
+with a read-back declaration; clearing a subfield reveals the current base
+request. Text overrides resolve against the receiving theme during preparation,
+not during editing. No layout or paint callback runs to validate an edit.
+A single batch can include local and scientific targets. Duplicate targets,
+overlapping scopes, an invalid field or a stale reference fail the entire
+batch. A successful property edit preserves every birth and sibling position,
+including those in an independently mounted copy.
+
 Root queries do not index descendants. The first descendant lookup may build
 a shared index linear in the actual declarations. Each edge records the parent
 birth and a sibling position, never a full path or a copy of the subtree.

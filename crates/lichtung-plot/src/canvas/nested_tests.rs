@@ -1738,3 +1738,108 @@ fn child_slot_projection_reads_only_its_own_mounted_panel() -> crate::Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn local_panel_edits_preserve_identity_and_clear_only_the_requested_field() -> crate::Result<()> {
+    use crate::elements::ElementEditField as F;
+    use crate::layout::BadgeLayout;
+    let style = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone()
+        .font_size(13.)?;
+    let badge = Element::group([Element::text(crate::Text::new("before").style(style))])
+        .layout(BadgeLayout)?;
+    let child = Canvas::free().panel_at(badge, ("badge", LayoutRect::fraction(0., 0., 1., 1.)?))?;
+    let page = Canvas::grid(1, 3)?
+        .size(900, 400)
+        .panel(0, 0, &child)?
+        .panel(0, 1, &child)?
+        .panel(0, 2, scatter())?;
+    let badge_at = |col| {
+        page.element_ref(ElementQuery::root().panel(PanelPath::from((0, col)).panel_named("badge")))
+    };
+    let root = badge_at(0)?;
+    let title = page.element_ref(ElementQuery::children(&root))?;
+    let other = page.element_ref(ElementQuery::children(&badge_at(1)?))?;
+    let plot = page.element_ref(
+        ElementQuery::root()
+            .panel((0, 2).into())
+            .slot(LayerSlot::Primary),
+    )?;
+    assert!(page
+        .element_info(&title)?
+        .editable_fields()
+        .contains(&F::Text));
+    assert!(!page
+        .element_info(&root)?
+        .editable_fields()
+        .contains(&F::Text));
+    let edited = page.clone().edit_elements(
+        [title.clone()],
+        [ElementEdit::text("after"), ElementEdit::font_size(24.)?],
+    )?;
+    assert_eq!(edited.element_properties(&title)?.font_size()?, Some(24.));
+    assert_eq!(edited.element_properties(&other)?.font_size()?, Some(13.));
+    let out = edited.render()?;
+    let cleared = edited
+        .clone()
+        .edit_elements([title.clone()], ElementEdit::clear(F::FontSize))?;
+    assert_eq!(cleared.element_properties(&title)?.font_size()?, Some(13.));
+    assert_eq!(page.element_properties(&title)?.font_size()?, Some(13.));
+    let before = cleared.render()?;
+    assert!(
+        out.text_metrics(&title)?.lines()[0].advance()
+            > before.text_metrics(&title)?.lines()[0].advance()
+    );
+    let hidden = edited
+        .clone()
+        .edit_elements([root.clone(), plot.clone()], ElementEdit::visible(false))?;
+    assert!(!hidden.element_info(&root)?.visible() && !hidden.element_info(&plot)?.visible());
+    assert!(edited
+        .clone()
+        .edit_elements([plot.clone(), title.clone()], ElementEdit::text("invalid"))
+        .is_err());
+    assert!(edited
+        .clone()
+        .edit_elements([title.clone(), root], ElementEdit::visible(false))
+        .is_err());
+    assert!(edited
+        .clone()
+        .edit_elements(
+            [title],
+            ElementEdit::transform(crate::coordinates::Transform2D::data())
+        )
+        .is_err());
+    assert!(edited.element_info(&plot)?.visible());
+    Ok(())
+}
+
+#[test]
+fn local_record_edits_survive_readback_without_becoming_declaration_defaults() -> crate::Result<()>
+{
+    let page = Canvas::grid(1, 1)?.panel(0, 0, Element::points([10., 30.], [15., 15.])?)?;
+    let points = page.element_ref(ElementQuery::root())?;
+    let row = points.row_slot(1);
+    let edited = page
+        .clone()
+        .edit_elements([row.clone()], ElementEdit::visible(false))?;
+    assert_eq!(edited.element_properties(&row)?.visible()?, Some(false));
+    assert_eq!(edited.element_properties(&points)?.visible()?, None);
+    assert!(edited
+        .clone()
+        .edit_elements([points.clone(), row.clone()], ElementEdit::visible(true))
+        .is_err());
+    let copy = Canvas::grid(1, 1)?.panel(0, 0, edited.read_element(&points)?)?;
+    let fresh = copy.element_ref(ElementQuery::root())?;
+    let frame = copy.render()?;
+    assert!(!frame.drawn_element(&fresh.row_slot(0))?.is_empty());
+    assert!(frame
+        .drawn_element(&fresh.row_slot(1))
+        .unwrap_err()
+        .to_string()
+        .contains("hidden"));
+    assert!(!page.render()?.drawn_element(&row)?.is_empty());
+    Ok(())
+}

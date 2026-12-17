@@ -28,7 +28,7 @@ pub(super) enum Payload {
     Text(PanelProse),
     Legend(crate::guides::Legend),
     Symbol(Arc<crate::guides::LegendSymbol>),
-    Element(Box<super::element_panel::ElementPanelSource>),
+    Element(Arc<super::element_panel::ElementPanelSource>),
     Fixed(crate::composition::FixedPanel),
     Canvas(Arc<Canvas>),
     Reserved((f64, f64)),
@@ -264,7 +264,7 @@ fn panel_content_from_snapshot(
             ));
         }
         if crate::orchestrator::elements_draw::element_is_standalone_local(&el) {
-            return Ok(PanelContent(Payload::Element(Box::new(
+            return Ok(PanelContent(Payload::Element(Arc::new(
                 super::element_panel::ElementPanelSource::new(el)?,
             ))));
         }

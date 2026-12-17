@@ -944,8 +944,24 @@ fn path_effect_is_local_only(effect: &PathEffect) -> bool {
     }
 }
 
-/// True when `el` is an unhosted standalone local geometry declaration (no
-/// `read_element` environment, no scientific/host coordinate spaces, no data
+pub(crate) fn validate_local_edit(edit: &crate::elements::ElementEdit) -> Result<()> {
+    use crate::elements::model::ElementEditValue as V;
+    let valid = match &edit.value {
+        V::StrokeOverride(StyleOverride::Set(s)) => stroke_is_local_only(s),
+        V::PaintOverride(StyleOverride::Set(p)) | V::Paint(p) => paint_is_local_only(p),
+        V::LinePattern(p) => p.get_gap_paint().is_none_or(paint_is_local_only),
+        V::Transform(t) => t.is_local_only(),
+        V::Text(t) => t.is_provided(),
+        _ => true,
+    };
+    if !valid {
+        return Err(Error::Data(
+            format!("invalid local Element '{}'", edit.field.as_str()).into(),
+        ));
+    }
+    Ok(())
+}
+
 /// True when one element's own non-kind fields have no host or data dependency.
 pub(crate) fn element_local_fields_valid(el: &Element) -> bool {
     el.closed_env.is_none()
@@ -1937,6 +1953,8 @@ fn collect_leaf_text_requirements(
     custom_ordinal: &mut usize,
     census: &mut AuthoredTextCensus<'_, '_>,
 ) -> Result<()> {
+    let resolved = local_leaf(el, census.theme);
+    let el = resolved.as_ref();
     if el.visible == Some(false) {
         return Ok(());
     }
@@ -2808,10 +2826,6 @@ fn apply_stroke_fields(
     }
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "merges all 53 ElementEditField local directives onto an authored Element"
-)]
 fn apply_authored_element_override(
     el: &mut Element,
     overrides: &std::collections::HashMap<
@@ -2838,6 +2852,37 @@ fn apply_authored_element_override(
             rec.merge_from(r);
         }
     }
+    apply_authored_record(el, &rec, theme);
+    if let ElementKind::Group { children } = &mut el.kind {
+        for c in children {
+            apply_authored_element_override(c, overrides, occ, theme);
+        }
+    }
+}
+
+/// Resolve only the edited leaf, against the actual theme of this operation.
+/// Keeping the base declaration intact lets a later clear reveal its style.
+pub(crate) fn local_leaf<'a>(
+    el: &'a Element,
+    theme: &ResolvedTheme,
+) -> std::borrow::Cow<'a, Element> {
+    let Some(record) = el.local_record() else {
+        return std::borrow::Cow::Borrowed(el);
+    };
+    let mut resolved = el.clone();
+    apply_authored_record(&mut resolved, record, theme);
+    std::borrow::Cow::Owned(resolved)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "merges all 53 ElementEditField local directives onto an authored Element"
+)]
+fn apply_authored_record(
+    el: &mut Element,
+    rec: &crate::elements::model::LocalEditRecord,
+    theme: &ResolvedTheme,
+) {
     if !rec.is_empty() {
         if let Some(v) = rec.visible {
             el.visible = Some(v);
@@ -2891,7 +2936,7 @@ fn apply_authored_element_override(
             el.offset = Some(off);
         }
         // Apply stroke subfields onto `el.stroke` (defaulting base when editing subfields on Inherited).
-        apply_stroke_fields(&mut el.stroke, &rec);
+        apply_stroke_fields(&mut el.stroke, rec);
         let has_outline_sub = !matches!(rec.outline, StyleOverride::Inherited)
             || rec.edge_color.is_some()
             || rec.edge_width.is_some()
@@ -2959,13 +3004,8 @@ fn apply_authored_element_override(
                 el.fill = StyleOverride::Set(Paint::Solid(base.with_alpha(a)));
             }
         }
-        apply_fill_fields(&mut el.fill, &rec);
-        apply_text_record_to_element(el, &rec, Some(theme));
-    }
-    if let ElementKind::Group { children } = &mut el.kind {
-        for c in children {
-            apply_authored_element_override(c, overrides, occ, theme);
-        }
+        apply_fill_fields(&mut el.fill, rec);
+        apply_text_record_to_element(el, rec, Some(theme));
     }
 }
 
@@ -4832,6 +4872,8 @@ fn emit_leaf_element(
     inner_bounds: Option<&mut Option<(usize, usize)>>,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
+    let resolved = local_leaf(el, theme);
+    let el = resolved.as_ref();
     if el.visible == Some(false) {
         return Ok(());
     }
@@ -4898,7 +4940,8 @@ fn emit_leaf_element(
                     continue;
                 }
                 let member_ov = layer_scales
-                    .and_then(|ctx| ctx.lines.members.resolve_row_override(&el.id, layer, idx));
+                    .and_then(|ctx| ctx.lines.members.resolve_row_override(&el.id, layer, idx))
+                    .or_else(|| el.local_row(idx).cloned());
                 if member_ov.as_ref().and_then(|m| m.visible) == Some(false) {
                     if let Some(rec) = member_recorder.as_deref_mut() {
                         let rid = layer

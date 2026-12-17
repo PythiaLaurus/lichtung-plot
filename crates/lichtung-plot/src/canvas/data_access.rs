@@ -1,5 +1,7 @@
 //! Declaration access for mounted plots and native layout content.
 
+mod local;
+
 use super::{placement::Payload, Canvas};
 use crate::elements::ops::{
     local::{LocalNode, LocalTree},
@@ -29,7 +31,7 @@ struct ResolvedPlot<'a> {
 
 enum ResolvedPanel<'a> {
     Plot(ResolvedPlot<'a>),
-    Element(LocalTree<'a>),
+    Element(LocalTree<'a>, Vec<usize>),
     Empty,
 }
 
@@ -210,12 +212,15 @@ impl Canvas {
             let plot = match current.placements.payload(idx) {
                 Some(Payload::Plot(plot)) => plot,
                 Some(Payload::Element(source)) if tail.is_empty() => {
-                    return Ok(ResolvedPanel::Element(LocalTree {
-                        root: source.root(),
-                        index: &source.index,
-                        mount: source.mount,
-                        owner: base,
-                    }));
+                    return Ok(ResolvedPanel::Element(
+                        LocalTree {
+                            root: source.root(),
+                            index: &source.index,
+                            mount: source.mount,
+                            owner: base,
+                        },
+                        indices,
+                    ));
                 }
                 _ if tail.is_empty() => return Ok(ResolvedPanel::Empty),
                 _ => return Err(Error::Data(format!("no child panel at {panel:?}").into())),
@@ -233,17 +238,17 @@ impl Canvas {
         }
     }
 
-    fn local_tree_for_ref(&self, reference: &ElementRef) -> Result<LocalTree<'_>> {
+    fn local_tree_for_ref(&self, reference: &ElementRef) -> Result<(LocalTree<'_>, Vec<usize>)> {
         if reference.root_id() != &self.placements.root_id {
             return Err(stale_ref_error(reference));
         }
         match self.resolve_panel_path(reference.panel()) {
-            Ok(ResolvedPanel::Element(tree))
+            Ok(ResolvedPanel::Element(tree, indices))
                 if tree.owner.ancestors == *reference.ancestors()
                     && tree.owner.placement == *reference.placement_id()
                     && tree.owner.declaring_panel == *reference.declaring_panel() =>
             {
-                Ok(tree)
+                Ok((tree, indices))
             }
             Ok(_) | Err(Error::Data(_)) => Err(stale_ref_error(reference)),
             Err(error) => Err(error),
@@ -251,7 +256,7 @@ impl Canvas {
     }
 
     fn resolve_local(&self, reference: &ElementRef) -> Result<LocalNode<'_>> {
-        self.local_tree_for_ref(reference)?.resolve(reference)
+        self.local_tree_for_ref(reference)?.0.resolve(reference)
     }
 
     fn resolve_plot_for_ref(&self, reference: &ElementRef) -> Result<ResolvedPlot<'_>> {
@@ -513,7 +518,7 @@ impl Canvas {
         }
         if let Some(parent) = &query.parent {
             if parent.attachment() == ElementAttachment::Panel {
-                return self.local_tree_for_ref(parent)?.query(&query);
+                return self.local_tree_for_ref(parent)?.0.query(&query);
             }
             return self.query_resolved(&self.resolve_plot_for_ref(parent)?, &query);
         }
@@ -526,7 +531,7 @@ impl Canvas {
         };
         match resolved {
             ResolvedPanel::Plot(plot) => self.query_resolved(&plot, &query),
-            ResolvedPanel::Element(tree) => tree.query(&query),
+            ResolvedPanel::Element(tree, _) => tree.query(&query),
             ResolvedPanel::Empty => Ok(Vec::new()),
         }
     }
@@ -625,7 +630,12 @@ impl Canvas {
         let mut by_panel: std::collections::BTreeMap<(Vec<usize>, Vec<usize>), Vec<ElementRef>> =
             std::collections::BTreeMap::new();
         let mut scale_plots = std::collections::BTreeSet::new();
+        let mut local = local::Batch::default();
         for r in refs {
+            if r.attachment() == ElementAttachment::Panel {
+                local.push(&staged, &r, &edit_list)?;
+                continue;
+            }
             let resolved = staged.resolve_plot_for_ref(&r)?;
             if touches_scale_channel {
                 scale_plots.insert(resolved.indices.clone());
@@ -643,7 +653,8 @@ impl Canvas {
                 plot, &root_id, &ancestors, &id, &declaring, &group, &edit_list,
             )?;
         }
-        if touches_scale_channel {
+        local.edit(&mut staged, &edit_list)?;
+        if !scale_plots.is_empty() {
             super::scale::validate_edited_scale_groups(&staged, scale_plots.iter())?;
         }
         self = staged;

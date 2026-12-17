@@ -316,8 +316,9 @@ pub(super) fn prepare<'a>(
         if mask.is_some_and(|m| m.get(slot) != Some(&true)) {
             continue;
         }
-        let edit =
-            scales.and_then(|ctx| ctx.lines.members.resolve_row_override(&el.id, layer, slot));
+        let edit = scales
+            .and_then(|ctx| ctx.lines.members.resolve_row_override(&el.id, layer, slot))
+            .or_else(|| el.local_row(slot).cloned());
         let member = authored_row_meta(layer, slot);
         if edit.as_ref().and_then(|e| e.visible) == Some(false) {
             if let Some(rec) = recorder.as_deref_mut() {

@@ -1,4 +1,6 @@
-//! Read a directly mounted Element tree without preparing its layout or paint.
+//! Access a directly mounted Element tree without preparing its layout or paint.
+mod edits;
+pub(crate) use edits::{edit, LocalEdits, Target};
 use std::{
     collections::HashMap,
     sync::{Arc, OnceLock},
@@ -119,6 +121,14 @@ impl<'a> LocalTree<'a> {
     }
 
     pub(crate) fn resolve(&self, r: &ElementRef) -> Result<LocalNode<'a>> {
+        self.walk(r, |_| Ok(()))
+    }
+
+    fn walk(
+        &self,
+        r: &ElementRef,
+        mut step: impl FnMut(usize) -> Result<()>,
+    ) -> Result<LocalNode<'a>> {
         crate::operation::check()?;
         let stale = || stale_ref_error(r);
         let mut element = self.root;
@@ -145,6 +155,7 @@ impl<'a> LocalTree<'a> {
                 grandparent = parent;
                 parent = Some(element);
                 order = edge.order;
+                step(order)?;
                 element = element
                     .get_elements()
                     .and_then(|children| children.get(order))
@@ -177,16 +188,18 @@ impl<'a> LocalTree<'a> {
 
 impl LocalNode<'_> {
     pub(crate) fn properties(&self, reference: &ElementRef) -> ElementProperties {
-        if reference.selection().is_none() {
-            return self.element.properties();
+        let record = match reference.selection() {
+            Some(ElementSelection::RowSlot(slot)) => {
+                self.element.local_row(*slot).cloned().unwrap_or_default()
+            }
+            _ => super::direct_record(self.element, self.element.local_record()),
+        };
+        ElementProperties {
+            label: format!("element role '{}'", self.element.role().as_str()),
+            supported: edits::fields(self.element, reference.selection().is_some()),
+            ambiguous: HashMap::new(),
+            record,
         }
-        let mut props = super::selected_element_properties(self.element);
-        if record::leaf(self.element) {
-            props
-                .supported
-                .retain(|f| record::member_field(self.element, *f));
-        }
-        props
     }
 
     pub(crate) fn info(self, reference: &ElementRef) -> ElementInfo {
@@ -201,12 +214,13 @@ impl LocalNode<'_> {
             geometry_kinds: geometry_kinds_for_role(reference.role()),
             axis: None,
             side: None,
-            visible: self.element.visible.unwrap_or(true),
+            visible: self.element.visible.unwrap_or(true)
+                && !matches!(reference.selection(), Some(ElementSelection::RowSlot(slot)) if self.element.local_row(*slot).is_some_and(|r| r.visible == Some(false))),
             selection: reference.selection().cloned(),
             group_keys: Vec::new(),
             group_dimensions: Vec::new(),
             member_kinds: Vec::new(),
-            editable_fields: Vec::new(),
+            editable_fields: edits::fields(self.element, reference.selection().is_some()),
             data_roles: self.element.data_roles(),
         }
     }

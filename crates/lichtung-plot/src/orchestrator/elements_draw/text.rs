@@ -182,6 +182,8 @@ pub(crate) fn component_baseline<'a>(
             plan = inner;
             continue;
         }
+        let resolved = super::local_leaf(child, request.theme);
+        let child = resolved.as_ref();
         let (ElementKind::Text { text }, Some(leaf)) = (&child.kind, placed.plan.text_plan())
         else {
             return Ok(None);
@@ -456,7 +458,10 @@ impl<'a> HiddenCapture<'a> {
             let hidden = hidden || el.visible == Some(false);
             if let Some(children) = el.get_elements() {
                 stack.push((&el.id, hidden, children.iter().enumerate(), path.len()));
-            } else if let Some(text) = el.kind.declared_text() {
+            } else if el.kind.declared_text().is_some() {
+                let resolved = super::local_leaf(el, self.theme);
+                let el = resolved.as_ref();
+                let text = el.kind.declared_text().expect("text leaf");
                 if hidden
                     || text
                         .appearance(&self.theme.typography.axes.tick_label)
