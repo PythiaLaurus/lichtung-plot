@@ -15,6 +15,7 @@ mod configuration;
 mod facets;
 mod inset;
 mod layout;
+mod panel_themes;
 mod text_clear;
 mod text_layout;
 

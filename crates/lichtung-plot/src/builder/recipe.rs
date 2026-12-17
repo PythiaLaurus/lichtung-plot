@@ -32,6 +32,7 @@ mod extras;
 mod matrix_numbers;
 mod opacity;
 pub(crate) mod overrides;
+mod panel_themes;
 mod path_text;
 mod paths;
 mod point_labels;
@@ -301,6 +302,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<String>("binding"),
     grammar::optional::<Theme>("theme"),
     grammar::optional::<Theme>("default_theme"),
+    grammar::custom("panel_themes", false, panel_themes::schema),
     grammar::optional::<RootRequest>("size"),
     grammar::optional::<Text>("title"),
     grammar::optional::<Text>("subtitle"),
@@ -532,6 +534,12 @@ impl Blueprint {
             .map(|item| Theme::decode(item, None))
             .transpose()?
             .map(std::sync::Arc::new);
+        if fields.contains_key("panel_themes") && !fields.contains_key("facet") {
+            return Err(invalid(format!(
+                "{path}.panel_themes requires a facet declaration"
+            )));
+        }
+        let panel_themes = panel_themes::read(fields, path)?;
         let root_size = field(fields, "size", Some(RootRequest::Natural))?;
         let raw_overlay = field(fields, "raw_overlay", Some(RawOverlay::default()))?;
         let regression_band = field(fields, "regression_band", Some(RegressionBand::default()))?;
@@ -744,6 +752,9 @@ impl Blueprint {
                     })?;
                 }
                 additional(description, resolver)?;
+                description.payload_mut().panel_themes =
+                    super::panel_themes::PanelThemes::restore(description, panel_themes)
+                        .map_err(|e| e.with_prefix("panel_themes"))?;
                 apply_v04(description, resolver)?;
                 // Legacy annotations had no slots. Restore the original layer
                 // namespace and selectors before allocating new attachments.
@@ -1013,7 +1024,10 @@ fn family_schema(ctx: &mut Schema, kind: PlotKind, name: &str) -> serde_json::Va
 
 pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("Plot", |ctx| {
-        let base = native_properties(ctx);
+        let base = grammar::with(
+            native_properties(ctx),
+            serde_json::json!({"dependentRequired":{"panel_themes":["facet"]}}),
+        );
         let families = grammar::one_of(
             crate::recipe::figure::FAMILIES
                 .iter()
@@ -1517,6 +1531,7 @@ impl PlotDescription {
                 fields.insert(name, text.encode());
             }
         }
+        panel_themes::capture(&mut fields, &payload.panel_themes)?;
         if let Some(theme) = &payload.theme {
             fields.insert("theme", theme.encode());
         }

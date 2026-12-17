@@ -458,6 +458,24 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         Ok(self)
     }
 
+    /// Set or clear the complete explicit theme on selected panels.
+    pub fn theme_in(
+        mut self,
+        target: impl Into<lichtung_plot::elements::ViewTarget>,
+        theme: impl Into<Option<lichtung_plot::Theme>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.theme_in(target, theme)?;
+        Ok(self)
+    }
+
+    /// Read the explicit panel slot without resolving inheritance.
+    pub fn get_theme_in(
+        &self,
+        panel: &lichtung_plot::layout::PanelPath,
+    ) -> crate::Result<Option<&lichtung_plot::Theme>> {
+        self.plot.get_theme_in(panel)
+    }
+
     /// Forward native `axis_in` per-panel local axis override (`B04` / `B08`).
     pub fn axis_in(
         mut self,

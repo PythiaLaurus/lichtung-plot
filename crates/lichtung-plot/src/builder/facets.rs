@@ -28,6 +28,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         if retained {
             return self;
         }
+        self.description.payload_mut().panel_themes = super::panel_themes::PanelThemes::default();
         self.description.prune_facet_occurrence_overrides();
         for role in [
             crate::data::DataRole::FacetRow,

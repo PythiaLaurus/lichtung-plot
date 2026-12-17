@@ -41,6 +41,7 @@ const FIELDS: &[&str] = &[
     "scope",
     "kind",
     "theme",
+    "panel_themes",
     "title",
     "subtitle",
     "caption",
@@ -105,6 +106,7 @@ const FIELDS: &[&str] = &[
 pub(crate) struct PlotStyle {
     kind: PlotKind,
     theme: Option<Arc<Theme>>,
+    panel_themes: super::panel_themes::Entries,
     basic: StyleEdit,
     numbers: StyleEdit,
     layers: StyleEdit,
@@ -694,6 +696,7 @@ impl PlotStyle {
         Ok(Self {
             kind,
             theme,
+            panel_themes: super::panel_themes::read(fields, path)?,
             basic,
             numbers,
             layers,
@@ -711,6 +714,9 @@ impl PlotStyle {
                 description.kind().name()
             )));
         }
+        description.payload_mut().panel_themes =
+            crate::builder::panel_themes::PanelThemes::restore(description, self.panel_themes)
+                .map_err(|e| e.with_prefix("panel_themes"))?;
         description.payload_mut().theme = self.theme;
         (self.basic)(description)?;
         (self.numbers)(description)?;
@@ -783,6 +789,7 @@ impl PlotDescription {
         if let Some(theme) = theme {
             fields.insert("theme", theme.encode());
         }
+        super::panel_themes::capture(&mut fields, &self.payload.panel_themes)?;
         capture_prose(self, &mut fields)?;
         capture_basic(self, &mut fields)?;
         numbers::capture(self, &mut fields)?;
@@ -871,6 +878,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
         source,
         &mut style,
         &[
+            "panel_themes",
             "raw_overlay",
             "line_path_style",
             "interaction_connectors",

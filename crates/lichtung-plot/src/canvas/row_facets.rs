@@ -29,7 +29,7 @@ impl<'a> CanvasScope<'a, '_> {
         round: &FeedbackRound,
     ) -> Result<(f64, f64)> {
         let first = self.plot(&topology.shared_titles_from)?;
-        let theme = crate::text::TextRequestContext::new(&first.appearance, &self.root.text);
+        let theme = crate::text::TextRequestContext::new(&topology.appearance, &self.root.text);
         facets::natural_size(
             first.source,
             self.root,
@@ -42,8 +42,7 @@ impl<'a> CanvasScope<'a, '_> {
     }
 
     pub(super) fn facet_minimum(self, topology: &PreparedFacetTopology) -> Result<(f64, f64)> {
-        let first = self.plot(&topology.shared_titles_from)?;
-        let theme = crate::text::TextRequestContext::new(&first.appearance, &self.root.text);
+        let theme = crate::text::TextRequestContext::new(&topology.appearance, &self.root.text);
         let minima = topology.body_minima(self.root, &theme)?;
         let (width, height) = topology.grid_minimum(&minima, &theme)?;
         Ok((

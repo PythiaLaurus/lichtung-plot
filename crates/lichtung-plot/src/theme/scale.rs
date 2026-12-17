@@ -170,7 +170,7 @@ impl QualitativePalette {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CategoryColors {
     identities: Vec<crate::data::category::CategoryKey>,
     colors: Vec<OpaqueColor>,

@@ -203,7 +203,13 @@ pub(crate) fn resolve_overlay_appearance(
     sci: &ScientificLayer,
     host_appearance: &ResolvedTheme,
 ) -> Result<ResolvedTheme> {
-    if let Some(explicit) = sci.source.theme_spec() {
+    let panel_theme = sci.source_view.as_ref().and_then(|cell| {
+        sci.source
+            .payload
+            .panel_themes
+            .get(&crate::layout::PanelPath::root().facet(cell.clone()))
+    });
+    if let Some(explicit) = panel_theme.or_else(|| sci.source.theme_spec()) {
         return explicit.resolve();
     }
     let mut appearance = host_appearance.clone();

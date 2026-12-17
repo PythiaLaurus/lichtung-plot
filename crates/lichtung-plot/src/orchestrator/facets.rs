@@ -77,69 +77,78 @@ fn observe_factory_phase(
 pub(crate) fn text_census_labels(
     source: &crate::builder::PlotDescription,
     plots: Option<&[super::registration::PlotRegistration<'_>]>,
-    mut visit: impl FnMut(crate::font::canonical::CensusSource<'_>) -> Result<(), Error>,
+    theme: &crate::theme::ResolvedTheme,
+    mut visit: impl FnMut(
+        crate::font::canonical::CensusSource<'_>,
+        &crate::theme::TextTheme,
+    ) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let mut census =
-        |source: &PlotDescription, cell: &crate::layout::FacetCell| -> Result<(), Error> {
-            let fields = data::fields(source, cell);
-            if source.text_layouts().facet.iter().any(Option::is_some) {
-                for (index, (_, values, level)) in fields.iter().enumerate() {
-                    let role = if cell.dimensions() == 1 { 1 } else { index };
-                    if source.text_layouts().facet[role]
-                        .as_ref()
-                        .is_some_and(crate::text::TextLayout::hidden)
-                    {
-                        continue;
-                    }
-                    visit(
-                        format_args!(
-                            "{} = {}",
-                            source.resolve_label(values.name())?,
-                            source.resolve_label(level)?
-                        )
-                        .into(),
-                    )?;
+    let mut census = |source: &PlotDescription,
+                      cell: &crate::layout::FacetCell,
+                      appearance: &crate::theme::ResolvedTheme|
+     -> Result<(), Error> {
+        let mut visit = |label: crate::font::canonical::CensusSource<'_>| {
+            visit(label, &appearance.typography.composition.facet_header)
+        };
+        let fields = data::fields(source, cell);
+        if source.text_layouts().facet.iter().any(Option::is_some) {
+            for (index, (_, values, level)) in fields.iter().enumerate() {
+                let role = if cell.dimensions() == 1 { 1 } else { index };
+                if source.text_layouts().facet[role]
+                    .as_ref()
+                    .is_some_and(crate::text::TextLayout::hidden)
+                {
+                    continue;
                 }
-                return Ok(());
-            }
-            match fields.as_slice() {
-                [] => visit("".into())?,
-                [(_, values, level)] => visit(
+                visit(
                     format_args!(
                         "{} = {}",
                         source.resolve_label(values.name())?,
                         source.resolve_label(level)?
                     )
                     .into(),
-                )?,
-                [(_, row, row_level), (_, column, column_level)] => visit(
-                    format_args!(
-                        "{} = {} | {} = {}",
-                        source.resolve_label(row.name())?,
-                        source.resolve_label(row_level)?,
-                        source.resolve_label(column.name())?,
-                        source.resolve_label(column_level)?
-                    )
-                    .into(),
-                )?,
-                _ => {
-                    return Err(Error::Render(
-                        "facet text census has more than two selectors".into(),
-                    ));
-                }
+                )?;
             }
-            Ok(())
-        };
+            return Ok(());
+        }
+        match fields.as_slice() {
+            [] => visit("".into())?,
+            [(_, values, level)] => visit(
+                format_args!(
+                    "{} = {}",
+                    source.resolve_label(values.name())?,
+                    source.resolve_label(level)?
+                )
+                .into(),
+            )?,
+            [(_, row, row_level), (_, column, column_level)] => visit(
+                format_args!(
+                    "{} = {} | {} = {}",
+                    source.resolve_label(row.name())?,
+                    source.resolve_label(row_level)?,
+                    source.resolve_label(column.name())?,
+                    source.resolve_label(column_level)?
+                )
+                .into(),
+            )?,
+            _ => {
+                return Err(Error::Render(
+                    "facet text census has more than two selectors".into(),
+                ));
+            }
+        }
+        Ok(())
+    };
     if let Some(plots) = plots.filter(|plots| !plots.is_empty()) {
         for plot in plots {
             if let Some(cell) = &plot.scope.numeric_owner.facet {
-                census(plot.source, cell)?;
+                census(plot.source, cell, &plot.appearance)?;
             }
         }
     } else {
         // A source-only census precedes registration.
         for (_, cell, _) in data::partition(source)?.panels {
-            census(source, &cell)?;
+            census(source, &cell, theme)?;
         }
     }
     Ok(())
@@ -153,6 +162,34 @@ pub(crate) struct FacetMount<'a> {
     pub(crate) origin: crate::numeric::context::CanvasPanelOrigin,
     pub(crate) level: usize,
     pub(crate) slot: usize,
+}
+
+impl FacetMount<'_> {
+    fn install(&self, scope: &mut super::registration::Scope) {
+        for info in [&mut scope.numeric_owner, &mut scope.axis_numeric_owner] {
+            info.canvas = self.origin.grid_cell();
+            info.free_panel = self.origin.free_panel();
+            info.canvas_occurrence = Some(self.level);
+        }
+        scope.panel_prefix = self.prefix.clone();
+        scope.canvas_slot = Some(self.slot);
+        scope.occurrence = self.occurrence.clone();
+    }
+}
+
+fn panel_appearance(
+    source: &PlotDescription,
+    parent: &crate::theme::ResolvedTheme,
+    explicit: Option<&crate::Theme>,
+) -> crate::Result<crate::theme::ResolvedTheme> {
+    let Some(theme) = explicit else {
+        return Ok(parent.clone());
+    };
+    let mut resolved = theme.resolve()?;
+    resolved.canvas_surface_override = Some(parent.surfaces.canvas_root);
+    resolved.text_layouts = source.text_layouts().clone();
+    resolved.apply_text_defaults(source.kind());
+    Ok(resolved)
 }
 
 pub(crate) fn prepare_facet_scopes<'src>(
@@ -187,6 +224,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
         m.occurrence.declaring_panel.clone()
     });
     let mut shared_titles_from = None;
+    let themes = source.payload.panel_themes.facets()?;
     for (slot, (grid_slot, cell, rows)) in panels.into_iter().enumerate() {
         let render_name = data::render_scope(source, &rows)?;
         let scope = super::registration::Scope::new(
@@ -206,6 +244,15 @@ pub(crate) fn prepare_facet_scopes<'src>(
             source,
             scope.numeric_owner.original_facet.as_ref(),
         );
+        let panel_theme = panel_appearance(
+            source,
+            appearance,
+            scope
+                .numeric_owner
+                .original_facet
+                .as_ref()
+                .and_then(|key| themes.get(key).copied()),
+        )?;
         let id = builder.reserve(
             source,
             scope.address,
@@ -214,19 +261,11 @@ pub(crate) fn prepare_facet_scopes<'src>(
             scope.rows,
             scope.render_name,
             policy,
-            appearance.clone(),
+            panel_theme,
             operation,
         )?;
         if let Some(mount) = mount {
-            let scope = &mut builder.panels[id.slot].scope;
-            for info in [&mut scope.numeric_owner, &mut scope.axis_numeric_owner] {
-                info.canvas = mount.origin.grid_cell();
-                info.free_panel = mount.origin.free_panel();
-                info.canvas_occurrence = Some(mount.level);
-            }
-            scope.panel_prefix = mount.prefix.clone();
-            scope.canvas_slot = Some(mount.slot);
-            scope.occurrence = mount.occurrence.clone();
+            mount.install(&mut builder.panels[id.slot].scope);
         }
         shared_titles_from.get_or_insert_with(|| id.clone());
         for (side, fixed) in [
@@ -250,6 +289,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
         producers.push((grid_slot, id));
     }
     Ok(PreparedFacetTopology {
+        appearance: Box::new(appearance.clone()),
         owner,
         address,
         rows,
@@ -268,11 +308,11 @@ pub(crate) struct PreparedFacetGuide {
 
 pub(crate) fn prepare_discrete_guide(
     source: &PlotDescription,
-    kind: PlotKind,
+    appearance: &crate::theme::ResolvedTheme,
     inputs: &mut [super::registration::PlotRegistrationBuild<'_>],
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<PreparedFacetGuide, Error> {
-    legend::prepare_discrete_guide(source, kind, inputs, resources)
+    legend::prepare_discrete_guide(source, appearance, inputs, resources)
 }
 
 pub(crate) struct OwnedFacetPlan {
@@ -310,7 +350,7 @@ impl PreparedFacetTopology {
                 crate::builder::RootFrameDomainInput::Prepared,
                 root.plot_intrinsic(&registered.scope.id)?,
                 operation,
-                theme,
+                &TextRequestContext::new(&registered.appearance, theme.text),
             )?);
         }
         Ok(minima)
@@ -777,7 +817,7 @@ impl OwnedFacetPlan {
                             .expect("prepared facet occurrence"),
                         &registered.scope.address,
                         grid.cells[slot.0],
-                        theme,
+                        &TextRequestContext::new(&registered.appearance, theme.text),
                     )?);
                 }
                 for role in 0..2 {

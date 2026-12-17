@@ -6,7 +6,10 @@
 Use `FacetSpec::row`, `column`, `grid` or `wrap` to split the rows of a
 single plot. `wrap` takes a positive column count. The plot can occupy one
 Canvas anchor: `PanelPath::from((0, 1)).facet("B")` then selects the panel
-for key `"B"` there. Each panel uses the plot's effective theme.
+for key `"B"` there. Panels inherit the effective plot theme. To override one, use
+`plot.theme_in(PanelPath::root().facet("B"), Theme::science())?`.
+Passing `None` restores inheritance. The strip and plotting area use the
+panel theme; the shared titles and gaps use the parent plot theme.
 
 By default each dimension follows first occurrence. To put B first in a
 two-station plot, use `FacetSpec::column(stations).column_order(["B", "A"])?`.

@@ -788,7 +788,7 @@ pub(crate) fn prepare_discrete_guides(
     chart: &crate::builder::PlotDescription,
     registered: &mut [PlotRegistrationBuild<'_>],
     resources: &crate::font::canonical::OperationContext,
-    facet_cells: bool,
+    facet_theme: Option<&crate::theme::ResolvedTheme>,
     canvas_owner: Option<(&crate::canvas::Placements, usize)>,
 ) -> Result<Option<std::sync::Arc<PreparedGuide>>, Error> {
     let mut panels = Vec::new();
@@ -829,7 +829,7 @@ pub(crate) fn prepare_discrete_guides(
             .first()
             .and_then(|registered| registered.parent_orders.hues.as_deref()),
         &panels,
-        facet_cells,
+        facet_theme.is_some(),
     )?;
     let root = finalize_discrete_guides(
         chart,
@@ -837,7 +837,7 @@ pub(crate) fn prepare_discrete_guides(
         &mut panels,
         &order,
         resources,
-        facet_cells,
+        facet_theme,
         canvas_owner,
     )?;
     for (registered, guide) in registered.iter_mut().zip(panels) {
@@ -852,14 +852,14 @@ fn finalize_discrete_guides(
     panels: &mut [GuideContribution],
     order: &[crate::decorations::legend::GuideEntryIdentity],
     resources: &crate::font::canonical::OperationContext,
-    facet_cells: bool,
+    facet_theme: Option<&crate::theme::ResolvedTheme>,
     canvas_owner: Option<(&crate::canvas::Placements, usize)>,
 ) -> Result<Option<std::sync::Arc<PreparedGuide>>, Error> {
     use crate::decorations::legend::discrete::{
         scoped::GuideUse, AuthoredGuideOwner, LegendOwnerScope,
     };
     let content = chart.legend_content_spec();
-    if facet_cells && matches!(chart.kind(), PlotKind::Heatmap | PlotKind::Beeswarm) {
+    if facet_theme.is_some() && matches!(chart.kind(), PlotKind::Heatmap | PlotKind::Beeswarm) {
         // Native color bodies belong to each actual facet. Their domains,
         // missing blocks and alpha members are not a parent-wide union.
         if !content.is_auto() {
@@ -892,7 +892,7 @@ fn finalize_discrete_guides(
             "prepared discrete guide",
         )?
     };
-    if facet_cells {
+    if let Some(parent) = facet_theme {
         if let Some(first) = registered
             .first()
             .filter(|panel| panel.policy.discrete_guide_use == GuideUse::Local)
@@ -903,7 +903,7 @@ fn finalize_discrete_guides(
                 first.policy.guide_composition,
                 AuthoredGuideOwner::faceted_plot(chart.kind()),
                 LegendOwnerScope::Facets { panels: registered },
-                &first.appearance,
+                parent,
                 Some(&first.policy.labels),
                 resources,
                 true,

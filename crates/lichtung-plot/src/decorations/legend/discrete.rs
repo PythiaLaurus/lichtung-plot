@@ -1405,7 +1405,7 @@ impl PreparedGuide {
             plot.description(),
             &mut inputs.panels,
             &operation,
-            false,
+            None,
             None,
         )
     }

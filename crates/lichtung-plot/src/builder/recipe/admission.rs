@@ -89,7 +89,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (Cap::LineAlpha, &["line_alpha", "line_alpha_label_format"]),
         (Cap::FillAlpha, &["fill_alpha", "fill_alpha_label_format"]),
         (Cap::RawOverlay, &["raw_overlay"]),
-        (Cap::Facet, &["facet"]),
+        (Cap::Facet, &["facet", "panel_themes"]),
     ]
     .into_iter()
     .map(|(capability, names)| (capability.admits(kind), names))

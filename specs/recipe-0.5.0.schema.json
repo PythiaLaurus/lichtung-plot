@@ -14327,6 +14327,13 @@
       "additionalProperties": false,
       "allOf": [
         {
+          "dependentRequired": {
+            "panel_themes": [
+              "facet"
+            ]
+          }
+        },
+        {
           "oneOf": [
             {
               "allOf": [
@@ -30351,6 +30358,7 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "panel_themes",
                         "color_label",
                         "raincloud_hue_label",
                         "series",
@@ -31355,6 +31363,7 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "panel_themes",
                         "color_label",
                         "raincloud_hue_label",
                         "series",
@@ -37172,6 +37181,43 @@
         "panel_text_annotations": {
           "$ref": "#/$defs/Vec_PlotTextAnnotation"
         },
+        "panel_themes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "panel": {
+                "allOf": [
+                  {
+                    "maxItems": 1,
+                    "minItems": 1
+                  }
+                ],
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "facet": {
+                      "$ref": "#/$defs/FacetCell"
+                    }
+                  },
+                  "required": [
+                    "facet"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "theme": {
+                "$ref": "#/$defs/Theme"
+              }
+            },
+            "required": [
+              "panel",
+              "theme"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "point_alpha": {
           "$ref": "#/$defs/AlphaDeclaration"
         },
@@ -40332,6 +40378,7 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "panel_themes",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -40466,6 +40513,7 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "panel_themes",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -41157,6 +41205,43 @@
         "panel_text_annotations": {
           "items": {
             "$ref": "#/$defs/ProseStyle"
+          },
+          "type": "array"
+        },
+        "panel_themes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "panel": {
+                "allOf": [
+                  {
+                    "maxItems": 1,
+                    "minItems": 1
+                  }
+                ],
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "facet": {
+                      "$ref": "#/$defs/FacetCell"
+                    }
+                  },
+                  "required": [
+                    "facet"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "theme": {
+                "$ref": "#/$defs/Theme"
+              }
+            },
+            "required": [
+              "panel",
+              "theme"
+            ],
+            "type": "object"
           },
           "type": "array"
         },
@@ -43769,6 +43854,7 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "panel_themes",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -43903,6 +43989,7 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "panel_themes",
                         "color_label",
                         "raincloud_hue_label",
                         "point_size_label",
@@ -44594,6 +44681,43 @@
         "panel_text_annotations": {
           "items": {
             "$ref": "#/$defs/ProseStyle"
+          },
+          "type": "array"
+        },
+        "panel_themes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "panel": {
+                "allOf": [
+                  {
+                    "maxItems": 1,
+                    "minItems": 1
+                  }
+                ],
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "facet": {
+                      "$ref": "#/$defs/FacetCell"
+                    }
+                  },
+                  "required": [
+                    "facet"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "theme": {
+                "$ref": "#/$defs/Theme"
+              }
+            },
+            "required": [
+              "panel",
+              "theme"
+            ],
+            "type": "object"
           },
           "type": "array"
         },

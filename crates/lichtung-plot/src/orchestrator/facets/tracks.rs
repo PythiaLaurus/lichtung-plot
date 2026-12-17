@@ -154,13 +154,13 @@ fn measure(
     let column_gap = required(gaps.column)?;
     let row_gap = required(gaps.row)?;
     let em = required(theme.typography.composition.facet_header.get_font_size())?;
-    let strip_lengths = theme.facet_strip_lengths()?;
     if let Some(content) = content.filter(|content| content.natural_width) {
         // Initial root width owns the same external axis columns as assigned
         // layout. Feedback can refine those requirements, but cannot grow a
         // root whose natural selection omitted them entirely.
         for (slot, id) in panels {
             let registered = content.root.plot(id)?;
+            let theme = &crate::text::TextRequestContext::new(&registered.appearance, theme.text);
             let (left, right) = crate::layout::interior::sizing::horizontal_gutter_preference(
                 registered.source,
                 Some(registered),
@@ -211,6 +211,7 @@ fn measure(
     for (((slot, id), minimum), address) in panels.iter().zip(minima).zip(&owners) {
         let preferred = if let Some(content) = content {
             let registered = content.root.plot(id)?;
+            let theme = &crate::text::TextRequestContext::new(&registered.appearance, theme.text);
             let preference = crate::layout::interior::sizing::body_preference(
                 registered.source,
                 Some(registered),
@@ -241,19 +242,23 @@ fn measure(
                 preference.0
             };
             preferred.max(crate::theme::composition::hard(
-                &strip_lengths.padding.horizontal().add_pixels(
-                    super::rendering::strip_widths(
-                        registered.source,
-                        registered
-                            .scope
-                            .numeric_owner
-                            .facet
-                            .as_ref()
-                            .expect("prepared facet occurrence"),
-                        theme,
-                    )?
-                    .1,
-                )?,
+                &theme
+                    .facet_strip_lengths()?
+                    .padding
+                    .horizontal()
+                    .add_pixels(
+                        super::rendering::strip_widths(
+                            registered.source,
+                            registered
+                                .scope
+                                .numeric_owner
+                                .facet
+                                .as_ref()
+                                .expect("prepared facet occurrence"),
+                            theme,
+                        )?
+                        .1,
+                    )?,
             )?)
         } else {
             minimum.0
@@ -356,6 +361,7 @@ fn measure(
     if let Some(content) = content {
         for (((slot, id), child), minimum) in panels.iter().zip(&mut heights).zip(minima) {
             let registered = content.root.plot(id)?;
+            let theme = &crate::text::TextRequestContext::new(&registered.appearance, theme.text);
             let address = &registered.scope.address;
             let mut windows = content.windows;
             if let Some(domain) = content.round.feedback_domain(
@@ -436,7 +442,8 @@ fn measure(
                 )
                 .map_err(crate::layout::fit::PlanError::into_error)?;
                 height = crate::theme::composition::hard(
-                    &strip_lengths
+                    &theme
+                        .facet_strip_lengths()?
                         .content_clearance
                         .add_pixels(
                             strips

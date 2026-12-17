@@ -1372,6 +1372,18 @@ text-owner and significance-placement declarations are rejected before data
 resolution. Static alpha mapping declarations likewise validate their domains,
 coefficients and complete tables before reading bound observation values.
 
+### Derived panel themes
+
+Rust core, ndarray and Polars expose `theme_in` and `get_theme_in` on the
+same underlying Plot. Full and Style store the explicit slots as
+`panel_themes = [{ panel = [{ facet = "B" }], theme = { preset = "science" } }]`
+on that plot. Each entry has exactly one local facet path and a complete
+theme. Duplicate targets and per-panel `default_theme` fields are invalid.
+Full rebuild resolves the targets after binding the split. Style applies
+to compatible original cells on the receiver, without changing its data or
+order. Clearing the slot removes its entry. Independent plots in a `Faceted`
+root use their own ordinary `theme` field instead.
+
 ### Faceted Full Recipes
 
 `Faceted::get_recipe()` and `Faceted::recipe(path)` capture the independent
