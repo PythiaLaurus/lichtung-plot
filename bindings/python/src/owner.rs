@@ -344,7 +344,7 @@ impl<'a> Iterator for ComponentRootsIter<'a> {
 }
 
 struct InsetRouteNode {
-    slot: usize,
+    segment: Arc<PanelPath>,
     rest: Option<Arc<InsetRouteNode>>,
 }
 
@@ -376,28 +376,26 @@ enum InsetRootKey {
 
 impl InsetRootKey {
     fn materialize(&self) -> PanelPath {
+        fn materialize_prefix(prefix: Option<&InsetRouteNode>) -> PanelPath {
+            let mut path = PanelPath::root();
+            let mut node = prefix;
+            while let Some(current) = node {
+                path = path.prefixed(current.segment.as_ref());
+                node = current.rest.as_deref();
+            }
+            path
+        }
         match self {
             Self::Path { prefix: None, base } => base.as_ref().clone(),
             Self::Path {
                 prefix: Some(prefix),
                 base,
-            } => {
-                let mut path = PanelPath::root();
-                let mut node = prefix.as_ref();
-                loop {
-                    path = path.inset(node.slot);
-                    match node.rest.as_deref() {
-                        Some(rest) => node = rest,
-                        None => break,
-                    }
-                }
-                path.prefixed(base.as_ref())
-            }
+            } => materialize_prefix(Some(prefix.as_ref())).prefixed(base.as_ref()),
             Self::Route(route) => {
                 let mut path = PanelPath::root();
                 let mut node = route.as_ref();
                 loop {
-                    path = path.inset(node.slot);
+                    path = path.prefixed(node.segment.as_ref());
                     match node.rest.as_deref() {
                         Some(rest) => node = rest,
                         None => break,
@@ -408,26 +406,69 @@ impl InsetRootKey {
         }
     }
 
-    fn prefixed_with_slot(&self, slot: usize) -> Self {
+    fn from_occurrence(prefix: Arc<PanelPath>) -> Self {
+        Self::Route(Arc::new(InsetRouteNode {
+            segment: prefix,
+            rest: None,
+        }))
+    }
+
+    fn prefixed_with_path(&self, path_prefix: Arc<PanelPath>) -> Self {
         match self {
             Self::Route(route) => Self::Route(Arc::new(InsetRouteNode {
-                slot,
+                segment: path_prefix,
                 rest: Some(Arc::clone(route)),
             })),
             Self::Path { prefix, base } => Self::Path {
                 prefix: Some(Arc::new(InsetRouteNode {
-                    slot,
+                    segment: path_prefix,
                     rest: prefix.clone(),
                 })),
                 base: Arc::clone(base),
             },
         }
     }
+
+    fn strip_occurrence_prefix(&self, occurrence: &PanelPath) -> Option<StrippedInsetKey> {
+        match self {
+            Self::Route(node) if node.segment.as_ref() == occurrence => match &node.rest {
+                Some(rest) => Some(StrippedInsetKey::Inset(Self::Route(Arc::clone(rest)))),
+                None => Some(StrippedInsetKey::Root),
+            },
+            Self::Path {
+                prefix: Some(node),
+                base,
+            } if node.segment.as_ref() == occurrence => Some(StrippedInsetKey::Inset(Self::Path {
+                prefix: node.rest.clone(),
+                base: Arc::clone(base),
+            })),
+            Self::Path { prefix: None, base } if base.as_ref() == occurrence => {
+                Some(StrippedInsetKey::Root)
+            }
+            _ => None,
+        }
+    }
+}
+
+enum StrippedInsetKey {
+    Root,
+    Inset(InsetRootKey),
 }
 
 struct PlotInsetRoots {
     key: InsetRootKey,
     roots: PlotScopeRoots,
+}
+
+struct PlotInsetDeclaration {
+    target: Option<ViewTarget>,
+    template: Option<Box<PlotForest>>,
+}
+
+#[derive(Default)]
+struct PlotForest {
+    root: PlotScopeRoots,
+    insets: Vec<PlotInsetRoots>,
 }
 
 #[derive(Default)]
@@ -436,6 +477,7 @@ struct PlotRoots {
     insets: Vec<PlotInsetRoots>,
     root_insets: usize,
     lookup: OnceLock<HashMap<PanelPath, usize>>,
+    declarations: Vec<PlotInsetDeclaration>,
 }
 
 #[derive(Default)]
@@ -450,6 +492,162 @@ struct PlotScopeRoots {
     axis_scale_overrides: Vec<AxisProjectionOverrideRoot>,
     components: Vec<ComponentRoots>,
     legend_content: crate::values::LegendContentRoots,
+}
+
+impl PlotForest {
+    fn entry_count(&self) -> PyResult<usize> {
+        let mut count = usize::from(!self.root.is_empty());
+        for entry in &self.insets {
+            if !entry.roots.is_empty() {
+                count = count
+                    .checked_add(1)
+                    .ok_or_else(|| PyMemoryError::new_err("inset root count overflows storage"))?;
+            }
+        }
+        Ok(count)
+    }
+
+    fn clone_into(&self, py: Python<'_>, target: &mut Self) -> PyResult<()> {
+        self.root.clone_into(py, &mut target.root)?;
+        let count = self
+            .insets
+            .iter()
+            .filter(|entry| !entry.roots.is_empty())
+            .count();
+        target
+            .insets
+            .try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for entry in &self.insets {
+            if entry.roots.is_empty() {
+                continue;
+            }
+            let mut roots = PlotScopeRoots::default();
+            entry.roots.clone_into(py, &mut roots)?;
+            target.insets.push(PlotInsetRoots {
+                key: entry.key.clone(),
+                roots,
+            });
+        }
+        Ok(())
+    }
+
+    fn snapshot_from_roots(py: Python<'_>, roots: &PlotRoots, target: &mut Self) -> PyResult<()> {
+        roots.root.clone_into(py, &mut target.root)?;
+        let count = roots
+            .insets
+            .iter()
+            .filter(|entry| !entry.roots.is_empty())
+            .count();
+        target
+            .insets
+            .try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for entry in &roots.insets {
+            if entry.roots.is_empty() {
+                continue;
+            }
+            let mut copied = PlotScopeRoots::default();
+            entry.roots.clone_into(py, &mut copied)?;
+            target.insets.push(PlotInsetRoots {
+                key: entry.key.clone(),
+                roots: copied,
+            });
+        }
+        Ok(())
+    }
+
+    fn clone_prefixed_into(
+        &self,
+        py: Python<'_>,
+        prefix: &Arc<PanelPath>,
+        target: &mut Vec<PlotInsetRoots>,
+    ) -> PyResult<()> {
+        let count = self.entry_count()?;
+        target
+            .try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        if !self.root.is_empty() {
+            let mut roots = PlotScopeRoots::default();
+            self.root.clone_into(py, &mut roots)?;
+            target.push(PlotInsetRoots {
+                key: InsetRootKey::from_occurrence(Arc::clone(prefix)),
+                roots,
+            });
+        }
+        for entry in &self.insets {
+            if entry.roots.is_empty() {
+                continue;
+            }
+            let mut roots = PlotScopeRoots::default();
+            entry.roots.clone_into(py, &mut roots)?;
+            target.push(PlotInsetRoots {
+                key: entry.key.prefixed_with_path(Arc::clone(prefix)),
+                roots,
+            });
+        }
+        Ok(())
+    }
+
+    fn into_prefixed(self, prefix: &PanelPath, target: &mut Vec<PlotInsetRoots>) -> PyResult<()> {
+        let count = self.entry_count()?;
+        target
+            .try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        let prefix = Arc::new(prefix.clone());
+        let Self { root, insets } = self;
+        if !root.is_empty() {
+            target.push(PlotInsetRoots {
+                key: InsetRootKey::from_occurrence(Arc::clone(&prefix)),
+                roots: root,
+            });
+        }
+        for entry in insets {
+            if entry.roots.is_empty() {
+                continue;
+            }
+            target.push(PlotInsetRoots {
+                key: entry.key.prefixed_with_path(Arc::clone(&prefix)),
+                roots: entry.roots,
+            });
+        }
+        Ok(())
+    }
+
+    fn all_count(&self) -> PyResult<usize> {
+        let mut count = self.root.all_count()?;
+        for entry in &self.insets {
+            if !entry.roots.is_empty() {
+                count = count.checked_add(entry.roots.all_count()?).ok_or_else(|| {
+                    PyMemoryError::new_err("callback root count overflows storage")
+                })?;
+            }
+        }
+        Ok(count)
+    }
+
+    fn append_all_roots(
+        &self,
+        py: Python<'_>,
+        pins: &mut Vec<Py<crate::callbacks::CallbackHolder>>,
+    ) {
+        self.root.append_all_roots(py, pins);
+        for entry in &self.insets {
+            if !entry.roots.is_empty() {
+                entry.roots.append_all_roots(py, pins);
+            }
+        }
+    }
+
+    fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.root.traverse(visit)?;
+        for entry in &self.insets {
+            if !entry.roots.is_empty() {
+                entry.roots.traverse(visit)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl PlotRoots {
@@ -479,43 +677,151 @@ impl PlotRoots {
         }
         target.root_insets = self.root_insets;
         target.lookup = OnceLock::new();
+        target
+            .declarations
+            .try_reserve(self.declarations.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for declaration in &self.declarations {
+            let template = match &declaration.template {
+                Some(template) => {
+                    let mut forest = PlotForest::default();
+                    template.as_ref().clone_into(py, &mut forest)?;
+                    Some(Box::new(forest))
+                }
+                None => None,
+            };
+            target.declarations.push(PlotInsetDeclaration {
+                target: declaration.target.clone(),
+                template,
+            });
+        }
         Ok(())
     }
 
-    /// Snapshot this owner's callback scopes at one new inset slot, using sparse
-    /// persistent slot routes so deep chains copy without recursive stack growth.
-    fn snapshot_inset(&self, py: Python<'_>, slot: usize) -> PyResult<Self> {
+    fn snapshot_forest(&self, py: Python<'_>) -> PyResult<PlotForest> {
+        let mut forest = PlotForest::default();
+        PlotForest::snapshot_from_roots(py, self, &mut forest)?;
+        Ok(forest)
+    }
+
+    /// Snapshot this owner's callback scopes at the actual occurrence paths of
+    /// one new inset declaration. Deep chains share persistent route nodes.
+    fn snapshot_inset(
+        &self,
+        py: Python<'_>,
+        occurrence_prefixes: &[PanelPath],
+        retain_template: bool,
+    ) -> PyResult<(Self, Option<Box<PlotForest>>)> {
+        let forest = self.snapshot_forest(py)?;
         let mut target = Self::default();
-        let root_present = !self.root.is_empty();
-        let insets = self
-            .insets
-            .iter()
-            .filter(|entry| !entry.roots.is_empty())
-            .count();
-        let capacity = usize::from(root_present)
-            .checked_add(insets)
-            .ok_or_else(|| PyMemoryError::new_err("inset root count overflows storage"))?;
+        let template = if retain_template {
+            let per = forest.entry_count()?;
+            let total = per
+                .checked_mul(occurrence_prefixes.len())
+                .ok_or_else(|| PyMemoryError::new_err("inset root count overflows storage"))?;
+            target
+                .insets
+                .try_reserve(total)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            for panel in occurrence_prefixes {
+                let occurrence = Arc::new(panel.clone());
+                forest.clone_prefixed_into(py, &occurrence, &mut target.insets)?;
+            }
+            Some(Box::new(forest))
+        } else {
+            if let Some((first, rest)) = occurrence_prefixes.split_first() {
+                if rest.is_empty() {
+                    forest.into_prefixed(first, &mut target.insets)?;
+                } else {
+                    for panel in occurrence_prefixes {
+                        let occurrence = Arc::new(panel.clone());
+                        forest.clone_prefixed_into(py, &occurrence, &mut target.insets)?;
+                    }
+                }
+            }
+            None
+        };
+        Ok((target, template))
+    }
+
+    fn reconcile_facet_roots(
+        &self,
+        py: Python<'_>,
+        mut select: impl FnMut(usize, Option<&ViewTarget>) -> PyResult<Vec<PanelPath>>,
+    ) -> PyResult<Self> {
+        let mut selected = Vec::new();
+        selected
+            .try_reserve(self.declarations.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        let mut templates = Vec::new();
+        templates
+            .try_reserve(self.declarations.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for (slot, declaration) in self.declarations.iter().enumerate() {
+            selected.push(select(slot, declaration.target.as_ref())?);
+            let mut template = PlotForest::default();
+            if let Some(source) = &declaration.template {
+                source.as_ref().clone_into(py, &mut template)?;
+            } else {
+                let occurrence = PanelPath::root().inset(slot);
+                for entry in &self.insets {
+                    if entry.roots.is_empty() {
+                        continue;
+                    }
+                    let Some(stripped) = entry.key.strip_occurrence_prefix(&occurrence) else {
+                        continue;
+                    };
+                    let mut roots = PlotScopeRoots::default();
+                    entry.roots.clone_into(py, &mut roots)?;
+                    match stripped {
+                        StrippedInsetKey::Root => template.root = roots,
+                        StrippedInsetKey::Inset(key) => {
+                            template
+                                .insets
+                                .try_reserve(1)
+                                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                            template.insets.push(PlotInsetRoots { key, roots });
+                        }
+                    }
+                }
+            }
+            templates.push(template);
+        }
+        let mut target = Self::default();
+        self.root.clone_into(py, &mut target.root)?;
+        target.root_insets = self.root_insets;
+        target
+            .declarations
+            .try_reserve(self.declarations.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        let mut total = 0usize;
+        for (template, panels) in templates.iter().zip(&selected) {
+            let entries = template
+                .entry_count()?
+                .checked_mul(panels.len())
+                .ok_or_else(|| PyMemoryError::new_err("inset root count overflows storage"))?;
+            total = total
+                .checked_add(entries)
+                .ok_or_else(|| PyMemoryError::new_err("inset root count overflows storage"))?;
+        }
         target
             .insets
-            .try_reserve(capacity)
+            .try_reserve(total)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        if root_present {
-            let mut roots = PlotScopeRoots::default();
-            self.root.clone_into(py, &mut roots)?;
-            target.insets.push(PlotInsetRoots {
-                key: InsetRootKey::Route(Arc::new(InsetRouteNode { slot, rest: None })),
-                roots,
-            });
-        }
-        for entry in &self.insets {
-            if entry.roots.is_empty() {
-                continue;
+        for (slot, ((declaration, panels), template)) in self
+            .declarations
+            .iter()
+            .zip(&selected)
+            .zip(templates)
+            .enumerate()
+        {
+            for panel in panels {
+                let occurrence = Arc::new(panel.clone().inset(slot));
+                template.clone_prefixed_into(py, &occurrence, &mut target.insets)?;
             }
-            let mut roots = PlotScopeRoots::default();
-            entry.roots.clone_into(py, &mut roots)?;
-            target.insets.push(PlotInsetRoots {
-                key: entry.key.prefixed_with_slot(slot),
-                roots,
+            target.declarations.push(PlotInsetDeclaration {
+                target: declaration.target.clone(),
+                template: Some(Box::new(template)),
             });
         }
         Ok(target)
@@ -527,6 +833,9 @@ impl PlotRoots {
                 .try_reserve(incoming.insets.len())
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         }
+        self.declarations
+            .try_reserve(1)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         self.root_insets
             .checked_add(1)
             .ok_or_else(|| PyMemoryError::new_err("inset declaration count overflows storage"))?;
@@ -544,9 +853,10 @@ impl PlotRoots {
         Ok(())
     }
 
-    fn push_inset(&mut self, mut incoming: Self) {
+    fn push_inset(&mut self, mut incoming: Self, declaration: PlotInsetDeclaration) {
         self.root_insets += 1;
         self.insets.append(&mut incoming.insets);
+        self.declarations.push(declaration);
     }
 
     fn prune_empty_insets(&mut self) {
@@ -642,6 +952,13 @@ impl PlotRoots {
                 .checked_add(entry.roots.all_count()?)
                 .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))?;
         }
+        for declaration in &self.declarations {
+            if let Some(template) = &declaration.template {
+                count = count.checked_add(template.all_count()?).ok_or_else(|| {
+                    PyMemoryError::new_err("callback root count overflows storage")
+                })?;
+            }
+        }
         Ok(count)
     }
 
@@ -653,6 +970,11 @@ impl PlotRoots {
         self.root.append_all_roots(py, pins);
         for entry in &self.insets {
             entry.roots.append_all_roots(py, pins);
+        }
+        for declaration in &self.declarations {
+            if let Some(template) = &declaration.template {
+                template.append_all_roots(py, pins);
+            }
         }
     }
 
@@ -828,6 +1150,11 @@ impl PlotRoots {
         self.root.traverse(visit)?;
         for entry in &self.insets {
             entry.roots.traverse(visit)?;
+        }
+        for declaration in &self.declarations {
+            if let Some(template) = &declaration.template {
+                template.traverse(visit)?;
+            }
         }
         Ok(())
     }

@@ -234,30 +234,39 @@ without exposing the old image's internal axes or projections. See
 `specs/05_LAYOUT_SYSTEM.md` for the shared nested-Canvas contract and remaining
 explicit restrictions.
 
-`plot.inset(child, *, rect, connectors=False, source_window=None)` snapshots
+`plot.inset(child, *, rect, facet=None, target=None, connectors=False, source_window=None)` snapshots
 another exact-family `Plot` into this plot's final scientific plotting area and
 returns the same parent `Plot`. A bare `(left, top, width, height)` tuple is a
 fraction of the parent's final plotting area; `layout.LayoutRect.pixels(...)` is
-explicit CSS pixels (and `LayoutRect.fraction(...)` is explicit fractions).
-`connectors=True` joins the source frame to the inset; without `source_window`,
-the native foundation infers the parent frame from the child's actual final
-window only when both axes correspond. Pass
+explicit CSS pixels (and `LayoutRect.fraction(...)` is explicit fractions). A
+faceted parent requires `facet` (one literal raw or crossed facet key;
+`facet="all"` addresses a literal key named `"all"`, never broadcast) or
+`target` (`"all"` broadcast, one `PanelPath`, a `PanelSelection`, or a sequence
+of `PanelPath` values); the keywords are mutually exclusive, explicit targets
+must name occupied panels, and Matrix/Marginal parents or children and recipe
+export reject insets. `connectors=True` joins the source frame to the inset;
+without `source_window`, the native foundation infers the parent frame from the
+child's actual final window only when both axes correspond. Pass
 `coordinates.AxisWindow2D(x=(lo, hi), y=(lo, hi))` as `source_window` to mark
 an explicit parent-data region without changing the child window; its typed
 numeric, date, instant and duration bounds, read-only `x`/`y` getters and
 validation reuse native axis-value parsing (preserving nanoseconds, timezone
-metadata and fold). The child lives at `PanelPath.root().inset(index)` with
-recursively nested `.inset(...)` steps in declaration order, and
-`PanelPath.inset(index)` accepts `SupportsIndex` under the existing nonnegative
-logical-index protocol. Child text metrics/outlines, elements and edits,
-projections, picking, nested insets and repeated Canvas mounts resolve through
-that actual `PanelPath`. Attachment snapshots child configuration and
-callback/projection roots without keeping the external child Plot alive; later
-child edits, copies, GC and re-entrant input conversion stay isolated and
-atomic, original Python exceptions propagate, and frozen outputs retain only
-effective custom projection roots. Faceted, Matrix and Marginal parents or
-children and recipe export reject insets; facet/target and portable recipe inset
-options are not exposed.
+metadata and fold). Each selected child lives at
+`PanelPath.root().facet(key).inset(index)` (or `PanelPath.root().inset(index)` on
+a single-panel parent) with recursively nested `.inset(...)` steps in
+declaration order; a broadcast mounts independent occurrences at every occupied
+panel, and `PanelPath.inset(index)` accepts `SupportsIndex` under the existing
+nonnegative logical-index protocol. Child text metrics/outlines, elements and
+edits, projections, picking, nested insets and repeated Canvas mounts resolve
+through each actual `PanelPath`. Attachment snapshots the receiver before
+arbitrary rect/target conversions and `PanelSelection` resolution (which may
+re-enter and edit it) and snapshots child configuration and callback/projection
+roots without keeping the external child Plot alive; per-panel edits and GC
+retire only their own occurrence roots, fresh split replacement recreates roots
+from the retained base child while display reordering keeps existing edits,
+nested Canvas mounts and repeated mounts clone independent prefixed roots, stale
+commits fail atomically, original Python exceptions propagate, and frozen
+outputs retain only effective custom projection roots.
 
 `Element.group(children).layout(layout)` attaches a responsive layout to a
 standalone local `Canvas` group (grid, split or free panel) or a root `Element`

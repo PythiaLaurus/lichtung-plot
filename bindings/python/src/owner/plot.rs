@@ -150,6 +150,78 @@ fn numeric_target(
     })
 }
 
+fn inset_facet_panels(native: &NativePlot) -> PyResult<Option<Vec<core::layout::PanelPath>>> {
+    macro_rules! selected {
+        ([$($kind:ident),+] $native:expr) => {
+            match $native {
+                $(NativePlot::$kind(config) => {
+                    if config.native.get_facet().is_none() {
+                        Ok(None)
+                    } else {
+                        match config
+                            .native
+                            .select_panels(&core::layout::PanelSelection::new())
+                            .map_err(crate::native_error)?
+                        {
+                            core::elements::ViewTarget::Members(paths) => Ok(Some(paths)),
+                            _ => unreachable!("select_panels returns explicit member paths"),
+                        }
+                    }
+                }),+,
+                _ => Ok(None),
+            }
+        };
+    }
+    selected!(
+        [
+            Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath,
+            Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
+            StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
+            Beeswarm, Waterfall, Drawing
+        ]
+        native
+    )
+}
+
+fn inset_selected_panels(
+    occupied: Option<&[core::layout::PanelPath]>,
+    target: Option<&core::elements::ViewTarget>,
+) -> Vec<core::layout::PanelPath> {
+    match (occupied, target) {
+        (None, None | Some(core::elements::ViewTarget::Each)) => {
+            vec![core::layout::PanelPath::root()]
+        }
+        (Some(occupied), Some(core::elements::ViewTarget::Each)) => occupied.to_vec(),
+        (Some(occupied), Some(core::elements::ViewTarget::Facet(cell))) => {
+            let path = core::layout::PanelPath::root().facet(cell.clone());
+            if occupied.iter().any(|panel| panel == &path) {
+                vec![path]
+            } else {
+                Vec::new()
+            }
+        }
+        (Some(occupied), Some(core::elements::ViewTarget::Members(paths))) => {
+            let mut selected = Vec::new();
+            for path in paths {
+                if occupied.iter().any(|panel| panel == path)
+                    && !selected.iter().any(|panel| panel == path)
+                {
+                    selected.push(path.clone());
+                }
+            }
+            selected
+        }
+        (None, Some(core::elements::ViewTarget::Members(paths))) => {
+            if paths.iter().any(core::layout::PanelPath::is_root) {
+                vec![core::layout::PanelPath::root()]
+            } else {
+                Vec::new()
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
 // Typed input preparation has a separate boundary from pure native edits. Each
 // arm calls D's exact producer and wraps its matching Config<K>/roots together.
 macro_rules! prepare_all {
@@ -223,6 +295,15 @@ macro_rules! prepare_capability {
     };
 }
 
+macro_rules! prepare_owner_input {
+    (Facet, $slf:ident, $prepare:expr) => {
+        Self::prepare_facet_input($slf, $prepare)
+    };
+    ($capability:ident, $slf:ident, $prepare:expr) => {
+        Self::prepare_input($slf, $prepare)
+    };
+}
+
 // Compile-time method plumbing only. Signatures and exact Args fields remain
 // explicit; there is no runtime keyword bag, role inference or builder protocol.
 macro_rules! owner_api {
@@ -265,7 +346,7 @@ macro_rules! owner_api {
                         $slf: &Bound<'_, Self>,
                         $($parameter: $parameter_type),*
                     ) -> PyResult<()> {
-                        Self::prepare_input($slf, |$native, $roots| {
+                        prepare_owner_input!($capability, $slf, |$native, $roots| {
                             prepare_capability!($capability, $native, $config => $producer)
                         })
                     }
@@ -669,6 +750,58 @@ impl PyPlotOwner {
         result
     }
 
+    fn prepare_facet_input(
+        slf: &Bound<'_, Self>,
+        prepare: impl FnOnce(&NativePlot, &input::InputRoots) -> PyResult<PreparedPlot>,
+    ) -> PyResult<()> {
+        let (expected, roots) = Self::input_snapshot(slf)?;
+        let prepared = prepare(expected.as_ref(), &roots)?;
+        let incoming = Arc::new(prepared.native);
+        let mut inputs = Some(prepared.roots);
+        let py = slf.py();
+        let updated = (|| -> PyResult<Option<PlotRoots>> {
+            let owner = slf.try_borrow()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if Arc::ptr_eq(&current, &expected) && owner.roots.inset_count() > 0 {
+                let occupied = inset_facet_panels(incoming.as_ref())?;
+                let roots = owner.roots.reconcile_facet_roots(py, |_, target| {
+                    Ok(inset_selected_panels(occupied.as_deref(), target))
+                })?;
+                Ok(Some(roots))
+            } else {
+                Ok(None)
+            }
+        })();
+        let mut updated_roots = updated?;
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "plot changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            let old_roots = updated_roots
+                .take()
+                .map(|roots| std::mem::replace(&mut owner.roots, roots));
+            retired = Some((
+                owner.native.replace(incoming),
+                std::mem::replace(
+                    &mut owner.inputs,
+                    inputs.take().expect("prepared inputs are committed once"),
+                ),
+                old_roots,
+            ));
+            Ok(())
+        })();
+        // Released input roots may run reentrant Python finalizers.
+        drop(retired);
+        drop(updated_roots);
+        drop(inputs);
+        result
+    }
+
     fn prepare_input_with_callback(
         slf: &Bound<'_, Self>,
         slot: CallbackSlot,
@@ -1065,11 +1198,14 @@ impl PyPlotOwner {
     pub(super) fn snapshot_inset(
         &self,
         py: Python<'_>,
-        slot: usize,
-    ) -> PyResult<(Arc<NativePlot>, PlotRoots)> {
+        occurrence_prefixes: &[core::layout::PanelPath],
+        retain_template: bool,
+    ) -> PyResult<(Arc<NativePlot>, PlotRoots, Option<Box<super::PlotForest>>)> {
         let native = native_snapshot(self.native.as_ref())?;
-        let roots = self.roots.snapshot_inset(py, slot)?;
-        Ok((native, roots))
+        let (roots, template) =
+            self.roots
+                .snapshot_inset(py, occurrence_prefixes, retain_template)?;
+        Ok((native, roots, template))
     }
 
     pub(super) fn projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
@@ -1990,15 +2126,19 @@ owner_api! {
         })
     }
 
-    #[pyo3(signature = (child, *, rect, connectors=false, source_window=None))]
+    #[pyo3(signature = (child, *, rect, facet=None, target=None, connectors=false, source_window=None))]
     fn inset(
         slf: &Bound<'_, Self>,
         child: &Bound<'_, Self>,
         rect: &Bound<'_, PyAny>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
         connectors: bool,
         source_window: Option<PyRef<'_, PyAxisWindow2D>>,
     ) -> PyResult<()> {
         let py = slf.py();
+        // Snapshot the receiver before rect/target conversions or PanelSelection
+        // resolution can re-enter and edit it.
         let (expected, slot) = {
             let owner = slf.try_borrow()?;
             (
@@ -2006,16 +2146,36 @@ owner_api! {
                 owner.roots.inset_count(),
             )
         };
+        let source_window = source_window.map(|window| window.native.clone());
         let rect = crate::values::layout_report::parse_inset_rect(rect)?;
-        let options = match source_window {
-            Some(window) => core::InsetOptions::default()
-                .source_window(window.native.clone())
-                .connectors(connectors),
-            None => core::InsetOptions::default().connectors(connectors),
+        let view_target = values::object_model::extract_view_target_with_selection(
+            facet,
+            target,
+            |selection| {
+                all_families!(call_configs, expected.as_ref(), config =>
+                    config.native.select_panels(selection).map_err(crate::native_error))
+            },
+        )?;
+        let mut options = core::InsetOptions::default().connectors(connectors);
+        if let Some(window) = source_window {
+            options = options.source_window(window);
+        }
+        options = match (facet.is_some(), view_target) {
+            (true, Some(core::elements::ViewTarget::Facet(cell))) => options.facet(cell),
+            (_, Some(target)) => options.target(target),
+            (_, None) => options,
         };
-        let (child_native, child_roots) = {
+        let target_for_roots = options.get_target().cloned();
+        let facet_panels = inset_facet_panels(expected.as_ref())?;
+        let selected = inset_selected_panels(facet_panels.as_deref(), target_for_roots.as_ref());
+        let occurrence_prefixes: Vec<_> = selected
+            .into_iter()
+            .map(|panel| panel.inset(slot))
+            .collect();
+        let parent_has_facets = facet_panels.is_some();
+        let (child_native, child_roots, child_template) = {
             let child = child.try_borrow()?;
-            child.snapshot_inset(py, slot)?
+            child.snapshot_inset(py, &occurrence_prefixes, parent_has_facets)?
         };
         let child_plot = all_families!(
             call_configs,
@@ -2037,6 +2197,10 @@ owner_api! {
         }
         let incoming = Arc::new(all_families!(inset_all, expected.as_ref().clone())?);
         let mut incoming_roots = Some(child_roots);
+        let mut declaration = Some(super::PlotInsetDeclaration {
+            target: target_for_roots,
+            template: child_template,
+        });
         let mut retired = None;
         let result = (|| {
             let mut owner = slf.try_borrow_mut()?;
@@ -2056,10 +2220,13 @@ owner_api! {
                 incoming_roots
                     .take()
                     .expect("prepared inset roots are committed once"),
+                declaration
+                    .take()
+                    .expect("prepared inset declaration is committed once"),
             );
             Ok(())
         })();
-        drop((retired, incoming_roots));
+        drop((retired, incoming_roots, declaration));
         result
     }
 

@@ -236,6 +236,13 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(heat.heatmap_null_row_annotation(HeatmapNullRowAnnotation("x", text)), Heatmap)
     assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
     assert_type(sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5)), Scatter)
+    assert_type(sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5), facet="B"), Scatter)
+    assert_type(sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5), target="all"), Scatter)
+    assert_type(sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5), target=PanelPath.root().facet("B")), Scatter)
+    assert_type(
+        sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5), target=[PanelPath.root().facet("B")]),
+        Scatter,
+    )
     assert_type(sc.inset(rain, rect=LayoutRect.pixels(0.0, 0.0, 80.0, 60.0)), Scatter)
     source_window = AxisWindow2D(x=(0.0, 1.0), y=(0.0, 1.0))
     assert_type(
@@ -1029,6 +1036,8 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
         Line,
     )
     assert_type(facet_line.component(GridLines.major(Axis.from_panel(PanelPath.root(), "x")), facet="B"), Line)
+    assert_type(facet_line.inset(line, rect=(0.0, 0.0, 0.5, 0.5), facet="A"), Line)
+    assert_type(facet_line.inset(line, rect=(0.0, 0.0, 0.5, 0.5), target=line_selection), Line)
     assert_type(facet_line.facet_space("by_x_span"), Line)
     assert_type(facet_line.facet_axes("outer", labels="outer"), Line)
     assert_type(facet_line.get_theme_in(PanelPath.root().facet("A")), Theme | None)

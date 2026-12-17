@@ -670,22 +670,29 @@ class Plot(_Handle):
         child: Plot,
         *,
         rect: LayoutRect | tuple[float, float, float, float],
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
         connectors: bool = False,
         source_window: AxisWindow2D | None = None,
     ) -> _P:
         """Place a snapshotted child Plot inside this plot's scientific plot area.
 
         A four-tuple is a fraction of this parent's final plotting area; use
-        ``LayoutRect.pixels(...)`` for fixed CSS pixels. `source_window` marks a
-        typed parent-data region without changing the child window; `connectors`
-        joins its frame to the inset when coordinates correspond or a source
-        window is supplied. The child configuration and callback roots are
-        captured at attach time. Returns this parent.
+        ``LayoutRect.pixels(...)`` for fixed CSS pixels. A faceted parent
+        requires an explicit `facet` (a literal original key, never `"all"`
+        broadcast) or `target` (`"all"`, one PanelPath, a PanelSelection or a
+        sequence of PanelPaths); `facet` and `target` are mutually exclusive.
+        `source_window` marks a typed parent-data region without changing the
+        child window; `connectors` joins its frame to the inset when coordinates
+        correspond or a source window is supplied. The child configuration and
+        its callback roots are captured at attach time for every selected
+        occupied panel. Returns this parent.
         """
         if not isinstance(child, Plot):
             raise TypeError("inset() expects a Plot instance")
         self._owner.inset(
-            child._owner, rect=rect, connectors=connectors, source_window=source_window,
+            child._owner, rect=rect, facet=facet, target=target,
+            connectors=connectors, source_window=source_window,
         )
         return self
 

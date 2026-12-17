@@ -7526,6 +7526,8 @@ class _PlotOwner:
         child: _PlotOwner,
         *,
         rect: LayoutRect | tuple[float, float, float, float],
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
         connectors: bool = False,
         source_window: AxisWindow2D | None = None,
     ) -> None: ...
