@@ -158,6 +158,7 @@ if TYPE_CHECKING:
         GridLines | Axis | Ticks | Element | Text | TextPanel | Legend | LegendGroup
         | LegendEntry | LegendSymbol | Path2D | Polygon | MultiPolygon | Geometry2D
         | ImageAsset | Output | Composite | DrawnElement | PlotComponent
+        | str | PathLike[str]
     )
     _ComponentInput: TypeAlias = _RailComponent | Placement | _PlacementSource
 
@@ -877,10 +878,11 @@ class Plot(_Handle):
     ) -> _P:
         """Attach rail components or float a Placement, at= or box= item over this plot.
 
-        Rail components use side= and gap=. A complete composition.Placement
-        is reattached exactly with no other options. at= and box= construct one
-        real Placement with the applicable placement options and are mutually
-        exclusive with each other and with side= and gap=.
+        Rail components use side= and gap=; a bare string or PathLike[str] names
+        a local image file read once as a fixed image rail. A complete
+        composition.Placement is reattached exactly with no other options. at=
+        and box= construct one real Placement with the applicable placement
+        options and are mutually exclusive with each other and with side= and gap=.
         """
         placement_options = (
             anchor, width, height, fit, position, projection_from, x_axis, y_axis,

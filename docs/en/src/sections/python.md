@@ -244,7 +244,12 @@ the same side/gap options and native fixed rail pipeline without re-rendering or
 copying payloads; readback exposes the exact selected source through
 `get_image_asset()`, `get_output()`, `get_composite()` or `get_drawn_element()`
 (only the matching getter is `Some`) and reattaching it preserves the source
-type, side and gap. Independent `coordinates.Axis` and
+type, side and gap. Local image paths (`str` or `os.PathLike[str]`, with bare
+strings always denoting files) attach through the same rail options, are read
+once through the existing `ImageAsset` path reader and read back as
+`ImageAsset` without rereading; `__fspath__` conversion runs once after the
+receiver snapshot, preserving original exceptions and inner reentrant edits
+while rejecting stale outer attachments. Independent `coordinates.Axis` and
 `Ticks.major`/`Ticks.minor` rails use their declared physical side with zero
 gap by default; a `gap` alone keeps that same side, same-side rails coexist,
 and a conflicting explicit `side` rejects including when reattaching a view.

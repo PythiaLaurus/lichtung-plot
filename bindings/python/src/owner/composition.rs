@@ -5,9 +5,7 @@
 use std::path::PathBuf;
 
 use lichtung_plot::{
-    composition::{
-        ComposeOptions, Composite, CompositionPlan, CompositionSource, ImageAsset, Placement,
-    },
+    composition::{ComposeOptions, Composite, CompositionPlan, CompositionSource, Placement},
     errors::ErrorContext,
     layout::{PanelPath, RectRef},
     output::{Format, PngSizing},
@@ -25,7 +23,7 @@ use crate::{
     operation::{self, PyCancelToken},
     output::{png_format, PyOutput},
     values::{
-        composition::{position as parse_position, PyImageAsset},
+        composition::{load_image_asset, position as parse_position, PyImageAsset},
         layout_report::{PyBoundaryRef, PyLayoutReport, PyRectRef},
         placement::{box_target, parse_anchor, point},
     },
@@ -209,12 +207,10 @@ pub(super) fn capture_source(
     let captured = capture(value)?;
     let source = match captured.input {
         Input::Native(source) => source,
-        Input::Path(path) => callbacks::with_operation(
+        Input::Path(path) => load_image_asset(
             py,
-            Vec::new(),
-            None,
+            path,
             lichtung_plot::operation::OperationOptions::default(),
-            move |operation| ImageAsset::from_path_with_operation(path, operation),
         )?
         .into(),
     };
@@ -458,14 +454,9 @@ impl PyPlacement {
         let captured = capture(asset)?;
         let source = match captured.input {
             Input::Native(source) => source,
-            Input::Path(path) => callbacks::with_operation(
-                asset.py(),
-                Vec::new(),
-                None,
-                operation::options(cancel),
-                move |options| ImageAsset::from_path_with_operation(path, options),
-            )?
-            .into(),
+            Input::Path(path) => {
+                load_image_asset(asset.py(), path, operation::options(cancel))?.into()
+            }
         };
         let mut native = if let Some(slot) = slot {
             Placement::boxed(source, reserved_reference(slot)?)

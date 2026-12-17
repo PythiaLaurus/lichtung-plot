@@ -1,6 +1,7 @@
 //! Mutable Python Plot handles over one exact-family native configuration.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::operation::{self, PyCancelToken};
@@ -8,7 +9,7 @@ use lichtung_plot::operation::OperationOptions;
 use lichtung_plot::{self as core, kind};
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyTuple};
+use pyo3::types::{PyList, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
@@ -25,7 +26,7 @@ use crate::input::{
 use crate::output::PyOutput;
 use crate::owner::composition::{PyComposite, PyPlacement};
 use crate::values::component::{ComponentSnapshot, FixedMedia, PyPlotComponent};
-use crate::values::composition::PyImageAsset;
+use crate::values::composition::{load_image_asset, PyImageAsset};
 use crate::values::elements::{extract_geometry_snapshot, PyElement};
 use crate::values::numeric::coords::PyAxisWindow2D;
 use crate::values::numeric::scale::{extract_aspect, extract_axis_scale};
@@ -376,6 +377,28 @@ fn fixed_component_snapshot(
     Ok(None)
 }
 
+fn path_component_snapshot(
+    py: Python<'_>,
+    item: &Bound<'_, PyAny>,
+) -> PyResult<Option<ComponentSnapshot>> {
+    let is_path = if item.is_instance_of::<PyString>() {
+        true
+    } else {
+        let path_like = py.import("os")?.getattr("PathLike")?;
+        item.is_instance(&path_like)?
+    };
+    if !is_path {
+        return Ok(None);
+    }
+    let path = item.extract::<PathBuf>()?;
+    let asset = load_image_asset(py, path, OperationOptions::default())?;
+    Ok(Some(ComponentSnapshot::Fixed {
+        source: FixedMedia::Image(asset),
+        roots: Vec::new(),
+        options: None,
+    }))
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "routes every supported Python Plot component kind through one declaration snapshot path"
@@ -495,6 +518,9 @@ fn component_snapshot(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<Compo
             roots,
             options: None,
         });
+    }
+    if let Some(snapshot) = path_component_snapshot(py, item)? {
+        return Ok(snapshot);
     }
     Err(PyTypeError::new_err(
         "Plot.component expects a coordinates.GridLines, coordinates.Axis, coordinates.Ticks, Element, Path2D, Polygon, MultiPolygon, Geometry2D, composition.ImageAsset, Output, composition.Composite, elements.DrawnElement, Text, TextPanel, guides.Legend, LegendGroup, LegendEntry, LegendSymbol, composition.Placement, or layout.PlotComponent",

@@ -4,6 +4,7 @@ from typing import Literal
 from typing_extensions import assert_type
 from datetime import date, datetime, timedelta
 from io import BytesIO
+from pathlib import Path
 
 from lichtung_plot import Canvas, Color, Element, Layer, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, CompositionPlan, ImageAsset, Placement
@@ -321,6 +322,8 @@ def axis_panel_contract(
     assert_type(chart.component(multi, side=side), Scatter)
     assert_type(chart.component(geometry, side=side), Scatter)
     assert_type(chart.component(fixed_image, side=side, gap=4.0), Scatter)
+    assert_type(chart.component("badge.svg", side=side), Scatter)
+    assert_type(chart.component(Path("badge.svg"), side=side), Scatter)
     assert_type(chart.component(frozen_output, side="right"), Scatter)
     assert_type(chart.component(composite, side=side, gap=2.0), Scatter)
     assert_type(chart.component(fragment, side="bottom"), Scatter)

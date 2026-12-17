@@ -1610,6 +1610,7 @@ fn plot_component_fixed_rails_keep_viewport_readback_and_callback_counts(
         composition::{ComposeOptions, Composite, ImageAsset, Placement},
         coordinates::AxisSide,
         layout::{ComponentOptions, InkExtent, PaintRole},
+        output::Format,
         NumericFormat, Plot,
     };
     use std::sync::{
@@ -1671,6 +1672,28 @@ fn plot_component_fixed_rails_keep_viewport_readback_and_callback_counts(
             batch.owner() == rail.owner() && batch.role() == PaintRole::FrozenPanel
         }));
     }
+    let directory = tempfile::tempdir()?;
+    let image_path = directory.path().join("rail.png");
+    std::fs::write(&image_path, rgba_png(8, 4, &[0, 0, 255, 255].repeat(32)))?;
+    let path_rail = chart()
+        .component_with(
+            image_path.as_path(),
+            ComponentOptions::side(AxisSide::Left).gap(3.0)?,
+        )?
+        .component_with(
+            image_path.to_str().expect("UTF-8 temporary path"),
+            ComponentOptions::side(AxisSide::Right),
+        )?;
+    std::fs::remove_file(&image_path)?;
+    let components = path_rail.get_components();
+    assert_eq!(components.len(), 2);
+    for view in components {
+        assert_eq!(
+            view.get_image_asset().and_then(ImageAsset::width),
+            Some(8.0)
+        );
+    }
+    assert!(!path_rail.render()?.encode(Format::svg())?.is_empty());
     Ok(())
 }
 

@@ -1535,8 +1535,8 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// directly containing Shared Canvas. Each guide has one live destination.
     /// Local [`crate::Element`] rails, including owned or borrowed `Path2D`,
     /// `Polygon`, `MultiPolygon`, or `Geometry2D` declarations converted to
-    /// the same real Element rail, fixed `ImageAsset`, `Output`, `Composite`,
-    /// or `DrawnElement` rails, [`crate::Text`],
+    /// the same real Element rail, fixed `ImageAsset`, local image path,
+    /// `Output`, `Composite` or `DrawnElement` rails, [`crate::Text`],
     /// [`crate::layout::TextPanel`] and authored legend rails require a
     /// physical side: bare declarations are rejected here with a guiding error
     /// through [`Self::component_with`], while a view obtained from
@@ -1671,8 +1671,8 @@ impl<K: crate::kind::Marker> Plot<K> {
     ///
     /// Local [`crate::Element`] rails, including owned or borrowed `Path2D`,
     /// `Polygon`, `MultiPolygon`, or `Geometry2D` declarations converted to
-    /// the same real Element declarations, fixed `ImageAsset`, `Output`,
-    /// `Composite`, or `DrawnElement` rails, [`crate::Text`],
+    /// the same real Element declarations, fixed `ImageAsset` or local image
+    /// path, `Output`, `Composite` or `DrawnElement` rails, [`crate::Text`],
     /// [`crate::layout::TextPanel`] and independent authored
     /// [`crate::guides::Legend`], [`crate::guides::LegendGroup`],
     /// [`crate::guides::LegendEntry`] and [`crate::guides::LegendSymbol`]

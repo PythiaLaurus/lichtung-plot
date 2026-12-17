@@ -4458,11 +4458,16 @@ declaration for exact reattachment.
 `Plot::component_with(item, layout::ComponentOptions::side(AxisSide))` also
 accepts owned or borrowed `composition::ImageAsset`, `Output`,
 `composition::Composite` and `elements::DrawnElement` declarations as fixed
-rails, using the same four physical sides, exact CSS-pixel gap, quantized track
+rails, as well as local image paths (`&str`, `String`, `&Path`, `PathBuf`
+and `&PathBuf`) through the same `PlotComponent` `TryFrom` file arguments as
+`Placement`, reading each path once through the existing `ImageAsset` reader
+and sealing the resulting image asset in the fixed rail. The rails use the same
+four physical sides, exact CSS-pixel gap, quantized track
 allocation, hard limits, nested Canvas sizing and typed `ComponentRail` miss
 addresses as Element rails. `Plot::component` rejects a bare fixed declaration
 without an explicit side; existing ndarray and Polars adapters inherit direct
-owned/borrowed support through their generic `component_with` forwarding.
+owned, borrowed and path support through their generic `component_with`
+forwarding.
 Fixed declarations participate in the same declaration-order `component_order`
 and O(1) borrowed `PlotComponents<'_>` view without cloning payloads. A
 borrowed `PlotComponentRef` exposes the exact stored source through
@@ -4653,10 +4658,16 @@ declarations report their native rejection rather than routing. Fixed
 `composition.ImageAsset`, frozen `Output`, `composition.Composite` and
 `elements.DrawnElement` declarations attach through the same side/gap options
 and native fixed rail path; they preserve the exact fixed source and its report
-and paint behavior without a Python fixed-source implementation, and
-Output/Composite readback retains only selected declaration projection roots so
-the returned native source remains reusable (including its actual projection
-callbacks) after the source is released while host-rendered frozen outputs keep
+and paint behavior without a Python fixed-source implementation, and local image
+paths (`str` or `PathLike[str]`; bare strings are always file paths) load
+once through the existing `ImageAsset` binding path reader under the operation
+scope and read back as `ImageAsset` without rereading on render, readback or
+reattachment. Path conversion happens after the receiver snapshot, so one
+`__fspath__` conversion preserves original exceptions and inner reentrant
+edits while rejecting a stale outer attachment. Output/Composite readback
+retains only selected declaration projection roots so the returned native source
+remains reusable (including its actual projection callbacks) after the source is
+released while host-rendered frozen outputs keep
 only their own effective projection roots. `gap` is an
 exact finite nonnegative CSS-pixel clearance defaulting to zero, and invalid
 sides or gaps report the shared native diagnostics. Explicit rail options
@@ -4904,7 +4915,8 @@ axes or Plot-attached `GridLines`.
 Rust accepts a local path, ImageAsset, Output or Composite directly, with `PanelImage`
 for placement-specific options. Python passes the same sources to `panel`
 and supplies the optional fixed-image keywords there, and also attaches
-`ImageAsset`, `Output`, `Composite` and `DrawnElement` through
+`ImageAsset`, local image paths (`str` or `PathLike[str]`), `Output`,
+`Composite` and `DrawnElement` through
 `plot.component(item, side=..., gap=...)` as fixed Plot component rails with
 matching readback getters and source-release-safe projection roots. Strings and
 PathLike values are paths; encoded memory inputs use the explicit PNG/SVG byte

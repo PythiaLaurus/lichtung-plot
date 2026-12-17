@@ -7586,6 +7586,7 @@ class _PlotOwner:
             Placement | GridLines | Axis | Ticks | Element | Path2D | Polygon | MultiPolygon
             | Geometry2D | ImageAsset | Output | Composite | DrawnElement
             | Text | TextPanel | Legend | LegendGroup | LegendEntry | LegendSymbol | PlotComponent
+            | str | PathLike[str]
         ),
         *,
         side: AxisSide | None = None,

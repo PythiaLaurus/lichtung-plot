@@ -835,7 +835,7 @@ def test_rail_subtree_view_and_axis_survive_mixed_compaction_and_reattach():
     assert locator() is None
 
 
-def test_placement_shorthand_reentry_keeps_inner_edit_and_original_error() -> None:
+def test_placement_shorthand_reentry_keeps_inner_edit_and_original_error(tmp_path) -> None:
     host = chart()
     calls = []
 
@@ -868,6 +868,36 @@ def test_placement_shorthand_reentry_keeps_inner_edit_and_original_error() -> No
         host.component(Text("outer"), at=(0.0, 0.0), width=Failing())
     assert caught.value is failure
     assert host.get_title() == Text("inner error")
+    assert host.get_components() == ()
+
+    source = tmp_path / "rail.svg"
+    source.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"/>')
+    calls.clear()
+
+    class FailingPath:
+        def __fspath__(self):
+            calls.append("path")
+            host.title("path error")
+            raise failure
+
+    with pytest.raises(LookupError) as caught:
+        host.component(FailingPath(), side="right")
+    assert caught.value is failure and calls == ["path"]
+    assert host.get_title() == Text("path error")
+    assert host.get_components() == ()
+
+    calls.clear()
+
+    class ReentrantPath:
+        def __fspath__(self):
+            calls.append("path stale")
+            host.title("path inner")
+            return str(source)
+
+    with pytest.raises(RuntimeError, match="stale"):
+        host.component(ReentrantPath(), side="right")
+    assert calls == ["path stale"]
+    assert host.get_title() == Text("path inner")
     assert host.get_components() == ()
 
     page = Canvas.grid(1, 1)
