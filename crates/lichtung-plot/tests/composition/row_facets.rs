@@ -258,6 +258,111 @@ fn mounted_facet_ranges_share_the_selected_domain_and_tightest_tick_view() -> Re
 }
 
 #[test]
+fn facet_scale_groups_use_each_layers_original_slots() -> Result<()> {
+    use lichtung_plot::{
+        elements::Overlay,
+        scales::{ColorChannel, ScaleChannel, ScaleRef, ScaleShare},
+    };
+    let domains = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = domains.clone();
+    let format = NumericFormat::default().set_function(move |ctx| {
+        seen.lock()
+            .unwrap()
+            .push(ctx.domain().unwrap().scale_limits());
+        ctx.format_builtin()
+    });
+    let host = Plot::scatter(N::new("x", [1., 2., 3., 4.]), N::new("y", [1., 2., 3., 4.]))
+        .source_rows(SourceRows::new([60, 101, 5, 33])?)
+        .point_color(ColorChannel::numeric(N::new("v", [1000., 2., 2000., 4.])))
+        .color_label_format(format.clone())
+        .facet(FacetSpec::column(C::new("site", ["b", "a", "b", "a"])?).column_order(["a", "b"])?);
+    let points = Plot::scatter(N::new("x", [1., 2., 3.]), N::new("y", [1., 2., 3.]))
+        .point_color(ColorChannel::numeric(N::new("v", [4., 4000., 8.])))
+        .color_label_format(format);
+    let plot = host
+        .overlay_with(points, Overlay::split(C::new("site", ["a", "b", "a"])?))?
+        .size(1400, 520);
+    let color = |site, slot| {
+        ScaleRef::at(
+            PanelPath::root().facet(site),
+            slot,
+            ScaleChannel::PointColor,
+        )
+    };
+    let primary = color("a", LayerSlot::Primary);
+    let added = color("a", LayerSlot::Added(0));
+    assert_eq!(plot.get_scale(&primary), Some((2., 4.)));
+    assert_eq!(plot.get_scale(&added), Some((4., 8.)));
+    for share in [ScaleShare::Full, ScaleShare::Domain] {
+        let grouped = plot
+            .clone()
+            .scale_group_with(share, [primary.clone(), added.clone()])?;
+        assert_eq!(grouped.get_scale(&primary), Some((2., 8.)));
+        assert_eq!(grouped.get_scale(&added), Some((2., 8.)));
+        assert_eq!(
+            grouped.get_scale(&color("b", LayerSlot::Primary)),
+            Some((1000., 2000.))
+        );
+        let out = grouped.render()?;
+        out.text_metrics(TextTarget::scale_title(primary.clone()))?;
+        assert_eq!(
+            out.text_metrics(TextTarget::scale_title(added.clone()))
+                .is_ok(),
+            share == ScaleShare::Domain
+        );
+        let mut actual = domains.lock().unwrap();
+        actual.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut expected = vec![(2., 8.), (1000., 2000.), (4000., 4000.)];
+        if share == ScaleShare::Domain {
+            expected.insert(0, (2., 8.));
+        }
+        assert_eq!(*actual, expected);
+        actual.clear();
+    }
+    Ok(())
+}
+
+#[test]
+fn categorical_facet_scale_reaches_only_the_grouped_mount_and_its_peer() -> Result<()> {
+    use lichtung_plot::scales::{ColorChannel, ScaleChannel, ScaleRef, ScaleShare};
+    let plot = Plot::scatter(N::new("x", [1., 2., 3., 4.]), N::new("y", [1., 2., 3., 4.]))
+        .point_color(ColorChannel::categorical(C::new(
+            "v",
+            ["outside", "one", "outside", "two"],
+        )?))
+        .facet(FacetSpec::column(C::new("site", ["b", "a", "b", "a"])?));
+    let peer = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [1., 2.]))
+        .point_color(ColorChannel::categorical(C::new("v", ["peer", "two"])?));
+    let child = Canvas::grid(1, 1)?
+        .panel(0, 0, plot)?
+        .name_panel(0, 0, "study")?;
+    let color = |panel| ScaleRef::at(panel, LayerSlot::Primary, ScaleChannel::PointColor);
+    let left = PanelPath::from((0, 0)).panel_named("study");
+    let selected = color(left.clone().facet("a"));
+    let direct = color(PanelPath::from((0, 1)));
+    let repeated = color(PanelPath::from((0, 2)).panel(0, 0).facet("a"));
+    let out = Canvas::grid(1, 3)?
+        .size(2400, 740)
+        .subgrid(0, 0, &child)?
+        .panel(0, 1, peer)?
+        .subgrid(0, 2, &child)?
+        .scale_group_with(ScaleShare::Full, [selected.clone(), direct.clone()])?
+        .render()?;
+    for (owner, count) in [
+        (selected, 3),
+        (direct, 3),
+        (color(left.facet("b")), 1),
+        (repeated, 2),
+    ] {
+        out.text_metrics(TextTarget::scale_entry(owner.clone(), count - 1))?;
+        assert!(out
+            .text_metrics(TextTarget::scale_entry(owner, count))
+            .is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn split_layer_edits_keep_the_source_facet_relative_to_each_mount() -> Result<()> {
     let plot = Plot::line(N::new("t", [0., 5., 0., 5.]), N::new("y", [1., 2., 1., 2.]))
         .facet(

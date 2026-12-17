@@ -4467,19 +4467,20 @@ fn emit_categorical_color_block(
                 .map(str::to_owned);
             order.push((raw, key.clone(), disp));
         }
-    }
-    for i in 0..cats.len() {
-        if let Some(raw) = cats.get(i).flatten() {
-            let key = cats
-                .key_at(i)
-                .unwrap_or_else(|| source.resolve_level_key(Some(cats), raw));
-            if order.iter().any(|(_, k, _)| k == &key) {
-                continue;
+    } else {
+        for i in 0..cats.len() {
+            if let Some(raw) = cats.get(i).flatten() {
+                let key = cats
+                    .key_at(i)
+                    .unwrap_or_else(|| source.resolve_level_key(Some(cats), raw));
+                if order.iter().any(|(_, k, _)| k == &key) {
+                    continue;
+                }
+                let disp = labels_policy
+                    .source_explicit_display(raw, &key)
+                    .map(str::to_owned);
+                order.push((raw.to_owned(), key, disp));
             }
-            let disp = labels_policy
-                .source_explicit_display(raw, &key)
-                .map(str::to_owned);
-            order.push((raw.to_owned(), key, disp));
         }
     }
     if order.is_empty() {
