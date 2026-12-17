@@ -172,6 +172,7 @@ families!(
     Raincloud,
     Regression,
     Marginal,
+    MappedMarginal,
     Matrix,
     Beeswarm,
     Waterfall
@@ -199,6 +200,32 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
                 _kind: PhantomData,
             },
         }
+    }
+
+    pub(crate) fn with_plot_kind<L: kind::Marker>(
+        self,
+        map: impl FnOnce(Plot<K>) -> crate::Result<Plot<L>>,
+    ) -> std::result::Result<PlotAdapter<'source, L>, AdapterError> {
+        let Self {
+            plot,
+            source,
+            bindings,
+        } = self;
+        let plot = map(plot).map_err(AdapterError::from)?;
+        Ok(PlotAdapter {
+            plot,
+            source,
+            bindings: BindingMetadata {
+                len: bindings.len,
+                source_ref: bindings.source_ref,
+                geometry_points: bindings.geometry_points,
+                labels: bindings.labels,
+                grid: bindings.grid,
+                expansion: bindings.expansion,
+                matrix_keys: bindings.matrix_keys,
+                _kind: PhantomData,
+            },
+        })
     }
 
     fn aligned(&self, role: &'static str, name: &str, actual: usize) -> BindingResult<()> {
@@ -274,7 +301,7 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         values: impl SourceRowsInput,
     ) -> std::result::Result<Self, AdapterError>
     where
-        K: kind::SourceRows,
+        K: kind::BindSourceRows,
     {
         self.cell_shape(&values, "source rows")?;
         let capture = self.capture();
@@ -282,7 +309,7 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
             input.bind_source_rows_repeated(source, "source rows", self.row_copies())
         })?;
         self.aligned("source rows", "source rows", values.len())?;
-        self.plot = self.plot.source_rows(values);
+        self.plot = K::bind_source_rows(self.plot, values)?;
         Ok(self)
     }
 
@@ -392,21 +419,36 @@ impl<K: kind::Marker> PlotAdapter<'static, K> {
     }
 }
 
-macro_rules! category_binding {
-    ($name:ident, $capability:ident) => {
-        impl<K: kind::$capability> PlotAdapter<'_, K> {
-            #[doc = concat!("Bind the native ", stringify!($name), " role from a field or categorical variable.")]
-            pub fn $name(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
-                let values = self.category_rows(values, stringify!($name))?;
-                self.plot = self.plot.$name(values);
-                Ok(self)
-            }
-        }
-    };
+impl<K: kind::Marker> PlotAdapter<'_, K> {
+    /// Bind the native hue role from a field or categorical variable.
+    pub fn hue(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
+    where
+        K: kind::BindHue,
+    {
+        let values = self.category_rows(values, "hue")?;
+        self.plot = K::bind_hue(self.plot, values)?;
+        Ok(self)
+    }
+    /// Bind the native group role from a field or categorical variable.
+    pub fn group(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
+    where
+        K: kind::BindGroup,
+    {
+        let values = self.category_rows(values, "group")?;
+        self.plot = K::bind_group(self.plot, values)?;
+        Ok(self)
+    }
+
+    /// Bind the series role from a column or categorical vector.
+    pub fn series(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
+    where
+        K: kind::Series,
+    {
+        let values = self.category_rows(values, "series")?;
+        self.plot = self.plot.series(values);
+        Ok(self)
+    }
 }
-category_binding!(hue, Hue);
-category_binding!(group, Group);
-category_binding!(series, Series);
 
 impl<K: kind::ExactFamily> PlotAdapter<'_, K> {
     /// Consume the adapter and return the native erased plot, ending source lookup.

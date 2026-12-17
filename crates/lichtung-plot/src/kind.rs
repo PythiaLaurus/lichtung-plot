@@ -297,3 +297,38 @@ impl PointOutline for MappedMatrix {}
 impl Legend for MappedMatrix {}
 impl PointAlpha for MappedMatrix {}
 impl FillAlpha for MappedMatrix {}
+
+// Adapter inputs are already fallible. Preserve the ordinary generic capability
+// bounds while allowing a mounted family to run its factories synchronously.
+macro_rules! member_binding {
+    ($binding:ident, $apply:ident, $capability:ident, $setter:ident, $input:ty) => {
+        #[doc(hidden)]
+        pub trait $binding: Marker {
+            fn $apply(plot: crate::Plot<Self>, values: $input) -> crate::Result<crate::Plot<Self>>;
+        }
+        impl<K: $capability> $binding for K {
+            fn $apply(plot: crate::Plot<Self>, values: $input) -> crate::Result<crate::Plot<Self>> {
+                Ok(plot.$setter(values))
+            }
+        }
+        impl $binding for MappedMarginal {
+            fn $apply(plot: crate::Plot<Self>, values: $input) -> crate::Result<crate::Plot<Self>> {
+                plot.$setter(values)
+            }
+        }
+        impl $binding for MappedMatrix {
+            fn $apply(plot: crate::Plot<Self>, values: $input) -> crate::Result<crate::Plot<Self>> {
+                plot.$setter(values)
+            }
+        }
+    };
+}
+member_binding!(BindHue, bind_hue, Hue, hue, crate::CategoryValues);
+member_binding!(BindGroup, bind_group, Group, group, crate::CategoryValues);
+member_binding!(
+    BindSourceRows,
+    bind_source_rows,
+    SourceRows,
+    source_rows,
+    crate::data::SourceRows
+);

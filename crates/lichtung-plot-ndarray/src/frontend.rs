@@ -217,6 +217,7 @@ families!(
     Raincloud,
     Regression,
     Marginal,
+    MappedMarginal,
     Matrix,
     Beeswarm,
     Waterfall
@@ -265,6 +266,31 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
     /// ```
     pub fn into_parts(self) -> (Plot<K>, BindingMetadata<K>) {
         (self.plot, self.bindings)
+    }
+    pub(crate) fn with_plot_kind<L: kind::Marker>(
+        self,
+        map: impl FnOnce(Plot<K>) -> crate::Result<Plot<L>>,
+    ) -> std::result::Result<PlotAdapter<'source, L>, AdapterError> {
+        let Self {
+            plot,
+            source,
+            bindings,
+        } = self;
+        let plot = map(plot).map_err(AdapterError::from)?;
+        Ok(PlotAdapter {
+            plot,
+            source,
+            bindings: BindingMetadata {
+                len: bindings.len,
+                source_ref: bindings.source_ref,
+                geometry_points: bindings.geometry_points,
+                labels: bindings.labels,
+                grid: bindings.grid,
+                expansion: bindings.expansion,
+                matrix_keys: bindings.matrix_keys,
+                marker: PhantomData,
+            },
+        })
     }
     fn aligned(&self, role: &'static str, name: &str, actual: usize) -> BindingResult<()> {
         if let Some(expected) = self.bindings.len {
@@ -325,7 +351,7 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         values: impl SourceRowsInput,
     ) -> std::result::Result<Self, AdapterError>
     where
-        K: kind::SourceRows,
+        K: kind::BindSourceRows,
     {
         self.cell_shape(&values, "source rows")?;
         let capture = self.capture();
@@ -333,7 +359,7 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
             input.bind_source_rows_repeated(source, "source rows", self.row_copies())
         })?;
         self.aligned("source rows", "source rows", values.len())?;
-        self.plot = self.plot.source_rows(values);
+        self.plot = K::bind_source_rows(self.plot, values)?;
         Ok(self)
     }
     /// Apply a complete native facet without reinterpreting its slots.
@@ -449,19 +475,37 @@ impl<K: kind::Marker> PlotAdapter<'static, K> {
         })
     }
 }
-macro_rules! category_binding {
-    ($name:ident,$cap:ident) => {
-        impl<K:kind::$cap> PlotAdapter<'_,K> {
-            #[doc = concat!("Bind row-scoped native ",stringify!($name)," from a column or categorical vector.")]
-            pub fn $name(mut self,values:impl CategoryInput) -> std::result::Result<Self,AdapterError> {
-                let values=self.category_rows(values,stringify!($name))?; self.plot=self.plot.$name(values); Ok(self)
-            }
-        }
-    };
+impl<K: kind::Marker> PlotAdapter<'_, K> {
+    /// Bind row-scoped native hue from a column or categorical vector.
+    pub fn hue(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
+    where
+        K: kind::BindHue,
+    {
+        let values = self.category_rows(values, "hue")?;
+        self.plot = K::bind_hue(self.plot, values)?;
+        Ok(self)
+    }
+    /// Bind row-scoped native group from a column or categorical vector.
+    pub fn group(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
+    where
+        K: kind::BindGroup,
+    {
+        let values = self.category_rows(values, "group")?;
+        self.plot = K::bind_group(self.plot, values)?;
+        Ok(self)
+    }
+
+    /// Bind the series role from a column or categorical vector.
+    pub fn series(mut self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError>
+    where
+        K: kind::Series,
+    {
+        let values = self.category_rows(values, "series")?;
+        self.plot = self.plot.series(values);
+        Ok(self)
+    }
 }
-category_binding!(hue, Hue);
-category_binding!(group, Group);
-category_binding!(series, Series);
+
 impl<K: kind::ExactFamily> PlotAdapter<'_, K> {
     /// End source lookup and return the native erased plot.
     pub fn erase(self) -> Plot<kind::Any> {

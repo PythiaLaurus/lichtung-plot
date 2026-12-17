@@ -12,7 +12,7 @@ use crate::{
     },
     error::{binding, BindingResult},
     kind,
-    layout::{FacetDimension, FacetPlotSource, FacetSpec, FacetVars},
+    layout::{FacetDimension, FacetPlotSource, FacetSpec, FacetVars, MarginalRegion, PanelPath},
     AdapterError, BooleanValues, CategoryValues, Faceted, NumericValues, Plot,
 };
 
@@ -348,16 +348,19 @@ struct EntryScope {
     parent_len: usize,
     copies: usize,
     rows: bool,
-    facets: bool,
+    // Only a standalone grid declares its own roles and observation IDs.
+    attached_to: Option<&'static str>,
 }
 
-fn named_field_error(role: &'static str, key: &DataSelector) -> AdapterError {
-    binding(
-        role,
-        format!(
-            "map_facets requires a named draw field, got {key:?}; base role selectors are only available to map_grid"
-        ),
-    )
+impl EntryScope {
+    fn check_key(self, role: &'static str, key: &DataSelector) -> BindingResult<()> {
+        if let Some(context) = self.attached_to {
+            if !matches!(key, DataSelector::Named(_)) {
+                return Err(binding(role, format!("{context} requires a named draw field, got {key:?}; base role selectors are only available to map_grid")));
+            }
+        }
+        Ok(())
+    }
 }
 
 macro_rules! bind_scoped_entry {
@@ -373,10 +376,22 @@ macro_rules! bind_scoped_entry {
 }
 
 fn scope_captured<T: CapturedValue>(value: T, scope: EntryScope) -> BindingResult<T> {
-    if scope.facets && (scope.rows || scope.copies != 1) {
+    if scope.rows || scope.copies != 1 {
         CapturedValue::repeat_rows(value, scope.copies).map_err(AdapterError::from)
     } else {
         Ok(value)
+    }
+}
+
+fn bind_source_rows_entry(
+    capture: &Capture<'_>,
+    value: BindingResult<Prepared<SourceRows>>,
+) -> BindingResult<SourceRows> {
+    match value? {
+        Prepared::SourceField(field) => capture.bind(field.as_str(), 1, |input, source| {
+            input.bind_source_rows(source, "panel source rows")
+        }),
+        Prepared::Native(value) | Prepared::Value(value) => Ok(value),
     }
 }
 
@@ -390,9 +405,7 @@ fn bind_entries(
     for entry in entries {
         match entry {
             Entry::Numeric { key, value } => {
-                if scope.facets && !matches!(key, DataSelector::Named(_)) {
-                    return Err(named_field_error("panel numeric", &key));
-                }
+                scope.check_key("panel numeric", &key)?;
                 let values = match value? {
                     Prepared::SourceField(field) => bind_scoped_entry!(
                         capture,
@@ -408,9 +421,7 @@ fn bind_entries(
                 inputs = inputs.numeric(key, values).map_err(AdapterError::from)?;
             }
             Entry::Category { key, value } => {
-                if scope.facets && !matches!(key, DataSelector::Named(_)) {
-                    return Err(named_field_error("panel category", &key));
-                }
+                scope.check_key("panel category", &key)?;
                 let values = match value? {
                     Prepared::SourceField(field) => bind_scoped_entry!(
                         capture,
@@ -456,13 +467,10 @@ fn bind_entries(
                 };
                 inputs = inputs.id(alias, values).map_err(AdapterError::from)?;
             }
-            Entry::SourceRows { .. } if scope.facets => {
-                return Err(binding(
-                    "panel source rows",
-                    "source_rows is only available to map_grid; map_facets retains the existing plot's parent source rows",
-                ));
-            }
             Entry::SourceRows { value } => {
+                if let Some(context) = scope.attached_to {
+                    return Err(binding("panel source rows", format!("source_rows is only available to map_grid; {context} retains the existing plot's parent source rows")));
+                }
                 if rows_bound {
                     return Err(binding(
                         "panel source rows",
@@ -470,14 +478,7 @@ fn bind_entries(
                     ));
                 }
                 rows_bound = true;
-                let values = match value? {
-                    Prepared::SourceField(field) => {
-                        capture.bind(field.as_str(), 1, |input, source| {
-                            input.bind_source_rows(source, "panel source rows")
-                        })?
-                    }
-                    Prepared::Native(value) | Prepared::Value(value) => value,
-                };
+                let values = bind_source_rows_entry(capture, value)?;
                 inputs = inputs.source_rows(values).map_err(AdapterError::from)?;
             }
         }
@@ -508,11 +509,83 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
             parent_len,
             copies: self.row_copies(),
             rows: self.bindings.cell_shape().is_some(),
-            facets: true,
+            attached_to: Some("map_facets"),
         };
         let inputs = bind_entries(&capture, entries, scope)?;
         let draw = inputs.attach_to(draw).map_err(AdapterError::from)?;
         self.plot.map_facets(draw).map_err(AdapterError::from)
+    }
+}
+
+impl<'source, K: kind::MarginalFamily> PlotAdapter<'source, K> {
+    /// Replace the top marginal density with a bound scientific drawing.
+    ///
+    /// Accepts this adapter's [`PanelDraw`], a bare function, a core panel
+    /// declaration, or an existing native [`Plot`] by value or reference.
+    pub fn top(
+        self,
+        draw: impl Into<PanelDraw>,
+    ) -> std::result::Result<PlotAdapter<'source, kind::MappedMarginal>, AdapterError> {
+        let draw = self.bind_regional_draw(draw.into())?;
+        self.with_plot_kind(|plot| plot.top(draw))
+    }
+
+    /// Replace the right marginal density with a bound scientific drawing.
+    pub fn right(
+        self,
+        draw: impl Into<PanelDraw>,
+    ) -> std::result::Result<PlotAdapter<'source, kind::MappedMarginal>, AdapterError> {
+        let draw = self.bind_regional_draw(draw.into())?;
+        self.with_plot_kind(|plot| plot.right(draw))
+    }
+
+    /// Replace the central marks using the paired x and y observations.
+    pub fn joint(
+        self,
+        draw: impl Into<PanelDraw>,
+    ) -> std::result::Result<PlotAdapter<'source, kind::MappedMarginal>, AdapterError> {
+        let draw = self.bind_regional_draw(draw.into())?;
+        self.with_plot_kind(|plot| plot.joint(draw))
+    }
+}
+
+impl<K: kind::Marker> PlotAdapter<'_, K> {
+    pub(super) fn bind_regional_draw(&self, draw: PanelDraw) -> BindingResult<CorePanelDraw> {
+        let PanelDraw { draw, entries } = draw;
+        if entries.is_empty() {
+            return Ok(draw);
+        }
+        let parent_len = self.bindings.len.ok_or_else(|| {
+            binding(
+                "regional draw",
+                "this plot has no aligned observation domain",
+            )
+        })?;
+        let capture = self.capture();
+        let inputs = bind_entries(
+            &capture,
+            entries,
+            EntryScope {
+                parent_len,
+                copies: 1,
+                rows: false,
+                attached_to: Some("regional draw"),
+            },
+        )?;
+        inputs.attach_to(draw).map_err(AdapterError::from)
+    }
+}
+
+impl PlotAdapter<'_, kind::MappedMarginal> {
+    /// Snapshot an independently owned scientific child without rerunning its draw.
+    pub fn get_panel(&self, panel: &PanelPath) -> crate::Result<Plot> {
+        self.plot.get_panel(panel)
+    }
+
+    /// Effective drawing for an explicitly mounted region.
+    #[must_use]
+    pub fn panel_draw(&self, region: MarginalRegion) -> Option<&crate::data::PanelDraw> {
+        self.plot.panel_draw(region)
     }
 }
 
@@ -549,7 +622,7 @@ where
             parent_len,
             copies: 1,
             rows: false,
-            facets: false,
+            attached_to: None,
         };
         let inputs = bind_entries(&capture, entries, scope)?;
         Plot::facet_map(spec, inputs, draw).map_err(AdapterError::from)

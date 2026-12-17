@@ -737,6 +737,22 @@ Already native vectors address the actual observation slots. After `into_parts`
 and restoration without data, new direct fields still work; new table selectors
 require a retained source.
 
+### Marginal Draws
+
+The ndarray and Polars `Marginal` and `MappedMarginal` adapters accept
+`joint(draw)?`, `top(draw)?` and `right(draw)?` in any order. Each returns
+`MappedMarginal`. Pass an adapter or core `PanelDraw`, a bare panel function,
+or a native `Plot` by value or reference. Named fields bind once before the
+paired selection; only the parent can supply observation IDs. Joint receives
+`X` and `Y`, Top receives `Value = x`, and Right receives `Value = y` and
+transposes the child axes.
+
+Changing `source_rows`, `hue` or `group` regenerates projected children
+synchronously and preserves independent drawings. `panel_draw(region)`
+reads the declaration and `get_panel(&path)` snapshots the actual child.
+`into_parts` and `from_parts` preserve the declaration and binding metadata.
+After disconnection, new fields must use direct inputs, not table selectors.
+
 PointInterval/Coefficient/Forest status is explicit: Boolean true/false maps to
 Estimated/NotEstimable; categorical status uses an exact supplied mapping.
 Null/unmapped status fails at binding; numeric absence never infers availability.
