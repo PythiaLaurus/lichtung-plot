@@ -540,13 +540,17 @@ def owner_contract(destination: str) -> None:
         canvas.align(AxisRef.x(), ["overview", (0, 1)], box="plot_area", edges="end"),
         Canvas,
     )
+    assert_type(
+        canvas.align(AxisRef.x(), ["overview", (0, 1)], box="allocated", edges="center"),
+        Canvas,
+    )
     groups = canvas.alignments()
     assert_type(groups, tuple[AlignmentGroup, ...])
     if groups:
         group = groups[0]
         assert_type(group.axis, Literal["x", "y"])
         assert_type(group.panels, tuple[PanelPath, ...])
-        assert_type(group.box, Literal["plot_area"])
+        assert_type(group.box, Literal["plot_area", "allocated"])
         assert_type(group.edges, Literal["both", "start", "end", "center"])
     assert_type(canvas.clear_alignment("x"), Canvas)
     assert_type(canvas.clear_alignment(AxisRef.y()), Canvas)

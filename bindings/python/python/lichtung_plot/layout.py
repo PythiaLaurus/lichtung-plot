@@ -81,11 +81,11 @@ class GridCellState(_Enum):
     COVERED = "covered"
 
 class AlignmentGroup(_NamedTuple):
-    """Immutable declared Canvas plot-area alignment group."""
+    """Immutable declared Canvas alignment group."""
 
     axis: _Literal["x", "y"]
     panels: tuple[PanelPath, ...]
-    box: _Literal["plot_area"]
+    box: _Literal["plot_area", "allocated"]
     edges: _Literal["both", "start", "end", "center"]
 
 class PaintRole(_Enum):

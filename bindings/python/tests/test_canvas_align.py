@@ -4,9 +4,9 @@ import sys
 
 import pytest
 
-from lichtung_plot import Canvas, scatter
+from lichtung_plot import Canvas, DataError, Text, scatter
 from lichtung_plot.coordinates import AxisRef
-from lichtung_plot.layout import AlignmentGroup, PanelPath
+from lichtung_plot.layout import AlignmentGroup, LayoutRect, PanelPath, RectRef
 
 
 def test_canvas_align_batch_conversion_reentrancy_and_error_identity():
@@ -68,7 +68,47 @@ def test_canvas_align_batch_conversion_reentrancy_and_error_identity():
     assert caught.value is original
     assert page.alignments() == only_x
 
-    for box, edges in (("panel", "start"), ("plot_area", "left")):
+    for box, edges in (
+        ("panel", "start"),
+        ("plot_area", "left"),
+        ("allocated", "left"),
+    ):
         with pytest.raises(ValueError):
             page.align("x", [upper, lower], box=box, edges=edges)
     assert page.alignments() == only_x
+
+
+def test_canvas_align_allocated_boxes_readback_and_clear():
+    plot = scatter(x=[0.0, 1.0], y=[0.0, 1.0])
+    page = (
+        Canvas.free().size(960, 560)
+        .panel(
+            plot,
+            rect=LayoutRect.pixels(24.0, 24.0, 520.0, 340.0),
+            name="chart",
+        )
+        .panel(
+            Text("independent notes"),
+            rect=LayoutRect.pixels(140.0, 420.0, 420.0, 110.0),
+            name="note",
+        )
+    )
+    baseline = page.render().encode("svg")
+    paths = {panel.name: panel.path for panel in page.free_panels()}
+    assert page.align("x", ["note", "chart"], box="allocated", edges="end") is page
+    declared = (
+        AlignmentGroup("x", (paths["note"], paths["chart"]), "allocated", "end"),
+    )
+    assert page.alignments() == declared
+    report = page.layout_report()
+    note_box = report.rect(RectRef.panel(paths["note"]))
+    chart_box = report.rect(RectRef.panel(paths["chart"]))
+    assert abs(
+        (note_box.left + note_box.width) - (chart_box.left + chart_box.width)
+    ) <= 1.0 / 1024.0
+    with pytest.raises((DataError, ValueError)):
+        page.align("x", ["note", "chart"], box="plot_area")
+    assert page.alignments() == declared
+    assert page.clear_alignment("x") is page
+    assert page.alignments() == ()
+    assert page.render().encode("svg") == baseline

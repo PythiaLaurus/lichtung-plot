@@ -4421,27 +4421,27 @@ class Canvas:
         axis: Literal["x", "y"] | AxisRef,
         panels: Iterable[tuple[SupportsIndex, SupportsIndex] | str | PanelPath],
         *,
-        box: Literal["plot_area"] = "plot_area",
+        box: Literal["plot_area", "allocated"] = "plot_area",
         edges: Literal["both", "start", "end", "center"] = "both",
     ) -> Canvas:
-        """Align selected physical plot-area edges or centers of direct sibling Plots."""
+        """Align selected physical plot-area or allocated panel edges or centers."""
         self._owner.align(axis, panels, box=box, edges=edges)
         return self
 
     def alignments(self) -> tuple[AlignmentGroup, ...]:
-        """Read declared plot-area alignment groups in declaration order."""
+        """Read declared alignment groups in declaration order."""
         return tuple(
             AlignmentGroup(axis, tuple(panels), box, edges)
             for axis, panels, box, edges in self._owner.alignments()
         )
 
     def clear_alignments(self) -> Canvas:
-        """Remove all declared plot-area alignment groups."""
+        """Remove all declared alignment groups."""
         self._owner.clear_alignments()
         return self
 
     def clear_alignment(self, axis: Literal["x", "y"] | AxisRef) -> Canvas:
-        """Remove declared plot-area alignment groups for a primary axis."""
+        """Remove declared alignment groups for a primary axis."""
         self._owner.clear_alignment(axis)
         return self
 
