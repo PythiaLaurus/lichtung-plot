@@ -1121,8 +1121,10 @@ fn sample_png_alpha(png: &PngSamples, lx: f64, ly: f64, w: f64, h: f64, nearest:
     if png.width == 0 || png.height == 0 || w <= 0.0 || h <= 0.0 {
         return 0.0;
     }
-    let sx = (lx / w) * f64::from(png.width) - 0.5;
-    let sy = (ly / h) * f64::from(png.height) - 0.5;
+    // `png_sample` consumes source pixel coordinates: nearest floors them,
+    // while smooth sampling applies its own half-pixel centering.
+    let sx = (lx / w) * f64::from(png.width);
+    let sy = (ly / h) * f64::from(png.height);
     png_sample(png, sx, sy, nearest)[3].clamp(0.0, 1.0)
 }
 
@@ -3087,6 +3089,41 @@ mod tests {
         Paint, PathEffect, Stroke,
     };
     use crate::{Color, Drawing, NumericValues, Plot};
+
+    #[test]
+    fn png_picking_samples_source_alpha_without_half_pixel_shift() {
+        use super::{sample_png_alpha, PngSamples};
+
+        // 3×2 source shown at 30×20 CSS px: only the top-left pixel is transparent.
+        let png = PngSamples {
+            width: 3,
+            height: 2,
+            rgba: vec![
+                [0, 0, 0, 0],
+                [0, 0, 0, u16::MAX],
+                [0, 0, 0, u16::MAX],
+                [0, 0, 0, u16::MAX],
+                [0, 0, 0, u16::MAX],
+                [0, 0, 0, u16::MAX],
+            ],
+        };
+        let expect = |lx: f64, ly: f64, nearest: bool, expected: f64| {
+            let actual = sample_png_alpha(&png, lx, ly, 30.0, 20.0, nearest);
+            assert!(
+                (actual - expected).abs() < 1e-12,
+                "({lx}, {ly}, nearest={nearest}): expected {expected}, got {actual}"
+            );
+        };
+        // Nearest neighbor: just inside the opaque right column / bottom row.
+        expect(11.0, 5.0, true, 1.0);
+        expect(5.0, 11.0, true, 1.0);
+        expect(5.0, 5.0, true, 0.0);
+        // Smooth: far side of the same opaque spans; the shifted sample mixed in
+        // the transparent top-left pixel and produced 0.75 instead of 1.0.
+        expect(17.5, 5.0, false, 1.0);
+        expect(5.0, 17.5, false, 1.0);
+        expect(5.0, 5.0, false, 0.0);
+    }
 
     fn pixel_rgba(out: &crate::Output, x: usize, y: usize) -> (u8, u8, u8, u8) {
         let buf = out
