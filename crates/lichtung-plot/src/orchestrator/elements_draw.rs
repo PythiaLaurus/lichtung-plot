@@ -695,7 +695,9 @@ impl AuthoredElementsSnapshot {
         {
             // A flat base can accept a declaration with its own roles, but cannot
             // supply a missing scientific window.
-            if domain.uses_provider() && authored_domain(&layer)? != StandaloneDomain::BoundLayer {
+            if domain.uses_provider()
+                && authored_domain(&layer.elements, Some(&layer))? != StandaloneDomain::BoundLayer
+            {
                 return Err(Error::Data(
                     "scientific declaration needs a native panel projection; specify projection_from or supply trainable coordinates".into(),
                 ));
@@ -942,15 +944,24 @@ fn path_effect_uses_data_space(effect: &PathEffect) -> bool {
     }
 }
 
-pub(crate) fn element_uses_data_space(el: &Element) -> bool {
-    fn own_uses_data_space(el: &Element) -> bool {
-        el.transform
+// These declarations carry their own positional inputs, even without
+// layer columns. A marker's symbol is local, not another set of inputs.
+fn has_inline_coordinates(el: &Element) -> bool {
+    matches!(
+        el.kind,
+        ElementKind::Markers { .. } | ElementKind::PixelImage { .. }
+    )
+}
+
+pub(crate) fn element_uses_data_space(el: &Element, inherited: Option<&Transform2D>) -> bool {
+    fn own_uses_data_space(el: &Element, transform: Option<&Transform2D>) -> bool {
+        transform.map_or_else(
+            || has_inline_coordinates(el),
+            |t| t.uses_data_x() || t.uses_data_y(),
+        ) || el
+            .at
             .as_ref()
-            .is_some_and(|t| t.uses_data_x() || t.uses_data_y())
-            || el
-                .at
-                .as_ref()
-                .is_some_and(|(_, t)| t.uses_data_x() || t.uses_data_y())
+            .is_some_and(|(_, t)| t.uses_data_x() || t.uses_data_y())
             || matches!(
                 &el.clip,
                 Some(DataClip::Path {
@@ -962,32 +973,28 @@ pub(crate) fn element_uses_data_space(el: &Element) -> bool {
             || matches!(&el.stroke, StyleOverride::Set(s) if stroke_uses_data_space(s))
             || matches!(&el.point_outline, StyleOverride::Set(s) if stroke_uses_data_space(s))
             || el.path_effects.iter().any(path_effect_uses_data_space)
-            || matches!(&el.kind, ElementKind::Markers { .. })
             || matches!(
                 &el.kind,
                 ElementKind::PathText { guide, .. }
                     if !matches!(guide.carrier, crate::elements::PathTextCarrier::Path(_))
             )
     }
-    if own_uses_data_space(el) {
-        return true;
-    }
-    let ElementKind::Group { children } = &el.kind else {
-        return false;
-    };
-    if children.is_empty() {
-        return false;
-    }
-    let mut stack: Vec<&Element> = children.iter().collect();
-    while let Some(node) = stack.pop() {
-        if own_uses_data_space(node) {
+    let mut stack = Vec::new();
+    let mut current = (el, inherited);
+    loop {
+        let (node, parent) = current;
+        let transform = node.transform.as_ref().or(parent);
+        if own_uses_data_space(node, transform) {
             return true;
         }
         if let ElementKind::Group { children } = &node.kind {
-            stack.extend(children);
+            stack.extend(children.iter().map(|child| (child, transform)));
         }
+        let Some(next) = stack.pop() else {
+            return false;
+        };
+        current = next;
     }
-    false
 }
 
 fn paint_is_local_only(paint: &Paint) -> bool {
@@ -1164,14 +1171,18 @@ impl StandaloneDomain {
     pub(crate) fn declaration(snapshot: &crate::elements::ElementSnapshot) -> Result<Self> {
         use crate::elements::{ElementSnapshot, LayerDeclaration};
         let needs_panel = match snapshot {
+            ElementSnapshot::Element(el) if el.closed_env.is_some() => true,
             ElementSnapshot::Element(el) => {
-                el.closed_env.is_some() || el.has_custom_callback() || element_uses_data_space(el)
+                if el.has_custom_callback() || element_uses_data_space(el, None) {
+                    return authored_domain(std::slice::from_ref(el), None);
+                }
+                false
             }
             ElementSnapshot::Layer(layer) => match &layer.declaration {
                 LayerDeclaration::Primary(desc, _) => desc.primary_visible_spec(),
                 LayerDeclaration::Points(_) => true,
                 LayerDeclaration::BarPoints(_) => false, // rejected by into_authored
-                LayerDeclaration::Authored(layer) => return Self::authored(layer, false),
+                LayerDeclaration::Authored(layer) => return Self::authored(layer),
             },
         };
         Ok(if needs_panel {
@@ -1183,7 +1194,7 @@ impl StandaloneDomain {
 
     // Read the installed declaration directly: exporting a snapshot would turn
     // a newly authored layer into a provider-dependent read_element layer.
-    pub(crate) fn authored(layer: &AuthoredLayer, element_root: bool) -> Result<Self> {
+    pub(crate) fn authored(layer: &AuthoredLayer) -> Result<Self> {
         if !layer.visible {
             return Ok(Self::Local);
         }
@@ -1193,26 +1204,31 @@ impl StandaloneDomain {
         if !layer_uses_data_bindings(layer) {
             return Ok(Self::Local);
         }
-        if element_root {
-            return Ok(Self::Provider);
-        }
-        authored_domain(layer)
+        authored_domain(&layer.elements, Some(layer))
     }
 }
 
 /// Only actual positional roles can supply a scientific domain. Styling, grouping,
 /// source rows and callback inputs alone do not establish coordinate axes.
-fn authored_domain(layer: &AuthoredLayer) -> Result<StandaloneDomain> {
+fn authored_domain(
+    elements: &[Element],
+    layer: Option<&AuthoredLayer>,
+) -> Result<StandaloneDomain> {
     use crate::layout::AxisSide;
-    let base = layer_base_transform(layer, true);
-    let mut trained = [
-        layer.training_coordinate(true).is_some() || layer.x0.is_some() && layer.x1.is_some(),
-        layer.training_coordinate(false).is_some()
-            || layer.y0.is_some() && layer.y1.is_some()
-            || layer.lower.is_some() && layer.upper.is_some(),
-    ];
+    let base = layer.map_or_else(Transform2D::data, |layer| layer_base_transform(layer, true));
+    let mut trained = layer.map_or([false; 2], |layer| {
+        [
+            layer.training_coordinate(true).is_some() || layer.x0.is_some() && layer.x1.is_some(),
+            layer.training_coordinate(false).is_some()
+                || layer.y0.is_some() && layer.y1.is_some()
+                || layer.lower.is_some() && layer.upper.is_some(),
+        ]
+    });
     let mut needed = [false; 2];
-    let mut borrowed = [layer.x_axis.is_some(), layer.y_axis.is_some()];
+    let declared = layer.map_or([false; 2], |layer| {
+        [layer.x_axis.is_some(), layer.y_axis.is_some()]
+    });
+    let mut borrowed = declared;
     let mut require = |transform: &Transform2D| -> Result<()> {
         for (side, primary) in [AxisRef::X, AxisRef::Y].iter().enumerate() {
             if let Some(axis) = effective_transform_axis(transform, side, primary) {
@@ -1225,10 +1241,10 @@ fn authored_domain(layer: &AuthoredLayer) -> Result<StandaloneDomain> {
     for (side, value) in trained.iter_mut().enumerate() {
         *value &= transform_uses_data_axis(&base, side);
     }
-    if let DataClip::Path { transform, .. } = &layer.clip {
+    if let Some(DataClip::Path { transform, .. }) = layer.map(|layer| &layer.clip) {
         require(transform.as_ref().unwrap_or(&base))?;
     }
-    walk_authored_projected_elements(&layer.elements, &base, |element, transform, active| {
+    walk_authored_projected_elements(elements, &base, |element, transform, active| {
         visit_element_auxiliary_transforms(element, transform, &mut require)?;
         if !matches!(
             element.kind,
@@ -1238,20 +1254,22 @@ fn authored_domain(layer: &AuthoredLayer) -> Result<StandaloneDomain> {
         }
         if active
             && element.range_effect != Some(crate::elements::GuideRangeEffect::Exclude)
-            && matches!(element.kind, ElementKind::Markers { .. })
+            && has_inline_coordinates(element)
         {
             trained[0] |= transform.uses_data_x();
             trained[1] |= transform.uses_data_y();
         }
         Ok(())
     })?;
-    trained[0] &= layer.domain_use.includes_x();
-    trained[1] &= layer.domain_use.includes_y();
+    if let Some(layer) = layer {
+        trained[0] &= layer.domain_use.includes_x();
+        trained[1] &= layer.domain_use.includes_y();
+    }
     Ok(match borrowed {
-        [true, false] if layer.x_axis.is_some() && needed[1] && trained[1] => {
+        [true, false] if declared[0] && needed[1] && trained[1] => {
             StandaloneDomain::SingleAxis(AxisSide::Bottom)
         }
-        [false, true] if layer.y_axis.is_some() && needed[0] && trained[0] => {
+        [false, true] if declared[1] && needed[0] && trained[0] => {
             StandaloneDomain::SingleAxis(AxisSide::Left)
         }
         [false, false]
@@ -1259,6 +1277,7 @@ fn authored_domain(layer: &AuthoredLayer) -> Result<StandaloneDomain> {
         {
             StandaloneDomain::BoundLayer
         }
+        [false, false] if !needed.contains(&true) => StandaloneDomain::Local,
         _ => StandaloneDomain::Provider,
     })
 }
@@ -1277,7 +1296,10 @@ pub(crate) fn layer_uses_data_bindings(layer: &AuthoredLayer) -> bool {
                 ..
             } if t.uses_data_x() || t.uses_data_y()
         )
-        || layer.elements.iter().any(element_uses_data_space)
+        || layer
+            .elements
+            .iter()
+            .any(|el| element_uses_data_space(el, layer.transform.as_ref()))
 }
 
 fn ordered_added_layer_entries(

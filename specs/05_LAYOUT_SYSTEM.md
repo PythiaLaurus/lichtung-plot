@@ -5052,7 +5052,16 @@ capturing a fresh declaration at placement without retaining the reference.
 
 An independently authored `Layer` with complete trainable coordinate roles
 prepares in its own borderless drawing. This includes typed x/y observations,
-endpoint pairs, ribbon limits and marker coordinates carried by the layer.
+endpoint pairs and ribbon limits. Marker positions and scientific pixel
+extents also supply coordinates, directly as an `Element` or inside a
+`Layer`. A scalar, component or RGBA field trains on its declared extent
+(or the default half-pixel edges), preserving row origin, sampling, missing
+values and alpha. It uses the same `Drawing` domain in a grid or free panel,
+a floating placement and final composition. Only visible, range-included
+data components of the inherited or explicit transform train these axes.
+An explicit local transform keeps local units; an `ImageAsset` keeps its
+own viewport.
+
 Row and group custom builders use the same declared training coordinates as
 other marks. Selecting a domain never invokes the builder or inspects its output.
 Nested custom builds and marker stamps check actual thread stack headroom
@@ -5069,10 +5078,11 @@ An authored local viewport retains its own origin and dimensions.
 
 Determine this from the source declaration before converting a bare `Element`
 to a layer for rendering. Scientific `read_element` snapshots, data-space
-primitives and declarations needing a source axis retain unique-panel
-resolution. This includes bare custom elements and custom layers with only
-grouping keys. A reference line excluded from domain training
-cannot supply its own missing window. Ambiguous native suppliers require
+primitives without their own trainable inputs and declarations needing a
+source axis retain unique-panel resolution. This includes bare custom
+elements and custom layers with only grouping keys. A reference line
+excluded from domain training cannot supply its own missing window.
+Ambiguous native suppliers require
 `projection_from`; on a flat base only self-contained data or local content
 can prepare without a supplier. Explicit `projection_from` or placement
 `x_axis`/`y_axis` selection always requests native provider axes, including
