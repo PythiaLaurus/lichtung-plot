@@ -580,6 +580,9 @@ its samples. Declare other fields on the draw. An existing Plot retains its
 own observations. Changing parent IDs, hue or group rebinds the dependent
 drawings as one edit and preserves independently supplied drawings.
 
+Use `theme_in(theme, target=path)` and `get_theme_in(path)` on Matrix and
+Marginal for the selected region's explicit theme. Clearing it with `None`
+restores inheritance; rebinding a mounted drawing replays the parent edit.
 Use `get_panel(PanelPath.root().marginal(MarginalRegion.RIGHT))` for a
 detached snapshot after an explicit binding. Its physical X axis is the
 statistic. Axis callbacks and live overlay callbacks follow the child, even

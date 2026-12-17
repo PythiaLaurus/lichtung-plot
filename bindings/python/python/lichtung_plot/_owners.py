@@ -1723,7 +1723,24 @@ class _SeriesRole(_Handle):
         return self
 
 
-class _Facet(_Handle):
+class _PanelThemes(_Handle):
+    __slots__ = ()
+
+    def theme_in(
+        self: _H, theme: Theme | None, *,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+    ) -> _H:
+        self._owner.theme_in(theme, facet=facet, target=target)
+        return self
+
+    def get_theme_in(self, path: PanelPath) -> Theme | None:
+        if not isinstance(path, PanelPath):
+            raise TypeError("get_theme_in() expects a PanelPath")
+        return self._owner.get_theme_in(path)
+
+
+class _Facet(_PanelThemes):
     __slots__ = ()
 
     def map_facets(
@@ -1819,19 +1836,6 @@ class _Facet(_Handle):
     ) -> _H:
         self._owner.facet_order(rows=rows, columns=columns)
         return self
-
-    def theme_in(
-        self: _H, theme: Theme | None, *,
-        facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
-    ) -> _H:
-        self._owner.theme_in(theme, facet=facet, target=target)
-        return self
-
-    def get_theme_in(self, path: PanelPath) -> Theme | None:
-        if not isinstance(path, PanelPath):
-            raise TypeError("get_theme_in() expects a PanelPath")
-        return self._owner.get_theme_in(path)
 
     def facet_row_text_layout(self: _H, layout: TextLayout) -> _H:
         self._owner.facet_row_text_layout(layout)
@@ -3194,7 +3198,7 @@ class Regression(
         return self
 
 
-class _RegionalDensity(_Handle):
+class _RegionalDensity(_PanelThemes):
     __slots__ = ()
 
     def stat_result(self, *, panel: PanelPath, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None) -> DensityResult:
