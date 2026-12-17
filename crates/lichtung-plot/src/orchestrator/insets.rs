@@ -923,7 +923,10 @@ fn measure_inset_node(
         None,
     )?;
     crate::orchestrator::validate_interior_preparation(registered)?;
-    let discrete_guide = if kind == crate::spec::PlotKind::Matrix {
+    let discrete_guide = if registered.policy.discrete_guide_use
+        != crate::decorations::legend::discrete::scoped::GuideUse::Local
+        || kind == crate::spec::PlotKind::Matrix
+    {
         None
     } else {
         crate::orchestrator::registration::guide_descriptor(Some(registered))?

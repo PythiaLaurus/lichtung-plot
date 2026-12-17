@@ -132,14 +132,18 @@ let page = Canvas::grid(1, 2)?
 
 Editable Rust `Canvas::panel_at` (including `PlacePoint` and `BoxTarget`)
 and `Canvas::panel_placement` (`at`, `boxed` or `in_slot`) claim the same
-live slot as grid and `LayoutRect` panels. A point uses the natural or
-requested dimensions and anchor. A box or borrowed reservation reflows the
-guide unless `fit` is explicit, in which case its natural viewport is fitted
+live slot as grid and `LayoutRect` panels and
+[Plot floating placements](05_LAYOUT_SYSTEM.md#plot-floating-placement-components-rust).
+A Plot pin may move its own PerPlot guide using `PanelPath::root()` or the
+whole Shared guide of its directly containing Canvas using `Legend::shared()`.
+Claims use mounted paths, so two mounts of one declaration remain independent.
+A point uses the natural or requested dimensions and anchor. A box or borrowed
+reservation reflows the guide unless `fit` is explicit, in which case its natural viewport is fitted
 and clipped. Release the source's automatic position before sizing. Resolve
 the target against the accepted layout and projections in placement dependency
 order. Use the same prepared guide, source theme and operation's symbol builds
 for responsive text planning and font sealing at that assignment. The native
-batch retains the free panel's paint order, clips, guide hits and
+batch retains the destination's paint order, clips, guide hits and
 text geometry, including under nonuniform fit. Query the same text by source
 or destination. These rules also apply to a level's `Legend::shared()`.
 Independent authored keys and groups do not claim an owner.
@@ -161,8 +165,10 @@ route the same slot before sizing. Include native Heatmap/Beeswarm color,
 missing keys and alpha sections. Separate `ScaleRef` channel blocks stay
 with their axes and consume no legend ordinals.
 
-A valid Plot with no effective legend (including a Hidden Plot) leaves the
-destination empty. Under Canvas Hidden or Shared, `from_panel` is dormant:
+An editable Plot pin requires an effective legend; a missing, hidden or
+incompatible source is an error. Canvas panels instead retain their declared
+space: a valid Plot with no effective legend leaves the destination empty.
+Under Canvas Hidden or Shared, a `from_panel` Canvas panel is dormant:
 do not resolve its path or claim a contribution. Shared still enforces its
 own compatibility and placement rules; only `Legend::shared()` can move it.
 Switching back to PerPlot resolves current paths again. Replacing a source
@@ -189,7 +195,8 @@ unsupported and explicitly rejected.
 ## Placing the Shared legend
 
 Rust `guides::Legend::shared()` moves the **whole effective Shared guide**
-to one grid or free panel of its Canvas level. For example, given two compatible Plots:
+to one grid panel, free panel or floating placement on a direct Plot of its
+Canvas level. For example, given two compatible Plots:
 
 ```rust
 let page = Canvas::grid(2, 2)?
@@ -212,9 +219,9 @@ independent `LegendGroup` may occupy a different panel on the same page.
 Under Shared, two claims fail before scientific preparation, identifying
 both anchors and their names if present. Replace either claim and retry.
 Replacing the sole destination restores automatic Shared placement.
-With no effective guide, the declared panel has no guide content. Switching
-to PerPlot or Hidden leaves the route dormant, without guide size demand,
-text or paint. PerPlot uses each Plot's own settings again; Hidden suppresses
+For a Canvas panel destination with no effective guide, the declared panel has
+no guide content. Switching to PerPlot or Hidden leaves the panel dormant,
+without guide size demand, text or paint. PerPlot uses each Plot's own settings again; Hidden suppresses
 the scientific guide. Switching back to Shared resolves the current sources
 and destination anew. See [Canvas placement](05_LAYOUT_SYSTEM.md) for
 the physical owners and frozen queries.

@@ -4023,8 +4023,10 @@ replayed without callbacks during freeze or publication.
 
 A complete `Placement` with an `at` or `boxed` target attaches through
 `Plot::component(placement)?` or a readback `PlotComponentRef` and floats over
-the single plot's actual plot area without adding a rail, changing layout or
-changing scientific domains. Local elements (including responsive groups),
+the single plot's actual plot area without adding a rail or changing scientific
+domains. Floating components do not reserve layout space. Moving an effective
+legend releases its previous automatic space before the plot area is solved.
+Local elements (including responsive groups),
 `Text`/`TextPanel`, fixed assets and other natively placeable sources reuse
 ordinary `Placement` preparation inside the same operation and captured plot
 layout. Bare CSS coordinates are relative to that plot area's top-left; a box
@@ -4045,10 +4047,27 @@ Floating components inside an inset use
 that child's host PanelPath, sub-frame, inset clip and pick order; a parent's
 floating components paint before its child insets, which remain after parent
 content in declaration order. Floating components coexist with Element, Text,
-TextPanel and authored guide rails, and frozen PerPlot or shared legend routes
-resolve against the actual host occurrence's captured legends. `Legend::shared()`
-copies the containing Canvas level's automatic or explicitly routed guide,
-never an ancestor's. Floating components paint over plot content in declaration
+TextPanel and authored guide rails.
+
+A floating `Legend::from_panel(PanelPath::root())` moves the host Plot's
+effective PerPlot guide. For a direct Canvas child, other source paths start
+at its own Canvas level; for an inset, explicit inset slots start at its
+immediate parent Plot. A standalone host can name its actual insets.
+`Legend::shared()` requires the directly containing Shared Canvas. Missing
+or hidden sources, invalid descendants and attempts to subdivide a Shared
+guide reject. A Plot pin competes with all editable Canvas destinations and
+other Plot pins for the same occurrence, before scientific callbacks.
+Only frozen `Output::compose` copies the accepted guide.
+
+The floating destination has a distinct child panel path, available from
+the legend paint batch, hit and layout node. Its `RectRef::panel` gives the
+assigned frame; the `Legend` or `SharedLegend` child gives the measured
+guide geometry. Source and destination text queries select the same placed
+glyphs, clips and page outlines even when the host has another guide.
+The host path also selects the moved guide if it has one such placement and
+no guide of its own.
+
+Floating components paint over plot content in declaration
 order with the host panel clip and pick occlusion, without callbacks on freeze
 or publication. A non-empty paint boundary, any
 reserved-slot reference in an `at` or `boxed` target, explicit component side
@@ -4129,7 +4148,7 @@ so different rails and repeated mounts format their own labels independently.
 `Legend::shared()`, `Legend::from_panel(...)` and native `LegendRef`
 declarations are rejected as rail components rather than routed. Each guide rail
 retains its own rail owner path, report allocation and guide hit ownership;
-automatic legend moving and routing remain unsupported.
+only floating placement components can move an effective legend on a Plot.
 
 Independent `coordinates::Axis`, `Ticks::major(&axis)` and
 `Ticks::minor(&axis)` accept owned and borrowed declarations. Bare
@@ -4578,8 +4597,9 @@ child paths, and actual Marginal Joint, Top or Right subregions; non-Plot
 owners, forged or missing subregions, hidden or absent PerPlot legends, and
 bases without an effective root Shared legend fail explicitly. The copied
 legend uses native `GuidePanel` measurement, text census, box/fit reflow and
-frozen drawing without changing the base output. On an editable Rust Canvas,
-`panel_at` and `panel_placement` instead [move the live guide](08_GUIDE_SYSTEM.md#placing-a-perplot-legend).
+frozen drawing without changing the base output. Editable Rust `Canvas::panel_at`,
+`Canvas::panel_placement` and floating `Plot::component` placements instead
+[move the live guide](08_GUIDE_SYSTEM.md#placing-a-perplot-legend).
 Portable recipes explicitly reject authored guide placements. Python final
 composition mirrors this frozen-Output copy through `Placement`, `compose`,
 `Output.compose` and `Composite.compose`, including chained copies that
