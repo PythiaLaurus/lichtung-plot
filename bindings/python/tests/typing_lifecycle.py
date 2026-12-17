@@ -28,7 +28,7 @@ from lichtung_plot.text import (
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
-from lichtung_plot.layout import FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, TrackSize
+from lichtung_plot.layout import AlignmentGroup, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, TrackSize
 
 
 def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
@@ -524,10 +524,18 @@ def owner_contract(destination: str) -> None:
         canvas.align(AxisRef.x(), ["overview", (0, 1)], box="plot_area", edges="both"),
         Canvas,
     )
-    assert_type(
-        canvas.alignments(),
-        tuple[tuple[Literal["x", "y"], tuple[PanelPath, ...]], ...],
-    )
+    assert_type(canvas.align("x", ["overview", (0, 1)], edges="start"), Canvas)
+    assert_type(canvas.align("x", ["overview", (0, 1)], edges="end"), Canvas)
+    assert_type(canvas.align("x", ["overview", (0, 1)], edges="center"), Canvas)
+    groups = canvas.alignments()
+    assert_type(groups, tuple[AlignmentGroup, ...])
+    if groups:
+        group = groups[0]
+        assert_type(group.axis, Literal["x", "y"])
+        assert_type(group.panels, tuple[PanelPath, ...])
+        assert_type(group.box, Literal["plot_area"])
+        assert_type(group.edges, Literal["both", "start", "end", "center"])
+        group.edges = "start"  # type: ignore[misc]
     assert_type(canvas.clear_alignment("x"), Canvas)
     assert_type(canvas.clear_alignment(AxisRef.y()), Canvas)
     assert_type(canvas.clear_alignments(), Canvas)
