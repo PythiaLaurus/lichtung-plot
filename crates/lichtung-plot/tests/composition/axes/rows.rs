@@ -273,3 +273,142 @@ fn mounted_grid_uses_each_facet_secondary_axis_and_freezes_its_direction() -> Re
     }
     Ok(())
 }
+
+#[test]
+fn live_facet_supplies_the_selected_mounts_ticks_grid_and_rail() -> Result<()> {
+    use super::super::canvases::{nodes_by_role, rail_tick};
+    use lichtung_plot::{
+        coordinates::{AxisValue, TickGeneration},
+        layout::{FacetCell, FacetScales, FacetSpec, LayoutRole, PositionComponent as P},
+    };
+    use std::sync::{Arc, Mutex};
+
+    // Encode the actual supplier span in the tick so the first mount,
+    // the receiving track and preliminary measurements are distinguishable.
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let spans = Arc::clone(&calls);
+    let keys = RawKeyValues::new("id", ["1".into(), "1".into(), 1.into(), 1.into()])?;
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1000., 0., 1000.]),
+        NumericValues::new("y", [0., 1., 0., 1.]),
+    )
+    .facet(
+        FacetSpec::column(
+            CategoryValues::new("id", ["a", "a", "b", "b"])?
+                .with_key_values(KeyValues::Raw(keys))?,
+        )
+        .scales(FacetScales::FreeX),
+    )
+    .x_limits(0., 1000.)
+    .x_tick_generation(TickGeneration::function(move |ctx| {
+        if ctx.owner().facet_cell() == Some(&FacetCell::single(1)) {
+            spans.lock().unwrap().push(ctx.span());
+            Ok(vec![ctx.span()].into())
+        } else {
+            Ok(vec![50.].into())
+        }
+    }));
+    let nested = Canvas::grid(1, 1)?
+        .panel(0, 0, plot)?
+        .name_panel(0, 0, "study")?;
+    let page = Canvas::split([P::fraction(0.38)?], [P::fraction(0.56)?])?
+        .size(1900, 890)
+        .panel(0, 0, &nested)?
+        .panel(0, 1, &nested)?
+        .name_panel(0, 1, "wide")?;
+    let path = PanelPath::from("wide").panel_named("study").facet(1);
+    let axis = Axis::from_panel(&path, AxisRef::X);
+    page.render()?;
+    let expected = std::mem::take(&mut *calls.lock().unwrap());
+    let target = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .component(&axis)?
+    .component(GridLines::major(&axis))?
+    .component(GridLines::major(
+        &Axis::left((0., 1.))?.options(AxisOptions::new().visible(false)),
+    ))?;
+    let frame = page
+        .panel(1, 0, Ticks::major(&axis))?
+        .panel(1, 1, target)?
+        .render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let value = report.rect(&RectRef::plot_area(path))?.width();
+    let narrow = PanelPath::from((0, 0)).panel(0, 0).facet(1);
+    assert!(value > report.rect(&RectRef::plot_area(narrow))?.width());
+    assert!(expected.contains(&value));
+    let fraction = value / 1000.;
+    super::assert_borrowed_grid(report, fraction, fraction)?;
+    let spines = nodes_by_role(report, LayoutRole::AxisSpine);
+    assert_eq!(spines.len(), 2);
+    for spine in spines {
+        let s = spine.allocated();
+        let tick = rail_tick(
+            &frame,
+            spine.owner(),
+            (s.left() + fraction * s.width(), s.top() + 2.),
+        )?;
+        assert_eq!(tick.value(), Some(&AxisValue::Numeric(value)));
+    }
+    assert_eq!(*calls.lock().unwrap(), expected);
+    Ok(())
+}
+
+#[test]
+fn live_secondary_requires_an_occupied_cross_and_uses_its_local_settings() -> Result<()> {
+    use lichtung_plot::{coordinates::AxisValue, layout::FacetSpec};
+    let second = AxisRef::secondary(AxisSide::Top, 0);
+    let source = Plot::scatter(
+        NumericValues::new("x", [0., 1., 2., 3.]),
+        NumericValues::new("y", [1., 2., 2., 1.]),
+    )
+    .facet(FacetSpec::grid(
+        CategoryValues::new("r", ["N", "N", "S", "S"])?,
+        CategoryValues::new("c", ["a", "a", "b", "b"])?,
+    )?)
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Top)
+            .options(AxisOptions::new().limits(0., 10.)?.visible(false))?,
+    )?
+    .axis_in(
+        ViewTarget::facet(("S", "b")),
+        second.clone(),
+        AxisOptions::new()
+            .visible(true)
+            .reversed(true)
+            .major(MajorTicks::exact([AxisTick::new(2., "local")]))?,
+    )?;
+    let anchor = PanelPath::from((0, 0));
+    let key = anchor.clone().facet(("S", "b"));
+    let page = |path: PanelPath| {
+        Canvas::grid(2, 1)?
+            .size(1060, 1160)
+            .panel(1, 0, Axis::from_panel(path, second.clone()))?
+            .panel(0, 0, &source)
+    };
+    for path in [
+        anchor.clone(),
+        anchor.facet(("N", "b")),
+        key.clone().facet("b"),
+    ] {
+        let err = page(path)?.preflight().unwrap_err().to_string();
+        assert!(
+            err.contains("Axis::from_panel") && err.contains("facet"),
+            "{err}"
+        );
+    }
+    let frame = page(key.clone())?.render_for_picking()?;
+    let out = frame.output();
+    let spine = rulers(out.layout_report()?)[1].children()[0].allocated();
+    let hit = panel_tick_hit(
+        &frame,
+        (1, 0),
+        (spine.left() + 0.8 * spine.width(), spine.top() - 2.),
+        1.5,
+    )?;
+    assert_eq!(hit.value(), Some(&AxisValue::Numeric(2.)));
+    let copy = super::copy_axis(out, Axis::from_panel(key, second), 500., 90.)?;
+    assert_eq!(hit, super::copied_tick(&copy, (400., 45.), 46.)?);
+    Ok(())
+}

@@ -4147,17 +4147,33 @@ placed Plot, the path may continue through one or more
 `PanelStep::Inset(slot)` steps, resolving each actual prepared inset level by
 its original declaration slot through arbitrary inset chains on root or nested
 Canvas mounts (for an inset child itself or any descendant inset). Resolution
-rejects root, non-Canvas intermediate steps, subpaths into non-Canvas panels
-(facets, matrix cells or marginal regions), dangling anchors, covered cells of
-spanning panels at any level, inset steps without a preceding placed Plot,
-missing inset declaration slots, non-Plot inset parents, subpaths after an
+rejects root, unsupported subpaths (including matrix cells or marginal
+regions), dangling anchors, covered cells of spanning panels at any level,
+inset steps without a preceding placed Plot, missing inset declaration
+slots, non-Plot inset parents, subpaths after an
 inset step, non-Plot targets, and unsupported sources with explicit prefixed
 errors rather than silent degradation or placeholders.
 
+A placed row-faceted Plot requires one terminal original `FacetCell`, e.g.
+`PanelPath::from((0, 0)).facet("B")` or
+`PanelPath::from("study").panel_named("results").facet(("S", 2))`.
+Resolve the anchor in the declaring Canvas and match the typed key among
+that mount's occupied producers. A bare partition, a display label in place
+of a different raw key, an unobserved cross or a further step is an error.
+A shared domain does not make the partition itself an axis supplier.
+
+Canvas rulers, tick bands, ordinary Plot grids and borrowed rails consume
+the selected cell's effective primary or supported secondary axis, including
+local edits. Use the same occurrence for text requirements, sizing and
+the accepted measurement. Even a sibling waits for the selected facet
+plan, never a preliminary probe. Repeated mounts keep separate assignments;
+failed trials roll back their suppliers. Frozen replay and live copies use
+the same selected ticks without rerunning supplier callbacks.
+
 Borrowed panel axes support primary continuous numeric, temporal and
 categorical axes (`AxisRef::X` or `AxisRef::Y`) plus ordinary numeric and
-temporal secondary axes (`AxisRef::secondary(side, index)`) on single-panel
-eligible Cartesian `Plot`s inside root or nested `Canvas::grid`,
+temporal secondary axes (`AxisRef::secondary(side, index)`) on eligible
+Cartesian panels inside root or nested `Canvas::grid`,
 `Canvas::split`, or free-panel placements, including categorical `Bar`
 suppliers without a direct numeric X column and placed Plot suppliers reached
 through an inset path chain. Inset suppliers are measured from their parent
@@ -4347,8 +4363,9 @@ panel's own `(row, col)`, panel name, or free-panel path within its declaring
 Cross-panel references inside `Canvas` support named grid and free panels,
 `(row, col)`, free-panel paths, spanning anchors, forward placement order,
 same-level shorthand within nested Canvases (never falling back to an outer
-level), downward multi-step drill-down into nested Canvases, and inset path
-chains after a placed Plot (resolving original inset declaration slots on root
+level), downward multi-step drill-down into nested Canvases, terminal
+original keys on mounted row partitions, and inset path chains after
+a placed Plot (resolving original inset declaration slots on root
 or nested Canvas mounts), consuming the supplier Plot's already-measured domain,
 scale evaluations, direction, breaks, and major/minor, temporal or categorical
 ticks from the same layout round (including the shared inset supplier cache)
@@ -4371,8 +4388,8 @@ when hidden), temporal options on non-temporal secondary axes, numeric exact
 ticks or nonlinear numeric scales on temporal secondary axes, floating axes,
 non-Cartesian target Plots, unsupported specialized grid families
 (`Matrix`, `Marginal`), non-root `PanelPath`
-on a standalone `Plot`, non-Canvas intermediate steps, subpaths into non-Canvas
-panels (facets, matrix cells or marginal regions), inset steps without a
+on a standalone `Plot`, unsupported subpaths (including unoccupied facet
+keys, matrix cells or marginal regions), inset steps without a
 preceding placed Plot, missing inset declaration slots, non-Plot inset parents,
 subpaths after an inset step, covered cells at any level, dangling anchors, and
 non-Plot targets.
@@ -4753,9 +4770,9 @@ does not change the source `AxisRef`, tick slots, text targets or hit values.
 A borrowed rail reprojects the supplier's same-attempt mapping and selected
 ticks onto the final host `plot_area`, using the supplier's text roles.
 It does not select ticks at the host span or invoke supplier callbacks.
-Sibling order is immaterial. Cross-level and inset references use the same
-trial and rollback boundary as Canvas axes and GridLines. The host retains
-its own track, gutter and endpoint feedback; a reused host plan cannot
+Sibling order is immaterial. Cross-level, facet and inset references use
+the same trial and rollback boundary as Canvas axes and GridLines. The host
+retains its own track, gutter and endpoint feedback; a reused host plan cannot
 freeze a sibling's selection across attempts.
 
 ##### Python axis windows
