@@ -1131,6 +1131,13 @@ impl PiecewiseBreakMap {
         &self.gaps
     }
 
+    /// A break may remove an end of the domain without creating an interior gap.
+    pub(crate) fn retained_range(&self) -> (f64, f64) {
+        let ((lo, _), _) = self.segments[0];
+        let ((_, hi), _) = self.segments[self.segments.len() - 1];
+        (lo, hi)
+    }
+
     /// Scaled gap boundary pairs between consecutive retained pieces.
     pub(crate) fn scaled_gaps(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
         self.segments

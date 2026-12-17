@@ -7,6 +7,7 @@
 //! arrowhead generation, and canonical vector emission for authored `Layer`
 //! and `Element` declarations (`01` / `03` / `03a` / `04` / `27bk` / `27cb`).
 
+mod guide;
 pub(crate) mod panel_annotation;
 mod path_text;
 mod placement;
@@ -5092,6 +5093,7 @@ fn emit_authored_layer(
 
 enum ShapePath<'a> {
     Plain(Path2D),
+    Branch(Box<guide::Branch>),
     Carrier(&'a path_text::gap::Route<'a>, &'static str),
 }
 
@@ -5099,6 +5101,7 @@ impl ShapePath<'_> {
     fn original(&self) -> &Path2D {
         match self {
             Self::Plain(path) => path,
+            Self::Branch(branch) => &branch.path,
             Self::Carrier(route, _) => &route.path,
         }
     }
@@ -5462,16 +5465,15 @@ fn emit_leaf_element(
             };
             let base_stroke =
                 resolve_style_stroke(&el.stroke, stroke.as_ref(), &eff_tf, frame, theme)?;
+            let branches = guide::Branches::new(&projection)?;
             for piece in snapshot.pieces {
-                let points = piece.into_iter().map(|p| {
-                    let mut point = (p.x, frame.figure_height - p.y);
-                    for affine in eff_tf.after_affines() {
-                        point = affine.apply(point);
-                    }
-                    point
-                });
+                let Some(path_css) =
+                    branches.path(piece, guide.is_band(), &eff_tf, frame.figure_height)?
+                else {
+                    continue;
+                };
                 shapes.push(PreparedShape {
-                    path_css: ShapePath::Plain(Path2D::from_points(points, guide.is_band())?),
+                    path_css,
                     base_fill: base_fill.clone(),
                     base_stroke: base_stroke.clone(),
                     fill_rule: el.fill_rule.unwrap_or(FillRule::NonZero),
@@ -6618,7 +6620,7 @@ fn emit_shapes_pass_major(
         let mut cuts = reserved.iter_mut().peekable();
         for (index, s) in shapes.iter().enumerate() {
             let cut = cuts.next_if(|c| c.index == index);
-            let Some(pass) = effect::EffectPass::resolve(
+            let Some(mut pass) = effect::EffectPass::resolve(
                 fx,
                 s.base_fill.as_ref(),
                 s.base_stroke.as_ref(),
@@ -6629,6 +6631,16 @@ fn emit_shapes_pass_major(
                 continue;
             };
             let start = ops.len();
+            let (clips, outline) = match &s.path_css {
+                ShapePath::Branch(branch) => {
+                    if let Some(stroke) = pass.stroke.as_mut().filter(|s| s.dasharray.is_some()) {
+                        stroke.dashoffset -= branch.advance;
+                    }
+                    (branch.clips.as_slice(), branch.outline.as_ref())
+                }
+                _ => (&[][..], None),
+            };
+            ops.extend_from_slice(clips);
             let offset = fx.get_offset();
             let svg_d = || effect::shifted(s.path_css.original(), offset).map(|p| p.to_svg_d());
             if let Some(opacity) = pass.shadow_opacity {
@@ -6638,21 +6650,27 @@ fn emit_shapes_pass_major(
                     isolation: Isolation::Isolate,
                 });
             }
+            if pass.fill.is_some() && pass.stroke.is_some() && (cut.is_some() || outline.is_some())
+            {
+                ops.push(DrawOp::Path(CanonicalVectorPath {
+                    svg_d: svg_d()?,
+                    fill: pass.fill.take(),
+                    fill_rule: s.fill_rule,
+                    stroke: None,
+                }));
+            }
             if let (Some(cut), Some(stroke)) = (cut, pass.stroke.as_ref()) {
-                if pass.fill.is_some() {
-                    ops.push(DrawOp::Path(CanonicalVectorPath {
-                        svg_d: svg_d()?,
-                        fill: pass.fill,
-                        fill_rule: s.fill_rule,
-                        stroke: None,
-                    }));
-                }
                 cut.route
                     .stroke(offset, stroke, &mut cut.stroke, ops)
                     .map_err(|e| cut.context(e))?;
             } else {
                 ops.push(DrawOp::Path(CanonicalVectorPath {
-                    svg_d: svg_d()?,
+                    svg_d: match outline {
+                        Some(path) if pass.stroke.is_some() => {
+                            effect::shifted(path, offset)?.to_svg_d()
+                        }
+                        _ => svg_d()?,
+                    },
                     fill: pass.fill,
                     fill_rule: s.fill_rule,
                     stroke: pass.stroke,
@@ -6661,6 +6679,7 @@ fn emit_shapes_pass_major(
             if pass.shadow_opacity.is_some() {
                 ops.push(DrawOp::EndGroup);
             }
+            ops.extend(clips.iter().map(|_| DrawOp::EndClip));
             if let (Some(rec), Some(meta)) = (recorder.as_deref_mut(), s.member.as_ref()) {
                 rec.push_range(start, ops.len(), meta)?;
             }

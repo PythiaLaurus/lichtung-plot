@@ -2395,7 +2395,9 @@ fn guide_finite_and_infinite_lines_reclip_without_bridging_breaks() -> lichtung_
         .layout_report()?
         .rect(&RectRef::plot_area(PanelPath::root()))?;
     let line = GuideSpec::line((2., 3.), (8., 3.))?.pattern(LinePattern::Solid);
-    let segment = GuideSpec::segment(2., 7., 8., 7.).pattern(LinePattern::Solid);
+    let segment = GuideSpec::segment(2., 7., 8., 7.)
+        .width(25.)?
+        .pattern(LinePattern::Solid);
     let frame = CompositionPlan::new(
         &base,
         [
@@ -2412,6 +2414,8 @@ fn guide_finite_and_infinite_lines_reclip_without_bridging_breaks() -> lichtung_
     assert!(frame
         .hit_test(frame.project((1., 7.))?.unwrap())?
         .is_empty());
+    let (edge, y) = frame.project((4., 7.))?.unwrap();
+    assert!(frame.hit_test((edge + 9., y))?.is_empty());
     for (y, index) in [(3., 0), (7., 1)] {
         let left = frame.project((3., y))?.unwrap();
         let right = frame.project((7., y))?.unwrap();
@@ -2420,6 +2424,53 @@ fn guide_finite_and_infinite_lines_reclip_without_bridging_breaks() -> lichtung_
         assert!(frame
             .hit_test((left.0.midpoint(right.0), left.1))?
             .is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn guide_gaps_clip_band_fill_and_thick_caps() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisInterval, elements::GuideSpec, style::LinePattern, Color,
+    };
+    let red = Color::rgb(188, 17, 50);
+    let plot = Plot::drawing()
+        .size(910, 567)
+        .x_limits(0., 10.)
+        .y_limits(0., 10.)
+        .x_breaks([AxisInterval::open(4., 6.)?])?
+        .x_reversed(true)
+        .y_breaks([AxisInterval::open(2., 3.)?])?
+        .y_reversed(true)
+        .guide(GuideSpec::x_band(3., 9.)?.fill(red).alpha(1.)?)
+        .guide(
+            GuideSpec::vertical(1.)
+                .color(red)
+                .width(25.)?
+                .pattern(LinePattern::Solid),
+        );
+    let frame = plot.render_for_picking()?;
+    let pixels = plot.render()?.pixels()?;
+    let (x, y) = frame.project((1., 2.))?.unwrap();
+    let (bx, by) = frame.project((7.5, 4.))?.unwrap();
+    let gap_x = frame
+        .project((4., 4.))?
+        .unwrap()
+        .0
+        .midpoint(frame.project((6., 4.))?.unwrap().0);
+    for (point, ink) in [
+        ((bx, by), true),
+        ((gap_x, by), false),
+        ((bx, y + 9.), false),
+        ((x, y - 2.), true),
+        ((x, y + 9.), false),
+    ] {
+        assert_eq!(
+            sample(&pixels, point.0, point.1) == [188, 17, 50, 255],
+            ink,
+            "{point:?}"
+        );
+        assert_eq!(!frame.hit_test(point)?.is_empty(), ink, "{point:?}");
     }
     Ok(())
 }
