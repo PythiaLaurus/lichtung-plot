@@ -2655,7 +2655,10 @@ declaration readback and edits, axis training, paint capture and release.
 Nesting alone consumes no additional call stack and has no depth limit,
 whether the Layer is mounted directly, placed on a Canvas or floated on a
 Plot. Group-local visibility, range exclusions and coordinate transforms
-apply only to their own branches.
+apply only to their own branches. Capture shares path prefixes and the
+wrapped paint of consecutive single-child groups. Real clip and composite
+scopes also remain stack-safe through pick-scene placement, hit testing
+and release.
 Replacing a direct root requires the same declaration type and preserves
 the panel address and existing attachment name. An anonymous root stays
 anonymous even when the incoming declaration has a name. The replacement

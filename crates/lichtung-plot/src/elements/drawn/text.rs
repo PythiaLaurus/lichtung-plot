@@ -212,7 +212,7 @@ impl DrawnRegistry {
         if let Some(second) = leaves.next() {
             return Err(Error::Data(format!(
                 "multiple text declarations in {:?} panel {:?}: {:?} at {:?}, {:?} at {:?}; select a text leaf",
-                owner.layer_slot(), layer.panel, first.name, first.element_path, second.name, second.element_path
+                owner.layer_slot(), layer.panel, first.name, first.element_path(), second.name, second.element_path()
             ).into()));
         }
         Ok(first)

@@ -508,10 +508,10 @@ impl PickCollector {
         clippy::too_many_lines,
         reason = "reconciles winning paint order with logical layer order and retains unrendered declarations"
     )]
-    pub(crate) fn finish(mut self, output: Output) -> PickFrame {
+    pub(crate) fn finish(mut self, output: Output) -> Result<PickFrame> {
         let frame_id = self.frame_id();
         let scene = self.scene.unwrap_or_default();
-        let extents = scene.owner_extents();
+        let extents = scene.owner_extents()?;
         {
             if let Some(registry) = output.scene().drawn_registry() {
                 for captured in registry.panels() {
@@ -646,14 +646,14 @@ impl PickCollector {
             owners.insert(id, PickOwner::Element(el_idx));
         }
 
-        PickFrame {
+        Ok(PickFrame {
             frame_id,
             output,
             elements,
             owners,
             scene,
             projections,
-        }
+        })
     }
 }
 
@@ -712,7 +712,7 @@ impl PickFrame {
                 format!("hit_test radius must be finite and non-negative; got {radius}").into(),
             ));
         }
-        let owner_ids = self.scene.hit_owners(point, radius);
+        let owner_ids = self.scene.hit_owners(point, radius)?;
         let mut hits = Vec::with_capacity(owner_ids.len());
         for owner_id in owner_ids {
             let owner = match self.owners.get(&owner_id) {

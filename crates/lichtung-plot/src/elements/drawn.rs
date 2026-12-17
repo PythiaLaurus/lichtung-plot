@@ -517,7 +517,7 @@ fn render_ops_in_view(
 #[derive(Debug, Clone)]
 pub(crate) enum DrawnPayload {
     /// Materialize group ink only after the final text commands have been captured.
-    Owned(Vec<DrawOp>),
+    Owned(Arc<[DrawOp]>),
     /// Shared immutable compact arena with lazy declaration and sub-member extraction.
     Indexed(Arc<super::drawn_store::IndexedDrawnOps>),
 }
@@ -540,7 +540,9 @@ pub(crate) struct DrawnEntry {
     pub(crate) name: Option<Arc<str>>,
     pub(crate) panel: PanelPath,
     pub(crate) axis: Option<AxisRef>,
-    pub(crate) element_path: Vec<usize>,
+    // A group shares the full path of its first captured descendant.
+    path: Arc<[usize]>,
+    depth: usize,
     pub(crate) payload: DrawnPayload,
     pub(crate) source_root_height: f64,
     /// When `Some`, extracting this individual child cannot faithfully reproduce
@@ -553,6 +555,34 @@ pub(crate) struct DrawnEntry {
 }
 
 impl DrawnEntry {
+    fn element_path(&self) -> &[usize] {
+        &self.path[..self.depth]
+    }
+
+    /// Entries are appended in preorder and completed in postorder. A sole
+    /// visible child group has already captured the very same wrapped paint,
+    /// including the parent's scopes. Keep the parent's own address.
+    pub(crate) fn finish_group(
+        entries: &mut [Self],
+        path: &[usize],
+        sole_group: bool,
+        capture: impl FnOnce() -> Result<Vec<DrawOp>>,
+    ) -> Result<()> {
+        let (entry, descendants) = entries.split_first_mut().expect("captured group");
+        entry.depth = path.len();
+        if let Some(child) = descendants.first() {
+            entry.path = Arc::clone(&child.path);
+            if sole_group {
+                entry.payload = child.payload.clone();
+                return Ok(());
+            }
+        } else {
+            entry.path = path.into();
+        }
+        entry.payload = DrawnPayload::Owned(capture()?.into());
+        Ok(())
+    }
+
     /// Declaration coordinates shared by fragment and text selection.
     /// The caller handles names, member domains and eligibility for paint.
     fn matches_address(&self, selector: &DrawnSelector, panel: Option<&PanelPath>) -> bool {
@@ -568,7 +598,7 @@ impl DrawnEntry {
                 .axis
                 .as_ref()
                 .is_none_or(|a| self.axis.as_ref() == Some(a))
-            && (selector.element_path.is_empty() || self.element_path == selector.element_path)
+            && (selector.element_path.is_empty() || self.element_path() == selector.element_path)
     }
 
     /// A replacement can reuse a slot and its group keys. Scientific children
@@ -584,8 +614,7 @@ impl DrawnEntry {
             && child.layer_slot() == layer.layer_slot()
             && child.component_root() == layer.component_root()
             && (child.parent_id() == Some(layer.instance())
-                || (self.element_path.len() > 1
-                    && child.domain_revision() == Some(layer.instance())))
+                || (self.depth > 1 && child.domain_revision() == Some(layer.instance())))
     }
 
     pub(crate) fn owned(
@@ -603,8 +632,9 @@ impl DrawnEntry {
             name,
             panel,
             axis,
-            element_path,
-            payload: DrawnPayload::Owned(ops),
+            depth: element_path.len(),
+            path: element_path.into(),
+            payload: DrawnPayload::Owned(ops.into()),
             source_root_height,
             blocked_by_group: None,
             hidden_members: None,
@@ -634,7 +664,8 @@ impl DrawnEntry {
             name,
             panel,
             axis,
-            element_path,
+            depth: element_path.len(),
+            path: element_path.into(),
             payload: DrawnPayload::Indexed(indexed),
             source_root_height,
             blocked_by_group,
@@ -666,7 +697,7 @@ impl DrawnEntry {
     fn extract_member_ops(&self, sel: &ElementSelection) -> Option<Vec<DrawOp>> {
         if self.reference.selection() == Some(sel) {
             return Some(match &self.payload {
-                DrawnPayload::Owned(ops) => ops.clone(),
+                DrawnPayload::Owned(ops) => ops.to_vec(),
                 DrawnPayload::Indexed(idx) => idx.materialize_all(),
             });
         }
@@ -2127,7 +2158,7 @@ impl<'a> DrawnView<'a> {
         let ops = match selection {
             Some(sel) => entry.extract_member_ops(sel).unwrap_or_default(),
             None => match &entry.payload {
-                DrawnPayload::Owned(ops) => ops.clone(),
+                DrawnPayload::Owned(ops) => ops.to_vec(),
                 DrawnPayload::Indexed(idx) => idx.materialize_all(),
             },
         };

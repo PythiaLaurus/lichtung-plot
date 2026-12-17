@@ -767,7 +767,8 @@ fn deep_scientific_placement_keeps_edited_rows_pickable() -> lichtung_plot::Resu
         .spawn(|| -> lichtung_plot::Result<()> {
             let mut group = Element::point();
             for _ in 0..4000 {
-                group = Element::group([group]);
+                // Retain real compositing scopes in the picking scene too.
+                group = Element::group([group]).opacity(0.999)?;
             }
             let layer = Layer::new([group])
                 .name("observations")?
@@ -785,6 +786,16 @@ fn deep_scientific_placement_keeps_edited_rows_pickable() -> lichtung_plot::Resu
             let frame = page.render_for_picking()?;
             assert!(!frame.output().drawn_element(&group)?.is_empty());
             assert_eq!(frame.elements().len(), 2);
+            let point = &frame.elements()[0];
+            let bounds = point.visible_bounds().unwrap();
+            let center = (
+                bounds.left() + bounds.width() / 2.,
+                bounds.top() + bounds.height() / 2.,
+            );
+            assert!(frame
+                .hit_test_with_radius(center, 1.)?
+                .iter()
+                .any(|hit| { hit.element().and_then(|el| el.reference()) == point.reference() }));
             Ok(())
         })?
         .join()

@@ -18,7 +18,7 @@ use kurbo::{
 use crate::composition::{PlacedContent, PngSamples};
 use crate::coordinates::Affine2D;
 use crate::font::canonical::FrozenFontRegistry;
-use crate::layout::{PixelRect, Rect};
+use crate::layout::{fit, PixelRect, Rect};
 use crate::render::backend::{
     Backend, BracketStyle, FillStyle, GradientStop, LayerRole, LineStyle, PlannedSignificanceCall,
     PlannedTextPlacement, Point2D, PointStyle, SignificanceBracket, SurfaceRole, TextStyle,
@@ -156,6 +156,18 @@ struct PickGroup {
     children: Vec<PickNode>,
 }
 
+impl Drop for PickGroup {
+    fn drop(&mut self) {
+        // This also drains partial scenes on cancellation or backend failure.
+        let mut pending = std::mem::take(&mut self.children);
+        while let Some(node) = pending.pop() {
+            if let PickNode::Group(mut group) = node {
+                pending.append(&mut group.children);
+            }
+        }
+    }
+}
+
 impl PickGroup {
     fn is_isolated(&self) -> bool {
         self.isolation == Isolation::Isolate
@@ -165,7 +177,29 @@ impl PickGroup {
 
     // Keep exact native coverage in local coordinates, including custom
     // symbols, gradients, images and strokes. The scene index is page-space.
-    fn place(&mut self, transform: kurbo::Affine) {
+    fn place(&mut self, transform: kurbo::Affine) -> Result<()> {
+        let mut pending = Vec::new();
+        let mut group = self;
+        loop {
+            crate::operation::check()?;
+            group.place_contents(transform);
+            for child in &mut group.children {
+                if let PickNode::Group(child) = child {
+                    fit::reserve_growth(&mut pending, 1, "placed pick groups")?;
+                    pending.push(child);
+                }
+            }
+            let Some(next) = pending.pop() else {
+                return Ok(());
+            };
+            group = next;
+        }
+    }
+
+    fn place_contents(&mut self, transform: kurbo::Affine) {
+        self.bounds = self
+            .bounds
+            .map(|bounds| transform.transform_rect_bbox(bounds));
         match &mut self.clip {
             Some(PickClipKind::Rect(rect)) => *rect = transform.transform_rect_bbox(*rect),
             Some(PickClipKind::Path {
@@ -183,10 +217,7 @@ impl PickGroup {
         self.children = std::mem::take(&mut self.children)
             .into_iter()
             .map(|node| match node {
-                PickNode::Group(mut group) => {
-                    group.place(transform);
-                    PickNode::Group(group)
-                }
+                PickNode::Group(_) => node,
                 PickNode::Leaf(local) => PickNode::Leaf(Box::new(PickLeaf {
                     op_order: local.op_order,
                     owner: local.owner,
@@ -199,10 +230,7 @@ impl PickGroup {
 
     fn finalize_bounds(&mut self) {
         let mut acc: Option<KRect> = None;
-        for child in &mut self.children {
-            if let PickNode::Group(g) = child {
-                g.finalize_bounds();
-            }
+        for child in &self.children {
             if let Some(cb) = child.bounds() {
                 acc = Some(acc.map_or(cb, |a| a.union(cb)));
             }
@@ -1489,69 +1517,118 @@ impl PointState {
     }
 }
 
-fn eval_nodes(nodes: &[PickNode], pt: Point, state: &mut PointState) {
-    for node in nodes {
-        match node {
-            PickNode::Leaf(leaf) => {
-                if !rect_contains(leaf.bounds, pt) {
-                    continue;
-                }
-                let a = leaf.alpha_at(pt).clamp(0.0, 1.0);
-                if a <= ALPHA_EPS {
-                    continue;
-                }
-                if a >= 1.0 - ALPHA_EPS {
-                    state.contributors.clear();
-                    state.trans = 0.0;
-                } else {
-                    state.trans *= 1.0 - a;
-                }
-                if let Some(owner) = leaf.owner {
-                    state.contributors.push((leaf.op_order, owner));
-                }
-            }
-            PickNode::Group(group) => {
-                if group.opacity <= ALPHA_EPS {
-                    continue;
-                }
-                let Some(b) = group.bounds else {
-                    continue;
-                };
-                if !rect_contains(b, pt) {
-                    continue;
-                }
-                if let Some(clip) = &group.clip {
-                    if !clip.contains(pt) {
+fn eval_nodes(mut nodes: &[PickNode], pt: Point, state: &mut PointState) -> Result<()> {
+    let mut parents = Vec::new();
+    loop {
+        while let Some((node, rest)) = nodes.split_first() {
+            crate::operation::check()?;
+            nodes = rest;
+            match node {
+                PickNode::Leaf(leaf) => {
+                    if !rect_contains(leaf.bounds, pt) {
                         continue;
                     }
-                }
-                if !group.is_isolated() {
-                    eval_nodes(&group.children, pt, state);
-                    continue;
-                }
-                let mut sub = PointState::new();
-                eval_nodes(&group.children, pt, &mut sub);
-                let sub_alpha = (1.0 - sub.trans).clamp(0.0, 1.0);
-                let eff_alpha = (sub_alpha * group.opacity).clamp(0.0, 1.0);
-                if eff_alpha <= ALPHA_EPS {
-                    continue;
-                }
-                if group.blend == BlendMode::Normal {
-                    if eff_alpha >= 1.0 - ALPHA_EPS {
+                    let a = leaf.alpha_at(pt).clamp(0.0, 1.0);
+                    if a <= ALPHA_EPS {
+                        continue;
+                    }
+                    if a >= 1.0 - ALPHA_EPS {
                         state.contributors.clear();
                         state.trans = 0.0;
                     } else {
-                        state.trans *= 1.0 - eff_alpha;
+                        state.trans *= 1.0 - a;
                     }
-                } else {
-                    // Non-Normal W3C blend mode mixes against any visible backdrop (`state.trans < 1`),
-                    // so existing backdrop contributors continue contributing to the final pixel even
-                    // when `eff_alpha == 1.0`. Source-over alpha still updates transmittance.
-                    state.trans *= 1.0 - eff_alpha;
+                    if let Some(owner) = leaf.owner {
+                        state.contributors.push((leaf.op_order, owner));
+                    }
                 }
-                state.contributors.extend(sub.contributors);
+                PickNode::Group(group) => {
+                    if group.opacity <= ALPHA_EPS {
+                        continue;
+                    }
+                    let Some(b) = group.bounds else {
+                        continue;
+                    };
+                    if !rect_contains(b, pt) {
+                        continue;
+                    }
+                    if let Some(clip) = &group.clip {
+                        if !clip.contains(pt) {
+                            continue;
+                        }
+                    }
+
+                    let saved = group
+                        .is_isolated()
+                        .then(|| std::mem::replace(state, PointState::new()));
+                    if saved.is_some() || !rest.is_empty() {
+                        fit::reserve_growth(&mut parents, 1, "pick compositing")?;
+                        parents.push((rest, group, saved));
+                    }
+                    nodes = &group.children;
+                }
             }
         }
+        let Some((rest, group, saved)) = parents.pop() else {
+            return Ok(());
+        };
+        nodes = rest;
+        if let Some(parent) = saved {
+            let sub = std::mem::replace(state, parent);
+            let sub_alpha = (1.0 - sub.trans).clamp(0.0, 1.0);
+            let eff_alpha = (sub_alpha * group.opacity).clamp(0.0, 1.0);
+            if eff_alpha <= ALPHA_EPS {
+                continue;
+            }
+            if group.blend == BlendMode::Normal {
+                if eff_alpha >= 1.0 - ALPHA_EPS {
+                    state.contributors.clear();
+                    state.trans = 0.0;
+                } else {
+                    state.trans *= 1.0 - eff_alpha;
+                }
+            } else {
+                // Non-Normal W3C blend mode mixes against any visible backdrop (`state.trans < 1`),
+                // so existing backdrop contributors continue contributing to the final pixel even
+                // when `eff_alpha == 1.0`. Source-over alpha still updates transmittance.
+                state.trans *= 1.0 - eff_alpha;
+            }
+            state.contributors.extend(sub.contributors);
+        }
+    }
+}
+
+/// Carry the current branch's clipping and visibility through scene queries.
+/// Ignored groups never enqueue their children.
+fn visit_pick_leaves<'a, S: Copy>(
+    mut nodes: &'a [PickNode],
+    mut state: S,
+    enter: impl Fn(&PickGroup, S) -> Option<S>,
+    mut visit: impl FnMut(&'a PickLeaf, S),
+) -> Result<()> {
+    let mut pending = Vec::new();
+    loop {
+        while let Some((node, rest)) = nodes.split_first() {
+            crate::operation::check()?;
+            nodes = rest;
+            match node {
+                PickNode::Leaf(leaf) => visit(leaf, state),
+                PickNode::Group(group) => {
+                    if let Some(next) = enter(group, state) {
+                        if !rest.is_empty() {
+                            fit::reserve_growth(&mut pending, 1, "pick siblings")?;
+                            pending.push((rest, state));
+                        }
+                        nodes = &group.children;
+                        state = next;
+                    }
+                }
+            }
+        }
+        let Some(saved) = pending.pop() else {
+            return Ok(());
+        };
+        (nodes, state) = saved;
     }
 }
 
@@ -1567,59 +1644,44 @@ fn collect_disk_candidates<'a>(
     clip_bbox: KRect,
     out: &mut Vec<CandidateLeaf<'a>>,
     occluders: &mut Vec<&'a PickLeaf>,
-    inside_non_normal_or_translucent: bool,
-) {
-    for node in nodes {
-        match node {
-            PickNode::Leaf(leaf) => {
-                if leaf.geom.max_possible_alpha() <= ALPHA_EPS {
-                    continue;
-                }
-                let Some(eff) = krect_intersect(leaf.bounds, clip_bbox) else {
-                    continue;
-                };
-                if krect_intersect(eff, disk_bbox).is_none() {
-                    continue;
-                }
-                if !inside_non_normal_or_translucent {
-                    occluders.push(leaf);
-                }
-                if let Some(owner) = leaf.owner {
-                    out.push(CandidateLeaf {
-                        leaf,
-                        owner,
-                        effective_clip: eff,
-                    });
-                }
+) -> Result<()> {
+    visit_pick_leaves(
+        nodes,
+        (clip_bbox, false),
+        |group, (clip_bbox, weakened)| {
+            if group.opacity <= ALPHA_EPS {
+                return None;
             }
-            PickNode::Group(group) => {
-                if group.opacity <= ALPHA_EPS {
-                    continue;
-                }
-                let Some(gb) = group.bounds else {
-                    continue;
-                };
-                let Some(next_clip) = krect_intersect(gb, clip_bbox) else {
-                    continue;
-                };
-                if krect_intersect(next_clip, disk_bbox).is_none() {
-                    continue;
-                }
-                let weakened = inside_non_normal_or_translucent
-                    || group.opacity < 1.0 - ALPHA_EPS
-                    || group.blend != BlendMode::Normal
-                    || matches!(&group.clip, Some(PickClipKind::Path { .. }));
-                collect_disk_candidates(
-                    &group.children,
-                    disk_bbox,
-                    next_clip,
-                    out,
-                    occluders,
-                    weakened,
-                );
+            let next_clip = krect_intersect(group.bounds?, clip_bbox)?;
+            krect_intersect(next_clip, disk_bbox)?;
+            let weakened = weakened
+                || group.opacity < 1.0 - ALPHA_EPS
+                || group.blend != BlendMode::Normal
+                || matches!(&group.clip, Some(PickClipKind::Path { .. }));
+            Some((next_clip, weakened))
+        },
+        |leaf, (clip_bbox, inside_non_normal_or_translucent)| {
+            if leaf.geom.max_possible_alpha() <= ALPHA_EPS {
+                return;
             }
-        }
-    }
+            let Some(eff) = krect_intersect(leaf.bounds, clip_bbox) else {
+                return;
+            };
+            if krect_intersect(eff, disk_bbox).is_none() {
+                return;
+            }
+            if !inside_non_normal_or_translucent {
+                occluders.push(leaf);
+            }
+            if let Some(owner) = leaf.owner {
+                out.push(CandidateLeaf {
+                    leaf,
+                    owner,
+                    effective_clip: eff,
+                });
+            }
+        },
+    )
 }
 
 impl PickScene {
@@ -1629,20 +1691,21 @@ impl PickScene {
         clippy::too_many_lines,
         reason = "combines exact center point probe, witness fast-accept, opaque-cover reject, and bounded disk/local sampling"
     )]
-    pub(crate) fn hit_owners(&self, point: (f64, f64), radius: f64) -> Vec<u32> {
+    pub(crate) fn hit_owners(&self, point: (f64, f64), radius: f64) -> Result<Vec<u32>> {
         let pt = Point::new(point.0, point.1);
         let mut best: HashMap<u32, usize> = HashMap::new();
-        let record_point = |p: Point, best: &mut HashMap<u32, usize>| {
+        let record_point = |p: Point, best: &mut HashMap<u32, usize>| -> Result<()> {
             let mut state = PointState::new();
-            eval_nodes(&self.inner.roots, p, &mut state);
+            eval_nodes(&self.inner.roots, p, &mut state)?;
             for (ord, owner) in state.contributors {
                 let entry = best.entry(owner).or_insert(ord);
                 if ord > *entry {
                     *entry = ord;
                 }
             }
+            Ok(())
         };
-        record_point(pt, &mut best);
+        record_point(pt, &mut best)?;
 
         if radius > 0.0 {
             let r2 = radius * radius;
@@ -1661,8 +1724,7 @@ impl PickScene {
                 inf,
                 &mut candidates,
                 &mut occluders,
-                false,
-            );
+            )?;
             candidates.sort_by_key(|c| std::cmp::Reverse(c.leaf.op_order));
 
             let mut shared_grid_sampled = false;
@@ -1682,7 +1744,7 @@ impl PickScene {
                 let wdx = witness.x - pt.x;
                 let wdy = witness.y - pt.y;
                 if wdx * wdx + wdy * wdy <= r2 + 1e-6 {
-                    record_point(witness, &mut best);
+                    record_point(witness, &mut best)?;
                     if best
                         .get(&cand.owner)
                         .is_some_and(|&ord| ord >= cand.leaf.op_order)
@@ -1716,7 +1778,7 @@ impl PickScene {
                             let sx = disk_bbox.x0 + (f64::from(ix) + 0.5) * step;
                             let dx = sx - pt.x;
                             if dx * dx + dy2 <= r2 {
-                                record_point(Point::new(sx, sy), &mut best);
+                                record_point(Point::new(sx, sy), &mut best)?;
                             }
                         }
                     }
@@ -1743,7 +1805,7 @@ impl PickScene {
                             let sx = local_box.x0 + (f64::from(ix) + 0.5) * (lw / f64::from(ln));
                             let dx = sx - pt.x;
                             if dx * dx + dy2 <= r2 {
-                                record_point(Point::new(sx, sy), &mut best);
+                                record_point(Point::new(sx, sy), &mut best)?;
                                 if best
                                     .get(&cand.owner)
                                     .is_some_and(|&ord| ord >= cand.leaf.op_order)
@@ -1765,33 +1827,36 @@ impl PickScene {
 
         let mut ranked: Vec<(usize, u32)> = best.into_iter().map(|(o, ord)| (ord, o)).collect();
         ranked.sort_by_key(|&(ord, o)| (std::cmp::Reverse(ord), std::cmp::Reverse(o)));
-        ranked.into_iter().map(|(_, o)| o).collect()
+        Ok(ranked.into_iter().map(|(_, o)| o).collect())
     }
 
-    pub(crate) fn owner_extents(&self) -> HashMap<u32, OwnerExtent> {
-        let mut map = HashMap::new();
+    pub(crate) fn owner_extents(&self) -> Result<HashMap<u32, OwnerExtent>> {
+        let mut map = HashMap::<u32, OwnerExtent>::new();
         let inf = KRect::new(
             f64::NEG_INFINITY,
             f64::NEG_INFINITY,
             f64::INFINITY,
             f64::INFINITY,
         );
-        accumulate_extents(&self.inner.roots, inf, true, &mut map);
-        map
-    }
-}
+        visit_pick_leaves(
+            &self.inner.roots,
+            (inf, true),
+            |group, (clip_bbox, parent_visible)| {
+                let next_vis = parent_visible && group.opacity > ALPHA_EPS;
+                let next_clip = match &group.clip {
+                    Some(c) => krect_intersect(clip_bbox, c.bounds()).unwrap_or(KRect::ZERO),
+                    None => clip_bbox,
+                };
+                let non_empty_clip = next_clip.width() > 0.0 || next_clip.height() > 0.0;
 
-fn accumulate_extents(
-    nodes: &[PickNode],
-    clip_bbox: KRect,
-    parent_visible: bool,
-    map: &mut HashMap<u32, OwnerExtent>,
-) {
-    for node in nodes {
-        match node {
-            PickNode::Leaf(leaf) => {
+                Some((
+                    next_clip,
+                    next_vis && (group.clip.is_none() || non_empty_clip),
+                ))
+            },
+            |leaf, (clip_bbox, parent_visible)| {
                 let Some(owner) = leaf.owner else {
-                    continue;
+                    return;
                 };
                 let entry = map.entry(owner).or_default();
                 entry.last_op_order = Some(
@@ -1808,22 +1873,9 @@ fn accumulate_extents(
                         }
                     }
                 }
-            }
-            PickNode::Group(group) => {
-                let next_vis = parent_visible && group.opacity > ALPHA_EPS;
-                let next_clip = match &group.clip {
-                    Some(c) => krect_intersect(clip_bbox, c.bounds()).unwrap_or(KRect::ZERO),
-                    None => clip_bbox,
-                };
-                let non_empty_clip = next_clip.width() > 0.0 || next_clip.height() > 0.0;
-                accumulate_extents(
-                    &group.children,
-                    next_clip,
-                    next_vis && (group.clip.is_none() || non_empty_clip),
-                    map,
-                );
-            }
-        }
+            },
+        )?;
+        Ok(map)
     }
 }
 
@@ -1871,9 +1923,9 @@ impl PickSceneBuilder {
         }
     }
 
-    pub(crate) fn finish(mut self) -> PickScene {
-        while let Some(open) = self.group_stack.pop() {
-            self.push_node_to_active(PickNode::Group(open.group));
+    pub(crate) fn finish(mut self) -> Result<PickScene> {
+        while !self.group_stack.is_empty() {
+            self.pop_group()?;
         }
         let mut roots = Vec::with_capacity(
             self.root_surfaces.len()
@@ -1885,16 +1937,10 @@ impl PickSceneBuilder {
         roots.extend(self.panel_surfaces);
         roots.extend(self.grid_buf);
         roots.extend(self.body);
-        let mut next_order = 0_usize;
-        assign_op_orders(&mut roots, &mut next_order);
-        for node in &mut roots {
-            if let PickNode::Group(g) = node {
-                g.finalize_bounds();
-            }
-        }
-        PickScene {
+        assign_op_orders(&mut roots)?;
+        Ok(PickScene {
             inner: Arc::new(PickSceneInner { roots }),
-        }
+        })
     }
 
     fn current_owner(&self) -> Option<u32> {
@@ -1915,14 +1961,18 @@ impl PickSceneBuilder {
         self.push_node_to_active(PickNode::Leaf(Box::new(leaf)));
     }
 
-    fn push_group(&mut self, kind: OpenGroupKind, group: PickGroup) {
+    fn push_group(&mut self, kind: OpenGroupKind, group: PickGroup) -> Result<()> {
+        fit::reserve_growth(&mut self.group_stack, 1, "open pick groups")?;
         self.group_stack.push(OpenGroup { kind, group });
+        Ok(())
     }
 
-    fn pop_group(&mut self) {
+    fn pop_group(&mut self) -> Result<()> {
         if let Some(mut open) = self.group_stack.pop() {
+            // Children have already closed. Finalize each group exactly once.
+            open.group.finalize_bounds();
             if let OpenGroupKind::Viewport(transform) = open.kind {
-                open.group.place(transform);
+                open.group.place(transform)?;
             }
             let was_grid = matches!(open.kind, OpenGroupKind::Grid);
             if was_grid {
@@ -1934,6 +1984,7 @@ impl PickSceneBuilder {
                 self.push_node_to_active(PickNode::Group(open.group));
             }
         }
+        Ok(())
     }
 
     fn emit_scatter(&mut self, scatter: &CanonicalScatter, owners: Option<&[u32]>) {
@@ -2072,7 +2123,7 @@ impl PickSceneBuilder {
         })
     }
 
-    fn text_clip(&mut self, clip: PickClipKind) {
+    fn text_clip(&mut self, clip: PickClipKind) -> Result<()> {
         self.push_group(
             OpenGroupKind::Clip,
             PickGroup {
@@ -2083,7 +2134,7 @@ impl PickSceneBuilder {
                 bounds: None,
                 children: Vec::new(),
             },
-        );
+        )
     }
 
     fn text_unit(
@@ -2095,9 +2146,9 @@ impl PickSceneBuilder {
         if mask.is_empty() {
             return Ok(());
         }
-        self.text_clip(PickClipKind::path(mask, FillRule::NonZero));
+        self.text_clip(PickClipKind::path(mask, FillRule::NonZero))?;
         let result = draw(self);
-        self.pop_group();
+        self.pop_group()?;
         result
     }
 
@@ -2114,13 +2165,13 @@ impl PickSceneBuilder {
             return Ok(());
         };
         if let Some(rect) = payload.clip {
-            self.text_clip(PickClipKind::Rect(canonical_box_to_krect(rect)));
+            self.text_clip(PickClipKind::Rect(canonical_box_to_krect(rect)))?;
         }
         for (index, (line, geometry)) in payload.text.lines.iter().zip(&payload.lines).enumerate() {
             let strip = payload.travel_clip(index);
             let clipped = strip.is_some();
             if let Some(path) = strip {
-                self.text_clip(PickClipKind::path(path, FillRule::NonZero));
+                self.text_clip(PickClipKind::path(path, FillRule::NonZero))?;
             }
             // The canonical stream interleaves prose, mathematical fragments
             // and rules. All are owned by the same point/element, but can
@@ -2188,11 +2239,11 @@ impl PickSceneBuilder {
                 })?;
             }
             if clipped {
-                self.pop_group();
+                self.pop_group()?;
             }
         }
         if payload.clip.is_some() {
-            self.pop_group();
+            self.pop_group()?;
         }
         Ok(())
     }
@@ -2324,14 +2375,31 @@ fn stroke_conservative_pad(width: f64, cap: LineCap, join: LineJoin, miter_limit
     half * join_mul.max(cap_mul) + 1e-3
 }
 
-fn assign_op_orders(nodes: &mut [PickNode], next: &mut usize) {
-    for node in nodes {
+fn assign_op_orders(nodes: &mut [PickNode]) -> Result<()> {
+    let mut next = 0;
+    let mut siblings = nodes.iter_mut();
+    let mut parents = Vec::new();
+    loop {
+        let Some(node) = siblings.next() else {
+            let Some(saved) = parents.pop() else {
+                return Ok(());
+            };
+            siblings = saved;
+            continue;
+        };
+        crate::operation::check()?;
         match node {
             PickNode::Leaf(l) => {
-                l.op_order = *next;
-                *next = next.saturating_add(1);
+                l.op_order = next;
+                next += 1;
             }
-            PickNode::Group(g) => assign_op_orders(&mut g.children, next),
+            PickNode::Group(g) => {
+                if !siblings.as_slice().is_empty() {
+                    fit::reserve_growth(&mut parents, 1, "pick order")?;
+                    parents.push(siblings);
+                }
+                siblings = g.children.iter_mut();
+            }
         }
     }
 }
@@ -2369,8 +2437,7 @@ impl Backend for PickSceneBuilder {
                 bounds: None,
                 children: Vec::new(),
             },
-        );
-        Ok(())
+        )
     }
 
     fn begin_layer(&mut self, name: &str) -> Result<()> {
@@ -2394,13 +2461,11 @@ impl Backend for PickSceneBuilder {
                 bounds: None,
                 children: Vec::new(),
             },
-        );
-        Ok(())
+        )
     }
 
     fn end_layer(&mut self) -> Result<()> {
-        self.pop_group();
-        Ok(())
+        self.pop_group()
     }
 
     fn begin_canonical_clip(&mut self, region: CanonicalBox) -> Result<()> {
@@ -2414,8 +2479,7 @@ impl Backend for PickSceneBuilder {
                 bounds: None,
                 children: Vec::new(),
             },
-        );
-        Ok(())
+        )
     }
 
     fn begin_clip(&mut self, region: PixelRect) -> Result<()> {
@@ -2436,13 +2500,11 @@ impl Backend for PickSceneBuilder {
                 bounds: None,
                 children: Vec::new(),
             },
-        );
-        Ok(())
+        )
     }
 
     fn end_clip(&mut self) -> Result<()> {
-        self.pop_group();
-        Ok(())
+        self.pop_group()
     }
 
     fn begin_composite_group(
@@ -2461,13 +2523,11 @@ impl Backend for PickSceneBuilder {
                 bounds: None,
                 children: Vec::new(),
             },
-        );
-        Ok(())
+        )
     }
 
     fn end_composite_group(&mut self) -> Result<()> {
-        self.pop_group();
-        Ok(())
+        self.pop_group()
     }
 
     fn draw_surface(&mut self, bounds: PixelRect, paint: Color, role: SurfaceRole) -> Result<()> {
