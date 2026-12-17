@@ -1165,6 +1165,9 @@ impl Layer {
             )),
             LayerDeclaration::Points(snapshot) => {
                 let pl = snapshot.layer;
+                if pl.get_target().is_some() || pl.get_split().is_some() {
+                    return Err(crate::Error::Data("a routed PointLayer requires a Line host or frozen drawn element".into()));
+                }
                 let mut pt = super::Element::point();
                 if let Some(col) = pl.color {
                     let c = match pl.alpha {
@@ -1189,7 +1192,7 @@ impl Layer {
                 Ok(layer)
             }
             LayerDeclaration::BarPoints(_) => Err(crate::Error::Data(
-                "BarPointLayer depends on its parent bar plot's category slot positions and series dodge geometry and cannot be attached independently; reuse the owning primary Layer on a Canvas or extract frozen output.drawn_element(ref)"
+                "BarPointLayer depends on its parent bar plot's category slot positions and series dodge geometry and requires an ordinary Bar or HorizontalBar host or a frozen drawn element"
                     .into(),
             )),
         }
@@ -1198,6 +1201,24 @@ impl Layer {
     /// The actual declaration address of this owning snapshot.
     pub fn reference(&self) -> &ElementRef {
         &self.reference
+    }
+
+    /// Whole-layer destination declared on a supplemental point layer.
+    pub fn get_point_target(&self) -> Option<&super::ViewTarget> {
+        match &self.declaration {
+            LayerDeclaration::Points(snapshot) => snapshot.layer.get_target(),
+            LayerDeclaration::BarPoints(layer) => layer.get_target(),
+            _ => None,
+        }
+    }
+
+    /// Original independent split fields of a supplemental point layer.
+    pub fn get_point_split(&self) -> Option<&crate::layout::FacetBinding> {
+        match &self.declaration {
+            LayerDeclaration::Points(snapshot) => snapshot.layer.get_split(),
+            LayerDeclaration::BarPoints(layer) => layer.get_split(),
+            _ => None,
+        }
     }
 
     /// Original observation-label options on an independent PointLayer.

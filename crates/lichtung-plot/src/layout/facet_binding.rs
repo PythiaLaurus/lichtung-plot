@@ -33,3 +33,30 @@ impl FacetBinding {
         }
     }
 }
+
+impl From<crate::CategoryValues> for KeyValues {
+    fn from(values: crate::CategoryValues) -> Self {
+        values.key_values()
+    }
+}
+
+impl From<crate::data::RawKeyValues> for KeyValues {
+    fn from(values: crate::data::RawKeyValues) -> Self {
+        Self::Raw(values)
+    }
+}
+
+impl<T: Into<KeyValues>> From<T> for FacetBinding {
+    fn from(values: T) -> Self {
+        Self::Wrap(values.into())
+    }
+}
+
+impl<R: Into<KeyValues>, C: Into<KeyValues>> From<(R, C)> for FacetBinding {
+    fn from((row, column): (R, C)) -> Self {
+        Self::Grid {
+            row: row.into(),
+            column: column.into(),
+        }
+    }
+}

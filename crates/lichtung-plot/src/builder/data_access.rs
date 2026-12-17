@@ -193,6 +193,7 @@ pub(crate) fn point_layer_data(
     let mut roles = RoleInventory::added(owner, layer.x_values().len());
     roles.numeric(Role::X, layer.x_values());
     roles.numeric(Role::Y, layer.y_values());
+    roles.point_split(layer.get_split());
     if let Some(labels) = layer.bound_labels() {
         roles.labels(&labels.original);
     } else if let Some(labels) = layer.literal_labels() {
@@ -208,6 +209,7 @@ pub(crate) fn bar_point_layer_data(
     let mut roles = RoleInventory::added(owner, layer.category_values().len());
     roles.category(Role::Category, layer.category_values());
     roles.numeric(Role::Value, layer.values());
+    roles.point_split(layer.get_split());
     if let Some(series) = layer.series_values() {
         roles.category(Role::Series, series);
     }
@@ -438,6 +440,32 @@ impl<'a> RoleInventory<'a> {
                 DataComponentInfo::text_values(v),
                 v.len(),
             ),
+        }
+    }
+
+    fn point_split(&mut self, split: Option<&crate::layout::FacetBinding>) {
+        let mut add = |role, values: &KeyValues| match values {
+            KeyValues::Strings(v) => self.category(role, v),
+            KeyValues::Raw(v) => {
+                let field = v.get_source().selected_keys().and_then(|keys| match keys {
+                    [key] => Some(key),
+                    _ => None,
+                });
+                self.simple(
+                    role,
+                    DataPayload::RawKeys(v.clone()),
+                    DataComponentInfo::raw_keys(vec![], v, field),
+                    v.len(),
+                );
+            }
+        };
+        match split {
+            None => {}
+            Some(crate::layout::FacetBinding::Wrap(v)) => add(Role::Split, v),
+            Some(crate::layout::FacetBinding::Grid { row, column }) => {
+                add(Role::Split, row);
+                add(Role::FacetColumn, column);
+            }
         }
     }
 

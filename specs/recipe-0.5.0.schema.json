@@ -1754,6 +1754,244 @@
     "BarPointLayerDeclarations": {
       "items": {
         "additionalProperties": false,
+        "allOf": [
+          {
+            "oneOf": [
+              {
+                "allOf": [
+                  {
+                    "not": {
+                      "properties": {
+                        "target": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "target"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split_row": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split_row"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split_column": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split_column"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "properties": {
+                      "target": {
+                        "not": {
+                          "const": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "target"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split_row": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split_row"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split_column": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split_column"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "not": {
+                      "properties": {
+                        "target": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "target"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "split": {
+                        "not": {
+                          "const": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "split"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split_row": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split_row"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split_column": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split_column"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "not": {
+                      "properties": {
+                        "target": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "target"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "split_row": {
+                        "not": {
+                          "const": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "split_row"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "split_column": {
+                        "not": {
+                          "const": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "split_column"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
         "properties": {
           "binding": {
             "$ref": "#/$defs/String"
@@ -1769,6 +2007,67 @@
           },
           "series": {
             "$ref": "#/$defs/DataReference"
+          },
+          "split": {
+            "$ref": "#/$defs/DataReference"
+          },
+          "split_column": {
+            "$ref": "#/$defs/DataReference"
+          },
+          "split_row": {
+            "$ref": "#/$defs/DataReference"
+          },
+          "target": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "each"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "cell": {
+                    "$ref": "#/$defs/FacetCell"
+                  },
+                  "kind": {
+                    "const": "facet"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "cell"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "members"
+                  },
+                  "panels": {
+                    "items": {
+                      "$ref": "#/$defs/PanelPath"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "panels"
+                ],
+                "type": "object"
+              }
+            ]
           },
           "value": {
             "$ref": "#/$defs/DataReference"
@@ -44336,6 +44635,242 @@
         "additionalProperties": false,
         "allOf": [
           {
+            "oneOf": [
+              {
+                "allOf": [
+                  {
+                    "not": {
+                      "properties": {
+                        "target": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "target"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split_row": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split_row"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split_column": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split_column"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "properties": {
+                      "target": {
+                        "not": {
+                          "const": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "target"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split_row": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split_row"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split_column": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split_column"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "not": {
+                      "properties": {
+                        "target": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "target"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "split": {
+                        "not": {
+                          "const": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "split"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split_row": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split_row"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split_column": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split_column"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  {
+                    "not": {
+                      "properties": {
+                        "target": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "target"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "properties": {
+                        "split": {
+                          "not": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "split"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "split_row": {
+                        "not": {
+                          "const": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "split_row"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "split_column": {
+                        "not": {
+                          "const": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "split_column"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
             "anyOf": [
               {
                 "oneOf": [
@@ -44394,6 +44929,67 @@
           },
           "radius": {
             "$ref": "#/$defs/Option_u32"
+          },
+          "split": {
+            "$ref": "#/$defs/DataReference"
+          },
+          "split_column": {
+            "$ref": "#/$defs/DataReference"
+          },
+          "split_row": {
+            "$ref": "#/$defs/DataReference"
+          },
+          "target": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "each"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "cell": {
+                    "$ref": "#/$defs/FacetCell"
+                  },
+                  "kind": {
+                    "const": "facet"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "cell"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "members"
+                  },
+                  "panels": {
+                    "items": {
+                      "$ref": "#/$defs/PanelPath"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "panels"
+                ],
+                "type": "object"
+              }
+            ]
           },
           "x": {
             "$ref": "#/$defs/DataReference"

@@ -54,7 +54,7 @@ struct LinePoint {
 
 #[derive(Debug)]
 struct PointLayer {
-    points: Vec<(f64, f64)>,
+    points: Vec<(usize, (f64, f64))>,
     source_index: usize,
 }
 
@@ -74,6 +74,7 @@ struct LineOverlayPayload {
     points: Vec<Point2D>,
     style: PointStyle,
     labels: LayerText,
+    meta: Option<Vec<crate::elements::drawn_store::ScatterPointMeta>>,
 }
 
 #[derive(Debug)]
@@ -84,7 +85,6 @@ enum LayerText {
     },
     Bound {
         labels: PlacedLabels,
-        meta: Vec<crate::elements::drawn_store::ScatterPointMeta>,
     },
 }
 
@@ -119,7 +119,7 @@ pub(crate) fn label_census(
             continue;
         }
         let mut rows = Vec::new();
-        for (slot, &(x, y)) in layer.points.iter().enumerate() {
+        for &(slot, (x, y)) in &layer.points {
             crate::operation::check()?;
             if contains(x, y) {
                 crate::render::backend::reserve_text_records(&mut rows, 1)?;
@@ -629,7 +629,7 @@ impl PreparedLine {
                 );
             }
         }
-        for layer in &self.layers {
+        for layer in self.layers.iter().filter(|layer| !layer.points.is_empty()) {
             let index = layer.source_index;
             let source = &chart.point_layers()[index];
             if !crate::elements::primary_emit::resolve_aux_layer_visible(chart, &source.identity) {
@@ -1022,15 +1022,19 @@ impl PreparedLine {
                     "line point layer: x and y columns must have equal non-zero lengths".into(),
                 ));
             }
-            let points = crate::data::source::collect_source((0..x.len()).map(|row| {
+            let selected = layer.route.slots(chart, data, x.len())?;
+            let points = crate::data::source::collect_source(selected.map(|row| {
                 Ok((
-                    crate::data::strict_numeric_value(x, row, context)?,
-                    crate::data::strict_numeric_value(y, row, context)?,
+                    row,
+                    (
+                        crate::data::strict_numeric_value(x, row, context)?,
+                        crate::data::strict_numeric_value(y, row, context)?,
+                    ),
                 ))
             }))?;
             let labels = layer.literal_labels();
             if let Some(values) = labels {
-                for row in 0..values.len() {
+                for &(row, _) in &points {
                     if values.get(row).flatten().is_none() {
                         return Err(Error::Data(
                             format!("{context}: label contains null at source row {row}").into(),
@@ -1038,7 +1042,7 @@ impl PreparedLine {
                     }
                 }
             }
-            if labels.is_some_and(|labels| labels.len() != points.len()) {
+            if labels.is_some_and(|labels| labels.len() != x.len()) {
                 return Err(Error::Data(
                     "line point layer: labels must align one-to-one with x and y".into(),
                 ));
@@ -1060,7 +1064,7 @@ impl PreparedLine {
             }
         }
         for layer in &layers {
-            for &(x, y) in &layer.points {
+            for &(_, (x, y)) in &layer.points {
                 ranges[0] = (ranges[0].0.min(x), ranges[0].1.max(x));
                 ranges[1] = (ranges[1].0.min(y), ranges[1].1.max(y));
             }
@@ -1593,6 +1597,9 @@ fn project(
     crate::data::source::reserve_source(&mut payload.layers, prepared.layers.len())?;
     let mut label_source: Option<[(f64, f64); 2]> = None;
     for layer in &prepared.layers {
+        if layer.points.is_empty() {
+            continue;
+        }
         let index = layer.source_index;
         let source = &chart.point_layers()[index];
         if !crate::elements::primary_emit::resolve_aux_layer_visible(chart, &source.identity) {
@@ -1603,26 +1610,31 @@ fn project(
             theme.marks.get_points().get_supplemental(),
         );
         let points = crate::data::source::collect_source(
-            layer.points.iter().map(|&(x, y)| Ok(project(x, y))),
+            layer.points.iter().map(|&(_, (x, y))| Ok(project(x, y))),
         )?;
-        if let Some(group) = LabelGroup::supplemental(context.registered, index) {
+        let bound = LabelGroup::supplemental(context.registered, index);
+        let meta = (bound.is_some() || source.get_split().is_some())
+            .then(|| {
+                crate::data::source::collect_source(layer.points.iter().map(|&(row, xy)| {
+                    Ok(
+                        crate::elements::drawn_store::ScatterPointMeta::row(row, None)
+                            .with_data_pos(Some(xy)),
+                    )
+                }))
+            })
+            .transpose()?;
+        if let Some(group) = bound {
             let dimensions = context.assignment.local.dimensions;
             let (w, h) = dimensions.canvas_size().layout_dimensions()?;
             let frame =
                 crate::coordinates::space::FrameContext::from_projection(&layout.projection, w, h)
                     .with_secondary_temporal(Some(&context.registered.secondary_temporal));
             let mut anchors = Vec::new();
-            let mut meta = Vec::new();
-            crate::data::source::reserve_source(&mut meta, points.len())?;
             let projection = &layout.projection;
             let xr = projection.x_range();
             let yr = projection.y_range();
-            for (row, (&(x, y), &point)) in layer.points.iter().zip(&points).enumerate() {
+            for (&(row, (x, y)), &point) in layer.points.iter().zip(&points) {
                 crate::operation::check()?;
-                meta.push(
-                    crate::elements::drawn_store::ScatterPointMeta::row(row, None)
-                        .with_data_pos(Some((x, y))),
-                );
                 if x < xr.0
                     || x > xr.1
                     || y < yr.0
@@ -1652,7 +1664,10 @@ fn project(
                 scope,
             )?;
             for label in &labels.visible {
-                let (x, y) = layer.points[label.row()];
+                let value = |column: &crate::NumericValues| {
+                    column.get(label.row()).flatten().expect("prepared point")
+                };
+                let (x, y) = (value(source.x_values()), value(source.y_values()));
                 let source = label_source.get_or_insert([(x, x), (y, y)]);
                 source[0] = (source[0].0.min(x), source[0].1.max(x));
                 source[1] = (source[1].0.min(y), source[1].1.max(y));
@@ -1661,7 +1676,8 @@ fn project(
                 source_index: index,
                 points,
                 style,
-                labels: LayerText::Bound { labels, meta },
+                meta,
+                labels: LayerText::Bound { labels },
             });
             continue;
         }
@@ -1671,22 +1687,21 @@ fn project(
             let appearance =
                 source.label_appearance(&theme.typography.annotations.point_layer_label)?;
             let label_layout = source.label_layout.as_ref();
-            crate::data::source::reserve_source(&mut text, labels.len())?;
-            crate::data::source::reserve_source(&mut label_indices, labels.len())?;
+            crate::data::source::reserve_source(&mut text, points.len())?;
+            crate::data::source::reserve_source(&mut label_indices, points.len())?;
             let x_range = layout.projection.x_range();
             let y_range = layout.projection.y_range();
             let eligible = crate::data::source::collect_source(
                 layer
                     .points
                     .iter()
-                    .enumerate()
                     .filter(|(_, point)| {
                         point.0 >= x_range.0
                             && point.0 <= x_range.1
                             && point.1 >= y_range.0
                             && point.1 <= y_range.1
                     })
-                    .map(|(index, _)| Ok(index)),
+                    .map(|&(index, _)| Ok(index)),
             )?;
             let offset = f64::from(style.radius)
                 + theme
@@ -1699,15 +1714,11 @@ fn project(
                             .get_font_size(),
                     )?
                     .pixels_rounded(crate::layout::kernel::SpatialRounding::NearestEven)?;
-            let labels = (0..labels.len()).map(|row| {
-                labels
-                    .get(row)
+            for (&(source_index, (x, y)), point) in layer.points.iter().zip(&points) {
+                let label = labels
+                    .get(source_index)
                     .flatten()
-                    .expect("prepared point layer label")
-            });
-            for (source_index, ((&(x, y), point), label)) in
-                layer.points.iter().zip(&points).zip(labels).enumerate()
-            {
+                    .expect("prepared point layer label");
                 if x < x_range.0 || x > x_range.1 || y < y_range.0 || y > y_range.1 {
                     continue;
                 }
@@ -1766,6 +1777,7 @@ fn project(
             source_index: index,
             points,
             style,
+            meta,
             labels: LayerText::Literal {
                 text,
                 slots: label_indices,
@@ -2087,20 +2099,18 @@ impl LinePayload {
                             ),
                             None => PrimaryMarkTag::chrome(),
                         };
+                        with_mark_tag(backend, &pt_tag, |b| match &layer.meta {
+                            Some(meta) => b.draw_scatter_tagged(&layer.points, &layer.style, meta),
+                            None => b.draw_scatter(&layer.points, &layer.style),
+                        })?;
                         match &layer.labels {
                             LayerText::Literal { text, slots } => {
-                                with_mark_tag(backend, &pt_tag, |b| {
-                                    b.draw_scatter(&layer.points, &layer.style)
-                                })?;
                                 for (label, &row) in text.iter().zip(slots) {
                                     let tag = lbl_tag.clone().literal_label(row);
                                     tag.draw_label(backend, label)?;
                                 }
                             }
-                            LayerText::Bound { labels, meta } => {
-                                with_mark_tag(backend, &pt_tag, |b| {
-                                    b.draw_scatter_tagged(&layer.points, &layer.style, meta)
-                                })?;
+                            LayerText::Bound { labels } => {
                                 labels.record_hidden(backend)?;
                                 for label in &labels.visible {
                                     label.draw_in_panel(backend)?;

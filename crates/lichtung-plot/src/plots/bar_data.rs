@@ -1062,7 +1062,8 @@ pub(crate) fn prepare_scoped<'a>(
         &series,
         mode,
     )?;
-    prepared.points = prepare_point_layers(chart, &prepared, mode, &categories, &series, theme)?;
+    prepared.points =
+        prepare_point_layers(chart, data, &prepared, mode, &categories, &series, theme)?;
     for point in &prepared.points {
         prepared.value_range.0 = prepared.value_range.0.min(point.value);
         prepared.value_range.1 = prepared.value_range.1.max(point.value);
@@ -1391,12 +1392,9 @@ fn apply_precomputed_bounds(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one native supplemental layer validation and preparation pass"
-)]
 fn prepare_point_layers(
     source: &crate::builder::PlotDescription,
+    data: PlotData<'_, '_>,
     prepared: &PreparedBars,
     mode: BarMode,
     categories: &[String],
@@ -1426,9 +1424,30 @@ fn prepare_point_layers(
                 format!("{context}: layer series configuration must match the bar chart").into(),
             ));
         }
-        let category_values = |values: &crate::CategoryValues| {
-            crate::data::source::collect_source((0..values.len()).map(|row| {
-                values.key_at(row).ok_or_else(|| {
+        let count = layer.values().len();
+        if count == 0 || layer.category_values().len() != count {
+            return Err(Error::Data(
+                format!("{context}: category and value columns must have equal non-zero lengths")
+                    .into(),
+            ));
+        }
+        if layer
+            .series_values()
+            .is_some_and(|series| series.len() != count)
+        {
+            return Err(Error::Data(
+                format!("{context}: series and value columns must have equal lengths").into(),
+            ));
+        }
+        let style = layer.point_style(theme);
+        let slots = layer.route.slots(source, data, count)?;
+        crate::data::source::reserve_source(&mut points, slots.len())?;
+        for row in slots {
+            crate::operation::check()?;
+            let resolve = |values: &crate::CategoryValues,
+                           order: &[crate::data::RawKey],
+                           role: &str| {
+                let key = values.key_at(row).ok_or_else(|| {
                     Error::Data(
                         format!(
                             "{context}: value {:?} contains null at source row {row}",
@@ -1436,59 +1455,15 @@ fn prepare_point_layers(
                         )
                         .into(),
                     )
-                })
-            }))
-        };
-        let layer_categories = category_values(layer.category_values())?;
-        let series = layer.series_values().map(category_values).transpose()?;
-        let values = crate::data::source::collect_source(
-            (0..layer.values().len())
-                .map(|row| crate::data::strict_numeric_value(layer.values(), row, &context)),
-        )?;
-        if layer_categories.is_empty() || layer_categories.len() != values.len() {
-            return Err(Error::Data(
-                format!("{context}: category and value columns must have equal non-zero lengths")
-                    .into(),
-            ));
-        }
-        if series
-            .as_ref()
-            .is_some_and(|series| series.len() != values.len())
-        {
-            return Err(Error::Data(
-                format!("{context}: series and value columns must have equal lengths").into(),
-            ));
-        }
-        let style = layer.point_style(theme);
-        for row in 0..values.len() {
-            let category_index = category_keys
-                .iter()
-                .position(|value| value == &layer_categories[row])
-                .ok_or_else(|| {
-                    Error::Data(
-                        format!(
-                            "{context}: unknown category {:?} at row {row}",
-                            layer_categories[row]
-                        )
-                        .into(),
-                    )
                 })?;
-            let series_index = series
-                .as_ref()
-                .map(|series_values| {
-                    series_keys
-                        .iter()
-                        .position(|value| value == &series_values[row])
-                        .ok_or_else(|| {
-                            Error::Data(
-                                format!(
-                                    "{context}: unknown series {:?} at row {row}",
-                                    series_values[row]
-                                )
-                                .into(),
-                            )
-                        })
+                order.iter().position(|other| other == &key).ok_or_else(|| {
+                    Error::Data(format!("{context}: unknown {role} {key:?} at row {row}").into())
                 })
+            };
+            let category_index = resolve(layer.category_values(), &category_keys, "category")?;
+            let series_index = layer
+                .series_values()
+                .map(|values| resolve(values, &series_keys, "series"))
                 .transpose()?;
             if !prepared
                 .bars
@@ -1499,13 +1474,12 @@ fn prepare_point_layers(
                     "{context}: category/series at row {row} does not resolve to a prepared bar cell"
                 ).into()));
             }
-            crate::data::source::reserve_source(&mut points, 1)?;
             points.push(PreparedBarPoint {
                 layer_index,
                 row_index: row,
                 category_index,
                 series_index,
-                value: values[row],
+                value: crate::data::strict_numeric_value(layer.values(), row, &context)?,
                 style: style.clone(),
             });
         }

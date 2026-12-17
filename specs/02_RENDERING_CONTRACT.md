@@ -319,9 +319,21 @@ segment rather than dropping or merging it.
 
 Only ordinary Line admits PointLayer. Each appended layer owns a nonempty
 independent aligned numeric x/y dataset, not necessarily aligned with primary
-data. Layers retain append order over primary bands/lines/markers and reject
-generic faceting. Optional per-point labels and one layer guide label are
-different content. BarPointLayer uses exact prepared category/series centers.
+data. Layers retain append order over primary bands/lines/markers. Optional
+per-point labels and one layer guide label are different content.
+BarPointLayer uses exact prepared category/series centers.
+
+On a faceted host, both independent point types require a destination:
+`facet(key)` selects one actual cell, `target(ViewTarget::each())` explicitly
+broadcasts, `target(path)` or `target(ViewTarget::members(paths)?)` selects
+actual panels, and `split(keys)` or `split((rows, columns))` partitions by
+original keys in the layer's own observation order. Validate the entire
+independent binding, including nulls, length and actual host combinations.
+An empty subset adds no marks, range or key and leaves the host panel intact.
+Resolve bar centers only after routing. Preserve the original independent
+row slot for points, labels, edits and picks; never borrow a primary row ID.
+A selected overlaid source uses its own cell. Reattaching the declaration
+checks its original route against the receiving Line or ordinary bar host.
 Exact paint, alpha, radius, accent and label-position ownership are specified in
 [visual properties](04_VISUAL_PROPERTY_OWNERSHIP.md).
 

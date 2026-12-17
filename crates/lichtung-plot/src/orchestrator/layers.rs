@@ -17,14 +17,12 @@ impl PlotDescription {
     }
 
     pub(crate) fn validate_supplemental_configuration(&self, kind: PlotKind) -> Result<(), Error> {
-        if self.has_facets()
-            && (!self.point_layers().is_empty() || !self.bar_point_layers().is_empty())
-        {
-            return Err(Error::Data(
-                "independent point layers require a facet assignment".into(),
-            ));
+        for layer in self.point_layers() {
+            layer.route.validate(self, layer.x_values().len())?;
         }
-
+        for layer in self.bar_point_layers() {
+            layer.route.validate(self, layer.values().len())?;
+        }
         let [numeric_x, numeric_y] = numeric_axes(self, kind);
         if self.explicit_x_ticks().is_some() && !numeric_x {
             return Err(Error::Data(

@@ -7,7 +7,8 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 use crate::{
     data::{EstimateStatus, EstimateStatusBinding},
     elements::{BarPointLayer, GuideGeometry, GuideSpec, PointLayer, SignificanceMarkStyle},
-    layout::FacetCell,
+    layers::PointRoute,
+    layout::{FacetBinding, FacetCell},
     plots::{HistogramComposite, HistogramKde, InteractionStyle},
     recipe::{
         capture::Capture,
@@ -853,6 +854,10 @@ const HIST_COMPOSITE_FIELDS: &[grammar::Field] =
     &[grammar::role("x", true), grammar::role("y", true)];
 
 const POINT_LAYER_FIELDS: &[grammar::Field] = &[
+    grammar::custom("target", false, super::overrides::view_target_schema),
+    grammar::role("split", false),
+    grammar::role("split_row", false),
+    grammar::role("split_column", false),
     grammar::role("x", true),
     grammar::role("y", true),
     grammar::role("labels", false),
@@ -865,6 +870,10 @@ const POINT_LAYER_FIELDS: &[grammar::Field] = &[
 ];
 
 const BAR_POINT_FIELDS: &[grammar::Field] = &[
+    grammar::custom("target", false, super::overrides::view_target_schema),
+    grammar::role("split", false),
+    grammar::role("split_row", false),
+    grammar::role("split_column", false),
     grammar::role("category", true),
     grammar::role("value", true),
     grammar::role("series", false),
@@ -917,14 +926,14 @@ pub(super) fn histogram_schema(ctx: &mut Schema) -> serde_json::Value {
 pub(super) fn point_layers_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("PointLayerDeclarations", |ctx| {
         grammar::array(grammar::with(
-            grammar::group(ctx, POINT_LAYER_FIELDS),
+            point_route_schema(grammar::group(ctx, POINT_LAYER_FIELDS)),
             grammar::at_most_one(&["labels", "labels_at"]),
         ))
     })
 }
 pub(super) fn bar_points_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("BarPointLayerDeclarations", |ctx| {
-        grammar::array(grammar::group(ctx, BAR_POINT_FIELDS))
+        grammar::array(point_route_schema(grammar::group(ctx, BAR_POINT_FIELDS)))
     })
 }
 pub(super) fn status_schema(ctx: &mut Schema) -> serde_json::Value {
@@ -1060,6 +1069,87 @@ fn capture_histogram_composite(
     }
 }
 
+fn point_route_schema(shape: serde_json::Value) -> serde_json::Value {
+    let fields = ["target", "split", "split_row", "split_column"];
+    grammar::with(
+        shape,
+        grammar::one_of(
+            [
+                &[][..],
+                &["target"],
+                &["split"],
+                &["split_row", "split_column"],
+            ]
+            .into_iter()
+            .map(|mode| grammar::exact_values(&fields, mode)),
+        ),
+    )
+}
+
+fn read_point_route(group: &mut Group<'_, '_>, path: &str) -> Result<Supply<PointRoute>> {
+    let target = group.fields.get("target");
+    let split = group.optional("split", BindingValueType::Key)?;
+    let row = group.optional("split_row", BindingValueType::Key)?;
+    let column = group.optional("split_column", BindingValueType::Key)?;
+    match (target, split, row, column) {
+        (None, None, None, None) => Ok(Box::new(|_| Ok(PointRoute::Local))),
+        (Some(item), None, None, None) => {
+            let target = super::overrides::decode_view_target(item)?;
+            Ok(Box::new(move |_| Ok(PointRoute::Target(target))))
+        }
+        (None, Some(keys), None, None) => Ok(Box::new(move |r| {
+            Ok(PointRoute::split(FacetBinding::Wrap(
+                keys.key_category(r)?.key_values(),
+            )))
+        })),
+        (None, None, Some(row), Some(column)) => Ok(Box::new(move |r| {
+            Ok(PointRoute::split(FacetBinding::Grid {
+                row: row.key_category(r)?.key_values(),
+                column: column.key_category(r)?.key_values(),
+            }))
+        })),
+        _ => Err(invalid(format!(
+            "{path}: choose one of target, split, or paired split_row and split_column"
+        ))),
+    }
+}
+
+fn capture_point_route(
+    fields: &mut InlineTable,
+    target: Option<&crate::elements::ViewTarget>,
+    split: Option<&FacetBinding>,
+    capture: &mut Capture,
+    path: &str,
+) -> Result<()> {
+    if let Some(target) = target {
+        fields.insert("target", super::overrides::encode_view_target(target)?);
+    }
+    match split {
+        None => {}
+        Some(FacetBinding::Wrap(values)) => {
+            fields.insert(
+                "split",
+                capture.keys(values, "points_split", &format!("{path}.split"))?,
+            );
+        }
+        Some(FacetBinding::Grid { row, column }) => {
+            fields.insert(
+                "split_row",
+                capture.keys(row, "points_split_row", &format!("{path}.split_row"))?,
+            );
+            fields.insert(
+                "split_column",
+                capture.keys(
+                    column,
+                    "points_split_column",
+                    &format!("{path}.split_column"),
+                )?,
+            );
+        }
+    }
+    Ok(())
+}
+
 fn read_point_layer(
     item: &Item,
     path: &str,
@@ -1076,6 +1166,7 @@ fn read_point_layer(
     )?;
     let x = group.required("x", Numeric)?;
     let y = group.required("y", Numeric)?;
+    let route = read_point_route(&mut group, path)?;
     if group.fields.contains_key("labels") && group.fields.contains_key("labels_at") {
         return Err(invalid(format!(
             "{path}: labels and labels_at are mutually exclusive"
@@ -1097,6 +1188,7 @@ fn read_point_layer(
     )?;
     Ok(Box::new(move |r| {
         let mut layer = PointLayer::new(x.numeric(r)?, y.numeric(r)?);
+        layer.route = route(r)?;
         if let Some(labels) = labels {
             layer = layer.labels(labels.category(r)?);
         } else if let Some(labels) = labels_at {
@@ -1125,6 +1217,13 @@ fn read_point_layer(
 fn capture_point_layer(layer: &PointLayer, capture: &mut Capture, path: &str) -> Result<Value> {
     capture.table_group("points", |capture| {
         let mut fields = InlineTable::new();
+        capture_point_route(
+            &mut fields,
+            layer.get_target(),
+            layer.get_split(),
+            capture,
+            path,
+        )?;
         fields.insert(
             "x",
             capture.numeric(layer.x_values(), "points_x", &format!("{path}.x"))?,
@@ -1179,11 +1278,13 @@ fn read_bar_point_layer(
     )?;
     let category = group.required("category", Category)?;
     let value = group.required("value", Numeric)?;
+    let route = read_point_route(&mut group, path)?;
     let series = group.optional("series", Category)?;
     let color = field(group.fields, "color", Some(None))?;
     let radius = field(group.fields, "radius", Some(None))?;
     Ok(Box::new(move |r| {
         let mut layer = BarPointLayer::new(category.category(r)?, value.numeric(r)?);
+        layer.route = route(r)?;
         if let Some(series) = series {
             layer = layer.series(series.category(r)?);
         }
@@ -1204,6 +1305,13 @@ fn capture_bar_point_layer(
 ) -> Result<Value> {
     capture.table_group("points", |capture| {
         let mut fields = InlineTable::new();
+        capture_point_route(
+            &mut fields,
+            layer.get_target(),
+            layer.get_split(),
+            capture,
+            path,
+        )?;
         fields.insert(
             "category",
             capture.category(

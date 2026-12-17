@@ -1,5 +1,8 @@
 //! Typed supplemental geometry for numeric charts.
 
+mod points;
+pub(crate) use points::PointRoute;
+
 use crate::Error;
 
 use crate::style::LinePattern;
@@ -539,6 +542,7 @@ impl GuideSpec {
 /// ```
 #[derive(Debug, Clone)]
 pub struct PointLayer {
+    pub(crate) route: PointRoute,
     pub(crate) identity: crate::data::InstanceId,
     pub(crate) label_layout: Option<crate::text::TextLayout>,
     pub(crate) x: NumericValues,
@@ -575,6 +579,7 @@ enum LayerLabels {
 /// ```
 #[derive(Debug, Clone)]
 pub struct BarPointLayer {
+    pub(crate) route: PointRoute,
     pub(crate) identity: crate::data::InstanceId,
     category: CategoryValues,
     series: Option<CategoryValues>,
@@ -589,6 +594,7 @@ impl BarPointLayer {
     #[must_use]
     pub fn new(category: CategoryValues, value: NumericValues) -> Self {
         Self {
+            route: PointRoute::Local,
             identity: crate::data::InstanceId::new(),
             category,
             series: None,
@@ -686,6 +692,7 @@ impl PointLayer {
     #[must_use]
     pub fn new(x: NumericValues, y: NumericValues) -> Self {
         Self {
+            route: PointRoute::Local,
             identity: crate::data::InstanceId::new(),
             x,
             label_layout: None,
