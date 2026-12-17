@@ -361,10 +361,7 @@ fn capture_winning_panel_projections(
     let mut panel_levels = build_projection_index.then(Vec::new);
     let mut push_plot = |level_id: usize, plot: &MeasuredPlotPlan| -> Result<(), Error> {
         let registered = root.plot(&plot.plot_id)?;
-        let root_id = plot.result.primary_context.as_ref().map_or_else(
-            || registered.source.identity.clone(),
-            |ctx| ctx.root_id.clone(),
-        );
+        let root_id = || panel_root_id(registered, &plot.result);
         match plot.result.marks.as_deref().map(|marks| &marks.payload) {
             Some(MarkPayload::Matrix(mp)) => {
                 for (xk, yk, proj) in mp.region_projections() {
@@ -376,7 +373,7 @@ fn capture_winning_panel_projections(
                             panel: plot.panel_path.clone().matrix(xk.clone(), yk.clone()),
                             projection: std::panic::AssertUnwindSafe(proj.clone()),
                             root_size,
-                            root_id: root_id.clone(),
+                            root_id: root_id(),
                             axis_kinds: [PanelAxisKind::Numeric; 2],
                             metadata: PanelProjectionMetadata::empty(),
                         },
@@ -393,7 +390,7 @@ fn capture_winning_panel_projections(
                             panel: plot.panel_path.clone().marginal(region),
                             projection: std::panic::AssertUnwindSafe(proj.clone()),
                             root_size,
-                            root_id: root_id.clone(),
+                            root_id: root_id(),
                             axis_kinds: [PanelAxisKind::Numeric; 2],
                             metadata: PanelProjectionMetadata::empty(),
                         },
@@ -401,27 +398,16 @@ fn capture_winning_panel_projections(
                 }
             }
             _ => {
-                let metadata = crate::elements::projection::PanelProjectionMetadata::capture(
-                    registered,
-                    &plot.result.layout,
-                    plot.result.secondary_axes.clone(),
-                    &plot.result.frozen_primary_scaled,
-                    plot.result.borrowed_axes.as_deref(),
-                )?;
                 push_panel(
                     &mut panels,
                     &mut panel_levels,
                     level_id,
-                    CapturedPanelProjection {
-                        panel: plot.panel_path.clone(),
-                        projection: std::panic::AssertUnwindSafe(
-                            plot.result.layout.projection.clone(),
-                        ),
+                    capture_panel_projection(
+                        registered,
+                        &plot.result,
+                        plot.panel_path.clone(),
                         root_size,
-                        root_id,
-                        axis_kinds: panel_axis_kinds(registered, plot),
-                        metadata,
-                    },
+                    )?,
                 )?;
             }
         }
@@ -515,9 +501,43 @@ fn canvas_level_parents(root: &Root<'_>) -> Result<Vec<Option<usize>>, Error> {
     Ok(parents)
 }
 
+fn panel_root_id(
+    registered: &PlotRegistration<'_>,
+    result: &crate::spec::PlotRenderResult,
+) -> crate::data::InstanceId {
+    result.primary_context.as_ref().map_or_else(
+        || registered.source.identity.clone(),
+        |ctx| ctx.root_id.clone(),
+    )
+}
+
+/// Use the mappings measured for this assignment both for attached annotations
+/// with explicit axes and for later placements borrowing the winning panel.
+pub(super) fn capture_panel_projection(
+    registered: &PlotRegistration<'_>,
+    result: &crate::spec::PlotRenderResult,
+    panel: crate::layout::PanelPath,
+    root_size: (f64, f64),
+) -> Result<crate::elements::drawn::CapturedPanelProjection, Error> {
+    Ok(crate::elements::drawn::CapturedPanelProjection {
+        panel,
+        projection: std::panic::AssertUnwindSafe(result.layout.projection.clone()),
+        root_size,
+        root_id: panel_root_id(registered, result),
+        axis_kinds: panel_axis_kinds(registered, result),
+        metadata: crate::elements::projection::PanelProjectionMetadata::capture(
+            registered,
+            &result.layout,
+            result.secondary_axes.clone(),
+            &result.frozen_primary_scaled,
+            result.borrowed_axes.as_deref(),
+        )?,
+    })
+}
+
 fn panel_axis_kinds(
     registered: &PlotRegistration<'_>,
-    plot: &MeasuredPlotPlan,
+    result: &crate::spec::PlotRenderResult,
 ) -> [crate::elements::drawn::PanelAxisKind; 2] {
     use crate::elements::drawn::PanelAxisKind;
 
@@ -532,8 +552,8 @@ fn panel_axis_kinds(
             }
         }
     }
-    let domains = [plot.result.x_domain, plot.result.y_domain];
-    let cat_counts = plot.result.layout.projection.category_counts();
+    let domains = [result.x_domain, result.y_domain];
+    let cat_counts = result.layout.projection.category_counts();
     for side in 0..2 {
         if domains[side] == crate::spec::AxisDomain::Categorical || cat_counts[side].is_some() {
             axis_kinds[side] = PanelAxisKind::Categorical;

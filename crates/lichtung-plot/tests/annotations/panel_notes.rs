@@ -109,6 +109,9 @@ fn panel_note_reuses_the_corner_in_its_assigned_box_and_recipe() -> Result<()> {
         unreachable!()
     };
     assert_eq!(reloaded.render()?.text_metrics(slot())?, expected);
+    assert!(Placement::boxed(&snapshot, (0., 0., 200., 150.))?
+        .x_axis(lichtung_plot::coordinates::AxisRef::X)
+        .is_err());
     let page = Canvas::grid(1, 1)?
         .size(360, 240)
         .panel(0, 0, snapshot.clone())?
@@ -188,6 +191,140 @@ fn panel_note_mixed_reference_borrows_only_real_axes() -> Result<()> {
         (placed.left() - ink.left()).abs() < 1. && (placed.top() - ink.top()).abs() < 1.,
         "{placed:?} {ink:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn panel_note_uses_the_selected_live_and_external_axis_only() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisRef, AxisScale, AxisSide, SecondaryAxis},
+        elements::Overlay,
+        layout::{PanelPath, RectRef},
+    };
+    let position = TextPosition::new(
+        TextCoordinate::data(DataCoordinate::numeric(16.)?),
+        TextCoordinate::data_area_fraction(0.25)?,
+    );
+    let donor = chart().text_annotation(PlotTextAnnotation::at(position, "x")?);
+    let layer = donor.element_ref(LayerSlot::Added(0))?;
+    let leaf = donor.read_element(&donor.element_ref(ElementQuery::children(&layer))?)?;
+    let scale = AxisScale::function(Ok, Ok);
+    let selected = scale.transform_identity().unwrap().clone();
+    let host = chart()
+        .size(750, 480)
+        .x_limits(1., 256.)
+        .x_scale(AxisScale::Log10)
+        .x_reversed(true)
+        .y_scale(AxisScale::function(Ok, Ok))
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Top)
+                .limits(0., 64.)?
+                .scale(scale)?,
+        )?;
+    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let area = RectRef::plot_area(PanelPath::root());
+    let live = host
+        .clone()
+        .add_with(leaf.clone(), Overlay::default().x_axis(top.clone()))?;
+    let out = live.render()?;
+    let panel = out.layout_report()?.rect(&area)?;
+    let ink = out
+        .text_metrics(TextTarget::panel_annotation(0))?
+        .visible_bounds()
+        .unwrap();
+    assert!((ink.left() + ink.width() / 2. - panel.left() - panel.width() / 4.).abs() < 2.);
+    let supplier = host.render()?;
+    let place = Placement::boxed(&leaf, panel)?
+        .projection_from((&supplier, PanelPath::root()))
+        .x_axis(top)?;
+    let rebound = live.read_element(&live.element_ref(LayerSlot::Added(0))?)?;
+    let inherited =
+        Placement::boxed(rebound, panel)?.projection_from((&supplier, PanelPath::root()));
+    for pin in [&place, &inherited] {
+        assert_eq!(
+            pin.external_projection_transform_ids()?.as_slice(),
+            std::slice::from_ref(&selected)
+        );
+    }
+    let base = Plot::drawing().size(750, 480).render()?;
+    let frame = CompositionPlan::new(&base, [place])?.render_for_picking()?;
+    let placed = frame
+        .elements()
+        .iter()
+        .find(|e| e.role() == ElementRole::Text)
+        .unwrap()
+        .visible_bounds()
+        .unwrap();
+    assert!((placed.left() - ink.left()).abs() < 0.002);
+    Ok(())
+}
+
+#[test]
+fn panel_note_preserves_nanoseconds_on_a_reversed_secondary_axis() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisOptions, AxisRef, AxisSide, SecondaryAxis},
+        data::{TimeValues, Timestamp},
+        layout::{PanelPath, RectRef},
+    };
+    let at = |i: i128| Timestamp::from_unix_ns(1_844_993_112_999_999_993 + i);
+    let pos = TextPosition::new(
+        TextCoordinate::data(DataCoordinate::instant(at(4)?)),
+        TextCoordinate::data_area_fraction(0.25)?,
+    );
+    let donor = Plot::scatter(
+        TimeValues::new("clock", [at(0)?, at(13)?])?,
+        NumericValues::new("y", [2., 4.]),
+    )
+    .size(800, 480)
+    .x_limits(at(0)?, at(13)?)
+    .x_reversed(true)
+    .text_annotation(PlotTextAnnotation::at(pos, "A")?);
+    let root = donor.element_ref(LayerSlot::Added(0))?;
+    let leaf = donor.element_ref(ElementQuery::children(&root))?;
+    let area = RectRef::plot_area(PanelPath::root());
+    let old = donor.render_for_picking()?;
+    let a = old.output().layout_report()?.rect(&area)?;
+    let original = old
+        .elements()
+        .iter()
+        .find(|e| e.role() == ElementRole::Text)
+        .unwrap()
+        .ink_bounds()
+        .unwrap();
+    let opts = AxisOptions::new()
+        .axis_limits(at(0)?.into(), at(13)?.into())?
+        .reversed(true);
+    let base = chart()
+        .size(750, 480)
+        .secondary_axis(SecondaryAxis::independent(AxisSide::Top).options(opts)?)?
+        .render()?;
+    let b = base.layout_report()?.rect(&area)?;
+    let place =
+        |item| Placement::boxed(item, area.clone())?.x_axis(AxisRef::secondary(AxisSide::Top, 0));
+    for pin in [
+        place(donor.read_element(&leaf)?)?,
+        place(donor.read_element(&root)?)?.projection_from(PanelPath::root()),
+    ] {
+        let frame = CompositionPlan::new(&base, [pin])?.render_for_picking()?;
+        let placed = frame
+            .elements()
+            .iter()
+            .find(|e| e.role() == ElementRole::Text)
+            .unwrap()
+            .ink_bounds()
+            .unwrap();
+        assert!(
+            (placed.left() - b.left() - original.left() + a.left()
+                - (b.width() - a.width()) * 9. / 13.)
+                .abs()
+                < 0.002
+        );
+        assert!(
+            (placed.top() - b.top() - original.top() + a.top() - (b.height() - a.height()) * 0.75)
+                .abs()
+                < 0.002
+        );
+    }
     Ok(())
 }
 
