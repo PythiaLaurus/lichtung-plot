@@ -2589,35 +2589,52 @@ fn prepare_standalone_projected_layer(
                     |backend| draw.draw(backend, None),
                 );
             }
-            // Capture the selected scientific emission once. Replay only sealed
-            // calls, including the very same per-mark owners, to each backend.
-            let calls = crate::orchestrator::capture_calls(
-                size,
-                &verifier,
-                final_stage,
-                None,
-                crate::text::target::LayoutTexts::default(),
-                None,
-                |backend| {
-                    draw.draw(backend, None)?;
-                    Ok(None)
-                },
-            )?;
-            crate::orchestrator::validate_text_replay_plan(
-                width,
-                height,
-                &calls,
-                "standalone scientific Null replay",
-            )?;
-            let mut backend = calls.take_svg_backend()?;
-            calls.replay(width, height, &mut backend, "standalone scientific layer")?;
-            let scene = crate::scene::RenderedScene::new(size, backend.into_output())?;
-            if let Some(pick) = &prepared.operation.pick_collector {
-                let scene = calls.replay_picks(width, height, scene.native_frozen_fonts())?;
+            let scene = if let Some(pick) = &prepared.operation.pick_collector {
+                // Capture the selected scientific emission once. Replay only sealed
+                // calls, including the very same per-mark owners, to each backend.
+                let calls = crate::orchestrator::capture_calls(
+                    size,
+                    &verifier,
+                    final_stage,
+                    None,
+                    crate::text::target::LayoutTexts::default(),
+                    None,
+                    |backend| {
+                        draw.draw(backend, None)?;
+                        Ok(None)
+                    },
+                )?;
+                crate::orchestrator::validate_text_replay_plan(
+                    width,
+                    height,
+                    &calls,
+                    "standalone scientific Null replay",
+                )?;
+                let mut backend = calls.take_svg_backend()?;
+                calls.replay(width, height, &mut backend, "standalone scientific layer")?;
+                let scene = crate::scene::RenderedScene::new(size, backend.into_output())?;
+                let picks = calls.replay_picks(width, height, scene.native_frozen_fonts())?;
                 pick.lock()
                     .map_err(|_| Error::Render("scientific pick collector lock poisoned".into()))?
-                    .set_scene(scene);
-            }
+                    .set_scene(picks);
+                scene
+            } else {
+                // Publication can stream the selected marks directly.
+                let fonts = Some(verifier.retain_fonts().map_err(Error::from)?);
+                let mut backend =
+                    crate::render::svg_backend::SvgBackend::in_memory_with_frozen_fonts(
+                        width, height, fonts,
+                    );
+                Backend::begin(&mut backend, width, height)?;
+                let draw_result = draw.draw(&mut backend, None);
+                let end_result = Backend::end(&mut backend);
+                crate::render::backend::finish_scope(
+                    draw_result,
+                    end_result,
+                    "standalone scientific layer",
+                )?;
+                crate::scene::RenderedScene::new(size, backend.into_output())?
+            };
             Ok(StandaloneOutput::Frozen(FixedSource::frozen(
                 crate::Output::new(scene),
             )))

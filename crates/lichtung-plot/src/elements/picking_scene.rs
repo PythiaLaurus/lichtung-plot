@@ -185,7 +185,7 @@ impl PickGroup {
         let mut group = self;
         loop {
             crate::operation::check()?;
-            group.place_contents(transform, owner_offset);
+            group.place_contents(transform, owner_offset)?;
             for child in &mut group.children {
                 if let PickNode::Group(child) = child {
                     fit::reserve_growth(&mut pending, 1, "placed pick groups")?;
@@ -199,7 +199,7 @@ impl PickGroup {
         }
     }
 
-    fn place_contents(&mut self, transform: kurbo::Affine, owner_offset: u32) {
+    fn place_contents(&mut self, transform: kurbo::Affine, owner_offset: u32) -> Result<()> {
         self.bounds = self
             .bounds
             .map(|bounds| transform.transform_rect_bbox(bounds));
@@ -219,16 +219,42 @@ impl PickGroup {
         }
         self.children = std::mem::take(&mut self.children)
             .into_iter()
-            .map(|node| match node {
-                PickNode::Group(_) => node,
-                PickNode::Leaf(local) => PickNode::Leaf(Box::new(PickLeaf {
-                    op_order: local.op_order,
-                    owner: local.owner.map(|id| id + owner_offset),
-                    bounds: transform.transform_rect_bbox(local.bounds),
-                    geom: PickLeafGeom::Placed { local, transform },
-                })),
+            .map(|node| {
+                crate::operation::check()?;
+                let PickNode::Leaf(mut leaf) = node else {
+                    return Ok(node);
+                };
+                if let Some(id) = &mut leaf.owner {
+                    *id = id
+                        .checked_add(owner_offset)
+                        .ok_or_else(|| crate::Error::Render("placed pick owner overflow".into()))?;
+                }
+                if transform == kurbo::Affine::IDENTITY {
+                    return Ok(PickNode::Leaf(leaf));
+                }
+                let bounds = transform.transform_rect_bbox(leaf.bounds);
+                if let PickLeafGeom::Placed {
+                    transform: current, ..
+                } = &mut leaf.geom
+                {
+                    // Collapse nested viewports; depth must not become recursive
+                    // work in alpha queries or when dropping a leaf.
+                    *current = transform * *current;
+                    leaf.bounds = bounds;
+                    return Ok(PickNode::Leaf(leaf));
+                }
+                Ok(PickNode::Leaf(Box::new(PickLeaf {
+                    op_order: leaf.op_order,
+                    owner: leaf.owner,
+                    bounds,
+                    geom: PickLeafGeom::Placed {
+                        local: leaf,
+                        transform,
+                    },
+                })))
             })
-            .collect();
+            .collect::<Result<_>>()?;
+        Ok(())
     }
 
     fn finalize_bounds(&mut self) {

@@ -248,7 +248,7 @@ impl LegendDrawPlan {
         Ok(())
     }
 
-    /// Only the final Canvas assignment has a canonical anchor and emits pick owners.
+    /// Emit pick owners at the accepted panel or standalone assignment.
     pub(crate) fn draw_panel(
         &self,
         backend: &mut dyn Backend,

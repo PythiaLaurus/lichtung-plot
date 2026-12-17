@@ -640,13 +640,17 @@ impl PickCollector {
             .collect();
         ranked.sort_unstable_by_key(|&(op_ord, logical, _)| (op_ord, logical));
 
+        // Move the winning owners once, including row identities, declarations
+        // and part lists. Slot IDs are unique in the ranked paint order.
+        let mut captured: Vec<_> = self.owners.into_iter().map(Some).collect();
         let mut elements = Vec::with_capacity(ranked.len());
         let mut owners = HashMap::with_capacity(ranked.len());
         for (_, _, id) in ranked {
-            let mut el = match self.owners.get(id as usize) {
-                Some(PickOwner::Element(el)) => el.clone(),
+            crate::operation::check()?;
+            let mut el = match captured.get_mut(id as usize).and_then(Option::take) {
+                Some(PickOwner::Element(el)) => el,
                 Some(PickOwner::Guide(guide)) => {
-                    owners.insert(id, PickOwner::Guide(guide.clone()));
+                    owners.insert(id, PickOwner::Guide(guide));
                     continue;
                 }
                 None => continue,

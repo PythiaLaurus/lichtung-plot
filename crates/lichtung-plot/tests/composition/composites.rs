@@ -119,13 +119,23 @@ fn expansion_ignores_transparent_paint_and_viewport_margins() -> lichtung_plot::
     ])
     .opacity(0.5)?
     .viewport(Rect::new(10., 20., 30., 20.)?);
-    let result = image(40, 30, [255; 4]).compose_with_options(
+    let plan = lichtung_plot::composition::CompositionPlan::with_options(
+        image(40, 30, [255; 4]),
         [Placement::at(patch, (-20., -10.))?],
         ComposeOptions {
             expand_canvas: true,
         },
     )?;
+    let result = plan.compose()?;
     assert_eq!(result.base_origin_in_output(), (11.75, 6.5));
+    let frame = plan.render_for_picking()?;
+    let hits = frame.hit_test((4., 2.))?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+        hits[0].element().unwrap().visible_bounds(),
+        Some(Rect::new(0., 0., 8., 4.)?)
+    );
+    assert!(frame.hit_test((9., 2.))?.is_empty());
     Ok(())
 }
 
@@ -2077,5 +2087,39 @@ fn frozen_member_instances_keep_their_capture_and_original_clip() -> lichtung_pl
         .collect();
     assert_eq!(members, [8, 904]);
     assert_eq!(frame.elements().len(), 3);
+    Ok(())
+}
+
+#[test]
+fn sealed_layers_only_occlude_where_their_alpha_survives() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{composition::CompositionPlan, elements::Path2D, Color, Element};
+    let transparent = image(100, 60, [0; 4]);
+    let mask=ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><path fill-rule="evenodd" d="M0 0H100V60H0Z M20 10H80V50H20Z"/></svg>"#)?;
+    let sealed = CompositionPlan::new(&transparent, [Placement::at(mask, (0., 0.))?])?.compose()?;
+    let rect = Element::path(Path2D::rect(-20., -5., 100., 60.)?)
+        .fill_paint(Color::rgb(1, 2, 3))
+        .no_stroke();
+    let plan = CompositionPlan::new(
+        &transparent,
+        [
+            Placement::at(&rect, (130., 0.))?,
+            Placement::at(&rect, (0., 0.))?,
+            Placement::at(&sealed, (0., 0.))?,
+        ],
+    )?
+    .then([Placement::at(image(10, 10, [255; 4]), (45., 25.))?])?;
+    let frame = plan.render_for_picking()?;
+    assert_eq!(frame.elements().len(), 2);
+    let clipped = &frame.elements()[0];
+    assert_eq!(clipped.placement_index(), Some(0));
+    assert_eq!(clipped.ink_bounds().unwrap().left(), 130.);
+    assert!(clipped.visible_bounds().is_none());
+    for (x, visible) in [(10., false), (35., true), (50., false), (65., true)] {
+        let hits = frame.hit_test((x, 30.))?;
+        assert_eq!(hits.len(), usize::from(visible));
+        if visible {
+            assert_eq!(hits[0].placement_index(), Some(1));
+        }
+    }
     Ok(())
 }

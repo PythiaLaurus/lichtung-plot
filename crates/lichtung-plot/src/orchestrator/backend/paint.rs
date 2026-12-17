@@ -481,7 +481,7 @@ pub(super) fn emit(
             ));
         }
         if let Some(cuts) = cuts.as_deref_mut() {
-            crate::data::source::reserve_source(cuts, 2)?;
+            crate::layout::fit::reserve_growth(cuts, 2, "pick paint cuts")?;
             cuts.push(ReplayCut {
                 call: capture.start,
                 buffer,

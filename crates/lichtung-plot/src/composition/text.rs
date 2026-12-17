@@ -31,7 +31,7 @@ fn plan_prose(
     let (frozen, _, _) = plan_root_with_shared_builds(
         request,
         false,
-        false,
+        owner.is_some(),
         builds.clone(),
         |stage| {
             let base = StandaloneBase::resolve(theme)?;

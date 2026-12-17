@@ -4,7 +4,7 @@ use super::{
     PickLeafGeom, PickNode, PickScene, PickSceneBuilder, PickSceneInner,
 };
 use crate::composition::{FrozenBase, FrozenComposition, FrozenPlacement};
-use crate::data::source::reserve_source;
+use crate::layout::fit::reserve_growth;
 use crate::layout::Rect;
 use crate::render::backend::Backend;
 use crate::style::{BlendMode, Isolation};
@@ -64,7 +64,14 @@ impl PickScene {
                         .ok_or_else(|| Error::Render("unordered pick paint boundaries".into()))?;
                     let nodes =
                         crate::data::source::collect_source(source.by_ref().take(length).map(Ok))?;
-                    append(&mut roots, nodes, plan.original, translate, 0, translate)?;
+                    append(
+                        &mut roots,
+                        nodes,
+                        Some(plan.original),
+                        translate,
+                        0,
+                        translate,
+                    )?;
                     behind = end;
                 } else if !roots.is_empty() {
                     // A sealed base owns no hits. Only the portions in front
@@ -80,7 +87,7 @@ impl PickScene {
                                     Error::Render(format!("sealed pick range: {error}").into())
                                 })?;
                         let bounds = translate.transform_rect_bbox(rect_to_krect(plan.original));
-                        reserve_source(&mut roots, 1)?;
+                        reserve_growth(&mut roots, 1, "composition pick ranges")?;
                         roots.push(PickNode::Leaf(Box::new(PickLeaf {
                             op_order: 0,
                             owner: None,
@@ -125,13 +132,13 @@ fn place(
     translate: Affine,
 ) -> Result<()> {
     let content = &item.content;
-    let Some(clip) = item
+    let clip = item
         .clip()
         .and_then(|r| r.intersection(content.frame))
-        .and_then(|r| r.intersection(content.object))
-    else {
+        .and_then(|r| r.intersection(content.object));
+    if content.is_empty() || (clip.is_none() && scene.is_none()) {
         return Ok(());
-    };
+    }
     let (nodes, transform) = if let Some(scene) = scene {
         let output = content
             .native_output()
@@ -157,7 +164,7 @@ fn place(
 fn append(
     roots: &mut Vec<PickNode>,
     children: Vec<PickNode>,
-    clip: Rect,
+    clip: Option<Rect>,
     transform: Affine,
     offset: u32,
     translate: Affine,
@@ -176,11 +183,17 @@ fn append(
     if transform != Affine::IDENTITY || offset != 0 {
         group.place(transform, offset)?;
     }
-    group.clip = Some(PickClipKind::Rect(
-        translate.transform_rect_bbox(rect_to_krect(clip)),
-    ));
+    if let Some(clip) = clip {
+        group.clip = Some(PickClipKind::Rect(
+            translate.transform_rect_bbox(rect_to_krect(clip)),
+        ));
+    } else {
+        // Keep original ink and ordinal even if this entire instance was
+        // outside its accepted viewport. No point can see its contents.
+        group.opacity = 0.;
+    }
     group.finalize_bounds();
-    reserve_source(roots, 1)?;
+    reserve_growth(roots, 1, "composition pick ranges")?;
     roots.push(PickNode::Group(group));
     Ok(())
 }

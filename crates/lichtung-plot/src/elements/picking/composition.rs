@@ -1,6 +1,6 @@
 //! Merge source-local owner namespaces only after each winning capture.
 use super::{PanelProjectionRecord, PickCollector, PickFrame, PickOwner, PickScene};
-use crate::data::source::reserve_source;
+use crate::layout::fit::reserve_growth;
 use crate::{Error, Output, Result};
 
 impl PickCollector {
@@ -52,9 +52,13 @@ impl CompositionPicks {
         offset
             .checked_add(count)
             .ok_or_else(|| Error::Render("composition pick owner overflow".into()))?;
-        reserve_source(&mut self.placements, 1)?;
+        reserve_growth(&mut self.placements, 1, "composition pick placements")?;
         self.placements.push((offset, local.scene));
-        reserve_source(&mut self.base.owners, local.owners.len())?;
+        reserve_growth(
+            &mut self.base.owners,
+            local.owners.len(),
+            "composition pick owners",
+        )?;
         for mut owner in local.owners {
             crate::operation::check()?;
             match &mut owner {
@@ -68,7 +72,7 @@ impl CompositionPicks {
         for (path, bucket) in local.panels {
             let ids = &mut self.base.panels.entry(path).or_default().authored_owners;
             for group in [bucket.primary_owners, bucket.authored_owners] {
-                reserve_source(ids, group.len())?;
+                reserve_growth(ids, group.len(), "composition pick panel owners")?;
                 ids.extend(group.into_iter().map(|id| id + offset));
             }
         }

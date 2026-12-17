@@ -39,10 +39,10 @@ impl SvgOutlineSource {
         let mut output = WriteBuffer::default();
         emit_svg_header(&mut output, size)
             .map_err(|_| Error::Render("closed range SVG header emission failed".into()))?;
-        let _ = output.write_str("<defs>\\n");
+        let _ = output.write_str("<defs>\n");
         let _ = output.write_str(&self.gradient_defs);
         let _ = output.write_str(&self.clip_defs);
-        let _ = output.write_str("</defs>\\n");
+        let _ = output.write_str("</defs>\n");
         for (buffer, part) in self.buffers().into_iter().enumerate() {
             if buffer < range.start.0 || buffer > range.end.0 {
                 continue;
@@ -65,7 +65,7 @@ impl SvgOutlineSource {
                 ReplayPolicy::new(true),
             )?;
         }
-        let _ = output.write_str("</svg>\\n");
+        let _ = output.write_str("</svg>\n");
         output.check()?;
         Ok(output.text.into_bytes())
     }
