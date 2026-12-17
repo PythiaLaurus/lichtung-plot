@@ -2794,7 +2794,9 @@ slots in input order, x as `Value`, the parent's bound IDs, Hue and Group,
 and the explicitly attached fields. Y participates in the selection but is
 not a univariate input. Bind and check the full-length fields before calling
 the function. Acquisition, including the returned configuration, completes
-at attachment; `get_panel` snapshots that child. Preflight, display edits,
+at attachment; `get_panel` snapshots that child. Passing a clone of the same
+unchanged `PanelDraw` back to `top` retains the mount. Adding a field or
+changing a recipe binding creates a new declaration. Preflight, display edits,
 feedback, Canvas placement and publication never call the function again.
 Full recipe capture diagnoses the process-local `marginal.top.draw`.
 Explicit `axis_in`, `theme_in` and `overlay_with` edits targeting Top apply

@@ -265,6 +265,13 @@ fn histogram_top_draws_and_picks_in_its_shared_window() -> crate::Result<()> {
         "{hits:?}"
     );
     let rendered = plot.render_with_results()?;
+    let right = layout::PanelPath::root().marginal(layout::MarginalRegion::Right);
+    assert_eq!(rendered.results().len(), 2);
+    assert!(rendered
+        .results()
+        .iter()
+        .any(|entry| entry.panel() == &right
+            && matches!(entry.value(), crate::stats::ScientificResult::Density(_))));
     let histogram = rendered
         .results()
         .iter()
@@ -273,6 +280,13 @@ fn histogram_top_draws_and_picks_in_its_shared_window() -> crate::Result<()> {
     let crate::stats::ScientificResult::Histogram(bins) = histogram.value() else {
         panic!("Top is not a histogram")
     };
+    let crate::data::DataPayload::Integer(counts) =
+        bins.bins().values(crate::stats::BinField::Count)?
+    else {
+        panic!("exact histogram counts")
+    };
+    let two = crate::data::ExactInteger::from(2usize);
+    assert_eq!(counts.iter().collect::<Vec<_>>(), [Some(&two), Some(&two)]);
     let members = bins.bins().get_members(crate::stats::BinField::Count)?;
     let upper = members[1].as_ref().unwrap().entries()[0].members().unwrap();
     assert_eq!(
@@ -305,7 +319,7 @@ fn top_rebinds_now_and_never_during_publication() -> crate::Result<()> {
         NumericValues::new("x", [1., 2., 3., 4.]),
         NumericValues::new("y", [4., 3., 2., 1.]),
     );
-    let plot = base.top(move |s: &PanelData| {
+    let draw = crate::data::PanelDraw::function(move |s: &PanelData| {
         let first = s.source_rows().and_then(|r| r.get(0));
         let name = |role| s.category(role).ok().map(|c| c.name().to_owned());
         observed
@@ -316,7 +330,11 @@ fn top_rebinds_now_and_never_during_publication() -> crate::Result<()> {
             return Err(Error::Data("bad replacement".into()));
         }
         Ok(Plot::scatter(s.value()?, s.value()?))
-    })?;
+    });
+    let plot = base.top(draw.clone())?.top(draw.clone())?;
+    let invalid = draw.numeric("w", NumericValues::new("mass", [1., 2.]));
+    assert!(plot.clone().top(invalid).is_err());
+    assert!(plot.clone().source_rows(SourceRows::new([1, 2])?).is_err());
     let ids = SourceRows::new([70, 71, 72, 73])?;
     let plot = plot
         .source_rows(ids.clone())?
@@ -345,7 +363,10 @@ fn top_rebinds_now_and_never_during_publication() -> crate::Result<()> {
     assert!(err.to_string().contains("bad replacement"));
     assert_eq!(calls.lock().unwrap().len(), 5);
     plot.preflight()?;
-    let old = plot.render_for_picking()?;
+    let old = plot.title("Paired observations").render_for_picking()?;
+    let frozen = old.output();
+    assert!(!frozen.encode(crate::output::Format::svg())?.is_empty());
+    assert!(!frozen.encode(crate::output::Format::png())?.is_empty());
     let top = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
     let point = old.project_in(&top, (1., 1.))?.unwrap();
     assert!(old.hit_test(point)?.iter().any(|hit| hit.panel() == &top

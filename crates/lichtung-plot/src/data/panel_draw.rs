@@ -57,6 +57,7 @@ enum Factory {
 pub struct PanelDraw {
     factory: Factory,
     fields: Vec<PanelField>,
+    declaration: super::InstanceId,
 }
 
 impl PanelDraw {
@@ -67,6 +68,7 @@ impl PanelDraw {
     ) -> Self {
         Self {
             fields: Vec::new(),
+            declaration: super::InstanceId::new(),
             factory: Factory::Function(Arc::new(move |panel| f(panel)?.into_facet_plot())),
         }
     }
@@ -77,6 +79,7 @@ impl PanelDraw {
     pub fn recipe(recipe: &Recipe) -> Self {
         Self {
             fields: Vec::new(),
+            declaration: super::InstanceId::new(),
             factory: Factory::Recipe(Arc::new(PanelRecipe::new(recipe))),
         }
     }
@@ -87,6 +90,7 @@ impl PanelDraw {
             return Err(Error::Data("bind requires a recipe panel draw".into()));
         };
         Arc::make_mut(recipe).bind(name.into(), role)?;
+        self.declaration = super::InstanceId::new();
         Ok(self)
     }
 
@@ -118,29 +122,41 @@ impl PanelDraw {
     /// Attach an independent named numeric field, read as `s.numeric(alias)?`.
     #[must_use]
     pub fn numeric(mut self, alias: impl Into<DataSelector>, values: NumericValues) -> Self {
-        self.fields.push(PanelField::numeric(alias, values));
+        self.push_field(PanelField::numeric(alias, values));
         self
     }
 
     /// Attach an independent named categorical field, retaining its raw keys.
     #[must_use]
     pub fn category(mut self, alias: impl Into<DataSelector>, values: CategoryValues) -> Self {
-        self.fields.push(PanelField::category(alias, values));
+        self.push_field(PanelField::category(alias, values));
         self
     }
 
     /// Attach an independent nullable Boolean field.
     #[must_use]
     pub fn boolean(mut self, alias: impl Into<DataSelector>, values: BooleanValues) -> Self {
-        self.fields.push(PanelField::boolean(alias, values));
+        self.push_field(PanelField::boolean(alias, values));
         self
     }
 
     /// Attach an independent exact integer field without passing through `f64`.
     #[must_use]
     pub fn id(mut self, alias: impl Into<DataSelector>, values: IntegerValues) -> Self {
-        self.fields.push(PanelField::id(alias, values));
+        self.push_field(PanelField::id(alias, values));
         self
+    }
+
+    /// Clones retain a draw until an attachment or recipe binding changes.
+    /// Equal-valued columns or two independently captured functions are not
+    /// proof of the same declaration.
+    pub(crate) fn same_declaration(&self, other: &Self) -> bool {
+        self.declaration == other.declaration
+    }
+
+    fn push_field(&mut self, field: PanelField) {
+        self.fields.push(field);
+        self.declaration = super::InstanceId::new();
     }
 
     pub(crate) fn fields(&self) -> impl Iterator<Item = (DataSelector, &super::PanelColumn)> {
@@ -150,7 +166,7 @@ impl PanelDraw {
     }
 
     pub(crate) fn attach(&mut self, key: DataSelector, column: super::PanelColumn) {
-        self.fields.push(PanelField { key, column });
+        self.push_field(PanelField { key, column });
     }
 
     /// Bind all attached fields on the base input before projection. Validation

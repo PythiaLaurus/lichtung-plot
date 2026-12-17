@@ -28,8 +28,17 @@ impl<K: MarginalFamily> Plot<K> {
     /// # Ok::<(), lichtung_plot::Error>(())
     /// ```
     pub fn top(mut self, draw: impl IntoPanelDraw) -> Result<Plot<MappedMarginal>> {
-        let top = TopPanel::bind(&self.description, draw.into_panel_draw())?;
-        self.description.payload_mut().marginal_top = Some(top);
+        let draw = draw.into_panel_draw();
+        if !self
+            .description
+            .payload
+            .marginal_top
+            .as_ref()
+            .is_some_and(|top| top.draw.same_declaration(&draw))
+        {
+            let top = TopPanel::bind(&self.description, draw)?;
+            self.description.payload_mut().marginal_top = Some(top);
+        }
         Ok(Plot {
             description: self.description,
             marker: PhantomData,
@@ -51,7 +60,13 @@ impl Plot<MappedMarginal> {
             description: self.description,
             marker: PhantomData,
         };
-        edit(base).top(draw)
+        let mut description = edit(base).into_description();
+        let top = TopPanel::bind(&description, draw)?;
+        description.payload_mut().marginal_top = Some(top);
+        Ok(Plot {
+            description,
+            marker: PhantomData,
+        })
     }
 
     /// Rebuild the mounted drawing with the given parent observation IDs.
@@ -90,7 +105,7 @@ impl Plot<MappedMarginal> {
             return Err(Error::Data(
                 format!("no mounted Marginal child at {panel:?}").into(),
             ));
-        };
+        }
         let top = self
             .description
             .payload
