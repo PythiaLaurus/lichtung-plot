@@ -1563,7 +1563,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     #[must_use]
     pub fn into_drawing(self) -> crate::Drawing
     where
-        K: kind::ExactFamily,
+        K: kind::IntoDrawing,
     {
         self.plot.into_drawing()
     }

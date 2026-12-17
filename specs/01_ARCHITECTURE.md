@@ -126,7 +126,7 @@ fallback expands them. `Plot::into_drawing` (Python `as_drawing()`) retains the
 primary scientific layer while enabling direct authored layers and editing.
 An erased Rust plot can recover an exact marker with
 `try_into_family::<K>()` only when both its actual `PlotKind` and its member
-editing contract match the requested `kind::RecoverableFamily`. This moves
+editing contract match the requested `kind::ExactFamily`. This moves
 the same description, including bindings and element identities, without
 preparing the plot or running callbacks. Enabling Drawing edits on a scientific
 plot does not change that check.
@@ -134,7 +134,8 @@ plot does not change that check.
 A Marginal with a mounted drawing has marker `kind::MappedMarginal` and
 keeps `PlotKind::Marginal`. It supports erasure and Canvas placement but
 cannot become a native-only `kind::Marginal` or an infallibly editable
-`Drawing`. Its `source_rows`, `group` and `hue` return `Result<Self>`: a new
+`Drawing`. Only `kind::IntoDrawing` families admit that conversion.
+Its `source_rows`, `group` and `hue` return `Result<Self>`: a new
 binding synchronously regenerates the affected drawing and propagates its
 error. A clone retains its own declaration and child snapshot.
 

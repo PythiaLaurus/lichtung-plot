@@ -536,19 +536,28 @@ impl Plot<crate::kind::Any> {
 
     /// Recover the exact marker of an erased plot without preparing it.
     ///
-    /// The requested family must match [`Self::kind`]. In particular,
+    /// The requested family must match [`Self::kind`] and the member-editing
+    /// contract. A Marginal with a mounted drawing requires
+    /// [`crate::kind::MappedMarginal`]. In particular,
     /// converting a scientific plot with [`Plot::into_drawing`] enables
     /// editing but does not change its scientific family. The original
     /// inputs, bindings, element identities and configuration move together.
-    pub fn try_into_family<K: crate::kind::RecoverableFamily>(self) -> crate::Result<Plot<K>> {
+    pub fn try_into_family<K: crate::kind::ExactFamily>(self) -> crate::Result<Plot<K>> {
         let actual = self.kind();
-        if actual != K::FAMILY {
+        if actual != K::KIND {
             return Err(crate::Error::Data(
-                format!("expected {} plot, got {}", K::FAMILY.name(), actual.name()).into(),
+                format!("expected {} plot, got {}", K::KIND.name(), actual.name()).into(),
             ));
         }
         if self.description.payload.marginal_top.is_some() != K::MAPPED {
-            return Err(crate::Error::Data("request kind::MappedMarginal for a mounted Marginal or kind::Marginal for native strips".into()));
+            let expected = if K::MAPPED {
+                "Marginal"
+            } else {
+                "MappedMarginal"
+            };
+            return Err(crate::Error::Data(
+                format!("this Marginal configuration requires kind::{expected}").into(),
+            ));
         }
         Ok(Plot {
             description: self.description,
@@ -892,7 +901,7 @@ impl Default for Plot<crate::kind::Drawing> {
     }
 }
 
-impl<K: crate::kind::RecoverableFamily> From<Plot<K>> for Plot<crate::kind::Any> {
+impl<K: crate::kind::ExactFamily> From<Plot<K>> for Plot<crate::kind::Any> {
     fn from(plot: Plot<K>) -> Self {
         plot.erase()
     }
@@ -907,7 +916,7 @@ impl<K: crate::kind::Marker> From<&Plot<K>> for Plot<crate::kind::Any> {
     }
 }
 
-impl<K: crate::kind::RecoverableFamily> Plot<K> {
+impl<K: crate::kind::ExactFamily> Plot<K> {
     /// Consume this plot and erase its compile-time family marker.
     ///
     /// Every owned input and configuration field is moved unchanged.
@@ -931,7 +940,7 @@ impl<K: crate::kind::RecoverableFamily> Plot<K> {
     }
 }
 
-impl<K: crate::kind::ExactFamily> Plot<K> {
+impl<K: crate::kind::IntoDrawing> Plot<K> {
     /// Convert this exact-family plot into a [`crate::Drawing`] while retaining its
     /// actual primary scientific layer and all configuration (`01`).
     #[must_use]
@@ -1141,7 +1150,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// an independent secondary axis inheriting the overlaid plot's axis options and title
     /// (including temporal specifications). Assigning an existing *converted* secondary axis
     /// fails atomically without modifying `self`.
-    pub fn overlay_with<L: crate::kind::RecoverableFamily>(
+    pub fn overlay_with<L: crate::kind::ExactFamily>(
         mut self,
         other: Plot<L>,
         mut options: crate::elements::Overlay,

@@ -23,21 +23,14 @@ pub trait Marker: sealed::Sealed + Clone {}
 pub trait ExactFamily: Marker {
     /// Semantic family selected by this marker's constructors.
     const KIND: crate::plots::PlotKind;
-}
-
-/// A scientific owner whose exact configuration state can be recovered
-/// after erasure. Mapped owners have fallible member edits and cannot be
-/// converted into a Drawing with infallible row and grouping setters.
-pub trait RecoverableFamily: Marker {
-    /// Semantic family of the stored configuration.
-    const FAMILY: crate::plots::PlotKind;
+    /// Whether member edits require synchronous regeneration of mounted drawings.
     #[doc(hidden)]
     const MAPPED: bool = false;
 }
 
-impl<K: ExactFamily> RecoverableFamily for K {
-    const FAMILY: crate::plots::PlotKind = K::KIND;
-}
+/// Exact families that can become a Drawing with infallible member edits.
+/// A mounted drawing with a fallible factory cannot use that editing contract.
+pub trait IntoDrawing: ExactFamily {}
 
 /// The erased plot-family marker used by heterogeneous storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -63,6 +56,7 @@ macro_rules! markers {
                 }
             }
             impl Marker for $name {}
+            impl IntoDrawing for $name {}
             impl ExactFamily for $name {
                 const KIND: crate::plots::PlotKind = crate::plots::PlotKind::$name;
             }
@@ -254,13 +248,13 @@ impl sealed::Sealed for MappedMarginal {
     }
 }
 impl Marker for MappedMarginal {}
-impl RecoverableFamily for MappedMarginal {
-    const FAMILY: crate::plots::PlotKind = crate::plots::PlotKind::Marginal;
+impl ExactFamily for MappedMarginal {
+    const KIND: crate::plots::PlotKind = crate::plots::PlotKind::Marginal;
     const MAPPED: bool = true;
 }
 
 /// Marginal plots with either native or explicitly mounted distributions.
-pub trait MarginalFamily: RecoverableFamily {}
+pub trait MarginalFamily: ExactFamily {}
 impl MarginalFamily for Marginal {}
 impl MarginalFamily for MappedMarginal {}
 
