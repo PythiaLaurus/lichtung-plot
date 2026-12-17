@@ -2787,38 +2787,56 @@ height preference is max(hard,ceil(central natural height/4)); right width simil
 central natural width/4. Derive once, no alternating subpanel search. Domain changes
 may rebuild render grids from retained samples, not recompute statistics.
 
-Rust `Plot::marginal(x, y).top(draw)?` replaces the Top KDE with a scientific
-child at `PanelPath::root().marginal(MarginalRegion::Top)`. The same
-`IntoPanelDraw` declaration used by `facet_map` receives the Joint's paired
-slots in input order, x as `Value`, the parent's bound IDs, Hue and Group,
-and the explicitly attached fields. Y participates in the selection but is
-not a univariate input. Bind and check the full-length fields before calling
-the function. Acquisition, including the returned configuration, completes
-at attachment; `get_panel` snapshots that child. Passing a clone of the same
-unchanged `PanelDraw` back to `top` retains the mount. Adding a field or
-changing a recipe binding creates a new declaration. Preflight, display edits,
-feedback, Canvas placement and publication never call the function again.
-Full recipe capture diagnoses the process-local `marginal.top.draw`.
-Explicit `axis_in`, `theme_in` and `overlay_with` edits targeting Top apply
-to the mounted child. Rebinding retains those parent edits and gives the
-replacement a fresh occurrence identity; references to the previous mount
-become stale. Targeted overlays retain their independent source and removed
-layers stay removed. As an overlay source, Top supplies the actual drawing.
+Rust `Plot::marginal(x, y)` accepts `.top(draw)?` and `.right(draw)?`.
+Each replaces one KDE with a scientific child at the corresponding
+`PanelPath::root().marginal(region)`. Only native strips train bandwidths,
+evaluate density grids or copy central tick positions.
 
-Top and Joint share one unbroken linear numeric x mapping. Top inherits
-Joint's direction; reject a conflicting direction or incompatible transform.
-Reconcile automatic x extents by union, prefer a common explicit window,
-and diagnose unequal explicit windows. When Joint belongs to a Canvas x
-range group, include Top's effective window and trained extent in that
-group's resolution. Top contributes automatic clearance through Joint and,
-for `RangeShare::Ticks`, contributes tick policy on their common span.
-Allocate the child's own measured title, axes, guide and decoration bands
-around its plotting area.
-The winning x span and window equal Joint's; the statistic axis belongs to
-the child. Retain the actual occurrence, including Canvas prefixes, in
-scientific results, clipping, layout reports and picking. Right retains the
-native y-linked KDE. Only native density strips train bandwidths or copy
-the central tick positions.
+| Region | Factory `Value` | Physical x | Physical y | Linked plot-area span |
+|---|---|---|---|---|
+| Top | x | value | statistic | Joint width |
+| Right | y | statistic | value | Joint height |
+
+The same `IntoPanelDraw` declaration used by `facet_map` receives Joint's
+paired slots in input order, the parent's bound IDs, Hue and Group, and
+explicitly attached fields. The other coordinate participates in selection
+but is not a univariate input. Check full-length fields before invoking the
+factory. Acquire and check the child at attachment; `get_panel` snapshots
+the actual child. Reusing the same unchanged `PanelDraw` on that side retains
+its mount. Adding a field or changing a recipe binding creates a new
+declaration. Preflight, display edits, feedback, Canvas placement and
+publication never run the factory. Recipe capture diagnoses the regional
+`marginal.top.draw` or `marginal.right.draw` rather than freezing its result.
+
+Factories author logical (value, statistic) coordinates. On Right, exchange
+the primary axis declarations, including titles, windows, directions and
+tick requests. Keep producer ordering, statistical inputs, bins and member
+identities logical. Map trained extents, range policies and mark coordinates
+to physical axes before layout and projection; invert the mapping for
+reducers or clipping in logical coordinates. Never transform rendered pages,
+glyphs or pick buffers. The same rule applies to scientific overlays in the
+factory. A numerical Cartesian pair is required for this exchange. New
+producers must map ranges and coordinates together, including any interval
+spans and automatic ink expansion. Reject incompatible axes and unsupported
+authored geometry at attachment.
+
+Parent `axis_in`, `theme_in` and `overlay_with` edits targeting a mounted
+strip apply to that physical child. Rebinding retains those edits and gives
+the replacement a fresh occurrence identity; references to the previous
+mount become stale. Targeted overlays retain their independent source and
+removed layers stay removed. As an overlay source the strip supplies its
+actual drawing.
+
+The linked measurement uses Joint's unbroken linear numeric mapping and
+direction. Reject conflicting directions, incompatible transforms and unequal
+explicit windows. Prefer a common explicit window over the union of automatic
+extents. Include the child's effective window and training in Joint's Canvas
+range group for that axis. Send automatic clearance through Joint and, for
+`RangeShare::Ticks`, contribute tick policy on the common span. The statistic
+axis remains independent. Allocate the child's measured title, axes, guides
+and decoration bands around its plot area. Match both endpoints of Joint's
+measurement span. Scientific results, clipping, layout reports, projection
+and picking use the actual occurrence, including Canvas prefixes.
 
 Beeswarm visits categories semantically and points by original source order. Use
 radius containing full stroked glyph. Try zero, then same-category prior-point

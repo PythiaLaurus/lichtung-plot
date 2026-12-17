@@ -328,7 +328,7 @@ ordinary numeric-style contract. Non-portable callbacks fail Recipe extraction.
 | HorizontalBar, StackedHorizontalBar | Numeric / Category | None |
 | Heatmap | Category / Category | Continuous color labels, optional cell Values |
 | Matrix | Its own numeric cell axes, automatic or per-variable format | No public NumericX/Y/ContinuousColor or global format |
-| Marginal | Central Numeric / Numeric | Native KDE strips copy central positions without labels; a mounted Top formats its own axes |
+| Marginal | Central Numeric / Numeric | Native KDE strips copy central positions without labels; each mounted strip formats its own physical axes |
 | Beeswarm | Numeric / Category | Independent continuous color labels |
 | Waterfall | Numeric / ordered steps | Eligible base/terminal totals |
 | TextPanel | No scientific axes | Literal title/body only |

@@ -136,8 +136,10 @@ keeps `PlotKind::Marginal`. It supports erasure and Canvas placement but
 cannot become a native-only `kind::Marginal` or an infallibly editable
 `Drawing`. Only `kind::IntoDrawing` families admit that conversion.
 Its `source_rows`, `group` and `hue` return `Result<Self>`: a new
-binding synchronously regenerates the affected drawing and propagates its
-error. A clone retains its own declaration and child snapshot.
+binding synchronously regenerates every mounted strip and propagates a
+factory error at that edit. Top and Right may be mounted in either order.
+Replacing one drawing retains the other drawing and its occurrence identity.
+A clone retains its own declarations and child snapshots.
 
 ## Ownership And Preparation
 
