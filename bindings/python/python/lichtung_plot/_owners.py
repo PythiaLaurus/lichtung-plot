@@ -4448,11 +4448,15 @@ class Canvas:
     def range_group(
         self,
         axis: Literal["x", "y"] | AxisRef,
-        panels: Sequence[tuple[int, int] | str | PanelPath],
+        panels: Iterable[tuple[SupportsIndex, SupportsIndex] | str | PanelPath],
         *,
         mode: Literal["domain", "ticks"] = "domain",
     ) -> Canvas:
-        """Share the automatic axis domain (or domain and ticks) across direct grid anchors."""
+        """Share an axis domain across direct panels of this canvas.
+
+        A consistent explicit window takes precedence over automatic ranges.
+        With ``mode="ticks"``, panels also share tick positions and formatting.
+        """
         self._owner.range_group(axis, panels, mode=mode)
         return self
 

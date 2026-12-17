@@ -269,7 +269,7 @@ pub(crate) fn envelope_at_width(
     )
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct RailTrack {
     pub(crate) index: usize,
     pub(crate) side: AxisSide,
@@ -277,9 +277,95 @@ pub(crate) struct RailTrack {
     pub(crate) track: PixelRect,
 }
 
+#[derive(Debug)]
 pub(crate) struct RailSplit {
     pub(crate) content: PixelRect,
     pub(crate) tracks: Vec<RailTrack>,
+}
+
+#[derive(Debug)]
+pub(crate) struct PlotRailLayout {
+    pub(crate) minimum: (f64, f64),
+    pub(crate) split: Option<RailSplit>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum CachedPlotRailLayout {
+    Measured(std::sync::Arc<PlotRailLayout>),
+    Miss(crate::layout::fit::FitFailure),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlotRailLayoutKey {
+    round: usize,
+    outer: [u64; 4],
+    ranges: Option<[(u64, u64); 2]>,
+    gutters: [u64; 4],
+}
+
+impl PlotRailLayoutKey {
+    pub(crate) fn new(
+        round: usize,
+        outer: PixelRect,
+        ranges: Option<[(f64, f64); 2]>,
+        gutters: [f64; 4],
+    ) -> Self {
+        Self {
+            round,
+            outer: [
+                outer.x0.to_bits(),
+                outer.x1.to_bits(),
+                outer.y0.to_bits(),
+                outer.y1.to_bits(),
+            ],
+            ranges: ranges
+                .map(|ranges| ranges.map(|(lower, upper)| (lower.to_bits(), upper.to_bits()))),
+            gutters: gutters.map(f64::to_bits),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct PlotRailLayoutCache {
+    entries: std::sync::Mutex<Vec<(PlotRailLayoutKey, std::sync::Arc<CachedPlotRailLayout>)>>,
+}
+
+impl PlotRailLayoutCache {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        key: PlotRailLayoutKey,
+        build: impl FnOnce() -> std::result::Result<CachedPlotRailLayout, Error>,
+    ) -> std::result::Result<std::sync::Arc<CachedPlotRailLayout>, Error> {
+        crate::operation::check()?;
+        {
+            let entries = self.entries.lock().map_err(|_| {
+                Error::Render("Plot rail layout cache synchronization failed".into())
+            })?;
+            if let Some((_, cached)) = entries.iter().find(|(cached, _)| *cached == key) {
+                return Ok(std::sync::Arc::clone(cached));
+            }
+        }
+        let outcome = build()?;
+        crate::operation::check()?;
+        let stored = crate::data::source::source_arc(outcome)?;
+        let mut entries = self
+            .entries
+            .lock()
+            .map_err(|_| Error::Render("Plot rail layout cache synchronization failed".into()))?;
+        if let Some((_, cached)) = entries.iter().find(|(cached, _)| *cached == key) {
+            return Ok(std::sync::Arc::clone(cached));
+        }
+        entries.retain(|(cached, _)| cached.round == key.round);
+        entries.try_reserve(1).map_err(|error| {
+            Error::Render(format!("Plot rail layout cache reservation failed: {error}").into())
+        })?;
+        entries.push((key, std::sync::Arc::clone(&stored)));
+        Ok(stored)
+    }
 }
 
 fn zero_quanta(len: usize, label: &str) -> Result<Vec<i64>> {

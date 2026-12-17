@@ -238,7 +238,11 @@ impl AxisSource {
             if !self.major_labels(theme) {
                 return Ok(());
             }
-            let Some(exact_labels) = Self::borrowed_secondary_labels(options)? else {
+            let Some(exact_labels) = Self::borrowed_secondary_labels(supplier.secondary_ticks(
+                &self.borrowed_ref().expect("borrowed secondary").axis,
+                options,
+            ))?
+            else {
                 return Ok(());
             };
             let role = theme.tick_text_appearance(self.orientation());
@@ -569,7 +573,12 @@ impl AxisSource {
             return Ok(intrinsic);
         }
         if let Some(secondary) = self.borrowed_secondary(supplier)? {
-            return self.borrowed_secondary_intrinsics(theme, secondary.as_ref(), root_request);
+            return self.borrowed_secondary_intrinsics(
+                theme,
+                supplier,
+                secondary.as_ref(),
+                root_request,
+            );
         }
         let vertical = !self.side.is_horizontal();
         let role = theme.tick_text_appearance(self.orientation());
@@ -645,6 +654,7 @@ impl AxisSource {
     fn borrowed_secondary_intrinsics(
         &self,
         theme: &TextRequestContext<'_, '_>,
+        supplier: &PlotRegistration<'_>,
         secondary: &crate::coordinates::SecondaryAxis,
         root_request: crate::layout::RootRequest,
     ) -> Result<AxisIntrinsics> {
@@ -666,7 +676,11 @@ impl AxisSource {
             hard = Axis::title_minimum(theme, title, vertical)?.max(hard);
         }
         let major_labels = self.major_labels(theme);
-        let exact_labels = Self::borrowed_secondary_labels(options)?;
+        let ticks = supplier.secondary_ticks(
+            &self.borrowed_ref().expect("borrowed secondary").axis,
+            options,
+        );
+        let exact_labels = Self::borrowed_secondary_labels(ticks)?;
         let has_exact = exact_labels.is_some();
         if major_labels && has_exact {
             hard = hard.max(Axis::exact_minimum(
@@ -719,7 +733,7 @@ impl AxisSource {
                     explanation: None,
                     title,
                     fixed_labels: has_exact,
-                    has_minor_format: options.minor_ticks.get_format().is_some(),
+                    has_minor_format: ticks.minor_ticks.get_format().is_some(),
                 },
             )?;
         } else {

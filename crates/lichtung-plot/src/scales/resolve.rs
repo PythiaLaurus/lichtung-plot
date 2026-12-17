@@ -1546,8 +1546,8 @@ pub(crate) fn validate_primary_ticks_compatible(
     axis_label: &str,
     a: &AuthoredAxisSpec,
     b: &AuthoredAxisSpec,
-    zone_a: Option<&str>,
-    zone_b: Option<&str>,
+    zone_a: Option<&crate::data::TimeZone>,
+    zone_b: Option<&crate::data::TimeZone>,
 ) -> Result<()> {
     if a.scale != b.scale {
         return Err(Error::Data(
@@ -1567,54 +1567,6 @@ pub(crate) fn validate_primary_ticks_compatible(
         return Err(Error::Data(
             format!(
                 "canvas {axis_label}-range group with mode='ticks' requires identical direction"
-            )
-            .into(),
-        ));
-    }
-    if a.exact_ticks != b.exact_ticks {
-        return Err(Error::Data(
-            format!(
-                "canvas {axis_label}-range group with mode='ticks' has incompatible exact tick sources"
-            )
-            .into(),
-        ));
-    }
-    if a.temporal_exact_ticks != b.temporal_exact_ticks {
-        return Err(Error::Data(
-            format!(
-                "canvas {axis_label}-range group with mode='ticks' has incompatible exact temporal tick sources"
-            )
-            .into(),
-        ));
-    }
-    if a.generation != b.generation {
-        return Err(Error::Data(
-            format!(
-                "canvas {axis_label}-range group with mode='ticks' requires compatible tick generation policies"
-            )
-            .into(),
-        ));
-    }
-    if a.time_generation != b.time_generation {
-        return Err(Error::Data(
-            format!(
-                "canvas {axis_label}-range group with mode='ticks' requires compatible temporal tick policies"
-            )
-            .into(),
-        ));
-    }
-    if a.format != b.format {
-        return Err(Error::Data(
-            format!(
-                "canvas {axis_label}-range group with mode='ticks' requires compatible tick formats"
-            )
-            .into(),
-        ));
-    }
-    if a.minor_ticks != b.minor_ticks {
-        return Err(Error::Data(
-            format!(
-                "canvas {axis_label}-range group with mode='ticks' requires compatible minor tick settings"
             )
             .into(),
         ));
@@ -1640,27 +1592,11 @@ pub(crate) fn validate_secondary_axes_compatible(
         (SecondaryAxisKind::Independent, SecondaryAxisKind::Independent) => {
             let oa = a.get_options();
             let ob = b.get_options();
-            if oa.scale != ob.scale {
+            if share_ticks && oa.scale != ob.scale {
                 return Err(Error::Data(
-                    "canvas secondary range group requires identical scales on independent secondary axes"
+                    "canvas secondary range group with mode='ticks' requires identical scales on independent secondary axes"
                         .into(),
                 ));
-            }
-            check_optional_unit_compat(
-                oa.result_unit.as_deref(),
-                ob.result_unit.as_deref(),
-                "canvas secondary range group",
-            )?;
-            if let (Some(wa), Some(wb)) = (oa.window, ob.window) {
-                if !pair_numeric_eq(wa, wb) {
-                    return Err(Error::Data(
-                        format!(
-                            "canvas secondary range group declares conflicting explicit windows ({}, {}) and ({}, {})",
-                            wa.0, wa.1, wb.0, wb.1
-                        )
-                        .into(),
-                    ));
-                }
             }
             if share_ticks {
                 validate_secondary_options_ticks(oa, ob)?;
@@ -1676,11 +1612,6 @@ pub(crate) fn validate_secondary_axes_compatible(
             }
             let oa = a.get_options();
             let ob = b.get_options();
-            check_optional_unit_compat(
-                oa.result_unit.as_deref(),
-                ob.result_unit.as_deref(),
-                "canvas secondary range group",
-            )?;
             if share_ticks {
                 validate_secondary_options_ticks(oa, ob)?;
             }
@@ -1702,42 +1633,6 @@ fn validate_secondary_options_ticks(a: &AxisOptions, b: &AxisOptions) -> Result<
     if a.reversed != b.reversed {
         return Err(Error::Data(
             "canvas secondary range group with mode='ticks' requires identical direction".into(),
-        ));
-    }
-    if a.exact_ticks != b.exact_ticks || a.inherited_ticks != b.inherited_ticks {
-        return Err(Error::Data(
-            "canvas secondary range group with mode='ticks' has incompatible exact tick sources"
-                .into(),
-        ));
-    }
-    if a.temporal_exact_ticks != b.temporal_exact_ticks {
-        return Err(Error::Data(
-            "canvas secondary range group with mode='ticks' has incompatible exact temporal tick sources"
-                .into(),
-        ));
-    }
-    if a.time_generation != b.time_generation {
-        return Err(Error::Data(
-            "canvas secondary range group with mode='ticks' requires compatible temporal tick policies"
-                .into(),
-        ));
-    }
-    if a.generation != b.generation {
-        return Err(Error::Data(
-            "canvas secondary range group with mode='ticks' requires compatible tick generation policies"
-                .into(),
-        ));
-    }
-    if a.format != b.format {
-        return Err(Error::Data(
-            "canvas secondary range group with mode='ticks' requires compatible tick formats"
-                .into(),
-        ));
-    }
-    if a.minor_ticks != b.minor_ticks {
-        return Err(Error::Data(
-            "canvas secondary range group with mode='ticks' requires compatible minor tick settings"
-                .into(),
         ));
     }
     if a.result_unit != b.result_unit {

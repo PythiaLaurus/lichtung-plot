@@ -624,7 +624,12 @@ pub(crate) fn validate_borrowed_secondary_axis(
         }
     }
     if let Some(minor_label) = minor_label {
-        if is_temporal || !options.minor_ticks.is_enabled() {
+        if is_temporal
+            || !registered
+                .secondary_ticks(&reference, options)
+                .minor_ticks
+                .is_enabled()
+        {
             return Err(fail(&format!(
                 "{minor_label} requires enabled minor ticks on a numeric source axis"
             )));

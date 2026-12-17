@@ -133,12 +133,14 @@ impl Projection {
 
     pub(crate) fn with_axis_span(&self, horizontal: bool, span: f64) -> Self {
         let mut cloned = self.clone();
+        // A shared view has no member offset: (offset + span) - offset
+        // would round differently in unequal or aspect-constrained panels.
         let (x0, x1, y0, y1) = cloned.pixel_box;
         let clamped = span.max(1.0);
         cloned.pixel_box = if horizontal {
-            (x0, x0 + clamped, y0, y1)
+            (0.0, clamped, y0, y1)
         } else {
-            (x0, x1, y0, y0 + clamped)
+            (x0, x1, 0.0, clamped)
         };
         if let Some(t) = &cloned.transforms {
             let mut updated = (**t).clone();

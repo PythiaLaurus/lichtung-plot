@@ -362,6 +362,7 @@ pub(crate) struct PlotRegistration<'src> {
     pub(crate) guide: GuideContribution,
     pub(crate) scientific_overlays:
         Vec<crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'src>>,
+    pub(crate) shared_secondary_ranges: crate::orchestrator::root::CanvasSecondaryRangeList,
     pub(crate) secondary_auto_ranges:
         std::collections::HashMap<crate::coordinates::AxisRef, (f64, f64)>,
     pub(crate) secondary_temporal: std::collections::HashMap<
@@ -576,6 +577,9 @@ impl<'src> PlotRegistration<'src> {
         if let Some([x_window, y_window]) = &self.fixed_raw_windows {
             return [Some(x_window), Some(y_window)];
         }
+        if let Some(axes) = self.axes.coordinate() {
+            return [0, 1].map(|side| axes.axis(self.source, side).raw_window());
+        }
         [self.source.x_axis_spec(), self.source.y_axis_spec()].map(|axis| axis.window.as_ref())
     }
 
@@ -638,6 +642,7 @@ pub(crate) struct PlotRegistrationBuild<'src> {
     pub(crate) guide: Option<GuideContribution>,
     pub(crate) scientific_overlays:
         Vec<crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'src>>,
+    pub(crate) shared_secondary_ranges: crate::orchestrator::root::CanvasSecondaryRangeList,
     pub(crate) secondary_auto_ranges:
         std::collections::HashMap<crate::coordinates::AxisRef, (f64, f64)>,
     pub(crate) secondary_temporal: std::collections::HashMap<
@@ -741,6 +746,7 @@ impl<'src> PlotRegistryBuilder<'src> {
             axes: None,
             guide: None,
             scientific_overlays: Vec::new(),
+            shared_secondary_ranges: std::collections::HashMap::new(),
             secondary_auto_ranges: std::collections::HashMap::new(),
             secondary_temporal: std::collections::HashMap::new(),
         });
@@ -785,6 +791,7 @@ impl<'src> PlotRegistryBuilder<'src> {
                     .guide
                     .expect("completed occurrence guide contribution"),
                 scientific_overlays: panel.scientific_overlays,
+                shared_secondary_ranges: panel.shared_secondary_ranges,
                 secondary_auto_ranges: panel.secondary_auto_ranges,
                 secondary_temporal: panel.secondary_temporal,
                 fixed_raw_windows: None,

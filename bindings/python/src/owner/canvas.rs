@@ -2489,7 +2489,7 @@ impl PyCanvasOwner {
     fn range_group(
         slf: &Bound<'_, Self>,
         axis: &Bound<'_, PyAny>,
-        panels: Vec<Bound<'_, PyAny>>,
+        panels: &Bound<'_, PyAny>,
         mode: &str,
     ) -> PyResult<()> {
         let axis = crate::values::numeric::coords::extract_axis_ref(axis)?;
@@ -2498,11 +2498,18 @@ impl PyCanvasOwner {
                 "range_group mode must be 'domain' or 'ticks'; got {mode:?}"
             ))
         })?;
-        let panels = panels
-            .into_iter()
-            .map(|panel| values::data::access::panel_selector(&panel))
-            .collect::<PyResult<Vec<_>>>()?;
-        Self::update(slf, |canvas| canvas.range_group_with(axis, share, panels))
+        if panels.is_instance_of::<PyString>()
+            || panels.is_instance_of::<PyBytes>()
+            || panels.is_instance_of::<PyByteArray>()
+        {
+            return Err(PyTypeError::new_err(
+                "range_group panels must be an iterable of panel selectors, not a string or bytes",
+            ));
+        }
+        let panels = panel_batch(panels, values::data::access::panel_selector)?;
+        Self::edit_in_place(slf, |canvas| {
+            canvas.declare_range_group(axis, share, panels)
+        })
     }
 
     #[pyo3(signature = (channel, panels, *, mode="full"))]
@@ -2584,9 +2591,13 @@ impl PyCanvasOwner {
         let parsed = axis
             .map(crate::values::numeric::coords::extract_axis_ref)
             .transpose()?;
-        Self::update(slf, |canvas| match parsed {
-            Some(ref ax) => Ok(canvas.clear_range_group(ax)),
-            None => Ok(canvas.clear_range_groups()),
+        Self::edit_in_place(slf, |canvas| {
+            if let Some(ref ax) = parsed {
+                canvas.clear_range_group_in_place(ax)
+            } else {
+                canvas.clear_range_groups_in_place();
+                Ok(())
+            }
         })
     }
 

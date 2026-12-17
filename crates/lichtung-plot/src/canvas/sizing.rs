@@ -492,12 +492,15 @@ pub(super) fn axis_inputs(
     registered: &PlotRegistration<'_>,
     round: &FeedbackRound,
     initial_sizing: bool,
-) -> (
-    [(f64, f64); 2],
-    [crate::layout::RangeProvenance; 2],
-    Option<(f64, f64)>,
-) {
-    use crate::layout::RangeProvenance::{Automatic, Configured, Shared};
+) -> Result<
+    (
+        [(f64, f64); 2],
+        [crate::layout::RangeProvenance; 2],
+        Option<(f64, f64)>,
+    ),
+    Error,
+> {
+    use crate::layout::RangeProvenance::{Automatic, Configured};
     let source = registered.source;
     let authored = [source.x_axis_spec(), source.y_axis_spec()];
     let base = registered.axes.ranges();
@@ -514,30 +517,17 @@ pub(super) fn axis_inputs(
         }
     });
     let mut resolved_x = None;
+    let topology = root.canvas_topology();
+    let slot = registered.scope.id.slot;
     let mut grouped = false;
-    for group in &root.canvas_topology().range_groups {
-        if !group.contains(&registered.scope.id) {
-            continue;
-        }
-        if registered.axes.sources()[0].temporal.is_some() {
-            ranges[0] = base[0];
-            if authored[0].window.is_none() && authored[0].temporal_window.is_none() {
-                provenance[0] = Shared;
-            }
-            grouped = true;
-            continue;
-        }
-        let mut shared: Option<(f64, f64)> = None;
-        for id in group {
-            let member = &root.plots[id.slot];
-            let base = member.axes.ranges()[0];
-            let range = round
-                .feedback_domain(&member.scope.address, FeedbackKind::AutomaticDomainX)
-                .map_or(base, |range| (base.0.min(range.0), base.1.max(range.1)));
-            shared =
-                Some(shared.map_or(range, |prior| (prior.0.min(range.0), prior.1.max(range.1))));
-        }
-        let shared = shared.expect("validated nonempty shared x group");
+    if let Some(&group_index) = topology.x_group_index_by_slot.get(&slot) {
+        let cached = topology.x_group_domains.lock().map_err(|_| {
+            Error::Render("Canvas shared x domain cache synchronization failed".into())
+        })?;
+        let shared = cached
+            .get(group_index)
+            .ok_or_else(|| Error::Render("Canvas shared x domain cache is missing".into()))?
+            .unwrap_or(base[0]);
         if source.kind() == crate::plots::PlotKind::Forest
             && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10
         {
@@ -548,9 +538,7 @@ pub(super) fn axis_inputs(
         } else {
             ranges[0] = shared;
         }
-        if authored[0].window.is_none() && authored[0].temporal_window.is_none() {
-            provenance[0] = Shared;
-        }
+        provenance[0] = registered.axes.sources()[0].base_provenance;
         grouped = true;
     }
     if !grouped {
@@ -561,29 +549,16 @@ pub(super) fn axis_inputs(
         }
     }
     let mut grouped_y = false;
-    for group in &root.canvas_topology().y_range_groups {
-        if !group.contains(&registered.scope.id) {
-            continue;
-        }
-        if registered.axes.sources()[1].temporal.is_some() {
-            ranges[1] = base[1];
-        } else {
-            let mut shared: Option<(f64, f64)> = None;
-            for id in group {
-                let member = &root.plots[id.slot];
-                let mb = member.axes.ranges()[1];
-                let r = round
-                    .feedback_domain(&member.scope.address, FeedbackKind::AutomaticDomainY)
-                    .map_or(mb, |range| (mb.0.min(range.0), mb.1.max(range.1)));
-                shared = Some(shared.map_or(r, |prior| (prior.0.min(r.0), prior.1.max(r.1))));
-            }
-            if let Some(s) = shared {
-                ranges[1] = s;
-            }
-        }
-        if authored[1].window.is_none() && authored[1].temporal_window.is_none() {
-            provenance[1] = Shared;
-        }
+    if let Some(&group_index) = topology.y_group_index_by_slot.get(&slot) {
+        let cached = topology.y_group_domains.lock().map_err(|_| {
+            Error::Render("Canvas shared y domain cache synchronization failed".into())
+        })?;
+        let shared = cached
+            .get(group_index)
+            .ok_or_else(|| Error::Render("Canvas shared y domain cache is missing".into()))?
+            .unwrap_or(base[1]);
+        ranges[1] = shared;
+        provenance[1] = registered.axes.sources()[1].base_provenance;
         grouped_y = true;
     }
     if !grouped_y {
@@ -593,7 +568,7 @@ pub(super) fn axis_inputs(
             ranges[1] = range;
         }
     }
-    (ranges, provenance, resolved_x)
+    Ok((ranges, provenance, resolved_x))
 }
 
 pub(super) fn grid_gutters(
@@ -918,6 +893,7 @@ fn nested_minimum_direct(
     let source = scope.canvas();
     let request = scope.request();
     let theme = &request;
+    source.coordinate_domains(scope, round)?;
     let fit_scope = FitScope::new(&scope.prefix_address(), 0);
     let tracks_min = fit::measured(super::tracks::minimum(
         &source.placements,

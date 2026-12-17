@@ -18,6 +18,9 @@ use crate::numeric::source::{
     format_axis_tick_set, format_minor_axis_ticks, AxisRequest, NumericBinding,
 };
 use crate::orchestrator::registration::PlotRegistration;
+use crate::orchestrator::shared_ticks::{
+    SecondaryTickPlan as GeneratedSecondaryTicks, SharedMinorPlan, SharedMinorView, SharedTickView,
+};
 use crate::render::backend::{
     with_clip, Backend, FillStyle, GradientStop, LineStyle, PlacedText, PlannedTextPlacement,
     Point2D, PointStyle, TextAnchor,
@@ -917,7 +920,10 @@ impl CoordinateExtrasSnapshot {
         request: &TextRequestContext<'_, '_>,
         scope: &fit::FitScope,
         binding: NumericBinding<'_>,
-        shared_secondary: &std::collections::HashMap<AxisRef, ((f64, f64), Option<f64>)>,
+        shared_secondary: &std::collections::HashMap<
+            AxisRef,
+            crate::orchestrator::assignment::SharedSecondaryRange,
+        >,
         original_facet: Option<&FacetCell>,
         panel_path: &PanelPath,
         geometry: &mut GeometrySnapshot,
@@ -1613,15 +1619,6 @@ fn emit_overlay_grid(
 // Filtered display positions and labels, plus their complete numeric source and slots.
 type MajorTicks = (Vec<f64>, Vec<String>, Option<Arc<FormattedSet>>);
 
-struct GeneratedSecondaryTicks {
-    positions: Vec<f64>,
-    labels: Vec<String>,
-    numeric: Option<Arc<FormattedSet>>,
-    operands: Vec<crate::numeric::operand::Operand>,
-    source_indices: Vec<usize>,
-    source: crate::layout::TickSource,
-}
-
 fn numeric_source_index(set: &FormattedSet, position: usize, fallback: usize) -> usize {
     set.context
         .as_deref()
@@ -2282,7 +2279,10 @@ fn emit_secondary_axis(
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
-    shared_secondary: &std::collections::HashMap<AxisRef, ((f64, f64), Option<f64>)>,
+    shared_secondary: &std::collections::HashMap<
+        AxisRef,
+        crate::orchestrator::assignment::SharedSecondaryRange,
+    >,
     original_facet: Option<&FacetCell>,
     panel_path: &PanelPath,
     spine_color: Color,
@@ -2311,10 +2311,10 @@ fn emit_secondary_axis(
         .borrowed_secondary_axes
         .contains(&(sec.side(), axis_index))
         && binding.operation.pick_collector.is_some();
-    let shared_sec = shared_secondary
-        .get(&sec_axis_ref)
-        .copied()
-        .or_else(|| source.shared_secondary_range(&sec_axis_ref));
+    let shared_entry = shared_secondary.get(&sec_axis_ref);
+    let shared_sec = shared_entry.map(|entry| (entry.range, entry.tick_span));
+    let shared_group = shared_entry.and_then(|entry| entry.tick_group.as_ref());
+    let tick_opts = shared_group.map_or(opts, |group| group.policy.secondary());
 
     // Determine secondary value range, effective spacing scale, and provenance.
     let mut independent_scaled_range = None;
@@ -2405,20 +2405,8 @@ fn emit_secondary_axis(
     };
 
     let ctx_name = format!("secondary axis {:?}[{axis_index}]", sec.side());
-    if let Some(exact) = &opts.exact_ticks {
-        crate::coordinates::secondary::validate_exact_numeric_ticks(exact, sec_range, &ctx_name)?;
-        if let SecondaryAxisKind::Converted(transform) = sec.kind() {
-            let vals: Vec<f64> = exact.iter().map(|t| t.position).collect();
-            transform.validate_inverse_points(&vals)?;
-        }
-    }
-
-    if let Some(ticks) = &opts.inherited_ticks {
-        crate::layout::Axis::validate_ticks(ticks, sec_range, &ctx_name)?;
-        if let SecondaryAxisKind::Converted(transform) = sec.kind() {
-            let vals: Vec<f64> = ticks.iter().map(|t| t.position).collect();
-            transform.validate_inverse_points(&vals)?;
-        }
+    if shared_entry.is_none() {
+        sec.validate_numeric_ticks(sec_range, &ctx_name)?;
     }
     let temporal_axis: Option<&crate::coordinates::time::PreparedTemporalAxis> =
         if matches!(sec.kind(), SecondaryAxisKind::Independent) {
@@ -2426,13 +2414,13 @@ fn emit_secondary_axis(
         } else {
             None
         };
-    let minor_supported = temporal_axis.is_none() && opts.minor_ticks.is_enabled();
-    let minor_has_format = opts.minor_ticks.get_format().is_some();
-    let authored = if let Some(ticks) = &opts.inherited_ticks {
+    let minor_supported = temporal_axis.is_none() && tick_opts.minor_ticks.is_enabled();
+    let minor_has_format = tick_opts.minor_ticks.get_format().is_some();
+    let authored = if let Some(ticks) = &tick_opts.inherited_ticks {
         Some(crate::data::source::collect_source(
             ticks.iter().map(crate::layout::DisplayTick::try_copy),
         )?)
-    } else if let Some(exact) = opts.temporal_exact_ticks.as_deref() {
+    } else if let Some(exact) = tick_opts.temporal_exact_ticks.as_deref() {
         let temp = temporal_axis.ok_or_else(|| {
             Error::Data(format!("{ctx_name}: exact temporal ticks require a temporal axis").into())
         })?;
@@ -2599,8 +2587,20 @@ fn emit_secondary_axis(
             (y1 - y0).abs()
         }
     });
+    let shared_view = shared_group.map(|_| {
+        SharedTickView::new(
+            crate::orchestrator::registration::DisplayExtent {
+                lower: sec_range.0,
+                upper: sec_range.1,
+            },
+            provenance,
+            eff_span,
+            true,
+            temporal_axis,
+        )
+    });
     if temporal_axis.is_none()
-        && opts
+        && tick_opts
             .time_generation
             .as_ref()
             .is_some_and(crate::coordinates::TimeTicks::uses_concise)
@@ -2701,10 +2701,10 @@ fn emit_secondary_axis(
         explicit_ticks = true;
         let positions =
             crate::data::source::collect_source(ticks.iter().map(|tick| Ok(tick.position)))?;
-        let exact_temporal = opts
+        let exact_temporal = tick_opts
             .inherited_ticks
             .is_none()
-            .then_some(opts.temporal_exact_ticks.as_deref())
+            .then_some(tick_opts.temporal_exact_ticks.as_deref())
             .flatten();
         crate::data::source::reserve_source(&mut captured_major, ticks.len())?;
         if capture_picking {
@@ -2774,7 +2774,7 @@ fn emit_secondary_axis(
             },
         )?;
         (positions, Vec::new(), None, None)
-    } else if let Some(exact) = &opts.exact_ticks {
+    } else if let Some(exact) = &tick_opts.exact_ticks {
         explicit_ticks = true;
         let positions = crate::data::source::collect_source(exact.iter().map(|t| Ok(t.position)))?;
         let labels = crate::data::source::collect_source(
@@ -2794,27 +2794,80 @@ fn emit_secondary_axis(
         (positions, labels, None, None)
     } else if let Some(temp) = &temporal_axis {
         tick_source = crate::layout::TickSource::temporal(
-            opts.time_generation
+            tick_opts
+                .time_generation
                 .as_ref()
                 .is_none_or(crate::coordinates::TimeTicks::automatic_locator),
         );
-        let (generated, values) = temp.generate_ticks_with_values(
-            sec_axis_ref.clone(),
-            binding,
-            eff_span,
-            sec_range,
-            opts.time_generation.as_ref(),
-            capture_picking,
-            Some(
-                |candidate: &crate::coordinates::time::GeneratedTemporalTicks| match place_time(
-                    candidate, eff_span, None,
-                ) {
-                    Ok(_) => Ok(true),
-                    Err(fit::PlanError::Fit(_)) => Ok(false),
-                    Err(fit::PlanError::Fatal(error)) => Err(error),
+        let generate_temporal = |binding: NumericBinding<'_>,
+                                 capture_values: bool|
+         -> Result<(
+            crate::coordinates::time::GeneratedTemporalTicks,
+            Vec<crate::coordinates::AxisValue>,
+        )> {
+            temp.generate_ticks_with_values(
+                sec_axis_ref.clone(),
+                binding,
+                eff_span,
+                sec_range,
+                tick_opts.time_generation.as_ref(),
+                capture_values,
+                Some(
+                    |candidate: &crate::coordinates::time::GeneratedTemporalTicks| match place_time(
+                        candidate, eff_span, None,
+                    ) {
+                        Ok(_) => Ok(true),
+                        Err(fit::PlanError::Fit(_)) => Ok(false),
+                        Err(fit::PlanError::Fatal(error)) => Err(error),
+                    },
+                ),
+            )
+        };
+        let (generated, values) = if let (Some(group), Some(view)) = (shared_group, shared_view) {
+            let operation = binding.operation;
+            let (plan, values) = group.major.resolve(
+                &group.owner,
+                view,
+                |owner| -> std::result::Result<
+                    (
+                        crate::layout::NumericTickPlan,
+                        Vec<crate::coordinates::AxisValue>,
+                    ),
+                    fit::PlanError,
+                > {
+                    let shared =
+                        NumericBinding::shared(&operation.root_identity(), operation, owner)
+                            .map_err(fit::PlanError::Fatal)?;
+                    let (generated, values) =
+                        generate_temporal(shared, true).map_err(fit::PlanError::Fatal)?;
+                    let source = crate::layout::TickSource::temporal(
+                        tick_opts
+                            .time_generation
+                            .as_ref()
+                            .is_none_or(crate::coordinates::TimeTicks::automatic_locator),
+                    );
+                    Ok((
+                        crate::layout::NumericTickPlan {
+                            ticks: generated.ticks,
+                            source,
+                            numeric: None,
+                            unlabelled: None,
+                            temporal_context: generated.context_note,
+                        },
+                        values,
+                    ))
                 },
-            ),
-        )?;
+            )?;
+            (
+                crate::coordinates::time::GeneratedTemporalTicks {
+                    ticks: plan.ticks,
+                    context_note: plan.temporal_context,
+                },
+                values,
+            )
+        } else {
+            generate_temporal(binding, capture_picking)?
+        };
         let mut slots = Vec::new();
         crate::data::source::reserve_source(&mut slots, generated.ticks.len())?;
         let placed = place_time(&generated, edge_hi - edge_lo, Some(&mut slots))
@@ -2871,22 +2924,52 @@ fn emit_secondary_axis(
             generated.context_note,
         )
     } else {
-        let generated = generate_major_ticks_for_axis(
-            &sec_axis_ref,
-            NumericRole::SecondaryAxis,
-            sec_range,
-            &scale_used,
-            &opts.generation,
-            opts.format.as_deref(),
-            &opts.breaks,
-            provenance,
-            eff_span,
-            horiz,
-            capture_picking,
-            request,
-            scope,
-            binding,
-        )?;
+        let generated = if let (Some(group), Some(view)) = (shared_group, shared_view) {
+            let operation = binding.operation;
+            group.secondary.resolve(
+                &group.owner,
+                view,
+                |owner| -> std::result::Result<GeneratedSecondaryTicks, fit::PlanError> {
+                    let shared =
+                        NumericBinding::shared(&operation.root_identity(), operation, owner)
+                            .map_err(fit::PlanError::Fatal)?;
+                    generate_major_ticks_for_axis(
+                        &sec_axis_ref,
+                        NumericRole::SecondaryAxis,
+                        sec_range,
+                        &scale_used,
+                        &tick_opts.generation,
+                        tick_opts.format.as_deref(),
+                        &opts.breaks,
+                        provenance,
+                        eff_span,
+                        horiz,
+                        true,
+                        request,
+                        scope,
+                        shared,
+                    )
+                    .map_err(fit::PlanError::Fatal)
+                },
+            )?
+        } else {
+            generate_major_ticks_for_axis(
+                &sec_axis_ref,
+                NumericRole::SecondaryAxis,
+                sec_range,
+                &scale_used,
+                &tick_opts.generation,
+                tick_opts.format.as_deref(),
+                &opts.breaks,
+                provenance,
+                eff_span,
+                horiz,
+                capture_picking,
+                request,
+                scope,
+                binding,
+            )?
+        };
         if let SecondaryAxisKind::Converted(transform) = sec.kind() {
             transform.validate_inverse_points(&generated.positions)?;
         }
@@ -2960,95 +3043,111 @@ fn emit_secondary_axis(
     let mut captured_minor_source_indices = Vec::new();
     let record_minor = temporal_axis.is_none();
     let record_minor_picking = capture_picking && temporal_axis.is_none();
-    if opts.minor_ticks.is_enabled() {
-        let generated =
-            opts.minor_ticks
-                .generate(&positions, sec_range, &scale_used, &opts.breaks)?;
-        let mpos = generated.positions;
-        if let SecondaryAxisKind::Converted(transform) = sec.kind() {
-            transform.validate_inverse_points(&mpos)?;
-        }
-        let (minor_operands, minor_source_indices, mlabs): (
-            Vec<crate::numeric::operand::Operand>,
-            Vec<usize>,
-            Vec<String>,
-        ) = if opts.minor_ticks.labels_visible() {
-            if let Some(mfmt) = opts.minor_ticks.get_format() {
-                let set = format_minor_axis_ticks(
-                    binding,
-                    &sec_axis_ref,
-                    DomainInfo::axis(sec_range, scale_used.clone(), provenance, Some(sec_range)),
-                    mfmt,
-                    &mpos,
-                    generated.source_indices.as_deref(),
-                )?;
-                set.admit_explanation(request, &titles::role(theme, generated_time)?)?;
-                let labels = set.copy_labels()?;
-                let operands = if record_minor_picking {
-                    crate::data::source::collect_source(set.members.iter().cloned().map(Ok))?
+    if tick_opts.minor_ticks.is_enabled() {
+        let generate_minor = |binding: NumericBinding<'_>| -> Result<SharedMinorPlan> {
+            let generated =
+                tick_opts
+                    .minor_ticks
+                    .generate(&positions, sec_range, &scale_used, &opts.breaks)?;
+            let mpos = generated.positions;
+            if let SecondaryAxisKind::Converted(transform) = sec.kind() {
+                transform.validate_inverse_points(&mpos)?;
+            }
+            let (labels, numeric): (Vec<String>, Option<Arc<FormattedSet>>) =
+                if tick_opts.minor_ticks.labels_visible() {
+                    if let Some(mfmt) = tick_opts.minor_ticks.get_format() {
+                        let set = format_minor_axis_ticks(
+                            binding,
+                            &sec_axis_ref,
+                            DomainInfo::axis(
+                                sec_range,
+                                scale_used.clone(),
+                                provenance,
+                                Some(sec_range),
+                            ),
+                            mfmt,
+                            &mpos,
+                            generated.source_indices.as_deref(),
+                        )?;
+                        set.admit_explanation(request, &titles::role(theme, generated_time)?)?;
+                        let labels = set.copy_labels()?;
+                        let numeric = Some(crate::data::source::source_arc(set)?);
+                        (labels, numeric)
+                    } else {
+                        let labels = crate::data::source::collect_source(
+                            mpos.iter()
+                                .map(|&v| crate::layout::panel::format_label(v, false, false, 0)),
+                        )?;
+                        (labels, None)
+                    }
                 } else {
-                    Vec::new()
+                    (
+                        crate::data::source::collect_source(
+                            (0..mpos.len()).map(|_| Ok(String::new())),
+                        )?,
+                        None,
+                    )
                 };
-                let source_indices = if record_minor_picking {
-                    let fallback = generated.source_indices.as_deref();
+            Ok(SharedMinorPlan {
+                positions: mpos,
+                labels,
+                numeric,
+                source_indices: generated.source_indices,
+            })
+        };
+        let plan = if let (Some(group), Some(view)) = (shared_group, shared_view) {
+            let operation = binding.operation;
+            group.minor.resolve(
+                &group.owner,
+                SharedMinorView::new(view, true, tick_opts.minor_ticks.labels_visible()),
+                |owner| -> std::result::Result<SharedMinorPlan, fit::PlanError> {
+                    let shared =
+                        NumericBinding::shared(&operation.root_identity(), operation, owner)
+                            .map_err(fit::PlanError::Fatal)?;
+                    generate_minor(shared).map_err(fit::PlanError::Fatal)
+                },
+            )?
+        } else {
+            generate_minor(binding)?
+        };
+        let mpos = plan.positions;
+        let mlabs = plan.labels;
+        minor_numeric = plan.numeric;
+        let minor_source_indices_base = plan.source_indices;
+        if let Some(set) = &minor_numeric {
+            if tick_opts.minor_ticks.labels_visible() {
+                set.admit_explanation(request, &titles::role(theme, generated_time)?)?;
+            }
+        }
+        let (minor_operands, minor_source_indices): (Vec<_>, Vec<usize>) = if record_minor_picking {
+            if let Some(set) = &minor_numeric {
+                let operands =
+                    crate::data::source::collect_source(set.members.iter().cloned().map(Ok))?;
+                let fallback = minor_source_indices_base.as_deref();
+                let source_indices =
                     crate::data::source::collect_source((0..mpos.len()).map(|index| {
                         let fallback = fallback
                             .and_then(|values| values.get(index).copied())
                             .unwrap_or(index);
-                        Ok(numeric_source_index(&set, index, fallback))
-                    }))?
-                } else {
-                    Vec::new()
-                };
-                minor_numeric = Some(crate::data::source::source_arc(set)?);
-                (operands, source_indices, labels)
+                        Ok(numeric_source_index(set, index, fallback))
+                    }))?;
+                (operands, source_indices)
             } else {
-                let operands = if record_minor_picking {
-                    crate::data::source::collect_source(
-                        mpos.iter()
-                            .map(|&v| Ok(crate::numeric::operand::Operand::number(v, false))),
-                    )?
-                } else {
-                    Vec::new()
-                };
-                let source_indices = if record_minor_picking {
-                    crate::data::source::collect_source((0..mpos.len()).map(|index| {
-                        Ok(generated
-                            .source_indices
-                            .as_deref()
-                            .and_then(|values| values.get(index).copied())
-                            .unwrap_or(index))
-                    }))?
-                } else {
-                    Vec::new()
-                };
-                let labels = crate::data::source::collect_source(
-                    mpos.iter()
-                        .map(|&v| crate::layout::panel::format_label(v, false, false, 0)),
-                )?;
-                (operands, source_indices, labels)
-            }
-        } else {
-            let operands = if record_minor_picking {
-                crate::data::source::collect_source(
+                let operands = crate::data::source::collect_source(
                     mpos.iter()
                         .map(|&v| Ok(crate::numeric::operand::Operand::number(v, false))),
-                )?
-            } else {
-                Vec::new()
-            };
-            let source_indices = if record_minor_picking {
-                crate::data::source::collect_source((0..mpos.len()).map(|index| {
-                    Ok(generated
-                        .source_indices
-                        .as_deref()
-                        .and_then(|values| values.get(index).copied())
-                        .unwrap_or(index))
-                }))?
-            } else {
-                Vec::new()
-            };
-            (operands, source_indices, vec![String::new(); mpos.len()])
+                )?;
+                let fallback = minor_source_indices_base.as_deref();
+                let source_indices =
+                    crate::data::source::collect_source((0..mpos.len()).map(|index| {
+                        Ok(fallback
+                            .and_then(|values| values.get(index).copied())
+                            .unwrap_or(index))
+                    }))?;
+                (operands, source_indices)
+            }
+        } else {
+            (Vec::new(), Vec::new())
         };
         if record_minor {
             crate::data::source::reserve_source(&mut captured_minor, mpos.len())?;

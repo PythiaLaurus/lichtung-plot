@@ -337,6 +337,10 @@ impl FeedbackRound {
         Ok(())
     }
 
+    pub(crate) const fn ordinal(&self) -> usize {
+        self.ordinal
+    }
+
     pub(crate) fn attempt_ordinal(&self, address: &ComponentAddress) -> u32 {
         for (owner, _, ordinal) in &self.guide_trials {
             if owner == address {

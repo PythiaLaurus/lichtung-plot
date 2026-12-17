@@ -123,7 +123,7 @@ fn read_range_groups(item: &Item, canvas: &mut Canvas) -> Result<()> {
         let mode_str: String = field(fields, "mode", Some("domain".to_owned()))?;
         let share = crate::scales::RangeShare::parse(&mode_str)?;
         let paths: Vec<PanelPath> = field(fields, "panels", None)?;
-        *canvas = canvas.clone().range_group_with(axis, share, paths)?;
+        canvas.declare_range_group(axis, share, paths)?;
     }
     Ok(())
 }
@@ -345,14 +345,12 @@ impl Blueprint {
         for panel in &panels {
             let index = panel.footprint.row * canvas.columns + panel.footprint.column;
             let shared = canvas.category_labels == CanvasCategoryLabels::FirstColumnPerRow
+                || canvas.range_group_contains(index)
                 || canvas
-                    .x_range_groups
-                    .iter()
-                    .any(|group| group.contains(&index))
-                || canvas
-                    .extra_range_groups
-                    .iter()
-                    .any(|(_, _, group)| group.contains(&index));
+                    .range_groups
+                    .extra_members
+                    .values()
+                    .any(|group| group.contains(&index));
             if shared && !panel.source.permits_plot() {
                 return Err(invalid(format!(
                     "{}: shared scientific axes require Plot content",
@@ -895,7 +893,7 @@ impl Canvas {
                 }
             }
         }
-        if !self.x_range_groups.is_empty() || !self.extra_range_groups.is_empty() {
+        if !self.range_groups.x_groups.is_empty() || !self.range_groups.extra_groups.is_empty() {
             let encode_paths = |group: &[usize]| -> Value {
                 let paths = group
                     .iter()
@@ -911,8 +909,9 @@ impl Canvas {
                 paths.encode()
             };
             let mut groups = toml_edit::Array::new();
-            for (group, share) in self.x_range_groups.iter().zip(
-                self.x_range_shares
+            for (group, share) in self.range_groups.x_groups.iter().zip(
+                self.range_groups
+                    .x_shares
                     .iter()
                     .copied()
                     .chain(std::iter::repeat(crate::scales::RangeShare::Domain)),
@@ -923,7 +922,7 @@ impl Canvas {
                 f.insert("panels", encode_paths(group));
                 groups.push(Value::from(f));
             }
-            for (axis, share, group) in &self.extra_range_groups {
+            for (axis, share, group) in &self.range_groups.extra_groups {
                 let mut f = InlineTable::new();
                 f.insert("axis", axis.encode());
                 f.insert("mode", Value::from(share.as_str()));

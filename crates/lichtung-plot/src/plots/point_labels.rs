@@ -58,7 +58,7 @@ pub(crate) fn label_windows(
                 .filter(|s| s.side() == *side)
                 .nth(*index)
             {
-                let sec = host.source.effective_secondary_axis(
+                let sec = host.source.effective_secondary_axis_cow(
                     base,
                     *index,
                     host.scope.numeric_owner.original_facet.as_ref(),
@@ -67,15 +67,22 @@ pub(crate) fn label_windows(
                 if matches!(sec.kind(), SecondaryAxisKind::Independent) {
                     let options = sec.get_options();
                     *window = host
-                        .source
-                        .shared_secondary_range(axis)
-                        .map(|(range, _)| range)
+                        .shared_secondary_ranges
+                        .get(axis)
+                        .map(|entry| entry.range)
                         .or(options.window);
                     breaks.clone_from(&options.breaks);
                 }
             }
         }
-        if !filter[i] && assigned[i].is_none() {
+        if assigned[i].is_none()
+            && window.is_none()
+            && host.axes.coordinate().is_some_and(|axes| {
+                axes.sources()[i].base_provenance == crate::layout::RangeProvenance::Configured
+            })
+        {
+            *window = Some(host.axes.ranges()[i]);
+        } else if !filter[i] && assigned[i].is_none() {
             *window = None;
         } else if let Some(temporal) = &reg.scope.temporal_axes[i] {
             *window = Some(temporal.display_extent()?);

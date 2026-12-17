@@ -1513,6 +1513,49 @@ fn borrowed_independent_secondary_projects_true_nonlinear_scale() -> Result<()> 
 }
 
 #[test]
+fn frozen_secondary_band_reuses_minor_labels_inherited_from_a_range_peer() -> Result<()> {
+    use lichtung_plot::{
+        composition::Placement,
+        coordinates::{AxisSide, MinorTicks, SecondaryAxis, Ticks},
+        scales::RangeShare,
+        NumericFormat, NumericValues, Plot,
+    };
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    );
+    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let peer = SecondaryAxis::independent(AxisSide::Top);
+    let minor = MinorTicks::positions([25.])?.show_labels(true).format(Some(
+        NumericFormat::default().value_function(|_| Ok("shared-minor".into())),
+    ));
+    let authored = peer
+        .clone()
+        .limits(0., 100.)?
+        .generation(TickGeneration::function(|_| Ok(vec![10., 90.].into())))
+        .minor_ticks(minor);
+    let base = Canvas::grid(1, 2)?
+        .size(1000, 400)
+        .panel(0, 0, plot.clone().secondary_axis(peer)?)?
+        .panel(0, 1, plot.secondary_axis(authored)?)?
+        .range_group_with(top.clone(), RangeShare::Ticks, [(0, 0), (0, 1)])?
+        .render()?;
+    let copy = Ticks::minor(&Axis::from_panel((0, 0), top)).show_labels(true);
+    let composed = base.compose([Placement::at(&copy, (10., 100.))?])?;
+    let svg = composed
+        .output()
+        .encode(Format::svg().preserve_text(true))?;
+    assert_eq!(
+        std::str::from_utf8(&svg)
+            .unwrap()
+            .matches("shared-minor")
+            .count(),
+        3
+    );
+    Ok(())
+}
+
+#[test]
 fn borrowed_temporal_secondary_keeps_rich_exact_slots_and_dst_fold() -> Result<()> {
     use lichtung_plot::{
         composition::Placement,

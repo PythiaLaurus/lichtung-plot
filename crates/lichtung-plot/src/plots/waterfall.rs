@@ -484,11 +484,7 @@ fn waterfall_projection(
     y: (f64, f64),
     panel: PixelRect,
 ) -> Result<crate::layout::Projection, Error> {
-    let (axis, ..) = registered.source.effective_primary_axis_spec(
-        0,
-        registered.scope.numeric_owner.original_facet.as_ref(),
-        &registered.scope.panel_path(),
-    );
+    let (axis, _) = registered.local_ticks(0);
     crate::layout::Projection::new(x, y, panel.as_tuple()).with_axis_transforms(
         crate::coordinates::AxisScale::Linear,
         crate::coordinates::AxisScale::Linear,
