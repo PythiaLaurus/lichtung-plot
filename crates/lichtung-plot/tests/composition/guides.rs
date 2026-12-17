@@ -516,3 +516,33 @@ fn facet_legend_claims_follow_the_merged_or_cell_owner() -> lichtung_plot::Resul
     assert_ne!(label(&a)?, label(&b)?);
     Ok(())
 }
+
+#[test]
+fn moving_an_inset_legend_leaves_the_merged_parent_guide_in_place() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        guides::Legend,
+        layout::{FacetSpec, LayoutRect, PanelPath},
+        Canvas, CategoryValues as C, InsetOptions, NumericValues as N, Plot, TextTarget,
+    };
+    let points = Plot::scatter(N::new("x", [0., 1., 2., 3.]), N::new("y", [3., 2., 0., 1.]))
+        .hue(C::new("group", ["dry", "wet", "dry", "wet"])?);
+    let host = points
+        .clone()
+        .facet(FacetSpec::column(C::new("site", ["a", "a", "b", "b"])?))
+        .inset_with(
+            points,
+            LayoutRect::fraction(0.1, 0.1, 0.8, 0.8)?,
+            InsetOptions::default().facet("b"),
+        )?;
+    let parent = PanelPath::from((0, 0));
+    let child = parent.clone().facet("b").inset(0);
+    let out = Canvas::grid(1, 2)?
+        .size(2180, 800)
+        .panel(0, 0, host)?
+        .panel(0, 1, Legend::from_panel(&child))?
+        .render()?;
+    let key = |path: &PanelPath| out.text_metrics_in(path, TextTarget::guide_entry(0, 0));
+    assert_eq!(key(&child)?, key(&PanelPath::from((0, 1)))?);
+    assert_ne!(key(&child)?, key(&parent)?);
+    Ok(())
+}

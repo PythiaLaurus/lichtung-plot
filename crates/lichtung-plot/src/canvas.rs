@@ -10841,7 +10841,7 @@ fn capture_level_legends(
     use crate::decorations::legend::FrozenLegend;
     for route in &topology.legend_routes.destinations {
         crate::operation::checkpoint()?;
-        if let guide_panel::Source::Plot { .. } = route.source {
+        if route.source != guide_panel::Source::Shared {
             let Some(CanvasAnchor::Guide(guide)) = &topology.slots[route.destination] else {
                 continue;
             };

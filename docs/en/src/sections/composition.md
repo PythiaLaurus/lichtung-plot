@@ -496,7 +496,10 @@ copy its entire merged legend. These are aliases: two moves would claim
 the same legend. Heatmap and Beeswarm have a separate legend per occupied
 facet, so specify the exact path, for example
 `Legend::from_panel(PanelPath::from("temperatures").facet(("N", "wet")))`.
-An empty intersection never supplies a legend.
+An empty intersection never supplies a legend. To move a detail view's legend,
+append its original inset slot to the parent path, as in
+`Legend::from_panel(PanelPath::from("stations").facet("B").inset(1))`.
+The parent keeps its own legend.
 
 On an editable Canvas, move the whole guide with Rust `panel_at` or
 `panel_placement`, or Python `Canvas.panel(Placement(...))` (`at`, `box`,
