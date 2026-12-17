@@ -776,17 +776,14 @@ impl PyPlotOwner {
 
     fn update_axis_in(
         slf: &Bound<'_, Self>,
-        extra: CallbackRoots,
-        projection: CallbackRoots,
+        expected: &Arc<NativePlot>,
+        roots: values::numeric::AxisRoots,
         scale_present: bool,
         axis: core::coordinates::AxisRef,
         target: core::elements::ViewTarget,
         edit: impl FnOnce(NativePlot) -> PyResult<NativePlot>,
     ) -> PyResult<()> {
-        let expected = {
-            let owner = slf.try_borrow()?;
-            native_snapshot(owner.native.as_ref())?
-        };
+        let (extra, projection) = roots.into_split_roots();
         let incoming = Arc::new(edit(expected.as_ref().clone())?);
         let mut incoming_extra = Some(extra);
         let mut incoming_projection = Some(projection);
@@ -794,7 +791,7 @@ impl PyPlotOwner {
         let result = (|| {
             let mut owner = slf.try_borrow_mut()?;
             let current = native_snapshot(owner.native.as_ref())?;
-            if !Arc::ptr_eq(&current, &expected) {
+            if !Arc::ptr_eq(&current, expected) {
                 return Err(PyRuntimeError::new_err(
                     "plot changed during configuration preparation; the stale edit was not committed",
                 ));
@@ -2312,14 +2309,15 @@ owner_api! {
         result_unit: Option<String>,
         clear_result_unit: bool,
     ) -> PyResult<()> {
+        // Target iteration and numeric conversions may edit this same plot.
+        let expected = native_snapshot(slf.try_borrow()?.native.as_ref())?;
         let axis_ref = values::object_model::extract_overlay_axis_ref(axis)?;
         let bare_side = axis
             .extract::<&str>()
             .ok()
             .and_then(|s| core::coordinates::AxisSide::parse(s).ok());
         if let Some(side) = bare_side {
-            let native = native_snapshot(slf.try_borrow()?.native.as_ref())?;
-            let count = all_families!(call_configs, native.as_ref(), config =>
+            let count = all_families!(call_configs, expected.as_ref(), config =>
                 config.native.secondary_axes().iter().filter(|s| s.1.side() == side).count());
             if count > 1 {
                 return Err(PyValueError::new_err(format!(
@@ -2351,11 +2349,10 @@ owner_api! {
             result_unit,
             clear_result_unit,
         )?;
-        let (extra_roots, projection_roots) = roots.into_split_roots();
         Self::update_axis_in(
             slf,
-            extra_roots,
-            projection_roots,
+            &expected,
+            roots,
             scale_present,
             update_axis,
             update_target,
@@ -3225,6 +3222,52 @@ owner_api! {
             prepare_capability!(Facet, native, config =>
                 input::facet_scales(config, roots, scales, slf.py()))
         })
+    }
+
+    #[pyo3(signature = (*, rows = None, columns = None))]
+    fn facet_order(
+        slf: &Bound<'_, Self>,
+        rows: Option<&Bound<'_, PyAny>>,
+        columns: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            if rows.is_none() && columns.is_none() {
+                return Ok(native);
+            }
+            let mut failure = None;
+            let result = try_map_capability!(Facet, native, plot =>
+                input::facet_order(plot, rows, columns, &mut failure));
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            result
+        })
+    }
+
+    #[pyo3(signature = (theme, *, facet = None, target = None))]
+    fn theme_in(
+        slf: &Bound<'_, Self>,
+        theme: &Bound<'_, PyAny>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let theme = optional_panel_theme(theme)?;
+            let destination = values::object_model::extract_view_target(facet, target)?
+                .ok_or_else(|| crate::data_error("theme_in requires facet= or target="))?;
+            try_map_capability!(All, native, plot =>
+                plot.theme_in(destination.clone(), theme.clone()))
+        })
+    }
+
+    fn get_theme_in(
+        &self,
+        path: &values::data::access::PyPanelPath,
+    ) -> PyResult<Option<PyTheme>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let theme = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_theme_in(&path.native).map_err(crate::native_error)?.cloned());
+        Ok(theme.map(|native| PyTheme { native }))
     }
 
     fn composite_precomputed_kde(
@@ -4642,6 +4685,13 @@ owner_api! {
         Ok(())
     }
     }
+}
+
+fn optional_panel_theme(value: &Bound<'_, PyAny>) -> PyResult<Option<core::Theme>> {
+    if value.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(value.extract::<PyRef<'_, PyTheme>>()?.native.clone()))
 }
 
 fn extract_pair(value: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {

@@ -34,7 +34,8 @@ pub(crate) use facets::{
     facet_column, facet_column_cells, facet_columns_column, facet_columns_row, facet_columns_wrap,
     facet_grid, facet_grid_cells, facet_grid_column_cells, facet_grid_columns_column,
     facet_grid_columns_column_cells, facet_grid_columns_row, facet_grid_columns_row_cells,
-    facet_grid_row_cells, facet_row, facet_row_cells, facet_scales, facet_wrap, facet_wrap_cells,
+    facet_grid_row_cells, facet_order, facet_order_keys, facet_row, facet_row_cells, facet_scales,
+    facet_wrap, facet_wrap_cells,
 };
 pub(crate) use families::{
     bar, beeswarm, coefficient, density, dumbbell, forest, horizontal_bar, interaction, line_path,

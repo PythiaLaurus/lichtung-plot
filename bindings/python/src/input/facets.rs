@@ -2,11 +2,17 @@
 
 use lichtung_plot::{
     kind,
-    layout::{FacetScales, FacetSpec},
+    layout::{FacetKey, FacetScales, FacetSpec},
+    Plot,
 };
 use lichtung_plot_ndarray as nd;
 use lichtung_plot_polars as pl;
-use pyo3::prelude::*;
+use pyo3::{
+    exceptions::PyTypeError,
+    prelude::*,
+    types::{PyByteArray, PyBytes, PyIterator, PyString},
+    PyErr,
+};
 
 use super::array::Role;
 use super::channels::{no_input, one_category, CategoryScope};
@@ -217,6 +223,104 @@ generated_grid!(facet_grid_columns_row, Rows);
 generated_grid!(facet_grid_columns_column, Rows);
 generated_grid!(facet_grid_columns_row_cells, Cells);
 generated_grid!(facet_grid_columns_column_cells, Cells);
+
+/// Lazily parse one Python order iterable. The first Python error is retained
+/// for the caller to return ahead of any partial native resolution.
+pub(crate) fn facet_order_keys<'py, 'a>(
+    value: &'a Bound<'py, PyAny>,
+    failure: &'a mut Option<PyErr>,
+) -> impl Iterator<Item = FacetKey> + 'a {
+    let mut source = Some(value);
+    let mut iterator: Option<Bound<'py, PyIterator>> = None;
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        if iterator.is_none() {
+            let Some(value) = source.take() else {
+                done = true;
+                return None;
+            };
+            if value.is_instance_of::<PyString>()
+                || value.is_instance_of::<PyBytes>()
+                || value.is_instance_of::<PyByteArray>()
+            {
+                *failure = Some(PyTypeError::new_err(
+                    "facet_order requires an ordered iterable of facet keys, not str or bytes",
+                ));
+                done = true;
+                return None;
+            }
+            match value.try_iter() {
+                Ok(next) => iterator = Some(next),
+                Err(error) => {
+                    *failure = Some(error);
+                    done = true;
+                    return None;
+                }
+            }
+        }
+        match iterator
+            .as_mut()
+            .expect("facet order iterator initialized")
+            .next()
+        {
+            Some(Ok(item)) => match crate::values::data::access::parse_facet_key(&item) {
+                Ok(key) => Some(key),
+                Err(error) => {
+                    *failure = Some(error);
+                    done = true;
+                    None
+                }
+            },
+            Some(Err(error)) => {
+                *failure = Some(error);
+                done = true;
+                None
+            }
+            None => {
+                done = true;
+                None
+            }
+        }
+    })
+}
+
+pub(crate) fn facet_order<K: kind::Facet>(
+    plot: Plot<K>,
+    rows: Option<&Bound<'_, PyAny>>,
+    columns: Option<&Bound<'_, PyAny>>,
+    failure: &mut Option<PyErr>,
+) -> lichtung_plot::Result<Plot<K>> {
+    if rows.is_none() && columns.is_none() {
+        return Ok(plot);
+    }
+    let mut facet = plot.get_facet().cloned().ok_or_else(|| {
+        lichtung_plot::Error::Data("select a facet layout before setting its order".into())
+    })?;
+    if let Some(rows) = rows {
+        let updated = {
+            let keys = facet_order_keys(rows, failure);
+            facet.row_order(keys)
+        };
+        if failure.is_some() {
+            return Ok(plot);
+        }
+        facet = updated?;
+    }
+    if let Some(columns) = columns {
+        let updated = {
+            let keys = facet_order_keys(columns, failure);
+            facet.column_order(keys)
+        };
+        if failure.is_some() {
+            return Ok(plot);
+        }
+        facet = updated?;
+    }
+    Ok(plot.facet(facet))
+}
 
 pub(crate) fn facet_scales<K: kind::Facet>(
     config: &Config<K>,

@@ -21,7 +21,7 @@ use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
     cleared_owner, components::Owner as _, native_snapshot, policy, ElementRootSlot, NativePlot,
-    PyPlotOwner, RootCapture,
+    PyFacetedOwner, PyPlotOwner, RootCapture,
 };
 use crate::callbacks::{self, clone_roots, CallbackRoots};
 use crate::output::PyOutput;
@@ -1271,6 +1271,27 @@ impl PyCanvasOwner {
         Self::place_content(slf, expected, target, content, roots, overwrite)
     }
 
+    #[pyo3(signature = (target, faceted, *, row_span, column_span, overwrite=false))]
+    fn panel_faceted(
+        slf: &Bound<'_, Self>,
+        target: &Bound<'_, PyAny>,
+        faceted: &Bound<'_, PyFacetedOwner>,
+        row_span: &Bound<'_, PyAny>,
+        column_span: &Bound<'_, PyAny>,
+        overwrite: bool,
+    ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
+        let row_span = crate::input::numeric_argument::<usize>(row_span)?;
+        let column_span = crate::input::numeric_argument::<usize>(column_span)?;
+        let target = PanelTarget::parse(target, row_span, column_span)?;
+        let (native, roots) = {
+            let owner = faceted.try_borrow()?;
+            owner.snapshot_embed(slf.py())?
+        };
+        let content = PanelContent::try_from(native.as_ref()).map_err(crate::native_error)?;
+        Self::place_content(slf, expected, target, content, roots, overwrite)
+    }
+
     #[pyo3(signature = (target, title, body, unset, *, row_span, column_span, overwrite=false))]
     #[expect(
         clippy::too_many_arguments,
@@ -1392,6 +1413,23 @@ impl PyCanvasOwner {
         let expected = Self::current_native(slf)?;
         let target = PanelTarget::free(rect, name)?;
         let (content, roots) = Self::capture_nested_canvas(slf.py(), canvas)?;
+        Self::place_content(slf, expected, target, content, roots, false)
+    }
+
+    #[pyo3(signature=(faceted, rect, name=None))]
+    fn panel_free_faceted(
+        slf: &Bound<'_, Self>,
+        faceted: &Bound<'_, PyFacetedOwner>,
+        rect: &Bound<'_, PyAny>,
+        name: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let expected = Self::current_native(slf)?;
+        let target = PanelTarget::free(rect, name)?;
+        let (native, roots) = {
+            let owner = faceted.try_borrow()?;
+            owner.snapshot_embed(slf.py())?
+        };
+        let content = PanelContent::try_from(native.as_ref()).map_err(crate::native_error)?;
         Self::place_content(slf, expected, target, content, roots, false)
     }
 
@@ -1680,6 +1718,38 @@ impl PyCanvasOwner {
             );
         }
         let (content, roots) = Self::capture_nested_canvas(slf.py(), canvas)?;
+        Self::replace_free_content(slf, expected, &path, content, roots)
+    }
+
+    #[pyo3(signature=(path, faceted, /))]
+    fn replace_free_panel_faceted(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        faceted: &Bound<'_, PyFacetedOwner>,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let expected = Self::current_native(slf)?;
+        let path = free_panel_path_selector(path)?;
+        if expected.free_panel_placement(path.clone()).is_some() {
+            let (native, roots, projection_roots) = {
+                let owner = faceted.try_borrow()?;
+                owner.snapshot_split(py)?
+            };
+            let source: CompositionSource = native.as_ref().into();
+            return Self::replace_free_placement_source(
+                slf,
+                expected,
+                path,
+                source,
+                roots,
+                projection_roots,
+            );
+        }
+        let (native, roots) = {
+            let owner = faceted.try_borrow()?;
+            owner.snapshot_embed(py)?
+        };
+        let content = PanelContent::try_from(native.as_ref()).map_err(crate::native_error)?;
         Self::replace_free_content(slf, expected, &path, content, roots)
     }
 

@@ -90,6 +90,22 @@ def test_position_conversion_cannot_overwrite_a_reentrant_edit():
     assert b">inner<" in plot.encode("svg", preserve_text=True)
 
 
+def test_local_axis_batch_cannot_override_an_edit_from_its_target_iterator():
+    from lichtung_plot.layout import PanelPath
+
+    plot = scatter(x=[0., 1., 2.], y=[1., 2., 3.]).facet_column(["A", "A", "B"])
+    panel = PanelPath.root().facet("A")
+
+    def targets():
+        plot.axis_in("x", target=panel, ticks=[(0.5, "inner")])
+        yield panel
+
+    with pytest.raises(RuntimeError, match="stale edit"):
+        plot.axis_in("x", target=targets(), ticks=[(0.5, "outer")])
+    svg = plot.encode("svg", preserve_text=True)
+    assert b">inner<" in svg and b">outer<" not in svg
+
+
 def test_secondary_axis_temporal_limits_and_structured_ticks():
     import datetime as dt
     from decimal import Decimal

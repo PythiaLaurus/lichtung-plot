@@ -19,7 +19,7 @@ use pyo3::{
     PyTraverseError, PyVisit,
 };
 
-use super::{canvas::PyCanvasOwner, cleared_owner, NativePlot, PyPlotOwner};
+use super::{canvas::PyCanvasOwner, cleared_owner, NativePlot, PyFacetedOwner, PyPlotOwner};
 use crate::{
     callbacks::{self, clone_roots, CallbackRoots},
     operation::{self, PyCancelToken},
@@ -100,6 +100,48 @@ fn native_content(
     Ok(None)
 }
 
+fn capture_faceted(
+    py: Python<'_>,
+    value: &Bound<'_, PyAny>,
+    owners: &Bound<'_, pyo3::types::PyModule>,
+) -> PyResult<Option<Captured>> {
+    if !value.is_instance(&owners.getattr("Faceted")?)? {
+        return Ok(None);
+    }
+    let owner = value.getattr("_owner")?.cast_into::<PyFacetedOwner>()?;
+    let (native, roots, projection_roots) = owner.try_borrow()?.snapshot_split(py)?;
+    Ok(Some(Captured {
+        input: Input::Native(CompositionSource::from(native.as_ref())),
+        roots,
+        projection_roots,
+        owner: Some((
+            owner.as_ptr() as usize,
+            ErrorContext::new().with_panel(PanelPath::root()),
+        )),
+    }))
+}
+
+fn capture_canvas(
+    py: Python<'_>,
+    value: &Bound<'_, PyAny>,
+    owners: &Bound<'_, pyo3::types::PyModule>,
+) -> PyResult<Option<Captured>> {
+    if !value.is_instance(&owners.getattr("Canvas")?)? {
+        return Ok(None);
+    }
+    let owner = value.getattr("_owner")?.cast_into::<PyCanvasOwner>()?;
+    let (native, roots, projection_roots) = owner.try_borrow()?.snapshot_split(py)?;
+    Ok(Some(Captured {
+        input: Input::Native(native.as_ref().into()),
+        roots,
+        projection_roots,
+        owner: Some((
+            owner.as_ptr() as usize,
+            ErrorContext::new().with_panel(PanelPath::root()),
+        )),
+    }))
+}
+
 fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
     if let Some((source, roots)) = native_content(value)? {
         return Ok(Captured {
@@ -159,6 +201,9 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
         return Ok(Captured::native(geom));
     }
     let owners = py.import("lichtung_plot._owners")?;
+    if let Some(captured) = capture_faceted(py, value, &owners)? {
+        return Ok(captured);
+    }
     if value.is_instance(&owners.getattr("Plot")?)? {
         let owner = value.getattr("_owner")?.cast_into::<PyPlotOwner>()?;
         let (native, roots, projection_roots) = owner.try_borrow()?.snapshot_split(py)?;
@@ -175,18 +220,8 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
             owner: Some((owner.as_ptr() as usize, context)),
         });
     }
-    if value.is_instance(&owners.getattr("Canvas")?)? {
-        let owner = value.getattr("_owner")?.cast_into::<PyCanvasOwner>()?;
-        let (native, roots, projection_roots) = owner.try_borrow()?.snapshot_split(py)?;
-        return Ok(Captured {
-            input: Input::Native(native.as_ref().into()),
-            roots,
-            projection_roots,
-            owner: Some((
-                owner.as_ptr() as usize,
-                ErrorContext::new().with_panel(PanelPath::root()),
-            )),
-        });
+    if let Some(captured) = capture_canvas(py, value, &owners)? {
+        return Ok(captured);
     }
     if value.is_instance_of::<pyo3::types::PyBytes>() {
         return Err(PyTypeError::new_err(
@@ -240,6 +275,11 @@ pub(crate) fn recipe_binding_split_pins(
         return el.snapshot(py).map(|(_, pins)| (pins, Vec::new()));
     }
     let owners = py.import("lichtung_plot._owners")?;
+    if value.is_instance(&owners.getattr("Faceted")?)? {
+        let owner = value.getattr("_owner")?.cast_into::<PyFacetedOwner>()?;
+        let (_, non_proj, proj) = owner.try_borrow()?.snapshot_split(py)?;
+        return Ok((non_proj, proj));
+    }
     if value.is_instance(&owners.getattr("Plot")?)? {
         let owner = value.getattr("_owner")?.cast_into::<PyPlotOwner>()?;
         let (_, non_proj, proj) = owner.try_borrow()?.snapshot_split(py)?;
@@ -284,6 +324,11 @@ pub(crate) fn recipe_binding_content(
         return Ok(Some(CompositionSource::from(geom)));
     }
     let owners = py.import("lichtung_plot._owners")?;
+    if value.is_instance(&owners.getattr("Faceted")?)? {
+        let owner = value.getattr("_owner")?.cast_into::<PyFacetedOwner>()?;
+        let native = owner.try_borrow()?.current_native()?;
+        return Ok(Some(native.as_ref().into()));
+    }
     if value.is_instance(&owners.getattr("Plot")?)? {
         let owner = value.getattr("_owner")?.cast_into::<PyPlotOwner>()?;
         let (native, _pins) = owner.try_borrow()?.snapshot(py)?;

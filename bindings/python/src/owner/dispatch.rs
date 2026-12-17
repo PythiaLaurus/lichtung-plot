@@ -26,6 +26,18 @@ macro_rules! map_all {
     };
 }
 
+macro_rules! try_map_all {
+    ([$($kind:ident),+] $native:expr, $plot:ident => $body:expr) => {
+        match $native {
+            $(NativePlot::$kind(mut config) => {
+                let $plot = config.native;
+                config.native = $body.map_err(crate::native_error)?;
+                Ok(NativePlot::$kind(config))
+            }),+
+        }
+    };
+}
+
 macro_rules! map_kinds {
     ($native:expr, [$($kind:ident),+], $plot:ident => $body:expr) => {
         match $native {
@@ -194,6 +206,15 @@ macro_rules! map_capability {
 // Fallible capability edit over the sealed family sets; the body must return
 // a native `Result<Plot<K>>`.
 macro_rules! try_map_capability {
+    (All, $native:expr, $plot:ident => $body:expr) => {
+        all_families!(try_map_all, $native, $plot => $body)
+    };
+    (Facet, $native:expr, $plot:ident => $body:expr) => {
+        try_map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
+            Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
+            Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
+            Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $plot => $body)
+    };
     (Guides, $native:expr, $plot:ident => $body:expr) => {
         try_map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
             Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell, Bar,

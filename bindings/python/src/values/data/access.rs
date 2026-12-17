@@ -450,6 +450,10 @@ fn facet_key(value: &Bound<'_, PyAny>) -> PyResult<FacetKey> {
     }
 }
 
+pub(crate) fn parse_facet_key(value: &Bound<'_, PyAny>) -> PyResult<FacetKey> {
+    facet_key(value)
+}
+
 #[pymethods]
 impl PyFacetKey {
     #[staticmethod]
