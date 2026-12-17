@@ -908,9 +908,9 @@ impl<'v, 'src> PlotMeasureContext<'v, 'src> {
                 ),
                 (A::MarginalCentral(Left), &central[1]),
             ],
-            (S::MatrixCell { row, column }, D::Matrix { variables, .. }) => [
-                (A::MatrixVariable(column), &variables[column]),
-                (A::MatrixVariable(row), &variables[row]),
+            (S::MatrixCell { x, y }, D::Matrix { variables, .. }) => [
+                (A::MatrixVariable(x), &variables[x]),
+                (A::MatrixVariable(y), &variables[y]),
             ],
             (
                 S::MatrixDiagonalDensity { variable },
@@ -922,7 +922,9 @@ impl<'v, 'src> PlotMeasureContext<'v, 'src> {
                 (A::MatrixVariable(variable), &variables[variable]),
                 (
                     A::MatrixDiagonalDensity(variable),
-                    &diagonal_density[variable],
+                    diagonal_density[variable]
+                        .as_ref()
+                        .expect("active Matrix diagonal"),
                 ),
             ],
             _ => unreachable!("axis pair belongs to the selected interior route"),

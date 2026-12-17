@@ -493,9 +493,9 @@ pub(crate) fn horizontal_gutter_preference(
         }
     } else if plot.kind() == PlotKind::Matrix {
         if let Some(registered) = registered {
-            if let Some((variables, _)) = registered.axes.matrix() {
+            if let Some(grid) = plot.matrix_variables() {
                 let numeric = registered.axis_numeric_binding(operation)?;
-                for index in 0..variables.len() {
+                for &index in grid.rows() {
                     let base = registered.axes.axis_at(
                         plot,
                         crate::orchestrator::registration::AxisSlot::MatrixVariable(index),
@@ -849,7 +849,9 @@ impl PlotDescription {
             PlotKind::Waterfall => crate::plots::waterfall::natural_body_height(
                 self, registered, intrinsic, operation, theme, width, ranges,
             ),
-            PlotKind::Matrix => Ok(width.max(hard.1)),
+            PlotKind::Matrix => {
+                Ok(crate::plots::matrix::body_height(self, width, theme)?.max(hard.1))
+            }
             PlotKind::Marginal => crate::plots::marginal::natural_body_height(
                 self, registered, intrinsic, operation, theme, width,
             ),

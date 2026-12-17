@@ -85,14 +85,12 @@ pub(crate) fn collect(
                 }
             }
             PreparedFamily::Matrix(marks) => {
-                for (column, variable) in registered
+                let grid = registered
                     .source
                     .matrix_variables()
-                    .expect("actual Matrix variables")
-                    .variables()
-                    .iter()
-                    .enumerate()
-                {
+                    .expect("actual Matrix variables");
+                for &column in grid.rows().iter().filter(|&&i| grid.diagonal(i)) {
+                    let variable = &grid.variables()[column];
                     let layer = primary(
                         registered,
                         &panel

@@ -1701,6 +1701,18 @@ Owned geometry is directly admissible by the existing supplied renderer.
 Group matching across independently captured components uses complete original
 keys rather than their local rendering tokens.
 
+Native `Plot::matrix` uses one ordered list of at least two variables on
+both axes. `Plot::matrix_pairs` accepts two nonempty lists, including 1×1.
+Each axis has unique original keys. A key shared across axes must retain the
+same source capture, ordered slots, validity and values. The Variables role
+stores one directory in X then additional Y order and both axis selections.
+`corner(true)` removes positions with column greater than row before matching
+keys. Only occupied equal-key pairs use KDE and extend the measurement range
+by its support. Other pairs show strict finite observations, including
+constant variables without a density. Removed cells have no axes, paths,
+results or picks. The retained measurement tracks share their variable
+domains; an active density has its own amplitude domain.
+
 Marginal and Matrix density results belong to their actual top/right and
 diagonal regions, respectively. Each result retains only the actual variable's
 original member relation. The unmodified scientific density is distinct from

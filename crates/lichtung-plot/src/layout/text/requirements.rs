@@ -1257,13 +1257,14 @@ fn push_deferred_plot_requirements(
         }
     }
     if kind == PlotKind::Matrix {
-        for variable in plot
-            .matrix_variables()
-            .into_iter()
-            .flat_map(crate::data::VariableValues::columns)
-            .map(crate::NumericValues::raw_name)
-        {
-            for role in 0..2 {
+        let grid = plot.matrix_variables().expect("Matrix variables");
+        for (index, variable) in grid.columns().enumerate() {
+            let [x, y] = grid.directions(index);
+            for (role, active) in [y, x].into_iter().enumerate() {
+                if !active {
+                    continue;
+                }
+                let variable = variable.raw_name();
                 let address = body_address.clone();
                 push_owned(
                     requirements,

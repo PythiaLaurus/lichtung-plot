@@ -360,8 +360,13 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::Point, None, 0));
             }
             _ => {
-                out.push((R::Point, None, 0));
-                out.push((R::DensityFill, None, 0));
+                let grid = desc.matrix_variables().expect("Matrix variables");
+                if grid.has_points() {
+                    out.push((R::Point, None, 0));
+                }
+                if grid.has_density() {
+                    out.push((R::DensityFill, None, 0));
+                }
             }
         },
         PlotKind::Waterfall => {

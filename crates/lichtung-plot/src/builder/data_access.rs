@@ -344,15 +344,25 @@ impl PlotDescription {
 
     pub(crate) fn check_panel(&self, steps: &[PanelStep]) -> Result<()> {
         let valid = match steps {
-            [] => true,
+            [] => {
+                if let Some(grid) = self.matrix_variables().filter(|grid| grid.is_pairs()) {
+                    grid.validate()?;
+                }
+                true
+            }
             [PanelStep::Facet(cell)] => {
                 cell.require_raw_levels("panel path")?;
                 self.facet_spec()
                     .is_some_and(|facet| facet.contains_cell(cell))
             }
-            [PanelStep::Matrix(x, y)] => self
-                .matrix_variables()
-                .is_some_and(|variables| variables.get(x).is_ok() && variables.get(y).is_ok()),
+            [PanelStep::Matrix(x, y)] => {
+                if let Some(variables) = self.matrix_variables() {
+                    variables.cell(x, y)?;
+                    true
+                } else {
+                    false
+                }
+            }
             [PanelStep::Marginal(_)] => {
                 matches!(self.payload.input.as_ref(), PlotInput::Marginal { .. })
             }

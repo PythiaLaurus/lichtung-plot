@@ -644,16 +644,11 @@ impl LayoutNode {
                 let variables = source
                     .matrix_variables()
                     .expect("accepted matrix variables");
-                crate::data::source::reserve_source(
-                    &mut node.children,
-                    variables
-                        .len()
-                        .checked_mul(variables.len())
-                        .ok_or_else(|| Error::Render("matrix report shape overflowed".into()))?,
-                )?;
-                for (index, allocation, area) in payload.layout_regions() {
-                    let x = &variables.variables()[index % variables.len()].key;
-                    let y = &variables.variables()[index / variables.len()].key;
+                let regions = payload.layout_regions();
+                crate::data::source::reserve_source(&mut node.children, regions.len())?;
+                for ([column, row], allocation, area) in regions {
+                    let x = &variables.variables()[column].key;
+                    let y = &variables.variables()[row].key;
                     node.children.push(Self::region(
                         owner.clone().matrix(x.clone(), y.clone()),
                         allocation,

@@ -74,8 +74,8 @@ pub(crate) struct PrimaryMarkTag {
     connector: Option<usize>,
     pub(crate) row_slot: Option<usize>,
     pub(crate) row_id: Option<usize>,
-    /// Original IDs of one aggregate. Its declaration remains member-keyed.
-    pub(crate) member_rows: Option<std::sync::Arc<SourceRows>>,
+    /// Original IDs contributing to an aggregate, distinct from a single row selection.
+    pub(crate) member_rows: Option<Arc<SourceRows>>,
     pub(crate) group_key: Option<GroupKey>,
     pub(crate) member_key: Option<MemberKey>,
     pub(crate) data_pos: Option<DataPosition>,
@@ -605,7 +605,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
             || has_native_style_overrides;
         let primary_visible = source.primary_visible_spec();
         let capture_picks = ctx.pick_collector.is_some();
-        if capture_picks && !ctx.is_overlay() {
+        // Matrix resets its individual cells, never the non-scientific envelope.
+        if capture_picks && !ctx.is_overlay() && source.kind() != crate::plots::PlotKind::Matrix {
             if let Some(pick_arc) = &ctx.pick_collector {
                 if let Ok(mut guard) = pick_arc.lock() {
                     guard.reset_panel_primary(
@@ -945,7 +946,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
             }
             return (!rec.is_empty()).then_some(rec);
         }
-        let facet_panel = self.ctx.local_facet.as_ref();
+        let facet_panel = if self.source.kind() == crate::plots::PlotKind::Matrix {
+            tag.panel_override.as_ref()
+        } else {
+            self.ctx.local_facet.as_ref()
+        };
         let mut rec = crate::elements::ops::resolve_primary_mark_override(
             self.source,
             Some(&self.ctx.placement_id),

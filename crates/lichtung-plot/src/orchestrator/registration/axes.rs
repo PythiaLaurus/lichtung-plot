@@ -41,7 +41,7 @@ pub(crate) enum PreparedAxesOwner {
     Pair(PreparedAxes),
     Matrix {
         variables: Vec<PreparedAxisSource>,
-        diagonal_density: Vec<PreparedAxisSource>,
+        diagonal_density: Vec<Option<PreparedAxisSource>>,
     },
     Marginal {
         central: [PreparedAxisSource; 2],
@@ -125,12 +125,9 @@ impl super::PlotRegistration<'_> {
 }
 
 impl PreparedAxesOwner {
-    pub(crate) fn matrix(&self) -> Option<(&[PreparedAxisSource], &[PreparedAxisSource])> {
+    pub(crate) fn matrix(&self) -> Option<&[PreparedAxisSource]> {
         match self {
-            Self::Matrix {
-                variables,
-                diagonal_density,
-            } => Some((variables, diagonal_density)),
+            Self::Matrix { variables, .. } => Some(variables),
             _ => None,
         }
     }
@@ -204,7 +201,12 @@ impl PreparedAxesOwner {
                     diagonal_density, ..
                 },
                 AxisSlot::MatrixDiagonalDensity(index),
-            ) => (&diagonal_density[index], AxisIntentRef::NativeAmplitude),
+            ) => (
+                diagonal_density[index]
+                    .as_ref()
+                    .expect("active Matrix diagonal"),
+                AxisIntentRef::NativeAmplitude,
+            ),
             (Self::Marginal { strip_density, .. }, AxisSlot::MarginalStripDensity(strip)) => (
                 strip_density[match strip {
                     MarginalStrip::Top => 0,

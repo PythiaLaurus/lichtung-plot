@@ -45,7 +45,7 @@ pub(crate) struct AxisPairRef<'v> {
 
 pub(crate) enum AxisPairScope {
     Pair,
-    MatrixCell { row: usize, column: usize },
+    MatrixCell { x: usize, y: usize },
     MatrixDiagonalDensity { variable: usize },
     MarginalCentral,
     MarginalTop,
@@ -57,7 +57,7 @@ pub(crate) enum AxisDomainAssignments {
     Pair([AxisDomainAssignment; 2]),
     Matrix {
         variables: Vec<AxisDomainAssignment>,
-        diagonal_density: Vec<AxisDomainAssignment>,
+        diagonal_density: Vec<Option<AxisDomainAssignment>>,
     },
     Marginal {
         central: [AxisDomainAssignment; 2],
@@ -485,7 +485,10 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 diagonal_density,
             } => Ok(AxisDomainAssignments::Matrix {
                 variables: variables.iter().map(seed_domain).collect(),
-                diagonal_density: diagonal_density.iter().map(seed_domain).collect(),
+                diagonal_density: diagonal_density
+                    .iter()
+                    .map(|axis| axis.as_ref().map(seed_domain))
+                    .collect(),
             }),
         }
     }

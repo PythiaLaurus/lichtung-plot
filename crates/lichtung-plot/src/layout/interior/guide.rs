@@ -1077,7 +1077,7 @@ pub(crate) fn alpha_sources(
             _ => None,
         }
         .ok_or_else(|| Error::Render("Matrix alpha guide is missing actual groups".into()))?
-        .alpha_guide(chart, axes, theme, &mut guide)?,
+        .alpha_guide(chart, theme, &mut guide)?,
     }
     guide.finish()
 }

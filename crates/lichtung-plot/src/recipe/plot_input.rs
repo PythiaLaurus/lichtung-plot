@@ -914,6 +914,11 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             )
         }
         PlotInput::Matrix { variables } => {
+            if variables.is_pairs() || variables.is_corner() {
+                return Err(invalid(format!(
+                    "{path}.input: Full recipes cannot represent matrix_pairs or corner topology"
+                )));
+            }
             let first = variables
                 .get_at(0)
                 .ok_or_else(|| invalid("Matrix has no original variables"))?;

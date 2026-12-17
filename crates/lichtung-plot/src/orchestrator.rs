@@ -307,12 +307,27 @@ fn finish_selected_interior(
     }
     if let Some(pick_arc) = &context.operation.pick_collector {
         if let Ok(mut guard) = pick_arc.lock() {
-            guard.ensure_panel_projection(
-                &panel_path,
-                result.layout.projection.clone(),
-                root_h,
-                source.layer_draw_order_spec().to_vec(),
-            );
+            if let Some(crate::layout::interior::MarkPayload::Matrix(matrix)) =
+                result.marks.as_ref().map(|marks| &marks.payload)
+            {
+                // The outer envelope is not a data projection. Start each
+                // occupied cell's pick bucket with its assigned axes.
+                for (x, y, projection) in matrix.region_projections() {
+                    guard.reset_panel_primary(
+                        &panel_path.clone().matrix(x.clone(), y.clone()),
+                        projection.clone(),
+                        root_h,
+                        source.layer_draw_order_spec().to_vec(),
+                    );
+                }
+            } else {
+                guard.ensure_panel_projection(
+                    &panel_path,
+                    result.layout.projection.clone(),
+                    root_h,
+                    source.layer_draw_order_spec().to_vec(),
+                );
+            }
         }
     }
     // Fit and visibility used facet-local indices. The winning declaration

@@ -1172,6 +1172,19 @@ impl<K: crate::kind::Marker> Plot<K> {
 }
 
 impl Plot<crate::kind::Matrix> {
+    /// Remove cells whose zero-based column exceeds their row. Pass false
+    /// to restore the full grid, retaining both original variable orders.
+    #[must_use]
+    pub fn corner(mut self, corner: bool) -> Self {
+        let PlotInput::Matrix { variables } =
+            std::sync::Arc::make_mut(&mut self.description.payload_mut().input)
+        else {
+            unreachable!("Matrix input")
+        };
+        variables.set_corner(corner);
+        self
+    }
+
     /// Replace one original variable's numeric tick presentation in both
     /// Matrix directions. `variable` selects the original typed
     /// [`crate::data::RawKey`], not a display alias or inferred position.

@@ -718,14 +718,7 @@ fn validate_host_panel_path(host: &PlotDescription, path: &PanelPath, context: &
                 let vars = host.matrix_variables().ok_or_else(|| {
                     Error::Data(format!("{context}: Matrix host is missing variables").into())
                 })?;
-                let has_x = vars.variables().iter().any(|v| v.key == *x_key);
-                let has_y = vars.variables().iter().any(|v| v.key == *y_key);
-                if !has_x {
-                    return Err(unknown_panel_key_error(context, x_key, "Matrix x variable"));
-                }
-                if !has_y {
-                    return Err(unknown_panel_key_error(context, y_key, "Matrix y variable"));
-                }
+                vars.cell(x_key, y_key).map_err(|e| e.with_prefix(context))?;
                 Ok(())
             }
             _ => Err(Error::Data(
@@ -743,16 +736,6 @@ fn validate_host_panel_path(host: &PlotDescription, path: &PanelPath, context: &
             .into(),
         )),
     }
-}
-
-fn unknown_panel_key_error(context: &str, key: &RawKey, label: &str) -> Error {
-    use crate::errors::{Diagnostic, DiagnosticKind};
-    Error::Data(Diagnostic::new(
-        DiagnosticKind::UnknownKey {
-            key: Some(key.clone()),
-        },
-        format!("{context}: unknown {label} key {key:?}"),
-    ))
 }
 
 /// Semantic domain family of one plot axis (`B04` compatibility checking).
@@ -1013,16 +996,9 @@ pub(crate) fn extract_composite_source_view(
                     .into(),
                 ));
             };
-            let x_var = variables
-                .variables()
-                .iter()
-                .find(|v| v.key == *x_key)
-                .ok_or_else(|| unknown_panel_key_error("overlay source_view", x_key, "Matrix x variable"))?;
-            let y_var = variables
-                .variables()
-                .iter()
-                .find(|v| v.key == *y_key)
-                .ok_or_else(|| unknown_panel_key_error("overlay source_view", y_key, "Matrix y variable"))?;
+            let (x, y) = variables.cell(x_key, y_key).map_err(|e| e.with_prefix("overlay source_view"))?;
+            let x_var = &variables.variables()[x];
+            let y_var = &variables.variables()[y];
             let mut extracted = other.clone();
             let (new_kind, new_input) = if x_key == y_key {
                 (

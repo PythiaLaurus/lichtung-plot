@@ -1049,10 +1049,16 @@ impl PlotDescription {
             ));
         }
         let variables = self.matrix_variables().expect("matrix plot owns variables");
-        if variables.len() < 2 {
-            return Err(Error::Data(
-                "matrix: at least two ordered variables are required".into(),
-            ));
+        variables.validate()?;
+        // A later corner selection can retire a previously valid target.
+        for entry in self.added_layers_spec() {
+            if let Some(target) = entry.content.facet_target() {
+                crate::elements::overlay::validate_view_target_against_host_plot(
+                    self,
+                    target,
+                    "matrix layer",
+                )?;
+            }
         }
         let mut seen = HashSet::new();
         for variable in variables.columns() {

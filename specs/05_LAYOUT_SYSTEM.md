@@ -2775,7 +2775,7 @@ Detailed section/gradient allocation belongs to the guide system.
 | Categorical height | PointInterval, Coefficient, Forest, Dumbbell, HorizontalBar, StackedHorizontalBar |
 | Categorical width | Bar, StackedBar, Boxplot, Violin, Raincloud, Interaction |
 | Heatmap | Column-local minima, width-constrained cell/merged-row text then row allocation; retain every cell/missing/highlight/trailing slot and actual unequal axis bands |
-| Matrix | Declared variable square including diagonal/off-diagonal cells; preferred side max(hard width,hard height,12em), row/column maxima; reuse retained statistics and span-specific axes |
+| Matrix | Ordered X columns and Y rows, only occupied pairs; preferred side max(hard width,hard height,12em), row/column maxima; reuse retained statistics and span-specific axes |
 | Marginal | 2x2 Grid: top(0,0), empty(0,1), central(1,0), right(1,1); exact linked widths/heights |
 | Beeswarm | Source-ordered greedy tangent packing at assigned numeric width, then occupied categorical tracks |
 | Waterfall | Native category bodies/adjacent connectors and source-anchored greedy base/terminal shelves |

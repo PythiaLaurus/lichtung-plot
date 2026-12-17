@@ -26,7 +26,9 @@ impl super::PreparedMatrixAxes {
             &self.groups,
             column,
             column,
-            &self.diagonals[column],
+            self.diagonals[column]
+                .as_ref()
+                .expect("active Matrix diagonal"),
         )
     }
 }
@@ -70,7 +72,7 @@ fn diagonal_results(
                 name: variable.values.name(),
                 grid: &density.positions,
                 densities: &curve.values,
-                bandwidth: group.bandwidths[sample_column],
+                bandwidth: group.bandwidths[sample_column].expect("active Matrix diagonal"),
                 denominator: group.alphas.len(),
                 display: Some(DensityDisplay {
                     values: &display,
@@ -93,18 +95,16 @@ fn column_index(chart: &PlotDescription, panel: &PanelPath) -> Result<usize> {
             "select an actual Matrix diagonal variable".into(),
         ));
     };
-    if x != y {
+    let (column, row) = chart
+        .matrix_variables()
+        .expect("actual matrix variables")
+        .cell(x, y)?;
+    if column != row {
         return Err(crate::Error::Data(
             "an off-diagonal Matrix scatter region has no density result".into(),
         ));
     }
-    let variables = chart.matrix_variables().expect("actual matrix variables");
-    variables.get(x)?;
-    Ok(variables
-        .variables()
-        .iter()
-        .position(|variable| &variable.key == x)
-        .expect("validated variable"))
+    Ok(column)
 }
 
 fn prepare_result(
@@ -120,7 +120,7 @@ fn prepare_result(
         .expect("actual diagonal variable")
         .values
         .raw_name();
-    let (groups, _) = super::build_groups(chart, &[name], data, None)?;
+    let (groups, _) = super::build_groups(chart, &[name], data, None, |_| true)?;
     let range =
         super::matrix_support_range(&groups, 0, name, chart.group_name(), chart.hue_name())?;
     let count = groups.iter().map(|group| group.alphas.len()).sum();
@@ -230,4 +230,130 @@ fn independent_diagonal_estimates_only_the_requested_group_with_common_normaliza
     };
     assert_eq!(selected_values, actual_values);
     assert_eq!(selected.common_norm_count(), result.common_norm_count());
+    assert_eq!(result.group_weight(), Some(2. / 5.));
+}
+
+#[cfg(test)]
+#[test]
+fn matrix_pairs_use_occupied_original_pairs_for_layout_results_and_hits() -> Result<()> {
+    use crate::{
+        data::{DataPayload, DataRole, SourceRows},
+        elements::ElementRole,
+        layout::RectRef,
+        output::Format,
+        NumericValues, Plot,
+    };
+    let a = NumericValues::new("A", [10., 20., 40.]);
+    let b = NumericValues::new("B", [2., 2., 2.]);
+    let c = NumericValues::new("C", [6., 8., 7.]);
+    let matrix = Plot::matrix_pairs(vec![a.clone(), b, c.clone()], vec![c, a])
+        .source_rows(SourceRows::new([13, 91, 54])?);
+    let inputs = matrix.data(DataRole::Variables)?;
+    let DataPayload::Variables(grid) = inputs.value() else {
+        panic!("original variables")
+    };
+    assert_eq!(grid.len(), 3);
+    assert_eq!(
+        grid.y_variables()
+            .map(|v| v.values.name())
+            .collect::<Vec<_>>(),
+        ["C", "A"]
+    );
+    let aa = PanelPath::root().matrix("A", "A");
+    let cc = PanelPath::root().matrix("C", "C");
+    let ba = PanelPath::root().matrix("B", "A");
+    let full = matrix.clone().corner(false).render_with_results()?;
+    assert_eq!(
+        full.results()
+            .iter()
+            .map(|result| result.panel())
+            .collect::<Vec<_>>(),
+        [&cc, &aa]
+    );
+    let layout = full.output().layout_report()?;
+    let top_right = layout.rect(&RectRef::plot_area(cc.clone()))?;
+    let bottom_left = layout.rect(&RectRef::plot_area(aa.clone()))?;
+    assert!(top_right.left() > bottom_left.left() && top_right.top() < bottom_left.top());
+
+    let corner = matrix.corner(true);
+    assert!(corner.stat_result_in(&cc).is_err());
+    assert!(corner.data_roles_in(&cc).is_err());
+    assert!(corner
+        .data_roles_in(&PanelPath::root().matrix("C", "B"))
+        .is_err());
+    let result = corner.stat_result_in(&aa)?;
+    let peak = result
+        .get_display_density()
+        .unwrap()
+        .iter()
+        .flatten()
+        .fold(0., f64::max);
+    let frame = corner.render_for_picking()?;
+    assert!(frame.project_in(&cc, (6., 0.)).is_err());
+    let aggregate = frame.hit_test(frame.project_in(&aa, (20., peak * 0.5))?.unwrap())?;
+    assert_eq!(
+        aggregate[0].element().unwrap().role(),
+        ElementRole::DensityFill
+    );
+    assert_eq!(aggregate[0].source_rows().unwrap().as_slice(), [13, 91, 54]);
+    let hits = frame.hit_test(frame.project_in(&ba, (2., 20.))?.unwrap())?;
+    assert_eq!(hits[0].panel(), &ba);
+    assert_eq!(hits[0].source_rows().unwrap().as_slice(), [91]);
+    assert!(hits[0].data_position().is_some());
+    assert!(frame.output().encode(Format::svg())?.starts_with(b"<"));
+    let mark = hits[0].element().unwrap().reference().unwrap();
+    let edited = corner
+        .edit_elements(
+            [mark.clone()],
+            [crate::elements::ElementEdit::visible(false)],
+        )?
+        .render_for_picking()?;
+    assert!(edited
+        .hit_test(edited.project_in(&ba, (2., 20.))?.unwrap())?
+        .is_empty());
+    let ac = PanelPath::root().matrix("A", "C");
+    assert_eq!(
+        edited.hit_test(edited.project_in(&ac, (20., 8.))?.unwrap())?[0]
+            .source_rows()
+            .unwrap()
+            .as_slice(),
+        [91]
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn matrix_only_requires_scott_support_for_surviving_same_source_diagonals() -> Result<()> {
+    use crate::{stats::distribution::KDE_CALLS, NumericValues, Plot};
+
+    let t = NumericValues::new("t", [0., 1., 2.]);
+    let v = NumericValues::new("v", [2.; 3]);
+    let w = NumericValues::new("w", [5.; 3]);
+    let grid = Plot::matrix_pairs(vec![t.clone(), v.clone()], vec![v.clone(), w.clone()]);
+    assert!(grid.clone().render().is_err());
+    KDE_CALLS.with(|count| count.set(0));
+    assert!(grid
+        .corner(true)
+        .render_with_results()?
+        .results()
+        .is_empty());
+    Plot::matrix_pairs(vec![v.clone()], vec![w]).render()?;
+    assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 0);
+    assert!(Plot::matrix(vec![t.clone()]).render().is_err());
+    let density = Plot::matrix_pairs(vec![t.clone()], vec![t]);
+    assert_eq!(density.render_with_results()?.results().len(), 1);
+    assert!(density.get_recipe().is_err());
+
+    let changed = NumericValues::new("v", [2., 3., 2.]).with_source(v.get_source().clone())?;
+    assert!(Plot::matrix_pairs(vec![v.clone()], vec![changed])
+        .render()
+        .is_err());
+    let conflict = Plot::matrix_pairs(vec![v.clone()], vec![v.select(&[1, 0, 2])?]);
+    assert!(conflict
+        .render()
+        .unwrap_err()
+        .to_string()
+        .contains("conflicting"));
+    Ok(())
 }

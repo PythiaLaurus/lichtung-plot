@@ -816,6 +816,19 @@ impl Plot<crate::kind::Any> {
         })
     }
 
+    /// Construct a rectangular matrix. X and Y must each be nonempty and
+    /// unique by original key. Clone a column to share its binding across axes.
+    /// Matching keys show a density, all other pairs show observations.
+    #[must_use]
+    pub fn matrix_pairs(
+        xvars: Vec<NumericValues>,
+        yvars: Vec<NumericValues>,
+    ) -> Plot<crate::kind::Matrix> {
+        Self::new(PlotInput::Matrix {
+            variables: crate::data::VariableValues::new(xvars, Some(yvars)),
+        })
+    }
+
     /// Construct a categorical beeswarm with the theme's default point color.
     #[must_use]
     pub fn beeswarm(category: CategoryValues, value: NumericValues) -> Plot<crate::kind::Beeswarm> {
