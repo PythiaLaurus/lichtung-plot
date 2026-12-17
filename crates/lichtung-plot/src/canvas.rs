@@ -90,6 +90,7 @@ pub(crate) use sizing::HeightMeasurements;
 mod text_clear;
 pub(crate) mod text_panel;
 mod tracks;
+pub(crate) use tracks::FacetTrackCache;
 
 #[cfg(test)]
 pub(crate) mod lifecycle_tests;
@@ -5822,6 +5823,7 @@ impl Canvas {
                 .map(|(index, _)| Ok(GridSlot(index))),
         )?;
         let mut topology = PreparedCanvasTopology {
+            facet_tracks: FacetTrackCache::default(),
             slots,
             producers,
             ranges: CanvasRanges::Local(crate::orchestrator::root::CanvasDomains::default()),
@@ -8775,8 +8777,15 @@ impl Canvas {
                 && !matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm);
             let factory = root.plot_assignment_factory(&measurement, &registered.scope.id)?;
             let mut allocation = probe_allocation(dimensions, local.body, round, owner);
-            allocation.content_height = fill_content_height;
-            allocation.fill_content_height = fill_content_height;
+            let space = self
+                .placements
+                .facets
+                .as_ref()
+                .map_or(crate::layout::FacetSpace::Equal, |f| f.space);
+            // Natural height supplies a total preference. A span row may be
+            // shorter than its own preference and must use the assigned frame.
+            allocation.content_height = fill_content_height && !space.rows();
+            allocation.fill_content_height = allocation.content_height;
             allocation.guide.edge = plot.legend_position_spec();
             let entry = factory.assign(allocation, round, None)?;
             if shared_legend.is_some() {
@@ -8870,7 +8879,8 @@ impl Canvas {
                     FeedbackKind::ContentHeight,
                     [cell.width(), 0.0, preferred, 0.0],
                 )?;
-                if request.is_some() || preferred > cell.height() + 1.0 / 1024.0 {
+                if request.is_some() || (!space.rows() && preferred > cell.height() + 1.0 / 1024.0)
+                {
                     round.miss(
                         &target,
                         crate::layout::kernel::FitKind::TrackOrResidual,
@@ -8878,6 +8888,15 @@ impl Canvas {
                         "selected Plot guide and prose require their measured content row",
                     )?;
                 }
+            }
+            if space != crate::layout::FacetSpace::Equal {
+                tracks::request_bands(
+                    space,
+                    cell,
+                    panel_plan.result.layout.projection.panel_box(),
+                    owner,
+                    round,
+                )?;
             }
             #[cfg(test)]
             CANVAS_ASSIGNED_PANEL_EVIDENCE.with(|evidence| {

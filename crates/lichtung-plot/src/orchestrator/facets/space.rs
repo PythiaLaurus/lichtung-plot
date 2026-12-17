@@ -5,7 +5,7 @@ use crate::coordinates::{scale::PiecewiseBreakMap, time::TemporalKind, AxisScale
 use crate::layout::kernel::{FeedbackKind, FeedbackRound, TrackSizing, TrackSpec};
 use crate::orchestrator::{
     registration::PlotRegistration,
-    root::{PreparedFacetTopology, Root},
+    root::{CanvasDomains, PreparedFacetTopology, Root},
 };
 use crate::spec::FacetSpace;
 use crate::Error;
@@ -26,8 +26,8 @@ fn span(
     side: usize,
     window: (f64, f64),
     axis: &str,
+    options: &crate::layout::panel::AuthoredAxisSpec,
 ) -> Result<(Units, f64), Error> {
-    let (options, _) = plot.local_ticks(side);
     let source = &plot.axes.sources()[side];
     if let Some(time) = &source.temporal {
         if !options.scale.is_linear() || !options.breaks.is_empty() {
@@ -58,7 +58,83 @@ fn span(
         let (lo, hi) = scale.validate_range(window, axis)?;
         hi - lo
     };
-    Ok((Units::Numeric(scale.clone()), length))
+    let units = if plot.resolved_forest_x(side) {
+        AxisScale::Log10
+    } else {
+        scale.clone()
+    };
+    Ok((Units::Numeric(units), length))
+}
+
+/// One comparison set per selected dimension, across all physical tracks.
+#[derive(Default)]
+pub(crate) struct SpanAxis {
+    units: Option<Units>,
+    literal: Option<String>,
+}
+
+impl SpanAxis {
+    pub(crate) fn include(
+        &mut self,
+        track: &mut TrackSpec,
+        plot: &PlotRegistration<'_>,
+        side: usize,
+        groups: Option<&CanvasDomains>,
+        feedback: Option<(f64, f64)>,
+    ) -> Result<(), Error> {
+        let name = ["x", "y"][side];
+        if !plot.source.coordinates_spec().is_cartesian() {
+            return Err(Error::Data(
+                "FacetSpace requires separable Cartesian axes".into(),
+            ));
+        }
+        let window = if plot.axes.sources()[side].canvas.is_some() {
+            groups.expect("mounted range member").extent(plot, side)?
+        } else {
+            plot.facet_extent(side, feedback)?
+        };
+        let (options, _) = plot.local_ticks(side);
+        let (unit, length) = span(plot, side, window, name, &options)?;
+        if self.units.as_ref().is_some_and(|prior| *prior != unit) {
+            return Err(Error::Data(format!(
+                "FacetSpace {name} requires comparable axis kinds and scales; incompatible panel {:?}",
+                plot.scope.panel_path()
+            ).into()));
+        }
+        if !length.is_finite() || length <= 0. {
+            return Err(Error::Data(
+                format!(
+                    "FacetSpace {name} requires a positive finite span at {:?}",
+                    plot.scope.panel_path()
+                )
+                .into(),
+            ));
+        }
+        if let Some(text) = options
+            .format
+            .as_ref()
+            .and_then(|f| f.unit_reference())
+            .filter(|u| !u.is_empty())
+        {
+            match &self.literal {
+                Some(prior) if prior != text => {
+                    return Err(Error::Data(
+                        format!(
+                            "FacetSpace {name} conflicting units {prior:?} and {text:?} at {:?}",
+                            plot.scope.panel_path()
+                        )
+                        .into(),
+                    ))
+                }
+                None => self.literal = Some(crate::data::source::copy_source_string(text)?),
+                _ => {}
+            }
+        }
+        self.units = Some(unit);
+        track.sizing = TrackSizing::Span;
+        track.weight = track.weight.max(length);
+        Ok(())
+    }
 }
 
 pub(super) struct GridInputs<'a> {
@@ -96,11 +172,6 @@ impl<'a> GridInputs<'a> {
         let mode = source
             .facet_spec()
             .map_or(FacetSpace::Equal, crate::spec::FacetSpec::get_space);
-        if mode != FacetSpace::Equal && !source.coordinates_spec().is_cartesian() {
-            return Err(Error::Data(
-                "FacetSpace requires separable Cartesian axes".into(),
-            ));
-        }
         let mut columns = axis(root, topology, round, 0, mode.columns())?;
         let mut rows = axis(root, topology, round, 1, mode.rows())?;
         for (cell, &(width, height)) in topology
@@ -134,10 +205,10 @@ fn axis(
     side: usize,
     weighted: bool,
 ) -> Result<Vec<TrackSpec>, Error> {
-    let (name, count, kind) = if side == 0 {
-        ("x", topology.columns, FeedbackKind::AutomaticDomainX)
+    let (count, kind) = if side == 0 {
+        (topology.columns, FeedbackKind::AutomaticDomainX)
     } else {
-        ("y", topology.rows, FeedbackKind::AutomaticDomainY)
+        (topology.rows, FeedbackKind::AutomaticDomainY)
     };
     let mut specs = Vec::new();
     crate::data::source::reserve_source(&mut specs, count)?;
@@ -169,7 +240,7 @@ fn axis(
     } else {
         None
     };
-    let mut units = None;
+    let mut spans = SpanAxis::default();
     for (slot, id) in &topology.producers {
         crate::operation::check()?;
         let plot = root.plot(id)?;
@@ -178,38 +249,18 @@ fn axis(
         } else {
             round.feedback_domain(&plot.scope.address, kind)
         };
-        let window = if plot.axes.sources()[side].canvas.is_some() {
-            topology
-                .canvas_domains
-                .as_deref()
-                .expect("mounted range member")
-                .extent(plot, side)?
-        } else {
-            plot.facet_extent(side, feedback)?
-        };
-        let (unit, length) = span(plot, side, window, name)?;
-        if units.as_ref().is_some_and(|prior| *prior != unit) {
-            return Err(Error::Data(format!(
-                "FacetSpace {name} requires comparable axis kinds and scales; incompatible panel {:?}",
-                plot.scope.panel_path()
-            ).into()));
-        }
-        if !length.is_finite() || length <= 0. {
-            return Err(Error::Data(
-                format!(
-                    "FacetSpace {name} requires a positive finite span at {:?}",
-                    plot.scope.panel_path()
-                )
-                .into(),
-            ));
-        }
-        units = Some(unit);
         let index = if side == 0 {
             slot.0 % topology.columns
         } else {
             slot.0 / topology.columns
         };
-        specs[index].weight = specs[index].weight.max(length);
+        spans.include(
+            &mut specs[index],
+            plot,
+            side,
+            topology.canvas_domains.as_deref(),
+            feedback,
+        )?;
     }
     Ok(specs)
 }

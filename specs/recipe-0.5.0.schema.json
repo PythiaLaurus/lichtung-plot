@@ -8402,6 +8402,9 @@
         "size": {
           "$ref": "#/$defs/RootRequest"
         },
+        "space": {
+          "$ref": "#/$defs/FacetSpace"
+        },
         "theme": {
           "$ref": "#/$defs/Theme"
         }

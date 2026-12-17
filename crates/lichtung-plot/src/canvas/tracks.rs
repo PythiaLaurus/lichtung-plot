@@ -20,7 +20,11 @@ use crate::orchestrator::root::CanvasHeaderRole;
 use crate::render::backend::PlacedText;
 use crate::Error;
 
+mod facets;
 mod joint;
+pub(super) use facets::request_bands;
+use facets::FacetAxis;
+pub(crate) use facets::FacetTrackCache;
 
 #[expect(
     clippy::cast_precision_loss,
@@ -473,6 +477,7 @@ fn plot_minimum(
     title: crate::decorations::title_block::plan::RootTitleBlockIntrinsics,
     theme: &crate::text::TextRequestContext<'_, '_>,
     ranges: [(f64, f64); 2],
+    local_space: crate::layout::FacetSpace,
 ) -> Result<(f64, f64), Error> {
     let mut hard = crate::layout::interior::sizing::combined_body_minimum(
         registered,
@@ -481,16 +486,24 @@ fn plot_minimum(
         theme,
         Some(ranges),
     )?;
+    if local_space != crate::layout::FacetSpace::Equal {
+        facets::guide_minimum(local_space, registered, theme, &mut hard)?;
+    }
     let sources = registered.source.prose();
     hard.1 = crate::decorations::title_block::plan::RootTitleBlockPlan::minimum_height(
         theme, sources, hard.1,
     )?;
     let title = title.widths().0;
-    hard.0 = hard.0.max(if sources.iter().any(Option::is_some) {
-        theme.root_outer_width(title)?
+    hard.0 = if sources.iter().any(Option::is_some) {
+        // The local title block insets both its text and its guide-bearing body.
+        if local_space.columns() {
+            theme.root_outer_width(title.max(hard.0))?
+        } else {
+            hard.0.max(theme.root_outer_width(title)?)
+        }
     } else {
-        title
-    });
+        hard.0.max(title)
+    };
     Ok(hard)
 }
 
@@ -938,6 +951,7 @@ fn owner_hard_minimum(
             root.canvas_prose(&registered.scope.id),
             &crate::text::TextRequestContext::new(&registered.appearance, request.text),
             super::sizing::axis_inputs(root, registered, round, false)?.0,
+            facets::local_space(root, index, registered),
         )?;
         if let Some(strip) = placements.facet_strip(index) {
             super::strip::add_minimum(&mut hard, strip, request)?;
@@ -1086,6 +1100,7 @@ fn prepare_free_requirements(
                 root.canvas_prose(&registered.scope.id),
                 child_theme,
                 ranges,
+                crate::layout::FacetSpace::Equal,
             )?;
             let gutters = round.assigned_axis_gutters(&owner_addr);
             let ink = round.insets(&owner_addr, FeedbackKind::OwnedInk);
@@ -1744,6 +1759,8 @@ pub(super) fn minimum(
                 .as_ref()
                 .map_or(ResolvedAspects::None, ResolvedAspects::EarlyColumns),
         )?;
+        let column_bands =
+            FacetAxis::prepare(root, Some(round), 0, &mut column_base, &mut requirements[0])?;
         let row_floor = if cuts.0.is_empty() {
             match joint::settle(
                 &column_base,
@@ -1779,7 +1796,7 @@ pub(super) fn minimum(
             cuts.0,
             CutAxisKind::Columns,
             col_origin,
-            None,
+            column_bands.insets(),
             &column_base,
             &requirements[0],
             &cut_requirements[0],
@@ -1807,6 +1824,8 @@ pub(super) fn minimum(
                 ResolvedAspects::None
             },
         )?;
+        let row_bands =
+            FacetAxis::prepare(root, Some(round), 1, &mut row_base, &mut requirements[1])?;
         if let Some(sizes) = row_floor {
             joint::apply_floors(&mut row_base, &sizes);
         }
@@ -1816,7 +1835,7 @@ pub(super) fn minimum(
             cuts.1,
             CutAxisKind::Rows,
             row_origin,
-            row_insets,
+            row_bands.insets().or(row_insets),
             &row_base,
             &requirements[1],
             &cut_requirements[1],
@@ -2772,6 +2791,7 @@ fn measure_grid(
                 root.canvas_prose(&registered.scope.id),
                 child_theme,
                 ranges,
+                facets::local_space(root, index, registered),
             )?;
             if let Some(strip) = placements.facet_strip(index) {
                 super::strip::add_minimum(&mut hard, strip, request)?;
@@ -3156,7 +3176,7 @@ fn measure_grid(
         columns,
         rows,
     )?;
-    let column_base = base_track_specs(
+    let mut column_base = base_track_specs(
         &root.canvas().column_tracks,
         columns,
         "Canvas column tracks",
@@ -3164,6 +3184,7 @@ fn measure_grid(
             .as_ref()
             .map_or(ResolvedAspects::None, ResolvedAspects::EarlyColumns),
     )?;
+    let column_bands = FacetAxis::prepare(root, round, 0, &mut column_base, &mut widths)?;
     let column_require_full = root.canvas().column_tracks.is_empty();
     let natural_height = content.is_some_and(|value| value.natural_height);
     let column_total = if content.is_some_and(|value| value.width.is_natural()) {
@@ -3368,7 +3389,7 @@ fn measure_grid(
         };
         let mut row_floor = None;
         let (columns, x_positions, grid_width_q, x_upper_max_q) = if cuts.0.is_empty() {
-            let columns = if let Some(solution) = joint {
+            let mut columns = if let Some(solution) = joint {
                 row_floor = Some(solution.rows);
                 solution.columns
             } else {
@@ -3376,7 +3397,7 @@ fn measure_grid(
                     &column_base,
                     &widths,
                     column_total,
-                    [0, 0],
+                    column_bands.budget()?,
                     column_gap,
                     Some(em),
                     &local_columns,
@@ -3389,6 +3410,7 @@ fn measure_grid(
                     }
                 }
             };
+            column_bands.restore(&mut columns)?;
             let mut x_positions = Vec::new();
             crate::layout::fit::reserve(&mut x_positions, columns.len(), "Canvas x positions")?;
             let mut cursor = i128::from(x0);
@@ -3582,9 +3604,10 @@ fn measure_grid(
             return Ok(interval);
         }
         let last = span.column + span.column_span - 1;
+        let [left, right] = column_bands.trim(index);
         Ok((
-            x_positions[span.column],
-            checked(i128::from(x_positions[last]) + i128::from(columns[last]))?,
+            checked(i128::from(x_positions[span.column]) + i128::from(left))?,
+            checked(i128::from(x_positions[last]) + i128::from(columns[last]) - i128::from(right))?,
         ))
     };
     if phase == Phase::AssignedColumns {
@@ -3615,7 +3638,8 @@ fn measure_grid(
     // Inside a constrained mount the rows must also realize the floor
     // projected to its parent. Otherwise e.g. 20 + 8 can become 14 + 14.
     let constrained_rows = root.inside_aligned_height && rows > 1;
-    if content.is_some() || has_guide_panels || constrained_rows {
+    let span_rows = placements.facets.as_ref().is_some_and(|f| f.space.rows());
+    if content.is_some() || has_guide_panels || constrained_rows || span_rows {
         for (req_index, child) in heights.iter_mut().enumerate() {
             if child.address.leaf_role() != AddressRole::CanvasCell {
                 continue;
@@ -3630,6 +3654,9 @@ fn measure_grid(
             let (left, right) = owner_x(index, footprint)?;
             let width = pixels(checked(i128::from(right) - i128::from(left))?);
             let vertical = interior_insets(&row_insets, footprint.row, footprint.row_span, true);
+            if span_rows {
+                facets::reserve_horizontal_guide(root, index, width, child)?;
+            }
             if constrained_rows {
                 let floor = required(owner_height_floor(
                     root,
@@ -3743,6 +3770,7 @@ fn measure_grid(
             ResolvedAspects::None
         },
     )?;
+    let row_bands = FacetAxis::prepare(root, round, 1, &mut row_base, &mut heights)?;
     let row_require_full = root.canvas().row_tracks.is_empty();
     let (rows, grid_height_q, y_positions, y_upper_clamped, y_upper_max_q) = if cuts.1.is_empty() {
         if height <= 0 && !natural_height {
@@ -3760,7 +3788,7 @@ fn measure_grid(
                 } else {
                     Some(checked(height)?)
                 },
-                [0, 0],
+                row_bands.budget()?,
                 row_gap,
                 Some(em),
                 &local_rows,
@@ -3774,12 +3802,13 @@ fn measure_grid(
             joint::apply_floors(&mut row_base, &sizes);
             assigned = allocate_rows(&row_base)?;
         }
-        let rows = match assigned {
+        let mut rows = match assigned {
             FitOutcome::Measured(value) => value.sizes,
             FitOutcome::Miss(reason) => {
                 return Ok(FitOutcome::Miss(diagnose(&heights, height, reason)?))
             }
         };
+        row_bands.restore(&mut rows)?;
         let grid_height_q = checked(
             rows.iter().map(|&value| i128::from(value)).sum::<i128>()
                 + i128::from(row_gap)
@@ -3988,6 +4017,8 @@ fn measure_grid(
         let footprint = placements.footprint(index);
         assigned.push(footprint.map(|footprint| {
             let mut rect = tracks.owner(footprint);
+            column_bands.inset(index, &mut rect.x0, &mut rect.x1);
+            row_bands.inset(index, &mut rect.y0, &mut rect.y1);
             if let Some((left, right)) = aligned_x(index) {
                 rect.x0 = pixels(left);
                 rect.x1 = pixels(right);

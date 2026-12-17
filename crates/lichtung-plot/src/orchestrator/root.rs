@@ -172,6 +172,7 @@ impl PreparedCanvasTopology {
 }
 
 pub(crate) struct PreparedCanvasTopology {
+    pub(crate) facet_tracks: crate::canvas::FacetTrackCache,
     pub(crate) slots: Vec<Option<CanvasAnchor>>,
     pub(crate) producers: Vec<GridSlot>,
     pub(crate) headers: Vec<CanvasHeaderSource>,

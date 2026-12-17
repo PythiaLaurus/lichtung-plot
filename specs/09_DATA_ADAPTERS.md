@@ -1413,7 +1413,11 @@ does not declare a Canvas panel payload or a Style or Layout scope.
 
 `layout` is `"row"`, `"column"`, `"grid"` or `{wrap=N}` with the original
 positive native column request. `scales` defaults to `"fixed"` and also
-admits `"free_x"`, `"free_y"` and `"free"`. `size`, `theme` and
+admits `"free_x"`, `"free_y"` and `"free"`. Optional `faceted.space` uses
+the same `FacetSpace` declaration as `plot.facet.space`: `"equal"` (default,
+omitted on capture), `"by_x_span"`, `"by_y_span"` or `"by_both"`. Recompute
+weights from the rebound plots at their current physical positions. The
+policy adds no bindings or measured geometry. `size`, `theme` and
 `default_theme` are native requests. A nonempty ordered `panels` array
 stores each occupied `facet` (the common `FacetCell` grammar) and its full
 `plot` in acquisition order. A tuple-valued single key is not a crossed

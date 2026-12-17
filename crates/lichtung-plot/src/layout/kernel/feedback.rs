@@ -16,6 +16,8 @@ pub(crate) enum FeedbackKind {
     // The cell width and content height are one quantized, replaceable parent
     // input. They are not padding and never restart automatic width selection.
     ContentHeight,
+    // Local decorations inside independent facet cells, excluding grid gutters.
+    FacetBands,
     AutomaticDomainX,
     AutomaticDomainY,
 }
@@ -724,7 +726,10 @@ impl FeedbackRound {
     }
 
     pub(crate) fn insets_quanta(&self, target: &ComponentAddress, kind: FeedbackKind) -> [i64; 4] {
-        Self::read_insets(&self.state.consumed, target, kind)
+        match self.consumed_value(target, kind) {
+            Some(FeedbackValue::Insets(values)) => *values,
+            _ => [0; 4],
+        }
     }
 
     pub(crate) fn next_insets_quanta(
@@ -855,6 +860,7 @@ impl FeedbackRound {
                 | FeedbackKind::AxisHorizontalEnvelope
                 | FeedbackKind::SharedAlignment
                 | FeedbackKind::OwnedInk
+                | FeedbackKind::FacetBands
                 | FeedbackKind::ContentHeight
         ) {
             return Err(Error::Render(

@@ -30,6 +30,7 @@ mod sizing;
 mod space;
 mod tracks;
 pub(crate) use sizing::natural_size;
+pub(crate) use space::SpanAxis;
 
 #[cfg(test)]
 thread_local! {

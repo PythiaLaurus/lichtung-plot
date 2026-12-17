@@ -361,3 +361,164 @@ fn subtotal_filter_looks_inside_nested_levels_but_not_raw_tuples() -> Result<()>
         .is_none());
     Ok(())
 }
+
+#[test]
+fn span_tracks_follow_reordered_windows_after_local_decorations_at_each_mount() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisInterval, AxisOptions, AxisRef, AxisScale},
+        elements::ViewTarget,
+        layout::{FacetSpace, RectRef},
+        CategoryValues, Theme,
+    };
+
+    let points = Plot::scatter(N::new("x", [2., 8.]), N::new("y", [0., 1.]))
+        .hue(CategoryValues::new("site", ["A", "B"])?)
+        .title("Sample")
+        .y_limits(0., 2.);
+    let line = Plot::line(N::new("x", [2., 8.]), N::new("y", [0., 1.])).y_limits(0., 4.);
+    let apart = line.clone().y_limits(0., 1.);
+    let panels: [((_, _), &dyn FacetPlotSource); 3] = [
+        (("N", "a"), &points),
+        (("S", "a"), &line),
+        (("N", "b"), &apart),
+    ];
+    let mut root =
+        Plot::facet_series(panels, FacetLayout::grid())?.facet_scales(FacetScales::Free)?;
+    assert_eq!(root.get_facet_space(), FacetSpace::Equal);
+    root = root
+        .facet_space(FacetSpace::ByBoth)
+        .column_order(["b", "a"])?
+        .theme_in(ViewTarget::facet(("N", "a")), Theme::science())?;
+    for (key, hi) in [
+        (("N", "a"), 10.),
+        (("S", "a"), 100.),
+        (("N", "b"), 100_000.),
+    ] {
+        let mut options = AxisOptions::new()
+            .scale(AxisScale::Log10)
+            .limits(1., hi)?
+            .reversed(key.0 == "S");
+        if key.1 == "b" {
+            options = options.breaks([AxisInterval::open(10., 100.)?])?;
+        }
+        root = root.axis_in(ViewTarget::facet(key), AxisRef::X, options)?;
+    }
+    let host = Canvas::grid(1, 2)?
+        .panel(0, 0, &root)?
+        .panel(0, 1, &root)?
+        .size(3000, 1100);
+    let frame = host.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let q = 1. / 1024.;
+    for col in 0..2 {
+        let path = |key: (&str, &str)| PanelPath::from((0, col)).facet(key);
+        let area = |key| report.rect(&RectRef::plot_area(path(key)));
+        let na = area(("N", "a"))?;
+        let sa = area(("S", "a"))?;
+        let nb = area(("N", "b"))?;
+        assert!(area(("S", "b")).is_err());
+        assert!(nb.left() < na.left());
+        // Column a spans max(1,2) decades; b has four visible decades.
+        assert!((na.width() - sa.width()).abs() <= q);
+        assert!((nb.width() - 2. * na.width()).abs() <= 2. * q);
+        assert!((na.height() - nb.height()).abs() <= q);
+        assert!((sa.height() - 2. * na.height()).abs() <= 2. * q);
+        let at = |x| frame.project_in(&path(("S", "a")), (x, 1.));
+        assert!(at(2.)?.unwrap().0 > at(8.)?.unwrap().0);
+    }
+    Ok(())
+}
+
+#[test]
+fn natural_span_columns_retrain_after_marker_clearance() -> Result<()> {
+    use lichtung_plot::{
+        layout::{FacetSpace, RectRef},
+        Theme,
+    };
+    let theme = Theme::publication();
+    let points = theme.marks().get_points();
+    let marks = theme.marks().clone().points(
+        points
+            .clone()
+            .radii(points.get_radii().clone().scatter(45)?)?,
+    )?;
+    let plain = Plot::scatter(N::new("x", [0., 1.]), N::new("y", [0., 1.]));
+    let large = plain.clone().theme(theme.customize().marks(marks).build()?);
+    let root = Plot::facet_series(
+        [("large", &large), ("plain", &plain)],
+        FacetLayout::column(),
+    )?
+    .facet_scales(FacetScales::Free)?
+    .facet_space(FacetSpace::ByXSpan);
+    let frame = root.render_for_picking()?;
+    let measure = |key: &str| -> Result<_> {
+        let path = PanelPath::root().facet(key);
+        let width = frame
+            .output()
+            .layout_report()?
+            .rect(&RectRef::plot_area(path.clone()))?
+            .width();
+        let at = |x| frame.project_in(&path, (x, 0.));
+        Ok((width, at(1.)?.unwrap().0 - at(0.)?.unwrap().0))
+    };
+    let (wide, dx) = measure("large")?;
+    let (narrow, other) = measure("plain")?;
+    // The windows differ after ink feedback, but one scientific unit has the same length.
+    assert!(wide > narrow);
+    assert!((dx - other).abs() <= 3. / 1024.);
+    Ok(())
+}
+
+#[test]
+fn category_span_excludes_each_heatmaps_native_guide() -> Result<()> {
+    use lichtung_plot::{
+        layout::{FacetSpace, RectRef},
+        CategoryValues as C,
+    };
+    let heat = |names: &[&str], values: &[f64]| -> Result<_> {
+        Ok(Plot::heatmap(
+            C::new("x", names.iter().copied())?,
+            C::new("y", vec!["row"; names.len()])?,
+            N::new("fill", values.to_vec()),
+        ))
+    };
+    let a = heat(&["a", "b"], &[1., 2.])?;
+    let b = heat(&["c", "d", "e", "f"], &[1., 2., 3., 4.])?;
+    let report = Plot::facet_series([("A", a), ("B", b)], FacetLayout::column())?
+        .facet_scales(FacetScales::FreeX)?
+        .facet_space(FacetSpace::ByXSpan)
+        .layout_report()?;
+    let area = |key: &str| report.rect(&RectRef::plot_area(PanelPath::root().facet(key)));
+    assert!((area("B")?.width() - 2. * area("A")?.width()).abs() <= 2. / 1024.);
+    Ok(())
+}
+
+#[test]
+fn selected_span_rejects_conflicting_units_across_unlabelled_panels() -> Result<()> {
+    use lichtung_plot::{
+        formatting::{NumericUnit, NumericUnitPlacement},
+        layout::FacetSpace,
+    };
+    let plain = Plot::line(N::new("x", [1., 2.]), N::new("y", [1., 2.]));
+    let format = |unit| {
+        NumericFormat::default().unit(Some(NumericUnit::new(unit, NumericUnitPlacement::PerLabel)))
+    };
+    let seconds = plain.clone().x_tick_format(format("s")?);
+    let meters = plain.clone().x_tick_format(format("m")?);
+    let root = Plot::facet_series(
+        [("A", plain), ("B", seconds), ("C", meters)],
+        FacetLayout::column(),
+    )?
+    .facet_scales(FacetScales::FreeX)?;
+    root.clone().facet_space(FacetSpace::ByYSpan).preflight()?;
+    let error = root
+        .facet_space(FacetSpace::ByXSpan)
+        .preflight()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("FacetSpace x") && error.contains("conflicting units"),
+        "{error}"
+    );
+    Ok(())
+}

@@ -494,3 +494,28 @@ fn faceted_recipe_content_fails_explicitly_outside_the_native_base() -> Result<(
     );
     Ok(())
 }
+
+#[test]
+fn rebound_faceted_space_sizes_natural_plot_areas_from_current_inputs() -> Result<()> {
+    use lichtung_plot::layout::{FacetSpace, RectRef};
+    let plot = Plot::line(N::new("x", [1., 2.]), N::new("y", [1., 2.]));
+    let root = Plot::facet_series([("a", &plot), ("b", &plot)], FacetLayout::row())?
+        .facet_space(FacetSpace::ByYSpan)
+        .facet_scales(FacetScales::FreeY)?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("space.toml");
+    root.recipe(&file)?;
+    let recipe = Recipe::read(file)?;
+    for k in [1., 3.] {
+        let rebuilt = faceted(recipe.build_with(&inputs(&recipe, &[10., 10. + k])?)?);
+        assert_eq!(rebuilt.get_facet_space(), FacetSpace::ByYSpan);
+        let report = rebuilt.layout_report()?;
+        let height = |key: &str| {
+            report
+                .rect(&RectRef::plot_area(PanelPath::root().facet(key)))
+                .map(lichtung_plot::layout::Rect::height)
+        };
+        assert!((height("b")? - k * height("a")?).abs() <= (k + 1.) / 1024.);
+    }
+    Ok(())
+}

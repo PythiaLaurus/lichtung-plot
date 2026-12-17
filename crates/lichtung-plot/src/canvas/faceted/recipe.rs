@@ -15,7 +15,7 @@ use crate::{
     data::source::collect_source,
     elements::ViewTarget,
     guides::{CanvasLegendPolicy, LegendComposition},
-    layout::{FacetAxes, FacetCell, FacetKey, FacetOrder, FacetScales, RootRequest},
+    layout::{FacetAxes, FacetCell, FacetKey, FacetOrder, FacetScales, FacetSpace, RootRequest},
     operation::{self, OperationOptions},
     recipe::{
         capture::Capture,
@@ -92,6 +92,7 @@ const FIELDS: &[grammar::Field] = &[
     ),
     grammar::optional::<FacetScales>("scales"),
     grammar::optional::<FacetAxes>("axes"),
+    grammar::optional::<FacetSpace>("space"),
     grammar::optional::<CanvasLegendPolicy>("legend_policy"),
     grammar::optional::<LegendComposition>("legend_composition"),
     grammar::optional::<RootRequest>("size"),
@@ -121,6 +122,7 @@ pub(crate) struct Blueprint {
     columns: Option<FacetOrder>,
     scales: FacetScales,
     axes: FacetAxes,
+    space: FacetSpace,
     legend_policy: CanvasLegendPolicy,
     legend_composition: LegendComposition,
     size: RootRequest,
@@ -203,6 +205,7 @@ impl Blueprint {
             panels,
             scales: field(fields, "scales", Some(FacetScales::Fixed))?,
             axes: field(fields, "axes", Some(FacetAxes::All))?,
+            space: field(fields, "space", Some(FacetSpace::Equal))?,
             legend_policy: field(fields, "legend_policy", Some(CanvasLegendPolicy::PerPlot))?,
             legend_composition: field(
                 fields,
@@ -236,6 +239,7 @@ impl Blueprint {
         }))?;
         let mut root = Plot::facet_series(plots, self.layout)?
             .facet_axes(self.axes)
+            .facet_space(self.space)
             .legend_policy(self.legend_policy)
             .legend_composition(self.legend_composition)
             .theme(self.theme)
@@ -329,6 +333,9 @@ impl Faceted {
             }
         }
         fields.insert("scales", self.scales.encode());
+        if positions.space != FacetSpace::Equal {
+            fields.insert("space", positions.space.encode());
+        }
         if positions.axes != FacetAxes::All {
             fields.insert("axes", positions.axes.encode());
         }

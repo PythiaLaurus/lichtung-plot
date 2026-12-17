@@ -20,7 +20,7 @@ use crate::{
     },
     guides::{CanvasLegendPolicy, LegendComposition},
     kind::Marker,
-    layout::{FacetCell, FacetKey, FacetScales, PanelPath},
+    layout::{FacetCell, FacetKey, FacetScales, FacetSpace, PanelPath},
     operation::OperationOptions,
     output::PngOptions,
     Error, Output, Plot, Result, Theme,
@@ -104,6 +104,7 @@ pub struct Faceted {
 #[derive(Clone, Default)]
 pub(super) struct FacetPositions {
     pub(super) axes: crate::layout::FacetAxes,
+    pub(super) space: FacetSpace,
     pub(super) slots: HashMap<Arc<FacetCell>, usize>,
     pub(super) cells: Vec<Arc<super::strip::FacetSlot>>,
     // Acquisition ordinal -> occupied slot. Sparse row-major order alone
@@ -380,6 +381,19 @@ impl Faceted {
     /// Current primary tick display policy.
     pub fn get_facet_axes(&self) -> crate::layout::FacetAxes {
         self.positions().axes
+    }
+
+    /// Size physical tracks by visible scientific spans, independently of domain sharing.
+    #[must_use]
+    pub fn facet_space(mut self, space: FacetSpace) -> Self {
+        let placements = Arc::make_mut(&mut self.canvas.placements);
+        Arc::make_mut(placements.facets.as_mut().expect("facet root")).space = space;
+        self
+    }
+
+    /// Current track sizing policy (default: [`FacetSpace::Equal`]).
+    pub fn get_facet_space(&self) -> FacetSpace {
+        self.positions().space
     }
 
     /// Share only the selected raw domains. Child formatting and direction remain local.

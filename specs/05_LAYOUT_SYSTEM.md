@@ -100,13 +100,14 @@ Do not suppress frame edges, axis titles, scale breaks or the underlying
 tick coordinates for grid lines. Sharing, local windows, and independently
 placed axes have their own policies.
 
-`FacetSpec::space(mode)` selects track sizing independently of order and
-domain sharing. `get_space()` returns the current `layout::FacetSpace`.
+`FacetSpec::space(mode)` and `Faceted::facet_space(mode)` select track sizing
+independently of order and domain sharing. `get_space()` and `get_facet_space()`
+respectively return the current `layout::FacetSpace`.
 `Equal` (default) retains the ordinary measured preferences, shrink and
 equal surplus rules. `ByXSpan` sizes physical columns by x, `ByYSpan` sizes
 rows by y, and `ByBoth` applies both independently. Unselected dimensions
-keep the ordinary rules. This applies to row-partitioned Plots, including
-wraps and nested mounts.
+keep the ordinary rules. This applies to row-partitioned Plots and independent
+scientific series, including wraps and nested mounts.
 
 For each selected dimension use the **maximum** positive finite visible
 primary-axis length among the occupied panels on that track. Count a panel
@@ -118,7 +119,10 @@ the same mapping give equal weights. Reversal never changes a length.
 - Numeric length is the sum of `scale(hi) - scale(lo)` over visible pieces,
   excluding breaks and visual gaps. Forest log x already uses exponents.
   Scale kinds and parameters must match throughout a selected dimension;
-  function scales must share transform identity.
+  function scales must share transform identity. Nonempty literal `NumericUnit`
+  text on the selected axis must agree. Unspecified units do not establish
+  equivalence between conflicting declarations. Ignore formatting, separator
+  and placement; infer no units or conversions from labels or data names.
 - Time length is the exact upper minus lower endpoint in days or nanoseconds,
   converted to a weight only after integer subtraction. Compare like temporal
   kinds regardless of display origin, divisor or time zone.
@@ -238,6 +242,14 @@ own title block; the strip participates in the text census, grid minima,
 content sizing, feedback and frozen paint and layout reports. Its text is
 addressed by `TextTarget::facet_strip(0)` at that occurrence. Labels may
 coincide and have no role in lookup or grouping.
+
+For span-sized independent facets, reserve the grid's measured axis gutters
+and gaps once. Inside each selected track, reserve the largest measured band
+on each edge for strips, local title blocks, rails and outside guides. Align
+the scientific frames by leaving the unused part of each band clear. Recompute
+these reserves from the actual mounted measurements on feedback. A natural
+row's preference contributes to the total height; only its hard minimum
+constrains its share. Shared guides consume their own frame outside the grid.
 
 `theme_in` sets or clears the actual panel's explicit theme. Clearing recovers
 the live parent chain without changing the captured construction default.
