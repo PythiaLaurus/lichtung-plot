@@ -10,7 +10,7 @@ use lichtung_plot::{
     elements::{ElementRef, Layer, LayerSlot},
     layout::{
         FacetCell, FacetKey, FacetKeyKind, FacetLayout, FacetMargin, MarginalRegion, PanelPath,
-        PanelSlot,
+        PanelSelection, PanelSlot,
     },
 };
 use pyo3::{
@@ -66,6 +66,17 @@ pub(crate) struct PyFacetLayout {
 }
 reference!(PyFacetCell, "FacetCell", "lichtung_plot.layout", FacetCell);
 reference!(PyPanelPath, "PanelPath", "lichtung_plot.layout", PanelPath);
+#[pyclass(
+    name = "PanelSelection",
+    module = "lichtung_plot.layout",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyPanelSelection {
+    pub(crate) native: PanelSelection,
+}
 record!(PyPanelSlot, "PanelSlot", "lichtung_plot.layout", PanelSlot);
 reference!(
     PyElementRef,
@@ -732,6 +743,21 @@ pub(crate) fn parse_facet_grid(
     column: &Bound<'_, PyAny>,
 ) -> PyResult<FacetCell> {
     Ok(FacetCell::grid(facet_key(row)?, facet_key(column)?))
+}
+
+pub(crate) fn parse_panel_selection(
+    row: Option<&Bound<'_, PyAny>>,
+    column: Option<&Bound<'_, PyAny>>,
+    margins: bool,
+) -> PyResult<PanelSelection> {
+    let mut selection = PanelSelection::new().margins(margins);
+    if let Some(row) = row.filter(|value| !value.is_none()) {
+        selection = selection.row(facet_key(row)?);
+    }
+    if let Some(column) = column.filter(|value| !value.is_none()) {
+        selection = selection.column(facet_key(column)?);
+    }
+    Ok(selection)
 }
 
 pub(crate) fn layer_slot_from_py(value: &Bound<'_, PyAny>) -> PyResult<LayerSlot> {
@@ -2150,6 +2176,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyFacetMargin>()?;
     module.add_class::<PyFacetCell>()?;
     module.add_class::<PyPanelPath>()?;
+    module.add_class::<PyPanelSelection>()?;
     module.add_class::<PyPanelSlot>()?;
     module.add_class::<PyElementRef>()?;
     module.add_class::<PyDataRoleRef>()?;
