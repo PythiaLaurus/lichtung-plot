@@ -2863,11 +2863,15 @@ space, failing cleanly on insufficient stack instead of aborting. Cross-level
 forwards actual constraints while preserving logical size, baseline, ink,
 clips, origin and full descendant `ComponentChild` miss addresses, and
 returning a direct child group plan without `ctx.finish` remains rejected.
-Declarations are immutable and unchanged by measurement. Plot layers, overlays,
-markers and other old paths, marginal tracks, portable recipes, `PathText`
-children, responsive groups inside ordinary non-layout groups, and text inside
-ordinary non-layout groups reject this declaration explicitly rather than
-treating it as an ordinary group.
+An ordinary group used as a child is a single fixed drawing. Its explicit
+viewport, or otherwise its clipped ink, determines the space it requests.
+Its text leaves retain their own measured lines and relative positions as the
+parent moves the group. A direct text child can instead reflow to the width
+assigned by the parent. Declarations are immutable and unchanged by measurement.
+Plot layers, overlays, markers and other old paths, marginal tracks, portable
+recipes, `PathText` children and responsive groups inside ordinary non-layout
+groups reject this declaration explicitly rather than treating it as an
+ordinary group.
 
 Python exposes the same native responsive component protocol through
 `Element.group(children).layout(layout)` and `lichtung_plot.layout`: the typing

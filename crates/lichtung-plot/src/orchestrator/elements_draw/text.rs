@@ -4,6 +4,7 @@ use super::{
     authored_row_meta, axis_coord, axis_value_present, is_text_template, AuthoredLayer, DrawOp,
     Element, ElementKind, FrameContext, MemberOverrides, Transform2D,
 };
+use crate::coordinates::space::ComponentText;
 use crate::elements::{
     drawn::DrawnEntry,
     drawn_store::{HiddenMember, MemberSpanRecorder, ScatterPointMeta},
@@ -216,25 +217,38 @@ fn measure(
     if column.is_none() {
         appearance.require_single()?;
     }
-    let plan = if let Some(plan) = frame.component_text {
-        plan.without_analysis()
-    } else {
-        let alignment = alignment(el, appearance);
-        let width = frame.figure_width.max(200.);
-        let owner = "authored element text";
-        let authored = request.authored(text, appearance)?;
-        let (bound, display) = authored.bind(request);
-        let source = column.filter(|_| is_text_template(text)).unwrap_or(display);
-        fit::measured(fit::text(
-            &bound,
-            source,
-            appearance,
-            width,
-            alignment.into(),
-            owner,
-            scope,
-        ))
-        .map_err(fit::PlanError::into_error)?
+    let plan = match frame.component_text {
+        Some(ComponentText::Leaf(plan)) => plan.without_analysis(),
+        Some(ComponentText::Replay(plans)) => plans
+            .get(&el.id)
+            .ok_or_else(|| crate::Error::Render("missing measured local group text".into()))?
+            .without_analysis(),
+        pass => {
+            let alignment = alignment(el, appearance);
+            let width = frame.figure_width.max(200.);
+            let owner = "authored element text";
+            let authored = request.authored(text, appearance)?;
+            let (bound, display) = authored.bind(request);
+            let source = column.filter(|_| is_text_template(text)).unwrap_or(display);
+            let plan = fit::measured(fit::text(
+                &bound,
+                source,
+                appearance,
+                width,
+                alignment.into(),
+                owner,
+                scope,
+            ))
+            .map_err(fit::PlanError::into_error)?;
+            if let Some(ComponentText::Measure(plans)) = pass {
+                let mut plans = plans.borrow_mut();
+                plans.try_reserve(1).map_err(|e| {
+                    crate::Error::Render(format!("local group text plan allocation: {e}").into())
+                })?;
+                plans.insert(el.id.clone(), plan.without_analysis());
+            }
+            plan
+        }
     };
     if plan.lines.is_empty() {
         return Ok(None);

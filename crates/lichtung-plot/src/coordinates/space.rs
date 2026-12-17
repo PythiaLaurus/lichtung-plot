@@ -647,6 +647,19 @@ impl Transform2D {
 /// Host category key-to-axis-coordinate entry (`original key -> host tick/cell center`).
 pub(crate) type HostCategoryMap = [(crate::data::RawKey, f64)];
 
+/// An ordinary local group is one fixed child of a responsive layout. Record
+/// its text at intrinsic measurement and replay by mounted leaf, irrespective
+/// of which children the parent actually places.
+pub(crate) type FixedGroupText =
+    std::collections::HashMap<crate::data::InstanceId, crate::layout::ResolvedTextPlan>;
+
+#[derive(Clone, Copy)]
+pub(crate) enum ComponentText<'a> {
+    Leaf(&'a crate::layout::ResolvedTextPlan),
+    Measure(&'a std::cell::RefCell<FixedGroupText>),
+    Replay(&'a FixedGroupText),
+}
+
 /// Resolved top-down CSS-pixel frame context for projecting [`Transform2D`] values.
 #[derive(Clone, Copy)]
 pub(crate) struct FrameContext<'a> {
@@ -674,7 +687,7 @@ pub(crate) struct FrameContext<'a> {
     pub(crate) default_x_axis: Option<&'a AxisRef>,
     pub(crate) default_y_axis: Option<&'a AxisRef>,
     pub(crate) component_plan: Option<&'a crate::layout::ComponentPlan>,
-    pub(crate) component_text: Option<&'a crate::layout::ResolvedTextPlan>,
+    pub(crate) component_text: Option<ComponentText<'a>>,
 }
 
 impl<'a> FrameContext<'a> {
@@ -780,7 +793,7 @@ impl<'a> FrameContext<'a> {
         mut self,
         plan: Option<&'a crate::layout::ResolvedTextPlan>,
     ) -> Self {
-        self.component_text = plan;
+        self.component_text = plan.map(ComponentText::Leaf);
         self
     }
 

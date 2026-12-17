@@ -1443,6 +1443,37 @@ fn plot_component_guide_rails_key_owners_by_rail_and_plot_occurrence() -> lichtu
 }
 
 #[test]
+fn responsive_layout_moves_a_fixed_group_without_reflowing_its_labels() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        coordinates::Transform2D,
+        layout::{BadgeLayout, Rect},
+    };
+    let label = |text, y| Element::text(text).at((8., y), Transform2D::local());
+    let stamp = Element::group([label("I", 16.)?, label("Wide", 36.)?])
+        .viewport(Rect::new(0., 0., 64., 48.)?);
+    let badge = Element::group([red(0., 0.)?, stamp]).layout(BadgeLayout)?;
+    let page = grid_panel(badge, flat_theme()?)?;
+    let wide = page.clone().width(80).render_for_picking()?;
+    let narrow = page.width(64).render()?;
+    let mut widths = Vec::new();
+    for id in wide.elements().iter().filter_map(|hit| hit.reference()) {
+        let Ok(metrics) = wide.output().text_metrics(id) else {
+            continue;
+        };
+        let a = metrics.page_logical_bounds().unwrap();
+        let b = narrow.text_metrics(id)?.page_logical_bounds().unwrap();
+        assert_px(a.left() - b.left(), 16.);
+        assert_px(b.top() - a.top(), 12.);
+        assert_px(a.width(), b.width());
+        widths.push(b.width());
+    }
+    assert_eq!(widths.len(), 2);
+    assert!(widths[0] < widths[1]);
+    Ok(())
+}
+
+#[test]
 fn responsive_nested_group_wraps_and_reports_real_miss_chain() -> lichtung_plot::Result<()> {
     use super::assets::sample;
     use lichtung_plot::{
