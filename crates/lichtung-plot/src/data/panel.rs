@@ -27,6 +27,14 @@ pub(crate) struct PanelRows {
 }
 
 impl PanelRows {
+    pub(crate) fn with_ids(&self, ids: &SourceRows) -> Arc<Self> {
+        Arc::new(Self {
+            alignment: DataSourceRef::capture(),
+            slots: Arc::clone(&self.slots),
+            ids: (ids.len() == self.slots.len()).then(|| ids.clone()),
+        })
+    }
+
     pub(super) fn select(&self, indices: &[usize]) -> Result<Arc<Self>> {
         source_arc(Self {
             alignment: self.alignment.clone(),

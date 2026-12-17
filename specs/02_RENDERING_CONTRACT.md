@@ -44,9 +44,9 @@ names every rendered category exactly once. Value-derived order is valid only
 when the family prepares one unambiguous scalar rendered value per category.
 Physical input row order does not substitute for category order.
 
-`Plot::source_rows` owns one aligned diagnostic provenance map for all plot-aligned
-values, facets, composed views and raw-observation overlays. Individual values
-and layers do not own competing provenance. Original slot indices remain distinct
+A plot owns one effective diagnostic provenance map for all plot-aligned
+values, facets, composed views and raw-observation overlays. An explicit
+`Plot::source_rows` takes precedence over inherited IDs. Original slot indices remain distinct
 from arbitrary SourceRows IDs through filtering, sorting, status handling and
 scientific preparation.
 
@@ -68,6 +68,16 @@ observations. Repeating an observation in a vector selection cannot carry a
 unique row map. A new projection of columns sharing a known domain and slot
 order retains that alignment; equality of measurements or IDs is no proof
 of common origin.
+
+Plot construction and replacement of observation roles use the same alignment
+check. All participating inputs, including sampling units, must carry the same
+known projection and order to inherit IDs and original slots. A new vector
+or independently aligned input breaks this common relation. Replacing it
+with an aligned column restores the relation. An independent added layer
+does not participate. `data(role)` exposes the bound domain's IDs and the
+field's actual source members. Dense local positions index the projected
+buffers; public row selections, mark capture and picks address the original
+observation slots or exact record IDs. Never use an ID as an array index.
 
 Bars, HorizontalBars, Boxplots, sampled Violins and sampled Rainclouds optionally
 use `Plot::series` for positioning, color, guide identity and supported significance

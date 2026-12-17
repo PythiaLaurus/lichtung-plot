@@ -506,6 +506,7 @@ impl CompactScatterBatch {
         style: PointStyle,
         points: &[Point2D],
         meta: &[ScatterPointMeta],
+        original_slots: Option<&[usize]>,
         groups: &mut PaletteInterner<GroupKey>,
         members: &mut PaletteInterner<MemberKey>,
     ) -> Result<Self> {
@@ -530,6 +531,7 @@ impl CompactScatterBatch {
                 }
                 let slot = match m.row_slot {
                     Some(s) => {
+                        let s = original_slots.map_or(s, |slots| slots[s]);
                         let s32 = u32::try_from(s).map_err(|_| {
                             Error::Render("scatter row_slot exceeded u32 capacity".into())
                         })?;

@@ -1235,7 +1235,7 @@ fn project(
     crate::alpha::marks::require_aligned_points(estimates.len(), prepared.alphas.len())?;
     crate::alpha::marks::require_aligned_points(estimates.len(), prepared.line_alphas.len())?;
     crate::data::source::reserve_source(&mut payload.rows, estimates.len())?;
-    let source_rows = chart.payload.source_rows.as_ref();
+    let source_rows = chart.source_row_map();
     let mut deferred_annotation_text = Vec::new();
     for (index, adjacent) in adjacent_label_plans.into_iter().enumerate() {
         let y = row_count - index as f64 - 0.5;

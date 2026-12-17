@@ -75,6 +75,81 @@ impl PlotDescription {
         self.payload_mut()
             .binding_revisions
             .insert(role, InstanceId::new());
+        self.refresh_panel_rows();
+    }
+
+    /// Only the actual observation channels participate. Independent overlays,
+    /// supplied geometry and keyed (rather than observation) alpha do not.
+    fn common_panel_rows(&self) -> Option<&std::sync::Arc<data::PanelRows>> {
+        use crate::{data::DataColumn, scales::ColorChannel};
+        if self.has_raw_key_axis() {
+            return None;
+        }
+        let mut columns = self.aligned_columns();
+        match self.point_color_spec() {
+            Some(ColorChannel::Numeric { values, .. }) => columns.push(DataColumn::Numeric(values)),
+            Some(ColorChannel::Categorical(v)) => columns.push(DataColumn::Category(v)),
+            Some(ColorChannel::Components { values, .. }) => {
+                columns.extend(values.iter().map(DataColumn::Numeric));
+            }
+            Some(ColorChannel::Literal(_) | ColorChannel::Fixed(_)) | None => {}
+        }
+        if let Some((v, _)) = self.point_size_spec() {
+            columns.push(DataColumn::Numeric(v));
+        }
+        if let Some((v, _)) = self.line_width_spec() {
+            columns.push(DataColumn::Numeric(v));
+        }
+        if let Some(labels) = &self.payload.point_labels {
+            let data::LabelValues::Strings(values) = &labels.original else {
+                return None;
+            };
+            columns.push(DataColumn::Category(values));
+        }
+        let channels = columns.into_iter().map(|column| match column {
+            DataColumn::Numeric(v) => v.vector_source().panel(),
+            DataColumn::Category(v) => v.vector_source().panel(),
+            DataColumn::Boolean(v) => v.vector_source().panel(),
+            DataColumn::Date(_) | DataColumn::Instant(_) | DataColumn::Duration(_) => None,
+        });
+        let statuses = self
+            .payload
+            .estimate_status
+            .iter()
+            .map(|v| v.vector_source().panel());
+        let alpha = [AlphaTarget::Point, AlphaTarget::Line, AlphaTarget::Fill]
+            .into_iter()
+            .filter_map(|target| self.payload.alpha.get(target).get_observations())
+            .map(|v| {
+                if let Some(n) = v.get_numeric_source() {
+                    return n.vector_source().panel();
+                }
+                match v.get_category_source()? {
+                    KeyValues::Strings(keys) => keys.vector_source().panel(),
+                    KeyValues::Raw(keys) => keys.vector_source().panel(),
+                }
+            });
+        data::PanelRows::common(channels.chain(statuses).chain(alpha))
+    }
+
+    pub(super) fn refresh_panel_rows(&mut self) {
+        // Closed constructor inputs never change on a role setter. A domain
+        // can therefore be lost or restored, but never silently substituted.
+        let next = self.common_panel_rows();
+        if next.is_some() == self.payload.panel_rows.is_some() {
+            return;
+        }
+        let changed = !self.payload.binding_revisions.is_empty();
+        let next = next.map(|panel| match &self.payload.source_rows {
+            Some(rows) => panel.with_ids(rows),
+            None => panel.clone(),
+        });
+        if changed {
+            let explicit = self.payload.source_rows.clone();
+            self.prune_source_row_overrides(explicit.as_ref());
+            self.renew_domain(DomainSlot::Observations);
+        }
+        self.payload_mut().panel_rows = next;
     }
 
     pub(super) fn renew_domain(&mut self, slot: DomainSlot) {
@@ -495,6 +570,20 @@ impl<'a> RoleInventory<'a> {
         component: DataComponentInfo,
         length: usize,
     ) {
+        let mut payload = payload;
+        // Readback after an explicit rebind must not revive the previous IDs
+        // when the native column is passed to another constructor.
+        if let Some(panel) = self.description.and_then(|plot| {
+            plot.payload.source_rows.as_ref()?;
+            plot.payload.panel_rows.as_ref()
+        }) {
+            match &mut payload {
+                DataPayload::Numeric(v) => v.bind_panel(panel),
+                DataPayload::Category(v) => v.bind_panel(panel),
+                DataPayload::Boolean(v) => v.bind_panel(panel),
+                _ => {}
+            }
+        }
         let name = component.name().map(str::to_owned);
         let domain = self.domain(DomainSlot::Observations, self.length, vec![component]);
         self.push(
@@ -1452,9 +1541,10 @@ impl<K: crate::kind::Marker> Plot<K> {
     pub fn data(&self, selector: impl Into<DataSelector>) -> Result<DataValue> {
         let selector = selector.into();
         let reference = match &selector {
-            DataSelector::Reference(reference) => {
-                reference.owner().expect("bound role owner").clone()
-            }
+            DataSelector::Reference(reference) => match reference.owner() {
+                Some(owner) => owner.clone(),
+                None => return crate::data::select_value(&[], selector),
+            },
             _ => self.element_ref(LayerSlot::Primary)?,
         };
         self.read_element(&reference)?.values(selector)

@@ -444,7 +444,7 @@ impl<'src, 'op> PlotData<'src, 'op> {
         let member = if self.source.source_row_map().is_some() {
             MemberAddress::RowId(self.source_row(row))
         } else {
-            MemberAddress::Slot(self.row_index(row))
+            MemberAddress::Slot(self.source.observation_slot(self.row_index(row)))
         };
         let mut context = ErrorContext::new()
             .with_operation(OperationPhase::Prepare)
@@ -465,7 +465,7 @@ impl<'src, 'op> PlotData<'src, 'op> {
         };
         diagnostic
             .copied()
-            .unwrap_or_else(|| self.row_index(local_row))
+            .unwrap_or_else(|| self.source.observation_slot(self.row_index(local_row)))
     }
 
     pub(crate) fn estimate_statuses(

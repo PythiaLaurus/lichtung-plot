@@ -310,7 +310,7 @@ pub(crate) fn project(
         }
     }
     crate::alpha::marks::require_aligned_points(prepared.theoretical.len(), prepared.alphas.len())?;
-    let source_rows = chart.payload.source_rows.as_ref();
+    let source_rows = chart.source_row_map();
     for ((theoretical, observed), alpha) in prepared
         .theoretical
         .iter()

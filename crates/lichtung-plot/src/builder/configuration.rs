@@ -232,8 +232,13 @@ impl<K: crate::kind::Marker> Plot<K> {
     where
         K: crate::kind::SourceRows,
     {
-        self.description.prune_source_row_overrides(&source_rows);
-        self.description.payload_mut().source_rows = Some(source_rows);
+        self.description
+            .prune_source_row_overrides(Some(&source_rows));
+        let payload = self.description.payload_mut();
+        if let Some(panel) = &payload.panel_rows {
+            payload.panel_rows = Some(panel.with_ids(&source_rows));
+        }
+        payload.source_rows = Some(source_rows);
         self.description.renew_domain(DomainSlot::Observations);
         self
     }

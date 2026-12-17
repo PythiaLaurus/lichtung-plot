@@ -980,7 +980,7 @@ pub(crate) fn measure_marks(
                     crate::elements::ElementRole::StripPoint,
                 )
                 .with_group(gk),
-                chart.payload.source_rows.as_ref(),
+                chart.source_row_map(),
                 per_pt,
             )?;
         }
@@ -1029,7 +1029,7 @@ pub(crate) fn measure_marks(
                     crate::elements::ElementRole::RawPoint,
                 )
                 .with_group(gk),
-                chart.payload.source_rows.as_ref(),
+                chart.source_row_map(),
                 per_pt,
             )?;
         }

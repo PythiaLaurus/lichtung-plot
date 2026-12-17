@@ -610,11 +610,7 @@ impl PreparedScatter {
                 if !x.is_finite() || !y.is_finite() {
                     continue;
                 }
-                let row_id = chart
-                    .payload
-                    .source_rows
-                    .as_ref()
-                    .and_then(|sr| sr.get(point.row));
+                let row_id = chart.source_row_map().and_then(|sr| sr.get(point.row));
                 let row_override = if has_overrides {
                     let gk = crate::elements::ops::primary_row_group_key(chart, point.row);
                     crate::elements::ops::resolve_primary_observation_override(

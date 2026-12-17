@@ -280,7 +280,7 @@ impl super::PreparedRegression {
         let capture = self.capture.as_ref().expect("actual captured fit");
         let raw_x = x.numeric()?;
         let raw_y = y.numeric()?;
-        let original_slots = crate::data::source::collect_source(
+        let mut original_slots = crate::data::source::collect_source(
             (0..data.height()).map(|row| Ok(data.row_index(row))),
         )?;
         let training = [x, y];
@@ -291,13 +291,7 @@ impl super::PreparedRegression {
         )?;
         let source_rows = source
             .source_row_map()
-            .map(|rows| {
-                SourceRows::new(
-                    original_slots
-                        .iter()
-                        .map(|&slot| rows.get(slot).expect("actual original ID")),
-                )
-            })
+            .map(|rows| rows.select(&original_slots))
             .transpose()?;
 
         // The admitted OLS rows are retained in source order. The native fit's
@@ -335,6 +329,9 @@ impl super::PreparedRegression {
         // Own the same original values, including present NaN and null.
         let original_x = raw_x.select(&original_slots)?;
         let original_y = raw_y.select(&original_slots)?;
+        for slot in &mut original_slots {
+            *slot = source.observation_slot(*slot);
+        }
         let mut domains = ResultDomains::default();
         let components = crate::data::source::collect_source(
             [

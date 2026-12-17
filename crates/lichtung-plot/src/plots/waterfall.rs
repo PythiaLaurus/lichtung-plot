@@ -1017,7 +1017,7 @@ impl WaterfallPayload {
             crate::input::PlotInput::Waterfall { labels, .. } => Some(labels),
             _ => None,
         };
-        let sr = source.payload.source_rows.as_ref();
+        let sr = source.source_row_map();
         with_clip(backend, self.clip, |backend| {
             for (index, (points, style)) in self.bars.iter().enumerate() {
                 let mut bar_tag = PrimaryMarkTag::role(ElementRole::Bar)

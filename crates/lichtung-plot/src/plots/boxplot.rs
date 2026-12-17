@@ -422,7 +422,7 @@ pub(crate) fn measure_marks(
         crate::elements::ElementRole::BoxBody,
     )
     .unwrap_or(default_box_w);
-    let source_rows = chart.payload.source_rows.as_ref();
+    let source_rows = chart.source_row_map();
     let per_point_flier = crate::elements::ops::has_primary_child_overrides(
         chart,
         crate::elements::ElementRole::Outlier,

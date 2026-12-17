@@ -133,8 +133,11 @@ Drawing edits on a scientific plot does not change that check.
 ## Ownership And Preparation
 
 - Native numeric/category/boolean values own immutable semantic input.
-  `Plot::source_rows` owns the one aligned diagnostic provenance map. Original
-  input slots, diagnostic IDs and raw semantic identities remain distinct.
+  `data::PanelInputs` binds declared columns for immutable `PanelData`
+  projections. Plot construction and role edits resolve one aligned diagnostic
+  provenance map, with explicit `Plot::source_rows` taking precedence. Original
+  column slots, observation slots, diagnostic IDs and raw semantic identities
+  remain distinct (see `02_RENDERING_CONTRACT.md`).
 - Closed inputs own required channels and sample-versus-supplied-geometry choices.
   A later setter cannot replace a constructor-required group or color source.
 - A Plot owns its complete scientific configuration, labels, annotations and

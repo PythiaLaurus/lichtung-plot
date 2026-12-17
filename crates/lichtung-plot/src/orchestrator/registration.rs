@@ -1043,11 +1043,12 @@ pub(crate) fn select_rows(
     input_slots: Vec<usize>,
 ) -> Result<RowSelection, Error> {
     let rows = source.source_row_map();
-    let diagnostic_rows = crate::data::source::collect_source(
-        input_slots
-            .iter()
-            .map(|index| Ok(rows.map_or(*index, |rows| rows.as_slice()[*index]))),
-    )?;
+    let diagnostic_rows = crate::data::source::collect_source(input_slots.iter().map(|index| {
+        Ok(rows.map_or_else(
+            || source.observation_slot(*index),
+            |rows| rows.as_slice()[*index],
+        ))
+    }))?;
     Ok(RowSelection::Selected {
         input_slots,
         diagnostic_rows,

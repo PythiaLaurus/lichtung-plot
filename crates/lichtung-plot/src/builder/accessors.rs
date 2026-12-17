@@ -49,7 +49,26 @@ impl PlotDescription {
     }
 
     pub(crate) fn source_row_map(&self) -> Option<&crate::data::SourceRows> {
-        self.payload.source_rows.as_ref()
+        self.payload
+            .source_rows
+            .as_ref()
+            .or_else(|| self.payload.panel_rows.as_ref()?.ids.as_ref())
+    }
+
+    /// Internal indexing stays dense. Only externally addressed observations
+    /// and diagnostics use the original aligned slot.
+    pub(crate) fn observation_slot(&self, local: usize) -> usize {
+        self.payload
+            .panel_rows
+            .as_ref()
+            .map_or(local, |panel| panel.slots[local])
+    }
+
+    pub(crate) fn observation_index(&self, slot: usize) -> Option<usize> {
+        match &self.payload.panel_rows {
+            None => (slot < self.row_count()).then_some(slot),
+            Some(panel) => panel.slots.iter().position(|&original| original == slot),
+        }
     }
 
     pub(crate) fn configured_source_rows(&self) -> Result<Option<&crate::data::SourceRows>, Error> {

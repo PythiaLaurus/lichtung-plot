@@ -903,3 +903,102 @@ fn facet_component_ticks_borrow_the_selected_sibling_at_each_mount() -> Result<(
     );
     Ok(())
 }
+
+#[test]
+fn projected_scatter_picks_the_original_observation_after_two_gathers() -> Result<()> {
+    use lichtung_plot::data::{DataSourceInfo, MemberAddress, PanelInputs};
+    let source = DataSourceInfo::direct(vec![3]);
+    let panel = PanelInputs::new()
+        .numeric(
+            DataRole::X,
+            N::new("time", [0., 1., 2.]).with_source_slots(source.clone(), vec![2, 0, 1])?,
+        )?
+        .numeric("v", N::nullable("reading", [Some(0.), None, Some(8.)]))?
+        .source_rows(SourceRows::new([10, 11, usize::MAX])?)?
+        .project(PanelPath::root().facet("N"), &[1, 0, 2])?;
+    let x = panel.x()?.select(&[2, 0])?;
+    let y = panel.numeric("v")?.select(&[2, 0])?;
+    let plot = Plot::scatter(x, y);
+    assert!(plot.data(panel.values("v")?.info().reference()).is_err());
+    drop(panel);
+    let x = plot.data(DataRole::X)?;
+    assert_eq!(x.info().source(), Some(source.reference()));
+    assert_eq!(x.numeric()?.row_slot(0), Some(2));
+    let members = x.members(MemberAddress::RowId(usize::MAX))?.unwrap();
+    assert_eq!(
+        members.entries()[0].members().unwrap()[0].address(),
+        &MemberAddress::Slot(1)
+    );
+    assert_eq!(plot.data(DataRole::Y)?.numeric()?.get(1), Some(None));
+    let frame = plot.render_for_picking()?;
+    let point = frame
+        .elements()
+        .iter()
+        .find(|p| p.role() == ElementRole::Point)
+        .unwrap();
+    let bounds = point.visible_bounds().unwrap();
+    let center = (
+        bounds.left() + bounds.width() / 2.,
+        bounds.top() + bounds.height() / 2.,
+    );
+    let reference = point.declaration().unwrap();
+    assert!(frame
+        .hit_test_with_radius(center, 1.)?
+        .iter()
+        .any(|hit| hit.element().and_then(|el| el.reference())
+            == Some(&reference.row_id(usize::MAX))));
+    assert!(!frame
+        .output()
+        .drawn_element(&reference.row_slot(2))?
+        .is_empty());
+    assert!(frame
+        .output()
+        .drawn_element(&reference.row_slot(0))
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn projected_ids_require_a_shared_domain_and_order_through_role_replacement() -> Result<()> {
+    use lichtung_plot::data::PanelInputs;
+    let inputs = || {
+        PanelInputs::new()
+            .numeric("v", N::new("reading", [1.; 3]))?
+            .category(DataRole::Hue, C::new("site", ["a"; 3])?)?
+            .source_rows(SourceRows::new([10, 11, 12])?)
+    };
+    let parent = inputs()?;
+    let panel = parent.project(PanelPath::root(), &[2, 0])?;
+    let v = panel.numeric("v")?;
+    let mixed = Plot::scatter(v.clone(), N::new("reading", [1.; 2]));
+    assert!(mixed.data(DataRole::Y)?.source_rows().is_none());
+    let plot = Plot::scatter(v.clone(), v);
+    let other = inputs()?.project(PanelPath::root(), &[2, 0])?;
+    let detached = plot.hue(other.category(DataRole::Hue)?);
+    assert!(detached.data(DataRole::Hue)?.source_rows().is_none());
+    let reversed = detached.hue(panel.category(DataRole::Hue)?.select(&[1, 0])?);
+    assert!(reversed.data(DataRole::X)?.source_rows().is_none());
+    let restored = reversed.hue(
+        parent
+            .project(PanelPath::root(), &[2, 0])?
+            .category(DataRole::Hue)?,
+    );
+    assert_eq!(
+        restored
+            .data(DataRole::Hue)?
+            .source_rows()
+            .unwrap()
+            .as_slice(),
+        &[12, 10]
+    );
+    let rebound = restored.source_rows(SourceRows::new([80, 90])?);
+    let reused = Plot::scatter(
+        rebound.data(DataRole::X)?.numeric()?,
+        rebound.data(DataRole::Y)?.numeric()?,
+    );
+    assert_eq!(
+        reused.data(DataRole::X)?.source_rows().unwrap().as_slice(),
+        &[80, 90]
+    );
+    Ok(())
+}

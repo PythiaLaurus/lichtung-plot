@@ -914,7 +914,7 @@ impl BeeswarmPayload {
             layout::PaintRole,
             render::backend::with_paint,
         };
-        let sr = source.payload.source_rows.as_ref();
+        let sr = source.source_row_map();
         with_paint(
             backend,
             owner,

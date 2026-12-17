@@ -917,9 +917,10 @@ impl Canvas {
     pub fn data(&self, selector: impl Into<DataSelector>) -> Result<DataValue> {
         let selector = selector.into();
         let reference = match &selector {
-            DataSelector::Reference(reference) => {
-                reference.owner().expect("bound role owner").clone()
-            }
+            DataSelector::Reference(reference) => match reference.owner() {
+                Some(owner) => owner.clone(),
+                None => return crate::data::select_value(&[], selector),
+            },
             _ => unique_element(self.bound_roots(&LayerSlot::Primary.into())?)?,
         };
         self.read_element(&reference)?.values(selector)

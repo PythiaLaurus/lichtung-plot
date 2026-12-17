@@ -1179,7 +1179,7 @@ fn project(
         data.source_resources(),
     )?;
 
-    let source_rows = chart.payload.source_rows.as_ref();
+    let source_rows = chart.source_row_map();
     let point_meta = |alpha: crate::alpha::marks::ObservationAlpha| {
         crate::elements::drawn_store::ScatterPointMeta::row(
             alpha.slot,

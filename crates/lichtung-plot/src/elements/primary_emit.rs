@@ -1056,7 +1056,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
             tag.member_key
                 .as_ref()
                 .map(|m| crate::elements::ElementSelection::Member(m.clone())),
-            tag.row_slot.map(crate::elements::ElementSelection::RowSlot),
+            self.public_slot(tag)
+                .map(crate::elements::ElementSelection::RowSlot),
             tag.row_id.map(crate::elements::ElementSelection::RowId),
         ];
         for sel in selections.into_iter().flatten() {
@@ -1073,10 +1074,21 @@ impl<'a> PrimaryOverrideBackend<'a> {
         self.ctx.root_size.1 - y_up
     }
 
+    fn public_slot(&self, tag: &PrimaryMarkTag) -> Option<usize> {
+        tag.row_slot.map(|slot| {
+            if tag.auxiliary_layer.is_some() {
+                slot
+            } else {
+                self.source.observation_slot(slot)
+            }
+        })
+    }
+
     fn record_drawn_op(&mut self, op: DrawOp) {
-        let Some(tag) = self.tag_stack.last().cloned() else {
+        let Some(mut tag) = self.tag_stack.last().cloned() else {
             return;
         };
+        tag.row_slot = self.public_slot(&tag);
         if tag.is_chrome {
             return;
         }
@@ -1129,7 +1141,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
     }
 
     fn record_hidden_tag(&mut self) {
-        if let Some(tag) = self.current_tag().filter(|tag| !tag.is_chrome).cloned() {
+        if let Some(mut tag) = self.current_tag().filter(|tag| !tag.is_chrome).cloned() {
+            tag.row_slot = self.public_slot(&tag);
             self.member_capture(&tag).push_hidden(&tag);
         }
     }
@@ -1157,6 +1170,13 @@ impl<'a> PrimaryOverrideBackend<'a> {
             Some(slot) => backend.draw_element_text(placement, plan, slot, None),
             None => backend.draw_planned_text(placement, plan),
         })
+    }
+
+    fn primary_slots(&self) -> Option<&'a [usize]> {
+        if self.current_tag()?.auxiliary_layer.is_some() {
+            return None;
+        }
+        Some(&self.source.payload.panel_rows.as_ref()?.slots)
     }
 
     fn record_scatter_batch(&mut self, mut batch: CompactScatterBatch) {
@@ -1276,7 +1296,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 d.row_id(id)
             } else if let Some(mk) = &tag.member_key {
                 d.member(mk.clone())
-            } else if let Some(slot_i) = tag.row_slot {
+            } else if let Some(slot_i) = self.public_slot(tag) {
                 d.row_slot(slot_i)
             } else if let Some(gk) = &tag.group_key {
                 d.group(gk.clone())
@@ -1800,11 +1820,12 @@ pub(crate) fn build_marker_css(
 
 impl Backend for PrimaryOverrideBackend<'_> {
     fn hidden_label(&mut self, tag: &PrimaryMarkTag, size: f64) -> Result<()> {
+        let slot = self.public_slot(tag);
         let members = &mut self.member_capture(tag).hidden_members;
         crate::render::backend::reserve_text_records(members, 1)?;
         members.push(HiddenMember::Text {
             group: None,
-            slot: tag.row_slot,
+            slot,
             id: tag.row_id,
             member: tag.member_key.clone(),
             size,
@@ -2543,6 +2564,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         style.clone(),
                         points,
                         &metas,
+                        self.primary_slots(),
                         &mut self.group_interner,
                         &mut self.member_interner,
                     )?
@@ -2594,6 +2616,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     style.clone(),
                     points,
                     meta,
+                    self.primary_slots(),
                     &mut self.group_interner,
                     &mut self.member_interner,
                 )?;

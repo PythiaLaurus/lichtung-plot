@@ -453,7 +453,7 @@ pub(crate) fn project(
     crate::alpha::marks::require_aligned_points(prepared.points.len(), prepared.alphas.len())?;
     let mut point_batches = Vec::new();
     let mut point_metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> = Vec::new();
-    let source_rows = chart.payload.source_rows.as_ref();
+    let source_rows = chart.source_row_map();
     for ((x_value, y_value), alpha) in prepared.points.iter().zip(&prepared.alphas) {
         let (x, y) = projection.project(*x_value, *y_value);
         let prev = point_batches.len();

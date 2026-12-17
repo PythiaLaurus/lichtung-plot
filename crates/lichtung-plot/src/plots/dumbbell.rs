@@ -333,7 +333,7 @@ fn project(
     crate::data::source::reserve_source(&mut payload.points, prepared.rows.len())?;
     crate::data::source::reserve_source(&mut payload.connectors, prepared.rows.len())?;
     crate::data::source::reserve_source(&mut payload.row_identities, prepared.rows.len())?;
-    let source_rows = chart.payload.source_rows.as_ref();
+    let source_rows = chart.source_row_map();
 
     for row in &prepared.rows {
         let y = replicate_y(

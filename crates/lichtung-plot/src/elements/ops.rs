@@ -2880,14 +2880,14 @@ pub(crate) fn validate_selection(
     }
     let (source_rows, row_count, expected_rev, group_keys, member_kinds) = match target {
         ResolvedTarget::PrimaryRoot => (
-            desc.payload.source_rows.as_ref(),
+            desc.source_row_map(),
             desc.row_count(),
             primary_obs_revision(desc, placement),
             primary_group_keys(desc).1,
             vec![MemberKind::Index],
         ),
         ResolvedTarget::PrimaryChild { role, .. } => (
-            desc.payload.source_rows.as_ref(),
+            desc.source_row_map(),
             desc.row_count(),
             primary_obs_revision(desc, placement),
             primary_group_keys(desc).1,
@@ -2959,7 +2959,7 @@ pub(crate) fn validate_selection(
                 .as_scientific()
                 .expect("scientific layer entry");
             (
-                sci.source.payload.source_rows.as_ref(),
+                sci.source.source_row_map(),
                 sci.source.row_count(),
                 primary_obs_revision(&sci.source, &sci.source.identity),
                 primary_group_keys(&sci.source).1,
@@ -2973,7 +2973,7 @@ pub(crate) fn validate_selection(
                 .as_scientific()
                 .expect("scientific layer entry");
             (
-                sci.source.payload.source_rows.as_ref(),
+                sci.source.source_row_map(),
                 sci.source.row_count(),
                 primary_obs_revision(&sci.source, &sci.source.identity),
                 primary_group_keys(&sci.source).1,
@@ -3014,9 +3014,9 @@ pub(crate) fn validate_selection(
                     ),
                 ));
             }
-            if *slot >= row_count {
+            if selection_row_slot(desc, target, sel).is_none_or(|index| index >= row_count) {
                 return Err(unknown_key_error(format!(
-                    "row_slot({slot}) is out of range for {row_count} rows"
+                    "row_slot({slot}) is absent from the {row_count} bound rows"
                 )));
             }
         }
@@ -4032,15 +4032,19 @@ fn build_closed_primary_child(
     side: Option<ElementSide>,
 ) -> std::result::Result<(Element, AuthoredLayer), String> {
     let p = &desc.payload;
+    let observation_layer = || {
+        let mut layer = AuthoredLayer::new(Vec::new());
+        layer.source_rows = desc.source_row_map().cloned();
+        layer
+    };
     match (p.input.as_ref(), role) {
         (PlotInput::Scatter { .. }, ElementRole::DataLabel) => Err("labels_at requires its scatter observation anchors; reuse the layer or the original label values".into()),
         (PlotInput::Scatter { x, y }, ElementRole::Point) => {
-            let mut l = AuthoredLayer::new(Vec::new());
+            let mut l = observation_layer();
             l.x = Some(x.clone());
             l.y = Some(y.clone());
             l.hue.clone_from(&p.hue);
             l.group.clone_from(&p.group);
-            l.source_rows.clone_from(&p.source_rows);
             l.point_color.clone_from(&p.point_color);
             l.point_size = p
                 .point_size
@@ -4065,12 +4069,11 @@ fn build_closed_primary_child(
             Ok((el, l))
         }
         (PlotInput::Line { x, y }, ElementRole::Line | ElementRole::Point) => {
-            let mut l = AuthoredLayer::new(Vec::new());
+            let mut l = observation_layer();
             l.x = Some(x.clone());
             l.y = Some(y.clone());
             l.hue.clone_from(&p.hue);
             l.group = p.group.clone().or_else(|| p.series.clone());
-            l.source_rows.clone_from(&p.source_rows);
             let el = if role == ElementRole::Line {
                 l.line_width = p
                     .line_width
@@ -4090,22 +4093,20 @@ fn build_closed_primary_child(
                         .to_owned(),
                 );
             };
-            let mut l = AuthoredLayer::new(Vec::new());
+            let mut l = observation_layer();
             l.x = Some(x.clone());
             l.lower = Some(band.lower().clone());
             l.upper = Some(band.upper().clone());
             l.hue.clone_from(&p.hue);
             l.group = p.group.clone().or_else(|| p.series.clone());
-            l.source_rows.clone_from(&p.source_rows);
             Ok((Element::ribbon_template(), l))
         }
         (PlotInput::Trajectory { x, y, group }, ElementRole::Line | ElementRole::Point) => {
-            let mut l = AuthoredLayer::new(Vec::new());
+            let mut l = observation_layer();
             l.x = Some(x.clone());
             l.y = Some(y.clone());
             l.hue.clone_from(&p.hue);
             l.group = Some(group.clone());
-            l.source_rows.clone_from(&p.source_rows);
             let el = if role == ElementRole::Line {
                 Element::line()
             } else {
@@ -4114,12 +4115,11 @@ fn build_closed_primary_child(
             Ok((el, l))
         }
         (PlotInput::LinePath { x, y, group }, ElementRole::Line | ElementRole::Point) => {
-            let mut l = AuthoredLayer::new(Vec::new());
+            let mut l = observation_layer();
             l.x = Some(x.clone());
             l.y = Some(y.clone());
             l.hue.clone_from(&p.hue);
             l.group.clone_from(group);
-            l.source_rows.clone_from(&p.source_rows);
             let el = if role == ElementRole::Line {
                 Element::line()
             } else {
@@ -4128,21 +4128,19 @@ fn build_closed_primary_child(
             Ok((el, l))
         }
         (PlotInput::Regression { x, y }, ElementRole::Point) => {
-            let mut l = AuthoredLayer::new(Vec::new());
+            let mut l = observation_layer();
             l.x = Some(x.clone().into());
             l.y = Some(y.clone().into());
             l.hue.clone_from(&p.hue);
             l.group.clone_from(&p.group);
-            l.source_rows.clone_from(&p.source_rows);
             Ok((Element::point(), l))
         }
         (PlotInput::Dumbbell { category, left, right, .. }, ElementRole::Connector) => {
-            let mut l = AuthoredLayer::new(Vec::new());
+            let mut l = observation_layer();
             l.x0 = Some(left.clone().into());
             l.x1 = Some(right.clone().into());
             l.y0 = Some(category.clone().into());
             l.y1 = Some(category.clone().into());
-            l.source_rows.clone_from(&p.source_rows);
             Ok((Element::segment_template(), l))
         }
         (PlotInput::Dumbbell { category, left, right, .. }, ElementRole::Endpoint) => {
@@ -4150,10 +4148,9 @@ fn build_closed_primary_child(
                 Some(ElementSide::Right) => right.clone(),
                 _ => left.clone(),
             };
-            let mut l = AuthoredLayer::new(Vec::new());
+            let mut l = observation_layer();
             l.x = Some(vals.into());
             l.y = Some(category.clone().into());
-            l.source_rows.clone_from(&p.source_rows);
             Ok((Element::point(), l))
         }
         (
@@ -4170,9 +4167,8 @@ fn build_closed_primary_child(
             },
             ElementRole::Point | ElementRole::ErrorBar,
         ) => {
-            let mut l = AuthoredLayer::new(Vec::new());
+            let mut l = observation_layer();
             l.hue.clone_from(&p.hue);
-            l.source_rows.clone_from(&p.source_rows);
             if role == ElementRole::Point {
                 l.x = Some(estimate.clone().into());
                 l.y = Some(category.clone().into());
@@ -4186,11 +4182,10 @@ fn build_closed_primary_child(
             }
         }
         (PlotInput::Coefficient { input, term }, ElementRole::Point) => {
-            let mut l = AuthoredLayer::new(Vec::new());
+            let mut l = observation_layer();
             l.x = Some(input.values().clone().into());
             l.y = Some(term.clone().into());
             l.hue.clone_from(&p.hue);
-            l.source_rows.clone_from(&p.source_rows);
             Ok((Element::point(), l))
         }
         (PlotInput::Coefficient { input, term }, ElementRole::ErrorBar) => {
@@ -4200,13 +4195,12 @@ fn build_closed_primary_child(
                         .to_owned(),
                 );
             };
-            let mut l = AuthoredLayer::new(Vec::new());
+            let mut l = observation_layer();
             l.x0 = Some(bounds.lower().clone().into());
             l.x1 = Some(bounds.upper().clone().into());
             l.y0 = Some(term.clone().into());
             l.y1 = Some(term.clone().into());
             l.hue.clone_from(&p.hue);
-            l.source_rows.clone_from(&p.source_rows);
             Ok((Element::segment_template(), l))
         }
         _ => Err(format!(
@@ -6489,11 +6483,22 @@ fn selection_row_slot(
     sel: &ElementSelection,
 ) -> Option<usize> {
     match sel {
-        ElementSelection::RowSlot(s) => Some(*s),
+        ElementSelection::RowSlot(s) => match target {
+            ResolvedTarget::PrimaryRoot | ResolvedTarget::PrimaryChild { .. } => {
+                desc.observation_index(*s)
+            }
+            ResolvedTarget::ScientificRoot { vec_index, .. }
+            | ResolvedTarget::ScientificChild { vec_index, .. } => desc.payload.added_layers
+                [*vec_index]
+                .as_scientific()?
+                .source
+                .observation_index(*s),
+            _ => Some(*s),
+        },
         ElementSelection::RowId(id) => {
             let sr = match target {
                 ResolvedTarget::PrimaryRoot | ResolvedTarget::PrimaryChild { .. } => {
-                    desc.payload.source_rows.as_ref()?
+                    desc.source_row_map()?
                 }
                 ResolvedTarget::AuthoredRoot { vec_index, .. }
                 | ResolvedTarget::AuthoredElement { vec_index, .. } => desc.payload.added_layers
@@ -6506,9 +6511,7 @@ fn selection_row_slot(
                     [*vec_index]
                     .as_scientific()?
                     .source
-                    .payload
-                    .source_rows
-                    .as_ref()?,
+                    .source_row_map()?,
                 ResolvedTarget::PointLayer { .. } | ResolvedTarget::BarPointLayer { .. } => {
                     return None;
                 }
@@ -7650,7 +7653,7 @@ pub(crate) fn resolve_primary_mark_override(
     }
     // 4. Positional RowSlot selection.
     if let Some(slot) = row_slot {
-        let sel = ElementSelection::RowSlot(slot);
+        let sel = ElementSelection::RowSlot(desc.observation_slot(slot));
         apply_layer(&mut merged, None, Some(sel.clone()));
         if let Some(occ) = facet_panel {
             apply_layer(&mut merged, Some(occ), Some(sel));

@@ -1653,7 +1653,9 @@ pub(crate) struct SharedPayload {
     pub(super) alpha_label_formats: [Option<Arc<NumericFormat>>; 3],
     pub(super) matrix_tick_formats:
         std::collections::HashMap<crate::data::RawKey, Arc<NumericFormat>>,
+    /// A plot-level override takes precedence over inherited panel IDs.
     pub(crate) source_rows: Option<SourceRows>,
+    pub(crate) panel_rows: Option<Arc<crate::data::PanelRows>>,
     /// Inset children in original declaration order, snapshotted at attach time.
     pub(crate) insets: Vec<PlotInset>,
     /// A split already consumed by selecting an enclosing overlay's source
@@ -1830,6 +1832,7 @@ impl PlotDescription {
         dst.binding_revisions.clone_from(&src.binding_revisions);
         dst.domain_revisions.clone_from(&src.domain_revisions);
         dst.source_rows.clone_from(&src.source_rows);
+        dst.panel_rows.clone_from(&src.panel_rows);
         dst.overlay_row_mask.clone_from(&src.overlay_row_mask);
         dst.series.clone_from(&src.series);
         dst.hue.clone_from(&src.hue);
@@ -1943,7 +1946,9 @@ impl PlotDescription {
     }
 
     pub(super) fn new(input: PlotInput, kind: PlotKind) -> Self {
-        Self::with_input(Arc::new(input), kind, Theme::captured_default())
+        let mut description = Self::with_input(Arc::new(input), kind, Theme::captured_default());
+        description.refresh_panel_rows();
+        description
     }
 
     /// A direct declaration has no construction scope of its own.
@@ -1981,6 +1986,7 @@ impl PlotDescription {
                 alpha_label_formats: [None, None, None],
                 matrix_tick_formats: std::collections::HashMap::new(),
                 source_rows: None,
+                panel_rows: None,
                 insets: Vec::new(),
                 overlay_row_mask: None,
                 series: None,
@@ -2688,8 +2694,10 @@ impl PlotDescription {
         &self.payload.layer_draw_order
     }
 
-    pub(crate) fn prune_source_row_overrides(&mut self, rows: &SourceRows) {
-        let valid: std::collections::HashSet<usize> = rows.as_slice().iter().copied().collect();
+    pub(crate) fn prune_source_row_overrides(&mut self, rows: Option<&SourceRows>) {
+        if self.payload.element_overrides.is_empty() {
+            return;
+        }
         let payload = self.payload_mut();
         let added_ids = Self::collect_added_instance_ids(payload);
         payload.element_overrides.retain(|key, _| {
@@ -2697,7 +2705,9 @@ impl PlotDescription {
                 return true;
             }
             match &key.selection {
-                Some(crate::elements::ElementSelection::RowId(id)) => valid.contains(id),
+                Some(crate::elements::ElementSelection::RowId(id)) => {
+                    rows.is_some_and(|rows| rows.slot(*id).is_some())
+                }
                 Some(crate::elements::ElementSelection::RowSlot(_)) => false,
                 _ => true,
             }
