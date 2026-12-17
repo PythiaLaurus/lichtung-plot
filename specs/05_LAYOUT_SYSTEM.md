@@ -42,6 +42,16 @@ side and require an observed cell. Prepared string levels serve row extraction
 and strips internally. Paths, selectors, overlay dispatch, significance,
 legend owners and formatter contexts use the original typed keys.
 
+`FacetSpec::row_order(keys)` and `column_order(keys)` take complete
+permutations of the observed raw row and column keys. A wrap accepts only
+`column_order` and folds the ordered sequence. `get_row_order()` and
+`get_column_order()` return explicit requests or `None` for first occurrence.
+Ranks map dictionary codes to physical slots. Neither input order nor original
+data, paths, source IDs and occupied membership change. Reapplying a clone
+of the current specification with different order or scale controls preserves
+binding references and panel-local overrides; a newly bound split retires
+them even when projected labels coincide.
+
 A Plot with `FacetSpec` occupies one grid or free anchor, including inside a
 nested Canvas. The anchor owns the Plot frame, headings, shared axis titles
 and parent guide. Its native facet grid allocates space within that frame

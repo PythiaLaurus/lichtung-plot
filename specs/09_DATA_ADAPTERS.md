@@ -536,6 +536,14 @@ replaces the whole previous selection with native Fixed defaults. Capabilities
 and data-dependent native restrictions remain unchanged; Matrix/Marginal have no
 generic faceting.
 
+Core and adapter plots can reapply an ordered clone of `get_facet()` via
+`facet(spec)`. Full `plot.facet` declarations store explicit `row_order` and
+`column_order` as nonempty arrays of original raw keys, including e.g.
+`column_order = [1, "all", {key=["N","all"]}, true]`. `row_order` requires
+a row binding; `column_order` requires a column or wrap binding. Each rebuild
+checks completeness and uniqueness against the rebound dictionary, never
+the prior physical slots or rendered labels.
+
 For independent plots, each Rust adapter implements `layout::FacetPlotSource`
 on `PlotAdapter` and re-exports `Faceted`. `Plot::facet_series` and
 `Faceted::replace_panel` take the already-bound native plot by move or

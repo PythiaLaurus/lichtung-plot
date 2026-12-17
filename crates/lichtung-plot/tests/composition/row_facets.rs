@@ -168,3 +168,41 @@ fn split_layer_edits_keep_the_source_facet_relative_to_each_mount() -> Result<()
     assert_eq!(svg.matches("apple").count(), 2);
     Ok(())
 }
+
+#[test]
+fn reordering_bound_levels_keeps_panel_edits_and_references_on_original_rows() -> Result<()> {
+    use lichtung_plot::layout::FacetKey;
+    let region = C::new("region", ["x", "y", "x"])?.with_key_values(KeyValues::Raw(
+        RawKeyValues::new("region", [true.into(), 1.into(), true.into()])?,
+    ))?;
+    let split = FacetSpec::grid(region, C::new("site", ["N", "S", "S"])?)?;
+    let plot = Plot::scatter(N::new("x", [1., 2., 3.]), N::new("y", [1., 2., 3.]))
+        .facet(split.clone())
+        .size(1100, 700);
+    let region_ref = plot
+        .data_roles()?
+        .into_iter()
+        .find(|r| r.role() == Some(DataRole::FacetRow))
+        .unwrap();
+    let first = PanelPath::root().facet((1, "S"));
+    let old = plot.element_ref(ElementQuery::root().panel(first.clone()))?;
+    let plot = plot.edit_elements([old.clone()], [ElementEdit::visible(false)])?;
+    let reordered = split
+        .row_order([FacetKey::raw(1), FacetKey::raw(true)])?
+        .column_order(["S", "N"])?;
+    let moved = plot.facet(reordered);
+    let region = moved.data(region_ref.reference())?;
+    let lichtung_plot::data::DataPayload::RawKeys(keys) = region.value() else {
+        panic!("expected original keys")
+    };
+    assert_eq!(keys.get(1), Some(Some(&1.into())));
+    assert_eq!(moved.element_properties(&old)?.visible()?, Some(false));
+    let report = moved.layout_report()?;
+    let lead = report.rect(&RectRef::plot_area(first))?;
+    let last = report.rect(&RectRef::plot_area(PanelPath::root().facet((true, "N"))))?;
+    assert!(lead.left() < last.left() && lead.top() < last.top());
+    assert!(report
+        .rect(&RectRef::plot_area(PanelPath::root().facet((1, "N"))))
+        .is_err());
+    Ok(())
+}

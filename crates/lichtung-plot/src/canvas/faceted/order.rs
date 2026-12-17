@@ -1,10 +1,10 @@
 //! Resolve exact side keys before changing any occupied slot.
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use super::{FacetLayout, Faceted};
 use crate::{
-    data::source::{collect_source, source_arc},
-    layout::{FacetCell, FacetKey},
+    data::source::source_arc,
+    layout::{FacetCell, FacetKey, FacetOrder},
     Error, Result,
 };
 
@@ -26,60 +26,25 @@ impl Side {
     }
 }
 
-/// Ranks are transient and indexed by acquisition ordinal, never by
-/// a physical slot that another side's ordering can invalidate.
-pub(super) struct Order {
-    keys: Arc<Vec<FacetKey>>,
-    ranks: Vec<usize>,
-}
-
-impl Order {
-    pub(super) fn resolve<'a>(
-        layout: FacetLayout,
-        side: Side,
-        cells: impl Iterator<Item = &'a FacetCell> + Clone,
-        keys: impl Iterator<Item = Result<FacetKey>>,
-    ) -> Result<Self> {
-        let name = match side {
-            Side::Row => "row_order",
-            Side::Column => "column_order",
-        };
-        if matches!(
-            (layout, side),
-            (FacetLayout::Row, Side::Column)
-                | (FacetLayout::Column | FacetLayout::Wrap(_), Side::Row)
-        ) {
-            return Err(Error::Data(
-                format!("{name} is not available for {layout:?}").into(),
-            ));
-        }
-        let mut ranks = HashMap::new();
-        super::super::reserve_canvas_range_map(&mut ranks, cells.size_hint().0, name)?;
-        for cell in cells.clone() {
-            crate::operation::check()?;
-            ranks.insert(side.level(cell), None);
-        }
-        let keys = collect_source(keys.enumerate().map(|(rank, key)| {
-            let key = key?;
-            let entry = ranks
-                .get_mut(&key)
-                .ok_or_else(|| Error::Data(format!("unknown facet key {key:?}").into()))?;
-            if entry.replace(rank).is_some() {
-                return Err(Error::Data(format!("duplicate facet key {key:?}").into()));
-            }
-            Ok(key)
-        }))
-        .map_err(|e| e.with_prefix(name))?;
-        let ranks = collect_source(cells.map(|cell| {
-            let key = side.level(cell);
-            ranks[key]
-                .ok_or_else(|| Error::Data(format!("{name}: missing facet key {key:?}").into()))
-        }))?;
-        Ok(Self {
-            keys: source_arc(keys)?,
-            ranks,
-        })
+pub(super) fn resolve<'a>(
+    layout: FacetLayout,
+    side: Side,
+    cells: impl Iterator<Item = &'a FacetCell> + Clone,
+    keys: impl Iterator<Item = Result<FacetKey>>,
+) -> Result<FacetOrder> {
+    let name = match side {
+        Side::Row => "row_order",
+        Side::Column => "column_order",
+    };
+    if matches!(
+        (layout, side),
+        (FacetLayout::Row, Side::Column) | (FacetLayout::Column | FacetLayout::Wrap(_), Side::Row)
+    ) {
+        return Err(Error::Data(
+            format!("{name} is not available for {layout:?}").into(),
+        ));
     }
+    FacetOrder::resolve(name, cells.map(|cell| side.level(cell)), keys)
 }
 
 impl Faceted {
@@ -100,9 +65,9 @@ impl Faceted {
         &self,
         side: Side,
         keys: impl IntoIterator<Item = impl Into<FacetKey>>,
-    ) -> Result<Order> {
+    ) -> Result<FacetOrder> {
         let positions = self.positions();
-        Order::resolve(
+        resolve(
             self.layout,
             side,
             positions
@@ -115,8 +80,8 @@ impl Faceted {
 
     pub(super) fn apply_orders(
         mut self,
-        rows: Option<Order>,
-        columns: Option<Order>,
+        rows: Option<FacetOrder>,
+        columns: Option<FacetOrder>,
     ) -> Result<Self> {
         if rows.is_none() && columns.is_none() {
             return Ok(self);
@@ -138,10 +103,10 @@ impl Faceted {
             }
         })?;
         if let Some(rows) = rows {
-            self.row_order = Some(rows.keys);
+            self.row_order = Some(source_arc(rows.keys)?);
         }
         if let Some(columns) = columns {
-            self.column_order = Some(columns.keys);
+            self.column_order = Some(source_arc(columns.keys)?);
         }
         Ok(self)
     }

@@ -3,10 +3,18 @@
 
 [English](../en/index.html#composition)
 
-分面拆分同一个科学图；Canvas 则拥有分别撰写的 Plot／TextPanel。
-FacetSpec::row／column／grid／wrap 附着完整布局，wrap 要求正列数。分面保留 Plot 的
-主题，不新增作用域。通用分面图不能进入 Canvas；Matrix 有原生变量网格，Marginal
-有自己的非通用边际布局。
+用 `FacetSpec::row`、`column`、`grid` 或 `wrap` 按行拆分同一张图。
+`wrap` 的列数须为正。分面图可占用一个 Canvas 锚点；例如挂在第 0 行第 1 列时，
+`PanelPath::from((0, 1)).facet("B")` 选中该处原键为 `"B"` 的板。各板使用这张图的有效主题。
+
+每一维默认按首次出现排列。两个站点中要把 B 排在前面，可用
+`FacetSpec::column(stations).column_order(["B", "A"])?`。每个原键须恰好出现一次。
+网格的 `row_order` 和 `column_order` 分别控制两侧；折行布局先按 `column_order`
+排好全部键，再折行。已编辑过单板时，克隆 `get_facet()` 读到的声明，设好顺序后再交回
+`facet`，编辑会跟随原键。新建声明则替换整个分组。
+
+已有独立图可用 `Plot::facet_series` 收为 `Faceted` 根，排序规则相同。
+Canvas 可组合图、文字和其他组件。Matrix 和 Marginal 各有自己的科学布局。
 
 Canvas::grid 声明按行优先的拓扑。`panel` 消费精确 Plot，在异构存储边界擦除标记，
 但不弱化验证。`panel_span(row,column,row_span,column_span,plot)` 拥有一个正矩形，

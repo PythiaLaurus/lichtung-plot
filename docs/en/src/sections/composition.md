@@ -3,11 +3,22 @@
 
 [简体中文](../zh-CN/index.html#composition)
 
-Facets split one scientific plot; Canvas owns separately authored Plot/TextPanel
-owners. FacetSpec::row/column/grid/wrap attaches a complete layout; wrap requires
-positive column count. Facets retain the owning Plot's theme and do not introduce
-a new scope. Generic faceted plots cannot be embedded in Canvas. Matrix owns a
-native variable grid; Marginal has its own nongeneric marginal layout.
+Use `FacetSpec::row`, `column`, `grid` or `wrap` to split the rows of a
+single plot. `wrap` takes a positive column count. The plot can occupy one
+Canvas anchor: `PanelPath::from((0, 1)).facet("B")` then selects the panel
+for key `"B"` there. Each panel uses the plot's effective theme.
+
+By default each dimension follows first occurrence. To put B first in a
+two-station plot, use `FacetSpec::column(stations).column_order(["B", "A"])?`.
+Specify every original key once. `row_order` and `column_order` act independently
+on grids; `column_order` sorts wrapped keys before folding them into rows.
+To reorder a plot after editing a panel, clone its `get_facet()` specification,
+set the order and pass that specification back to `facet`. The edits follow
+the keys. A newly constructed specification replaces the split.
+
+For independently authored plots, `Plot::facet_series` returns a `Faceted`
+root with the same ordering rules. Use `Canvas` to arrange plots, text and
+other components. Matrix and Marginal have their own scientific layouts.
 
 Canvas::grid creates declared row-major topology. `panel` consumes an exact Plot
 and erases its marker at heterogeneous storage, without weakening validation.

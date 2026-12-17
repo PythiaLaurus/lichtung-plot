@@ -189,6 +189,18 @@ const FACET_GRID: &[grammar::Field] = &[
     grammar::mandatory::<FacetKey>("column"),
 ];
 
+pub(crate) fn raw_facet_order_schema(ctx: &mut Schema) -> serde_json::Value {
+    let raw = grammar::any_of([facet_raw_schema(ctx), grammar::record(ctx, FACET_RAW)]);
+    grammar::with(grammar::array(raw), serde_json::json!({"minItems":1}))
+}
+
+pub(crate) fn facet_order_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::with(
+        grammar::array(ctx.reference::<FacetKey>()),
+        serde_json::json!({"minItems":1}),
+    )
+}
+
 impl Codec for FacetKey {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::any_of([

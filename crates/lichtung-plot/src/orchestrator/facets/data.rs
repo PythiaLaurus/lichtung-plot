@@ -143,16 +143,23 @@ pub(super) fn partition(plot: &PlotDescription) -> Result<Partition, Error> {
     rows.checked_mul(columns)
         .ok_or_else(|| Error::Render("facet cell count overflow".into()))?;
 
+    let [row_ranks, column_ranks] = spec.display_ranks();
+    let rank = |v: &crate::CategoryValues, slot, ranks: Option<&[usize]>| {
+        let code = v.level_index(slot).expect("validated facet value");
+        ranks.map_or(code, |ranks| ranks[code])
+    };
     let mut groups = std::collections::HashMap::<usize, Vec<usize>>::new();
     for slot in 0..plot.row_count() {
         if slot.is_multiple_of(1024) {
             crate::operation::checkpoint()?;
         }
         crate::operation::check()?;
-        let level = |v: &crate::CategoryValues| v.level_index(slot).expect("validated facet value");
         let index = match wrap {
-            Some(values) => level(values),
-            None => row.map_or(0, level) * columns + column.map_or(0, level),
+            Some(values) => rank(values, slot, column_ranks),
+            None => {
+                row.map_or(0, |v| rank(v, slot, row_ranks)) * columns
+                    + column.map_or(0, |v| rank(v, slot, column_ranks))
+            }
         };
         groups
             .try_reserve(1)

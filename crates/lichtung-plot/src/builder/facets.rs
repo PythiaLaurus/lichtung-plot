@@ -18,7 +18,16 @@ impl<K: crate::kind::Marker> Plot<K> {
     where
         K: crate::kind::Facet,
     {
+        // Changing controls on the existing declaration leaves the bindings
+        // and per-occurrence edits alive. A fresh split replaces both.
+        let retained = self
+            .description
+            .facet_spec()
+            .is_some_and(|old| old.same_binding(&facet));
         self.description.payload_mut().facet = Some(facet);
+        if retained {
+            return self;
+        }
         self.description.prune_facet_occurrence_overrides();
         for role in [
             crate::data::DataRole::FacetRow,

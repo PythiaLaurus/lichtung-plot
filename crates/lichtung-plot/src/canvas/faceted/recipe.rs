@@ -7,14 +7,14 @@ use std::{collections::HashSet, path::Path};
 use toml_edit::{InlineTable, Item, Value};
 
 use super::{
-    order::{Order, Side},
+    order::{self, Side},
     FacetLayout, Faceted, PanelEdits,
 };
 use crate::{
     builder::{recipe::Blueprint as PlotBlueprint, PlotDescription},
     data::source::collect_source,
     elements::ViewTarget,
-    layout::{FacetCell, FacetKey, FacetScales, RootRequest},
+    layout::{FacetCell, FacetKey, FacetOrder, FacetScales, RootRequest},
     operation::{self, OperationOptions},
     recipe::{
         capture::Capture,
@@ -76,18 +76,19 @@ const PANEL: &[grammar::Field] = &[
         )
     }),
 ];
-fn order_schema(ctx: &mut Schema) -> serde_json::Value {
-    grammar::with(
-        grammar::array(ctx.reference::<FacetKey>()),
-        serde_json::json!({"minItems":1}),
-    )
-}
-
 const FIELDS: &[grammar::Field] = &[
     grammar::custom("scope", false, |_| grammar::literal("full")),
     grammar::mandatory::<FacetLayout>("layout"),
-    grammar::custom("row_order", false, order_schema),
-    grammar::custom("column_order", false, order_schema),
+    grammar::custom(
+        "row_order",
+        false,
+        crate::layout::recipe::facet_order_schema,
+    ),
+    grammar::custom(
+        "column_order",
+        false,
+        crate::layout::recipe::facet_order_schema,
+    ),
     grammar::optional::<FacetScales>("scales"),
     grammar::optional::<RootRequest>("size"),
     grammar::optional::<Theme>("theme"),
@@ -112,8 +113,8 @@ struct Panel {
 
 pub(crate) struct Blueprint {
     layout: FacetLayout,
-    rows: Option<Order>,
-    columns: Option<Order>,
+    rows: Option<FacetOrder>,
+    columns: Option<FacetOrder>,
     scales: FacetScales,
     size: RootRequest,
     theme: Option<Theme>,
@@ -179,7 +180,7 @@ impl Blueprint {
             fields
                 .get(name)
                 .map(|item| {
-                    Order::resolve(
+                    order::resolve(
                         layout,
                         side,
                         panels.iter().map(|panel| &panel.cell),

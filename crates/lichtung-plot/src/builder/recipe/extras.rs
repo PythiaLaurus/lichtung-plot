@@ -10,7 +10,7 @@ use crate::{
         BarPointLayer, GuideGeometry, GuideSpec, PointLayer, SignificanceMarkStyle, ViewTarget,
     },
     layers::PointRoute,
-    layout::{FacetBinding, FacetCell},
+    layout::{FacetBinding, FacetCell, FacetKey},
     plots::{HistogramComposite, HistogramKde, InteractionStyle},
     recipe::{
         capture::Capture,
@@ -840,6 +840,16 @@ const FACET_FIELDS: &[grammar::Field] = &[
     grammar::custom("wrap", false, CategoryRequest::schema),
     grammar::optional::<Option<usize>>("columns"),
     grammar::optional::<FacetScales>("scales"),
+    grammar::custom(
+        "row_order",
+        false,
+        crate::layout::recipe::raw_facet_order_schema,
+    ),
+    grammar::custom(
+        "column_order",
+        false,
+        crate::layout::recipe::raw_facet_order_schema,
+    ),
 ];
 
 const HIST_COMPOSITE_FIELDS: &[grammar::Field] =
@@ -890,7 +900,14 @@ const STATUS_FIELDS: &[grammar::Field] = &[
 
 pub(super) fn facet_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("FacetDeclaration", |ctx| {
-        let shape = grammar::group(ctx, FACET_FIELDS);
+        let shape = grammar::with(
+            grammar::group(ctx, FACET_FIELDS),
+            serde_json::json!({
+              "dependentRequired":{"row_order":["row"]},
+              "if":{"required":["column_order"]},
+              "then":{"anyOf":[{"required":["column"]},{"required":["wrap"]}]}
+            }),
+        );
         let names = ["row", "column", "wrap", "columns"];
         grammar::with(
             shape,
@@ -970,23 +987,56 @@ fn read_facet(
     let wrap = CategoryRequest::optional(&mut group, "wrap")?;
     let scales = field(group.fields, "scales", Some(FacetScales::Fixed))?;
     let columns: Option<usize> = field(group.fields, "columns", Some(None))?;
-    match (row, column, wrap, columns) {
-        (Some(row), None, None, None) => Ok(Box::new(move |r| {
-            Ok(FacetSpec::row(row.category(r)?).scales(scales))
-        })),
-        (None, Some(column), None, None) => Ok(Box::new(move |r| {
-            Ok(FacetSpec::column(column.category(r)?).scales(scales))
-        })),
-        (Some(row), Some(column), None, None) => Ok(Box::new(move |r| {
-            Ok(FacetSpec::grid(row.category(r)?, column.category(r)?)?.scales(scales))
-        })),
-        (None, None, Some(wrap), Some(columns)) if columns > 0 => Ok(Box::new(move |r| {
-            Ok(FacetSpec::wrap(wrap.category(r)?, columns)?.scales(scales))
-        })),
-        _ => Err(invalid(
-            "facet requires row, column, both, or wrap with positive columns",
-        )),
-    }
+    let context = format!("{path}.facet");
+    let order = |name: &str, present: bool| -> Result<Option<Vec<FacetKey>>> {
+        let Some(item) = group.fields.get(name) else {
+            return Ok(None);
+        };
+        if !present {
+            return Err(invalid(format!(
+                "{context}.{name} requires the corresponding facet dimension"
+            )));
+        }
+        let keys = Vec::<FacetKey>::decode(item, None)
+            .map_err(|e| e.with_prefix(&format!("{context}.{name}")))?;
+        if keys.is_empty() || keys.iter().any(|key| key.get_raw().is_none()) {
+            return Err(invalid(format!(
+                "{context}.{name} requires a nonempty list of raw facet keys"
+            )));
+        }
+        Ok(Some(keys))
+    };
+    let rows = order("row_order", row.is_some())?;
+    let cols = order("column_order", column.is_some() || wrap.is_some())?;
+    let build: Supply<FacetSpec> = match (row, column, wrap, columns) {
+        (Some(row), None, None, None) => Box::new(move |r| Ok(FacetSpec::row(row.category(r)?))),
+        (None, Some(column), None, None) => {
+            Box::new(move |r| Ok(FacetSpec::column(column.category(r)?)))
+        }
+        (Some(row), Some(column), None, None) => {
+            Box::new(move |r| FacetSpec::grid(row.category(r)?, column.category(r)?))
+        }
+        (None, None, Some(wrap), Some(columns)) if columns > 0 => {
+            Box::new(move |r| FacetSpec::wrap(wrap.category(r)?, columns))
+        }
+        _ => {
+            return Err(invalid(
+                "facet requires row, column, both, or wrap with positive columns",
+            ))
+        }
+    };
+    Ok(Box::new(move |r| {
+        let mut spec = build(r)?.scales(scales);
+        if let Some(keys) = rows {
+            spec = spec.row_order(keys).map_err(|e| e.with_prefix(&context))?;
+        }
+        if let Some(keys) = cols {
+            spec = spec
+                .column_order(keys)
+                .map_err(|e| e.with_prefix(&context))?;
+        }
+        Ok(spec)
+    }))
 }
 
 fn capture_facet(facet: &FacetSpec, capture: &mut Capture, path: &str) -> Result<Value> {
@@ -1005,6 +1055,20 @@ fn capture_facet(facet: &FacetSpec, capture: &mut Capture, path: &str) -> Result
     }
     if let Some(columns) = facet.wrap_columns() {
         fields.insert("columns", columns.encode());
+    }
+    for (name, keys) in [
+        ("row_order", facet.get_row_order()),
+        ("column_order", facet.get_column_order()),
+    ] {
+        if let Some(keys) = keys {
+            for key in keys {
+                crate::recipe::capture::check_portable_key(
+                    key.get_raw().expect("validated raw order"),
+                )
+                .map_err(|e| e.with_prefix(&format!("{path}.{name}")))?;
+            }
+            fields.insert(name, crate::recipe::codec::array(keys));
+        }
     }
     fields.insert("scales", facet.scale_policy().encode());
     Ok(fields.into())

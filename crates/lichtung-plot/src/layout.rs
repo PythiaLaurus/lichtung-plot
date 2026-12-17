@@ -91,4 +91,5 @@ pub use crate::canvas::{
 };
 pub use crate::spec::{FacetScales, FacetSpec};
 pub use crate::theme::spacing::RelativeSpacing;
+pub(crate) use facet::FacetOrder;
 pub use facet::{FacetCell, FacetKey, FacetKeyKind, FacetMargin};

@@ -7805,6 +7805,32 @@
       "additionalProperties": false,
       "allOf": [
         {
+          "dependentRequired": {
+            "row_order": [
+              "row"
+            ]
+          },
+          "if": {
+            "required": [
+              "column_order"
+            ]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "column"
+                ]
+              },
+              {
+                "required": [
+                  "wrap"
+                ]
+              }
+            ]
+          }
+        },
+        {
           "oneOf": [
             {
               "allOf": [
@@ -8044,11 +8070,85 @@
         "column": {
           "$ref": "#/$defs/CategoryReference"
         },
+        "column_order": {
+          "allOf": [
+            {
+              "minItems": 1
+            }
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RawKey",
+                "allOf": [
+                  {
+                    "minProperties": 1
+                  }
+                ]
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "$ref": "#/$defs/RawKey",
+                    "allOf": [
+                      {
+                        "minProperties": 1
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "key"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
         "columns": {
           "$ref": "#/$defs/Option_usize"
         },
         "row": {
           "$ref": "#/$defs/CategoryReference"
+        },
+        "row_order": {
+          "allOf": [
+            {
+              "minItems": 1
+            }
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RawKey",
+                "allOf": [
+                  {
+                    "minProperties": 1
+                  }
+                ]
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "$ref": "#/$defs/RawKey",
+                    "allOf": [
+                      {
+                        "minProperties": 1
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "key"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
         },
         "scales": {
           "$ref": "#/$defs/FacetScales"

@@ -252,3 +252,51 @@ impl<R: Into<FacetKey>, C: Into<FacetKey>> From<(R, C)> for FacetCell {
         Self::grid(row, column)
     }
 }
+
+/// The authored keys and their inverse permutation. Row partitions supply
+/// dictionary levels; independent panels supply a level per acquisition.
+#[derive(Debug)]
+pub(crate) struct FacetOrder {
+    pub(crate) keys: Vec<FacetKey>,
+    pub(crate) ranks: Vec<usize>,
+}
+
+impl FacetOrder {
+    pub(crate) fn resolve<'a>(
+        name: &str,
+        levels: impl Iterator<Item = &'a FacetKey> + Clone,
+        keys: impl Iterator<Item = Result<FacetKey>>,
+    ) -> Result<Self> {
+        let mut ranks = std::collections::HashMap::new();
+        crate::operation::check()?;
+        ranks
+            .try_reserve(levels.size_hint().0)
+            .map_err(|error| Error::Render(format!("{name}: {error}").into()))?;
+        for key in levels.clone() {
+            crate::operation::check()?;
+            ranks.insert(key, None);
+        }
+        let keys = collect_source(keys.enumerate().map(|(rank, key)| {
+            let key = key?;
+            let entry = ranks.get_mut(&key).ok_or_else(|| {
+                use crate::errors::{Diagnostic, DiagnosticKind};
+                Error::Data(Diagnostic::new(
+                    DiagnosticKind::UnknownKey {
+                        key: key.get_raw().cloned(),
+                    },
+                    format!("unknown facet key {key:?}"),
+                ))
+            })?;
+            if entry.replace(rank).is_some() {
+                return Err(Error::Data(format!("duplicate facet key {key:?}").into()));
+            }
+            Ok(key)
+        }))
+        .map_err(|e| e.with_prefix(name))?;
+        let ranks = collect_source(levels.map(|key| {
+            ranks[key]
+                .ok_or_else(|| Error::Data(format!("{name}: missing facet key {key:?}").into()))
+        }))?;
+        Ok(Self { keys, ranks })
+    }
+}
