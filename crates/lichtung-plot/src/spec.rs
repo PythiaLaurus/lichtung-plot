@@ -888,7 +888,9 @@ impl<'v, 'src> PlotMeasureContext<'v, 'src> {
                 (A::MarginalCentral(Bottom), &central[0]),
                 (
                     A::MarginalStripDensity(MarginalStrip::Top),
-                    &strip_density[0],
+                    strip_density[0]
+                        .as_ref()
+                        .expect("native Marginal density axis"),
                 ),
             ],
             (
@@ -900,7 +902,9 @@ impl<'v, 'src> PlotMeasureContext<'v, 'src> {
             ) => [
                 (
                     A::MarginalStripDensity(MarginalStrip::Right),
-                    &strip_density[1],
+                    strip_density[1]
+                        .as_ref()
+                        .expect("native Marginal density axis"),
                 ),
                 (A::MarginalCentral(Left), &central[1]),
             ],

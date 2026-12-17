@@ -66,6 +66,12 @@ pub(crate) fn collect(
                 .into_iter()
                 .enumerate()
                 {
+                    if region == crate::layout::MarginalRegion::Top
+                        && registered.source.payload.marginal_top.is_some()
+                    {
+                        // A mounted plot contributes its own primary results below.
+                        continue;
+                    }
                     let layer = primary(registered, &panel.clone().marginal(region))?;
                     for value in marks.scientific_results(registered.source, &layer, side)? {
                         let group = value.domains()[0].reference().group_key().cloned();

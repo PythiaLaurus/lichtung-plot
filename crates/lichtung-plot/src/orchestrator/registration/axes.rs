@@ -45,7 +45,7 @@ pub(crate) enum PreparedAxesOwner {
     },
     Marginal {
         central: [PreparedAxisSource; 2],
-        strip_density: [PreparedAxisSource; 2],
+        strip_density: [Option<PreparedAxisSource>; 2],
     },
 }
 
@@ -206,10 +206,12 @@ impl PreparedAxesOwner {
                 AxisSlot::MatrixDiagonalDensity(index),
             ) => (&diagonal_density[index], AxisIntentRef::NativeAmplitude),
             (Self::Marginal { strip_density, .. }, AxisSlot::MarginalStripDensity(strip)) => (
-                &strip_density[match strip {
+                strip_density[match strip {
                     MarginalStrip::Top => 0,
                     MarginalStrip::Right => 1,
-                }],
+                }]
+                .as_ref()
+                .expect("selected native Marginal density axis"),
                 AxisIntentRef::NativeAmplitude,
             ),
             _ => unreachable!("axis slot belongs to its prepared native owner"),

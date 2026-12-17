@@ -61,7 +61,7 @@ pub(crate) enum AxisDomainAssignments {
     },
     Marginal {
         central: [AxisDomainAssignment; 2],
-        strip_density: [AxisDomainAssignment; 2],
+        strip_density: [Option<AxisDomainAssignment>; 2],
     },
 }
 
@@ -476,10 +476,9 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 strip_density,
             } => Ok(AxisDomainAssignments::Marginal {
                 central: pair(central)?,
-                strip_density: [
-                    seed_domain(&strip_density[0]),
-                    seed_domain(&strip_density[1]),
-                ],
+                strip_density: strip_density
+                    .each_ref()
+                    .map(|axis| axis.as_ref().map(seed_domain)),
             }),
             PreparedAxesOwner::Matrix {
                 variables,

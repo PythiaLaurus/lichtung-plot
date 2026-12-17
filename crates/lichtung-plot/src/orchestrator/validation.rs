@@ -141,6 +141,11 @@ impl PlotDescription {
         kind: PlotKind,
         mounted: Option<&crate::layout::FacetCell>,
     ) -> Result<(), Error> {
+        if let Some(top) = &self.payload.marginal_top {
+            top.child
+                .validate_configuration(top.child.kind())
+                .map_err(|e| e.with_prefix("marginal.top"))?;
+        }
         if self.insets_spec().is_empty() {
             return self.validate_own_configuration(kind, mounted);
         }

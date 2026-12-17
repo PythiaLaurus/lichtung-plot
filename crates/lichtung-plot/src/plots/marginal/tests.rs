@@ -188,3 +188,41 @@ fn top_binds_paired_slots_and_only_its_declared_fields() -> crate::Result<()> {
         .contains("marginal.top.draw"));
     Ok(())
 }
+
+#[test]
+fn top_trains_a_real_statistical_axis_while_only_right_fits_kde() -> crate::Result<()> {
+    use crate::orchestrator::{
+        registration::PreparedFamily,
+        root::{Root, RootSource},
+    };
+    use crate::{data::PanelDraw, plots::HistogramInput, spec::HistogramBins, NumericValues};
+    let mut chart = Plot::marginal(
+        NumericValues::new("constant", [2.; 4]),
+        NumericValues::new("v", [2., 1., 5., 3.]),
+    )
+    .x_limits(0., 4.)
+    .into_description();
+    let draw = PanelDraw::function(|s| {
+        Ok(Plot::histogram(HistogramInput::samples(s.value()?)).bins(HistogramBins::Count(2)))
+    });
+    chart.payload_mut().marginal_top = Some(TopPanel::bind(&chart, draw)?);
+    layout::plan_root(
+        layout::RootRequest::size(800., 600.),
+        |stage| Root::prepare(RootSource::Plot(&chart), stage),
+        |root, assigned, _| {
+            let [joint, top] = &root.plots[..] else {
+                panic!("expected independent Top registration")
+            };
+            assert!(matches!(top.family, PreparedFamily::Histogram(_)));
+            assert_eq!(
+                top.scope.panel_path(),
+                layout::PanelPath::root().marginal(layout::MarginalRegion::Top)
+            );
+            assert_eq!(joint.axes.ranges()[0], top.axes.ranges()[0]);
+            assert!(top.axes.ranges()[1].1 >= 4.);
+            Ok(layout::MeasuredLayout::new(assigned.assigned_size()?, ()))
+        },
+        |_, _, (), _| Ok(()),
+    )?;
+    Ok(())
+}

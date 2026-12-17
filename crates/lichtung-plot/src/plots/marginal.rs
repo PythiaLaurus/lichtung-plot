@@ -1157,7 +1157,8 @@ pub(crate) fn prepare(
     data: crate::data::PlotData<'_, '_>,
     plot_id: &PlotOccurrenceId,
 ) -> Result<(PreparedMarginal, PreparedAxesOwner, Vec<String>), Error> {
-    let (mut groups, hues) = build_groups(chart, data, [true; 2])?;
+    let native_top = chart.payload.marginal_top.is_none();
+    let (mut groups, hues) = build_groups(chart, data, [native_top, true])?;
     let fill_alpha = chart.prepare_collective_alpha(
         AlphaTarget::Fill,
         AlphaUnitKind::Series,
@@ -1207,17 +1208,23 @@ pub(crate) fn prepare(
             std::sync::OnceLock::new(),
         )
     });
-    let strip_density = [MarginalStrip::Top, MarginalStrip::Right].map(|strip| {
-        axis_source(
-            AxisSlot::MarginalStripDensity(strip),
-            DisplayExtent {
-                lower: 0.0,
-                upper: 1.0,
-            },
-            layout::RangePolicy::ContinuousMargin,
-            layout::RangeProvenance::Automatic,
-            std::sync::OnceLock::from(crate::Text::UNSET),
-        )
+    let strip_density = [
+        native_top.then_some(MarginalStrip::Top),
+        Some(MarginalStrip::Right),
+    ]
+    .map(|strip| {
+        strip.map(|strip| {
+            axis_source(
+                AxisSlot::MarginalStripDensity(strip),
+                DisplayExtent {
+                    lower: 0.0,
+                    upper: 1.0,
+                },
+                layout::RangePolicy::ContinuousMargin,
+                layout::RangeProvenance::Automatic,
+                std::sync::OnceLock::from(crate::Text::UNSET),
+            )
+        })
     });
     Ok((
         PreparedMarginal {
@@ -1241,7 +1248,11 @@ pub(crate) fn finish(
 }
 
 fn render_curves(groups: &[HueGroup], ranges: [(f64, f64); 2]) -> Result<MarginalCurves, Error> {
-    let (x_grid, x_densities) = region_curves(groups, ranges[0], 0)?;
+    let (x_grid, x_densities) = if groups.iter().any(|group| group.bandwidths[0].is_some()) {
+        region_curves(groups, ranges[0], 0)?
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let (y_grid, y_densities) = region_curves(groups, ranges[1], 1)?;
     Ok(MarginalCurves {
         x_grid,

@@ -1,5 +1,6 @@
 //! Native single scientific plot-area inset preparation and measurement.
 
+mod linked;
 mod source;
 
 use std::fmt::Write as _;
@@ -26,11 +27,16 @@ use crate::text::{TextRequestContext, TextService};
 use crate::theme::ResolvedTheme;
 use crate::Error;
 
-/// One prepared inset child level. Levels live in a flat arena so arbitrarily
+#[derive(Clone, Copy)]
+enum ChildArea {
+    Inset { slot: usize, rect: LayoutRect },
+    MarginalTop { parent: usize },
+}
+
+/// One prepared scientific child level. Levels live in a flat arena so arbitrarily
 /// nested declarations are traversed without recursive ownership.
 pub(crate) struct PreparedInsetLevel {
-    pub(crate) slot: usize,
-    pub(crate) rect: LayoutRect,
+    area: ChildArea,
     pub(crate) plot_id: PlotOccurrenceId,
     pub(crate) root_text: RootTitleBlockIntrinsics,
     pub(crate) source_window: Option<crate::coordinates::AxisWindow2D>,
@@ -97,7 +103,10 @@ impl PreparedInsets {
     pub(crate) fn root_level(&self, id: &PlotOccurrenceId, slot: usize) -> Option<usize> {
         let roots = self.roots_for(id);
         roots
-            .binary_search_by_key(&slot, |index| self.levels[*index].slot)
+            .binary_search_by_key(&Some(slot), |index| match self.levels[*index].area {
+                ChildArea::Inset { slot, .. } => Some(slot),
+                ChildArea::MarginalTop { .. } => None,
+            })
             .ok()
             .map(|i| roots[i])
     }
@@ -115,7 +124,6 @@ impl PreparedInsets {
 
 /// One measured inset child root retained in the frozen root plan arena.
 pub(crate) struct MeasuredInsetPlan {
-    pub(crate) slot: usize,
     pub(crate) outer: PixelRect,
     pub(crate) plot: Arc<crate::decorations::plan::MeasuredPlotPlan>,
     pub(crate) borrowed_rails: Box<[crate::canvas::plot_rail::PlotRailPlan]>,
@@ -324,7 +332,7 @@ fn child_appearance(
     Ok(theme)
 }
 
-fn prepare_inset_registration<'src>(
+fn prepare_child_registration<'src>(
     source: &'src PlotDescription,
     occurrence: &crate::elements::OccurrenceIdentity,
     address: ComponentAddress,
@@ -414,8 +422,7 @@ fn prepare_inset_registration<'src>(
 }
 
 struct PendingInset<'a> {
-    slot: usize,
-    rect: LayoutRect,
+    area: ChildArea,
     source: &'a PlotDescription,
     source_window: Option<crate::coordinates::AxisWindow2D>,
     connectors: bool,
@@ -445,6 +452,22 @@ pub(crate) fn prepare_children(
         occurrence = occurrence.facet_parent(key, parent.source)?;
     }
     let mut stack = Vec::new();
+    if let Some(top) = &parent.source.payload.marginal_top {
+        crate::layout::fit::reserve_growth(&mut stack, 1, "Marginal Top")?;
+        stack.push(PendingInset {
+            area: ChildArea::MarginalTop {
+                parent: parent_slot,
+            },
+            source: &top.child,
+            source_window: None,
+            connectors: false,
+            occurrence: occurrence.marginal_top(&top.identity)?,
+            parent_address: parent.scope.address.clone(),
+            parent_appearance: parent.appearance.clone(),
+            parent_render_name: parent.scope.render_name.clone(),
+            parent_level: None,
+        });
+    }
     for (slot, inset) in parent.source.insets_spec().iter().enumerate().rev() {
         crate::operation::check()?;
         let Some(source) = inset.child_at(cell) else {
@@ -452,8 +475,10 @@ pub(crate) fn prepare_children(
         };
         crate::layout::fit::reserve_growth(&mut stack, 1, "targeted inset children")?;
         stack.push(PendingInset {
-            slot,
-            rect: inset.rect,
+            area: ChildArea::Inset {
+                slot,
+                rect: inset.rect,
+            },
             source,
             source_window: inset.source_window.clone(),
             connectors: inset.connectors,
@@ -469,11 +494,24 @@ pub(crate) fn prepare_children(
     while let Some(pending) = stack.pop() {
         crate::operation::check()?;
         let appearance = child_appearance(pending.source, &pending.parent_appearance)?;
-        let slot_u32 = u32::try_from(pending.slot)
-            .map_err(|_| Error::Render("inset declaration slot overflowed".into()))?;
-        let address = pending.parent_address.child(AddressRole::Inset, slot_u32)?;
-        let render_name = child_render_name(pending.parent_render_name.as_deref(), pending.slot)?;
-        let id = prepare_inset_registration(
+        let (address, render_name) = match pending.area {
+            ChildArea::Inset { slot, .. } => {
+                let ordinal = u32::try_from(slot)
+                    .map_err(|_| Error::Render("inset declaration slot overflowed".into()))?;
+                (
+                    pending.parent_address.child(AddressRole::Inset, ordinal)?,
+                    child_render_name(pending.parent_render_name.as_deref(), slot)?,
+                )
+            }
+            ChildArea::MarginalTop { .. } => (
+                pending.parent_address.child(AddressRole::MarginalTop, 0)?,
+                pending.parent_render_name.as_deref().map_or_else(
+                    || "marginal-top".to_owned(),
+                    |name| format!("{name}-marginal-top"),
+                ),
+            ),
+        };
+        let id = prepare_child_registration(
             pending.source,
             &pending.occurrence,
             address.clone(),
@@ -481,7 +519,14 @@ pub(crate) fn prepare_children(
             &appearance,
             registry,
             resources,
-        )?;
+        )
+        .map_err(|error| match pending.area {
+            ChildArea::MarginalTop { .. } => error.with_prefix("marginal.top"),
+            ChildArea::Inset { .. } => error,
+        })?;
+        if let ChildArea::MarginalTop { parent } = pending.area {
+            linked::link_top(registry, parent, id.slot)?;
+        }
         let child_count = pending.source.insets_spec().len();
         let mut children = Vec::new();
         if child_count > 0 {
@@ -490,8 +535,7 @@ pub(crate) fn prepare_children(
         let level_index = insets.levels.len();
         crate::layout::fit::reserve_growth(&mut insets.levels, 1, "prepared inset levels")?;
         insets.levels.push(PreparedInsetLevel {
-            slot: pending.slot,
-            rect: pending.rect,
+            area: pending.area,
             plot_id: id,
             root_text: RootTitleBlockIntrinsics::default(),
             source_window: pending.source_window.clone(),
@@ -509,8 +553,10 @@ pub(crate) fn prepare_children(
             for (slot, inset) in pending.source.insets_spec().iter().enumerate().rev() {
                 crate::operation::check()?;
                 stack.push(PendingInset {
-                    slot,
-                    rect: inset.rect,
+                    area: ChildArea::Inset {
+                        slot,
+                        rect: inset.rect,
+                    },
                     source: &inset.child,
                     source_window: inset.source_window.clone(),
                     connectors: inset.connectors,
@@ -983,7 +1029,6 @@ fn measure_inset_node(
         })
         .transpose()?;
     Ok(MeasuredInsetPlan {
-        slot: 0,
         outer,
         plot: panel_plan,
         borrowed_rails: Box::default(),
@@ -1020,8 +1065,11 @@ fn measure_inset_forest(
     while let Some(work) = stack.pop() {
         crate::operation::check()?;
         let prepared = root.inset_level(work.index);
-        let slot = prepared.slot;
-        let rect = prepared.rect;
+        let ChildArea::Inset { rect, .. } = prepared.area else {
+            return Err(Error::Render(
+                "Marginal Top requires its assigned linked track".into(),
+            ));
+        };
         let root_text = prepared.root_text;
         let plot_id = prepared.plot_id.clone();
         let parent_plot = match work.parent_measured {
@@ -1046,7 +1094,6 @@ fn measure_inset_forest(
             node_plan.outer,
         )?;
         let mut node = node_plan;
-        node.slot = slot;
         if !prepared.children.is_empty() {
             crate::data::source::reserve_source(&mut node.children, prepared.children.len())?;
         }
