@@ -1,0 +1,107 @@
+//! Join one frozen supplier axis to a new Layer's own Drawing domain.
+use crate::coordinates::AxisScale;
+use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind};
+use crate::elements::projection::{CategoryProjectionMetadata, SelectedAxisBehavior};
+use crate::elements::{AuthoredLayer, DomainUse};
+use crate::layout::{AxisSide, FrozenProjectionAxis};
+use crate::orchestrator::registration::PrimaryInput;
+use crate::theme::ResolvedTheme;
+use crate::{Drawing, Error, Layer, Result};
+
+pub(super) fn prepare_single_axis(
+    mut layer: AuthoredLayer,
+    captured: &CapturedPanelProjection,
+    borrowed: AxisSide,
+    theme: &ResolvedTheme,
+) -> Result<crate::composition::FixedSource> {
+    let provider = &captured.projection.0;
+    let (side, axis, name) = match borrowed {
+        AxisSide::Bottom => (0, layer.x_axis.as_ref(), "Layer x-axis"),
+        AxisSide::Left => (1, layer.y_axis.as_ref(), "Layer y-axis"),
+    };
+    match captured.resolve_axis(side, axis)?.behavior {
+        SelectedAxisBehavior::Independent { mapping, .. } => {
+            provider.precheck_scaled_mapping(mapping, name)?;
+        }
+        SelectedAxisBehavior::Primary | SelectedAxisBehavior::Converted { .. } => {
+            provider.precheck_primary_axis(borrowed, name)?;
+        }
+    }
+    let independent = 1 - side;
+
+    // Prepare only domains. No rendering, tick generation, or custom mark
+    // expansion is needed to obtain the Drawing's own observation window.
+    layer.domain_use = [DomainUse::XOnly, DomainUse::YOnly][independent];
+    let source = Drawing::new()
+        .add(Layer::from_authored(layer))?
+        .into_description();
+    let (collector, window) =
+        crate::orchestrator::scientific_overlay::collect_primary_temporal_domain(
+            &source,
+            independent,
+            None,
+            None,
+            None,
+        )?;
+    let temporal = collector.build(window)?;
+    let mut times = [None, None];
+    times[independent] = temporal.as_ref();
+    let inputs =
+        [source.x_axis_spec(), source.y_axis_spec()].map(|spec| PrimaryInput::new(spec, None));
+    let drawing = crate::plots::drawing::prepare(&source, inputs, &[], times)?;
+    let (range, categories) = if independent == 0 {
+        (drawing.x_range, drawing.x_categories)
+    } else {
+        (drawing.y_range, drawing.y_categories)
+    };
+    let range = range.ok_or_else(|| {
+        Error::Data(
+            format!(
+                "Layer has no trainable independent {}-axis domain",
+                ["x", "y"][independent]
+            )
+            .into(),
+        )
+    })?;
+    let categories = categories
+        .map(CategoryProjectionMetadata::drawing)
+        .transpose()?;
+
+    let mut selected = captured.select_axes(None, None)?;
+    let local = &mut selected.axes[independent];
+    local.temporal = temporal.as_ref();
+    local.categories = categories.as_ref();
+    local.kind = if let Some(axis) = &temporal {
+        PanelAxisKind::Temporal(axis.kind)
+    } else if categories.is_some() {
+        PanelAxisKind::Categorical
+    } else {
+        PanelAxisKind::Numeric
+    };
+    let trained = FrozenProjectionAxis {
+        range,
+        scale: AxisScale::Linear,
+        scaled_range: range,
+        reversed: false,
+        breaks: Vec::new(),
+        break_map: None,
+        category_count: categories.as_ref().map(|c| c.positions.len()),
+    };
+    // Keep the actual frozen primary mapping behind a converted axis. The
+    // authored transform resolves the secondary exactly once at emission.
+    let frozen = provider.frozen_axis_input(borrowed);
+    let projection = match borrowed {
+        AxisSide::Bottom => provider.with_frozen_axes(frozen, trained),
+        AxisSide::Left => provider.with_frozen_axes(trained, frozen),
+    };
+    let layer = source.added_layers_spec()[0]
+        .as_authored()
+        .expect("one authored Layer");
+    super::prepare_standalone_authored_projected_layer(
+        layer,
+        captured,
+        &projection,
+        &selected,
+        theme,
+    )
+}

@@ -10,6 +10,7 @@
 mod path_text;
 mod polyline;
 mod record;
+mod standalone;
 pub(crate) use polyline::Partitions as NativePartitions;
 mod text;
 pub(crate) use text::{capture_empty_local_text, component_baseline};
@@ -220,6 +221,7 @@ impl AuthoredElementsSnapshot {
 
                     SecondaryProjection::Independent {
                         range,
+                        frozen_scaled_range: None,
                         scale: opts.scale.clone(),
                         reversed: opts.reversed,
                         breaks: opts.breaks.clone(),
@@ -542,6 +544,11 @@ impl AuthoredElementsSnapshot {
         } else {
             None
         };
+        if provider.is_none() && matches!(domain, StandaloneDomain::SingleAxis(_)) {
+            return Err(Error::Data(
+                "Layer::x_axis/y_axis requires a frozen native provider panel".into(),
+            ));
+        }
         if provider.is_none() && !axes.is_empty() {
             return Err(Error::Data(
                 "Placement::x_axis/y_axis requires a frozen native content provider panel".into(),
@@ -641,7 +648,7 @@ impl AuthoredElementsSnapshot {
         {
             // A flat base can accept a declaration with its own roles, but cannot
             // supply a missing scientific window.
-            if domain.uses_provider() && !owns_training_domain(&layer)? {
+            if domain.uses_provider() && authored_domain(&layer)? != StandaloneDomain::BoundLayer {
                 return Err(Error::Data(
                     "scientific declaration needs a native panel projection; specify projection_from or supply trainable coordinates".into(),
                 ));
@@ -666,11 +673,14 @@ impl AuthoredElementsSnapshot {
         };
 
         if let Some(captured) = resolved_panel {
+            if let StandaloneDomain::SingleAxis(borrowed) = domain {
+                return standalone::prepare_single_axis(layer, captured, borrowed, &resolved_theme);
+            }
             let selected = captured.select_axes(axes.x.as_ref(), axes.y.as_ref())?;
-            validate_authored_projected_content(&layer, captured, &selected)?;
             return prepare_standalone_authored_projected_layer(
                 &layer,
                 captured,
+                &captured.projection.0,
                 &selected,
                 &resolved_theme,
             );
@@ -1082,12 +1092,14 @@ fn validate_selected_axis_kind(
 pub(crate) enum StandaloneDomain {
     Local,
     BoundLayer,
+    /// One declared Layer axis borrows; Drawing trains the opposite side.
+    SingleAxis(crate::layout::AxisSide),
     Provider,
 }
 
 impl StandaloneDomain {
     pub(crate) fn uses_provider(self) -> bool {
-        self == Self::Provider
+        matches!(self, Self::Provider | Self::SingleAxis(_))
     }
 
     pub(crate) fn declaration(snapshot: &crate::elements::ElementSnapshot) -> Result<Self> {
@@ -1110,10 +1122,7 @@ impl StandaloneDomain {
                     if !layer_uses_data_bindings(layer) {
                         return Ok(Self::Local);
                     }
-                    if owns_training_domain(layer)? {
-                        return Ok(Self::BoundLayer);
-                    }
-                    true
+                    return authored_domain(layer);
                 }
             },
         };
@@ -1127,10 +1136,8 @@ impl StandaloneDomain {
 
 /// Only actual positional roles can supply a scientific domain. Styling, grouping,
 /// source rows and callback inputs alone do not establish coordinate axes.
-fn owns_training_domain(layer: &AuthoredLayer) -> Result<bool> {
-    if layer.x_axis.is_some() || layer.y_axis.is_some() {
-        return Ok(false);
-    }
+fn authored_domain(layer: &AuthoredLayer) -> Result<StandaloneDomain> {
+    use crate::layout::AxisSide;
     let base = layer_base_transform(layer, true);
     let mut trained = [
         layer.training_coordinate(true).is_some() || layer.x0.is_some() && layer.x1.is_some(),
@@ -1139,11 +1146,11 @@ fn owns_training_domain(layer: &AuthoredLayer) -> Result<bool> {
             || layer.lower.is_some() && layer.upper.is_some(),
     ];
     let mut needed = [false; 2];
-    let mut borrowed = false;
+    let mut borrowed = [layer.x_axis.is_some(), layer.y_axis.is_some()];
     let mut require = |transform: &Transform2D| -> Result<()> {
         for (side, primary) in [AxisRef::X, AxisRef::Y].iter().enumerate() {
             if let Some(axis) = effective_transform_axis(transform, side, primary) {
-                borrowed |= axis != primary;
+                borrowed[side] |= axis != primary;
                 needed[side] = true;
             }
         }
@@ -1174,7 +1181,20 @@ fn owns_training_domain(layer: &AuthoredLayer) -> Result<bool> {
     })?;
     trained[0] &= layer.domain_use.includes_x();
     trained[1] &= layer.domain_use.includes_y();
-    Ok(!borrowed && trained.contains(&true) && (0..2).all(|side| !needed[side] || trained[side]))
+    Ok(match borrowed {
+        [true, false] if layer.x_axis.is_some() && needed[1] && trained[1] => {
+            StandaloneDomain::SingleAxis(AxisSide::Bottom)
+        }
+        [false, true] if layer.y_axis.is_some() && needed[0] && trained[0] => {
+            StandaloneDomain::SingleAxis(AxisSide::Left)
+        }
+        [false, false]
+            if trained.contains(&true) && (0..2).all(|side| !needed[side] || trained[side]) =>
+        {
+            StandaloneDomain::BoundLayer
+        }
+        _ => StandaloneDomain::Provider,
+    })
 }
 
 pub(crate) fn layer_uses_data_bindings(layer: &AuthoredLayer) -> bool {
@@ -2455,11 +2475,12 @@ fn prepare_standalone_projected_layer(
 fn prepare_standalone_authored_projected_layer(
     layer: &AuthoredLayer,
     captured: &crate::elements::drawn::CapturedPanelProjection,
+    projection: &Projection,
     selected: &crate::elements::projection::SelectedPanelAxes<'_>,
     resolved_theme: &ResolvedTheme,
 ) -> Result<crate::composition::FixedSource> {
     use crate::elements::projection::CapturedSecondaryProjection;
-    let projection = &captured.projection.0;
+    validate_authored_projected_content(layer, captured, selected)?;
     let mut temporal_axes = std::collections::HashMap::new();
     let temporal_capacity = captured.metadata.secondary.len().saturating_add(2);
     temporal_axes
@@ -2467,9 +2488,14 @@ fn prepare_standalone_authored_projected_layer(
         .map_err(|error| {
             Error::Render(format!("content temporal axis metadata reservation: {error}").into())
         })?;
+    let mut primary_categories = [None; 2];
     for (side, axis) in [(0, AxisRef::X), (1, AxisRef::Y)] {
         crate::operation::checkpoint()?;
-        if let Some(temporal) = captured.metadata.temporal[side].as_ref() {
+        // Explicit element transforms may override a selected secondary.
+        // Resolve the actual primary metadata, including a locally trained side.
+        let primary = authored_axis_info(captured, selected, side, &axis)?;
+        primary_categories[side] = primary.categories.map(|c| c.positions.as_slice());
+        if let Some(temporal) = primary.temporal {
             temporal_axes.insert(axis, temporal.clone());
         }
     }
@@ -2483,14 +2509,6 @@ fn prepare_standalone_authored_projected_layer(
             temporal_axes.insert(entry.axis.clone(), temporal.clone());
         }
     }
-    let primary_categories = [
-        captured.metadata.categories[0]
-            .as_ref()
-            .map(|categories| categories.positions.as_slice()),
-        captured.metadata.categories[1]
-            .as_ref()
-            .map(|categories| categories.positions.as_slice()),
-    ];
     let cache: std::cell::RefCell<std::collections::HashMap<AxisRef, Rc<SecondaryProjection>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     let sec_mapper = |axis: &AxisRef, horizontal: bool| -> Result<Rc<SecondaryProjection>> {
@@ -2536,6 +2554,7 @@ fn prepare_standalone_authored_projected_layer(
                 temporal: _,
             } => SecondaryProjection::Independent {
                 range: *range,
+                frozen_scaled_range: Some(mapping.scaled_range),
                 scale: scale.clone(),
                 reversed: mapping.reversed,
                 breaks: breaks.clone(),

@@ -678,6 +678,11 @@ fn bound_layer_slot_does_not_hold_an_unrelated_free_panel() -> lichtung_plot::Re
         .render()?;
     local.remove_free_panels(["chart"])?.render()?;
 
+    let single = Pin::in_slot(layer.clone().y_axis(AxisRef::Y)?, 0, 0)?;
+    let dependent = page.clone().panel_placement(("data", single))?;
+    dependent.render()?;
+    assert!(dependent.remove_free_panels(["chart"]).is_err());
+
     let source = Plot::drawing().add(layer.clone().name("data")?)?;
     let snapshot = source.read_element(&source.element_ref(ElementQuery::root().name("data"))?)?;
     for item in [
