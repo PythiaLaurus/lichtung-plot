@@ -1505,7 +1505,7 @@ pub(crate) fn measure(
         .numeric_presentation
         .clone_from(&prepared.value_presentation);
     result.y_domain = crate::spec::AxisDomain::Categorical;
-    result.axes = Some(result.layout.measure_axes_with_inputs(
+    result.axes = Some(result.layout.measure_axes_with_capture(
         &theme.with_text_projection(
             context.registered,
             &result.layout,
@@ -1513,6 +1513,8 @@ pub(crate) fn measure(
         ),
         context.fit_scope(),
         context.semantic_inputs(crate::orchestrator::assignment::AxisPairScope::Pair)?,
+        [None, None],
+        context.registered.policy.replace_default_grid,
         || crate::layout::CoordinateLayoutInputs::new(theme),
     )?);
 

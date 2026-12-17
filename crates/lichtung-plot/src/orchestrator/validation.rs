@@ -338,7 +338,9 @@ impl PlotDescription {
                     .into(),
                 ));
             }
-            if !crate::layout::interior::InteriorRoute::classify(kind).is_coordinate() {
+            if !crate::layout::interior::InteriorRoute::classify(kind)
+                .supports_primary_axis_components()
+            {
                 return Err(Error::Data(
                     format!(
                         "GridLines components require an ordinary single-panel Cartesian coordinate Plot, not {kind:?}"

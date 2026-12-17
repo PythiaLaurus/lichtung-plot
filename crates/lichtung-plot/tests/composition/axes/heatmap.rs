@@ -141,3 +141,87 @@ fn borrowed_heatmap_axes_map_the_selected_cells_and_keep_typed_keys() -> Result<
     assert_eq!(calls.load(Relaxed), 4);
     Ok(())
 }
+
+#[test]
+fn heatmap_grids_use_self_independent_and_same_attempt_borrowed_ticks() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisTick, GridLines, MajorTicks},
+        layout::{LayoutRole, PaintRole, PositionComponent},
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let path = PanelPath::from("source").panel(0, 0);
+    let x = Axis::from_panel(path.clone(), AxisRef::X);
+    let y = Axis::from_panel(path, AxisRef::Y);
+    let own = Axis::from_panel(PanelPath::root(), AxisRef::X);
+    let independent = Axis::left((0., 10.))?.major(MajorTicks::exact([AxisTick::new(8., "high")]));
+    let source = heatmap(&calls)?
+        .component(GridLines::major(&own))?
+        .component(GridLines::major(&independent))?;
+    let target = heatmap(&calls)?
+        .annotations(false)
+        .component(GridLines::major(&x))?
+        .component(GridLines::major(&y))?
+        .component(&x)?;
+    let frame = Canvas::split([PositionComponent::fraction(0.4)?], [])?
+        .size(1080, 350)
+        .panel(0, 0, target)?
+        .panel(0, 1, Canvas::grid(1, 1)?.panel(0, 0, source)?)?
+        .name_panel(0, 1, "source")?
+        .render_for_picking()?;
+    let supplier = PanelPath::from((0, 1)).panel(0, 0);
+    let [fx, fy] = first_cell_fractions(&frame, &supplier)?;
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    let grids: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.attribute("id").is_some_and(|id| id.ends_with("-grid")))
+        .map(|n| &svg[n.range()])
+        .collect();
+    assert_eq!(grids.len(), 2);
+    for (owner, grid) in [PanelPath::from((0, 0)), supplier.clone()]
+        .into_iter()
+        .zip(grids)
+    {
+        let area = report.rect(&RectRef::plot_area(owner.clone()))?;
+        let order = report.paint_order();
+        let pos = |role| {
+            order
+                .iter()
+                .position(|b| b.role() == role && b.owner() == &owner)
+                .unwrap()
+        };
+        assert!(pos(PaintRole::PanelSurface) < pos(PaintRole::Grid));
+        assert!(pos(PaintRole::Grid) < pos(PaintRole::Primary));
+        assert!(order[pos(PaintRole::Grid)].clips().contains(&area));
+
+        let xs = tick_positions(grid, true);
+        assert_eq!(xs.len(), 2);
+        for (pixel, fraction) in xs.iter().zip([fx / 2., f64::midpoint(fx, 1.)]) {
+            assert!((pixel - area.left() - area.width() * fraction).abs() < 0.01);
+        }
+        let ys = tick_positions(grid, false);
+        if owner == supplier {
+            assert_eq!(ys.len(), 1);
+            assert!((ys[0] - area.top() - area.height() * 0.2).abs() < 0.01);
+        } else {
+            assert_eq!(ys.len(), 2);
+            for (pixel, fraction) in ys.iter().zip([fy / 2., f64::midpoint(fy, 1.)]) {
+                assert!((pixel - area.top() - area.height() * fraction).abs() < 0.01);
+            }
+            let spines = crate::canvases::nodes_by_role(report, LayoutRole::AxisSpine);
+            let spine = spines[0];
+            let tick = crate::canvases::rail_tick(
+                &frame,
+                spine.owner(),
+                (xs[1], spine.allocated().top() + 2.),
+            )?;
+            assert_eq!(tick.category_key(), Some(&RawKey::from(9)));
+            assert_eq!(tick.source_index(), 1);
+        }
+    }
+    assert_eq!(calls.load(Relaxed), 4);
+    Ok(())
+}
