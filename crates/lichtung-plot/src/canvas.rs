@@ -7059,6 +7059,7 @@ impl Canvas {
                     Some(prepared_stage),
                     None,
                 )?;
+                topology.append_empty_requirements(plot, theme, requirements, prepared_stage)?;
                 crate::layout::PreparedTextRequirement::append_preference_metrics(
                     requirements,
                     theme,

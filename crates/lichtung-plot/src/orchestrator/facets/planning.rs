@@ -228,6 +228,11 @@ fn adjusted_shared_axis_panel(
     Ok((panel, allocated[0], allocated[2]))
 }
 
+pub(super) struct PlannedGrid {
+    pub children: Vec<super::OwnedFacetChild>,
+    pub empty: Vec<super::empty::MeasuredCell>,
+}
+
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -249,7 +254,7 @@ pub(super) fn native_parent(
     scope: &crate::layout::fit::FitScope,
     children: &mut crate::decorations::plan::children::ChildPlans,
     content_sizing: bool,
-) -> Result<crate::layout::fit::FitOutcome<Vec<super::OwnedFacetChild>>, Error> {
+) -> Result<crate::layout::fit::FitOutcome<PlannedGrid>, Error> {
     use crate::layout::fit::{self, FitOutcome};
     let columns = inputs.topology.columns;
     let panels = &inputs.topology.producers;
@@ -504,7 +509,18 @@ pub(super) fn native_parent(
     if let Some(failure) = child_miss {
         return Ok(FitOutcome::Miss(failure));
     }
-    Ok(FitOutcome::Measured(panel_plans))
+    let empty = match fit::outcome(inputs.topology.measure_empty(
+        plot,
+        &grid.cells[panels.len()..],
+        theme,
+    ))? {
+        FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+        FitOutcome::Measured(empty) => empty,
+    };
+    Ok(FitOutcome::Measured(PlannedGrid {
+        children: panel_plans,
+        empty,
+    }))
 }
 
 pub(super) fn feedback_domains(

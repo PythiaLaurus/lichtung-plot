@@ -338,3 +338,49 @@ fn natural_facet_space_compares_exact_durations_across_temporal_origins() -> Res
     }
     Ok(())
 }
+
+#[test]
+fn kept_cross_has_a_themed_panel_but_no_scientific_occurrence() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::Axis,
+        layout::{FacetEmpty, FacetSpace, PaintRole},
+        Theme,
+    };
+    let split = FacetSpec::grid(
+        C::new("row", ["N", "N", "S", "S"])?,
+        C::new("col", ["a", "a", "b", "b"])?,
+    )?
+    .column_order(["b", "a"])?
+    .scales(FacetScales::Free)
+    .space(FacetSpace::ByBoth);
+    assert_eq!(split.get_empty(), FacetEmpty::Drop);
+    let source = Plot::scatter(N::new("x", [1., 2., 1., 3.]), N::new("y", [1., 2., 1., 3.]))
+        .facet(split.clone().empty(FacetEmpty::Keep))
+        .theme_in(ViewTarget::facet(("N", "b")), Theme::publication())?;
+    let anchor = PanelPath::from((0, 0));
+    let hole = anchor.clone().facet(("N", "b"));
+    let page = Canvas::grid(1, 2)?.panel(0, 0, &source)?.size(2960, 970);
+    let frame = page.render_for_picking()?;
+    let out = frame.output();
+    let layout = out.layout_report()?;
+    let panel = layout.rect(&RectRef::panel(&hole))?;
+    let below = layout.rect(&RectRef::plot_area(anchor.facet(("S", "b"))))?;
+    assert!(panel.top() < below.top());
+    assert!((panel.width() - below.width()).abs() < 1. / 1024.);
+    assert!((panel.height() * 2. - below.height()).abs() <= 2. / 1024.);
+    assert!(layout
+        .paint_order()
+        .iter()
+        .any(|batch| batch.owner() == &hole && batch.role() == PaintRole::PanelSurface));
+    out.text_metrics_in(&hole, TextTarget::facet_strip(0))?;
+    assert!(layout.rect(&RectRef::plot_area(&hole)).is_err());
+    assert!(frame.project_in(&hole, (1., 1.)).is_err());
+    let err = page
+        .panel(0, 1, Axis::from_panel(hole, AxisRef::X))?
+        .preflight()
+        .unwrap_err();
+    assert!(err.to_string().contains("no occupied"), "{err}");
+    let err = source.facet(split).preflight().unwrap_err();
+    assert!(err.to_string().contains("theme_in"), "{err}");
+    Ok(())
+}

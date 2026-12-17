@@ -63,6 +63,7 @@ fn span(
 }
 
 pub(super) struct GridInputs<'a> {
+    pub source: &'a crate::builder::PlotDescription,
     pub topology: &'a PreparedFacetTopology,
     pub minima: Vec<(f64, f64)>,
     pub columns: Vec<TrackSpec>,
@@ -71,7 +72,7 @@ pub(super) struct GridInputs<'a> {
 
 impl<'a> GridInputs<'a> {
     pub fn new(
-        root: &Root<'_>,
+        root: &'a Root<'_>,
         topology: &'a PreparedFacetTopology,
         theme: &crate::text::TextRequestContext<'_, '_>,
         round: &FeedbackRound,
@@ -86,11 +87,27 @@ impl<'a> GridInputs<'a> {
                 "FacetSpace requires separable Cartesian axes".into(),
             ));
         }
+        let mut columns = axis(root, topology, round, 0, mode.columns())?;
+        let mut rows = axis(root, topology, round, 1, mode.rows())?;
+        for (cell, &(width, height)) in topology
+            .empty
+            .iter()
+            .zip(&minima[topology.producers.len()..])
+        {
+            crate::operation::check()?;
+            let column = &mut columns[cell.slot.0 % topology.columns];
+            column.min = column.min.max(super::tracks::required(width)?);
+            column.preferred = column.preferred.max(column.min);
+            let row = &mut rows[cell.slot.0 / topology.columns];
+            row.min = row.min.max(super::tracks::required(height)?);
+            row.preferred = row.preferred.max(row.min);
+        }
         Ok(Self {
+            source,
             topology,
             minima,
-            columns: axis(root, topology, round, 0, mode.columns())?,
-            rows: axis(root, topology, round, 1, mode.rows())?,
+            columns,
+            rows,
         })
     }
 }

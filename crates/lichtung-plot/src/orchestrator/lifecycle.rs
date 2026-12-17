@@ -800,6 +800,9 @@ pub(super) fn complete_plot_root<'src>(
         Some(prepared_stage),
         rails.map(|rails| (rails, plots.as_slice())),
     )?;
+    if let PreparedComposition::Facets(topology) = &composition {
+        topology.append_empty_requirements(source, &request, &mut requirements, prepared_stage)?;
+    }
     crate::layout::PreparedTextRequirement::append_preference_metrics(
         &mut requirements,
         &request,

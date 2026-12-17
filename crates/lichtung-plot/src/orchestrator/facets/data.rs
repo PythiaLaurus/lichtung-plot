@@ -84,9 +84,38 @@ pub(super) struct Partition {
     pub(super) panels: Vec<(GridSlot, FacetCell, RowSelection)>,
 }
 
+fn dimensions(spec: &crate::layout::FacetSpec) -> Result<(usize, usize), Error> {
+    let wrap = spec.wrap_values();
+    let row = spec.row_values();
+    let column = spec.column_values();
+    let (rows, columns) = if let Some(values) = wrap {
+        let count = values.levels().len();
+        let columns = spec.wrap_columns().expect("wrap width");
+        (count.div_ceil(columns), count.min(columns))
+    } else {
+        (
+            row.map_or(1, |v| v.levels().len()),
+            column.map_or(1, |v| v.levels().len()),
+        )
+    };
+    if rows == 0 || columns == 0 {
+        return Err(Error::Data(
+            "faceting requires at least one observed level".into(),
+        ));
+    }
+    let count = rows
+        .checked_mul(columns)
+        .ok_or_else(|| Error::Render("facet cell count overflow".into()))?;
+    if row.is_some() && column.is_some() && spec.get_empty() == crate::layout::FacetEmpty::Keep {
+        super::empty::check_capacity(count)?;
+    }
+
+    Ok((rows, columns))
+}
+
 /// A category dictionary is in first-observation order. Its codes locate
 /// declared grid slots, including the holes between observed pairs. Only
-/// occupied slots need a cell, a producer, or storage for source rows.
+/// occupied slots need a producer or storage for source rows.
 pub(super) fn partition(plot: &PlotDescription) -> Result<Partition, Error> {
     use crate::data::source::{collect_source, copy_source_string, reserve_source, sort_source_by};
 
@@ -125,24 +154,7 @@ pub(super) fn partition(plot: &PlotDescription) -> Result<Partition, Error> {
         }
         plot.resolve_axis_label_domain(domain, field.levels().iter().map(String::as_str))?;
     }
-    let (rows, columns) = if let Some(values) = wrap {
-        let count = values.levels().len();
-        let columns = spec.wrap_columns().expect("wrap width");
-        (count.div_ceil(columns), count.min(columns))
-    } else {
-        (
-            row.map_or(1, |v| v.levels().len()),
-            column.map_or(1, |v| v.levels().len()),
-        )
-    };
-    if rows == 0 || columns == 0 {
-        return Err(Error::Data(
-            "faceting requires at least one observed level".into(),
-        ));
-    }
-    rows.checked_mul(columns)
-        .ok_or_else(|| Error::Render("facet cell count overflow".into()))?;
-
+    let (rows, columns) = dimensions(spec)?;
     let [row_ranks, column_ranks] = spec.display_ranks();
     let rank = |v: &crate::CategoryValues, slot, ranks: Option<&[usize]>| {
         let code = v.level_index(slot).expect("validated facet value");

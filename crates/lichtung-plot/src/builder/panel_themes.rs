@@ -110,7 +110,9 @@ fn selected(plot: &PlotDescription, target: ViewTarget) -> Result<Vec<PanelPath>
             let [PanelStep::Facet(cell)] = path.steps() else {
                 unreachable!()
             };
-            crate::elements::overlay::validate_facet_cell_exists(spec, cell, "theme_in")?;
+            if !spec.contains_panel(cell) {
+                crate::elements::overlay::validate_facet_cell_exists(spec, cell, "theme_in")?;
+            }
         }
     }
     Ok(paths)

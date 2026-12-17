@@ -17,7 +17,7 @@ fn pixels(quanta: i64) -> f64 {
     quanta as f64 / 1024.0
 }
 
-fn required(value: f64) -> Result<i64, Error> {
+pub(super) fn required(value: f64) -> Result<i64, Error> {
     nearest_spatial_quanta(crate::layout::kernel::required_length(value)?)
 }
 
@@ -34,7 +34,7 @@ pub(super) struct ContentSizing<'a, 'src> {
 }
 
 pub(super) struct GridAssignment {
-    /// In producer order, never indexed by physical GridSlot.
+    /// Producers followed by retained empty cells, never indexed by physical GridSlot.
     pub cells: Vec<PixelRect>,
     pub size: (f64, f64),
 }
@@ -122,7 +122,7 @@ fn measure(
     let panels = &inputs.topology.producers;
     let minima = &inputs.minima;
     let (rows, columns) = (inputs.topology.rows, inputs.topology.columns);
-    if rows == 0 || columns == 0 || panels.len() != minima.len() {
+    if rows == 0 || columns == 0 || panels.len() + inputs.topology.empty.len() != minima.len() {
         return Err(Error::Render(
             "facet Grid has invalid shape or intrinsic ownership".into(),
         ));
@@ -275,13 +275,13 @@ fn measure(
         .flat_map(|edges| edges.iter())
         .map(|&value| i128::from(value))
         .sum::<i128>();
-    let vertical_reserved = row_insets
+    let mut vertical_reserved = row_insets
         .iter()
         .flat_map(|edges| edges.iter())
         .map(|&value| i128::from(value))
         .sum::<i128>();
     let width = i128::from(x1) - i128::from(x0) - horizontal_reserved;
-    let height = i128::from(y1) - i128::from(y0) - vertical_reserved;
+    let mut height = i128::from(y1) - i128::from(y0) - vertical_reserved;
     if (width <= 0 && !content.is_some_and(|value| value.natural_width))
         || (phase == Phase::Complete
             && height <= 0
@@ -321,6 +321,34 @@ fn measure(
         return Ok(FitOutcome::Measured(Measurement::Columns(pixels(
             grid_width,
         ))));
+    }
+    for cell in &inputs.topology.empty {
+        crate::operation::check()?;
+        let local = crate::text::TextRequestContext::new(cell.theme(inputs.topology), theme.text);
+        let width = pixels(columns[cell.slot.0 % columns.len()]);
+        let top = &mut row_insets[cell.slot.0 / columns.len()][1];
+        let needed = match crate::layout::fit::outcome(super::rendering::strip_height(
+            inputs.source,
+            &cell.label,
+            &local,
+            width,
+            scope,
+        ))? {
+            FitOutcome::Measured(height) => required(height)?,
+            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+        };
+        if needed > *top {
+            let extra = i128::from(needed - *top);
+            vertical_reserved += extra;
+            height -= extra;
+            *top = needed;
+        }
+    }
+    if height <= 0 && !content.is_some_and(|value| value.natural_height) {
+        return Ok(FitOutcome::Miss(scope.failure(
+            FitKind::TrackOrResidual,
+            "facet strips leave no room for declared tracks",
+        )));
     }
     if let Some(content) = content {
         for (((slot, id), child), minimum) in panels.iter().zip(&mut heights).zip(minima) {
@@ -474,8 +502,8 @@ fn measure(
         }
     }
     let mut cells = Vec::new();
-    crate::data::source::reserve_source(&mut cells, panels.len())?;
-    for (slot, _) in panels {
+    crate::data::source::reserve_source(&mut cells, minima.len())?;
+    for slot in inputs.topology.slots() {
         crate::operation::check()?;
         let column = slot.0 % columns.len();
         let row = slot.0 / columns.len();

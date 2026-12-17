@@ -19,6 +19,8 @@ use crate::spec::{FacetScales, LegendPosition, PlotKind};
 use crate::text::TextRequestContext;
 
 mod data;
+mod empty;
+pub(crate) use empty::EmptyCell;
 mod legend;
 mod planning;
 mod rendering;
@@ -193,13 +195,7 @@ fn panel_appearance(
     Ok(resolved)
 }
 
-pub(crate) fn prepare_facet_scopes<'src>(
-    source: &'src crate::builder::PlotDescription,
-    builder: &mut super::registration::PlotRegistryBuilder<'src>,
-    appearance: &crate::theme::ResolvedTheme,
-    operation: &crate::font::canonical::OperationContext,
-    mount: Option<&FacetMount<'_>>,
-) -> Result<PreparedFacetTopology, Error> {
+fn validate_significance_support(source: &crate::builder::PlotDescription) -> crate::Result<()> {
     if !source.significance_annotations().is_empty()
         && !source.kind().supports_significance_annotations()
     {
@@ -211,6 +207,17 @@ pub(crate) fn prepare_facet_scopes<'src>(
             .into(),
         ));
     }
+    Ok(())
+}
+
+pub(crate) fn prepare_facet_scopes<'src>(
+    source: &'src crate::builder::PlotDescription,
+    builder: &mut super::registration::PlotRegistryBuilder<'src>,
+    appearance: &crate::theme::ResolvedTheme,
+    operation: &crate::font::canonical::OperationContext,
+    mount: Option<&FacetMount<'_>>,
+) -> Result<PreparedFacetTopology, Error> {
+    validate_significance_support(source)?;
     let data::Partition {
         rows,
         columns,
@@ -225,7 +232,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
         m.occurrence.declaring_panel.clone()
     });
     let mut shared_titles_from = None;
-    let themes = source.payload.panel_themes.facets()?;
+    let mut themes = source.payload.panel_themes.facets()?;
     for (slot, (grid_slot, cell, rows)) in panels.into_iter().enumerate() {
         let render_name = data::render_scope(source, &rows)?;
         let scope = super::registration::Scope::new(
@@ -252,7 +259,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
                 .numeric_owner
                 .original_facet
                 .as_ref()
-                .and_then(|key| themes.get(key).copied()),
+                .and_then(|key| themes.remove(key)),
         )?;
         let id = builder.reserve(
             source,
@@ -289,6 +296,12 @@ pub(crate) fn prepare_facet_scopes<'src>(
         }
         producers.push((grid_slot, id));
     }
+    let empty = empty::prepare(source, appearance, &producers, &mut themes)?;
+    if let Some(key) = themes.keys().next() {
+        return Err(Error::Data(
+            format!("theme_in: no current facet panel for {key:?}").into(),
+        ));
+    }
     Ok(PreparedFacetTopology {
         appearance: Box::new(appearance.clone()),
         owner,
@@ -296,6 +309,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
         rows,
         columns,
         producers,
+        empty,
         shared_axis_members,
         shared_titles_from: shared_titles_from.expect("observed facet producer"),
         parent_guide: None,
@@ -321,6 +335,7 @@ pub(crate) struct OwnedFacetPlan {
     grid: crate::layout::PixelRect,
     shared_axis_origin: (f64, f64),
     children: Vec<OwnedFacetChild>,
+    empty: Vec<empty::MeasuredCell>,
     shared_titles: Vec<rendering::SharedTitle>,
     parent_guide: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
 }
@@ -334,6 +349,14 @@ pub(super) struct OwnedFacetChild {
 }
 
 impl PreparedFacetTopology {
+    // Aligned with minima and rectangles; compact producer indices never change.
+    fn slots(&self) -> impl Iterator<Item = super::root::GridSlot> + '_ {
+        self.producers
+            .iter()
+            .map(|(slot, _)| *slot)
+            .chain(self.empty.iter().map(|cell| cell.slot))
+    }
+
     pub(crate) fn body_minima(
         &self,
         root: &Root<'_>,
@@ -378,6 +401,12 @@ impl PreparedFacetTopology {
             }
             minima.push(minimum);
         }
+        crate::data::source::reserve_source(&mut minima, self.empty.len())?;
+        for cell in &self.empty {
+            crate::operation::check()?;
+            let local = TextRequestContext::new(cell.theme(self), theme.text);
+            minima.push(cell.minimum(root.plot(&self.shared_titles_from)?.source, &local)?);
+        }
         Ok(minima)
     }
     #[expect(
@@ -395,7 +424,7 @@ impl PreparedFacetTopology {
         let mut rows =
             crate::data::source::collect_source((0..self.rows).map(|_| Ok(positive_span)))?;
 
-        for ((slot, _), hard) in self.producers.iter().zip(minima) {
+        for (slot, hard) in self.slots().zip(minima) {
             columns[slot.0 % self.columns] = columns[slot.0 % self.columns].max(hard.0);
             rows[slot.0 / self.columns] = rows[slot.0 / self.columns].max(hard.1);
         }
@@ -430,8 +459,17 @@ impl OwnedFacetPlan {
             Rect::from_panel(self.grid, height)?,
             Some(RectRef::panel(self.owner.clone())),
         );
-        crate::data::source::reserve_source(&mut grid.children, self.children.len())?;
-        for (index, child) in self.children.iter().enumerate() {
+        let count = self.children.len() + self.empty.len();
+        crate::data::source::reserve_source(&mut grid.children, count)?;
+        let mut empty = self.empty.iter().peekable();
+        let mut producers = self.children.iter().enumerate();
+        for slot in 0..count {
+            crate::operation::check()?;
+            if let Some(cell) = empty.next_if(|cell| cell.slot.0 == slot) {
+                grid.children.push(cell.report(height)?);
+                continue;
+            }
+            let (index, child) = producers.next().expect("occupied facet slot");
             let registered = root.plot(&child.plot.plot_id)?;
             let mut node = LayoutNode::from_plot(
                 &child.plot,
@@ -806,7 +844,10 @@ impl OwnedFacetPlan {
                     children,
                     content_sizing,
                 )?;
-                let mut children = match measured {
+                let planning::PlannedGrid {
+                    mut children,
+                    mut empty,
+                } = match measured {
                     FitOutcome::Measured(value) => value,
                     FitOutcome::Miss(failure) => {
                         round.record_failure(failure)?;
@@ -824,7 +865,10 @@ impl OwnedFacetPlan {
                     _outcome @ (TrialOutcome::Fit | TrialOutcome::Provisional) => {}
                 }
                 let mut strip_text = Vec::new();
-                crate::render::backend::reserve_text_records(&mut strip_text, panels.len())?;
+                crate::render::backend::reserve_text_records(
+                    &mut strip_text,
+                    panels.len() + empty.len(),
+                )?;
                 for child in &children {
                     let registered = &root.plots[child.plot.plot_id.slot];
                     strip_text.push(rendering::plan_facet_strip(
@@ -839,6 +883,9 @@ impl OwnedFacetPlan {
                         child.cell,
                         &TextRequestContext::new(&registered.appearance, theme.text),
                     )?);
+                }
+                for cell in &mut empty {
+                    strip_text.push(std::mem::take(&mut cell.strips));
                 }
                 for role in 0..2 {
                     let members = crate::data::source::collect_source(
@@ -873,6 +920,9 @@ impl OwnedFacetPlan {
                     for (&(panel, part), text) in members.iter().zip(text) {
                         strip_text[panel][part].text = text;
                     }
+                }
+                for cell in empty.iter_mut().rev() {
+                    cell.strips = strip_text.pop().expect("measured empty strip");
                 }
                 let mut legends = Vec::new();
                 let mut strip_layers = Vec::new();
@@ -939,6 +989,7 @@ impl OwnedFacetPlan {
                     grid: outer,
                     shared_axis_origin,
                     children,
+                    empty,
                     shared_titles: shared_axis_text,
                     parent_guide,
                 };

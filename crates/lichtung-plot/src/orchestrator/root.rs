@@ -176,6 +176,7 @@ pub(crate) struct PreparedFacetTopology {
     pub(crate) rows: usize,
     pub(crate) columns: usize,
     pub(crate) producers: Vec<FacetProducer>,
+    pub(crate) empty: Vec<super::facets::EmptyCell>,
     pub(crate) shared_axis_members: [Vec<PlotOccurrenceId>; 2],
     pub(crate) shared_titles_from: PlotOccurrenceId,
     pub(crate) parent_guide: Option<GuideSlot>,
