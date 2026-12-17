@@ -1,7 +1,92 @@
 //! A bound scientific child and edits made through its host.
 
 use super::PlotDescription;
-use crate::{data::InstanceId, elements::Overlay, Error, Result};
+use crate::{
+    data::InstanceId,
+    elements::{Overlay, ViewTarget},
+    Error, Result,
+};
+
+/// Parent edits are expressed in the receiving child's physical axes.
+#[derive(Clone, Copy)]
+pub(super) enum RegionalEdit<'a> {
+    Axis(
+        &'a crate::coordinates::AxisRef,
+        &'a crate::coordinates::AxisOptions,
+    ),
+    Theme(Option<&'a crate::Theme>),
+    Overlay(&'a PlotDescription, &'a Overlay),
+}
+
+impl RegionalEdit<'_> {
+    fn apply<D>(&self, panel: &mut MountedPanel<D>) -> Result<()> {
+        match *self {
+            Self::Axis(axis, edit) => {
+                let local = ViewTarget::Each;
+                super::validate_axis_in_entry(&panel.child, &local, axis, edit)?;
+                panel.child.payload_mut().local_axis_overrides.push((
+                    local,
+                    axis.clone(),
+                    edit.clone(),
+                ));
+                panel.axis_edits += 1;
+            }
+            Self::Theme(theme) => {
+                panel.child.payload_mut().theme = theme.cloned().map(std::sync::Arc::new);
+                panel.theme_edited = true;
+            }
+            Self::Overlay(source, options) => {
+                options.validate()?;
+                let mut local = options.clone();
+                local.target = None;
+                panel.overlay(source.clone(), local)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl PlotDescription {
+    pub(super) fn edit_regions(
+        &mut self,
+        target: Option<&ViewTarget>,
+        edit: RegionalEdit<'_>,
+    ) -> Result<bool> {
+        use crate::plots::marginal::MarginalStrip;
+        if !self.payload.has_mounted_strips() {
+            return self.edit_matrix_children(target, |cell| edit.apply(cell));
+        }
+        let Some(ViewTarget::Members(paths)) = target else {
+            return Ok(false);
+        };
+        let mut selected = [false; MarginalStrip::ALL.len()];
+        let mut other = None;
+        for path in paths {
+            crate::operation::check()?;
+            if let Some(panel) = self.mounted_strip(path) {
+                selected[panel.binding.strip.slot()] = true;
+            } else {
+                other = Some(path);
+            }
+        }
+        if !selected.contains(&true) {
+            return Ok(false);
+        }
+        if let Some(path) = other {
+            return Err(Error::Data(
+                format!("expected a mounted Marginal drawing at {path:?}").into(),
+            ));
+        }
+        let panels = &mut self.payload_mut().strips;
+        for strip in MarginalStrip::ALL {
+            if selected[strip.slot()] {
+                let panel = panels[strip.slot()].as_deref_mut().expect("selected mount");
+                edit.apply(panel).map_err(|e| e.with_prefix(strip.name()))?;
+            }
+        }
+        Ok(true)
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct MountedPanel<D> {

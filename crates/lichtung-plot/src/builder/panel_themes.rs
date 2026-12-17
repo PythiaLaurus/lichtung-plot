@@ -63,19 +63,10 @@ impl<K: crate::kind::Marker> Plot<K> {
     ) -> Result<Self> {
         let target = target.into();
         let theme = theme.into();
-        if self
-            .description
-            .edit_matrix_children(Some(&target), |cell| {
-                cell.child.payload_mut().theme = theme.clone().map(Arc::new);
-                cell.theme_edited = true;
-                Ok(())
-            })?
-        {
-            return Ok(self);
-        }
-        if let Some(panel) = self.description.targeted_strip_mut(Some(&target)) {
-            panel.child.payload_mut().theme = theme.map(Arc::new);
-            panel.theme_edited = true;
+        if self.description.edit_regions(
+            Some(&target),
+            super::mount::RegionalEdit::Theme(theme.as_ref()),
+        )? {
             return Ok(self);
         }
         let mut paths = match target {

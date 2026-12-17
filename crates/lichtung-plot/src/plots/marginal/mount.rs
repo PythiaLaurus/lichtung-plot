@@ -3,7 +3,6 @@
 use crate::{
     builder::PlotDescription,
     data::{source::RowSourceContext, DataRole, PanelData, PanelDraw, PanelInputs, PlotData},
-    elements::ViewTarget,
     input::PlotInput,
     layout::{ComponentAddress, MarginalRegion, PanelPath},
     orchestrator::registration::{RowSelection, Scope},
@@ -190,20 +189,5 @@ impl PlotDescription {
 
     pub(crate) fn mounted_strip(&self, path: &PanelPath) -> Option<&StripPanel> {
         self.payload.strips[MarginalStrip::from_path(path)?.slot()].as_deref()
-    }
-
-    pub(crate) fn targeted_strip_mut(
-        &mut self,
-        target: Option<&ViewTarget>,
-    ) -> Option<&mut StripPanel> {
-        let ViewTarget::Members(paths) = target? else {
-            return None;
-        };
-        let first = paths.first()?;
-        let strip = MarginalStrip::from_path(first)?;
-        if !paths.iter().all(|p| p == first) || self.payload.strips[strip.slot()].is_none() {
-            return None;
-        }
-        self.payload_mut().strips[strip.slot()].as_deref_mut()
     }
 }

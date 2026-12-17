@@ -2876,7 +2876,10 @@ spans and automatic ink expansion. Reject incompatible axes and unsupported
 authored geometry at attachment.
 
 Parent `axis_in`, `theme_in` and `overlay_with` edits targeting a mounted
-region apply to that physical child. Rebinding retains those edits and gives
+region apply to that physical child. An explicit list of mounted regions
+edits each selected child once, including when a path is repeated. Select
+native regions separately; a mixed batch fails before any edit is committed.
+Rebinding retains those edits and gives
 the replacement a fresh occurrence identity; references to the previous
 mount become stale. Targeted overlays retain their independent source and
 removed layers stay removed. As an overlay source the region supplies its

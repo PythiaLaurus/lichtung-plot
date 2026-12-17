@@ -1244,24 +1244,10 @@ impl<K: crate::kind::Marker> Plot<K> {
             source = panel.child.clone();
             options.source_region = None;
         }
-        if self
-            .description
-            .edit_matrix_children(options.target.as_ref(), |cell| {
-                options.validate()?;
-                let mut local = options.clone();
-                local.target = None;
-                cell.overlay(source.clone(), local)
-            })?
-        {
-            return Ok(self);
-        }
-        if let Some(panel) = self.description.targeted_strip_mut(options.target.as_ref()) {
-            options.validate()?;
-            options.target = None;
-            panel
-                .overlay(source, options)
-                .map_err(|e| e.with_prefix(panel.binding.strip.name()))?;
-        } else {
+        if !self.description.edit_regions(
+            options.target.as_ref(),
+            mount::RegionalEdit::Overlay(&source, &options),
+        )? {
             self.description.apply_plot_overlay(&source, &options)?;
         }
         Ok(self)
@@ -1279,30 +1265,8 @@ impl<K: crate::kind::Marker> Plot<K> {
     ) -> crate::Result<Self> {
         if self
             .description
-            .edit_matrix_children(Some(&target), |cell| {
-                let local = crate::elements::ViewTarget::Each;
-                validate_axis_in_entry(&cell.child, &local, &axis, &edit)?;
-                cell.child.payload_mut().local_axis_overrides.push((
-                    local,
-                    axis.clone(),
-                    edit.clone(),
-                ));
-                cell.axis_edits += 1;
-                Ok(())
-            })?
+            .edit_regions(Some(&target), mount::RegionalEdit::Axis(&axis, &edit))?
         {
-            return Ok(self);
-        }
-        if let Some(panel) = self.description.targeted_strip_mut(Some(&target)) {
-            let local = crate::elements::ViewTarget::Each;
-            validate_axis_in_entry(&panel.child, &local, &axis, &edit)
-                .map_err(|e| e.with_prefix(panel.binding.strip.name()))?;
-            panel
-                .child
-                .payload_mut()
-                .local_axis_overrides
-                .push((local, axis, edit));
-            panel.axis_edits += 1;
             return Ok(self);
         }
         validate_axis_in_entry(&self.description, &target, &axis, &edit)?;
