@@ -178,14 +178,32 @@ callback roots, and round-trip through the native composition recipe with
 embedded mounted or placement recipes that are unsupported report the core
 embedded-recipe error.
 
-On a row-faceted Plot, `theme_in(theme, facet=... | target=...)` and
-`get_theme_in(path)` call the native panel-theme slots directly. Only explicit
-slots are stored: the root's own theme/default and inherited effective theme do
-not become panel slots, and `target="all"` writes explicit slots for every
-occupied cell. `theme_in` accepts `None` to clear a slot, validates all targets
-atomically, and preserves the receiver on failure or stale reentry. Faceted
-whole-root elements and `data_roles`, `axis_in`, guides, text annotations,
-`facet_space` and `facet_empty` remain for the next slices.
+On a row-partitioned Plot, `theme_in(theme, facet=... | target=...)`,
+`axis_in(...)` and `get_theme_in(path)` address native local slots and axis
+overrides. Only explicit theme slots are stored: the root's own theme/default
+and inherited effective theme do not become panel slots, and `target="all"`
+writes explicit slots for every occupied cell. `theme_in(None, ...)` clears a
+slot; `axis_in` accepts the same options and local secondary axes as a Plot,
+retains its callbacks and GC roots, and validates atomically against a pinned
+receiver baseline. Both Plot and `Faceted` provide
+`select_panels(*, row=None, column=None, margins=True)`, which validates the
+original-key rule immediately on the receiver and returns a reusable
+`layout.PanelSelection` without retaining the owner. Passing that rule as
+`target=` re-resolves it on the current receiver snapshot for each
+`theme_in`/`axis_in` call; explicit `PanelPath`/path sequences and
+`target="all"` keep their existing meanings. `Faceted` also provides
+`theme_in` target rules and `axis_in`; parent overrides and callbacks survive
+`replace_panel`, while `get_panel` returns only the child's own overrides and
+callbacks.
+
+`Plot.facet_space("equal" | "by_x_span" | "by_y_span" | "by_both")` and
+`Plot`/`Faceted` `facet_axes(mode, labels=None)` select native track sizing and
+primary tick display. `facet_space` updates the existing `FacetSpec` and keeps
+order, scales, themes, axes and other local controls; `facet_axes` maps `mode`
+and `labels` (`None` follows `mode`) to `All`, `OuterLabels` or `Outer`, and
+rejects `mode="outer", labels="all"`. `Faceted` whole-root elements and
+`data_roles`, guides, text annotations and `facet_empty` remain for the next
+slices.
 
 `Element.group(children).layout(layout)` attaches a responsive component layout
 to a standalone local `Canvas` group (in a grid, split or free panel) or to a
