@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::RawKey;
+use super::{DataSourceInfo, RawKey};
 use crate::{
     errors::{Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase},
     Error, NumericValues, Result,
@@ -26,6 +26,9 @@ struct Catalog {
     y: Vec<usize>,
     row_for: Vec<Option<usize>>,
     pairs: bool,
+    // The same column may be selected by different rules on each axis.
+    // Deduplicating its values must not discard either selection.
+    pair_sources: Option<[DataSourceInfo; 2]>,
     indices: std::collections::HashMap<RawKey, usize>,
     issue: Option<String>,
 }
@@ -58,10 +61,14 @@ fn same_binding(a: &NumericValues, b: &NumericValues) -> bool {
 
 impl VariableValues {
     pub(crate) fn from_columns(values: Vec<NumericValues>) -> Self {
-        Self::new(values, None)
+        Self::new(values, None, None)
     }
 
-    pub(crate) fn new(xs: Vec<NumericValues>, ys: Option<Vec<NumericValues>>) -> Self {
+    pub(crate) fn new(
+        xs: Vec<NumericValues>,
+        ys: Option<Vec<NumericValues>>,
+        pair_sources: Option<[DataSourceInfo; 2]>,
+    ) -> Self {
         let mut variables: Vec<_> = xs.into_iter().map(named).collect();
         let x_len = variables.len();
         let pairs = ys.is_some();
@@ -107,6 +114,7 @@ impl VariableValues {
                 y,
                 row_for,
                 pairs,
+                pair_sources,
                 indices,
                 issue,
             }),
@@ -152,6 +160,10 @@ impl VariableValues {
 
     pub(crate) fn is_pairs(&self) -> bool {
         self.catalog.pairs
+    }
+
+    pub(crate) fn pair_sources(&self) -> Option<&[DataSourceInfo; 2]> {
+        self.catalog.pair_sources.as_ref()
     }
 
     pub(crate) fn rows(&self) -> &[usize] {

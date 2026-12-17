@@ -825,7 +825,7 @@ impl Plot<crate::kind::Any> {
         yvars: Vec<NumericValues>,
     ) -> Plot<crate::kind::Matrix> {
         Self::new(PlotInput::Matrix {
-            variables: crate::data::VariableValues::new(xvars, Some(yvars)),
+            variables: crate::data::VariableValues::new(xvars, Some(yvars), None),
         })
     }
 

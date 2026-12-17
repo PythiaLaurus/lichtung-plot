@@ -291,15 +291,6 @@ impl BindingRequirement {
             .map_err(|error| self.context(error))
     }
 
-    pub(crate) fn variables(
-        &self,
-        resolver: &mut Resolver<'_>,
-    ) -> Result<Vec<crate::NumericValues>> {
-        resolver
-            .variables(&self.reference)
-            .map_err(|error| self.context(error))
-    }
-
     pub(crate) fn context(&self, error: crate::Error) -> crate::Error {
         error.with_prefix(&format!(
             "{} (binding {:?})",
@@ -480,7 +471,7 @@ impl<'a, 'r> Group<'a, 'r> {
                 _ => vec![self.domain.clone()],
             }
         } else if value_type == BindingValueType::NumericVariables {
-            vec![self.domain.clone(), format!("{}.variables", self.domain)]
+            vec![self.domain.clone(), format!("{}.{key}", self.domain)]
         } else {
             vec![self.domain.clone()]
         };

@@ -321,3 +321,133 @@ elements=[{kind="path", path={binding="forms",index=-1}, clip={kind="path",path=
     assert_eq!(element.get_clip(), Some(&DataClip::path(clip)?));
     Ok(())
 }
+
+#[test]
+fn matrix_corner_rebinds_original_pairs_before_removing_positions() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{data::RawKey, layout::PanelPath};
+    let a = |scale| {
+        NumericValues::new("sensor", [0., scale, scale * 2.])
+            .with_field_key(RawKey::from(7), "temperature")
+    };
+    let b = NumericValues::new("7", [2.; 3]);
+    let c = NumericValues::new("C", [2., 4., 5.]);
+    let pairs = Plot::matrix_pairs(vec![a(1.), b.clone(), c.clone()], vec![c.clone(), a(1.)]);
+    // Equal names and values are not evidence of a common capture.
+    assert!(pairs.get_recipe().is_err());
+    let original = a(1.);
+    let pairs = Plot::matrix_pairs(
+        vec![original.clone(), b.clone(), c.clone()],
+        vec![c.clone(), original.clone()],
+    )
+    .corner(true);
+    let directory = tempfile::tempdir()?;
+    let file = directory.path().join("corner.toml");
+    pairs.get_recipe()?.write(&file)?;
+    let recipe = Recipe::read(&file)?;
+    let roles = recipe.bindings()[0].requirements();
+    assert_eq!(roles[0].shape()[0], roles[1].shape()[0]);
+    assert_ne!(roles[0].shape()[1], roles[1].shape()[1]);
+    let replacement = vec![c.clone(), b, a(10.)];
+    let RecipeFigure::Matrix(rebound) = recipe.build_with([("variables", &replacement)])? else {
+        panic!("Matrix")
+    };
+    let aa = PanelPath::root().matrix(7, 7);
+    let cc = PanelPath::root().matrix("C", "C");
+    assert_eq!(
+        rebound.stat_result_in(&aa)?.bandwidth(),
+        Plot::matrix(vec![a(10.), c.clone()])
+            .stat_result_in(&aa)?
+            .bandwidth()
+    );
+    assert!(rebound.data_roles_in(&cc).is_err());
+    rebound.data_roles_in(&PanelPath::root().matrix("7", 7))?;
+    assert!(rebound
+        .stat_result_in(&PanelPath::root().matrix("7", 7))
+        .is_err());
+    rebound.corner(false).stat_result_in(&cc)?;
+
+    let mut square = Plot::matrix(vec![original, c]).corner(true).get_recipe()?;
+    assert_eq!(
+        square.bindings()[0].requirements()[0].role(),
+        "plot.input.columns.variables"
+    );
+    let RecipeFigure::Matrix(fixed) = square.build_with([("variables", &replacement)])? else {
+        panic!("Matrix")
+    };
+    assert!(fixed
+        .data_roles_in(&PanelPath::root().matrix("C", 7))
+        .is_err());
+    fixed.data_roles_in(&PanelPath::root().matrix(7, "C"))?;
+    assert_eq!(fixed.render_with_results()?.results().len(), 2);
+
+    square.set_selector("plot.input.columns.variables", "measurements")?;
+    let nested = Bindings::new().bind("measurements", &replacement)?;
+    let stored = square.build_with([("variables", &nested)])?.get_recipe()?;
+    assert_eq!(
+        stored.bindings()[0].requirements()[0].selector(),
+        &BindingSelector::key("measurements")
+    );
+    Ok(())
+}
+
+#[test]
+fn matrix_repeats_only_the_discovery_axis_after_recapture() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{data::DataPayload, layout::PanelPath};
+    let directory = tempfile::tempdir()?;
+    let file = directory.path().join("axes.toml");
+    let declaration = r#"
+recipe_version = "0.5.0"
+[bindings.data]
+[plot]
+kind = "matrix"
+[plot.input.pairs]
+binding = "data"
+x_vars = {keys = ["B", "A"]}
+y_vars = {numeric_only = true}
+"#;
+    std::fs::write(&file, declaration)?;
+    let a = NumericValues::new("A", [1., 3., 4.]);
+    let b = NumericValues::new("B", [0., 2., 6.]);
+    let first = vec![a.clone(), b.clone()];
+    let RecipeFigure::Matrix(plot) = Recipe::read(&file)?.build_with([("data", &first)])? else {
+        panic!("Matrix")
+    };
+    let recipe = plot.get_recipe()?;
+    let roles = recipe.bindings()[0].requirements();
+    assert_eq!(roles[0].selector(), &BindingSelector::keys(["B", "A"]));
+    assert_eq!(roles[1].selector(), &BindingSelector::NumericOnly);
+    let second = vec![b, NumericValues::new("C", [5.; 3]), a];
+    let RecipeFigure::Matrix(plot) = recipe.build_with([("data", &second)])? else {
+        panic!("Matrix")
+    };
+    let data = plot.data(DataRole::Variables)?;
+    let DataPayload::Variables(grid) = data.value() else {
+        panic!("variables")
+    };
+    assert_eq!(grid.x_variables().len(), 2);
+    assert_eq!(
+        grid.y_variables()
+            .map(|v| v.values.name())
+            .collect::<Vec<_>>(),
+        ["B", "C", "A"]
+    );
+    plot.data_roles_in(&PanelPath::root().matrix("A", "C"))?;
+    assert!(plot
+        .data_roles_in(&PanelPath::root().matrix("C", "A"))
+        .is_err());
+    plot.stat_result_in(&PanelPath::root().matrix("A", "A"))?;
+
+    std::fs::write(
+        &file,
+        declaration
+            .replace("[plot]", "[bindings.other]\n[plot]")
+            .replace("numeric_only", "binding = \"other\", numeric_only"),
+    )?;
+    let conflict = Recipe::read(&file)?.build_with([("data", &first), ("other", &first)]);
+    let message = conflict.err().expect("independent sources").to_string();
+    assert!(
+        message.contains("plot.input.pairs") && message.contains("conflicting"),
+        "{message}"
+    );
+    Ok(())
+}

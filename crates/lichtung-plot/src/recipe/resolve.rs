@@ -50,6 +50,19 @@ const DATA_REFERENCE_FIELDS: &[grammar::Field] = &[
 ];
 
 impl DataReference {
+    // A scalar selector may name a whole rectangle inside a structured
+    // binding. Its key/index belongs to the container, not to any column.
+    fn matrix_member(&self) -> Option<&BindingSelector> {
+        match &self.selector {
+            selector @ (BindingSelector::Key(_) | BindingSelector::Index(_)) => Some(selector),
+            _ => None,
+        }
+    }
+
+    pub(super) fn same_matrix_source(&self, other: &Self) -> bool {
+        self.binding == other.binding && self.matrix_member() == other.matrix_member()
+    }
+
     pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
         ctx.named("DataReference", |ctx| {
             grammar::any_of([
@@ -968,58 +981,33 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    pub(crate) fn variables(&mut self, reference: &DataReference) -> Result<Vec<NumericValues>> {
-        let (selection, mut info) = self.selected(reference, true)?;
-        let (rows, fields) = selection.value.table_fields()?;
-        // A whole, explicitly supplied rectangle has a genuine column axis
-        // too. Record its original field identities, including unnamed ones.
-        if reference.selector == BindingSelector::Whole {
-            let keys = fields
-                .iter()
-                .map(|field| field.logical_key().cloned())
-                .collect();
-            let positions = (0..fields.len()).collect();
-            info = DataSourceInfo::selected(
-                info.reference().clone(),
-                BindingSelector::Whole,
-                keys,
-                positions,
-                vec![rows, fields.len()],
-                vec![rows, fields.len()],
-            )
-            .named(reference.binding.clone());
-        }
-        let mut result = Vec::new();
-        for (index, field) in fields.iter().enumerate() {
-            let key = field.logical_key().cloned().unwrap_or_else(|| {
-                RawKey::Integer(
-                    info.selected_indices()
-                        .map_or(index, |indices| indices[index])
-                        .into(),
+    pub(super) fn variables(
+        &mut self,
+        role: &super::BindingRequirement,
+        shared: Option<&mut super::collection::VariableCache>,
+    ) -> Result<(DataSourceInfo, Vec<NumericValues>)> {
+        let reference = &role.reference;
+        self.selected(reference, true)
+            .and_then(|(selection, mut source)| {
+                if let Some(member) = reference.matrix_member() {
+                    source = DataSourceInfo::selected_optional(
+                        source.reference().clone(),
+                        member.clone(),
+                        None,
+                        None,
+                        source.source_shape().to_vec(),
+                        source.selected_shape().to_vec(),
+                    )
+                    .named(reference.binding.clone());
+                }
+                let rectangle = Rectangle::new(&selection, source)?;
+                rectangle.variables(
+                    &selection.value,
+                    reference.verbatim_label,
+                    &mut self.projection,
+                    shared,
                 )
-            });
-            let column = field.object().column()?;
-            if column.len() != rows {
-                return Err(invalid(
-                    "selected variable is not aligned with its logical row axis",
-                ));
-            }
-            let values = column
-                .numeric_values(&if reference.verbatim_label
-                    || !matches!(&key,RawKey::String(raw) if raw==field.name())
-                        && field.logical_key().is_some()
-                {
-                    self.projection.token(&key, field.name())?
-                } else {
-                    field.name().to_owned()
-                })?
-                .with_source_slots(
-                    info.clone(),
-                    (0..rows).map(|row| row * fields.len() + index).collect(),
-                )?
-                .with_field_key(key, field.name());
-            result.push(values);
-        }
-        Ok(result)
+            })
+            .map_err(|error| role.context(error))
     }
 }

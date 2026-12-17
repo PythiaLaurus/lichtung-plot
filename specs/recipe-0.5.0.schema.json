@@ -32910,6 +32910,9 @@
                             "binding": {
                               "$ref": "#/$defs/String"
                             },
+                            "corner": {
+                              "$ref": "#/$defs/bool"
+                            },
                             "variables": {
                               "$ref": "#/$defs/CollectionReference"
                             }
@@ -32922,6 +32925,37 @@
                       },
                       "required": [
                         "columns"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "pairs": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "corner": {
+                              "$ref": "#/$defs/bool"
+                            },
+                            "x_vars": {
+                              "$ref": "#/$defs/CollectionReference"
+                            },
+                            "y_vars": {
+                              "$ref": "#/$defs/CollectionReference"
+                            }
+                          },
+                          "required": [
+                            "x_vars",
+                            "y_vars"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "pairs"
                       ],
                       "type": "object"
                     }

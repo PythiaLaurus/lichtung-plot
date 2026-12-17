@@ -19,6 +19,10 @@ use super::{
     resolve::Resolver,
 };
 
+// Named members have keys but no column positions. On a table, check both:
+// two fields with the same key at different positions are a conflict.
+pub(super) type VariableCache = std::collections::HashMap<(Option<usize>, RawKey), NumericValues>;
+
 #[derive(Clone)]
 pub(super) struct Rectangle {
     origin: DataSourceInfo,
@@ -80,6 +84,57 @@ impl Rectangle {
             keys,
             names,
         })
+    }
+
+    pub(super) fn variables(
+        self,
+        object: &BindingObject<'_>,
+        verbatim: bool,
+        projection: &mut KeyProjection,
+        mut shared: Option<&mut VariableCache>,
+    ) -> Result<(DataSourceInfo, Vec<NumericValues>)> {
+        let (rows, fields) = object.table_fields()?;
+        let mut result = Vec::with_capacity(fields.len());
+        for (index, (field, key)) in fields.iter().zip(self.keys).enumerate() {
+            crate::operation::check()?;
+            let slot = shared.as_deref_mut().map(|cache| {
+                let position = self
+                    .origin
+                    .selected_indices()
+                    .map(|positions| positions[index]);
+                cache.entry((position, key.clone()))
+            });
+            if let Some(std::collections::hash_map::Entry::Occupied(entry)) = &slot {
+                result.push(entry.get().clone());
+                continue;
+            }
+            let column = field.object().column()?;
+            if column.len() != rows {
+                return Err(invalid(
+                    "selected variable is not aligned with its logical row axis",
+                ));
+            }
+            let token = if verbatim
+                || !matches!(&key, RawKey::String(raw) if raw == field.name())
+                    && field.logical_key().is_some()
+            {
+                projection.token(&key, field.name())?
+            } else {
+                field.name().to_owned()
+            };
+            let values = column
+                .numeric_values(&token)?
+                .with_source_slots(
+                    self.origin.clone(),
+                    (0..rows).map(|row| row * fields.len() + index).collect(),
+                )?
+                .with_field_key(key, field.name());
+            if let Some(std::collections::hash_map::Entry::Vacant(entry)) = slot {
+                entry.insert(values.clone());
+            }
+            result.push(values);
+        }
+        Ok((self.origin, result))
     }
 
     pub(super) fn with_generated_columns(

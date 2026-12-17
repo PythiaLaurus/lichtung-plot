@@ -3,6 +3,8 @@
 use std::{cell::RefCell, rc::Rc};
 use toml_edit::{InlineTable, Value};
 
+mod matrix;
+
 use crate::{
     data::{BindingGeneration, BindingSelector, DataSourceInfo, SourceRows, VectorSource},
     BooleanValues, CategoryValues, NumericValues, Result,
@@ -315,21 +317,7 @@ impl Capture {
             role,
         )?;
         let selector = source.selector().cloned().unwrap_or(BindingSelector::Whole);
-        if selector_pending(&selector) {
-            self.warnings.push(RecipeWarning::new(
-                path,
-                &binding,
-                "original key cannot be serialized",
-            ));
-        }
-        Ok(DataReference {
-            binding,
-            selector,
-            value_name: None,
-            verbatim_label: false,
-            scope: None,
-        }
-        .encode())
+        Ok(self.selected_reference(binding, selector, None, path, false))
     }
 
     fn reference(
@@ -349,6 +337,18 @@ impl Capture {
             role,
         )?;
         let selector = source.selector().cloned().unwrap_or(BindingSelector::Whole);
+        let value_name = (selector == BindingSelector::Whole).then(|| name.to_owned());
+        Ok(self.selected_reference(binding, selector, value_name, field, verbatim_label))
+    }
+
+    fn selected_reference(
+        &mut self,
+        binding: String,
+        selector: BindingSelector,
+        value_name: Option<String>,
+        field: &str,
+        verbatim_label: bool,
+    ) -> Value {
         if selector_pending(&selector) {
             self.warnings.push(RecipeWarning::new(
                 field,
@@ -356,35 +356,14 @@ impl Capture {
                 "original key cannot be serialized",
             ));
         }
-        Ok(DataReference {
+        DataReference {
             binding,
-            value_name: (selector == BindingSelector::Whole).then(|| name.to_owned()),
+            value_name,
             selector,
             verbatim_label,
             scope: None,
         }
-        .encode())
-    }
-
-    pub(crate) fn variables(
-        &mut self,
-        source: &DataSourceInfo,
-        values: &[crate::data::NamedNumericValues],
-        field: &str,
-    ) -> Result<Value> {
-        self.reference(
-            source,
-            values
-                .iter()
-                .map(|value| Snapshot::whole(SnapshotValues::Numeric(value.values.clone())))
-                .collect(),
-            "variables",
-            "variables",
-            field,
-            values
-                .iter()
-                .any(|value| value.values.name() != value.values.raw_name()),
-        )
+        .encode()
     }
 
     pub(crate) fn begin_plot(&mut self) {

@@ -1010,6 +1010,31 @@ observation vector. They retain original keys independently of renderer
 identities and field labels. A selected collection, a single field and a
 logical sequence of complete tuple keys remain distinct.
 
+Full Matrix recipes use exactly one of two input modes. In
+`plot.input.columns`, `variables` selects at least two ordered variables for
+both axes. In `plot.input.pairs`, the required `x_vars` (columns) and `y_vars`
+(rows) select nonempty ordered collections independently, including 1×1.
+Both modes accept `corner` (default false). For example:
+
+```toml
+[plot.input.pairs]
+binding = "data"
+x_vars = { keys = ["B", "A"] }
+y_vars = { numeric_only = true }
+corner = true
+```
+
+The two requirements share the observation dimension, not the variable
+dimension. Direct native vectors use a `variables` binding with their ordered
+original keys. Explicit keys or indices stay fixed; discovery runs again on
+the replacement's logical column axis, even if both selections previously
+matched every field. A field selected from the same binding on both axes
+shares one capture, while each axis retains its own selector for subsequent
+extraction. Repeating a key within an axis or resolving the same key to
+different fields or bindings fails. Apply corner removal to the new positions
+before resolving original-key paths and equal-key diagonals as specified in
+`02_RENDERING_CONTRACT.md`.
+
 For an actual generated-column alpha selector, the supplied integer vector
 is independent of the generated raw key. A keyed alpha declaration can use
 `column_key="position"` on its key binding to resolve exact nonnegative

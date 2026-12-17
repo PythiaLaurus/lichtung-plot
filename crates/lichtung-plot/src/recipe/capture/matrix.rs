@@ -1,0 +1,117 @@
+//! Recover the two ordered selection rules independently of occupied cells.
+
+use toml_edit::{InlineTable, Value};
+
+use super::{group_record, BindingSelector, Capture, DataSourceInfo, Snapshot, SnapshotValues};
+use crate::{
+    data::{NamedNumericValues, VariableValues},
+    Result,
+};
+
+impl Capture {
+    pub(crate) fn matrix(&mut self, grid: &VariableValues, path: &str) -> Result<Value> {
+        grid.validate().map_err(|error| error.with_prefix(path))?;
+        let mode = if grid.is_pairs() { "pairs" } else { "columns" };
+        let mut fields = InlineTable::new();
+        let mut direct = None;
+        let mut axis = |name: &str, values: Vec<&NamedNumericValues>, index: usize| -> Result<()> {
+            let field = format!("{path}.input.{mode}.{name}");
+            let source = grid
+                .pair_sources()
+                .map(|sources| sources[index].clone())
+                .or_else(|| axis_source(&values));
+            let verbatim = values
+                .iter()
+                .any(|v| v.values.name() != v.values.raw_name());
+            let reference = if let Some(source) = source {
+                self.reference(
+                    &source,
+                    values
+                        .iter()
+                        .map(|v| Snapshot::whole(SnapshotValues::Numeric(v.values.clone())))
+                        .collect(),
+                    "variables",
+                    "variables",
+                    &field,
+                    verbatim,
+                )?
+            } else {
+                // Native vectors declare one variable directory. Use its original
+                // keys, not the order or width of a future replacement table.
+                let binding = direct.get_or_insert_with(|| self.name("variables")).clone();
+                let selector = BindingSelector::keys(values.iter().map(|v| v.key.clone()));
+                self.selected_reference(binding, selector, None, &field, verbatim)
+            };
+            fields.insert(name, reference);
+            Ok(())
+        };
+        if grid.is_pairs() {
+            axis("x_vars", grid.x_variables().iter().collect(), 0)?;
+            axis("y_vars", grid.y_variables().collect(), 1)?;
+        } else {
+            axis("variables", grid.variables().iter().collect(), 0)?;
+        }
+        if grid.is_corner() {
+            fields.insert("corner", true.into());
+        }
+        Ok(group_record(mode, fields))
+    }
+}
+
+// Adapter columns can share one rectangular selection or retain individual
+// field selections. Only an intact rectangle implies its discovery rule.
+fn axis_source(values: &[&NamedNumericValues]) -> Option<DataSourceInfo> {
+    let first = values.first()?.values.get_source();
+    let rows = values[0].values.len();
+    if first.selected_shape() == [rows, values.len()]
+        && values.iter().enumerate().all(|(i, v)| {
+            v.values.get_source() == first && v.values.source_slot(0).is_none_or(|slot| slot == i)
+        })
+    {
+        return Some(first.clone());
+    }
+    let mut positions = Vec::with_capacity(values.len());
+    let mut indices = Vec::new();
+    let mut keys = Vec::new();
+    for variable in values {
+        let source = variable.values.get_source();
+        if source.reference() != first.reference() || source.source_shape() != first.source_shape()
+        {
+            return None;
+        }
+        let column = match source.selected_shape() {
+            [_] => 0,
+            [_, width] => variable.values.source_slot(0)? % width,
+            _ => return None,
+        };
+        positions.push(*source.selected_indices()?.get(column)?);
+        match source.selector()? {
+            BindingSelector::Index(index) => indices.push(*index),
+            BindingSelector::Indices(selected) => indices.push(*selected.get(column)?),
+            BindingSelector::Key(key) => keys.push(key.clone()),
+            BindingSelector::Keys(selected) => keys.push(selected.get(column)?.clone()),
+            _ => return None,
+        }
+    }
+    let selector = if indices.is_empty() {
+        BindingSelector::Keys(keys)
+    } else if keys.is_empty() {
+        BindingSelector::Indices(indices)
+    } else {
+        return None;
+    };
+    let mut source = DataSourceInfo::selected(
+        first.reference().clone(),
+        selector,
+        first
+            .selected_keys()
+            .map(|_| values.iter().map(|v| v.key.clone()).collect()),
+        positions,
+        first.source_shape().to_vec(),
+        vec![rows, values.len()],
+    );
+    if let Some(name) = first.binding_name() {
+        source = source.named(name.to_owned());
+    }
+    Some(source)
+}

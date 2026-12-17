@@ -205,7 +205,9 @@ const BAR_ESTIMATES: &[Field] = &[
     numeric("upper", false),
 ];
 const RAINCLOUD_SAMPLES: &[Field] = &[category("category", true), numeric("values", true)];
-const MATRIX: &[Field] = &[collection("variables")];
+const CORNER: Field = optional::<bool>("corner").example(Example::Literal("true"));
+const MATRIX: &[Field] = &[collection("variables"), CORNER];
+const MATRIX_PAIRS: &[Field] = &[collection("x_vars"), collection("y_vars"), CORNER];
 const BEESWARM: &[Field] = &[
     category("category", true),
     numeric("value", true),
@@ -358,7 +360,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
             group("wide", WIDE_RAINCLOUD),
             group("columns", RAINCLOUD_COLUMNS),
         ],
-        K::Matrix => vec![group("columns", MATRIX)],
+        K::Matrix => vec![group("columns", MATRIX), group("pairs", MATRIX_PAIRS)],
         K::Beeswarm => vec![group("samples", BEESWARM)],
         K::Waterfall => vec![group("deltas", WATERFALL)],
         K::Drawing => vec![empty("blank")],

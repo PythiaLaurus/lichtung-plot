@@ -4,7 +4,7 @@
 use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
-    data::AxisValues,
+    data::{AxisValues, VariableValues},
     input::{HistogramInput, PlotInput, RaincloudInput},
     plots::{
         BarInput, CoefficientInput, DumbbellEndpoints, HistogramGeometry, PlotKind,
@@ -364,15 +364,34 @@ pub(crate) fn read(
         (PlotKind::Raincloud, "geometry") => {
             read_raincloud_geometry(item, &prefix, fallback, requirements)
         }
-        (PlotKind::Matrix, "columns") => {
+        (PlotKind::Matrix, "columns" | "pairs") => {
             let mut group = group!()?;
-            let variables = group.required("variables", NumericVariables)?;
+            let corner = field(group.fields, "corner", Some(false))?;
+            let (x, y) = if mode == "pairs" {
+                (
+                    group.required("x_vars", NumericVariables)?,
+                    Some(group.required("y_vars", NumericVariables)?),
+                )
+            } else {
+                (group.required("variables", NumericVariables)?, None)
+            };
             Ok(Box::new(move |resolver| {
-                Ok(PlotInput::Matrix {
-                    variables: crate::data::VariableValues::from_columns(
-                        variables.variables(resolver)?,
-                    ),
-                })
+                let mut variables = if let Some(y) = y {
+                    let mut shared = x
+                        .reference
+                        .same_matrix_source(&y.reference)
+                        .then(super::collection::VariableCache::new);
+                    let (xs, columns) = resolver.variables(&x, shared.as_mut())?;
+                    let (ys, rows) = resolver.variables(&y, shared.as_mut())?;
+                    VariableValues::new(columns, Some(rows), Some([xs, ys]))
+                } else {
+                    VariableValues::from_columns(resolver.variables(&x, None)?.1)
+                };
+                variables
+                    .validate()
+                    .map_err(|error| error.with_prefix(&prefix))?;
+                variables.set_corner(corner);
+                Ok(PlotInput::Matrix { variables })
             }))
         }
         (PlotKind::Beeswarm, "samples") => {
@@ -913,30 +932,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
                 path,
             )
         }
-        PlotInput::Matrix { variables } => {
-            if variables.is_pairs() || variables.is_corner() {
-                return Err(invalid(format!(
-                    "{path}.input: Full recipes cannot represent matrix_pairs or corner topology"
-                )));
-            }
-            let first = variables
-                .get_at(0)
-                .ok_or_else(|| invalid("Matrix has no original variables"))?;
-            let source = first.values.get_source();
-            let field = format!("{path}.input.columns.variables");
-            let reference = if source.selected_shape().len() == 2
-                && variables
-                    .variables()
-                    .iter()
-                    .all(|variable| variable.values.get_source() == source)
-            {
-                context.variables(source, variables.variables(), &field)?
-            } else {
-                context.independent("variables")
-            };
-            fields.insert("variables", reference);
-            Ok(group_record("columns", fields))
-        }
+        PlotInput::Matrix { variables } => context.matrix(variables, path),
         PlotInput::Beeswarm {
             category,
             value,
