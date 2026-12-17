@@ -1,20 +1,37 @@
 //! Borrowed readback views for Plot GridLines, rails and text/guide components.
 
 use lichtung_plot as core;
+use lichtung_plot::composition::{Composite, ImageAsset};
 use lichtung_plot::coordinates::{AxisSide, GridLines};
+use lichtung_plot::elements::DrawnElement;
 use lichtung_plot::guides::{Legend, LegendEntry, LegendGroup, LegendSymbol};
 use lichtung_plot::layout::{ComponentOptions, PlotComponent, PlotComponentRef, TextPanel};
-use lichtung_plot::{Element, Text};
+use lichtung_plot::{Element, Output, Text};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::{PyTraverseError, PyVisit};
 
+use super::composition::PyImageAsset;
 use super::elements::PyElement;
 use super::numeric::{AxisRoots, PyGridLines};
+use super::object_model::PyDrawnElement;
 use super::text_owners::PyTextPanel;
 use super::{PyLegend, PyLegendEntry, PyLegendGroup, PyLegendSymbol, PyText};
 use crate::callbacks::{self, CallbackRoots};
+use crate::output::PyOutput;
+use crate::owner::composition::PyComposite;
 use crate::owner::ComponentRoots;
+
+/// Exact fixed media declaration stored by one Plot component snapshot.
+///
+/// Cloning keeps the native source handle only; payloads remain shared.
+#[derive(Clone)]
+pub(crate) enum FixedMedia {
+    Image(ImageAsset),
+    Output(Output),
+    Composite(Composite),
+    Drawn(DrawnElement),
+}
 
 /// Isolated snapshot of one declared Plot component and its callback roots.
 ///
@@ -27,6 +44,11 @@ pub(crate) enum ComponentSnapshot {
     },
     Element {
         native: Box<Element>,
+        roots: CallbackRoots,
+        options: Option<ComponentOptions>,
+    },
+    Fixed {
+        source: FixedMedia,
         roots: CallbackRoots,
         options: Option<ComponentOptions>,
     },
@@ -136,6 +158,27 @@ where
     })
 }
 
+fn fixed_attachment(
+    source: FixedMedia,
+    roots: CallbackRoots,
+    stored: Option<ComponentOptions>,
+    rail: RailOptions,
+) -> PyResult<ComponentAttachment> {
+    let options = rail.resolve(stored)?;
+    let component = match source {
+        FixedMedia::Image(native) => PlotComponent::try_from(native),
+        FixedMedia::Output(native) => PlotComponent::try_from(native),
+        FixedMedia::Composite(native) => PlotComponent::try_from(native),
+        FixedMedia::Drawn(native) => PlotComponent::try_from(native),
+    }
+    .map_err(crate::native_error)?;
+    Ok(ComponentAttachment {
+        component,
+        roots: ComponentRoots::Fixed(roots),
+        options,
+    })
+}
+
 fn component_mismatch() -> PyErr {
     PyRuntimeError::new_err("plot component kinds do not match retained callback roots")
 }
@@ -175,6 +218,24 @@ impl ComponentSnapshot {
                 };
                 Ok(Self::Element {
                     native: Box::new(native.clone()),
+                    roots: callbacks::clone_live_roots(py, roots)?,
+                    options: Some(view_options(view)?),
+                })
+            }
+            ComponentRoots::Fixed(roots) => {
+                let source = if let Some(asset) = view.get_image_asset() {
+                    FixedMedia::Image(asset.clone())
+                } else if let Some(output) = view.get_output() {
+                    FixedMedia::Output(output.clone())
+                } else if let Some(composite) = view.get_composite() {
+                    FixedMedia::Composite(composite.clone())
+                } else if let Some(piece) = view.get_drawn_element() {
+                    FixedMedia::Drawn(piece.clone())
+                } else {
+                    return Err(component_mismatch());
+                };
+                Ok(Self::Fixed {
+                    source,
                     roots: callbacks::clone_live_roots(py, roots)?,
                     options: Some(view_options(view)?),
                 })
@@ -263,6 +324,11 @@ impl ComponentSnapshot {
                 roots,
                 options,
             } => rail_attachment(*native, ComponentRoots::Element(roots), options, rail),
+            Self::Fixed {
+                source,
+                roots,
+                options,
+            } => fixed_attachment(source, roots, options, rail),
             Self::Text { native, options } => {
                 rail_attachment(native, ComponentRoots::Text, options, rail)
             }
@@ -314,6 +380,15 @@ impl PyPlotComponent {
                 options,
             } => Ok(ComponentSnapshot::Element {
                 native: native.clone(),
+                roots: callbacks::clone_live_roots(py, roots)?,
+                options: *options,
+            }),
+            ComponentSnapshot::Fixed {
+                source,
+                roots,
+                options,
+            } => Ok(ComponentSnapshot::Fixed {
+                source: source.clone(),
                 roots: callbacks::clone_live_roots(py, roots)?,
                 options: *options,
             }),
@@ -373,6 +448,7 @@ impl PyPlotComponent {
         match self.kind()? {
             ComponentSnapshot::GridLines { .. } => Ok(None),
             ComponentSnapshot::Element { options, .. }
+            | ComponentSnapshot::Fixed { options, .. }
             | ComponentSnapshot::Text { options, .. }
             | ComponentSnapshot::TextPanel { options, .. }
             | ComponentSnapshot::Legend { options, .. }
@@ -390,6 +466,7 @@ impl PyPlotComponent {
         match self.kind()? {
             ComponentSnapshot::GridLines { .. } => Ok(0.0),
             ComponentSnapshot::Element { options, .. }
+            | ComponentSnapshot::Fixed { options, .. }
             | ComponentSnapshot::Text { options, .. }
             | ComponentSnapshot::TextPanel { options, .. }
             | ComponentSnapshot::Legend { options, .. }
@@ -408,6 +485,62 @@ impl PyPlotComponent {
                 native.as_ref().clone(),
                 callbacks::clone_live_roots(py, roots)?,
             ))),
+            _ => Ok(None),
+        }
+    }
+
+    /// Borrowed fixed image declaration snapshot, or None for other components.
+    fn get_image_asset(&self) -> PyResult<Option<PyImageAsset>> {
+        match self.kind()? {
+            ComponentSnapshot::Fixed {
+                source: FixedMedia::Image(native),
+                ..
+            } => Ok(Some(PyImageAsset {
+                native: native.clone(),
+            })),
+            _ => Ok(None),
+        }
+    }
+
+    /// Borrowed fixed output declaration snapshot, or None for other components.
+    fn get_output(&self, py: Python<'_>) -> PyResult<Option<PyOutput>> {
+        match self.kind()? {
+            ComponentSnapshot::Fixed {
+                source: FixedMedia::Output(native),
+                roots,
+                ..
+            } => {
+                let roots = callbacks::clone_live_roots(py, roots)?;
+                Ok(Some(PyOutput::with_roots(native.clone(), roots)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Borrowed fixed composite declaration snapshot, or None for other components.
+    fn get_composite(&self, py: Python<'_>) -> PyResult<Option<PyComposite>> {
+        match self.kind()? {
+            ComponentSnapshot::Fixed {
+                source: FixedMedia::Composite(native),
+                roots,
+                ..
+            } => {
+                let roots = callbacks::clone_live_roots(py, roots)?;
+                Ok(Some(PyComposite::with_roots(native.clone(), roots)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Borrowed drawn-fragment declaration snapshot, or None for other components.
+    fn get_drawn_element(&self) -> PyResult<Option<PyDrawnElement>> {
+        match self.kind()? {
+            ComponentSnapshot::Fixed {
+                source: FixedMedia::Drawn(native),
+                ..
+            } => Ok(Some(PyDrawnElement {
+                native: native.clone(),
+            })),
             _ => Ok(None),
         }
     }
@@ -497,6 +630,7 @@ impl PyPlotComponent {
             }
             Some(
                 ComponentSnapshot::Element { roots, .. }
+                | ComponentSnapshot::Fixed { roots, .. }
                 | ComponentSnapshot::LegendGroup { roots, .. }
                 | ComponentSnapshot::LegendEntry { roots, .. }
                 | ComponentSnapshot::LegendSymbol { roots, .. },

@@ -132,23 +132,30 @@ Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 
 转换成为同一个真实 `Element` 边轨声明；转换错误原样传播，`get_element()` 仍返回
 `Element`，不引入独立的几何组件类型。独立手写 `guides.Legend`（`Legend.groups`）、
 `LegendGroup`、`LegendEntry` 与 `LegendSymbol` 声明（包括色条、alpha 和
-`LegendSymbol.build`）沿用同一原生边轨校验与 side／gap 选项。裸边轨必须明给
-`side`（`"bottom"`、`"left"`、`"top"` 或 `"right"`），可选 `gap` 为有限非负
-CSS 像素净空（默认 0）；显式选项沿用原生 `ComponentOptions` 语义，GridLines 拒绝
-`side`／`gap`，不支持的元素、目标或路由图例报告原生错误。附加时经原生
-`Plot::component`／`component_with` 快照声明与真实回调根（包括根组上自定义
-`layout.ComponentLayout` 与手写指南回调），不另建 Python 影子布局；失败附加保持
-已有组件与根不变。`plot.get_components()` 按声明顺序读回
-`layout.PlotComponent` 快照视图，只读属性 `side`、`gap` 与
-`get_element()`、`get_text()`、`get_text_panel()`、`get_legend()`、
-`get_legend_group()`、`get_legend_entry()`、`get_legend_symbol()`、
+`LegendSymbol.build`）沿用同一原生边轨校验与 side／gap 选项。固定
+`composition.ImageAsset`、冻结 `Output`、`composition.Composite` 与
+`elements.DrawnElement` 声明沿用同一 side／gap 选项与原生固定边轨通路，不重渲染、
+不拷贝大载荷；读回通过 `get_image_asset()`、`get_output()`、`get_composite()` 或
+`get_drawn_element()` 只返回所选精确来源（仅对应 getter 为 `Some`），重新附加保留
+来源类型、side 与 gap。裸边轨必须明给 `side`（`"bottom"`、`"left"`、`"top"` 或
+`"right"`），可选 `gap` 为有限非负 CSS 像素净空（默认 0）；显式选项沿用原生
+`ComponentOptions` 语义，GridLines 拒绝 `side`／`gap`，不支持的元素、目标、路由图例
+或固定媒体校验报告原生错误。附加时经原生 `Plot::component`／`component_with` 快照
+声明与真实回调根（包括根组上自定义 `layout.ComponentLayout`、手写指南回调与固定
+Output／Composite 投影回调），不另建 Python 影子布局；失败附加保持已有组件与根
+不变。`plot.get_components()` 按声明顺序读回 `layout.PlotComponent` 快照视图，只读
+属性 `side`、`gap` 与 `get_element()`、`get_image_asset()`、`get_output()`、
+`get_composite()`、`get_drawn_element()`、`get_text()`、`get_text_panel()`、
+`get_legend()`、`get_legend_group()`、`get_legend_entry()`、`get_legend_symbol()`、
 `get_grid_lines()` 分别读取对应声明；把视图再传给 `plot.component(view)` 会保留
 边轨的 side／gap 与 GridLines 断轴；只给 `side` 或只给 `gap` 时保留另一项携带的
 选项，同时给两项才同时覆盖。`plot.get_grid_lines()` 仍只按序返回网格线声明。
-已绘文字／指南边轨报告 `LayoutRole.COMPONENT_RAIL` 及各自 `PanelPath`，在同次操作
-中按精确路径读取 `TextTarget`。回调根由真实 Plot／Canvas、副本、读回视图与快照
-访问器保活，选中视图只保活自身根，随 GC 释放，并保持原生重入与原始 Python 异常
-语义。浮放组件、固定媒体与轴边轨尚不属于此 Python API。
+固定 Output／Composite 读回只保留所选声明的投影根，来源释放后仍可实际再用（包括
+其投影回调）；宿主渲染冻结结果只保留自身有效投影根。已绘文字／指南边轨报告
+`LayoutRole.COMPONENT_RAIL` 及各自 `PanelPath`，在同次操作中按精确路径读取
+`TextTarget`。回调根由真实 Plot／Canvas、副本、读回视图与快照访问器保活，选中视图
+只保活自身根，随 GC 释放，并保持原生重入与原始 Python 异常语义。浮放组件与轴边轨
+尚不属于此 Python API。
 
 ```python
 from lichtung_plot import Element, scatter

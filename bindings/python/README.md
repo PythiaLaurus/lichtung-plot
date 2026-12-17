@@ -727,25 +727,36 @@ values attach through the geometry snapshot conversion to the same real
 authored `guides.Legend` (`Legend.groups`), `LegendGroup`, `LegendEntry` and
 `LegendSymbol` declarations, including colorbar, alpha and
 `LegendSymbol.build`, use the same native rail validation and side/gap options.
-A bare rail requires `side="bottom"|"left"|"top"|"right"` and accepts finite
-nonnegative CSS-pixel `gap` (default 0); explicit options follow native
-`ComponentOptions` semantics, GridLines reject `side`/`gap`, and native errors
-cover unsupported kinds and targets. Attachment snapshots declarations and
-callback roots before committing without a Python layout implementation, so
+Fixed `composition.ImageAsset`, frozen `Output`, `composition.Composite` and
+`elements.DrawnElement` declarations use the same side/gap options and native
+fixed rail pipeline without re-rendering or copying payloads; readback exposes
+the exact selected source through `get_image_asset()`, `get_output()`,
+`get_composite()` or `get_drawn_element()` (only the matching getter is
+non-`None`) and reattaching preserves its source type, side and gap. A bare
+rail requires `side="bottom"|"left"|"top"|"right"` and accepts finite nonnegative
+CSS-pixel `gap` (default 0); explicit options follow native `ComponentOptions`
+semantics, GridLines reject `side`/`gap`, and native errors cover unsupported
+kinds, targets and fixed media validation. Attachment snapshots declarations
+and callback roots before committing without a Python layout implementation, so
 failed or stale edits leave existing components and roots unchanged and active
 operations keep native snapshot isolation.
 `plot.get_components()` returns ordered `layout.PlotComponent` snapshot views
-with read-only `side`/`gap` and `get_element()`, `get_text()`,
+with read-only `side`/`gap` and `get_element()`, `get_image_asset()`,
+`get_output()`, `get_composite()`, `get_drawn_element()`, `get_text()`,
 `get_text_panel()`, `get_legend()`, `get_legend_group()`,
 `get_legend_entry()`, `get_legend_symbol()` and `get_grid_lines()`;
 reattaching a view preserves rail side/gap and GridLines breaks; overriding
 only `side` or `gap` keeps the other carried option, while giving both overrides
 both. `plot.get_grid_lines()` continues to return only gridline declarations
-in order. Text and guide rails report `LayoutRole.COMPONENT_RAIL` with their
-exact `PanelPath` for same-operation text targets. Callback roots follow
-Plot/Canvas owners, copies, selected views and snapshots, preserve native
-re-entrancy and original exceptions, and release with GC. Floating components,
-fixed media and axis rails are not part of this Python API yet.
+in order. Fixed Output/Composite readback keeps only the selected declaration's
+projection roots and remains reusable after the source is released, including
+its actual projection callbacks, while host-rendered frozen outputs retain only
+their own effective projection roots. Text and guide rails report
+`LayoutRole.COMPONENT_RAIL` with their exact `PanelPath` for same-operation text
+targets. Callback roots follow Plot/Canvas owners, copies, selected views and
+snapshots, preserve native re-entrancy and original exceptions, and release
+with GC. Floating components and axis rails are not part of this Python API
+yet.
 
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets

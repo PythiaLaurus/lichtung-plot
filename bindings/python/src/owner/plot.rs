@@ -21,13 +21,16 @@ use crate::input::{
     ResultScopeArgs, ResultSourceArgs, ResultTargetArgs,
 };
 use crate::output::PyOutput;
-use crate::values::component::{ComponentSnapshot, PyPlotComponent};
+use crate::owner::composition::PyComposite;
+use crate::values::component::{ComponentSnapshot, FixedMedia, PyPlotComponent};
+use crate::values::composition::PyImageAsset;
 use crate::values::elements::{extract_geometry_snapshot, PyElement};
 use crate::values::numeric::coords::PyAxisWindow2D;
 use crate::values::numeric::scale::{extract_aspect, extract_axis_scale};
 use crate::values::numeric::{
     PyAxisInterval, PyGridLines, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks,
 };
+use crate::values::object_model::PyDrawnElement;
 use crate::values::text_owners::PyTextPanel;
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
@@ -325,6 +328,141 @@ fn attach_component_native(
         .map_err(crate::native_error)?;
         config
     }))
+}
+
+fn fixed_component_snapshot(
+    py: Python<'_>,
+    item: &Bound<'_, PyAny>,
+) -> PyResult<Option<ComponentSnapshot>> {
+    if let Ok(asset) = item.extract::<PyRef<'_, PyImageAsset>>() {
+        let native = asset.native.clone();
+        drop(asset);
+        return Ok(Some(ComponentSnapshot::Fixed {
+            source: FixedMedia::Image(native),
+            roots: Vec::new(),
+            options: None,
+        }));
+    }
+    if let Ok(output) = item.extract::<PyRef<'_, PyOutput>>() {
+        let (native, roots) = output.component_snapshot(py)?;
+        drop(output);
+        return Ok(Some(ComponentSnapshot::Fixed {
+            source: FixedMedia::Output(native),
+            roots,
+            options: None,
+        }));
+    }
+    if let Ok(composite) = item.extract::<PyRef<'_, PyComposite>>() {
+        let (native, roots) = composite.component_snapshot(py)?;
+        drop(composite);
+        return Ok(Some(ComponentSnapshot::Fixed {
+            source: FixedMedia::Composite(native),
+            roots,
+            options: None,
+        }));
+    }
+    if let Ok(drawn) = item.extract::<PyRef<'_, PyDrawnElement>>() {
+        let native = drawn.native.clone();
+        drop(drawn);
+        return Ok(Some(ComponentSnapshot::Fixed {
+            source: FixedMedia::Drawn(native),
+            roots: Vec::new(),
+            options: None,
+        }));
+    }
+    Ok(None)
+}
+
+fn component_snapshot(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<ComponentSnapshot> {
+    if let Ok(grid) = item.extract::<PyRef<'_, PyGridLines>>() {
+        let (native, roots) = grid.snapshot(py)?;
+        drop(grid);
+        return Ok(ComponentSnapshot::GridLines { native, roots });
+    }
+    if let Ok(component) = item.extract::<PyRef<'_, PyPlotComponent>>() {
+        let snapshot = component.snapshot(py)?;
+        drop(component);
+        return Ok(snapshot);
+    }
+    if let Ok(element) = item.extract::<PyRef<'_, PyElement>>() {
+        let (native, roots) = element.snapshot(py)?;
+        drop(element);
+        return Ok(ComponentSnapshot::Element {
+            native: Box::new(native),
+            roots,
+            options: None,
+        });
+    }
+    if let Some(snapshot) = extract_geometry_snapshot(item)? {
+        let Some(native) = snapshot.get_element().cloned() else {
+            return Err(PyTypeError::new_err(
+                "Plot.component geometry conversion did not produce an Element",
+            ));
+        };
+        return Ok(ComponentSnapshot::Element {
+            native: Box::new(native),
+            roots: Vec::new(),
+            options: None,
+        });
+    }
+    if let Some(fixed) = fixed_component_snapshot(py, item)? {
+        return Ok(fixed);
+    }
+    if let Ok(text) = item.extract::<PyRef<'_, PyText>>() {
+        let native = text.native.clone();
+        drop(text);
+        return Ok(ComponentSnapshot::Text {
+            native,
+            options: None,
+        });
+    }
+    if let Ok(panel) = item.extract::<PyRef<'_, PyTextPanel>>() {
+        let native = panel.native.clone();
+        drop(panel);
+        return Ok(ComponentSnapshot::TextPanel {
+            native,
+            options: None,
+        });
+    }
+    if let Ok(legend) = item.extract::<PyRef<'_, PyLegend>>() {
+        let (native, roots) = legend.component_snapshot(py)?;
+        drop(legend);
+        return Ok(ComponentSnapshot::Legend {
+            native,
+            roots,
+            options: None,
+        });
+    }
+    if let Ok(group) = item.extract::<PyRef<'_, PyLegendGroup>>() {
+        let (native, roots) = group.snapshot(py)?;
+        drop(group);
+        return Ok(ComponentSnapshot::LegendGroup {
+            native,
+            roots,
+            options: None,
+        });
+    }
+    if let Ok(entry) = item.extract::<PyRef<'_, PyLegendEntry>>() {
+        let (native, roots) = entry.snapshot(py)?;
+        drop(entry);
+        return Ok(ComponentSnapshot::LegendEntry {
+            native,
+            roots,
+            options: None,
+        });
+    }
+    if let Ok(symbol) = item.extract::<PyRef<'_, PyLegendSymbol>>() {
+        let (native, roots) = symbol.snapshot(py)?;
+        drop(symbol);
+        return Ok(ComponentSnapshot::LegendSymbol {
+            native,
+            roots,
+            options: None,
+        });
+    }
+    Err(PyTypeError::new_err(
+        "Plot.component expects a coordinates.GridLines, Element, Path2D, Polygon, MultiPolygon, Geometry2D, composition.ImageAsset, Output, composition.Composite, elements.DrawnElement, Text, TextPanel, guides.Legend, LegendGroup, LegendEntry, LegendSymbol, or layout.PlotComponent",
+    ))
 }
 
 #[pyclass(name = "_PlotOwner", module = "lichtung_plot._native")]
@@ -3442,84 +3580,7 @@ owner_api! {
         #[pyo3(from_py_with = crate::input::numeric_argument)] gap: Option<f64>,
     ) -> PyResult<()> {
         let py = slf.py();
-        let input = if let Ok(grid) = item.extract::<PyRef<'_, PyGridLines>>() {
-            let (native, roots) = grid.snapshot(py)?;
-            drop(grid);
-            ComponentSnapshot::GridLines { native, roots }
-        } else if let Ok(component) = item.extract::<PyRef<'_, PyPlotComponent>>() {
-            let snapshot = component.snapshot(py)?;
-            drop(component);
-            snapshot
-        } else if let Ok(element) = item.extract::<PyRef<'_, PyElement>>() {
-            let (native, roots) = element.snapshot(py)?;
-            drop(element);
-            ComponentSnapshot::Element {
-                native: Box::new(native),
-                roots,
-                options: None,
-            }
-        } else if let Some(snapshot) = extract_geometry_snapshot(item)? {
-            let Some(native) = snapshot.get_element().cloned() else {
-                return Err(PyTypeError::new_err(
-                    "Plot.component geometry conversion did not produce an Element",
-                ));
-            };
-            ComponentSnapshot::Element {
-                native: Box::new(native),
-                roots: Vec::new(),
-                options: None,
-            }
-        } else if let Ok(text) = item.extract::<PyRef<'_, PyText>>() {
-            let native = text.native.clone();
-            drop(text);
-            ComponentSnapshot::Text {
-                native,
-                options: None,
-            }
-        } else if let Ok(panel) = item.extract::<PyRef<'_, PyTextPanel>>() {
-            let native = panel.native.clone();
-            drop(panel);
-            ComponentSnapshot::TextPanel {
-                native,
-                options: None,
-            }
-        } else if let Ok(legend) = item.extract::<PyRef<'_, PyLegend>>() {
-            let (native, roots) = legend.component_snapshot(py)?;
-            drop(legend);
-            ComponentSnapshot::Legend {
-                native,
-                roots,
-                options: None,
-            }
-        } else if let Ok(group) = item.extract::<PyRef<'_, PyLegendGroup>>() {
-            let (native, roots) = group.snapshot(py)?;
-            drop(group);
-            ComponentSnapshot::LegendGroup {
-                native,
-                roots,
-                options: None,
-            }
-        } else if let Ok(entry) = item.extract::<PyRef<'_, PyLegendEntry>>() {
-            let (native, roots) = entry.snapshot(py)?;
-            drop(entry);
-            ComponentSnapshot::LegendEntry {
-                native,
-                roots,
-                options: None,
-            }
-        } else if let Ok(symbol) = item.extract::<PyRef<'_, PyLegendSymbol>>() {
-            let (native, roots) = symbol.snapshot(py)?;
-            drop(symbol);
-            ComponentSnapshot::LegendSymbol {
-                native,
-                roots,
-                options: None,
-            }
-        } else {
-            return Err(PyTypeError::new_err(
-                "Plot.component expects a coordinates.GridLines, Element, Path2D, Polygon, MultiPolygon, Geometry2D, Text, TextPanel, guides.Legend, LegendGroup, LegendEntry, LegendSymbol, or layout.PlotComponent",
-            ));
-        };
+        let input = component_snapshot(py, item)?;
         let attachment = input.into_attachment(side, gap)?;
         let expected = {
             let owner = slf.try_borrow()?;

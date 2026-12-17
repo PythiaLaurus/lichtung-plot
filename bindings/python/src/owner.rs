@@ -176,6 +176,7 @@ struct AxisProjectionOverrideRoot {
 pub(crate) enum ComponentRoots {
     GridLines(AxisRoots),
     Element(CallbackRoots),
+    Fixed(CallbackRoots),
     Text,
     TextPanel,
     Legend(Vec<CallbackRoots>),
@@ -196,6 +197,7 @@ impl ComponentRoots {
         match self {
             Self::GridLines(roots) => ComponentRootsIter::GridLines(roots.groups().into_iter()),
             Self::Element(roots)
+            | Self::Fixed(roots)
             | Self::LegendGroup(roots)
             | Self::LegendEntry(roots)
             | Self::LegendSymbol(roots) => ComponentRootsIter::One(std::iter::once(roots)),
@@ -204,10 +206,25 @@ impl ComponentRoots {
         }
     }
 
+    fn projection_root_groups(&self) -> ComponentRootsIter<'_> {
+        match self {
+            Self::Fixed(roots) => ComponentRootsIter::One(std::iter::once(roots)),
+            _ => ComponentRootsIter::Empty(std::iter::empty()),
+        }
+    }
+
+    fn non_projection_root_groups(&self) -> ComponentRootsIter<'_> {
+        match self {
+            Self::Fixed(_) => ComponentRootsIter::Empty(std::iter::empty()),
+            _ => self.root_groups(),
+        }
+    }
+
     fn clone_refs(&self, py: Python<'_>) -> PyResult<Self> {
         match self {
             Self::GridLines(roots) => Ok(Self::GridLines(roots.clone_refs(py)?)),
             Self::Element(roots) => Ok(Self::Element(clone_roots(py, roots)?)),
+            Self::Fixed(roots) => Ok(Self::Fixed(clone_roots(py, roots)?)),
             Self::Text => Ok(Self::Text),
             Self::TextPanel => Ok(Self::TextPanel),
             Self::Legend(roots) => Ok(Self::Legend(clone_root_groups(py, roots)?)),
@@ -816,6 +833,11 @@ impl PlotScopeRoots {
         ]
         .into_iter()
         .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
+        .chain(
+            self.components
+                .iter()
+                .flat_map(ComponentRoots::projection_root_groups),
+        )
     }
 
     fn non_projection_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
@@ -833,7 +855,11 @@ impl PlotScopeRoots {
             .chain(self.layer_point_color.values())
             .chain(self.layer_extra.values())
             .chain(std::iter::once(&self.extra))
-            .chain(self.components.iter().flat_map(ComponentRoots::root_groups))
+            .chain(
+                self.components
+                    .iter()
+                    .flat_map(ComponentRoots::non_projection_root_groups),
+            )
             .chain(self.legend_content.iter())
     }
 
@@ -851,7 +877,11 @@ impl PlotScopeRoots {
             .chain(self.matrix.values())
             .chain(self.dynamic.values())
             .chain(std::iter::once(&self.extra))
-            .chain(self.components.iter().flat_map(ComponentRoots::root_groups))
+            .chain(
+                self.components
+                    .iter()
+                    .flat_map(ComponentRoots::non_projection_root_groups),
+            )
             .chain(self.legend_content.iter())
     }
 

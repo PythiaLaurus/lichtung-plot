@@ -819,6 +819,16 @@ impl PyComposite {
     pub(crate) fn with_roots(native: Composite, roots: CallbackRoots) -> Self {
         Self { native, roots }
     }
+
+    pub(crate) fn component_snapshot(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(Composite, CallbackRoots)> {
+        Ok((
+            self.native.clone(),
+            callbacks::clone_live_roots(py, &self.roots)?,
+        ))
+    }
 }
 
 #[pymethods]

@@ -189,28 +189,39 @@ propagate unchanged, `get_element()` still returns `Element`, and no separate
 geometry component type is introduced. Independent authored `guides.Legend`
 (`Legend.groups`), `LegendGroup`, `LegendEntry` and `LegendSymbol` declarations,
 including colorbar, alpha and `LegendSymbol.build`, follow the same native rail
-validation and side/gap options. Bare rails require an explicit `side` of
-`"bottom"`, `"left"`, `"top"` or `"right"` and accept an exact finite nonnegative
-CSS-pixel `gap` (default zero); explicit options follow native
-`ComponentOptions` semantics, GridLines reject `side` or `gap`, and unsupported
-elements, targets or routed legends report native errors. Attachment snapshots
-the declaration and real callback roots through native `Plot::component` /
-`component_with`, including custom `layout.ComponentLayout` and authored guide
-callbacks, without a Python shadow layout; a failed attachment leaves existing
-components and roots unchanged. `plot.get_components()` reads ordered
-`layout.PlotComponent` snapshot views with read-only `side` and `gap` plus
-`get_element()`, `get_text()`, `get_text_panel()`, `get_legend()`,
-`get_legend_group()`, `get_legend_entry()`, `get_legend_symbol()` and
-`get_grid_lines()`. Passing a view back to `plot.component(view)` reattaches it
-with its rail side/gap and GridLines breaks preserved; overriding only `side` or
-`gap` keeps the other carried option, and giving both overrides both.
-`plot.get_grid_lines()` still returns only gridline declarations in order.
+validation and side/gap options. Fixed `composition.ImageAsset`, frozen
+`Output`, `composition.Composite` and `elements.DrawnElement` declarations use
+the same side/gap options and native fixed rail pipeline without re-rendering or
+copying payloads; readback exposes the exact selected source through
+`get_image_asset()`, `get_output()`, `get_composite()` or `get_drawn_element()`
+(only the matching getter is `Some`) and reattaching it preserves the source
+type, side and gap. Bare rails require an explicit `side` of `"bottom"`,
+`"left"`, `"top"` or `"right"` and accept an exact finite nonnegative CSS-pixel
+`gap` (default zero); explicit options follow native `ComponentOptions`
+semantics, GridLines reject `side` or `gap`, and unsupported elements, targets,
+routed legends or fixed media validation report native errors. Attachment
+snapshots the declaration and real callback roots through native
+`Plot::component` / `component_with`, including custom `layout.ComponentLayout`,
+authored guide callbacks and fixed Output/Composite projection callbacks,
+without a Python shadow layout; a failed attachment leaves existing components
+and roots unchanged. `plot.get_components()` reads ordered `layout.PlotComponent`
+snapshot views with read-only `side` and `gap` plus `get_element()`,
+`get_image_asset()`, `get_output()`, `get_composite()`, `get_drawn_element()`,
+`get_text()`, `get_text_panel()`, `get_legend()`, `get_legend_group()`,
+`get_legend_entry()`, `get_legend_symbol()` and `get_grid_lines()`. Passing a
+view back to `plot.component(view)` reattaches it with its rail side/gap and
+GridLines breaks preserved; overriding only `side` or `gap` keeps the other
+carried option, and giving both overrides both. `plot.get_grid_lines()` still
+returns only gridline declarations in order. Fixed Output/Composite readback
+keeps only the selected declaration's projection roots and remains reusable
+after the source is released, including its actual projection callbacks, while
+host-rendered frozen outputs retain only their own effective projection roots.
 Rendered text/guide rails report `LayoutRole.COMPONENT_RAIL` and their own
 `PanelPath`, which resolves their exact `TextTarget` slots in the same operation.
 Callback roots stay alive through Plot/Canvas owners, copies, readback views and
 snapshots, selected views retain only their own roots, release with GC, and
 preserve native re-entrancy and original Python exception behavior. Floating
-components, fixed media and axis rails are not part of this Python API yet.
+components and axis rails are not part of this Python API yet.
 
 ```python
 from lichtung_plot import Element, scatter

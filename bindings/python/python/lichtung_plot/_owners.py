@@ -812,13 +812,14 @@ class Plot(_Handle):
         self: _P,
         item: (
             GridLines | Element | Text | TextPanel | Legend | LegendGroup | LegendEntry
-            | LegendSymbol | Path2D | Polygon | MultiPolygon | Geometry2D | PlotComponent
+            | LegendSymbol | Path2D | Polygon | MultiPolygon | Geometry2D
+            | ImageAsset | Output | Composite | DrawnElement | PlotComponent
         ),
         *,
         side: AxisSide | None = None,
         gap: float | None = None,
     ) -> _P:
-        """Attach GridLines, Element, geometry, Text, TextPanel or authored Legend rail components and return the same plot."""
+        """Attach GridLines, Element, geometry, fixed media, Text, TextPanel or authored Legend rail components and return the same plot."""
         self._owner.component(item, side=side, gap=gap)
         return self
 

@@ -13,7 +13,7 @@ from lichtung_plot.coordinates import (
 )
 from lichtung_plot.data import Duration, LocalTimestamp, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
-from lichtung_plot.elements import ElementRef, Geometry2D, MultiPolygon, Path2D, PathText, PlotTextAnnotation, Polygon
+from lichtung_plot.elements import DrawnElement, ElementRef, Geometry2D, MultiPolygon, Path2D, PathText, PlotTextAnnotation, Polygon
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
 from lichtung_plot.guides import (
     GuideHit, Legend, LegendAnchor, LegendContent, LegendEdit, LegendEntry, LegendGroup,
@@ -205,6 +205,7 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
 
 def axis_panel_contract(
     times: TimeTicks, labels: list[tuple[float, str]], start: datetime, end: Timestamp,
+    fixed_image: ImageAsset, frozen_output: Output, composite: Composite, fragment: DrawnElement,
 ) -> None:
     axis = Axis.bottom(window=(0, 1), major=[(0, "0"), (1, Text.math("x"))])
     assert_type(axis.get_options().exact_ticks, tuple[tuple[float, Text], ...] | None)
@@ -250,6 +251,10 @@ def axis_panel_contract(
     assert_type(item.side, AxisSide | None)
     assert_type(item.gap, float)
     assert_type(item.get_element(), Element | None)
+    assert_type(item.get_image_asset(), ImageAsset | None)
+    assert_type(item.get_output(), Output | None)
+    assert_type(item.get_composite(), Composite | None)
+    assert_type(item.get_drawn_element(), DrawnElement | None)
     assert_type(item.get_grid_lines(), GridLines | None)
     assert_type(item.get_text(), Text | None)
     assert_type(item.get_text_panel(), TextPanel | None)
@@ -280,6 +285,10 @@ def axis_panel_contract(
     assert_type(chart.component(polygon, side=side, gap=2.0), Scatter)
     assert_type(chart.component(multi, side=side), Scatter)
     assert_type(chart.component(geometry, side=side), Scatter)
+    assert_type(chart.component(fixed_image, side=side, gap=4.0), Scatter)
+    assert_type(chart.component(frozen_output, side="right"), Scatter)
+    assert_type(chart.component(composite, side=side, gap=2.0), Scatter)
+    assert_type(chart.component(fragment, side="bottom"), Scatter)
     chart.component(rail, side="up")  # type: ignore[arg-type]
     chart.component(rail, gap="4")  # type: ignore[arg-type]
     chart.component(axis)  # type: ignore[arg-type]
