@@ -20,6 +20,21 @@ impl Element {
         self.local_edits.as_ref()?.declaration.as_deref()
     }
 
+    /// A detached guide has one declaration and no row edits. Keep its
+    /// requests sparse for direct placement, or move them to a new host.
+    pub(in crate::elements::ops) fn snapshot_guide_record(&mut self, record: &LocalEditRecord) {
+        self.local_edits = Some(Arc::new(LocalEdits {
+            declaration: Some(Box::new(record.clone())),
+            ..LocalEdits::default()
+        }));
+    }
+
+    pub(in crate::elements::ops) fn take_guide_record(&mut self) -> Option<LocalEditRecord> {
+        self.get_guide()?;
+        let edits = Arc::unwrap_or_clone(self.local_edits.take()?);
+        edits.declaration.map(|record| *record)
+    }
+
     pub(crate) fn local_row(&self, slot: usize) -> Option<&LocalEditRecord> {
         self.local_edits.as_ref()?.rows.get(&slot)
     }

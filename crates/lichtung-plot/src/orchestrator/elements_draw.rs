@@ -3410,7 +3410,7 @@ pub(crate) fn local_leaf<'a>(
     clippy::too_many_lines,
     reason = "merges all 53 ElementEditField local directives onto an authored Element"
 )]
-pub(crate) fn apply_authored_record(
+fn apply_authored_record(
     el: &mut Element,
     rec: &crate::elements::model::LocalEditRecord,
     theme: &ResolvedTheme,
@@ -3468,7 +3468,9 @@ pub(crate) fn apply_authored_record(
             el.offset = Some(off);
         }
         if let Some(guide) = el.get_guide() {
-            let (fill, stroke) = guide.paints(theme);
+            let edge =
+                rec.edge_width.is_some() || rec.edge_color.is_some() || rec.edge_alpha.is_some();
+            let (fill, stroke) = guide.paints(theme, edge);
             if matches!(el.stroke, StyleOverride::Inherited) {
                 if let Some(stroke) = stroke {
                     el.stroke = StyleOverride::Set(stroke);
@@ -5457,7 +5459,7 @@ fn emit_leaf_element(
                     ink.get_or_insert_with(GeometrySnapshot::new),
                 )?;
             }
-            let (fill, stroke) = guide.paints(theme);
+            let (fill, stroke) = guide.paints(theme, false);
             let base_fill = match &el.fill {
                 StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
                 StyleOverride::Disabled => None,

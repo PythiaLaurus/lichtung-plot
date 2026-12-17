@@ -711,3 +711,55 @@ fn legacy_guides_rebuild_once_with_real_slots_and_style() -> lichtung_plot::Resu
         .eq([&GuideSpec::vertical(1.25).width(3.)?]));
     Ok(())
 }
+
+#[test]
+fn remounted_guides_keep_sparse_pen_edits_through_full_recipe() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEditField, GuideSpec},
+        style::{LineCap, LineJoin},
+    };
+    let donor = Plot::drawing()
+        .x_limits(0., 10.)
+        .guide(GuideSpec::vertical(4.))
+        .guide_x_band(6., 8.)?;
+    let line_layer = donor.element_ref(LayerSlot::Added(0))?;
+    let band_layer = donor.element_ref(LayerSlot::Added(1))?;
+    let line = donor.element_ref(ElementQuery::children(&line_layer))?;
+    let band = donor.element_ref(ElementQuery::children(&band_layer))?;
+    let edited = donor
+        .edit_elements(
+            [line.clone()],
+            [
+                ElementEdit::line_width(3.1)?,
+                ElementEdit::line_cap(LineCap::Butt),
+                ElementEdit::line_join(LineJoin::Bevel),
+            ],
+        )?
+        .edit_elements([band], [ElementEdit::edge_width(2.7)?])?;
+    let mounted = Plot::drawing()
+        .x_limits(0., 10.)
+        .add_named(edited.read_element(&band_layer)?, "band")?
+        .add_named(edited.read_element(&line)?, "line")?;
+    let RecipeFigure::Drawing(rebuilt) =
+        read_toml(&recipe_toml(&mounted.get_recipe()?))?.build()?
+    else {
+        panic!("expected drawing")
+    };
+    let line = rebuilt.element_ref(ElementQuery::children(&rebuilt.element_ref("line")?))?;
+    let pen = rebuilt.element_properties(&line)?;
+    assert_eq!(pen.line_width()?, Some(3.1));
+    assert_eq!(pen.line_cap()?, Some(LineCap::Butt));
+    assert_eq!(pen.line_join()?, Some(LineJoin::Bevel));
+    assert!(pen.line_color()?.is_none() && pen.line_pattern()?.is_none());
+    let edge = rebuilt.element_properties(&rebuilt.element_ref("band")?)?;
+    assert_eq!(edge.edge_width()?, Some(2.7));
+    assert!(edge.edge_color()?.is_none() && edge.fill_color()?.is_none());
+    let reset = rebuilt.edit_elements(
+        [line.clone()],
+        [ElementEdit::clear(ElementEditField::LineWidth)],
+    )?;
+    assert_eq!(reset.element_properties(&line)?.line_width()?, None);
+    let updated = reset.edit_elements([line.clone()], [ElementEdit::line_width(5.)?])?;
+    assert_eq!(updated.element_properties(&line)?.line_width()?, Some(5.));
+    Ok(())
+}

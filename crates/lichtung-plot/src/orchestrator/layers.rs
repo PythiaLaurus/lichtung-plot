@@ -284,12 +284,16 @@ impl GuideSpec {
     pub(crate) fn paints(
         &self,
         theme: &crate::Theme,
+        edge_requested: bool,
     ) -> (Option<Color>, Option<crate::style::Stroke>) {
         use crate::style::{LineCap, LineJoin, Stroke};
         if self.is_band() {
             let band = resolved_band_style(self, theme);
-            let edge = (band.stroke_width > 0.).then(|| {
-                Stroke::new(band.stroke, f64::from(band.stroke_width))
+            // A sparse edge request creates an outline even on a fill-only
+            // band. Its missing color comes from this host's band paint.
+            let edge = (band.stroke_width > 0. || edge_requested).then(|| {
+                let width = self.get_width().map_or(1., f64::from);
+                Stroke::new(band.stroke, width)
                     .expect("validated band width")
                     .cap(LineCap::Butt)
                     .join(LineJoin::Miter)

@@ -1388,6 +1388,19 @@ impl SharedPayload {
             .map_or(0, |i| i + 1)
     }
 
+    pub(crate) fn install_guide_edits(
+        &mut self,
+        content: &mut AddedLayerContent,
+    ) -> crate::Result<()> {
+        if let AddedLayerContent::Authored(layer) = content {
+            crate::elements::ops::install_guide_edits(
+                &mut layer.elements,
+                &mut self.element_overrides,
+            )?;
+        }
+        Ok(())
+    }
+
     fn install_added_entry(&mut self, entry: AddedLayerEntry) {
         let position = self.content_position(Some(&entry.content));
         self.layer_draw_order
@@ -2286,7 +2299,8 @@ impl PlotDescription {
         }
         let mut slots = Vec::with_capacity(items.len());
         let start = insert_pos.min(payload.layer_draw_order.len());
-        for (cursor, (content, _)) in (start..).zip(items) {
+        for (cursor, (mut content, _)) in (start..).zip(items) {
+            payload.install_guide_edits(&mut content)?;
             let slot = payload.next_added_slot;
             payload.next_added_slot = slot
                 .checked_add(1)
@@ -2354,6 +2368,7 @@ impl PlotDescription {
         payload.next_added_slot = slot
             .checked_add(1)
             .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
+        payload.install_guide_edits(&mut content)?;
         payload.install_added_entry(AddedLayerEntry { slot, content });
         Ok(slot)
     }
