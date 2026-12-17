@@ -89,6 +89,36 @@ fn temporal_projection_retains_integer_differences_and_reversal() -> Result<()> 
 }
 
 #[test]
+fn exact_facet_ticks_use_the_shared_window_but_cannot_escape_a_free_axis() -> Result<()> {
+    use lichtung_plot::{
+        layout::{FacetScales, FacetSpec},
+        CategoryValues,
+    };
+
+    let split = FacetSpec::column(CategoryValues::new("site", ["B", "B", "A", "A"])?);
+    let plot = Plot::scatter(
+        NumericValues::new("x", [1., 2., 101., 102.]),
+        NumericValues::new("y", [1., 2., 1., 2.]),
+    )
+    .size(1200, 500)
+    .x_ticks(vec![(1.5, Text::new("near")), (101.5, Text::new("far"))]);
+    // Neither local seed contains both positions. Both panels must publish them.
+    let out = plot.clone().facet(split.clone()).render()?;
+    for key in ["A", "B"] {
+        let panel = PanelPath::root().facet(key);
+        for index in 0..2 {
+            out.text_metrics_in(&panel, TextTarget::tick_label(AxisRef::X, index))?;
+        }
+    }
+    let err = plot
+        .facet(split.scales(FacetScales::FreeX))
+        .preflight()
+        .unwrap_err();
+    assert!(err.to_string().contains("outside resolved range"));
+    Ok(())
+}
+
+#[test]
 fn wide_exact_tick_reserves_the_automatic_y_band_before_width_selection() -> Result<()> {
     use lichtung_plot::TextRunStyle;
     let content = "W".repeat(34);
