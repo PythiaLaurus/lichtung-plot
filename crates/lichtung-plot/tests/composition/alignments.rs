@@ -337,3 +337,121 @@ fn plot_area_alignment_uses_the_clipped_panel_allocation() -> lichtung_plot::Res
     }
     Ok(())
 }
+
+#[test]
+fn first_line_baselines_and_centers_share_one_allocation() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::Transform2D,
+        layout::{BadgeLayout, TextPanel},
+        AlignmentBox, Element, TextTarget,
+    };
+
+    let badge = Element::group([
+        Element::rect(0., 0., 60., 12.)?.no_stroke(),
+        Element::text("key"),
+    ])
+    .layout(BadgeLayout)?
+    .at((0., 3.), Transform2D::local())?;
+    let page = Canvas::free()
+        .size(880, 430)
+        .panel_at(
+            TextPanel::new(Text::math(r"\frac{1}{2}"), "first\nsecond")?,
+            ("note", LayoutRect::pixels(0., 14., 220., 330.)?),
+        )?
+        .panel_at(
+            Text::new("sample"),
+            ("label", LayoutRect::pixels(230., 80., 180., 260.)?),
+        )?
+        .panel_at(
+            Element::text("unit"),
+            ("unit", LayoutRect::pixels(420., 15., 140., 280.)?),
+        )?
+        .panel_at(badge, ("key", LayoutRect::pixels(580., 40., 160., 300.)?))?;
+    let baseline = AlignmentOptions::baseline();
+    let center = AlignmentOptions::allocated(AlignmentEdges::Center);
+    let page = page
+        .align_with(AxisRef::Y, ["note", "label", "key"], center)?
+        .align_with(AxisRef::Y, ["note", "unit"], baseline)?
+        .align_with(AxisRef::Y, ["unit", "label", "key"], baseline)?;
+    let group = &page.alignments()[1];
+    assert_eq!(group.get_box(), AlignmentBox::Allocated);
+    assert_eq!(group.edges(), AlignmentEdges::Baseline);
+    let frame = page.render_for_picking()?;
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let title = out.text_metrics_in(&PanelPath::from("note"), TextTarget::text_panel_title())?;
+    let y = title.lines()[0].page_baseline().unwrap()[0].1;
+    let label = out.text_metrics_in(&PanelPath::from("label"), TextTarget::text_panel_body())?;
+    approx(y, label.lines()[0].page_baseline().unwrap()[0].1);
+    let mut elements = 0;
+    for reference in frame.elements().iter().filter_map(|item| item.reference()) {
+        if let Ok(metrics) = out.text_metrics(reference) {
+            approx(y, metrics.lines()[0].page_baseline().unwrap()[0].1);
+            elements += 1;
+        }
+    }
+    assert_eq!(elements, 2);
+    let note = report.rect(&RectRef::panel("note"))?;
+    for name in ["label", "key"] {
+        let other = report.rect(&RectRef::panel(name))?;
+        approx(
+            note.top() + note.height() / 2.,
+            other.top() + other.height() / 2.,
+        );
+    }
+    assert!(page.clear_alignment(&AxisRef::Y)?.alignments().is_empty());
+    Ok(())
+}
+
+#[test]
+fn baseline_requires_an_allocated_horizontal_line_and_enough_room() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        text::{TextLayout, TextOrientation, TextRotation},
+        Element,
+    };
+
+    let baseline = AlignmentOptions::baseline();
+    let mut page = Canvas::free()
+        .size(650, 420)
+        .panel_at(
+            Text::new("label"),
+            ("a", LayoutRect::pixels(0., 10., 150., 130.)?),
+        )?
+        .panel_at(
+            Text::new("late"),
+            ("b", LayoutRect::pixels(170., 210., 160., 120.)?),
+        )?
+        .panel_at(
+            Element::rect(0., 0., 20., 20.)?,
+            ("box", LayoutRect::pixels(350., 0., 90., 100.)?),
+        )?
+        .panel_at(
+            Text::new("tilted").layout(
+                TextLayout::default().orientation(TextOrientation::fixed(TextRotation::tilt_up())),
+            ),
+            ("tilt", LayoutRect::pixels(450., 0., 140., 220.)?),
+        )?;
+    assert!(page
+        .place_alignment_with(AxisRef::X, ["a", "b"], baseline)
+        .is_err());
+    assert!(page
+        .place_alignment_with(
+            AxisRef::Y,
+            ["a", "b"],
+            AlignmentOptions::edges(AlignmentEdges::Baseline)
+        )
+        .is_err());
+    assert!(page
+        .place_alignment_with(AxisRef::Y, ["a", "box"], baseline)
+        .is_err());
+    assert!(page.alignments().is_empty());
+    for name in ["tilt", "b"] {
+        let aligned = page.clone().align_with(AxisRef::Y, ["a", name], baseline)?;
+        let error = aligned.render().expect_err("invalid baseline").to_string();
+        assert!(
+            error.contains("baseline") && error.contains(name),
+            "{error}"
+        );
+    }
+    Ok(())
+}

@@ -5,6 +5,8 @@ use crate::layout::PanelPath;
 use crate::Error;
 use std::sync::Arc;
 
+mod baseline;
+pub(super) use baseline::BaselinePlans;
 mod lp;
 mod prepare;
 mod solve;
@@ -28,7 +30,7 @@ impl AlignmentBox {
     }
 }
 
-/// Physical edges or midpoint of the selected alignment box.
+/// Physical edges, midpoint, or first horizontal text baseline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AlignmentEdges {
     /// Align both the CSS left/right edges for X or the CSS top/bottom edges for Y.
@@ -40,6 +42,8 @@ pub enum AlignmentEdges {
     End,
     /// Align the physical midpoint of the selected box.
     Center,
+    /// Align actual first text baselines in Y, on allocated boxes only.
+    Baseline,
 }
 
 impl AlignmentEdges {
@@ -66,6 +70,7 @@ impl AlignmentEdges {
                     "end edge (CSS bottom)"
                 }
             }
+            Self::Baseline => "text baseline",
             Self::Center => {
                 if horizontal {
                     "center (CSS left/right)"
@@ -100,7 +105,7 @@ impl AlignmentOptions {
         }
     }
 
-    /// Constrain the actual allocation of filled direct panels before measuring content.
+    /// Constrain the actual allocation of filled direct panels.
     #[must_use]
     pub const fn allocated(edges: AlignmentEdges) -> Self {
         Self {
@@ -139,7 +144,17 @@ impl AlignmentOptions {
         Self::edges(AlignmentEdges::Center)
     }
 
-    /// Selected edge or center mode.
+    /// Align first horizontal text baselines of direct siblings on Y.
+    /// Equivalent to `allocated(AlignmentEdges::Baseline)`. Text panels use the
+    /// first laid-out title line, then the body if there is no title line.
+    /// Local text elements and responsive components need a real horizontal
+    /// baseline in their selected plan. Infeasible allocations fail layout.
+    #[must_use]
+    pub const fn baseline() -> Self {
+        Self::allocated(AlignmentEdges::Baseline)
+    }
+
+    /// Selected edge, center, or baseline mode.
     #[must_use]
     pub const fn get_edges(&self) -> AlignmentEdges {
         self.edges
@@ -175,7 +190,7 @@ impl AlignmentGroup {
         self.options.get_box()
     }
 
-    /// The readback physical edges or center of this alignment declaration.
+    /// The edge, center, or baseline mode of this alignment declaration.
     #[must_use]
     pub const fn edges(&self) -> AlignmentEdges {
         self.options.edges
@@ -205,6 +220,16 @@ fn member_key(placements: &super::placement::Placements, index: usize) -> (bool,
 }
 
 impl PreparedAlignment {
+    fn baseline_axis(&self) -> Option<&PreparedAlignmentConstraints> {
+        self.allocated
+            .iter()
+            .find(|axis| !axis.baselines.is_empty())
+    }
+
+    pub(super) fn has_baselines(&self) -> bool {
+        self.baseline_axis().is_some()
+    }
+
     pub(super) fn constrains_height(
         &self,
         placements: &super::placement::Placements,
@@ -232,6 +257,7 @@ struct PreparedAlignmentConstraints {
     panels: Vec<PreparedAlignmentPanel>,
     left_classes: Vec<Vec<usize>>,
     right_classes: Vec<Vec<usize>>,
+    baselines: Vec<Vec<usize>>,
     center_groups: Vec<PreparedCenterGroup>,
     center_components: Vec<PreparedCenterSolveComponent>,
 }
@@ -259,6 +285,7 @@ struct PreparedCenterSolveComponent {
     left_classes: Vec<usize>,
     right_classes: Vec<usize>,
     group_indices: Vec<usize>,
+    baseline_links: Vec<(usize, usize)>,
     panels: Vec<usize>,
 }
 
@@ -270,6 +297,14 @@ struct DeclaredAlignmentBinding {
 struct AlignmentClassCollection {
     members: Vec<Vec<usize>>,
     of_position: Vec<Option<usize>>,
+}
+
+pub(super) struct AllocationBounds {
+    pub(super) low: i64,
+    pub(super) high: i64,
+    pub(super) minimum: i64,
+    pub(super) measured: i64,
+    pub(super) baseline: Option<i64>,
 }
 
 pub(super) struct AlignedSpan {
@@ -284,6 +319,7 @@ struct AlignmentMemberMetrics {
     high: i64,
     required: i64,
     measured: i64,
+    baseline: Option<i64>,
     body_after: i64,
     minimum: i64,
 }
@@ -304,7 +340,22 @@ impl Canvas {
         self.placements.resolve_step(step)
     }
 
-    fn validate_alignment_member(&self, index: usize, target: AlignmentBox) -> Result<(), Error> {
+    fn validate_alignment_member(
+        &self,
+        index: usize,
+        options: AlignmentOptions,
+    ) -> Result<(), Error> {
+        if options.edges == AlignmentEdges::Baseline
+            && self.placements.text(index).is_none()
+            && !self
+                .placements
+                .element(index)
+                .is_some_and(super::element_panel::ElementPanelSource::can_have_baseline)
+        {
+            let label = self.placements.owner_label(index);
+            return Err(Error::Data(format!("Canvas Y baseline alignment requires direct text or a responsive text component: {label}").into()));
+        }
+        let target = options.target;
         if target == AlignmentBox::Allocated {
             if self
                 .placements
@@ -351,11 +402,18 @@ impl Canvas {
         panels: impl IntoIterator<Item = P>,
         options: AlignmentOptions,
     ) -> Result<AlignmentGroup, Error> {
+        if options.edges == AlignmentEdges::Baseline
+            && (axis != AxisRef::Y || options.target != AlignmentBox::Allocated)
+        {
+            return Err(Error::Data(
+                "Canvas text baseline alignment requires primary Y and the allocated box".into(),
+            ));
+        }
         alignment_axis_index(&axis)?;
         let indices = crate::data::source::collect_source(panels.into_iter().map(|panel| {
             let panel = panel.into();
             let index = self.resolve_alignment_panel(&panel)?;
-            self.validate_alignment_member(index, options.get_box())?;
+            self.validate_alignment_member(index, options)?;
             Ok(index)
         }))?;
         if indices.len() < 2 {
@@ -405,7 +463,7 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Align edges or centers of direct siblings. Use [`AlignmentOptions::allocated`]
+    /// Align edges, centers, or text baselines of direct siblings. Use [`AlignmentOptions::allocated`]
     /// for the actual panel boxes, including text and nested Canvases.
     ///
     /// Only primary `AxisRef::X` and `AxisRef::Y` are supported. `Start`
@@ -552,7 +610,7 @@ impl Canvas {
             for panel in group.panels() {
                 crate::operation::check()?;
                 let index = self.resolve_alignment_panel(panel)?;
-                self.validate_alignment_member(index, group.get_box())?;
+                self.validate_alignment_member(index, group.options())?;
             }
         }
         Ok(())

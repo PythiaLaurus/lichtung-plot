@@ -52,6 +52,13 @@ pub(super) fn prepare_alignment_axis(
     center_parent.extend(0..count);
     let mut center_used = alignment_vec(count, "Canvas alignment center flags")?;
     center_used.resize(count, false);
+    let baseline_count = if groups.iter().any(|g| g.edges == AlignmentEdges::Baseline) {
+        count
+    } else {
+        0
+    };
+    let mut baseline_parent = alignment_sequence(baseline_count, "Canvas baseline classes")?;
+    let mut baseline_used = alignment_filled(baseline_count, false, "Canvas baseline members")?;
     for group in groups {
         crate::operation::check()?;
         let first = group.indices[0];
@@ -67,19 +74,23 @@ pub(super) fn prepare_alignment_axis(
                 AlignmentEdges::Both => true,
                 AlignmentEdges::Start => horizontal,
                 AlignmentEdges::End => !horizontal,
-                AlignmentEdges::Center => false,
+                AlignmentEdges::Center | AlignmentEdges::Baseline => false,
             };
             let align_high = match group.edges {
                 AlignmentEdges::Both => true,
                 AlignmentEdges::Start => !horizontal,
                 AlignmentEdges::End => horizontal,
-                AlignmentEdges::Center => false,
+                AlignmentEdges::Center | AlignmentEdges::Baseline => false,
             };
             if align_low {
                 union_alignment_positions(&mut left_parent, first_position, member_position);
             }
             if align_high {
                 union_alignment_positions(&mut right_parent, first_position, member_position);
+            }
+            if group.edges == AlignmentEdges::Baseline {
+                baseline_used[member_position] = true;
+                union_alignment_positions(&mut baseline_parent, first_position, member_position);
             }
             if group.edges == AlignmentEdges::Center {
                 center_used[member_position] = true;
@@ -96,6 +107,12 @@ pub(super) fn prepare_alignment_axis(
         Some(&center_used),
         "Canvas alignment center classes",
     )?;
+    let baselines = collect_alignment_classes(
+        &mut baseline_parent,
+        Some(&baseline_used),
+        "Canvas baseline members",
+    )?
+    .members;
     let mut panels = alignment_vec(count, "Canvas alignment panels")?;
     for (position, &index) in unique.iter().enumerate() {
         crate::operation::check()?;
@@ -112,14 +129,20 @@ pub(super) fn prepare_alignment_axis(
     }
     let left_count = left_classes.members.len();
     let right_count = right_classes.members.len();
-    let (center_groups, center_components) =
-        prepare_center_groups(&mut panels, left_count, right_count, center_input.members)?;
+    let (center_groups, center_components) = prepare_center_groups(
+        &mut panels,
+        left_count,
+        right_count,
+        center_input.members,
+        &baselines,
+    )?;
     Ok(PreparedAlignmentConstraints {
         target,
         horizontal,
         panels,
         left_classes: left_classes.members,
         right_classes: right_classes.members,
+        baselines,
         center_groups,
         center_components,
     })
@@ -133,6 +156,7 @@ fn prepare_center_groups(
     left_count: usize,
     right_count: usize,
     center_members: Vec<Vec<usize>>,
+    baselines: &[Vec<usize>],
 ) -> Result<(Vec<PreparedCenterGroup>, Vec<PreparedCenterSolveComponent>), Error> {
     if center_members.is_empty() {
         return Ok((Vec::new(), Vec::new()));
@@ -420,6 +444,25 @@ fn prepare_center_groups(
             union_alignment_positions(&mut solve_parent, marker, right_node);
         }
     }
+    // Baselines tie the motion of CSS top classes, but distinct measured
+    // offsets still give distinct endpoints in center equations.
+    let mut links = Vec::new();
+    for group in baselines {
+        let first = panels[group[0]].right;
+        for &member in &group[1..] {
+            crate::operation::check()?;
+            let other = panels[member].right;
+            if first != other {
+                union_alignment_positions(
+                    &mut solve_parent,
+                    left_count + first,
+                    left_count + other,
+                );
+                crate::layout::fit::reserve_growth(&mut links, 1, "Canvas baseline links")?;
+                links.push((first, other));
+            }
+        }
+    }
     let mut root_component = alignment_filled(
         total_nodes,
         usize::MAX,
@@ -439,6 +482,7 @@ fn prepare_center_groups(
                 left_classes: Vec::new(),
                 right_classes: Vec::new(),
                 group_indices: Vec::new(),
+                baseline_links: Vec::new(),
                 panels: Vec::new(),
             });
             index
@@ -448,6 +492,14 @@ fn prepare_center_groups(
         let groups_list = &mut components[component].group_indices;
         crate::layout::fit::reserve_growth(groups_list, 1, "Canvas alignment component groups")?;
         groups_list.push(group_index);
+    }
+    for (first, other) in links {
+        let root = find_root(&mut solve_parent, left_count + first);
+        if let Some(component) = components.get_mut(root_component[root]) {
+            let links = &mut component.baseline_links;
+            crate::layout::fit::reserve_growth(links, 1, "Canvas baseline component links")?;
+            links.push((first, other));
+        }
     }
     for node in 0..total_vars {
         crate::operation::check()?;

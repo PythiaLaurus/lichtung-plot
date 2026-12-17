@@ -1170,6 +1170,7 @@ pub(crate) struct TextPanelPlan {
     pub(crate) layer: String,
     pub(crate) cell: PixelRect,
     pub(crate) title: Option<PlacedRow>,
+    used_height: f64,
     pub(crate) body: PlacedRow,
 }
 
@@ -7736,7 +7737,7 @@ impl Canvas {
         } else {
             scope.clone()
         };
-        let grid = match tracks::allocate(
+        let mut grid = match tracks::allocate(
             outer,
             top_origin,
             (&self.x_cuts, &self.y_cuts),
@@ -7767,6 +7768,14 @@ impl Canvas {
             FitOutcome::Measured(grid) => grid,
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         };
+        let mut baselines =
+            match fit::outcome(alignment::BaselinePlans::measure(root, &grid, &scope))? {
+                FitOutcome::Measured(plans) => plans,
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            };
+        if root.canvas_topology().alignment_groups.has_baselines() {
+            grid.align_rows(&baselines, root, request, Some(round), parity)?;
+        }
         grid.observe(round)?;
         let all_cells = grid.all_owners()?;
         let cells = all_cells.as_ref();
@@ -8139,14 +8148,20 @@ impl Canvas {
             else {
                 unreachable!("configured TextPanel retains prepared intrinsics");
             };
-            match fit::outcome(TextPanelPlan::measure(
-                text_panel.as_ref(),
-                index,
-                cells[index].expect("configured TextPanel assignment"),
-                request,
-                *intrinsic,
-                &scope,
-            ))? {
+            let cell = cells[index].expect("configured TextPanel assignment");
+            let selected = if let Some(plan) = baselines.text(index, cell) {
+                FitOutcome::Measured(plan)
+            } else {
+                fit::outcome(TextPanelPlan::measure(
+                    text_panel.as_ref(),
+                    index,
+                    cell,
+                    request,
+                    *intrinsic,
+                    &scope,
+                ))?
+            };
+            match selected {
                 FitOutcome::Measured(mut plan) => {
                     if !root.is_root_level() {
                         plan.layer = String::new();
@@ -8259,6 +8274,7 @@ impl Canvas {
                 &scope,
                 &owner_address,
                 round,
+                baselines.component(index),
                 // Keep the original automatic-height constraints only
                 // when that exact cached plan fits an aligned allocation.
                 self.root_size.automatic_height()

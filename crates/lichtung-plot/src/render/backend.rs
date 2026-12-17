@@ -359,6 +359,45 @@ impl PlacedText {
 }
 
 impl PlannedTextPlacement {
+    pub(crate) fn reference_y(self, plan: &ResolvedTextPlan) -> Result<i64, Error> {
+        match self.origin {
+            PlannedTextOrigin::Middle => nearest_even_text_half(plan.height_quanta)
+                .ok_or_else(|| Error::Render("planned text extent cannot be negative".into())),
+            PlannedTextOrigin::Baseline => Ok(plan.first_baseline_quanta.unwrap_or(0)),
+        }
+    }
+
+    /// Upward-positive first-line origin, using the same reference, line
+    /// order and canonical coordinates as the frozen text command.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "text line offsets are bounded spatial quanta"
+    )]
+    pub(crate) fn horizontal_baseline(self, plan: &ResolvedTextPlan) -> Result<Option<f64>, Error> {
+        let Some(first) = plan.lines.first() else {
+            return Ok(None);
+        };
+        let canonical = coordinates::canonical_text(
+            self.position,
+            self.rotation,
+            coordinates::CoordinatePrecision::CssQuantum,
+        )?;
+        let rotation = canonical.rotation.value();
+        if plan.first_baseline_quanta.is_none() || rotation % 180. != 0. || !plan.paths.is_empty() {
+            return Ok(None);
+        }
+        let offset = self
+            .reference_y(plan)?
+            .checked_sub(self.line_y(plan, first.translation_y_quanta)?)
+            .ok_or_else(|| Error::Render("text baseline offset overflowed".into()))?;
+        let up = if rotation % 360. == 0. {
+            offset as f64
+        } else {
+            -(offset as f64)
+        };
+        Ok(Some(canonical.position.value().y + up / 1024.))
+    }
+
     pub(crate) fn line_y(self, plan: &ResolvedTextPlan, y: i64) -> Result<i64, Error> {
         if !self.reverse_lines {
             return Ok(y);

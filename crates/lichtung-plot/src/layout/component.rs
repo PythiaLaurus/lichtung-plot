@@ -243,10 +243,10 @@ enum PlanKind {
 }
 
 #[derive(Clone)]
-struct PlacedPlan {
-    index: usize,
-    shift: (f64, f64),
-    plan: ComponentPlan,
+pub(crate) struct PlacedPlan {
+    pub(crate) index: usize,
+    pub(crate) shift: (f64, f64),
+    pub(crate) plan: ComponentPlan,
 }
 
 struct ComponentPlanData {
@@ -388,6 +388,16 @@ impl ComponentPlan {
 
     pub(crate) fn text_plan(&self) -> Option<&crate::layout::ResolvedTextPlan> {
         self.inner.leaf_text.as_ref().map(|text| &text.plan)
+    }
+
+    pub(crate) fn baseline_child(&self) -> Result<Option<&PlacedPlan>> {
+        for placed in &self.inner.placements {
+            crate::operation::check()?;
+            if placed.plan.baseline().is_some() {
+                return Ok(Some(placed));
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) fn placement_for_child(&self, index: usize) -> Option<((f64, f64), &Self)> {

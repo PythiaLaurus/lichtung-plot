@@ -475,6 +475,37 @@ pub(crate) fn standalone_measure(
 }
 
 impl TextPanelPlan {
+    pub(super) fn baseline(&self) -> Result<Option<(f64, f64)>, Error> {
+        let (block, placement) = self
+            .title
+            .as_ref()
+            .filter(|(block, _)| !block.plan().lines.is_empty())
+            .unwrap_or(&self.body);
+        let Some(y) = placement.horizontal_baseline(block.plan())? else {
+            return Ok(None);
+        };
+        let mut height = self.used_height;
+        // An explicit anchor or screen offset can place a row below its
+        // nominal band. Preserve the actual selected, clipped footprint.
+        for (block, placement) in self.title.iter().chain([&self.body]) {
+            if !block.plan().lines.is_empty() {
+                let bounds = placement::footprint(*placement, block.plan())?;
+                height = height.max(self.cell.y1 - bounds.y0);
+            }
+        }
+        Ok(Some((self.cell.y1 - y, height)))
+    }
+
+    pub(super) fn move_into(mut self, cell: PixelRect) -> Self {
+        let dy = cell.y1 - self.cell.y1;
+        for (block, placement) in self.title.iter_mut().chain([&mut self.body]) {
+            placement.position.y += dy;
+            *block = TextBlock::from_resolved(block.plan().with_shifted_paint_region(0., dy));
+        }
+        self.cell = cell;
+        self
+    }
+
     pub(super) fn measure(
         source: PanelProseRef<'_>,
         index: usize,
@@ -574,6 +605,7 @@ impl TextPanelPlan {
         Ok(Self {
             anchor: index,
             layer: format!("canvas-text-panel-{index}"),
+            used_height: pixels(height - allocation.trailing_slack),
             cell,
             title,
             body,

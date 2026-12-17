@@ -12,6 +12,7 @@ mod polyline;
 mod record;
 pub(crate) use polyline::Partitions as NativePartitions;
 mod text;
+pub(crate) use text::component_baseline;
 
 use std::sync::Arc;
 

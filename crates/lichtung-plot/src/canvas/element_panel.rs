@@ -181,6 +181,12 @@ pub(crate) fn validate_plot_rail_element(el: &Element) -> Result<()> {
 }
 
 impl ElementPanelSource {
+    pub(super) fn can_have_baseline(&self) -> bool {
+        self.layer.elements.first().is_some_and(|el| {
+            matches!(el.kind, ElementKind::Text { .. }) || el.has_component_layout()
+        })
+    }
+
     fn from_validated(el: Element) -> Self {
         let viewport = el.viewport;
         let layer = local_element_layer(el);
@@ -357,20 +363,13 @@ fn measure_element_text_plan(
     }
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "the first text baseline is a bounded layout quantum converted to CSS pixels"
-)]
 fn text_op_baseline(ops: &[DrawOp]) -> Result<Option<f64>> {
     for op in ops {
         if let DrawOp::Text { placed, .. } = op {
-            let Some(first) = placed.plan.first_baseline_quanta else {
-                continue;
-            };
-            let logical =
-                crate::layout::text::placement::logical_bounds(placed.placement, &placed.plan)?;
-            let top = LOCAL_MEASURE_SPAN - logical.y1;
-            return Ok(Some(top + first as f64 / 1024.0));
+            return Ok(placed
+                .placement
+                .horizontal_baseline(&placed.plan)?
+                .map(|y| LOCAL_MEASURE_SPAN - y));
         }
     }
     Ok(None)
@@ -1040,6 +1039,18 @@ fn outcome_to_fit(outcome: &ComponentOutcome) -> FitOutcome<ComponentPlan> {
 }
 
 impl ResponsivePanel {
+    fn constraints(&self, cell: PixelRect, automatic_height: bool) -> Result<Constraints> {
+        Constraints::new(
+            0.0,
+            Some(self.viewport.map_or(cell.width(), Rect::width)),
+            0.0,
+            self.viewport.map_or_else(
+                || (!automatic_height).then_some(cell.height()),
+                |viewport| Some(viewport.height()),
+            ),
+        )
+    }
+
     fn measure(
         &self,
         constraints: Constraints,
@@ -1138,6 +1149,7 @@ pub(crate) enum ElementPanelIntrinsics {
         bounds: Option<Rect>,
         clip_to_viewport: bool,
         text_plan: Option<ResolvedTextPlan>,
+        baseline: Option<f64>,
     },
     Responsive(Rc<ResponsivePanel>),
 }
@@ -1351,6 +1363,7 @@ fn prepare_responsive(
             bounds: None,
             clip_to_viewport: false,
             text_plan: None,
+            baseline: None,
         });
     }
     let viewport = source.viewport.and_then(|viewport| {
@@ -1365,6 +1378,7 @@ fn prepare_responsive(
             bounds: None,
             clip_to_viewport: true,
             text_plan: None,
+            baseline: None,
         });
     }
     let panel = prepare_responsive_panel(root, viewport, request, operation)?;
@@ -1389,6 +1403,7 @@ fn prepare_static_text(
             bounds: None,
             clip_to_viewport: true,
             text_plan: None,
+            baseline: None,
         });
     }
     let appearance = text
@@ -1428,6 +1443,7 @@ fn prepare_static_text(
         bounds,
         clip_to_viewport,
         text_plan: Some(plan.without_analysis()),
+        baseline: metrics.baseline,
     })
 }
 
@@ -1442,6 +1458,7 @@ impl ElementPanelIntrinsics {
                 bounds: None,
                 clip_to_viewport: false,
                 text_plan: None,
+                baseline: None,
             });
         };
         if root.has_component_layout() {
@@ -1462,6 +1479,7 @@ impl ElementPanelIntrinsics {
                 bounds: None,
                 clip_to_viewport: false,
                 text_plan: None,
+                baseline: None,
             });
         }
         if let Some(vp) = source.viewport {
@@ -1474,6 +1492,7 @@ impl ElementPanelIntrinsics {
                 bounds,
                 clip_to_viewport: true,
                 text_plan: None,
+                baseline: None,
             });
         }
         let frame = crate::coordinates::space::FrameContext::local_only(
@@ -1496,7 +1515,53 @@ impl ElementPanelIntrinsics {
             bounds,
             clip_to_viewport: false,
             text_plan: None,
+            baseline: None,
         })
+    }
+
+    pub(super) fn baseline(
+        &self,
+        source: &ElementPanelSource,
+        cell: PixelRect,
+        automatic_height: bool,
+        request: &TextRequestContext<'_, '_>,
+        scope: &FitScope,
+    ) -> std::result::Result<Option<(f64, f64, Option<ComponentPlan>)>, fit::PlanError> {
+        let Self::Responsive(panel) = self else {
+            return Ok(match self {
+                Self::Static {
+                    bounds: Some(bounds),
+                    baseline: Some(y),
+                    ..
+                } => Some((*y, bounds.height(), None)),
+                _ => None,
+            });
+        };
+        // Prefer an already selected content plan. Otherwise measure exactly
+        // once with the actual upper bounds, before consuming any slack.
+        let automatic = automatic_height
+            && self
+                .cached_natural_height(cell.width())?
+                .is_some_and(|height| height <= cell.height());
+        let constraints = panel.constraints(cell, automatic)?;
+        let plan = fit::measured(panel.measure(constraints, scope, request))?;
+        let root = &source.layer.elements[0];
+        let Some(mut y) = crate::orchestrator::elements_draw::component_baseline(
+            root,
+            &plan,
+            LOCAL_MEASURE_SPAN,
+            request,
+        )?
+        else {
+            return Ok(None);
+        };
+        let height = if let Some(viewport) = panel.viewport {
+            y -= viewport.top();
+            viewport.height()
+        } else {
+            plan.size().1
+        };
+        Ok(Some((y, height, Some(plan))))
     }
 
     pub(crate) fn hard_requirement(&self) -> Option<(f64, f64)> {
@@ -1790,6 +1855,7 @@ impl ElementPanelPlan {
         scope: &FitScope,
         owner_address: &crate::layout::ComponentAddress,
         round: &mut FeedbackRound,
+        selected: Option<ComponentPlan>,
         automatic_height: bool,
     ) -> Result<FitOutcome<Self>> {
         Self::select_inner(
@@ -1809,6 +1875,7 @@ impl ElementPanelPlan {
             scope,
             owner_address,
             round,
+            selected,
             automatic_height,
             true,
             false,
@@ -1854,6 +1921,7 @@ impl ElementPanelPlan {
             scope,
             owner_address,
             round,
+            None,
             automatic_height,
             false,
             true,
@@ -1882,6 +1950,7 @@ impl ElementPanelPlan {
         scope: &FitScope,
         owner_address: &crate::layout::ComponentAddress,
         round: &mut FeedbackRound,
+        selected: Option<ComponentPlan>,
         automatic_height: bool,
         reset_authored: bool,
         strict_ink: bool,
@@ -1907,18 +1976,14 @@ impl ElementPanelPlan {
 
         if let ElementPanelIntrinsics::Responsive(panel) = intrinsic {
             let cell_scope = FitScope::new(owner_address, scope.ordinal);
-            let constraints = Constraints::new(
-                0.0,
-                Some(panel.viewport.map_or(cell.width(), Rect::width)),
-                0.0,
-                panel.viewport.map_or_else(
-                    || (!automatic_height).then_some(cell.height()),
-                    |viewport| Some(viewport.height()),
-                ),
-            )?;
-            let plan = match panel.measure(constraints, &cell_scope, request)? {
-                FitOutcome::Measured(plan) => plan,
-                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+            let plan = if let Some(plan) = selected {
+                plan
+            } else {
+                let constraints = panel.constraints(cell, automatic_height)?;
+                match panel.measure(constraints, &cell_scope, request)? {
+                    FitOutcome::Measured(plan) => plan,
+                    FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+                }
             };
             let (logical_origin, logical_size) = panel.viewport.map_or_else(
                 || ((0.0, 0.0), plan.size()),

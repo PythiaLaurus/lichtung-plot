@@ -110,6 +110,92 @@ pub(super) fn alignment(el: &Element, appearance: TextAppearance<'_>) -> TextAli
     }
 }
 
+fn element_point(
+    el: &Element,
+    transform: &Transform2D,
+    frame: &FrameContext<'_>,
+) -> Option<(f64, f64)> {
+    if let Some((point, at)) = &el.at {
+        let (dx, dy) = el.offset.unwrap_or_default();
+        at.resolve_css(*point, frame).map(|(x, y)| (x + dx, y + dy))
+    } else {
+        transform.resolve_css((0., 0.), frame)
+    }
+}
+
+fn place_selected(
+    el: &Element,
+    appearance: TextAppearance<'_>,
+    plan: &crate::layout::ResolvedTextPlan,
+    point: (f64, f64),
+    height: f64,
+) -> Result<crate::render::backend::PlannedTextPlacement> {
+    let instructions = appearance.layout.map(crate::text::TextLayout::instructions);
+    let anchor = instructions.and_then(|r| r.anchor);
+    let fallback = el.anchor.unwrap_or(Anchor::Center);
+    let (mut x, mut y) = point;
+    if let (None, Anchor::Local(dx, dy)) = (anchor, fallback) {
+        x -= dx;
+        y -= dy;
+    }
+    placement::at(
+        plan,
+        Point2D::new(x, height - y),
+        anchor.unwrap_or_else(|| default_anchor(fallback)),
+        el.rotation.unwrap_or(0.),
+        false,
+        instructions.and_then(|r| r.offset),
+    )
+}
+
+/// Follow the first baseline-bearing placement, in declaration order as
+/// in ComponentMeasureContext::finish. Reuse the selected leaf and the
+/// emitter's transforms: an anchored group can replace the local origin.
+pub(crate) fn component_baseline<'a>(
+    mut group: &'a Element,
+    mut plan: &'a crate::layout::ComponentPlan,
+    height: f64,
+    request: &TextRequestContext<'_, '_>,
+) -> Result<Option<f64>> {
+    let mut frame = FrameContext::local_only(height, height);
+    let mut transform = Transform2D::local();
+    let mut local = false;
+    loop {
+        crate::operation::check()?;
+        let ElementKind::Group { children } = &group.kind else {
+            return Ok(None);
+        };
+        if group.visible == Some(false) || plan.baseline().is_none() {
+            return Ok(None);
+        }
+        transform = super::effective_element_transform(group, &transform, local)?;
+        frame = super::group_child_frame(group, &frame, None);
+        local |= group.at.is_some();
+        let Some(placed) = plan.baseline_child()? else {
+            return Ok(None);
+        };
+        frame.local_origin.0 += placed.shift.0;
+        frame.local_origin.1 += placed.shift.1;
+        let child = &children[placed.index];
+        if let Some(inner) = placed.plan.nested_group_plan() {
+            group = child;
+            plan = inner;
+            continue;
+        }
+        let (ElementKind::Text { text }, Some(leaf)) = (&child.kind, placed.plan.text_plan())
+        else {
+            return Ok(None);
+        };
+        let transform = super::effective_element_transform(child, &transform, local)?;
+        let Some(point) = element_point(child, &transform, &frame) else {
+            return Ok(None);
+        };
+        let appearance = text.appearance(&request.typography.axes.tick_label);
+        let placement = place_selected(child, appearance, leaf, point, height)?;
+        return Ok(placement.horizontal_baseline(leaf)?.map(|y| height - y));
+    }
+}
+
 fn measure(
     el: &Element,
     text: &Text,
@@ -123,9 +209,6 @@ fn measure(
     if el.visible == Some(false) || appearance.hidden() {
         return Ok(None);
     }
-    let instructions = appearance.layout.map(crate::text::TextLayout::instructions);
-    let anchor = instructions.and_then(|r| r.anchor);
-    let fallback = el.anchor.unwrap_or(Anchor::Center);
     // A replacement for one column label is still a member of the same
     // visibility and fit group, even when it brings its own inline tree.
     if column.is_none() {
@@ -154,19 +237,7 @@ fn measure(
     if plan.lines.is_empty() {
         return Ok(None);
     }
-    let (mut x, mut y) = point;
-    if let (None, Anchor::Local(dx, dy)) = (anchor, fallback) {
-        x -= dx;
-        y -= dy;
-    }
-    let placement = placement::at(
-        &plan,
-        Point2D::new(x, frame.figure_height - y),
-        anchor.unwrap_or_else(|| default_anchor(fallback)),
-        el.rotation.unwrap_or(0.),
-        false,
-        instructions.and_then(|r| r.offset),
-    )?;
+    let placement = place_selected(el, appearance, &plan, point, frame.figure_height)?;
     Ok(Some(PlacedText {
         placement,
         plan: plan.without_analysis(),
@@ -241,12 +312,7 @@ pub(super) fn emit(
     }
     let members = scales.map(|s| &s.lines.members);
     if !is_text_template(text) {
-        let point = if let Some((point, at)) = &el.at {
-            let (dx, dy) = el.offset.unwrap_or_default();
-            at.resolve_css(*point, frame).map(|(x, y)| (x + dx, y + dy))
-        } else {
-            transform.resolve_css((0., 0.), frame)
-        };
+        let point = element_point(el, transform, frame);
         if let Some(point) = point {
             let placed = measure(el, text, None, point, frame, request, scope)?;
             let size = appearance.theme.get_font_size();

@@ -1,9 +1,7 @@
 //! Admitted final primitive payloads. All positions are retained top-down quanta.
 
 use super::backend::{self, FillStyle, GradientStop, LineStyle, Point2D, PointStyle};
-use super::backend::{
-    PlannedSignificanceCall, PlannedTextOrigin, PlannedTextPlacement, TextAnchor,
-};
+use super::backend::{PlannedSignificanceCall, PlannedTextPlacement, TextAnchor};
 use super::coordinates::{
     self, CanonicalBox, CanonicalCoordinate, CanonicalGradientStop, CanonicalPoint,
     CoordinatePrecision,
@@ -99,10 +97,7 @@ impl CanonicalPlannedText {
             .units()
             .checked_sub(anchor)
             .ok_or_else(overflow)?;
-        let reference = match placement.origin {
-            PlannedTextOrigin::Middle => half(plan.height_quanta)?,
-            PlannedTextOrigin::Baseline => plan.first_baseline_quanta.unwrap_or(0),
-        };
+        let reference = placement.reference_y(plan)?;
         let mut lines = storage(
             plan.lines.len(),
             stage.as_deref_mut(),

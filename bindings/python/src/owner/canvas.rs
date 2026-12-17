@@ -2731,6 +2731,11 @@ impl PyCanvasOwner {
                 AlignmentEdges::Start => "start",
                 AlignmentEdges::End => "end",
                 AlignmentEdges::Center => "center",
+                AlignmentEdges::Baseline => {
+                    return Err(PyRuntimeError::new_err(
+                        "Canvas text baseline alignment is not available in Python",
+                    ));
+                }
             };
             let mut panels = Vec::new();
             panels
