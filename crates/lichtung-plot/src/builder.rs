@@ -18,6 +18,7 @@ mod facets;
 mod inset;
 mod layout;
 mod marginal;
+pub(crate) mod mount;
 mod panel_selection;
 mod panel_themes;
 mod text_clear;
@@ -1224,7 +1225,9 @@ impl<K: crate::kind::Marker> Plot<K> {
         if let Some(panel) = self.description.targeted_strip_mut(options.target.as_ref()) {
             options.validate()?;
             options.target = None;
-            panel.overlay(source, options)?;
+            panel
+                .overlay(source, options)
+                .map_err(|e| e.with_prefix(panel.binding.strip.name()))?;
         } else {
             self.description.apply_plot_overlay(&source, &options)?;
         }
@@ -1244,7 +1247,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         if let Some(panel) = self.description.targeted_strip_mut(Some(&target)) {
             let local = crate::elements::ViewTarget::Each;
             validate_axis_in_entry(&panel.child, &local, &axis, &edit)
-                .map_err(|e| e.with_prefix(panel.strip.name()))?;
+                .map_err(|e| e.with_prefix(panel.binding.strip.name()))?;
             panel
                 .child
                 .payload_mut()

@@ -49,7 +49,7 @@ impl<K: MarginalFamily> Plot<K> {
         let draw = draw.into_panel_draw();
         if !self.description.payload.strips[strip.side()]
             .as_ref()
-            .is_some_and(|panel| panel.draw.same_declaration(&draw))
+            .is_some_and(|panel| panel.binding.draw.same_declaration(&draw))
         {
             self.description.validate_value_alignment()?;
             let panel = StripPanel::bind(&self.description, strip, draw)?;
@@ -73,7 +73,7 @@ impl Plot<MappedMarginal> {
         let strip = MarginalStrip::from_region(region)?;
         self.description.payload.strips[strip.side()]
             .as_ref()
-            .map(|panel| &panel.draw)
+            .map(|panel| &panel.binding.draw)
     }
 
     fn rebind(self, edit: impl FnOnce(Plot<Marginal>) -> Plot<Marginal>) -> Result<Self> {
@@ -86,10 +86,10 @@ impl Plot<MappedMarginal> {
         for strip in MarginalStrip::ALL {
             let slot = strip.side();
             if let Some(previous) = &description.payload.strips[slot] {
-                if previous.draw.get_plot().is_some() {
+                if previous.binding.draw.get_plot().is_some() {
                     continue;
                 }
-                let panel = StripPanel::bind(&description, strip, previous.draw.clone())?;
+                let panel = StripPanel::bind(&description, strip, previous.binding.draw.clone())?;
                 description.payload_mut().strips[slot] = Some(panel);
             }
         }

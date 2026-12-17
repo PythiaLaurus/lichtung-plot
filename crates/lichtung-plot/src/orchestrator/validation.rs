@@ -145,7 +145,7 @@ impl PlotDescription {
             panel
                 .child
                 .validate_configuration(panel.child.kind())
-                .map_err(|e| e.with_prefix(panel.strip.name()))?;
+                .map_err(|e| e.with_prefix(panel.binding.strip.name()))?;
         }
         if self.insets_spec().is_empty() {
             return self.validate_own_configuration(kind, mounted);

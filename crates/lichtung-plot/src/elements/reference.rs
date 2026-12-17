@@ -84,7 +84,9 @@ impl OccurrenceIdentity {
         panel: &crate::plots::marginal::StripPanel,
     ) -> Result<Self> {
         self.child(
-            self.declaring_panel.clone().marginal(panel.strip.region()),
+            self.declaring_panel
+                .clone()
+                .marginal(panel.binding.strip.region()),
             &panel.identity,
         )
     }

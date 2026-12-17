@@ -176,7 +176,7 @@ impl PlotDescription {
                 let mut resolved = panel
                     .child
                     .resolve_local_insets(&base.marginal_strip(panel)?, rest)?;
-                resolved.inset_slots.strip = Some(panel.strip);
+                resolved.inset_slots.strip = Some(panel.binding.strip);
                 return Ok(resolved);
             }
         }

@@ -148,7 +148,7 @@ impl<K: crate::kind::MarginalFamily> crate::Plot<K> {
             return Err(crate::Error::Data(
                 format!(
                     "{} uses its own scientific results; select the mounted plot",
-                    mounted.strip.name()
+                    mounted.binding.strip.name()
                 )
                 .into(),
             ));

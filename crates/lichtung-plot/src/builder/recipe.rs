@@ -1496,13 +1496,13 @@ impl PlotDescription {
         }
         if let Some(panel) = self.payload.strips.iter().flatten().next() {
             use crate::data::PanelDrawKind;
-            let reason = match panel.draw.kind() {
+            let reason = match panel.binding.draw.kind() {
                 PanelDrawKind::Plot => "regional plot bindings cannot be exported",
                 PanelDrawKind::Recipe => "regional recipe bindings cannot be exported",
                 PanelDrawKind::Function => "a process-local function cannot be exported",
             };
             return Err(Error::Data(
-                format!("{path}.{}.draw: {reason}", panel.strip.name()).into(),
+                format!("{path}.{}.draw: {reason}", panel.binding.strip.name()).into(),
             ));
         }
         if !self.insets_spec().is_empty() {

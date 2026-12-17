@@ -477,7 +477,7 @@ fn pending_children<'src>(
         crate::layout::fit::reserve_growth(&mut stack, 1, "Marginal strip")?;
         stack.push(PendingInset {
             area: ChildArea::Strip {
-                strip: panel.strip,
+                strip: panel.binding.strip,
                 parent: parent_slot,
             },
             source: &panel.child,

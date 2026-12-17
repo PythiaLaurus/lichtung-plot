@@ -812,7 +812,13 @@ impl NumericWindow {
                     .child
                     .effective_primary_axis_spec(side, None, &PanelPath::root());
             if let Some(raw) = axis.window {
-                declare(raw, panel.scope.panel_path().marginal(child.strip.region()))?;
+                declare(
+                    raw,
+                    panel
+                        .scope
+                        .panel_path()
+                        .marginal(child.binding.strip.region()),
+                )?;
             }
         }
         Ok(())
