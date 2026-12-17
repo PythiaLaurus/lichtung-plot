@@ -220,8 +220,15 @@ rejects `mode="outer", labels="all"`. `Faceted` also provides whole-root
 the supported `edit_elements`/`replace_element`/`move_elements`/
 `remove_elements`, `data_roles` and `data`, using the same query/edit arguments,
 real references, errors and GC roots as Plot/Canvas; `replace_panel` retains
-only unaffected state. Parent guides and text annotations remain for the next
-slice.
+only unaffected state. Parent `text_annotation` and all six `guide_*` methods
+validate each target early, apply atomically, survive `replace_panel` and stay
+out of `get_panel`; omitted targets reject. Both Plot and `Faceted` accept
+`layout.PanelSelection` in `target=` for these methods, re-resolving rules on
+the current receiver snapshot; independent `elements.PlotTextAnnotation`
+stores no receiver and resolves when applied. `facet=`/`target=` stay
+exclusive, literal `facet="all"` is not broadcast, and receiver baselines are
+pinned before Python conversion so reentrant edits fail stale while original
+exceptions propagate unchanged.
 
 `Element.group(children).layout(layout)` attaches a responsive component layout
 to a standalone local `Canvas` group (in a grid, split or free panel) or to a
@@ -660,20 +667,27 @@ tuple of `PanelPath`s) and `layer.get_point_split()` (`FacetBinding.get_wrap()`
 or `get_grid()`); `DataRole.SPLIT`/`FACET_COLUMN` expose the same sources, and
 Full recipes rebind the point layer's own target/split fields.
 
-On a faceted Plot, `text_annotation(position, text, *, facet=None, target=None, ...)`
-and all six numeric `guide_*` methods use the same routing keywords: `facet=`
-selects one original key (including a literal `"all"`), `target="all"` explicitly
-broadcasts, and `target=path` or a non-empty path sequence selects actual panels.
-`PlotTextAnnotation(position, text, facet=..., target=...)` (or `.facet(...)` /
-`.target(...)`) declares a reusable note destination; `get_target()` and
+On a faceted Plot or `Faceted` root,
+`text_annotation(position, text, *, facet=None, target=None, ...)` and all six
+numeric `guide_*` methods use the same routing keywords: `facet=` selects one
+original key (including a literal `"all"`), `target="all"` explicitly
+broadcasts, `target=path` or a non-empty path sequence selects actual panels,
+and `target=layout.PanelSelection` re-resolves the rule on the current receiver
+snapshot. `PlotTextAnnotation(position, text, facet=..., target=...)` (or
+`.facet(...)` / `.target(...)`) declares a reusable note destination; an
+independent declaration with a `PanelSelection` stores no owner and resolves
+when applied. `get_target()` and
 `layer.get_annotation_target()` read it back as `None`, `"all"`, a `FacetCell`,
-or a tuple of `PanelPath`s. Supplying `facet` or `target` together with a
-predeclared `PlotTextAnnotation` is rejected instead of changing its target.
-Each append validates the destination with the native annotation or guide check
-before committing, so wrong keys or dimensions, non-panel paths and an omitted
-faceted destination report an error and leave the plot unchanged. Reentrant
-Python conversions during numeric or path iteration preserve inner plot edits,
-propagate the original exception, and do not commit the rejected outer edit.
+a tuple of `PanelPath`s, or a `PanelSelection`. Supplying `facet` or `target`
+together with a predeclared `PlotTextAnnotation` is rejected instead of
+changing its target. Each append validates the destination with the native
+annotation or guide check before committing, so wrong keys or dimensions,
+non-panel paths and an omitted faceted destination report an error and leave
+the plot unchanged; `Faceted` validates every target before installing the
+whole batch, keeps parent annotations through `replace_panel`, and excludes
+them from `get_panel`. Reentrant Python conversions during numeric or path
+iteration preserve inner plot edits, propagate the original exception, and do
+not commit the rejected outer edit.
 
 For supplied histograms use `histogram(data, bin_lower=..., bin_upper=...,
 bin_height=..., bin_stat="density")`. Optional KDE and rug columns have their

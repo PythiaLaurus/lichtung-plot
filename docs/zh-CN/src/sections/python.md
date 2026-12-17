@@ -168,7 +168,12 @@ GridLines 仍广播到所有占用板，其余分面组件必须显式选择占�
 `elements`／`element_ref`／`element_info`／`element_properties`／`read_element`、
 核心支持的 `edit_elements`／`replace_element`／`move_elements`／`remove_elements`、
 `data_roles` 与 `data`，沿用 Plot/Canvas 的查询与编辑实参、真实引用、异常与 GC 根；
-`replace_panel` 仅淘汰被替换子图。父级参考线与文字标注留待后续片。
+`replace_panel` 仅淘汰被替换子图。父级 `text_annotation` 与六种 `guide_*`
+逐目标早验、整批原子、换板重挂，且不出现在 `get_panel` 中；省略目标会拒绝。
+Plot 与 `Faceted` 的上述方法 `target=` 均接受 `layout.PanelSelection`，
+按当前接收者快照重新解析；独立 `elements.PlotTextAnnotation` 不持有接收者，
+应用时解析规则。`facet=`／`target=` 仍互斥，字面 `facet="all"` 不广播，
+Python 参数转换前先固定接收者基线，重入编辑过期失败而原异常原样传播。
 
 `Element.group(children).layout(layout)` 可为 Canvas 网格、分割或自由板中的独立局部组合，也可为作为 Plot 组件边轨附加的根 `Element.group` 附加响应组件布局：既可使用内置 `layout.BadgeLayout()`，也可传入任意满足 `layout.ComponentLayout` 类型 `Protocol` 的用户自定义实现。`intrinsic(ctx)` 通过 `ctx.child(i)` 读取子项并返回 `layout.Requirements(hard, preferred, width_dependent)`；`measure(ctx, constraints)` 接收 `layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`，通过 `ctx.child(i)`、`measure_child(i, constraints)`、`place(i, (x, y))`、`finish(size, placements)` 或 `miss`／`miss_child` 返回原生 `layout.ComponentPlan`（保留 `size`、`baseline`、`ink`、`clips`）或带真实地址的 `layout.ComponentFitMiss`。`ctx.check_size(size)` 可在消费放置项前检查尺寸约束。
 上下文仅在当前同步调用与所属线程有效；过期上下文、跨宿主或跨轮次的计划与 placement 会明确拒绝，原始 Python 异常原样传播，复制与替换各自释放回调根，冻结后的 `Output`／`PickFrame` 不保活也不重跑布局。
@@ -484,16 +489,20 @@ Bar／HorizontalBar 则要求 category／value，可选完整 Color、正半径�
 `DataRole.SPLIT`／`FACET_COLUMN` 暴露同一原始来源，Full 配方会为点层自己的
 目标与 split 字段换绑。
 
-在有分面的 Plot 上，`text_annotation(position, text, *, facet=None, target=None, ...)`
-与六种数值 `guide_*` 方法沿用同一套路由关键字：`facet=` 选择一个原始键（包括
-字面 `"all"`），`target="all"` 明确广播，`target=path` 或非空路径序列选择实际板。
-`PlotTextAnnotation(position, text, facet=..., target=...)`（或 `.facet(...)`／
-`.target(...)`）声明可复用的标注目标；`get_target()` 与
-`layer.get_annotation_target()` 读回 `None`、`"all"`、`FacetCell` 或 `PanelPath`
-元组。已声明的 `PlotTextAnnotation` 再传 `facet` 或 `target` 会被拒绝，不会暗改其目标。
-每次追加前都由原生标注或参考线校验检查目标，因此错键、错维、非板路径以及分面图
-缺省目标都会报错且不更改原图。数值或路径迭代中的 Python 转换若重入，内部改动保留，
-原始异常原样传播，被拒的外层编辑不会提交。
+在有分面的 Plot 或 `Faceted` 根上，
+`text_annotation(position, text, *, facet=None, target=None, ...)` 与六种数值
+`guide_*` 方法沿用同一套路由关键字：`facet=` 选择一个原始键（包括字面
+`"all"`），`target="all"` 明确广播，`target=path` 或非空路径序列选择实际板，
+`target=layout.PanelSelection` 则按当前接收者快照重新解析规则。
+`PlotTextAnnotation(position, text, facet=..., target=...)`
+（或 `.facet(...)`／`.target(...)`）声明可复用的标注目标；独立声明携带
+`PanelSelection` 时不持有拥有者，应用时再解析。`get_target()` 与
+`layer.get_annotation_target()` 读回 `None`、`"all"`、`FacetCell`、`PanelPath`
+元组或 `PanelSelection`。已声明的 `PlotTextAnnotation` 再传 `facet` 或 `target`
+会被拒绝，不会暗改其目标。每次追加前都由原生标注或参考线校验检查目标，因此错键、
+错维、非板路径以及分面图缺省目标都会报错且不更改原图；`Faceted` 安装整批前逐目标
+校验，父级标注在 `replace_panel` 后保留，且不出现在 `get_panel` 中。数值或路径
+迭代中的 Python 转换若重入，内部改动保留，原始异常原样传播，被拒的外层编辑不会提交。
 
 给定直方图使用 `histogram(data, bin_lower=..., bin_upper=..., bin_height=...,
 bin_stat="density")`。可选的 KDE／rug 列分别用自己的 `kde_data`／`rug_data`

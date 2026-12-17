@@ -8,7 +8,7 @@ use std::{
 use lichtung_plot::{
     self as core,
     coordinates::AxisRef,
-    elements::{ElementRef, ElementRole, LayerSlot, ViewTarget},
+    elements::{ElementRef, ElementRole, GuideSpec, LayerSlot, ViewTarget},
     layout::{FacetCell, FacetScales, PanelPath},
     operation::OperationOptions,
     Faceted, Plot, Theme,
@@ -21,6 +21,7 @@ use pyo3::{
 };
 
 use super::{
+    annotations,
     components::{self, Owner as _},
     native_snapshot, CallbackSlot, NativePlot, PlotRoots, PlotScopeRoots, PyPlotOwner, RootCapture,
 };
@@ -35,7 +36,7 @@ use crate::{
         layout_report::PyLayoutReport,
         object_model::{PyElementInfo, PyElementProperties, PyPickFrame},
         results::PyRenderWithResults,
-        PyTheme,
+        PyColor, PyTheme,
     },
 };
 
@@ -235,6 +236,32 @@ fn prepare_panel<'py>(
     );
     let erased = all_families!(erase_panel_plot, native.as_ref());
     Ok((cell, erased))
+}
+
+fn append_faceted_guide(native: Faceted, guide: GuideSpec) -> PyResult<Faceted> {
+    let Some(target) = guide.get_target() else {
+        return Err(crate::data_error(
+            "faceted annotation requires a facet or explicit target",
+        ));
+    };
+    match target {
+        ViewTarget::Each => {}
+        ViewTarget::Facet(cell) => {
+            native
+                .get_panel(&PanelPath::root().facet(cell.clone()))
+                .map_err(crate::native_error)?;
+        }
+        ViewTarget::Members(paths) => {
+            if paths.is_empty() {
+                return Err(crate::data_error("empty facet target"));
+            }
+            for path in paths {
+                native.get_panel(path).map_err(crate::native_error)?;
+            }
+        }
+        _ => return Err(crate::data_error("unsupported faceted guide target")),
+    }
+    Ok(native.guide(guide))
 }
 
 fn selected_panel_paths(native: &Faceted, target: &ViewTarget) -> PyResult<Vec<PanelPath>> {
@@ -1379,6 +1406,294 @@ impl PyFacetedOwner {
             .ok_or_else(|| crate::data_error("theme_in requires facet= or target="))?;
             native
                 .theme_in(destination, theme)
+                .map_err(crate::native_error)
+        })
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scientific guide geometry, styling and facet targeting"
+    )]
+    fn guide_horizontal(
+        slf: &Bound<'_, Self>,
+        y: &Bound<'_, PyAny>,
+        color: Option<PyRef<'_, PyColor>>,
+        width: Option<&Bound<'_, PyAny>>,
+        pattern: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+        range_effect: Option<&Bound<'_, PyAny>>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let guide = {
+                let current = &native;
+                annotations::horizontal(
+                    y,
+                    color,
+                    width,
+                    pattern,
+                    alpha,
+                    range_effect,
+                    facet,
+                    target,
+                    |selection| {
+                        current
+                            .select_panels(selection)
+                            .map_err(crate::native_error)
+                    },
+                )?
+            };
+            append_faceted_guide(native, guide)
+        })
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scientific guide geometry, styling and facet targeting"
+    )]
+    fn guide_vertical(
+        slf: &Bound<'_, Self>,
+        x: &Bound<'_, PyAny>,
+        color: Option<PyRef<'_, PyColor>>,
+        width: Option<&Bound<'_, PyAny>>,
+        pattern: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+        range_effect: Option<&Bound<'_, PyAny>>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let guide = {
+                let current = &native;
+                annotations::vertical(
+                    x,
+                    color,
+                    width,
+                    pattern,
+                    alpha,
+                    range_effect,
+                    facet,
+                    target,
+                    |selection| {
+                        current
+                            .select_panels(selection)
+                            .map_err(crate::native_error)
+                    },
+                )?
+            };
+            append_faceted_guide(native, guide)
+        })
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scientific endpoints and independent visual overrides"
+    )]
+    fn guide_segment(
+        slf: &Bound<'_, Self>,
+        x_start: &Bound<'_, PyAny>,
+        y_start: &Bound<'_, PyAny>,
+        x_end: &Bound<'_, PyAny>,
+        y_end: &Bound<'_, PyAny>,
+        color: Option<PyRef<'_, PyColor>>,
+        width: Option<&Bound<'_, PyAny>>,
+        pattern: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+        range_effect: Option<&Bound<'_, PyAny>>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let guide = {
+                let current = &native;
+                annotations::segment(
+                    x_start,
+                    y_start,
+                    x_end,
+                    y_end,
+                    color,
+                    width,
+                    pattern,
+                    alpha,
+                    range_effect,
+                    facet,
+                    target,
+                    |selection| {
+                        current
+                            .select_panels(selection)
+                            .map_err(crate::native_error)
+                    },
+                )?
+            };
+            append_faceted_guide(native, guide)
+        })
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "infinite reference line definition, space, styling and facet targeting"
+    )]
+    fn guide_line(
+        slf: &Bound<'_, Self>,
+        anchor: &Bound<'_, PyAny>,
+        second: Option<&Bound<'_, PyAny>>,
+        slope: Option<&Bound<'_, PyAny>>,
+        direction: Option<&Bound<'_, PyAny>>,
+        space: Option<&Bound<'_, PyAny>>,
+        color: Option<PyRef<'_, PyColor>>,
+        width: Option<&Bound<'_, PyAny>>,
+        pattern: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+        range_effect: Option<&Bound<'_, PyAny>>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let guide = {
+                let current = &native;
+                annotations::line(
+                    anchor,
+                    second,
+                    slope,
+                    direction,
+                    space,
+                    color,
+                    width,
+                    pattern,
+                    alpha,
+                    range_effect,
+                    facet,
+                    target,
+                    |selection| {
+                        current
+                            .select_panels(selection)
+                            .map_err(crate::native_error)
+                    },
+                )?
+            };
+            append_faceted_guide(native, guide)
+        })
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "shaded reference band geometry, styling and facet targeting"
+    )]
+    fn guide_x_band(
+        slf: &Bound<'_, Self>,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
+        fill: Option<PyRef<'_, PyColor>>,
+        color: Option<PyRef<'_, PyColor>>,
+        width: Option<&Bound<'_, PyAny>>,
+        pattern: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+        range_effect: Option<&Bound<'_, PyAny>>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let guide = {
+                let current = &native;
+                annotations::x_band(
+                    lower,
+                    upper,
+                    fill,
+                    color,
+                    width,
+                    pattern,
+                    alpha,
+                    range_effect,
+                    facet,
+                    target,
+                    |selection| {
+                        current
+                            .select_panels(selection)
+                            .map_err(crate::native_error)
+                    },
+                )?
+            };
+            append_faceted_guide(native, guide)
+        })
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "shaded reference band geometry, styling and facet targeting"
+    )]
+    fn guide_y_band(
+        slf: &Bound<'_, Self>,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
+        fill: Option<PyRef<'_, PyColor>>,
+        color: Option<PyRef<'_, PyColor>>,
+        width: Option<&Bound<'_, PyAny>>,
+        pattern: Option<&Bound<'_, PyAny>>,
+        alpha: Option<&Bound<'_, PyAny>>,
+        range_effect: Option<&Bound<'_, PyAny>>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let guide = {
+                let current = &native;
+                annotations::y_band(
+                    lower,
+                    upper,
+                    fill,
+                    color,
+                    width,
+                    pattern,
+                    alpha,
+                    range_effect,
+                    facet,
+                    target,
+                    |selection| {
+                        current
+                            .select_panels(selection)
+                            .map_err(crate::native_error)
+                    },
+                )?
+            };
+            append_faceted_guide(native, guide)
+        })
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "positional text instructions and independent facet targeting"
+    )]
+    fn text_annotation(
+        slf: &Bound<'_, Self>,
+        position: &Bound<'_, PyAny>,
+        text: &Bound<'_, PyAny>,
+        style: &Bound<'_, PyAny>,
+        layout: &Bound<'_, PyAny>,
+        unset: &Bound<'_, PyAny>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let annotation = {
+                let current = &native;
+                annotations::annotation(
+                    position,
+                    text,
+                    style,
+                    layout,
+                    unset,
+                    facet,
+                    target,
+                    |selection| {
+                        current
+                            .select_panels(selection)
+                            .map_err(crate::native_error)
+                    },
+                )?
+            };
+            native
+                .text_annotation(annotation)
                 .map_err(crate::native_error)
         })
     }

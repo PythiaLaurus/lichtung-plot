@@ -52,6 +52,7 @@ all_families!(declare_families,);
 mod dispatch;
 #[macro_use]
 mod methods;
+mod annotations;
 mod canvas;
 mod components;
 pub(crate) mod composition;

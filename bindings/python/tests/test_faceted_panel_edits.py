@@ -242,3 +242,64 @@ def test_faceted_whole_root_elements_edits_and_callback_roots():
     gc.collect()
     assert normalize_ref() is None
 
+
+def test_faceted_parent_notes_guides_targets_replacement_and_reentry():
+    from lichtung_plot.elements import PlotTextAnnotation
+    from lichtung_plot.text import TextPosition
+
+    all_path = PanelPath.root().facet("all")
+    b_path = PanelPath.root().facet("B")
+    root = lp.facet_series(
+        [("all", _line("all")), ("B", _line("B"))], layout=FacetLayout.row(),
+    )
+    selection = root.select_panels(row="all")
+    note = PlotTextAnnotation(TextPosition.axes(0.5, 0.5), "chosen", target=selection)
+    assert note.get_target() == selection
+    assert root.text_annotation(note) is root
+    other = lp.facet_series([("B", _line("B"))], layout=FacetLayout.row())
+    with pytest.raises((KeyError, lp.DataError)):
+        other.text_annotation(note)
+    assert root.guide_vertical(1.0, facet="all") is root
+    assert root.guide_horizontal(1.0, target="all") is root
+    with pytest.raises(ValueError, match="at most one"):
+        root.guide_horizontal(1.0, facet="B", target="all")
+    counts = (len(root.elements(panel=all_path)), len(root.elements(panel=b_path)))
+    assert counts == (4, 2)
+    assert len(root.get_panel(all_path).elements()) == 1
+    for call in (
+        lambda: root.guide_vertical(2.0),
+        lambda: root.guide_horizontal(2.0, facet="missing"),
+        lambda: root.text_annotation(TextPosition.axes(0.5, 0.5), "x", facet="missing"),
+        lambda: root.text_annotation(TextPosition.axes(0.5, 0.5), "x"),
+    ):
+        with pytest.raises((KeyError, lp.DataError)):
+            call()
+    assert (len(root.elements(panel=all_path)), len(root.elements(panel=b_path))) == counts
+    assert root.preflight() is None
+    root.replace_panel(all_path, _line("New"))
+    assert len(root.elements(panel=all_path)) == counts[0]
+
+    inner = lp.Theme.nature()
+    class ReentrantFloat:
+        def __float__(self):
+            root.theme(inner)
+            return 0.5
+    with pytest.raises(RuntimeError, match="stale"):
+        root.guide_vertical(ReentrantFloat(), target="all")
+    assert root.get_theme() == inner
+    assert (len(root.elements(panel=all_path)), len(root.elements(panel=b_path))) == counts
+    failure = LookupError("target refused")
+    class BrokenPaths:
+        def __iter__(self):
+            raise failure
+    with pytest.raises(LookupError) as caught:
+        root.text_annotation(TextPosition.axes(0.5, 0.5), "x", target=BrokenPaths())
+    assert caught.value is failure
+
+    plot = _panel_grid()
+    plot_selection = plot.select_panels(row="R1", column="C2")
+    path = PanelPath.root().facet(("R1", "C2"))
+    before = len(plot.elements(panel=path))
+    plot.text_annotation(TextPosition.axes(0.5, 0.5), "p", target=plot_selection)
+    plot.guide_vertical(0.5, target=plot_selection)
+    assert len(plot.elements(panel=path)) == before + 2

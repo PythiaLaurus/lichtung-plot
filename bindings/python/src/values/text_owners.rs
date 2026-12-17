@@ -1,8 +1,8 @@
 //! Reusable native declarations also accepted by the corresponding owners.
 
 use lichtung_plot::{
-    elements::PlotTextAnnotation,
-    layout::TextPanel,
+    elements::{PlotTextAnnotation, ViewTarget},
+    layout::{PanelSelection, TextPanel},
     plots::{HeatmapNullRowAnnotation, WaterfallLabels},
 };
 use pyo3::prelude::*;
@@ -21,12 +21,19 @@ macro_rules! declaration {
 }
 
 declaration!(PyTextPanel, "TextPanel", "lichtung_plot.layout", TextPanel);
-declaration!(
-    PyPlotTextAnnotation,
-    "PlotTextAnnotation",
-    "lichtung_plot.elements",
-    PlotTextAnnotation
-);
+#[pyclass(
+    name = "PlotTextAnnotation",
+    module = "lichtung_plot.elements",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyPlotTextAnnotation {
+    pub(crate) native: PlotTextAnnotation,
+    selection: Option<PanelSelection>,
+}
+
 declaration!(
     PyHeatmapNullRowAnnotation,
     "HeatmapNullRowAnnotation",
@@ -69,11 +76,26 @@ impl PyPlotTextAnnotation {
     ) -> PyResult<Self> {
         let mut native = PlotTextAnnotation::at(position.native.clone(), text_value(text)?)
             .map_err(native_error)?;
-        if let Some(destination) = crate::values::object_model::extract_view_target(facet, target)?
-        {
-            native = native.target(destination);
+        let mut selection = None;
+        if let Some(target) = target {
+            if let Ok(selected) =
+                target.extract::<PyRef<'_, crate::values::data::access::PyPanelSelection>>()
+            {
+                selection = Some(selected.native.clone());
+            }
         }
-        Ok(Self { native })
+        if selection.is_none() {
+            if let Some(destination) =
+                crate::values::object_model::extract_view_target(facet, target)?
+            {
+                native = native.target(destination);
+            }
+        } else if facet.is_some() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "specify at most one of facet= or target=",
+            ));
+        }
+        Ok(Self { native, selection })
     }
 
     #[getter]
@@ -86,6 +108,17 @@ impl PyPlotTextAnnotation {
         self.native.get_text().into()
     }
     fn get_target(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        if let Some(selection) = &self.selection {
+            return Ok(Some(
+                Py::new(
+                    py,
+                    crate::values::data::access::PyPanelSelection {
+                        native: selection.clone(),
+                    },
+                )?
+                .into_any(),
+            ));
+        }
         crate::values::object_model::optional_view_target_object(
             py,
             self.native.get_target(),
@@ -97,14 +130,37 @@ impl PyPlotTextAnnotation {
             .expect("facet supplies a destination");
         Ok(Self {
             native: self.native.clone().target(destination),
+            selection: None,
         })
     }
     fn target(&self, target: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Ok(selection) =
+            target.extract::<PyRef<'_, crate::values::data::access::PyPanelSelection>>()
+        {
+            return Ok(Self {
+                native: self.native.clone(),
+                selection: Some(selection.native.clone()),
+            });
+        }
         let destination = crate::values::object_model::extract_view_target(None, Some(target))?
             .expect("target supplies a destination");
         Ok(Self {
             native: self.native.clone().target(destination),
+            selection: None,
         })
+    }
+}
+
+impl PyPlotTextAnnotation {
+    pub(crate) fn resolve_native<F>(&self, resolve: F) -> PyResult<PlotTextAnnotation>
+    where
+        F: FnOnce(&PanelSelection) -> PyResult<ViewTarget>,
+    {
+        let mut native = self.native.clone();
+        if let Some(selection) = &self.selection {
+            native = native.target(resolve(selection)?);
+        }
+        Ok(native)
     }
 }
 

@@ -13,6 +13,7 @@ use pyo3::types::{PyList, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
+    annotations,
     components::{self, Owner as _},
     native_snapshot, policy, CallbackSlot, ComponentRoots, NativePlot, PlacementRoots, PlotRoots,
     RootCapture,
@@ -39,8 +40,8 @@ use crate::values::text_owners::PyTextPanel;
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
     PyHistogramGeometry, PyInteractionStyle, PyLabels, PyLegend, PyLegendEntry, PyLegendGroup,
-    PyLegendSymbol, PyRaincloudGeometry, PySignificanceMarkStyle, PyText, PyTextLayout,
-    PyTextPosition, PyTheme, TextIntent,
+    PyLegendSymbol, PyRaincloudGeometry, PySignificanceMarkStyle, PyText, PyTextLayout, PyTheme,
+    TextIntent,
 };
 
 fn numeric_target(
@@ -273,21 +274,6 @@ macro_rules! owner_api {
             }
         }
     };
-}
-
-fn require_no_extra_text(
-    text: &Bound<'_, PyAny>,
-    style: &Bound<'_, PyAny>,
-    layout: &Bound<'_, PyAny>,
-    unset: &Bound<'_, PyAny>,
-) -> PyResult<()> {
-    if text.is(unset) && style.is(unset) && layout.is(unset) {
-        Ok(())
-    } else {
-        Err(PyTypeError::new_err(
-            "the annotation already declares its text, style and layout",
-        ))
-    }
 }
 
 fn geometry_label(
@@ -4312,7 +4298,7 @@ owner_api! {
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         let annotation = if let Ok(note) = row_label.extract::<PyRef<'_, values::text_owners::PyHeatmapNullRowAnnotation>>() {
-            require_no_extra_text(text, style, layout, unset)?;
+            annotations::require_no_extra_text(text, style, layout, unset)?;
             note.native.clone()
         } else {
             let text = values::text_intent(text, style, layout, unset)?.native;
@@ -4357,18 +4343,13 @@ owner_api! {
         target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         Self::update(slf, |native| {
-            let y = crate::input::numeric_argument::<f64>(y)?;
-            let guide = guide_style(
-                core::elements::GuideSpec::horizontal(y),
-                color,
-                None,
-                width,
-                pattern,
-                alpha,
-                range_effect,
-                facet,
-                target,
-            )?;
+            let guide = {
+                let current = &native;
+                annotations::horizontal(
+                    y, color, width, pattern, alpha, range_effect, facet, target,
+                    |selection| select_panel_target(current, selection),
+                )?
+            };
             append_guide(native, guide)
         })
     }
@@ -4386,18 +4367,13 @@ owner_api! {
         target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         Self::update(slf, |native| {
-            let x = crate::input::numeric_argument::<f64>(x)?;
-            let guide = guide_style(
-                core::elements::GuideSpec::vertical(x),
-                color,
-                None,
-                width,
-                pattern,
-                alpha,
-                range_effect,
-                facet,
-                target,
-            )?;
+            let guide = {
+                let current = &native;
+                annotations::vertical(
+                    x, color, width, pattern, alpha, range_effect, facet, target,
+                    |selection| select_panel_target(current, selection),
+                )?
+            };
             append_guide(native, guide)
         })
     }
@@ -4418,21 +4394,14 @@ owner_api! {
         target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         Self::update(slf, |native| {
-            let x_start = crate::input::numeric_argument::<f64>(x_start)?;
-            let y_start = crate::input::numeric_argument::<f64>(y_start)?;
-            let x_end = crate::input::numeric_argument::<f64>(x_end)?;
-            let y_end = crate::input::numeric_argument::<f64>(y_end)?;
-            let guide = guide_style(
-                core::elements::GuideSpec::segment(x_start, y_start, x_end, y_end),
-                color,
-                None,
-                width,
-                pattern,
-                alpha,
-                range_effect,
-                facet,
-                target,
-            )?;
+            let guide = {
+                let current = &native;
+                annotations::segment(
+                    x_start, y_start, x_end, y_end, color, width, pattern, alpha, range_effect,
+                    facet, target,
+                    |selection| select_panel_target(current, selection),
+                )?
+            };
             append_guide(native, guide)
         })
     }
@@ -4454,35 +4423,14 @@ owner_api! {
         target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         Self::update(slf, |native| {
-            let anchor = anchor.extract::<(f64, f64)>()?;
-            let second = second.map(extract_pair).transpose()?;
-            let slope = slope.map(extract_f64).transpose()?;
-            let direction = direction.map(extract_pair).transpose()?;
-            let definition = match (second, slope, direction) {
-                (Some(pt), None, None) => core::elements::InfiniteLineSpec::Through(pt),
-                (None, Some(m), None) => core::elements::InfiniteLineSpec::Slope(m),
-                (None, None, Some(dir)) => core::elements::InfiniteLineSpec::Direction(dir),
-                _ => {
-                    return Err(PyTypeError::new_err(
-                        "guide_line requires exactly one of second point, slope, or direction",
-                    ));
-                }
+            let guide = {
+                let current = &native;
+                annotations::line(
+                    anchor, second, slope, direction, space, color, width, pattern, alpha,
+                    range_effect, facet, target,
+                    |selection| select_panel_target(current, selection),
+                )?
             };
-            let mut spec =
-                core::elements::GuideSpec::line(anchor, definition).map_err(crate::native_error)?;
-            if let Some(space) = space {
-                let space = space.extract::<&str>()?;
-                spec = spec.space(match space {
-                    "data" => core::elements::LineSpace::Data,
-                    "projected" => core::elements::LineSpace::Projected,
-                    other => {
-                        return Err(PyValueError::new_err(format!(
-                            "guide_line space must be 'data' or 'projected'; got {other:?}"
-                        )));
-                    }
-                });
-            }
-            let guide = guide_style(spec, color, None, width, pattern, alpha, range_effect, facet, target)?;
             append_guide(native, guide)
         })
     }
@@ -4502,10 +4450,13 @@ owner_api! {
         target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         Self::update(slf, |native| {
-            let lower = crate::input::numeric_argument::<f64>(lower)?;
-            let upper = crate::input::numeric_argument::<f64>(upper)?;
-            let spec = core::elements::GuideSpec::x_band(lower, upper).map_err(crate::native_error)?;
-            let guide = guide_style(spec, color, fill, width, pattern, alpha, range_effect, facet, target)?;
+            let guide = {
+                let current = &native;
+                annotations::x_band(
+                    lower, upper, fill, color, width, pattern, alpha, range_effect, facet, target,
+                    |selection| select_panel_target(current, selection),
+                )?
+            };
             append_guide(native, guide)
         })
     }
@@ -4525,10 +4476,13 @@ owner_api! {
         target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         Self::update(slf, |native| {
-            let lower = crate::input::numeric_argument::<f64>(lower)?;
-            let upper = crate::input::numeric_argument::<f64>(upper)?;
-            let spec = core::elements::GuideSpec::y_band(lower, upper).map_err(crate::native_error)?;
-            let guide = guide_style(spec, color, fill, width, pattern, alpha, range_effect, facet, target)?;
+            let guide = {
+                let current = &native;
+                annotations::y_band(
+                    lower, upper, fill, color, width, pattern, alpha, range_effect, facet, target,
+                    |selection| select_panel_target(current, selection),
+                )?
+            };
             append_guide(native, guide)
         })
     }
@@ -4548,23 +4502,12 @@ owner_api! {
         target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         Self::update(slf, |native| {
-            let annotation = if let Ok(note) = position.extract::<PyRef<'_, values::text_owners::PyPlotTextAnnotation>>() {
-                require_no_extra_text(text, style, layout, unset)?;
-                if facet.is_some() || target.is_some() {
-                    return Err(PyTypeError::new_err(
-                        "a PlotTextAnnotation already declares its destination; omit facet and target",
-                    ));
-                }
-                note.native.clone()
-            } else {
-                let position = position.extract::<PyRef<'_, PyTextPosition>>()?.native.clone();
-                let text = values::text_intent(text, style, layout, unset)?.native;
-                let mut annotation = core::elements::PlotTextAnnotation::at(position, text)
-                    .map_err(crate::native_error)?;
-                if let Some(destination) = values::object_model::extract_view_target(facet, target)? {
-                    annotation = annotation.target(destination);
-                }
-                annotation
+            let annotation = {
+                let current = &native;
+                annotations::annotation(
+                    position, text, style, layout, unset, facet, target,
+                    |selection| select_panel_target(current, selection),
+                )?
             };
             try_map_capability!(TextAnnotation, native, plot =>
                 annotation.validate_target(&plot).map(|()| plot.text_annotation(annotation)))
@@ -4780,66 +4723,15 @@ fn optional_panel_theme(value: &Bound<'_, PyAny>) -> PyResult<Option<core::Theme
     Ok(Some(value.extract::<PyRef<'_, PyTheme>>()?.native.clone()))
 }
 
-fn extract_pair(value: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {
-    value.extract()
-}
-
-fn extract_f64(value: &Bound<'_, PyAny>) -> PyResult<f64> {
-    value.extract()
+fn select_panel_target(
+    native: &NativePlot,
+    selection: &core::layout::PanelSelection,
+) -> PyResult<core::elements::ViewTarget> {
+    all_families!(call_configs, native, config =>
+        config.native.select_panels(selection).map_err(crate::native_error))
 }
 
 fn append_guide(native: NativePlot, guide: core::elements::GuideSpec) -> PyResult<NativePlot> {
     try_map_capability!(Guides, native, plot =>
         guide.validate_target(&plot).map(|()| plot.guide(guide)))
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "independent optional guide styling and targeting modifiers"
-)]
-fn guide_style(
-    mut guide: core::elements::GuideSpec,
-    color: Option<PyRef<'_, PyColor>>,
-    fill: Option<PyRef<'_, PyColor>>,
-    width: Option<&Bound<'_, PyAny>>,
-    pattern: Option<&Bound<'_, PyAny>>,
-    alpha: Option<&Bound<'_, PyAny>>,
-    range_effect: Option<&Bound<'_, PyAny>>,
-    facet: Option<&Bound<'_, PyAny>>,
-    target: Option<&Bound<'_, PyAny>>,
-) -> PyResult<core::elements::GuideSpec> {
-    if let Some(color) = color {
-        guide = guide.color(color.native);
-    }
-    if let Some(fill) = fill {
-        guide = guide.fill(fill.native);
-    }
-    if let Some(width) = width {
-        let width = crate::input::numeric_argument::<f32>(width)?;
-        guide = guide.width(width).map_err(crate::native_error)?;
-    }
-    if let Some(pattern) = pattern {
-        let pattern = pattern.extract::<&str>()?;
-        guide = guide.pattern(policy::line_pattern(pattern)?);
-    }
-    if let Some(alpha) = alpha {
-        let alpha = alpha.extract::<f64>()?;
-        guide = guide.alpha(alpha).map_err(crate::native_error)?;
-    }
-    if let Some(effect) = range_effect {
-        let effect = effect.extract::<&str>()?;
-        guide = guide.range_effect(match effect {
-            "exclude" => core::elements::GuideRangeEffect::Exclude,
-            "include" => core::elements::GuideRangeEffect::Include,
-            other => {
-                return Err(PyValueError::new_err(format!(
-                    "guide range_effect must be 'exclude' or 'include'; got {other:?}"
-                )));
-            }
-        });
-    }
-    if let Some(destination) = values::object_model::extract_view_target(facet, target)? {
-        guide = guide.target(destination);
-    }
-    Ok(guide)
 }

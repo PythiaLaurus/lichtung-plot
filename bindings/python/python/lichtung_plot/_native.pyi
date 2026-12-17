@@ -5074,14 +5074,14 @@ class PlotTextAnnotation:
     def __new__(
         cls, position: TextPosition, text: _Text, *,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> PlotTextAnnotation: ...
     @property
     def position(self) -> TextPosition: ...
     def get_text(self) -> Text: ...
-    def get_target(self) -> FacetCell | Literal["all"] | tuple[PanelPath, ...] | None: ...
+    def get_target(self) -> FacetCell | Literal["all"] | tuple[PanelPath, ...] | PanelSelection | None: ...
     def facet(self, cell: _FacetAddress) -> PlotTextAnnotation: ...
-    def target(self, target: Literal["all"] | PanelPath | Sequence[PanelPath]) -> PlotTextAnnotation: ...
+    def target(self, target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath]) -> PlotTextAnnotation: ...
 
 @final
 class HeatmapNullRowAnnotation:
@@ -7322,7 +7322,7 @@ class _PlotOwner:
         prepare: Callable[[], Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement],
         *,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
         split: object | None = None,
         split_row: object | None = None,
         split_column: object | None = None,
@@ -7344,7 +7344,7 @@ class _PlotOwner:
         other: _PlotOwner,
         *,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
         split: object | None = None,
         split_row: object | None = None,
         split_column: object | None = None,
@@ -7809,14 +7809,14 @@ class _PlotOwner:
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_vertical(
         self, x: float, color: Color | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_segment(
         self, x_start: float, y_start: float, x_end: float, y_end: float,
@@ -7824,7 +7824,7 @@ class _PlotOwner:
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_line(
         self,
@@ -7839,7 +7839,7 @@ class _PlotOwner:
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_x_band(
         self,
@@ -7852,7 +7852,7 @@ class _PlotOwner:
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_y_band(
         self,
@@ -7865,7 +7865,7 @@ class _PlotOwner:
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def text_annotation(
         self, position: TextPosition | PlotTextAnnotation, text: _Text, style: object, layout: object, unset: object,
@@ -8183,6 +8183,73 @@ class _FacetedOwner:
         self, theme: Theme | None, *,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+    ) -> None: ...
+    def guide_horizontal(
+        self, y: float, color: Color | None, width: float | None, pattern: _LinePattern | None,
+        alpha: float | None = None,
+        range_effect: Literal["exclude", "include"] | None = None,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+    ) -> None: ...
+    def guide_vertical(
+        self, x: float, color: Color | None, width: float | None, pattern: _LinePattern | None,
+        alpha: float | None = None,
+        range_effect: Literal["exclude", "include"] | None = None,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+    ) -> None: ...
+    def guide_segment(
+        self, x_start: float, y_start: float, x_end: float, y_end: float,
+        color: Color | None, width: float | None, pattern: _LinePattern | None,
+        alpha: float | None = None,
+        range_effect: Literal["exclude", "include"] | None = None,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+    ) -> None: ...
+    def guide_line(
+        self,
+        anchor: tuple[float, float],
+        second: tuple[float, float] | None,
+        slope: float | None,
+        direction: tuple[float, float] | None,
+        space: Literal["data", "projected"] | None,
+        color: Color | None,
+        width: float | None,
+        pattern: _LinePattern | None,
+        alpha: float | None = None,
+        range_effect: Literal["exclude", "include"] | None = None,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+    ) -> None: ...
+    def guide_x_band(
+        self,
+        lower: float,
+        upper: float,
+        fill: Color | None,
+        color: Color | None,
+        width: float | None,
+        pattern: _LinePattern | None,
+        alpha: float | None = None,
+        range_effect: Literal["exclude", "include"] | None = None,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+    ) -> None: ...
+    def guide_y_band(
+        self,
+        lower: float,
+        upper: float,
+        fill: Color | None,
+        color: Color | None,
+        width: float | None,
+        pattern: _LinePattern | None,
+        alpha: float | None = None,
+        range_effect: Literal["exclude", "include"] | None = None,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+    ) -> None: ...
+    def text_annotation(
+        self, position: TextPosition | PlotTextAnnotation, text: _Text, style: object, layout: object,
+        unset: object, facet: object, target: object,
     ) -> None: ...
     def select_panels(
         self, *, row: _FacetLevel | None = None,

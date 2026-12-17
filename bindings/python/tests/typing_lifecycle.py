@@ -200,9 +200,12 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     canvas.panel(0, 1, text, fit="cover")  # type: ignore[call-overload]
     assert_type(canvas.get_column_header(0), Text | None)
     note = PlotTextAnnotation(TextPosition.corner("top_left"), text, facet="B")
-    assert_type(note.get_target(), FacetCell | Literal["all"] | tuple[PanelPath, ...] | None)
+    assert_type(note.get_target(), FacetCell | Literal["all"] | tuple[PanelPath, ...] | PanelSelection | None)
     assert_type(note.facet("all"), PlotTextAnnotation)
     assert_type(note.target("all"), PlotTextAnnotation)
+    selection_probe = sc.select_panels()
+    assert_type(note.target(selection_probe), PlotTextAnnotation)
+    assert_type(PlotTextAnnotation(TextPosition.corner("top_left"), text, target=selection_probe), PlotTextAnnotation)
     assert_type(sc.text_annotation(note), Scatter)
     assert_type(sc.text_annotation(TextPosition.corner("top_left"), text, facet="B"), Scatter)
     assert_type(
@@ -214,6 +217,8 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     sc.text_annotation(note, facet="B")  # type: ignore[call-overload]
     assert_type(sc.guide_horizontal(0.0, target=PanelPath.root().facet("B")), Scatter)
     assert_type(sc.guide_vertical(0.0, target="all"), Scatter)
+    assert_type(sc.guide_vertical(0.0, target=selection_probe), Scatter)
+    assert_type(sc.text_annotation(TextPosition.corner("top_left"), text, target=selection_probe), Scatter)
     assert_type(
         sc.guide_segment(0.0, 0.0, 1.0, 1.0, target=[PanelPath.root().facet("B")]), Scatter,
     )
@@ -968,6 +973,10 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(faceted.axis_in("right", facet="B", major=[(1.0, "x")]), Faceted)
     assert_type(faceted.facet_scales("free_y"), Faceted)
     assert_type(faceted.facet_order(rows=["B"], columns=["A"]), Faceted)
+    assert_type(faceted.text_annotation(TextPosition.axes(0.5, 0.5), "note", target=selection), Faceted)
+    assert_type(faceted.guide_vertical(1.0, target=selection), Faceted)
+    assert_type(faceted.guide_horizontal(1.0, target="all"), Faceted)
+    assert_type(faceted.guide_x_band(0.0, 1.0, target=selection), Faceted)
     assert_type(PanelPath.root().facet("A"), PanelPath)
     ref = faceted.element_ref(panel=PanelPath.root().facet("A"))
     assert_type(ref, ElementRef)

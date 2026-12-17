@@ -1588,7 +1588,7 @@ pub(crate) fn extract_view_target(
 ) -> PyResult<Option<ViewTarget>> {
     extract_view_target_with_selection(facet, target, |_| {
         Err(PyTypeError::new_err(
-            "target=layout.PanelSelection is only supported by theme_in and axis_in",
+            "target=layout.PanelSelection is only supported by theme_in, axis_in, text_annotation and guide_* methods",
         ))
     })
 }
