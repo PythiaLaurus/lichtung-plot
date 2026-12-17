@@ -277,7 +277,7 @@ pub(crate) fn panel_host_named(
     layout_panel: bool,
 ) -> crate::Result<PlotDescription> {
     let element = matches!(&snapshot, ElementSnapshot::Element(_));
-    let mut host = crate::Drawing::new().into_description();
+    let mut host = PlotDescription::training_host();
     let mut content = snapshot.into_added_layer_content(0)?;
     // Relocation strips attachment metadata. Restore the name only on
     // the declaration exposed by this panel, never on a training wrapper.

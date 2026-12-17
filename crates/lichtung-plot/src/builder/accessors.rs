@@ -33,8 +33,13 @@ impl PlotDescription {
         self.payload.theme.as_deref()
     }
 
+    /// Local choice before the Publication fallback, only for a parentless plot.
+    pub(crate) fn standalone_theme_spec(&self) -> Option<&crate::Theme> {
+        self.theme_spec().or(self.payload.default_theme.as_deref())
+    }
+
     pub(crate) fn resolve_theme(&self) -> Result<crate::theme::ResolvedTheme, Error> {
-        let mut theme = match self.theme_spec().or(self.payload.default_theme.as_deref()) {
+        let mut theme = match self.standalone_theme_spec() {
             Some(theme) => theme.resolve(),
             None => crate::theme::Theme::publication().resolve(),
         }?;
