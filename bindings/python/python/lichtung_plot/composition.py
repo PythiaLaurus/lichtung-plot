@@ -38,13 +38,14 @@ if _TYPE_CHECKING:
         Path2D as _Path2D,
         Polygon as _Polygon,
     )
-    _Source: _TypeAlias = (
+    _PlacementSource: _TypeAlias = (
         _Canvas | _Plot | _Output | Composite | ImageAsset | _Text | _TextPanel | _Axis | _Ticks
         | _Legend | _LegendGroup | _LegendEntry | _LegendSymbol
         | _Layer | _Element | _Path2D | _Polygon | _MultiPolygon | _Geometry2D
-        | _DrawnElement | _ElementRef
+        | _DrawnElement
         | str | _PathLike[str] | _PathLike[bytes]
     )
+    _Source: _TypeAlias = _PlacementSource | _ElementRef
     _CompositionInput: _TypeAlias = _Source | Placement | _Sequence[Placement]
 
 _Slot: _TypeAlias = tuple[int, int] | _RectRef

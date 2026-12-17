@@ -150,16 +150,10 @@ def _is_set(value: object) -> bool:
     return value is not _UNSET
 
 if TYPE_CHECKING:
-    from .composition import _AxisInput, _CompositionInput, _ProjectionFrom
+    from .composition import _AxisInput, _CompositionInput, _PlacementSource, _ProjectionFrom
     from typing import Any
     from .text import TextSyntax
 
-    _PlacementSource: TypeAlias = (
-        "Plot | Canvas | Output | Composite | ImageAsset | Text | TextPanel"
-        " | Axis | Ticks | Legend | LegendGroup | LegendEntry | LegendSymbol"
-        " | Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D"
-        " | DrawnElement | str | PathLike[str] | PathLike[bytes]"
-    )
     _RailComponent: TypeAlias = (
         GridLines | Axis | Ticks | Element | Text | TextPanel | Legend | LegendGroup
         | LegendEntry | LegendSymbol | Path2D | Polygon | MultiPolygon | Geometry2D
