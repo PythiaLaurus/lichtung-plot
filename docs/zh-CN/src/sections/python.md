@@ -224,13 +224,15 @@ symbol=None)` 与 `.replace(target, item)` 沿用同一原生声明与验证，�
 沿原生单条目／无标签符号指南面板放置，不构造伪组或隐式标签，并拒绝图片选项。
 `composition.Placement` 与 `compose` 同样直接接受 `Legend`、
 `LegendGroup`（含色条）、`LegendEntry` 与 `LegendSymbol`，独立手写组支持
-Canvas 预留槽放置。自动路由（`Legend.shared()` 与
-`Legend.from_panel(path)`）通过 `Placement`、`compose`、`Output.compose`
-与 `Composite.compose` 按原生规范拥有者、根 Shared 限定、Marginal／插图、
-重排与回调释放规则复制基图冻结后的有效图例；链式复制按有效图例累积（如
-2→3→4），且不重跑回调。扁平 `ImageAsset` 基图与可编辑
-`Canvas.panel(Placement(...))`／`panel_placement` 仍拒绝自动路由；配方
-拒绝手写或路由指南放置。
+Canvas 预留槽放置。可编辑 Canvas 上的自动路由（`Legend.shared()` 与
+`Legend.from_panel(path)`）通过 `Canvas.panel(Placement(...))`（含 `at`、`box`
+与预留 `slot`）及 `at=`／`box=` 简写移动整份有效实时图例，释放原自动位置并
+保留真实主题、文字角色、科学域与回调根；重复声明在科学准备前失败，移除或替换
+仍被路由引用的源会原子拒绝，替换或移除目标则恢复自动放置。冻结基图上的
+`Placement`、`compose`、`Output.compose` 与 `Composite.compose` 按原生规范
+拥有者、根 Shared 限定、Marginal／插图、重排与回调释放规则复制基图冻结后的有效
+图例；链式复制按有效图例累积（如 2→3→4），且不重跑回调。扁平 `ImageAsset`
+基图仍拒绝自动路由；配方拒绝手写或路由图例放置。
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center",
 key_size="native")` 直接接收 `composition.ImageAsset`，不构造中间图也不隐式读取路径。
 `fit` 与 `position` 沿用固定图片的 `ObjectFit`／`PositionInput` 规则；`key_size`

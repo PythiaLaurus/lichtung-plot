@@ -94,6 +94,20 @@ captures only the selector. The source retains its callbacks through the
 ordinary Canvas placement and operation snapshot, including during
 reentrant edits. Replacing a destination does not retire the source.
 
+Editable Python Canvas placements also move these live guides: pass the route
+to `Canvas.panel(Placement(...))` or `panel_placement` (including `at`, `box`
+and reserved `slot` targets), or use the `Canvas.panel(route, at=... | box=...,
+name=...)` shorthand. The declaration has one destination; `at` uses the
+natural or configured dimensions and anchor, while `box` and borrowed slots
+reflow the guide unless `fit` is explicit. The source's automatic slot is
+released before sizing, one effective guide is measured and painted using the
+source's theme, text roles and domains, and the source keeps its callbacks.
+Duplicate claims fail before scientific preparation; removing or replacing a
+source still claimed by a route rejects atomically; replacing or removing the
+destination restores the source's automatic placement, and removing source and
+route together succeeds atomically. `Legend.source` and `free_panels()` expose
+canonical readback for reattachment and replacement.
+
 `Legend.groups(groups)` accepts a nonempty ordered sequence of
 `LegendGroup` values and uses the native multi-group rules below. The
 read-only `Legend.source` property mirrors `Legend::source` without
@@ -447,12 +461,12 @@ child paths and actual Marginal subregions) as callback-free frozen legends
 with normal native guide measurement and fit reflow; original outputs remain
 unchanged and callbacks do not rerun. Non-Plot owners, forged or missing
 subregions, absent or hidden legends and missing root Shared guides fail
-explicitly. Editable Rust Canvas placements move the guide instead of copying
-it. Recipes reject authored guide placements. Python final composition mirrors
-this copy through `Placement`, `compose`, `Output.compose` and
-`Composite.compose`, including chained effective copies without callback
-reruns; flat image bases and Python editable Canvas reserved-slot placement still
-reject automatic routes.
+explicitly. Editable Rust and Python Canvas placements move the live guide
+instead of copying it, including Python `at`, `box` and reserved `slot`
+targets. Recipes reject authored and routed guide placements. Python final
+composition mirrors this copy through `Placement`, `compose`,
+`Output.compose` and `Composite.compose`, including chained effective copies
+without callback reruns; flat image bases still reject automatic routes.
 
 Python `Canvas.panel` accepts the same `guides.LegendEntry` and bare
 `guides.LegendSymbol` values directly in positional, `plot=`, named, spanned,

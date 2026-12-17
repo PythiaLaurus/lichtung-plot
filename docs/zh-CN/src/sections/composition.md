@@ -314,12 +314,14 @@ plate = out.compose([
 拥有者路径解析嵌套 Canvas 网格与自由板，涵盖向下跨层路由源、重复挂载、
 静态插图子面板以及实际 Marginal 区域（选中其所属 Plot 的图例），并拒绝
 非 Plot 拥有者、伪造子路径以及缺失或隐藏的图例。新放置复用原生指南测量与
-`fit` 重排，在硬性适配失败时报错。可编辑 Canvas 的 `panel_placement` 仍
-拒绝这些路由（请改用 Canvas 面板路由）；配方拒绝手写指南放置。Python 最终
-合成也通过 `Placement`、`compose`、`Output.compose` 与
-`Composite.compose` 提供同样的冻结复制，包括链式合成累积有效图例（如
-2→3→4）且不重跑格式器或构建回调；扁平 `ImageAsset` 基图与可编辑
-`Canvas.panel(Placement(...))` 预留槽入口仍拒绝自动路由。
+`fit` 重排，在硬性适配失败时报错。在可编辑 Rust Canvas 上，`panel_at`、
+`panel_placement` 与 `Placement::at/boxed/in_slot` 改为移动实时图例而非复制，
+释放源自动位置并保留其主题、文字角色、回调与科学域。Python 通过可编辑
+`Canvas.panel(Placement(...))`（`at`、`box`、预留 `slot`）及 `at=`／`box=`
+简写执行同样的实时移动；冻结基图上的 Python 合成通过 `Placement`、`compose`、
+`Output.compose` 与 `Composite.compose` 提供同样的复制，包括链式合成累积有效
+图例（如 2→3→4）且不重跑格式器或构建回调。扁平 `ImageAsset` 基图仍拒绝自动
+路由；配方拒绝手写或路由图例放置。
 
 ```python
 from lichtung_plot import Color

@@ -388,13 +388,16 @@ route sources, repeated mounts, static inset children and actual Marginal
 regions selecting their owning Plot's legend, and rejects non-Plot owners,
 forged subpaths, and absent or hidden legends. The new
 placement reflows through native guide measurement/fit and fails on hard fit
-misses. Editable Canvas `panel_placement` still rejects these routes (use
-Canvas routing); recipes reject authored guide placements. Python final
-composition mirrors this copy through `Placement`, `compose`,
-`Output.compose` and `Composite.compose`, including chained copies that
-accumulate effective occurrences (for example 2→3→4) without rerunning
-formatters or build callbacks; flat `ImageAsset` bases and editable
-`Canvas.panel(Placement(...))` reserved slots still reject automatic routes.
+misses. On an editable Rust Canvas, `panel_at`, `panel_placement` and
+`Placement::at/boxed/in_slot` move the live guide instead of copying it,
+releasing the source's automatic position and retaining its theme, text roles,
+callbacks and domains. Python uses the same live move through editable
+`Canvas.panel(Placement(...))` (`at`, `box`, reserved `slot`) and the
+`at=`/`box=` shorthands; frozen Python composition mirrors the copy through
+`Placement`, `compose`, `Output.compose` and `Composite.compose`, including
+chained copies that accumulate effective occurrences (for example 2→3→4)
+without rerunning formatters or build callbacks. Flat `ImageAsset` bases still
+reject automatic routes; recipes reject authored or routed guide placements.
 
 ```python
 from lichtung_plot import Color

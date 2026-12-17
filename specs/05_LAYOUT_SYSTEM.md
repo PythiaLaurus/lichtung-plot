@@ -2560,7 +2560,11 @@ native content, including spans, named fills and replacements. Reject
 image options even at their defaults. A multi-group panel prepares its
 sections in declaration order and keeps each section's callback roots at
 its anchor until replacement. Use `out.text_metrics(target, panel=path)`
-for a frozen panel query.
+for a frozen panel query. Editable Canvas placement free items also accept
+these routes through `Canvas.panel(Placement(...))` and the `at=`/`box=`
+shorthands; `Legend.shared()` and `Legend.from_panel(path)` move the live
+whole effective guide by the native placement rules below rather than copying
+it, while authored groups retain their standalone behavior.
 
 Rust also accepts an owned or borrowed
 [`guides::Legend::shared()`](08_GUIDE_SYSTEM.md#placing-the-shared-legend)
@@ -4553,13 +4557,15 @@ child paths, and actual Marginal Joint, Top or Right subregions; non-Plot
 owners, forged or missing subregions, hidden or absent PerPlot legends, and
 bases without an effective root Shared legend fail explicitly. The copied
 legend uses native `GuidePanel` measurement, text census, box/fit reflow and
-frozen drawing without changing the base output. On an editable Rust Canvas,
-`panel_at` and `panel_placement` instead [move the live guide](08_GUIDE_SYSTEM.md#placing-a-perplot-legend).
-Portable recipes explicitly reject authored guide placements. Python final
-composition mirrors this frozen-Output copy through `Placement`, `compose`,
-`Output.compose` and `Composite.compose`, including chained copies that
-accumulate effective occurrences without rerunning callbacks; flat image bases
-and Python editable Canvas reserved-slot placements still reject automatic routes.
+frozen drawing without changing the base output. On an editable Canvas, Rust
+`panel_at` and `panel_placement` and Python `Canvas.panel(Placement(...))` /
+`panel_placement` (`at`, `box`, reserved `slot`) instead [move the live
+guide](08_GUIDE_SYSTEM.md#placing-a-perplot-legend). Portable recipes explicitly
+reject authored and routed guide placements. Python final composition mirrors
+this frozen-Output copy through `Placement`, `compose`, `Output.compose` and
+`Composite.compose`, including chained copies that accumulate effective
+occurrences without rerunning callbacks; flat image bases still reject automatic
+routes.
 
 `CompositionSource`, `Placement`, `compose` and receiver compose also accept
 owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`,

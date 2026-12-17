@@ -823,12 +823,27 @@ Place each legend once. Replacing a source updates the next render;
 replacing a route restores the usual placement. Previously rendered
 outputs keep their original legends.
 
+On an editable Canvas, the same routes are live placements too:
+`page.panel(Legend.from_panel("profile"), at=..., name=...)`,
+`page.panel(Legend.shared(), box=..., name=...)` and
+`page.panel(Placement(Legend.shared(), slot=RectRef.slot(...)), name=...)`
+move the whole effective guide to that free target instead of leaving or
+copying it. `at` keeps natural or configured dimensions and anchor; `box` and
+reserved `slot` reflow the guide unless `fit` is explicit. The source keeps
+its theme, text roles, callbacks and domains, while its original automatic or
+grid position is released. Duplicate claims fail before scientific preparation;
+removing or replacing a source still claimed by a route rejects atomically;
+replacing or removing the destination restores the source's automatic
+placement, and removing source and route together is atomic. `Legend.source`
+and `free_panels()` read back the canonical declaration for reattachment.
+
 On a frozen native `Output`, `Placement(Legend.from_panel(...), ...)` /
 `Placement(Legend.shared(), ...)`, `compose`, `output.compose` and
 `composite.compose` copy the effective legend into the new output without
 rerunning callbacks; chained copies accumulate occurrences (for example
-2→3→4). Flat `ImageAsset` bases and editable `Canvas.panel(Placement(...))`
-reserved slots still reject automatic routes; use Canvas panel routing there.
+2→3→4). Flat `ImageAsset` bases still reject automatic routes; on an editable
+Canvas, placement moves the live guide instead of copying it. Portable recipes
+reject authored or routed guide placements.
 
 ## Independent legend panels
 
