@@ -200,6 +200,27 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
     })
 }
 
+/// Snapshot one native Python content value directly as its composition source
+/// and callback roots, without hosting it as canvas panel content.
+pub(super) fn capture_source(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(CompositionSource, CallbackRoots, CallbackRoots)> {
+    let py = value.py();
+    let captured = capture(value)?;
+    let source = match captured.input {
+        Input::Native(source) => source,
+        Input::Path(path) => callbacks::with_operation(
+            py,
+            Vec::new(),
+            None,
+            lichtung_plot::operation::OperationOptions::default(),
+            move |operation| ImageAsset::from_path_with_operation(path, operation),
+        )?
+        .into(),
+    };
+    Ok((source, captured.roots, captured.projection_roots))
+}
+
 pub(crate) fn recipe_binding_split_pins(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<(CallbackRoots, CallbackRoots)> {

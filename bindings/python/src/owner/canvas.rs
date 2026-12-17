@@ -5,6 +5,7 @@ use std::sync::Arc;
 use crate::operation::{self, PyCancelToken};
 use lichtung_plot::operation::OperationOptions;
 use lichtung_plot::{
+    composition::CompositionSource,
     elements::{ElementEditField, ElementRef, ElementRole, LayerSlot},
     layout::{
         FreePanelTarget, LayoutRect, PanelContent, PanelOrder, PanelPath, PanelPlacement,
@@ -810,6 +811,101 @@ impl PyCanvasOwner {
             new_supplier_projection_roots,
         ));
         result
+    }
+
+    fn clone_free_supplier_projection_roots(
+        slf: &Bound<'_, Self>,
+        canonical: &PanelPath,
+    ) -> PyResult<CallbackRoots> {
+        let py = slf.py();
+        let owner = slf.try_borrow()?;
+        let mut count = 0usize;
+        for panel in &owner.roots {
+            if matches!(&panel.anchor, PanelAnchor::Free(existing) if existing == canonical) {
+                count = count
+                    .checked_add(panel.supplier_projection_roots.len())
+                    .ok_or_else(|| {
+                        PyMemoryError::new_err("callback root count overflows storage")
+                    })?;
+            }
+        }
+        let mut roots = Vec::new();
+        roots
+            .try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for panel in &owner.roots {
+            if matches!(&panel.anchor, PanelAnchor::Free(existing) if existing == canonical) {
+                roots.extend(
+                    panel
+                        .supplier_projection_roots
+                        .iter()
+                        .map(|root| root.clone_ref(py)),
+                );
+            }
+        }
+        Ok(roots)
+    }
+
+    fn replace_free_placement_source(
+        slf: &Bound<'_, Self>,
+        expected: Arc<Canvas>,
+        path: PanelPath,
+        source: CompositionSource,
+        roots: CallbackRoots,
+        projection_roots: CallbackRoots,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let lookup = path.clone();
+        let candidate = Arc::new(
+            expected
+                .as_ref()
+                .clone()
+                .replace_free_placement_source(path, source)
+                .map_err(crate::native_error)?,
+        );
+        let canonical = candidate.free_panel_path(lookup).ok_or_else(|| {
+            PyRuntimeError::new_err(
+                "canvas free-panel identity could not be resolved for callback roots",
+            )
+        })?;
+        let placement = candidate.free_panel_placement(&canonical).ok_or_else(|| {
+            PyRuntimeError::new_err(
+                "canvas free-panel placement identity could not be resolved for callback roots",
+            )
+        })?;
+        let required_ids = placement
+            .external_projection_transform_ids()
+            .map_err(crate::native_error)?;
+        let mut required = std::collections::HashSet::new();
+        required
+            .try_reserve(required_ids.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        required.extend(required_ids);
+        let old_supplier = Self::clone_free_supplier_projection_roots(slf, &canonical)?;
+        let old_identities = callbacks::projection_root_identities(py, &old_supplier)?;
+        if required
+            .iter()
+            .any(|identity| !old_identities.contains(identity))
+        {
+            return Err(crate::data_error(
+                "replacing free placement content requires an external projection supplier callback that is no longer retained; pass a complete Placement replacement to retain the required supplier transforms",
+            ));
+        }
+        let supplier_projection_roots =
+            callbacks::retain_projection_roots(py, old_supplier, required)?;
+        Self::commit_free_replacement(
+            slf,
+            expected,
+            &canonical,
+            candidate,
+            RootCapture {
+                scoped: Vec::new(),
+                roots,
+                projection_roots,
+            },
+            supplier_projection_roots,
+            false,
+        )
     }
 
     fn replace_free_content(
@@ -1736,6 +1832,18 @@ impl PyCanvasOwner {
         let py = slf.py();
         let expected = Self::current_native(slf)?;
         let path = free_panel_path_selector(path)?;
+        if expected.free_panel_placement(path.clone()).is_some() {
+            let (native, roots, projection_roots) = plot.try_borrow()?.snapshot_split(py)?;
+            let source = all_families!(call_configs, native.as_ref(), config => CompositionSource::from(&config.native));
+            return Self::replace_free_placement_source(
+                slf,
+                expected,
+                path,
+                source,
+                roots,
+                projection_roots,
+            );
+        }
         let (plot, roots) = plot.try_borrow()?.snapshot_embed(py)?;
         let content = all_families!(call_configs, plot.as_ref(), config => PanelContent::from(&config.native));
         Self::replace_free_content(slf, expected, &path, content, roots)
@@ -1747,8 +1855,21 @@ impl PyCanvasOwner {
         path: &Bound<'_, PyAny>,
         canvas: &Bound<'_, Self>,
     ) -> PyResult<()> {
+        let py = slf.py();
         let expected = Self::current_native(slf)?;
         let path = free_panel_path_selector(path)?;
+        if expected.free_panel_placement(path.clone()).is_some() {
+            let (native, roots, projection_roots) = canvas.try_borrow()?.snapshot_split(py)?;
+            let source: CompositionSource = native.as_ref().into();
+            return Self::replace_free_placement_source(
+                slf,
+                expected,
+                path,
+                source,
+                roots,
+                projection_roots,
+            );
+        }
         let (content, roots) = Self::capture_nested_canvas(slf.py(), canvas)?;
         Self::replace_free_content(slf, expected, &path, content, roots)
     }
@@ -1761,6 +1882,17 @@ impl PyCanvasOwner {
     ) -> PyResult<()> {
         let expected = Self::current_native(slf)?;
         let path = free_panel_path_selector(path)?;
+        if expected.free_panel_placement(path.clone()).is_some() {
+            let (source, roots, projection_roots) = super::composition::capture_source(content)?;
+            return Self::replace_free_placement_source(
+                slf,
+                expected,
+                path,
+                source,
+                roots,
+                projection_roots,
+            );
+        }
         let (content, roots) = native_panel_content(slf.py(), content)?;
         Self::replace_free_content(
             slf,
@@ -1819,6 +1951,17 @@ impl PyCanvasOwner {
         let py = slf.py();
         let expected = Self::current_native(slf)?;
         let path = free_panel_path_selector(path)?;
+        if expected.free_panel_placement(path.clone()).is_some() {
+            let (source, roots, projection_roots) = super::composition::capture_source(source)?;
+            return Self::replace_free_placement_source(
+                slf,
+                expected,
+                path,
+                source,
+                roots,
+                projection_roots,
+            );
+        }
         let center = PyString::new(py, "center");
         let image = values::composition::panel_image(
             source,

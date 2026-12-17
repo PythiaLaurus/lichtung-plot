@@ -127,6 +127,24 @@ pub(crate) fn retain_frozen_projection_roots(
     retain_projection_roots(py, roots, output.projection_transform_ids().cloned())
 }
 
+/// Collect the custom projection identities currently retained by callback roots.
+pub(crate) fn projection_root_identities(
+    py: Python<'_>,
+    roots: &[Py<CallbackHolder>],
+) -> PyResult<std::collections::HashSet<core::coordinates::ProjectionTransformId>> {
+    let mut identities = std::collections::HashSet::new();
+    identities
+        .try_reserve(roots.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for root in roots {
+        let identity = root.try_borrow(py)?.projection_identity();
+        if let Some(identity) = identity {
+            identities.insert(identity);
+        }
+    }
+    Ok(identities)
+}
+
 /// Retain only roots whose custom projection identity is in `wanted`.
 pub(crate) fn retain_projection_roots(
     py: Python<'_>,

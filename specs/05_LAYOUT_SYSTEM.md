@@ -3061,7 +3061,14 @@ old element references. Callback roots synchronize by
 canonical owner path, so successful remove/replace retires only affected roots
 while untouched siblings, copies and previously frozen outputs keep independent
 roots; reentrant iterable or conversion failures preserve their exceptions and
-any valid inner edits. A bare Python
+any valid inner edits. Placement content replacement resolves the destination
+before converting native `CompositionSource` content, retains only the external
+projection supplier roots still required by the replacement (comparing transform
+identities as a set), and explicitly rejects a newly required released supplier
+transform with guidance to pass a complete `Placement` replacement instead of
+silently dropping roots; complete placement replacement swaps source,
+projection and roots while preserving canonical identity, and LayoutRect content
+replacement keeps its original path and rectangle. A bare Python
 four-tuple `(left, top, width, height)` is fractional; `LayoutRect` values retain
 their explicit fraction or fixed-CSS-pixel kind and expose `left`, `top`,
 `width`, `height`, `is_fraction`, `is_pixels` and equality. `free_panels()`
