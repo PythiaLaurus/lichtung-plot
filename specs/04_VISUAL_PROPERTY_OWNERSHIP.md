@@ -134,6 +134,8 @@ One common transform and actual logical/ink footprint serve measurement and outp
 A mounted note reads its stored TextPosition through `Element::get_at()`, never
 the measured placement, ink bounds or `.at`/`PlacePoint`/`BoxTarget` anchors. The
 authored note layer carries no scientific observation rows or synthetic source IDs.
+Its `panel_annotation(index)` target follows annotation declaration order,
+independent of the Added layer slot or paint order after `move_elements`.
 
 HeatmapNullRowAnnotation retains Text independently of its semantic row key.
 Local exact appearance replaces the selected missing-fill contrast role; omission
@@ -226,11 +228,19 @@ LinePattern. Its consuming edits are `color(value)`, `width(value)` and
 `pattern(value)`, with paired `get_color()`, `get_width()` and `get_pattern()`
 readers retaining their const-call capability. Edits validate the complete style;
 its geometry remains owned by GuideSpec.
-GuideSpec owns a horizontal, vertical or segment geometry and three independent
-optional visual overrides. The geometry constructors need no paint. `style`
-supplies a complete GuideStyle, while color, width and pattern can be overridden
-separately. Omitted fields use the effective owner's estimate-reference stroke
-when preparing the scene; the getters retain explicit presence.
+GuideSpec owns a horizontal, vertical, segment, infinite-line or band geometry
+and independent optional paint/alpha/range/facet fields. The geometry
+constructors need no paint. `style` supplies a complete GuideStyle, while color,
+width, pattern, fill and alpha can be overridden separately. Omitted fields use
+the effective receiver's estimate-reference stroke when preparing the scene; the
+getters retain explicit presence.
+A mounted guide declaration in an Added single-element layer retains that
+GuideSpec exactly through readback and re-adding. Readback/properties expose its
+explicit fields; edits update the native guide fields without freezing omitted
+receiver paint. The receiver's axes and theme supply projection and missing
+paint, while explicit overrides, range policy and the original raw facet key
+stay with the declaration. Guide layers carry no scientific observation rows;
+guide picks report no source rows or member keys.
 
 An ordinary Line `PointLayer` has independent data and optional exact color, alpha
 and radius. Automatic marks use MarkTheme supplemental radius/alpha and stable

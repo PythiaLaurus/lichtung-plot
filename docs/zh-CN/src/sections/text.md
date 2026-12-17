@@ -442,14 +442,19 @@ Presentation MathML 时也可以在根元素写 `<math dir="rtl">`。
 ### 复用图内文字声明
 
 面板标注是真实的 `Element` 声明，不是已绘字形的快照。从它所属的附加层读回后，
-`get_at()` 返回原始作者设定的 `TextPosition`，保留数据、面板比例或整图比例参照。
-它不会从墨迹或包围盒推断位置；没有作者 `TextPosition` 的元素（包括普通的
-`.at(...)` 布局锚点）返回 `None`。标注层不添加观测行，同次拾取也不报告来源行。
+`get_at()` 返回原始作者设定的 `TextPosition`（数据、面板比例或整图比例参照），
+不从墨迹或包围盒猜位置；没有作者 `TextPosition` 的元素返回 `None`。标注层不添加
+观测行，同次拾取也不报告来源行或成员键。
+
+`TextTarget.panel_annotation(index)` 始终按标注声明次序编号，不按附加层槽号或当前
+画序。下例在两条标注之间加入一条参考线，留下稀疏槽位；随后把第二条标注移到主层之前
+改变画序，但两个编号都不变。
 
 ```python
-from lichtung_plot import Drawing, Element, scatter
+import lichtung_plot as lp
+from lichtung_plot import Drawing, scatter
 from lichtung_plot.coordinates import DataCoordinate
-from lichtung_plot.elements import ElementRole
+from lichtung_plot.elements import ElementRole, LayerSlot
 from lichtung_plot.text import TextCoordinate, TextPosition, TextTarget
 
 position = TextPosition.coordinates(
@@ -457,22 +462,31 @@ position = TextPosition.coordinates(
     y=TextCoordinate.data_area_fraction(0.75),
 )
 plot = scatter(x=[1, 2], y=[3, 4]).size(480, 320).text_annotation(position, "release")
-ref = plot.element_ref(parent=plot.element_ref(0), role=ElementRole.TEXT)
+plot.guide_horizontal(3.0)  # 附加槽 1；第二条标注占槽 2
+plot.text_annotation(TextPosition.corner("bottom_right"), "n = 2")
+first, second = plot.element_ref(0), plot.element_ref(2)
+ref = plot.element_ref(parent=first, role=ElementRole.TEXT)
 note = plot.read_element(ref)
-assert note.get_at() == position
-assert Element.text("placed").at((1, 2), transform="data").get_at() is None
+assert note.get_at() == position and type(note.get_at()) is TextPosition
 
 out = plot.render()
 assert out.text_metrics(ref) == out.text_metrics(TextTarget.element(ref)) == out.text_metrics(
     TextTarget.panel_annotation(0)
 )
+assert out.text_metrics(second) == out.text_metrics(TextTarget.panel_annotation(1))
+
+plot.move_elements(second, before=plot.element_ref(LayerSlot.PRIMARY))
+moved = plot.render_for_picking()
+assert moved.elements[0].role is ElementRole.TEXT
+assert moved.output.text_metrics(ref) == moved.output.text_metrics(TextTarget.panel_annotation(0))
+assert moved.output.text_metrics(second) == moved.output.text_metrics(TextTarget.panel_annotation(1))
 
 # 重新挂接会产生新声明身份，并在新宿主中重新度量。
 host = Drawing().size(480, 320).x_limits(0, 2).add(note)
-moved = host.element_ref(parent=host.element_ref(0), role=ElementRole.TEXT)
+moved_note = host.element_ref(parent=host.element_ref(0), role=ElementRole.TEXT)
 reused = host.render()
-assert reused.text_metrics(moved) == reused.text_metrics(TextTarget.panel_annotation(0))
-frozen = reused.drawn_element(moved)  # 同次冻结裁剪墨迹，不重新度量
+assert reused.text_metrics(moved_note) == reused.text_metrics(TextTarget.panel_annotation(0))
+frozen = reused.drawn_element(moved_note)  # 同次冻结裁剪墨迹，不重新度量
 ```
 
 冻结后的 `Output` 保留本次度量的文字和提取的墨迹；读回或重新挂接声明不会改写

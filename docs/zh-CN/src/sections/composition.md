@@ -577,6 +577,55 @@ assert small.project(12.5, 4.) == (8., 4.)
 两者都不能用科学层作移动锚点。移动保持身份；替换保留槽位、名称、
 位置与选项并给新子树新身份；删除则让所选子树退役。
 
+### 复用科学参考线声明
+
+沿用现有的 `guide_horizontal`、`guide_vertical`、`guide_segment`、`guide_line`、
+`guide_x_band` 和 `guide_y_band` 方法：每次调用都会追加一个 Added 单元素附层，
+其叶角色为 `REFERENCE_LINE` 或 `REFERENCE_BAND`。`facet=` 保存原始分面键，
+而不是行号或显示位置；参考线声明不创建观测行，拾取也不报告 `source_rows` 或成员键。
+
+下面的测定校准图把目标浓度窗口、可接受回收率范围、100% 标称回收率、标称标准浓度、
+线性预期以及中等标准的观测区间放在一起：
+
+```python
+import lichtung_plot as lp
+from lichtung_plot import Drawing
+from lichtung_plot.elements import ElementRole
+
+plot = lp.scatter(x=[0.5, 1.0, 2.0, 3.0], y=[18., 36., 71., 104.]).size(640, 420)
+plot.guide_x_band(1.5, 2.5, fill=lp.Color(40, 140, 100, alpha=0.18))
+plot.guide_horizontal(100., color=lp.Color(180, 60, 50), width=2., pattern="dashed")
+plot.guide_vertical(2., color=lp.Color(50, 90, 170))
+plot.guide_segment(1., 36., 2., 71., color=lp.Color(140, 80, 160))
+plot.guide_line((0.5, 18.), (3., 104.), color=lp.Color(90, 90, 90))
+plot.guide_y_band(90., 110., fill=lp.Color(220, 160, 60, alpha=0.12))
+
+band = plot.element_ref(0)
+line = plot.element_ref(1)
+band_leaf = plot.element_ref(parent=band)
+line_leaf = plot.element_ref(parent=line)
+assert plot.element_info(band_leaf).role is ElementRole.REFERENCE_BAND
+assert plot.element_info(line_leaf).role is ElementRole.REFERENCE_LINE
+declared = plot.read_element(line_leaf)
+assert declared.properties().line_width == 2.0 and declared.get_at() is None
+
+# 重挂到另一组轴范围后重新投影，而不是复制原图像坐标。
+host = Drawing().size(640, 420).x_limits(0., 4.).y_limits(0., 120.).add(declared)
+moved = host.element_ref(parent=host.element_ref(0))
+frame = host.render_for_picking()
+hit = frame.hit_test(*frame.project(1.0, 100.0))[0]
+assert hit.element.reference == moved and hit.element.source_rows is None
+
+# 移动声明会改变真实画序，不改变槽号或身份。
+def line_order(p):
+    return [e.layer_slot for e in p.render_for_picking().elements if e.role is ElementRole.REFERENCE_LINE]
+
+before = line_order(plot)
+plot.move_elements(line, after=plot.element_ref(3))
+assert line_order(plot) == [2, 3, 1, 4] != before
+assert not plot.render_for_picking().output.drawn_element(line_leaf).is_empty
+```
+
 ### 连同行编辑复用浮放图层
 
 要一并保留位置、投影选择和原行编辑，请在**编辑后**取得组件视图。
