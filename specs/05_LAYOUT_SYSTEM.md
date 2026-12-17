@@ -4104,10 +4104,8 @@ evaluations, direction, breaks, title, units, major/minor ticks, frozen
 re-projecting and re-measuring on the destination panel's own physical span
 (including unequal widths or heights). Neither the first nor any subsequent
 borrowed axis re-runs supplier locators, formatters, or `AxisScale::function`
-callbacks, adds extra layout feedback rounds, or allocates live borrow/picking
-capture state when no live borrowed axis references that channel. Ordinary
-`render()` builds no pick index and does not capture borrowed-axis pick tick
-values; those metadata are copied only for `render_for_picking()`, which emits
+callbacks or adds extra layout feedback rounds. Ordinary `render()` builds
+no pick index. Only `render_for_picking()` creates pick owners and emits
 `GuideHit::AxisTick(AxisTickHit)`
 at the destination panel's canonical anchor with the borrowed axis's scientific
 tick identity, lossless mathematical operands, exact temporal `AxisValue`s
@@ -4125,9 +4123,11 @@ explanations, mapping and pre-evaluated scaled coordinates, and temporal
 context). Panels without secondary declarations add no secondary copy, and
 repeated borrowed copies reuse that snapshot instead of recapturing or
 re-running supplier transform, formatter or locator callbacks. These frozen
-snapshots retain no supplier `AxisScale`, formatter, locator or other callbacks,
-picking slots or source tables, and capturing them adds no supplier callback
-execution; alongside them the projection metadata retains only the compact
+snapshots retain the selected scientific tick operands and original slots
+where filtering or reordering makes the drawing ordinal insufficient. They
+retain no supplier `AxisScale`, formatter, locator or other callbacks or
+source tables. Capturing them adds no supplier callback execution; alongside
+them the projection metadata retains only the compact
 prepared temporal bounds and ordered category/series metadata needed by typed
 `PlacePoint::project` resolution.
 
@@ -5479,6 +5479,36 @@ locator, old-table and superseded axis-override roots are released, and they
 propagate original callback exceptions without swallowing or cross-frame
 overwriting. A Composite used as content elsewhere has its complete final
 viewport.
+
+Rust `CompositionPlan::render_for_picking` (or
+`render_for_picking_with_operation`) returns a `PickFrame` whose `output()`
+is the complete composition from that preparation. Normal `compose` does
+not build a pick index. Native sources contribute owners from their accepted
+drawing calls, with no second layout, scientific callback or font selection.
+`PickedElement::placement_index()` and `Hit::placement_index()` are `None`
+for the base and `Some(i)` for the zero-based placement in declaration order
+across steps, counting even empty and non-pickable sources. An existing
+Composite supplied as the base consumes no new indices. Panel paths remain
+local to the actual source. Hit order follows the closed paint cuts and
+stable insertion order used by publication, not the declaration indices.
+
+The frame maps ink and clips through each fitted object and frame, its
+boundary scope and its own accepted viewport. Expansion moves hits and bounds
+into final output coordinates. `PickFrame::project` and `unproject` (including
+their panel-specific forms) use only the original base projections with that
+same output translation. Previously sealed images, whole Outputs and
+Composites can occlude by their actual alpha but do not recover observation
+owners. Explicit `DrawnElement` fragments and base `ElementRef` shorthand
+retain the selected declaration and any member ranges recorded for it;
+a capture with only whole-object identity contributes only that identity.
+No neighbouring declaration, matching coordinate, pixel or SVG identifier
+supplies missing scientific metadata. Standalone guides and axes use their
+existing guide-hit contracts. Borrowing a frozen primary or eligible secondary
+axis preserves its `AxisRef`, original tick slots, exact temporal values
+(including nanoseconds, timezone and fold), numeric operands and ordered
+category keys, even for visible ticks with suppressed labels. These identities
+come from the winning supplier selection, never from formatted text or
+floating-point display coordinates.
 
 An editable Canvas registers a complete `Placement` through `panel_placement`
 (`impl Into<PanelPlacement>`) or failure-safe `place_panel_placement`, and the

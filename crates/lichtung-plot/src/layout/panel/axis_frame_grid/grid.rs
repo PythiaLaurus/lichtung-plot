@@ -251,18 +251,17 @@ fn append_borrowed_secondary_grid_lines(
             Error::Render("borrowed secondary gridlines source was not captured".into())
         })?;
     let source = &captured.frozen;
-    if !source.axis.visible {
+    if !source.visible {
         return Ok(());
     }
     let bounds = target_panel.as_tuple();
     let (x0, x1, y0, y1) = bounds;
     let horizontal = grid.get_axis().side().is_horizontal();
     let dest_axis_side = grid.get_axis().orientation();
-    let projection =
-        Projection::from_borrowed_mapping(horizontal, target_panel, &source.axis.mapping)?;
+    let projection = Projection::from_borrowed_mapping(horizontal, target_panel, &source.mapping)?;
     if grid.is_minor() {
-        let minor_scaled = source.axis.minor_scaled.as_deref();
-        for (index, tick) in source.axis.axis.minor_ticks.iter().enumerate() {
+        let minor_scaled = source.minor_scaled.as_deref();
+        for (index, tick) in source.axis.minor_ticks.iter().enumerate() {
             crate::operation::check()?;
             let (px, py) = Axis::project_minor_tick(
                 &projection,
@@ -288,13 +287,13 @@ fn append_borrowed_secondary_grid_lines(
     } else {
         let (start, end) = if horizontal { (x0, x1) } else { (y0, y1) };
         let (origin, span) = axis_quanta(start, end)?;
-        for (index, tick) in source.axis.axis.ticks.iter().enumerate() {
+        for (index, tick) in source.axis.ticks.iter().enumerate() {
             crate::operation::check()?;
             let coord = cells::project_major_center(
                 tick.position,
                 tick.scaled,
                 index,
-                source.axis.axis.source,
+                source.axis.source,
                 &projection,
                 dest_axis_side,
                 origin,

@@ -30,6 +30,46 @@ impl FinalizedSvgOutput {
 }
 
 impl SvgOutlineSource {
+    /// Alpha-only replay between two actual cuts of an already sealed base.
+    pub(crate) fn closed_outline(
+        &self,
+        size: RootSize,
+        range: Range<(usize, usize)>,
+    ) -> Result<Vec<u8>, Error> {
+        let mut output = WriteBuffer::default();
+        emit_svg_header(&mut output, size)
+            .map_err(|_| Error::Render("closed range SVG header emission failed".into()))?;
+        let _ = output.write_str("<defs>\n");
+        let _ = output.write_str(&self.gradient_defs);
+        let _ = output.write_str(&self.clip_defs);
+        let _ = output.write_str("</defs>\n");
+        for (buffer, part) in self.buffers().into_iter().enumerate() {
+            if buffer < range.start.0 || buffer > range.end.0 {
+                continue;
+            }
+            let start = if buffer == range.start.0 {
+                range.start.1
+            } else {
+                0
+            };
+            let end = if buffer == range.end.0 {
+                range.end.1
+            } else {
+                part.len()
+            };
+            self.emit_original_range(
+                &mut output,
+                buffer,
+                start..end,
+                None,
+                ReplayPolicy::new(true),
+            )?;
+        }
+        let _ = output.write_str("</svg>\n");
+        output.check()?;
+        Ok(output.text.into_bytes())
+    }
+
     pub(super) fn buffers(&self) -> [&str; 4] {
         [
             &self.root_surfaces,
@@ -150,14 +190,7 @@ pub(super) fn emit_composition<S: SvgSink>(
 ) -> Result<(), Error> {
     emit_svg_header(output, size)
         .map_err(|_| Error::Render("composite SVG header emission failed".into()))?;
-    let mut items =
-        crate::data::source::collect_source(plan.placements.iter().enumerate().map(Ok))?;
-    items.sort_by_key(|(_, item)| {
-        (
-            item.cut.is_none(),
-            item.cut.map(|cut| (cut.buffer, cut.offset)),
-        )
-    });
+    let items = plan.ordered_placements()?;
     let native = match &plan.base {
         FrozenBase::Native(base) => {
             let source = base.scene().native_outline_source()?;

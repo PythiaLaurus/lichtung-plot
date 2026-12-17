@@ -138,8 +138,13 @@ pub(crate) fn render_scene(source: RootSource<'_>) -> Result<crate::scene::Rende
 pub(crate) fn render_scene_with_builds(
     source: RootSource<'_>,
     builds: &crate::decorations::legend::build::SharedLegendBuilds,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<crate::scene::RenderedScene, Error> {
-    render_scene_captured(source, false, false, builds).map(|(scene, _, _)| scene)
+    let (scene, _, collector) = render_scene_captured(source, false, picks.is_some(), builds)?;
+    if let (Some(target), Some(collector)) = (picks, collector) {
+        *target = collector;
+    }
+    Ok(scene)
 }
 
 pub(crate) fn render_scene_with_results(
@@ -207,23 +212,8 @@ fn render_scene_captured(
         .with_captured_legends(frozen.plan().captured_legends.clone());
     let frozen_fonts = scene.native_frozen_fonts();
     scene = scene.with_drawn_registry(drawn.finish(frozen_fonts.clone()));
-    let pick_builder = if capture_picking {
-        let mut pb = crate::elements::picking_scene::PickSceneBuilder::new(frozen_fonts);
-        frozen.plan().replay(
-            width,
-            height,
-            &mut pb,
-            match source {
-                RootSource::Plot(_) => "prepared plot picking replay",
-                RootSource::Canvas(_) => "prepared canvas picking replay",
-            },
-        )?;
-        Some(pb)
-    } else {
-        None
-    };
-    if let (Some(pb), Some(col)) = (pick_builder, collector.as_mut()) {
-        col.set_scene(pb.finish()?);
+    if let Some(col) = collector.as_mut() {
+        col.set_scene(frozen.plan().replay_picks(width, height, frozen_fonts)?);
     }
     crate::operation::phase(crate::errors::OperationPhase::Publish)?;
     Ok((scene, results, collector))
@@ -416,6 +406,7 @@ fn capture_winning_panel_projections(
                     &plot.result.layout,
                     plot.result.secondary_axes.clone(),
                     &plot.result.frozen_primary_scaled,
+                    plot.result.borrowed_axes.as_deref(),
                 )?;
                 push_panel(
                     &mut panels,

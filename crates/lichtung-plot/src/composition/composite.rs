@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use crate::elements::picking::{CompositionPicks, PickCollector};
 use crate::layout::{BoundaryRef, InkExtent, LayoutReport, PaintCut, Rect, RectRef, RootSize};
 use crate::operation::{self, OperationOptions};
 use crate::output::{PngOptions, PngSizing};
@@ -143,6 +144,7 @@ impl FrozenComposition {
         items: impl IntoIterator<Item = (Placement, Option<&'a crate::Theme>)>,
         expand: bool,
         builds: &SharedLegendBuilds,
+        mut picks: Option<&mut CompositionPicks>,
     ) -> Result<()> {
         let first = self.placements.len();
         let mut extent = self.extent;
@@ -160,13 +162,18 @@ impl FrozenComposition {
                     captured_legends: self.captured_legends(),
                     viewport: self.original,
                 };
+                let mut local = picks.as_ref().map(|_| PickCollector::new());
                 let content = item.prepare(
                     |reference| self.rect(reference),
                     parent_theme,
                     Some(&base),
                     (0.0, 0.0),
                     builds,
+                    local.as_mut(),
                 )?;
+                if let (Some(picks), Some(local)) = (picks.as_deref_mut(), local) {
+                    picks.push(local)?;
+                }
                 let placement = FrozenPlacement {
                     content,
                     cut,
@@ -208,6 +215,20 @@ impl FrozenComposition {
             item.viewport = extent;
         }
         Ok(())
+    }
+
+    /// Serializer order, stable at equal physical gaps and on top.
+    pub(crate) fn ordered_placements(&self) -> Result<Vec<(usize, &FrozenPlacement)>> {
+        let mut items =
+            crate::data::source::collect_source(self.placements.iter().enumerate().map(Ok))?;
+        items.sort_unstable_by_key(|(index, item)| {
+            (
+                item.cut.is_none(),
+                item.cut.map(|cut| (cut.buffer, cut.offset)),
+                *index,
+            )
+        });
+        Ok(items)
     }
 
     pub(crate) fn size(&self) -> RootSize {
@@ -351,7 +372,7 @@ impl Composite {
         parent_theme: Option<&crate::Theme>,
     ) -> Result<Self> {
         let builds = SharedLegendBuilds::default();
-        Self::prepare_with_builds(base, items, options, parent_theme, &builds)
+        Self::prepare_with_builds(base, items, options, parent_theme, &builds, None)
     }
 
     pub(crate) fn prepare_with_builds(
@@ -360,14 +381,16 @@ impl Composite {
         options: ComposeOptions,
         parent_theme: Option<&crate::Theme>,
         builds: &SharedLegendBuilds,
+        mut picks: Option<&mut CompositionPicks>,
     ) -> Result<Self> {
-        let base = base.prepare_base(builds)?;
+        let base = base.prepare_base(builds, picks.as_deref_mut().map(|p| &mut p.base))?;
         Ok(Self {
             output: Output::new(prepare_scene(
                 base,
                 items.into_iter().map(|item| (item, parent_theme)),
                 options,
                 builds,
+                picks,
             )?),
         })
     }
@@ -514,10 +537,11 @@ fn prepare_scene<'a>(
     items: impl IntoIterator<Item = (Placement, Option<&'a crate::Theme>)>,
     options: ComposeOptions,
     builds: &SharedLegendBuilds,
+    picks: Option<&mut CompositionPicks>,
 ) -> Result<crate::scene::RenderedScene> {
     operation::phase(crate::errors::OperationPhase::Prepare)?;
     let mut plan = FrozenComposition::new(base)?;
-    plan.add(items, options.expand_canvas, builds)?;
+    plan.add(items, options.expand_canvas, builds, picks)?;
     let size = plan.size();
     let report = plan.report().cloned();
     operation::phase(crate::errors::OperationPhase::Freeze)?;

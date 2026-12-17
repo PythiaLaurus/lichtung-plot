@@ -1,5 +1,8 @@
 //! Real per-frame semantic picking, exact binary64 visible hit-testing, and coordinate unprojection (`02`).
 
+mod composition;
+pub(crate) use composition::CompositionPicks;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -77,6 +80,7 @@ impl PickedPart {
 /// One owned semantic record captured inside a [`PickFrame`].
 #[derive(Debug, Clone)]
 pub struct PickedElement {
+    pub(crate) placement_index: Option<usize>,
     pub(crate) frame_id: FrameId,
     pub(crate) panel: PanelPath,
     pub(crate) layer_slot: Option<LayerSlot>,
@@ -94,6 +98,13 @@ pub struct PickedElement {
 }
 
 impl PickedElement {
+    /// Zero-based placement in declaration order across composition steps.
+    /// The base and ordinary uncomposed frames have no placement index.
+    #[must_use]
+    pub const fn placement_index(&self) -> Option<usize> {
+        self.placement_index
+    }
+
     /// Identity of the owning [`PickFrame`].
     #[must_use]
     pub const fn frame_id(&self) -> &FrameId {
@@ -181,6 +192,7 @@ impl PickedElement {
 
 #[derive(Debug, Clone)]
 struct PickedGuide {
+    placement_index: Option<usize>,
     panel: PanelPath,
     hit: GuideHit,
 }
@@ -201,6 +213,15 @@ pub struct Hit {
 }
 
 impl Hit {
+    /// Placement of the hit element or guide, as in [`PickedElement::placement_index`].
+    #[must_use]
+    pub const fn placement_index(&self) -> Option<usize> {
+        match &self.owner {
+            PickOwner::Element(element) => element.placement_index(),
+            PickOwner::Guide(guide) => guide.placement_index,
+        }
+    }
+
     /// Matched semantic element record from the same frame.
     #[must_use]
     pub const fn element(&self) -> Option<&PickedElement> {
@@ -341,6 +362,7 @@ pub(crate) fn axis_context_owner(
         .insert(axis.clone(), id);
     let frame_id = collector.frame_id();
     collector.owners.push(PickOwner::Element(PickedElement {
+        placement_index: None,
         frame_id,
         panel: panel.clone(),
         layer_slot: None,
@@ -486,6 +508,7 @@ impl PickCollector {
         let id = u32::try_from(self.owners.len())
             .map_err(|_| Error::Render("guide pick owner overflow".into()))?;
         self.owners.push(PickOwner::Guide(Box::new(PickedGuide {
+            placement_index: None,
             panel: panel.clone(),
             hit,
         })));
@@ -617,13 +640,17 @@ impl PickCollector {
             .collect();
         ranked.sort_unstable_by_key(|&(op_ord, logical, _)| (op_ord, logical));
 
+        // Move the winning owners once, including row identities, declarations
+        // and part lists. Slot IDs are unique in the ranked paint order.
+        let mut captured: Vec<_> = self.owners.into_iter().map(Some).collect();
         let mut elements = Vec::with_capacity(ranked.len());
         let mut owners = HashMap::with_capacity(ranked.len());
         for (_, _, id) in ranked {
-            let mut el = match self.owners.get(id as usize) {
-                Some(PickOwner::Element(el)) => el.clone(),
+            crate::operation::check()?;
+            let mut el = match captured.get_mut(id as usize).and_then(Option::take) {
+                Some(PickOwner::Element(el)) => el,
                 Some(PickOwner::Guide(guide)) => {
-                    owners.insert(id, PickOwner::Guide(guide.clone()));
+                    owners.insert(id, PickOwner::Guide(guide));
                     continue;
                 }
                 None => continue,
@@ -875,10 +902,11 @@ impl PickFrame {
         if !dx.is_finite() || !dy.is_finite() {
             return Err(Error::Data("project point must be finite".into()));
         }
+        let (x, y) = self.base_origin();
         Ok(rec
             .projection
             .project_checked(dx, dy)
-            .map(|(px, py_up)| (px, rec.root_height - py_up)))
+            .map(|(px, py_up)| (px + x, (rec.root_height - py_up) + y)))
     }
 
     /// Invert a top-down CSS pixel position back to typed scientific data space
@@ -897,6 +925,13 @@ impl PickFrame {
         self.unproject_with(Some(panel), css)
     }
 
+    fn base_origin(&self) -> (f64, f64) {
+        self.output
+            .scene()
+            .composition()
+            .map_or((0., 0.), crate::composition::FrozenComposition::origin)
+    }
+
     fn unproject_with(
         &self,
         panel: Option<&PanelPath>,
@@ -906,9 +941,10 @@ impl PickFrame {
             return Err(Error::Data("unproject point must be finite".into()));
         }
         let rec = self.resolve_projection(panel)?;
+        let (x, y) = self.base_origin();
         let raw = rec
             .projection
-            .unproject_2d(css.0, rec.root_height - css.1)?;
+            .unproject_2d(css.0 - x, rec.root_height - (css.1 - y))?;
         let convert = |xy: [f64; 2]| -> Result<Option<DataPosition>> {
             let Some(cx) = Self::unproject_side_coord(rec, 0, xy[0])? else {
                 return Ok(None);

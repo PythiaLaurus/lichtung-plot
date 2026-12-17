@@ -10,8 +10,7 @@ use crate::elements::drawn::PlacementBase;
 use crate::layout::canvas::MINIMUM_PANEL_SPAN;
 use crate::layout::fit::{FitKind, FitScope, PlanError};
 use crate::layout::kernel::{plan_root_with_options, root_dimension, FeedbackRound};
-use crate::layout::panel::AxisPanelPlan;
-use crate::layout::panel::FrozenAxis;
+use crate::layout::panel::{AxisPanelPlan, FrozenAxis};
 use crate::layout::{
     ComponentAddress, FrozenRoot, LayoutNode, MeasuredLayout, PaintRole, PanelPath, PixelRect,
     Rect, RootRequest, RootSize,
@@ -342,15 +341,7 @@ fn measure_borrowed_axis(
         previous[2] + panel_height,
     );
     let theme = TextRequestContext::new(&prepared.theme, &prepared.text);
-    let owner_path = PanelPath::root();
-    let measured = axis.measure_borrowed_frozen(
-        panel,
-        source,
-        &theme,
-        &prepared.operation,
-        &owner_path,
-        &scope,
-    );
+    let measured = axis.measure_borrowed_frozen(panel, source, &theme, &prepared.operation, &scope);
     finish_measured_axis(
         prepared, assigned, bounds, vertical, round, &scope, measured,
     )
@@ -392,14 +383,13 @@ fn resolve_frozen_axis<'a>(
             })?
         }
         AxisRef::Secondary { side, index } => {
-            let source = panel.metadata.secondary_axis(axis_ref).ok_or_else(|| {
+            panel.metadata.secondary_axis(axis_ref).ok_or_else(|| {
                 fail(&format!(
                     "secondary axis {}[{}] does not exist on the source Plot or is not projectable from this frozen panel",
                     side.as_str(),
                     index
                 ))
-            })?;
-            &source.axis
+            })?
         }
         AxisRef::Floating(_) => return Err(fail("floating axes are not yet supported")),
     };
@@ -410,11 +400,13 @@ fn resolve_frozen_axis<'a>(
     }
     Ok(source)
 }
+
 fn prepare_borrowed_standalone_axis(
     axis: &AxisSource,
     source: &FrozenAxis,
     constraint: Option<RootRequest>,
     parent_theme: Option<&Theme>,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<crate::composition::FixedSource> {
     if !axis.visible {
         return Ok(crate::composition::FixedSource::Empty);
@@ -428,10 +420,10 @@ fn prepare_borrowed_standalone_axis(
     let owner = standalone_owner();
     let scope = FitScope::new(&address, 0);
 
-    let (frozen, _, _): (FrozenRoot<TextReplayPlan>, _, _) = plan_root_with_options(
+    let (frozen, collector, _): (FrozenRoot<TextReplayPlan>, _, _) = plan_root_with_options(
         request,
         false,
-        false,
+        picks.is_some(),
         |stage| {
             let base = StandaloneBase::resolve(parent_theme)?;
             let operation = stage.operation();
@@ -469,30 +461,22 @@ fn prepare_borrowed_standalone_axis(
             round.begin_owner(&prepared.address)?;
             measure_borrowed_axis(axis, source, prepared, assigned, bounds, vertical, round)
         },
-        |prepared, assigned, plan, stage| {
-            standalone::capture_standalone(
-                assigned,
-                &prepared.text,
-                stage,
-                |root, (_, height)| axis_node(assigned, root, height, &plan),
-                |backend| {
-                    with_paint(
-                        backend,
-                        &PanelPath::root(),
-                        PaintRole::Axes,
-                        None,
-                        |backend| plan.draw(backend),
-                    )
-                },
-            )
-        },
+        |prepared, assigned, plan, stage| capture_axis(prepared, assigned, &plan, stage),
     )?;
     standalone::validate_replay(
         &frozen,
         "prepared borrowed standalone axis scene Null replay",
     )?;
-    standalone::finish_output(&frozen, "prepared borrowed standalone axis scene replay")
-        .map(crate::composition::FixedSource::frozen)
+    let picks = picks.zip(collector).map(|(target, collector)| {
+        *target = collector;
+        target
+    });
+    standalone::finish_output(
+        &frozen,
+        "prepared borrowed standalone axis scene replay",
+        picks,
+    )
+    .map(crate::composition::FixedSource::frozen)
 }
 
 pub(crate) fn prepare_standalone_axis(
@@ -500,13 +484,14 @@ pub(crate) fn prepare_standalone_axis(
     constraint: Option<RootRequest>,
     parent_theme: Option<&Theme>,
     base: Option<&dyn PlacementBase>,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<crate::composition::FixedSource> {
     if let Some(reference) = axis.borrowed_ref() {
         let resolved = resolve_frozen_axis(axis, &reference.path, &reference.axis, base)?;
         if !resolved.visible {
             return Ok(crate::composition::FixedSource::Empty);
         }
-        return prepare_borrowed_standalone_axis(axis, resolved, constraint, parent_theme);
+        return prepare_borrowed_standalone_axis(axis, resolved, constraint, parent_theme, picks);
     }
     if !axis.visible {
         return Ok(crate::composition::FixedSource::Empty);
@@ -520,10 +505,10 @@ pub(crate) fn prepare_standalone_axis(
     let owner = standalone_owner();
     let scope = FitScope::new(&address, 0);
 
-    let (frozen, _, _): (FrozenRoot<TextReplayPlan>, _, _) = plan_root_with_options(
+    let (frozen, collector, _): (FrozenRoot<TextReplayPlan>, _, _) = plan_root_with_options(
         request,
         false,
-        false,
+        picks.is_some(),
         |stage| {
             let base = StandaloneBase::resolve(parent_theme)?;
             let operation = stage.operation();
@@ -570,25 +555,34 @@ pub(crate) fn prepare_standalone_axis(
             round.begin_owner(&prepared.address)?;
             measure_axis(axis, prepared, assigned, bounds, vertical, round)
         },
-        |prepared, assigned, plan, stage| {
-            standalone::capture_standalone(
-                assigned,
-                &prepared.text,
-                stage,
-                |root, (_, height)| axis_node(assigned, root, height, &plan),
-                |backend| {
-                    with_paint(
-                        backend,
-                        &PanelPath::root(),
-                        PaintRole::Axes,
-                        None,
-                        |backend| plan.draw(backend),
-                    )
-                },
-            )
-        },
+        |prepared, assigned, plan, stage| capture_axis(prepared, assigned, &plan, stage),
     )?;
     standalone::validate_replay(&frozen, "prepared standalone axis scene Null replay")?;
-    standalone::finish_output(&frozen, "prepared standalone axis scene replay")
+    let picks = picks.zip(collector).map(|(target, collector)| {
+        *target = collector;
+        target
+    });
+    standalone::finish_output(&frozen, "prepared standalone axis scene replay", picks)
         .map(crate::composition::FixedSource::frozen)
+}
+
+fn capture_axis(
+    prepared: &PreparedAxis,
+    assigned: RootSize,
+    plan: &AxisPanelPlan,
+    stage: &mut crate::layout::kernel::FinalStage<'_>,
+) -> Result<TextReplayPlan> {
+    let picking = prepared.operation.pick_collector.as_deref();
+    let root = PanelPath::root();
+    standalone::capture_standalone(
+        assigned,
+        &prepared.text,
+        stage,
+        |root, (_, height)| axis_node(assigned, root, height, plan),
+        |backend| {
+            with_paint(backend, &root, PaintRole::Axes, None, |backend| {
+                plan.draw_panel(backend, &root, picking)
+            })
+        },
+    )
 }

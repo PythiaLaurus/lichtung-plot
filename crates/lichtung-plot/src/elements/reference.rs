@@ -229,7 +229,17 @@ pub(crate) struct ElementScope<'a> {
     pub(crate) active_panel: &'a PanelPath,
 }
 
-impl ElementScope<'_> {
+impl<'a> ElementScope<'a> {
+    pub(crate) fn standalone(layer: &'a super::AuthoredLayer, panel: &'a PanelPath) -> Self {
+        Self {
+            root: &layer.id,
+            placement: &layer.id,
+            ancestors: &AncestorChain::EMPTY,
+            declaring_panel: panel,
+            active_panel: panel,
+        }
+    }
+
     pub(crate) fn element(
         self,
         mount: ElementMount,

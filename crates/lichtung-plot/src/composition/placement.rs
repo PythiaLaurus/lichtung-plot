@@ -431,6 +431,7 @@ impl<'a> PlotFloatingOccurrence<'a> {
             Some(self),
             self.raw_origin(),
             builds,
+            None,
         )
     }
 
@@ -816,10 +817,14 @@ impl CompositionSource {
         Ok(ContentProjection { from, axes, domain })
     }
 
-    pub(super) fn prepare_base(self, builds: &SharedLegendBuilds) -> Result<FixedSource> {
+    pub(super) fn prepare_base(
+        self,
+        builds: &SharedLegendBuilds,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
+    ) -> Result<FixedSource> {
         let axes = ContentAxes::default();
         let projection = self.content_projection(None, &axes)?;
-        self.prepare(None, None, projection, None, builds)
+        self.prepare(None, None, projection, None, builds, picks)
     }
 
     fn prepare(
@@ -829,6 +834,7 @@ impl CompositionSource {
         projection: ContentProjection<'_>,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         builds: &SharedLegendBuilds,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
     ) -> Result<FixedSource> {
         use crate::orchestrator::root::RootSource;
         if !projection.axes.is_empty() && !matches!(self.0, Source::Element(_) | Source::Panel(_)) {
@@ -847,7 +853,7 @@ impl CompositionSource {
         };
         match self.0 {
             Source::Fixed(source) => Ok(source),
-            Source::Drawn(piece) => FixedSource::from_drawn(&piece),
+            Source::Drawn(piece) => piece.placement_source(picks),
             Source::DrawnRef(reference) => {
                 let base = base.ok_or_else(|| {
                     Error::Data(
@@ -857,10 +863,10 @@ impl CompositionSource {
                 })?;
                 let canonical = canonical_projection_from()?;
                 let piece = base.drawn_element(&reference, canonical.as_ref())?;
-                FixedSource::from_drawn(&piece)
+                piece.placement_source(picks)
             }
             source @ (Source::Element(_) | Source::Panel(_) | Source::Local(_)) => {
-                Self::prepare_element(source, projection, base, constraint, parent_theme)
+                Self::prepare_element(source, projection, base, constraint, parent_theme, picks)
             }
             Source::Plot(plot) => {
                 let mut plot = *plot;
@@ -871,7 +877,11 @@ impl CompositionSource {
                     plot.inherit_composition_theme(parent);
                 }
                 Ok(FixedSource::frozen(Output::new(
-                    crate::orchestrator::render_scene_with_builds(RootSource::Plot(&plot), builds)?,
+                    crate::orchestrator::render_scene_with_builds(
+                        RootSource::Plot(&plot),
+                        builds,
+                        picks,
+                    )?,
                 )))
             }
             Source::Canvas(canvas) => {
@@ -888,11 +898,14 @@ impl CompositionSource {
                     crate::orchestrator::render_scene_with_builds(
                         RootSource::Canvas(&canvas),
                         builds,
+                        picks,
                     )?,
                 )))
             }
-            Source::Text(text) => super::text::prepare(text, constraint, parent_theme, builds)
-                .map(FixedSource::frozen),
+            Source::Text(text) => {
+                super::text::prepare(text, constraint, parent_theme, builds, picks)
+                    .map(FixedSource::frozen)
+            }
             Source::Guide(guide) => {
                 let guide = match guide {
                     super::guide::Source::Legend(legend)
@@ -908,7 +921,7 @@ impl CompositionSource {
                     }
                     other => other,
                 };
-                super::guide::prepare(guide, constraint, parent_theme, builds)
+                super::guide::prepare(guide, constraint, parent_theme, builds, picks)
                     .map(FixedSource::frozen)
             }
             Source::Axis(axis_source) => crate::canvas::standalone_axis::prepare_standalone_axis(
@@ -916,6 +929,7 @@ impl CompositionSource {
                 constraint,
                 parent_theme,
                 base,
+                picks,
             ),
         }
     }
@@ -926,6 +940,7 @@ impl CompositionSource {
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
     ) -> Result<crate::orchestrator::elements_draw::StandaloneOutput> {
         let supplier_base = projection
             .from
@@ -951,6 +966,7 @@ impl CompositionSource {
             content_base,
             constraint,
             parent_theme,
+            picks,
         )
     }
 
@@ -960,6 +976,7 @@ impl CompositionSource {
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
     ) -> Result<FixedSource> {
         use crate::elements::{ElementSnapshot, LayerDeclaration};
         use crate::orchestrator::elements_draw::{AuthoredElementsSnapshot, StandaloneInput};
@@ -975,6 +992,7 @@ impl CompositionSource {
                 base,
                 constraint,
                 parent_theme,
+                picks,
             );
         }
         let snapshot = source.into_snapshot()?;
@@ -987,6 +1005,7 @@ impl CompositionSource {
                     el,
                     constraint,
                     parent_theme,
+                    picks,
                 );
             }
             ElementSnapshot::Element(el) if el.has_component_layout_in_tree() => {
@@ -1013,6 +1032,7 @@ impl CompositionSource {
             base,
             constraint,
             parent_theme,
+            picks,
         )
     }
 
@@ -1022,9 +1042,10 @@ impl CompositionSource {
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
     ) -> Result<FixedSource> {
         use crate::orchestrator::elements_draw::StandaloneOutput;
-        match Self::prepare_content(input, projection, base, constraint, parent_theme)? {
+        match Self::prepare_content(input, projection, base, constraint, parent_theme, picks)? {
             StandaloneOutput::Frozen(source) => Ok(source),
             StandaloneOutput::Empty => Ok(FixedSource::Empty),
             StandaloneOutput::Mounted(_) => unreachable!("detached content"),
@@ -1786,6 +1807,7 @@ impl Placement {
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         raw_origin: (f64, f64),
         builds: &SharedLegendBuilds,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
     ) -> Result<PlacedContent> {
         self.validate()?;
         let projection = self
@@ -1800,7 +1822,7 @@ impl Placement {
                     .then(|| RootRequest::size(frame.width(), frame.height()));
                 let source =
                     self.source
-                        .prepare(request, parent_theme, projection, base, builds)?;
+                        .prepare(request, parent_theme, projection, base, builds, picks)?;
                 let fit = if responsive && allocated {
                     self.fit.unwrap_or(ObjectFit::None)
                 } else if request.is_some() {
@@ -1824,7 +1846,7 @@ impl Placement {
                 };
                 let source =
                     self.source
-                        .prepare(request, parent_theme, projection, base, builds)?;
+                        .prepare(request, parent_theme, projection, base, builds, picks)?;
                 PlacedContent::at(
                     source,
                     point,

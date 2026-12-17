@@ -257,7 +257,10 @@ impl SourceNodeBlueprint {
 }
 
 pub(crate) fn freeze_composition_source(source: CompositionSource) -> Result<crate::Output> {
-    match source.prepare_base(&crate::decorations::legend::build::SharedLegendBuilds::default())? {
+    match source.prepare_base(
+        &crate::decorations::legend::build::SharedLegendBuilds::default(),
+        None,
+    )? {
         super::FixedSource::Frozen { output, .. } => Ok(output),
         super::FixedSource::Image(_) => Err(invalid(
             "a scene source requires native or frozen output, not a flat image",

@@ -3,6 +3,7 @@ mod heatmap;
 mod rows;
 
 use lichtung_plot::{
+    composition::CompositionPlan,
     coordinates::{Axis, AxisInterval, AxisOptions, AxisRef, AxisTick, MajorTicks, TickGeneration},
     layout::{GridCellState, LayoutNode, LayoutReport, LayoutRole, PanelPath},
     output::Format,
@@ -607,6 +608,49 @@ fn independent_category_picking_retains_raw_keys_and_sparse_slots() -> Result<()
     Ok(())
 }
 
+fn copy_axis(
+    base: &lichtung_plot::Output,
+    axis: Axis,
+    w: f64,
+    h: f64,
+) -> Result<lichtung_plot::elements::PickFrame> {
+    let item = lichtung_plot::composition::Placement::boxed(axis, (0., 0., w, h))?;
+    CompositionPlan::new(base, [item])?.render_for_picking()
+}
+
+fn copy_secondary(
+    base: &lichtung_plot::Output,
+    reference: &AxisRef,
+) -> Result<lichtung_plot::elements::PickFrame> {
+    use lichtung_plot::{composition::Placement, coordinates::Ticks};
+    let axis = Axis::from_panel("src", reference.clone());
+    CompositionPlan::new(
+        base,
+        [
+            Placement::boxed(&axis, (10., 10., 700., 100.))?,
+            Placement::boxed(Ticks::major(&axis), (10., 130., 700., 70.))?,
+        ],
+    )?
+    .render_for_picking()
+}
+
+// Each probe spans the band height but stays inside one tick interval.
+fn copied_tick(
+    frame: &lichtung_plot::elements::PickFrame,
+    point: (f64, f64),
+    radius: f64,
+) -> Result<lichtung_plot::guides::AxisTickHit> {
+    let hits = frame.hit_test_with_radius(point, radius)?;
+    let [hit] = hits.as_slice() else {
+        panic!("expected one copied tick at {point:?}, got {hits:?}")
+    };
+    assert_eq!(hit.placement_index(), Some(0));
+    let Some(lichtung_plot::guides::GuideHit::AxisTick(tick)) = hit.guide() else {
+        panic!("expected copied tick")
+    };
+    Ok(tick.clone())
+}
+
 fn panel_tick_hit(
     frame: &lichtung_plot::elements::PickFrame,
     panel: (usize, usize),
@@ -918,15 +962,16 @@ fn borrowed_axis_reprojects_reversed_callbacks_slots_and_replaces() -> Result<()
     };
     let (xc, yc) = ([P::fraction(0.45)?], [P::fraction(0.55)?]);
     let base_plot = make_plot(true);
-    let base_area = Canvas::split(xc, yc)?
+    let base = Canvas::split(xc, yc)?
         .size(920, 360)
         .panel_span(0, 0, 1, 2, &base_plot)?
-        .render()?
-        .layout_report()?
-        .rect(&RectRef::plot_area((0, 0)))?;
+        .render()?;
+    let base_area = base.layout_report()?.rect(&RectRef::plot_area((0, 0)))?;
     let base_counts = [loc_c.swap(0, Relaxed), fmt_c.swap(0, Relaxed)];
     assert!(base_counts.iter().all(|&n| n > 0));
 
+    let ruler = Axis::from_panel((0, 0), AxisRef::X).show_labels(false);
+    let copy = copy_axis(&base, ruler, 800., 50.)?;
     let borrowed = Axis::from_panel("hero", AxisRef::X);
     let mut page = Canvas::split(xc, yc)?
         .size(920, 360)
@@ -953,6 +998,7 @@ fn borrowed_axis_reprojects_reversed_callbacks_slots_and_replaces() -> Result<()
         let pt = (s.left() + s.width() * 0.75, s.top() + 2.);
         let hit = panel_tick_hit(&frame, panel, pt, 1.5)?;
         assert!(!hit.is_minor() && hit.source_index() == 2 && hit.value().is_none());
+        assert_eq!(copied_tick(&copy, (600., 25.), 26.)?, hit);
         assert!(matches!(
             hit.numeric_operand(),
             Some(NumericOperand::PowerOfTen { exponent }) if exponent.to_bits() == f64::to_bits(-1.5)
@@ -960,6 +1006,7 @@ fn borrowed_axis_reprojects_reversed_callbacks_slots_and_replaces() -> Result<()
     }
     let pt = (s1.left() + s1.width() * 0.5, s1.top() + 2.);
     let minor = panel_tick_hit(&frame, (1, 0), pt, 1.5)?;
+    assert_eq!(copied_tick(&copy, (400., 25.), 26.)?, minor);
     assert_eq!(
         (minor.is_minor(), minor.source_index(), minor.value()),
         (true, 2, Some(&AxisValue::Numeric(0.1)))
@@ -1055,12 +1102,30 @@ fn independent_grids_keep_unlabelled_categories_and_exact_time_positions() -> Re
     Ok(())
 }
 
+fn assert_borrowed_grid(report: &LayoutReport, left: f64, right: f64) -> Result<()> {
+    use lichtung_plot::layout::{InkExtent, PaintRole, RectRef};
+    let area = report.rect(&RectRef::plot_area((1, 1)))?;
+    let batch = report
+        .paint_order()
+        .iter()
+        .find(|b| b.role() == PaintRole::Grid && b.owner() == &PanelPath::from((1, 1)))
+        .unwrap();
+    assert!(batch.clips().contains(&area));
+    let InkExtent::Bounds(ink) = batch.ink() else {
+        panic!("grid ink must be bounded")
+    };
+    let line = |fraction: f64| area.left() + fraction * area.width();
+    assert!((ink.left() - line(left)).abs() <= 1.);
+    assert!((ink.left() + ink.width() - line(right)).abs() <= 1.);
+    Ok(())
+}
+
 #[test]
 fn borrowed_time_axis_preserves_nanoseconds_zone_reverse_and_gridlines() -> Result<()> {
     use lichtung_plot::{
         coordinates::{AxisValue, GridLines, TimeFormat, TimeTickPositions, TimeTicks},
         data::{TimeValues, TimeZone, Timestamp},
-        layout::{InkExtent, PaintRole, PositionComponent as P, RectRef},
+        layout::PositionComponent as P,
         NumericValues as N, Plot,
     };
     use std::sync::{
@@ -1113,9 +1178,10 @@ fn borrowed_time_axis_preserves_nanoseconds_zone_reverse_and_gridlines() -> Resu
         Ok(page)
     };
 
-    build(false)?.render()?;
+    let base = build(false)?.render()?;
     let base_calls = loc_calls.swap(0, Relaxed);
-    assert!(base_calls > 0);
+    let copy = copy_axis(&base, Axis::from_panel("clock", AxisRef::X), 1200., 120.)?;
+    assert!(base_calls > 0 && loc_calls.load(Relaxed) == 0);
     let frame = build(true)?.render_for_picking()?;
     assert_eq!(loc_calls.load(Relaxed), base_calls);
     let out = frame.output();
@@ -1141,22 +1207,10 @@ fn borrowed_time_axis_preserves_nanoseconds_zone_reverse_and_gridlines() -> Resu
         )?;
         assert!(!hit.is_minor() && hit.source_index() == index);
         assert_eq!(hit.value(), Some(&AxisValue::Instant(at(delta)?)));
+        assert_eq!(copied_tick(&copy, (1200. * fraction, 60.), 61.)?, hit);
         assert!(hit.numeric_operand().is_none() && hit.category_key().is_none());
     }
-    let area = report.rect(&RectRef::plot_area((1, 1)))?;
-    let batch = report
-        .paint_order()
-        .iter()
-        .find(|b| b.role() == PaintRole::Grid && b.owner() == &PanelPath::from((1, 1)))
-        .unwrap();
-    assert!(batch.clips().contains(&area));
-    let InkExtent::Bounds(ink) = batch.ink() else {
-        panic!("grid ink must be bounded")
-    };
-    let line = |fraction: f64| area.left() + fraction * area.width();
-    assert!((ink.left() - line(0.2)).abs() <= 1.);
-    assert!((ink.left() + ink.width() - line(0.8)).abs() <= 1.);
-    Ok(())
+    assert_borrowed_grid(report, 0.2, 0.8)
 }
 
 #[test]
@@ -1165,7 +1219,7 @@ fn borrowed_category_axis_preserves_raw_keys_order_sparse_labels_and_gridlines()
         coordinates::{CategoryLabelSelection, CategoryOrder, GridLines},
         data::{KeyValues, RawKey, RawKeyValues},
         elements::ViewTarget,
-        layout::{InkExtent, PaintRole, PositionComponent as P, RectRef},
+        layout::PositionComponent as P,
         plots::BarInput,
         CategoryValues, NumericValues as N, Plot,
     };
@@ -1218,6 +1272,9 @@ fn borrowed_category_axis_preserves_raw_keys_order_sparse_labels_and_gridlines()
         .find(|node| node.owner() == &owner)
         .unwrap();
     let spine = panel.children()[0].allocated();
+    // A standalone copy of this named, reversed supplier keeps the raw
+    // key even at the tick whose label was suppressed.
+    let copied = copy_axis(out, Axis::from_panel("bars", AxisRef::X), 800., 70.)?;
     for (index, (key, fraction)) in ordered.iter().zip([0.875, 0.625, 0.375, 0.125]).enumerate() {
         let label = out.text_metrics_in(&owner, TextTarget::tick_label(AxisRef::X, index))?;
         assert_eq!(label.visible_bounds().is_some(), index % 2 == 0);
@@ -1228,23 +1285,11 @@ fn borrowed_category_axis_preserves_raw_keys_order_sparse_labels_and_gridlines()
             1.5,
         )?;
         assert!(!hit.is_minor() && hit.source_index() == index);
+        assert_eq!(copied_tick(&copied, (800. * fraction, 35.), 36.)?, hit);
         assert_eq!(hit.category_key(), Some(key));
         assert!(hit.value().is_none() && hit.numeric_operand().is_none());
     }
-    let area = report.rect(&RectRef::plot_area((1, 1)))?;
-    let batch = report
-        .paint_order()
-        .iter()
-        .find(|b| b.role() == PaintRole::Grid && b.owner() == &PanelPath::from((1, 1)))
-        .unwrap();
-    assert!(batch.clips().contains(&area));
-    let InkExtent::Bounds(ink) = batch.ink() else {
-        panic!("grid ink must be bounded")
-    };
-    let line = |fraction: f64| area.left() + fraction * area.width();
-    assert!((ink.left() - line(0.125)).abs() <= 1.);
-    assert!((ink.left() + ink.width() - line(0.875)).abs() <= 1.);
-    Ok(())
+    assert_borrowed_grid(report, 0.125, 0.875)
 }
 
 #[test]
@@ -1403,7 +1448,7 @@ fn canvas_grid_lines_borrow_reprojects_and_clips() -> Result<()> {
 fn borrowed_converted_secondary_keeps_quantity_slots_and_callbacks() -> Result<()> {
     use lichtung_plot::{
         composition::{ImageAsset, Placement},
-        coordinates::{AxisSide, AxisValue, SecondaryAxis, TickPositions, Ticks, UnitTransform},
+        coordinates::{AxisSide, AxisValue, SecondaryAxis, TickPositions, UnitTransform},
         layout::PositionComponent as P,
         NumericValues as N, Plot,
     };
@@ -1452,11 +1497,7 @@ fn borrowed_converted_secondary_keeps_quantity_slots_and_callbacks() -> Result<(
         .render()?;
     let base_calls = calls.each_ref().map(|c| c.load(Relaxed));
     assert!(base_calls.iter().all(|&n| n > 0));
-    let frozen = Axis::from_panel("src", top.clone());
-    let composed = base.compose([
-        Placement::boxed(&frozen, (10., 10., 650., 100.))?,
-        Placement::boxed(Ticks::major(&frozen), (10., 130., 650., 70.))?,
-    ])?;
+    let composed = copy_secondary(&base, &top)?;
     let output = composed.output();
     let svg = output.encode(Format::svg().preserve_text(true))?;
     let svg = std::str::from_utf8(&svg).unwrap();
@@ -1474,6 +1515,7 @@ fn borrowed_converted_secondary_keeps_quantity_slots_and_callbacks() -> Result<(
     let flat = ImageAsset::from_svg_bytes(
         br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#,
     )?;
+    let frozen = Axis::from_panel("src", top.clone());
     let pin = Placement::boxed(&frozen, (10., 10., 200., 60.))?;
     let error = flat.compose([pin]).expect_err("non-projectable base");
     assert!(error.to_string().contains("Axis::from_panel"));
@@ -1498,6 +1540,7 @@ fn borrowed_converted_secondary_keeps_quantity_slots_and_callbacks() -> Result<(
     let hit = panel_tick_hit(&frame, (1, 0), center, 4.0)?;
     assert_eq!(hit.axis(), &top);
     assert_eq!(hit.value(), Some(&AxisValue::Numeric(4.0)));
+    assert_eq!(copied_tick(&composed, (570., 60.), 51.)?, hit);
     assert_eq!(hit.source_index(), 1);
     Ok(())
 }
@@ -1635,8 +1678,7 @@ fn frozen_secondary_band_reuses_minor_labels_inherited_from_a_range_peer() -> Re
 #[test]
 fn borrowed_temporal_secondary_keeps_rich_exact_slots_and_dst_fold() -> Result<()> {
     use lichtung_plot::{
-        composition::Placement,
-        coordinates::{AxisSide, AxisValue, Ticks},
+        coordinates::{AxisSide, AxisValue},
         data::{Date, LocalTimestamp, TimeValues, TimeZone},
         elements::Overlay,
         NumericValues as N, Plot,
@@ -1673,12 +1715,7 @@ fn borrowed_temporal_secondary_keeps_rich_exact_slots_and_dst_fold() -> Result<(
         .panel(0, 0, &src)?
         .name_panel(0, 0, "src")?
         .render()?;
-    let frozen = Axis::from_panel("src", top.clone());
-    let frozen_major = Ticks::major(&frozen);
-    let copied = base.compose([
-        Placement::boxed(&frozen, (10., 10., 700., 90.))?,
-        Placement::boxed(&frozen_major, (10., 120., 700., 70.))?,
-    ])?;
+    let copied = copy_secondary(&base, &top)?;
     let copied_svg = copied.output().encode(Format::svg().preserve_text(true))?;
     let copied_svg = std::str::from_utf8(&copied_svg).unwrap();
     assert_eq!(copied_svg.matches("aria-label=\"fold0\"").count(), 3);
@@ -1710,6 +1747,7 @@ fn borrowed_temporal_secondary_keeps_rich_exact_slots_and_dst_fold() -> Result<(
         let hit = panel_tick_hit(&frame, (1, 0), pt, 1.5)?;
         assert!(!hit.is_minor() && hit.axis() == &top && hit.source_index() == slot);
         assert!(hit.numeric_operand().is_none() && hit.category_key().is_none());
+        assert_eq!(copied_tick(&copied, (10. + 700. * frac, 60.), 51.)?, hit);
         assert_eq!(hit.value(), Some(&AxisValue::Instant(exp.clone())));
     }
     Ok(())

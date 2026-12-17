@@ -354,21 +354,41 @@ impl std::ops::Deref for SharedScaled {
     }
 }
 
-/// Supplier-side state retained only for primary Plot axes actively borrowed by `Axis::from_panel`.
+/// Supplier tick identities, independent of the pick owner arena. Live
+/// measurements also share their pre-evaluated coordinates here.
 #[derive(Debug, Default)]
 pub(crate) struct BorrowedAxisSource {
     pub(crate) major_scaled: Option<SharedScaled>,
     pub(crate) minor_scaled: Option<SharedScaled>,
     pub(crate) temporal_major: Option<Vec<crate::coordinates::AxisValue>>,
+    pub(crate) temporal_source_indices: Option<Vec<usize>>,
     pub(crate) category_keys: Option<Vec<crate::data::RawKey>>,
     pub(crate) unlabelled_major: Option<UnlabelledOperands>,
+    pub(crate) unlabelled_minor: Option<UnlabelledOperands>,
+    pub(crate) major_source_indices: Option<Vec<usize>>,
     pub(crate) minor_source_indices: Option<Vec<usize>>,
+}
+
+impl BorrowedAxisSource {
+    pub(crate) fn freeze(self) -> crate::Result<Option<std::sync::Arc<Self>>> {
+        if self.temporal_major.is_none()
+            && self.category_keys.is_none()
+            && self.unlabelled_major.is_none()
+            && self.unlabelled_minor.is_none()
+            && self.major_source_indices.is_none()
+            && self.minor_source_indices.is_none()
+        {
+            return Ok(None);
+        }
+        crate::data::source::source_arc(self).map(Some)
+    }
 }
 
 /// Frozen supplier-side axis state retained by a winning panel for
 /// finalized `Axis::from_panel` and `Ticks::major`/`Ticks::minor` copies.
 #[derive(Debug, Clone)]
 pub(crate) struct FrozenAxis {
+    pub(crate) operands: Option<std::sync::Arc<BorrowedAxisSource>>,
     pub(crate) visible: bool,
     pub(crate) mapping: BorrowedAxisMapping,
     pub(crate) category_count: Option<usize>,
@@ -388,6 +408,7 @@ impl FrozenAxis {
         minor_has_format: bool,
     ) -> Self {
         Self {
+            operands: None,
             visible: false,
             mapping,
             category_count: None,
@@ -423,6 +444,7 @@ impl FrozenAxis {
         minor_supported: bool,
         minor_has_format: bool,
         title: Option<crate::Text>,
+        operands: Option<std::sync::Arc<BorrowedAxisSource>>,
         major: Vec<BorrowedSecondaryTick>,
         minor: Vec<BorrowedSecondaryMinorTick>,
         major_numeric: Option<&std::sync::Arc<crate::numeric::set::FormattedSet>>,
@@ -456,6 +478,7 @@ impl FrozenAxis {
             Some(SharedScaled::from_vec(scaled)?)
         };
         Ok(Self {
+            operands,
             visible,
             mapping,
             category_count: None,
@@ -503,23 +526,6 @@ pub(crate) struct BorrowedSecondaryMinorTick {
     pub(crate) position: f64,
     pub(crate) scaled: f64,
     pub(crate) label: String,
-}
-
-/// Picking metadata captured only for `render_for_picking()` on borrowed secondary axes.
-#[derive(Debug, Clone)]
-pub(crate) struct BorrowedSecondaryPicking {
-    pub(crate) temporal_major: Option<Vec<crate::coordinates::AxisValue>>,
-    pub(crate) temporal_source_indices: Option<Vec<usize>>,
-    pub(crate) major_operands: Option<UnlabelledOperands>,
-    pub(crate) minor_operands: Option<UnlabelledOperands>,
-}
-
-/// Frozen secondary-axis state retained for finalized compose copies and
-/// live Canvas secondary borrows.
-#[derive(Debug, Clone)]
-pub(crate) struct FrozenSecondaryAxis {
-    pub(crate) axis: FrozenAxis,
-    pub(crate) picking: Option<BorrowedSecondaryPicking>,
 }
 
 /// Unquantized scalar forward results captured during a borrowed supplier axis measurement.

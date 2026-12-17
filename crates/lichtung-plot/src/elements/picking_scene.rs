@@ -40,6 +40,8 @@ use crate::render::vector::{
 use crate::style::{BlendMode, ColorStop, FillRule, Isolation, LineCap, LineJoin, SpreadMode};
 use crate::{Color, Result};
 
+mod composition;
+
 const ALPHA_EPS: f64 = 1e-12;
 const ROUNDED_RECT_TOL: f64 = 1e-3;
 
@@ -48,15 +50,16 @@ pub(crate) struct PickScene {
     inner: Arc<PickSceneInner>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct PickSceneInner {
+    cuts: Vec<((usize, usize), usize)>,
     roots: Vec<PickNode>,
 }
 
 impl Default for PickScene {
     fn default() -> Self {
         Self {
-            inner: Arc::new(PickSceneInner { roots: Vec::new() }),
+            inner: Arc::new(PickSceneInner::default()),
         }
     }
 }
@@ -177,12 +180,12 @@ impl PickGroup {
 
     // Keep exact native coverage in local coordinates, including custom
     // symbols, gradients, images and strokes. The scene index is page-space.
-    fn place(&mut self, transform: kurbo::Affine) -> Result<()> {
+    fn place(&mut self, transform: kurbo::Affine, owner_offset: u32) -> Result<()> {
         let mut pending = Vec::new();
         let mut group = self;
         loop {
             crate::operation::check()?;
-            group.place_contents(transform);
+            group.place_contents(transform, owner_offset)?;
             for child in &mut group.children {
                 if let PickNode::Group(child) = child {
                     fit::reserve_growth(&mut pending, 1, "placed pick groups")?;
@@ -196,7 +199,7 @@ impl PickGroup {
         }
     }
 
-    fn place_contents(&mut self, transform: kurbo::Affine) {
+    fn place_contents(&mut self, transform: kurbo::Affine, owner_offset: u32) -> Result<()> {
         self.bounds = self
             .bounds
             .map(|bounds| transform.transform_rect_bbox(bounds));
@@ -216,16 +219,42 @@ impl PickGroup {
         }
         self.children = std::mem::take(&mut self.children)
             .into_iter()
-            .map(|node| match node {
-                PickNode::Group(_) => node,
-                PickNode::Leaf(local) => PickNode::Leaf(Box::new(PickLeaf {
-                    op_order: local.op_order,
-                    owner: local.owner,
-                    bounds: transform.transform_rect_bbox(local.bounds),
-                    geom: PickLeafGeom::Placed { local, transform },
-                })),
+            .map(|node| {
+                crate::operation::check()?;
+                let PickNode::Leaf(mut leaf) = node else {
+                    return Ok(node);
+                };
+                if let Some(id) = &mut leaf.owner {
+                    *id = id
+                        .checked_add(owner_offset)
+                        .ok_or_else(|| crate::Error::Render("placed pick owner overflow".into()))?;
+                }
+                if transform == kurbo::Affine::IDENTITY {
+                    return Ok(PickNode::Leaf(leaf));
+                }
+                let bounds = transform.transform_rect_bbox(leaf.bounds);
+                if let PickLeafGeom::Placed {
+                    transform: current, ..
+                } = &mut leaf.geom
+                {
+                    // Collapse nested viewports; depth must not become recursive
+                    // work in alpha queries or when dropping a leaf.
+                    *current = transform * *current;
+                    leaf.bounds = bounds;
+                    return Ok(PickNode::Leaf(leaf));
+                }
+                Ok(PickNode::Leaf(Box::new(PickLeaf {
+                    op_order: leaf.op_order,
+                    owner: leaf.owner,
+                    bounds,
+                    geom: PickLeafGeom::Placed {
+                        local: leaf,
+                        transform,
+                    },
+                })))
             })
-            .collect();
+            .collect::<Result<_>>()?;
+        Ok(())
     }
 
     fn finalize_bounds(&mut self) {
@@ -318,6 +347,7 @@ impl std::fmt::Debug for DecodedFixed {
 }
 
 enum PickImageSource {
+    Sealed(Box<resvg::usvg::Tree>),
     Field(Arc<FrozenPixelImage>),
     DataUri {
         uri: String,
@@ -329,6 +359,7 @@ enum PickImageSource {
 impl std::fmt::Debug for PickImageSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Sealed(_) => f.write_str("Sealed(..)"),
             Self::Field(_) => f.write_str("Field(..)"),
             Self::DataUri { pixelated, .. } => f
                 .debug_struct("DataUri")
@@ -1061,6 +1092,7 @@ impl PickImageSource {
             return 0.0;
         }
         match self {
+            Self::Sealed(tree) => sample_svg_tree_alpha(tree, lx, ly, w, h),
             Self::Field(field) => field.alpha_at_local(lx, ly),
             Self::DataUri {
                 uri,
@@ -1884,6 +1916,7 @@ impl PickScene {
 /// Replays a winning frozen `TextReplayPlan` into a `PickScene` matching `SvgBackend`'s exact
 /// 4-buffer order (`root_surfaces`, `panel_surfaces`, `grid_buf`, `body`).
 pub(crate) struct PickSceneBuilder {
+    cuts: Vec<((usize, usize), usize)>,
     width: f64,
     height: f64,
     fonts: Option<Arc<FrozenFontRegistry>>,
@@ -1915,6 +1948,7 @@ impl PickSceneBuilder {
             width: 0.0,
             height: 0.0,
             fonts,
+            cuts: Vec::new(),
             root_surfaces: Vec::new(),
             panel_surfaces: Vec::new(),
             grid_buf: Vec::new(),
@@ -1923,6 +1957,18 @@ impl PickSceneBuilder {
             owner_stack: Vec::new(),
             in_grid: false,
         }
+    }
+
+    pub(crate) fn mark_cut(&mut self, buffer: usize, offset: usize) -> Result<()> {
+        let length = [
+            self.root_surfaces.len(),
+            self.panel_surfaces.len(),
+            self.grid_buf.len(),
+            self.body.len(),
+        ][buffer];
+        fit::reserve_growth(&mut self.cuts, 1, "pick paint cuts")?;
+        self.cuts.push(((buffer, offset), length));
+        Ok(())
     }
 
     pub(crate) fn finish(mut self) -> Result<PickScene> {
@@ -1935,13 +1981,26 @@ impl PickSceneBuilder {
                 + self.grid_buf.len()
                 + self.body.len(),
         );
+        let starts = [
+            0,
+            self.root_surfaces.len(),
+            self.root_surfaces.len() + self.panel_surfaces.len(),
+            self.root_surfaces.len() + self.panel_surfaces.len() + self.grid_buf.len(),
+        ];
+        for ((buffer, _), cursor) in &mut self.cuts {
+            *cursor += starts[*buffer];
+        }
+        self.cuts.sort_unstable();
         roots.extend(self.root_surfaces);
         roots.extend(self.panel_surfaces);
         roots.extend(self.grid_buf);
         roots.extend(self.body);
         assign_op_orders(&mut roots)?;
         Ok(PickScene {
-            inner: Arc::new(PickSceneInner { roots }),
+            inner: Arc::new(PickSceneInner {
+                roots,
+                cuts: self.cuts,
+            }),
         })
     }
 
@@ -1974,7 +2033,7 @@ impl PickSceneBuilder {
             // Children have already closed. Finalize each group exactly once.
             open.group.finalize_bounds();
             if let OpenGroupKind::Viewport(transform) = open.kind {
-                open.group.place(transform)?;
+                open.group.place(transform, 0)?;
             }
             let was_grid = matches!(open.kind, OpenGroupKind::Grid);
             if was_grid {

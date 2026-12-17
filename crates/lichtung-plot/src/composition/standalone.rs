@@ -119,6 +119,7 @@ pub(crate) fn validate_replay(frozen: &FrozenRoot<TextReplayPlan>, label: &str) 
 pub(crate) fn finish_output(
     frozen: &FrozenRoot<TextReplayPlan>,
     replay_label: &str,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<Output> {
     let size = frozen.size();
     let plan = frozen.plan();
@@ -132,6 +133,9 @@ pub(crate) fn finish_output(
     let scene = RenderedScene::new(size, backend.into_output())?
         .with_layout_texts(plan.layout_texts.clone())
         .with_layout_report(report);
+    if let Some(picks) = picks {
+        picks.set_scene(plan.replay_picks(width, height, scene.native_frozen_fonts())?);
+    }
     Ok(Output::new(scene))
 }
 

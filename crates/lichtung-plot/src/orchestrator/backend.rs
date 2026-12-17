@@ -23,6 +23,7 @@ mod paint;
 mod viewport;
 
 pub(crate) struct TextReplayPlan {
+    pick_cuts: Vec<paint::ReplayCut>,
     pub(crate) layout_texts: std::sync::Arc<LayoutTexts>,
     calls: Vec<PlannedCall>,
     storage: RefCell<PreparedReplayStorage>,
@@ -90,6 +91,29 @@ impl TextReplayPlan {
         let replayed = self.replay_open(backend);
         let ended = backend.end();
         backend::finish_scope(replayed, ended, scope)
+    }
+
+    pub(crate) fn replay_picks(
+        &self,
+        width: f64,
+        height: f64,
+        fonts: Option<std::sync::Arc<crate::font::canonical::FrozenFontRegistry>>,
+    ) -> crate::Result<crate::elements::picking_scene::PickScene> {
+        let mut builder = crate::elements::picking_scene::PickSceneBuilder::new(fonts);
+        builder.begin(width, height)?;
+        let mut cuts = self.pick_cuts.iter().peekable();
+        for (index, call) in self.calls.iter().enumerate() {
+            crate::operation::check()?;
+            while let Some(cut) = cuts.next_if(|cut| cut.call == index) {
+                builder.mark_cut(cut.buffer, cut.offset)?;
+            }
+            Self::replay_call(call, &mut builder)?;
+        }
+        for cut in cuts {
+            builder.mark_cut(cut.buffer, cut.offset)?;
+        }
+        builder.end()?;
+        builder.finish()
     }
 
     pub(crate) fn replay_open(&self, backend: &mut dyn Backend) -> Result<(), Error> {
@@ -543,6 +567,8 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             Some(fonts) => fonts,
             None => self.verifier.retain_fonts().map_err(Error::from)?,
         };
+        let mut pick_cuts = Vec::new();
+        let picking = self.final_stage.capture_picking;
         let svg = crate::render::svg_backend::SvgStorage::prepare(
             size,
             fonts,
@@ -556,6 +582,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
                     &self.paint_captures,
                     serializer,
                     report.as_ref().map(crate::layout::LayoutReport::viewport),
+                    picking.then_some(&mut pick_cuts),
                 )?;
                 if let Some(report) = &mut report {
                     report.accept_paint(batches, &self.paint_clips)?;
@@ -576,6 +603,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         let mut layout_texts = self.layout_texts;
         layout_texts.set_scopes(self.layout_scopes.into());
         Ok(TextReplayPlan {
+            pick_cuts,
             layout_texts: std::sync::Arc::new(layout_texts),
             calls,
             storage: RefCell::new(PreparedReplayStorage {

@@ -76,6 +76,41 @@ pub(crate) struct UnlabelledOperands {
     pub(crate) source_indices: Option<Vec<usize>>,
 }
 
+impl UnlabelledOperands {
+    pub(crate) fn try_copy(&self) -> crate::Result<Self> {
+        Ok(UnlabelledOperands {
+            operands: crate::data::source::collect_source(self.operands.iter().cloned().map(Ok))?,
+            source_indices: self
+                .source_indices
+                .as_deref()
+                .map(|indices| crate::data::source::collect_source(indices.iter().copied().map(Ok)))
+                .transpose()?,
+        })
+    }
+
+    pub(crate) fn from_set(set: &crate::numeric::set::FormattedSet) -> crate::Result<Self> {
+        let operands = crate::data::source::collect_source(set.members.iter().cloned().map(Ok))?;
+        let source_indices = Self::nontrivial_slots(set)?;
+        Ok(Self {
+            operands,
+            source_indices,
+        })
+    }
+
+    pub(crate) fn nontrivial_slots(
+        set: &crate::numeric::set::FormattedSet,
+    ) -> crate::Result<Option<Vec<usize>>> {
+        if set.context.is_none() || (0..set.members.len()).all(|i| set.tick_source_index(i, i) == i)
+        {
+            return Ok(None);
+        }
+        crate::data::source::collect_source(
+            (0..set.members.len()).map(|i| Ok(set.tick_source_index(i, i))),
+        )
+        .map(Some)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct NumericTickPlan {
     pub(crate) ticks: Vec<DisplayTick>,
@@ -92,20 +127,7 @@ impl NumericTickPlan {
         let unlabelled = self
             .unlabelled
             .as_ref()
-            .map(|unlabelled| -> Result<UnlabelledOperands, Error> {
-                Ok(UnlabelledOperands {
-                    operands: crate::data::source::collect_source(
-                        unlabelled.operands.iter().cloned().map(Ok),
-                    )?,
-                    source_indices: unlabelled
-                        .source_indices
-                        .as_ref()
-                        .map(|indices| {
-                            crate::data::source::collect_source(indices.iter().copied().map(Ok))
-                        })
-                        .transpose()?,
-                })
-            })
+            .map(UnlabelledOperands::try_copy)
             .transpose()?;
         let temporal_context = self
             .temporal_context

@@ -119,13 +119,23 @@ fn expansion_ignores_transparent_paint_and_viewport_margins() -> lichtung_plot::
     ])
     .opacity(0.5)?
     .viewport(Rect::new(10., 20., 30., 20.)?);
-    let result = image(40, 30, [255; 4]).compose_with_options(
+    let plan = lichtung_plot::composition::CompositionPlan::with_options(
+        image(40, 30, [255; 4]),
         [Placement::at(patch, (-20., -10.))?],
         ComposeOptions {
             expand_canvas: true,
         },
     )?;
+    let result = plan.compose()?;
     assert_eq!(result.base_origin_in_output(), (11.75, 6.5));
+    let frame = plan.render_for_picking()?;
+    let hits = frame.hit_test((4., 2.))?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+        hits[0].element().unwrap().visible_bounds(),
+        Some(Rect::new(0., 0., 8., 4.)?)
+    );
+    assert!(frame.hit_test((9., 2.))?.is_empty());
     Ok(())
 }
 
@@ -1903,5 +1913,240 @@ fn excluded_reference_line_requires_a_unique_panel_or_explicit_supplier(
         .contains("projection_from"));
     base.compose([pin.clone().projection_from(PanelPath::root().panel(0, 1))])?;
     plot.render()?.compose([pin])?;
+    Ok(())
+}
+
+#[test]
+fn composition_picks_follow_closed_cuts_and_the_expanded_base_origin() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{composition::CompositionPlan, coordinates::Inverse2D, data::SourceRows};
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0.5, 1., 1.5]),
+        NumericValues::new("y", [0.5, 1., 1.5]),
+    )
+    .source_rows(SourceRows::new([71, 904, 3])?)
+    .x_limits(0., 2.)
+    .y_limits(0., 2.)
+    .size(600, 420)
+    .point_alpha(1.)?;
+    let report = plot.layout_report()?;
+    let gap = report
+        .boundaries()
+        .iter()
+        .find(|gap| {
+            gap.ahead()
+                .is_some_and(|batch| matches!(batch.role(), PaintRole::Primary | PaintRole::Body))
+        })
+        .unwrap();
+    let child = Canvas::grid(1, 1)?.panel(0, 0, &plot)?.size(600, 420);
+    let plan = CompositionPlan::new(
+        &plot,
+        [Placement::boxed(&child, (0., 0., 600., 420.))?.at_boundary(gap.clone())],
+    )?
+    .then_with_options(
+        [Placement::at(image(5, 5, [255; 4]), (-20., -10.))?],
+        ComposeOptions {
+            expand_canvas: true,
+        },
+    )?;
+    let frame = plan.render_for_picking()?;
+    let published = plan.compose()?;
+    assert_eq!(
+        frame.output().encode(Format::svg())?,
+        published.output().encode(Format::svg())?
+    );
+    let center = frame.project((1., 1.))?.unwrap();
+    let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
+    assert_eq!(
+        center,
+        (
+            area.left() + area.width() / 2. + 20.,
+            area.top() + area.height() / 2. + 10.
+        )
+    );
+    let hits = frame.hit_test(center)?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].placement_index(), None);
+    assert_eq!(hits[0].source_rows().unwrap().as_slice(), [904]);
+    assert!(
+        matches!(frame.unproject(center)?,Inverse2D::Unique(p) if Some(&p)==hits[0].data_position())
+    );
+    let placed = frame
+        .elements()
+        .iter()
+        .find(|el| {
+            el.placement_index() == Some(0)
+                && el
+                    .source_rows()
+                    .is_some_and(|rows| rows.as_slice() == [904])
+        })
+        .unwrap();
+    assert_eq!(placed.panel(), &PanelPath::root().panel(0, 0));
+    assert_eq!(placed.frame_id(), frame.frame_id());
+    assert!(placed.draw_order() < hits[0].element().unwrap().draw_order());
+
+    // At the same cut in a sealed base, the front ranges still occlude
+    // the insertion but cannot supply the old observation as a hit.
+    let patch =
+        lichtung_plot::Element::path(lichtung_plot::elements::Path2D::rect(0., 0., 40., 20.)?)
+            .fill_paint(lichtung_plot::Color::rgb(5, 10, 15))
+            .no_stroke();
+    let sealed = CompositionPlan::new(
+        plot.render()?,
+        [Placement::at(patch, (center.0 - 40., center.1 - 20.))?.at_boundary(gap.clone())],
+    )?
+    .render_for_picking()?;
+    let (x, y) = sealed.project((1., 1.))?.unwrap();
+    assert!(sealed.hit_test((x, y))?.is_empty());
+    assert_eq!(sealed.hit_test((x + 15., y))?[0].placement_index(), Some(0));
+    Ok(())
+}
+
+#[test]
+fn composition_picks_use_the_selected_emission_for_each_projected_row() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        composition::CompositionPlan,
+        data::SourceRows,
+        elements::{CustomElementCallback, CustomElementScope, LayerSlot, Path2D},
+        Color, Element, Layer,
+    };
+    let base = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .x_limits(0., 1.)
+    .y_limits(0., 1.)
+    .render()?;
+    let donor = Plot::scatter(
+        NumericValues::new("x", [0.25]),
+        NumericValues::new("y", [0.5]),
+    )
+    .source_rows(SourceRows::new([29])?);
+    let primary = donor.read_element(&donor.element_ref(LayerSlot::Primary)?)?;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let rows = Layer::new([Element::custom(
+        CustomElementScope::Row,
+        CustomElementCallback::new(move |ctx| {
+            seen.fetch_add(1, Ordering::Relaxed);
+            Ok(vec![Element::point_at(
+                ctx.x[0].unwrap(),
+                ctx.y[0].unwrap(),
+            )?
+            .point_radius(6.)?])
+        }),
+    )])
+    .x(NumericValues::new("x", [0.75]))?
+    .y(NumericValues::new("y", [0.5]))?
+    .source_rows(SourceRows::new([432])?)?;
+    let target = RectRef::plot_area(PanelPath::root());
+    let veil = Element::path(Path2D::rect(-2., -3., 10., 10.)?)
+        .fill_paint(Color::rgb(255, 0, 0))
+        .no_stroke();
+    let plan = CompositionPlan::new(
+        &base,
+        [
+            Placement::boxed(primary, target.clone())?.projection_from(PanelPath::root()),
+            Placement::boxed(rows, target.clone())?.projection_from(PanelPath::root()),
+        ],
+    )?
+    .then([
+        Placement::boxed(Element::group([veil.clone(), veil]).opacity(0.5)?, target)?
+            .fit(ObjectFit::Fill),
+    ])?;
+    let frame = plan.render_for_picking()?;
+    for (x, row, index) in [(0.25, 29, 0), (0.75, 432, 1)] {
+        let hits = frame.hit_test(frame.project((x, 0.5))?.unwrap())?;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].placement_index(), Some(2));
+        assert!(hits[0].source_rows().is_none());
+        assert_eq!(hits[1].placement_index(), Some(index));
+        assert_eq!(hits[1].source_rows().unwrap().as_slice(), [row]);
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        frame.output().encode(Format::svg())?,
+        plan.compose()?.output().encode(Format::svg())?
+    );
+    Ok(())
+}
+
+#[test]
+fn frozen_member_instances_keep_their_capture_and_original_clip() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::CompositionPlan,
+        data::SourceRows,
+        elements::{ElementQuery, ElementRole, LayerSlot},
+    };
+    let plot = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [1., 1.]),
+    )
+    .source_rows(SourceRows::new([8, 904])?)
+    .point_alpha(1.)?;
+    let root = plot.element_ref(LayerSlot::Primary)?;
+    let points = plot.element_ref(ElementQuery::children(&root).role(ElementRole::Point))?;
+    let base = plot.render()?;
+    let marks = base.drawn_element(&points)?;
+    let row = points.row_id(904);
+    let plan = CompositionPlan::new(&base, [Placement::at(&row, (-5., 0.))?.size(10., 10.)])?
+        .then_with_options(
+            [Placement::at(&marks, (-10., 20.))?.size(80., 12.)],
+            ComposeOptions {
+                expand_canvas: true,
+            },
+        )?;
+    let frame = plan.render_for_picking()?;
+    assert!(frame.hit_test((8., 5.))?.is_empty());
+    let hits = frame.hit_test((12., 5.))?;
+    assert_eq!(hits.len(), 1);
+    let el = hits[0].element().unwrap();
+    assert_eq!(el.reference(), Some(&row));
+    assert_eq!(el.source_rows().unwrap().as_slice(), [904]);
+    assert_eq!(el.placement_index(), Some(0));
+    assert!((el.visible_bounds().unwrap().left() - 10.).abs() < 1e-9);
+    let members: Vec<_> = frame
+        .elements()
+        .iter()
+        .filter(|el| el.placement_index() == Some(1))
+        .map(|el| el.source_rows().unwrap().as_slice()[0])
+        .collect();
+    assert_eq!(members, [8, 904]);
+    assert_eq!(frame.elements().len(), 3);
+    Ok(())
+}
+
+#[test]
+fn sealed_layers_only_occlude_where_their_alpha_survives() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{composition::CompositionPlan, elements::Path2D, Color, Element};
+    let transparent = image(100, 60, [0; 4]);
+    let mask=ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><path fill-rule="evenodd" d="M0 0H100V60H0Z M20 10H80V50H20Z"/></svg>"#)?;
+    let sealed = CompositionPlan::new(&transparent, [Placement::at(mask, (0., 0.))?])?.compose()?;
+    let rect = Element::path(Path2D::rect(-20., -5., 100., 60.)?)
+        .fill_paint(Color::rgb(1, 2, 3))
+        .no_stroke();
+    let plan = CompositionPlan::new(
+        &transparent,
+        [
+            Placement::at(&rect, (130., 0.))?,
+            Placement::at(&rect, (0., 0.))?,
+            Placement::at(&sealed, (0., 0.))?,
+        ],
+    )?
+    .then([Placement::at(image(10, 10, [255; 4]), (45., 25.))?])?;
+    let frame = plan.render_for_picking()?;
+    assert_eq!(frame.elements().len(), 2);
+    let clipped = &frame.elements()[0];
+    assert_eq!(clipped.placement_index(), Some(0));
+    assert!((clipped.ink_bounds().unwrap().left() - 130.).abs() < 1e-9);
+    assert!(clipped.visible_bounds().is_none());
+    for (x, visible) in [(10., false), (35., true), (50., false), (65., true)] {
+        let hits = frame.hit_test((x, 30.))?;
+        assert_eq!(hits.len(), usize::from(visible));
+        if visible {
+            assert_eq!(hits[0].placement_index(), Some(1));
+        }
+    }
     Ok(())
 }

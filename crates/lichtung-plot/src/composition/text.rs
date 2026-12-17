@@ -26,11 +26,12 @@ fn plan_prose(
     request: RootRequest,
     theme: Option<&Theme>,
     builds: &SharedLegendBuilds,
+    owner: Option<u32>,
 ) -> Result<FrozenRoot<TextReplayPlan>> {
     let (frozen, _, _) = plan_root_with_shared_builds(
         request,
         false,
-        false,
+        owner.is_some(),
         builds.clone(),
         |stage| {
             let base = StandaloneBase::resolve(theme)?;
@@ -99,7 +100,16 @@ fn plan_prose(
                         &PanelPath::root(),
                         PaintRole::TextPanel,
                         None,
-                        |backend| crate::canvas::draw_text_panel(&plan, backend),
+                        |backend| {
+                            if let Some(id) = owner {
+                                backend.begin_pick_owner(id);
+                            }
+                            let result = crate::canvas::draw_text_panel(&plan, backend);
+                            if owner.is_some() {
+                                backend.end_pick_owner();
+                            }
+                            result
+                        },
                     )
                 },
             )
@@ -114,14 +124,20 @@ pub(super) fn prepare(
     constraint: Option<RootRequest>,
     theme: Option<&Theme>,
     builds: &SharedLegendBuilds,
+    mut picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<crate::Output> {
+    let owner = picks
+        .as_deref_mut()
+        .map(crate::elements::picking::PickCollector::register_prose)
+        .transpose()?;
     let frozen = plan_prose(
         source,
         constraint.unwrap_or(RootRequest::Natural),
         theme,
         builds,
+        owner,
     )?;
-    standalone::finish_output(&frozen, "prepared prose scene replay")
+    standalone::finish_output(&frozen, "prepared prose scene replay", picks)
 }
 
 pub(super) fn layout_report(source: &PanelProse, theme: Option<&Theme>) -> Result<LayoutReport> {
@@ -130,6 +146,7 @@ pub(super) fn layout_report(source: &PanelProse, theme: Option<&Theme>) -> Resul
         RootRequest::Natural,
         theme,
         &SharedLegendBuilds::default(),
+        None,
     )?;
     standalone::layout_report(&frozen, "prose")
 }

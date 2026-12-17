@@ -182,7 +182,7 @@ fn key_pixel(pixels: &lichtung_plot::output::PixelBuffer, left: f64, right: f64)
         .find_map(|(y, row)| {
             (0_u32..).zip(row.chunks_exact(4)).find_map(|(x, pixel)| {
                 let x = f64::from(x) + 0.5;
-                (left <= x && x < right && pixel[..3] == [17, 158, 77])
+                (left <= x && x < right && pixel == [17, 158, 77, 255])
                     .then_some((x, f64::from(y) + 0.5))
             })
         })
@@ -414,5 +414,67 @@ fn floating_self_legend_follows_each_projected_host_and_freezes_once() -> lichtu
         3
     );
     assert_eq!(calls.load(Relaxed), 1);
+    Ok(())
+}
+
+#[test]
+fn standalone_component_hits_follow_frozen_ticks_keys_and_glyphs() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::{ComposeOptions, CompositionPlan, Placement},
+        coordinates::{Axis, AxisRef, MajorTicks},
+        elements::ElementRole,
+        guides::{GuideHit, LegendEntry, LegendGroup, LegendSymbol},
+        output::Format,
+        Color, Text, TextTarget,
+    };
+    let axis = Axis::bottom((0., 2.))?.major(MajorTicks::exact([(1., Text::new("1"))]));
+    let guide = LegendGroup::entries([LegendEntry::new(
+        "key",
+        LegendSymbol::fill(Color::rgb(17, 158, 77)),
+    )])?;
+    let plan = CompositionPlan::with_options(
+        &axis,
+        [
+            Placement::at(&guide, (0., 60.))?,
+            Placement::at(Text::new("note"), (0., 130.))?,
+        ],
+        ComposeOptions {
+            expand_canvas: true,
+        },
+    )?;
+    let frame = plan.render_for_picking()?;
+    let rect = frame
+        .output()
+        .text_metrics(TextTarget::tick_label(AxisRef::X, 0))?
+        .page_ink_bounds()
+        .unwrap();
+    let ticks = frame.hit_test_with_radius(
+        (
+            rect.left() + rect.width() / 2.,
+            rect.top() + rect.height() / 2.,
+        ),
+        4.,
+    )?;
+    assert!(
+        ticks
+            .iter()
+            .any(|h| h.placement_index().is_none()
+                && matches!(h.guide(), Some(GuideHit::AxisTick(_))))
+    );
+    let pt = key_pixel(&frame.output().pixels()?, 0., frame.output().width());
+    let keys = frame.hit_test(pt)?;
+    assert!(keys.iter().any(|h| h.placement_index() == Some(0)
+        && matches!(h.guide(), Some(GuideHit::Swatch { index: 0, .. }))));
+    let note = frame
+        .elements()
+        .iter()
+        .find(|el| el.placement_index() == Some(1))
+        .unwrap();
+    assert_eq!(note.role(), ElementRole::Text);
+    assert!(note.visible_bounds().unwrap().top() >= 130. && note.source_rows().is_none());
+    assert_eq!(
+        frame.output().encode(Format::svg())?,
+        plan.compose()?.output().encode(Format::svg())?
+    );
     Ok(())
 }
