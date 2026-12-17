@@ -654,3 +654,45 @@ fn plot_floating_target_tracks_editable_frame_without_changing_paint_order(
     page.remove_free_panels(["marker", "chart"])?;
     Ok(())
 }
+
+#[test]
+fn bound_layer_slot_does_not_hold_an_unrelated_free_panel() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{CategoryValues, Layer};
+
+    let layer = Layer::new([Element::point()])
+        .x(CategoryValues::new("group", ["A", "B"])?)?
+        .y(NumericValues::new("y", [1., 2.]))?;
+    let page = Canvas::grid(1, 1)?
+        .size(800, 540)
+        .reserve(0, 0, (320., 200.))?
+        .panel_at(
+            scatter(),
+            ("chart", LayoutRect::pixels(30., 30., 360., 300.)?),
+        )?;
+    let slot = Pin::in_slot(&layer, 0, 0)?;
+    let local = page.clone().panel_placement(("data", slot.clone()))?;
+    local.render()?;
+    local
+        .clone()
+        .replace_free_panel("chart", scatter())?
+        .render()?;
+    local.remove_free_panels(["chart"])?.render()?;
+
+    let source = Plot::drawing().add(layer.clone().name("data")?)?;
+    let snapshot = source.read_element(&source.element_ref(ElementQuery::root().name("data"))?)?;
+    for item in [
+        slot.clone().y_axis(AxisRef::Y)?,
+        slot.projection_from(PanelPath::from("chart")),
+        Pin::in_slot(snapshot, 0, 0)?,
+    ] {
+        let borrowed = page.clone().panel_placement(("data", item))?;
+        assert!(borrowed.clone().remove_free_panels(["chart"]).is_err());
+        assert!(borrowed
+            .clone()
+            .replace_free_panel("chart", scatter())
+            .is_err());
+        let err = borrowed.render().unwrap_err();
+        assert!(err.to_string().contains("categorical"), "{err}");
+    }
+    Ok(())
+}

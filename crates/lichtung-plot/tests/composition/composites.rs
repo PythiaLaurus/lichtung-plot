@@ -1446,3 +1446,105 @@ fn plot_floating_projection_distinguishes_host_from_named_local_supplier(
     }
     Ok(())
 }
+
+#[test]
+fn bound_layer_trains_in_its_allocation_unless_object_fit_is_explicit() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        coordinates::AxisRef, output::PixelBuffer, scales::ColorChannel, Color, Drawing, Element,
+        Layer,
+    };
+
+    let layer = Layer::new([Element::point().point_radius(6.)?])
+        .x(CategoryValues::new("sex", ["male", "female", "female"])?)?
+        .y(NumericValues::new("length", [39.1, 39.5, 40.3]))?
+        .point_color(ColorChannel::fixed(Color::rgb(246, 27, 190)))?;
+    let plot = Plot::scatter(
+        NumericValues::new("time", [0., 1.]),
+        NumericValues::new("amount", [2., 3.]),
+    )
+    .size(640, 420);
+    let base = plot.render()?;
+    let frame = (36., 32., 346., 164.);
+    let pin = Placement::boxed(&layer, frame)?;
+    let drawing = Drawing::new().add(layer.clone())?;
+    let allocated = drawing.clone().size(346, 164).render()?;
+    let natural = drawing.render()?;
+    let markers = |pixels: PixelBuffer| {
+        pixels
+            .as_bytes()
+            .chunks_exact(4)
+            .enumerate()
+            .filter_map(|(i, p)| (p[..3] == [246, 27, 190]).then_some(i))
+            .collect::<Vec<_>>()
+    };
+    let placed =
+        |item| -> lichtung_plot::Result<_> { Ok(markers(base.compose([item])?.pixels()?)) };
+    let expected = placed(Placement::boxed(&allocated, frame)?)?;
+    assert!(!expected.is_empty());
+    assert_eq!(placed(pin.clone())?, expected);
+    assert_eq!(
+        placed(Placement::at(&layer, (36., 32.))?.size(346., 164.))?,
+        expected
+    );
+    let fitted = placed(Placement::boxed(&natural, frame)?.fit(ObjectFit::Fill))?;
+    assert_ne!(fitted, expected);
+    assert_eq!(placed(pin.clone().fit(ObjectFit::Fill))?, fitted);
+
+    // The numeric supplier is incompatible only when the author selects it.
+    for borrowed in [
+        pin.clone().projection_from(PanelPath::root()),
+        pin.clone().x_axis(AxisRef::X)?,
+        pin.clone().projection_from((&base, PanelPath::root())),
+    ] {
+        let err = placed(borrowed).unwrap_err();
+        assert!(err.to_string().contains("categorical"), "{err}");
+    }
+    let floated = plot.component(pin)?.render()?;
+    assert!(!markers(floated.pixels()?).is_empty());
+    assert_eq!(
+        floated
+            .layout_report()?
+            .rect(&RectRef::plot_area(PanelPath::root()))?,
+        base.layout_report()?
+            .rect(&RectRef::plot_area(PanelPath::root()))?
+    );
+    Ok(())
+}
+
+#[test]
+fn excluded_reference_line_requires_a_unique_panel_or_explicit_supplier(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{coordinates::Transform2D, elements::GuideRangeEffect, Element};
+
+    let line = Element::line_xy([15., 15.], [0., 1.])?
+        .transform(Transform2D::blend(
+            Transform2D::data(),
+            Transform2D::panel(),
+        )?)
+        .range_effect(GuideRangeEffect::Exclude);
+    let pin = Placement::boxed(line, (0., 0., 200., 140.))?;
+    let flat = image(200, 140, [255; 4]);
+    assert!(flat
+        .compose([pin.clone()])
+        .unwrap_err()
+        .to_string()
+        .contains("projection_from"));
+    let plot = Plot::scatter(
+        NumericValues::new("x", [10., 20.]),
+        NumericValues::new("y", [1., 2.]),
+    );
+    let base = Canvas::grid(1, 2)?
+        .size(960, 480)
+        .panel(0, 0, &plot)?
+        .panel(0, 1, &plot)?
+        .render()?;
+    assert!(base
+        .compose([pin.clone()])
+        .unwrap_err()
+        .to_string()
+        .contains("projection_from"));
+    base.compose([pin.clone().projection_from(PanelPath::root().panel(0, 1))])?;
+    plot.render()?.compose([pin])?;
+    Ok(())
+}

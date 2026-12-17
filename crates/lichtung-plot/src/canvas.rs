@@ -3330,7 +3330,7 @@ impl Canvas {
                 ));
             }
             implicit_target |= target_implicit;
-            implicit_content |= placement.content_borrows_unique_base_projection();
+            implicit_content |= placement.content_borrows_unique_base_projection()?;
         }
         for (needed, scientific_only) in [(implicit_target, true), (implicit_content, false)] {
             if !needed {

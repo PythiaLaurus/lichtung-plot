@@ -525,8 +525,7 @@ impl AuthoredElementsSnapshot {
         projection_from: Option<&crate::layout::PanelPath>,
         axes: &crate::composition::ContentAxes,
         base: Option<&'a dyn crate::elements::drawn::PlacementBase>,
-        implicit: bool,
-        reject_multi: bool,
+        domain: StandaloneDomain,
         multi_message: &str,
     ) -> Result<Option<&'a crate::elements::drawn::CapturedPanelProjection>> {
         let provider = if let Some(path) = projection_from {
@@ -537,11 +536,11 @@ impl AuthoredElementsSnapshot {
                 )
             })?;
             Some(base.panel_projection(path)?)
-        } else if implicit {
+        } else if domain.uses_provider() {
             if let Some(base) = base {
                 if let Some(unique) = base.unique_panel() {
                     Some(unique)
-                } else if base.panel_count() > 1 && (reject_multi || !axes.is_empty()) {
+                } else if base.panel_count() > 1 {
                     return Err(Error::Data(multi_message.to_owned().into()));
                 } else {
                     None
@@ -563,9 +562,8 @@ impl AuthoredElementsSnapshot {
     /// Prepare a standalone [`crate::elements::ElementSnapshot`] (`Element`, `Layer`,
     /// `Path2D`, `Polygon`, `MultiPolygon`, `Geometry2D`) directly for `Output::compose` (`01a`).
     ///
-    /// - Reuses an explicit `projection_from` panel's frozen [`Projection`] (or the base's
-    ///   unique panel projection when the snapshot is a scientific declaration from
-    ///   `read_element` or carries `data`-bound columns/callbacks).
+    /// - Resolve the declared domain before sizing. Only a supplier-dependent declaration
+    ///   or an explicit selection may use a frozen panel's projection.
     /// - Always executes callbacks (`Element::custom`) fresh under a new operation context.
     /// - Respects explicit local `viewport = (vx, vy, vw, vh)` so scaling into a box
     ///   scales proportionally (e.g. `(-2,-6,20,12)` -> `(24,12,100,60)` scales 5x).
@@ -578,6 +576,7 @@ impl AuthoredElementsSnapshot {
         reason = "handles explicit viewport, projection_from reuse, self-contained layers, and bare local CSS geometry in one path"
     )]
     pub(crate) fn prepare_standalone_snapshot(
+        domain: StandaloneDomain,
         snapshot: crate::elements::ElementSnapshot,
         projection_from: Option<&crate::layout::PanelPath>,
         axes: &crate::composition::ContentAxes,
@@ -601,8 +600,7 @@ impl AuthoredElementsSnapshot {
                     projection_from,
                     axes,
                     base,
-                    true,
-                    true,
+                    domain,
                     "read_element primary layer needs explicit projection_from on a multi-panel Output base",
                 )?;
                 if let Some(captured) = resolved_panel {
@@ -623,13 +621,6 @@ impl AuthoredElementsSnapshot {
                 return Ok(FixedSource::frozen(crate::Output::new(scene)));
             }
         }
-        let is_read_elem = match &snapshot {
-            crate::elements::ElementSnapshot::Element(el) => el.closed_env.is_some(),
-            crate::elements::ElementSnapshot::Layer(layer) => matches!(
-                &layer.declaration,
-                crate::elements::LayerDeclaration::Authored(al) if al.from_read_element
-            ),
-        };
         let explicit_viewport: Option<crate::layout::Rect> = match &snapshot {
             crate::elements::ElementSnapshot::Element(el) => el.viewport,
             crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
@@ -646,21 +637,26 @@ impl AuthoredElementsSnapshot {
         if !layer.visible {
             return Ok(FixedSource::Empty);
         }
-        let has_data_bindings = layer_uses_data_bindings(&layer);
-
-        // Resolve requested source projection if explicitly specified or inherited from unique base panel.
         let resolved_panel = Self::resolve_content_provider(
             projection_from,
             axes,
             base,
-            is_read_elem || (has_data_bindings && constraint.is_none()),
-            is_read_elem,
-            "read_element declaration needs explicit projection_from on a multi-panel Output base",
+            domain,
+            "scientific declaration needs explicit projection_from on a multi-panel Output base",
         )?;
 
-        // Case 1: Self-contained bound Layer placed into an explicit box without projection_from ->
-        // prepare as a borderless Drawing training its own domain inside the box.
-        if resolved_panel.is_none() && has_data_bindings && explicit_viewport.is_none() {
+        // A bound layer trains here even at natural size (including explicit object-fit).
+        if resolved_panel.is_none()
+            && explicit_viewport.is_none()
+            && domain != StandaloneDomain::Local
+        {
+            // A flat base can accept a declaration with its own roles, but cannot
+            // supply a missing scientific window.
+            if domain.uses_provider() && !owns_training_domain(&layer)? {
+                return Err(Error::Data(
+                    "scientific declaration needs a native panel projection; specify projection_from or supply trainable coordinates".into(),
+                ));
+            }
             let mut drawing = crate::Drawing::new().add(crate::Layer::from_authored(layer))?;
             if let Some(t) = parent_theme {
                 drawing = drawing.theme(t.clone());
@@ -691,7 +687,7 @@ impl AuthoredElementsSnapshot {
             );
         }
 
-        // Case 2: Standalone local top-down CSS geometry (bare Path2D/Element/Group/viewport).
+        // Standalone local top-down CSS geometry (bare Path2D/Element/Group/viewport).
         if layer.transform.is_none() {
             layer.transform = Some(Transform2D::local());
         }
@@ -1073,6 +1069,110 @@ fn validate_selected_axis_kind(
         ));
     }
     Ok(())
+}
+
+/// Source-space choice for a standalone declaration, before any target is resolved.
+/// A placement's explicit panel or content axes override the declaration.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StandaloneDomain {
+    Local,
+    BoundLayer,
+    Provider,
+}
+
+impl StandaloneDomain {
+    pub(crate) fn uses_provider(self) -> bool {
+        self == Self::Provider
+    }
+
+    pub(crate) fn declaration(snapshot: &crate::elements::ElementSnapshot) -> Result<Self> {
+        use crate::elements::{ElementSnapshot, LayerDeclaration};
+        let needs_panel = match snapshot {
+            ElementSnapshot::Element(el) => {
+                el.closed_env.is_some() || el.has_custom_callback() || element_uses_data_space(el)
+            }
+            ElementSnapshot::Layer(layer) => match &layer.declaration {
+                LayerDeclaration::Primary(desc) => desc.primary_visible_spec(),
+                LayerDeclaration::Points(_) => true,
+                LayerDeclaration::BarPoints(_) => false, // rejected by into_authored
+                LayerDeclaration::Authored(layer) => {
+                    if !layer.visible {
+                        return Ok(Self::Local);
+                    }
+                    if layer.from_read_element
+                        || authored_declarations(&layer.elements)
+                            .any(|el| matches!(el.kind, ElementKind::Custom { .. }))
+                    {
+                        return Ok(Self::Provider);
+                    }
+                    if !layer_uses_data_bindings(layer) {
+                        return Ok(Self::Local);
+                    }
+                    if owns_training_domain(layer)? {
+                        return Ok(Self::BoundLayer);
+                    }
+                    true
+                }
+            },
+        };
+        Ok(if needs_panel {
+            Self::Provider
+        } else {
+            Self::Local
+        })
+    }
+}
+
+/// Only actual positional roles can supply a scientific domain. Styling, grouping,
+/// source rows and callback inputs alone do not establish coordinate axes.
+fn owns_training_domain(layer: &AuthoredLayer) -> Result<bool> {
+    if layer.x_axis.is_some() || layer.y_axis.is_some() {
+        return Ok(false);
+    }
+    let base = layer_base_transform(layer, true);
+    let mut trained = [
+        layer.training_coordinate(true).is_some() || layer.x0.is_some() && layer.x1.is_some(),
+        layer.training_coordinate(false).is_some()
+            || layer.y0.is_some() && layer.y1.is_some()
+            || layer.lower.is_some() && layer.upper.is_some(),
+    ];
+    let mut needed = [false; 2];
+    let mut borrowed = false;
+    let mut require = |transform: &Transform2D| -> Result<()> {
+        for (side, primary) in [AxisRef::X, AxisRef::Y].iter().enumerate() {
+            if let Some(axis) = effective_transform_axis(transform, side, primary) {
+                borrowed |= axis != primary;
+                needed[side] = true;
+            }
+        }
+        Ok(())
+    };
+    for (side, value) in trained.iter_mut().enumerate() {
+        *value &= transform_uses_data_axis(&base, side);
+    }
+    if let DataClip::Path { transform, .. } = &layer.clip {
+        require(transform.as_ref().unwrap_or(&base))?;
+    }
+    walk_authored_projected_elements(&layer.elements, &base, |element, transform, active| {
+        visit_element_auxiliary_transforms(element, transform, &mut require)?;
+        if !matches!(
+            element.kind,
+            ElementKind::Group { .. } | ElementKind::Frozen { .. }
+        ) {
+            require(transform)?;
+        }
+        if active
+            && element.range_effect != Some(crate::elements::GuideRangeEffect::Exclude)
+            && matches!(element.kind, ElementKind::Markers { .. })
+        {
+            trained[0] |= transform.uses_data_x();
+            trained[1] |= transform.uses_data_y();
+        }
+        Ok(())
+    })?;
+    trained[0] &= layer.domain_use.includes_x();
+    trained[1] &= layer.domain_use.includes_y();
+    Ok(!borrowed && trained.contains(&true) && (0..2).all(|side| !needed[side] || trained[side]))
 }
 
 pub(crate) fn layer_uses_data_bindings(layer: &AuthoredLayer) -> bool {
@@ -7426,6 +7526,51 @@ fn for_each_authored_effect_transform(
     Ok(())
 }
 
+/// Anchors, clips and paints can use axes independently of the main geometry.
+/// Use the same effective transforms for provider choice and external callback retention.
+fn visit_element_auxiliary_transforms(
+    element: &Element,
+    eff_tf: &Transform2D,
+    mut visit: impl FnMut(&Transform2D) -> Result<()>,
+) -> Result<()> {
+    if matches!(
+        element.kind,
+        ElementKind::Group { .. }
+            | ElementKind::Text { .. }
+            | ElementKind::PathText { .. }
+            | ElementKind::ImageAsset { .. }
+            | ElementKind::Frozen { .. }
+    ) {
+        if let Some((_, at_tf)) = &element.at {
+            visit(at_tf)?;
+        }
+    }
+    if let Some(DataClip::Path { shape, transform }) = &element.clip {
+        if !shape.to_path2d().is_empty() {
+            visit(transform.as_ref().unwrap_or(eff_tf))?;
+        }
+    }
+    if matches!(element.kind, ElementKind::Group { .. }) {
+        return Ok(());
+    }
+    if !matches!(element.kind, ElementKind::Frozen { .. }) {
+        if let StyleOverride::Set(paint) = &element.fill {
+            for_each_authored_paint_transform(paint, &mut visit)?;
+        }
+        if let StyleOverride::Set(stroke) = &element.stroke {
+            for_each_authored_stroke_transform(stroke, &mut visit)?;
+        }
+        if let StyleOverride::Set(stroke) = &element.point_outline {
+            for_each_authored_stroke_transform(stroke, &mut visit)?;
+        }
+        for effect in &element.path_effects {
+            crate::operation::checkpoint()?;
+            for_each_authored_effect_transform(effect, &mut visit)?;
+        }
+    }
+    Ok(())
+}
+
 fn validate_authored_numeric_transform_axes(
     captured: &crate::elements::drawn::CapturedPanelProjection,
     selected: &crate::elements::projection::SelectedPanelAxes<'_>,
@@ -8288,49 +8433,9 @@ impl<'a, 'b> ExternalProjectionCollector<'a, 'b> {
         eff_tf: &Transform2D,
         layer: Option<&AuthoredLayer>,
     ) -> Result<()> {
-        if matches!(
-            element.kind,
-            ElementKind::Group { .. }
-                | ElementKind::Text { .. }
-                | ElementKind::PathText { .. }
-                | ElementKind::ImageAsset { .. }
-                | ElementKind::Frozen { .. }
-        ) {
-            if let Some((_, at_tf)) = &element.at {
-                self.add_transform(at_tf)?;
-            }
-        }
-        if let Some(DataClip::Path { shape, transform }) = &element.clip {
-            if !shape.to_path2d().is_empty() {
-                self.add_transform(transform.as_ref().unwrap_or(eff_tf))?;
-            }
-        }
-        if matches!(element.kind, ElementKind::Group { .. }) {
-            return Ok(());
-        }
-        if !matches!(element.kind, ElementKind::Frozen { .. }) {
-            if let StyleOverride::Set(paint) = &element.fill {
-                for_each_authored_paint_transform(paint, |transform| {
-                    self.add_transform(transform)
-                })?;
-            }
-            if let StyleOverride::Set(stroke) = &element.stroke {
-                for_each_authored_stroke_transform(stroke, |transform| {
-                    self.add_transform(transform)
-                })?;
-            }
-            if let StyleOverride::Set(stroke) = &element.point_outline {
-                for_each_authored_stroke_transform(stroke, |transform| {
-                    self.add_transform(transform)
-                })?;
-            }
-            for effect in &element.path_effects {
-                crate::operation::checkpoint()?;
-                for_each_authored_effect_transform(effect, |transform| {
-                    self.add_transform(transform)
-                })?;
-            }
-        }
+        visit_element_auxiliary_transforms(element, eff_tf, |transform| {
+            self.add_transform(transform)
+        })?;
         if element_has_projected_data(element, layer)? {
             self.add_transform(eff_tf)?;
         }
