@@ -12,8 +12,8 @@ use pyo3::types::{PyList, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
-    native_snapshot, policy, CallbackSlot, ComponentRoots, NativePlot, PlacementRoots, PlotRoots,
-    RootCapture,
+    native_snapshot, policy, rails, CallbackSlot, ComponentRoots, NativePlot, PlacementRoots,
+    PlotRoots, RootCapture,
 };
 use crate::callbacks::{self, CallbackRoots};
 use crate::input::{
@@ -814,6 +814,74 @@ impl PyPlotOwner {
         drop(retired);
         drop(incoming_roots);
         result
+    }
+
+    fn check_structure_version(&self, expected: &Arc<NativePlot>) -> PyResult<()> {
+        if !Arc::ptr_eq(&native_snapshot(self.native.as_ref())?, expected) {
+            return Err(PyRuntimeError::new_err(
+                "plot changed during configuration preparation; the stale edit was not committed",
+            ));
+        }
+        Ok(())
+    }
+
+    fn commit_structure(
+        slf: &Bound<'_, Self>,
+        expected: &Arc<NativePlot>,
+        incoming: Arc<NativePlot>,
+        mut changes: rails::Changes,
+        removed: &[core::elements::ElementRef],
+    ) -> PyResult<()> {
+        let mut layers: HashMap<core::layout::PanelPath, Vec<usize>> = HashMap::new();
+        for reference in removed {
+            if reference.role() != core::elements::ElementRole::Layer {
+                continue;
+            }
+            if let Some(core::elements::LayerSlot::Added(id)) = reference.layer_slot() {
+                layers
+                    .try_reserve(1)
+                    .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+                let panel = reference.declaration().panel().clone();
+                if panel.is_root() {
+                    continue;
+                }
+                let slots = layers.entry(panel).or_default();
+                slots
+                    .try_reserve(1)
+                    .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+                slots.push(id);
+            }
+        }
+        let retired = {
+            let mut owner = slf.try_borrow_mut()?;
+            owner.check_structure_version(expected)?;
+            if !layers.is_empty() {
+                owner.roots.prepare_lookup()?;
+            }
+            let mut retired = changes.apply_plot(&mut owner.roots)?;
+            if removed
+                .iter()
+                .any(|r| r.role() == core::elements::ElementRole::Layer && r.panel().is_root())
+            {
+                retired.extend(
+                    owner
+                        .roots
+                        .retain_layers(&Self::active_layer_slots(&incoming)),
+                );
+            }
+            for (panel, ids) in layers {
+                if let Some(scope) = owner.roots.roots_at_mut(&panel)? {
+                    retired.extend(scope.remove_layers(&ids));
+                }
+            }
+            if !removed.is_empty() {
+                owner.roots.prune_empty_insets();
+            }
+            owner.native.replace(incoming);
+            retired
+        };
+        drop(retired);
+        Ok(())
     }
 
     fn active_layer_slots(native: &NativePlot) -> Vec<usize> {
@@ -2574,7 +2642,7 @@ owner_api! {
         let target_panel = target.declaration().panel().clone();
         let is_root = target.role() == core::elements::ElementRole::Layer;
         let slot_kind = target.layer_slot();
-        let (snap, roots) = values::object_model::extract_replacement_snapshot(py, replacement)?;
+        let (snap, mut roots) = values::object_model::extract_replacement_snapshot(py, replacement)?;
         macro_rules! replace_all {
             ([$($kind:ident),+] $val:expr) => {
                 match $val {
@@ -2586,6 +2654,11 @@ owner_api! {
             };
         }
         let incoming = Arc::new(all_families!(replace_all, expected.as_ref().clone())?);
+        if slot_kind.is_none() {
+            let mut changes = rails::Changes::default();
+            changes.change(py, expected.as_ref(), incoming.as_ref(), &target, Some(&mut roots))?;
+            return Self::commit_structure(slf, &expected, incoming, changes, &[]);
+        }
         let target_slot = match (slot_kind, is_root) {
             (Some(core::elements::LayerSlot::Added(slot_id)), true) => {
                 CallbackSlot::ReplaceLayerExtra(slot_id)
@@ -2662,86 +2735,41 @@ owner_api! {
         after: Option<&Bound<'_, PyAny>>,
         to: Option<&str>,
     ) -> PyResult<()> {
+        let expected = native_snapshot(slf.try_borrow()?.native.as_ref())?;
         let refs = values::object_model::extract_target_refs(targets)?;
         let order = values::object_model::extract_layer_order(before, after, to)?;
-        Self::update(slf, |native| {
-            macro_rules! move_all {
-                ([$($kind:ident),+] $val:expr) => {
-                    match $val {
-                        $(NativePlot::$kind(mut config) => {
-                            config.native = config.native.move_elements(refs, order).map_err(crate::native_error)?;
-                            Ok(NativePlot::$kind(config))
-                        }),+
-                    }
-                };
-            }
-            all_families!(move_all, native)
-        })
+        slf.try_borrow()?.check_structure_version(&expected)?;
+        let first = refs.first().cloned();
+        let incoming = Arc::new(all_families!(map_configs, expected.as_ref().clone(), config => {
+            let mut config = config;
+            config.native = config.native.move_elements(refs, order).map_err(crate::native_error)?;
+            config
+        }));
+        let changes = {
+            let owner = slf.try_borrow()?;
+            owner.check_structure_version(&expected)?;
+            rails::Changes::movement(expected.as_ref(), incoming.as_ref(), first.as_ref(),
+                |panel, order| owner.roots.rail_pins(slf.py(), panel, order))?
+        };
+        Self::commit_structure(slf, &expected, incoming, changes, &[])
     }
 
     fn remove_elements(slf: &Bound<'_, Self>, targets: &Bound<'_, PyAny>) -> PyResult<()> {
+        let expected = native_snapshot(slf.try_borrow()?.native.as_ref())?;
         let refs = values::object_model::extract_target_refs(targets)?;
-        let mut inset_layers: HashMap<core::layout::PanelPath, Vec<usize>> = HashMap::new();
+        slf.try_borrow()?.check_structure_version(&expected)?;
+        let incoming = Arc::new(all_families!(map_configs, expected.as_ref().clone(), config => {
+            let mut config = config;
+            config.native = config.native.remove_elements(refs.iter().cloned()).map_err(crate::native_error)?;
+            config
+        }));
+        let mut changes = rails::Changes::default();
         for reference in &refs {
-            if reference.role() != core::elements::ElementRole::Layer {
-                continue;
-            }
-            let Some(core::elements::LayerSlot::Added(slot_id)) = reference.layer_slot() else {
-                continue;
-            };
-            let panel = reference.declaration().panel().clone();
-            if panel.is_root() {
-                continue;
-            }
-            if let Some(ids) = inset_layers.get_mut(&panel) {
-                ids.try_reserve(1)
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                ids.push(slot_id);
-            } else {
-                inset_layers
-                    .try_reserve(1)
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                let mut ids = Vec::new();
-                ids.try_reserve(1)
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                ids.push(slot_id);
-                inset_layers.insert(panel, ids);
+            if reference.layer_slot().is_none() {
+                changes.change(slf.py(), expected.as_ref(), incoming.as_ref(), reference, None)?;
             }
         }
-        if !inset_layers.is_empty() {
-            let owner = slf.try_borrow()?;
-            owner.roots.prepare_lookup()?;
-        }
-        Self::update(slf, |native| {
-            macro_rules! remove_all {
-                ([$($kind:ident),+] $val:expr) => {
-                    match $val {
-                        $(NativePlot::$kind(mut config) => {
-                            config.native = config.native.remove_elements(refs).map_err(crate::native_error)?;
-                            Ok(NativePlot::$kind(config))
-                        }),+
-                    }
-                };
-            }
-            all_families!(remove_all, native)
-        })?;
-        let retired = {
-            let mut owner = slf.try_borrow_mut()?;
-            let mut retired = Vec::new();
-            if let Some(native) = owner.native.as_ref() {
-                let remaining = Self::active_layer_slots(native.as_ref());
-                retired.extend(owner.roots.retain_layers(&remaining));
-                for (panel, ids) in inset_layers {
-                    if let Some(scope) = owner.roots.roots_at_mut(&panel)? {
-                        retired.extend(scope.remove_layers(&ids));
-                    }
-                }
-                owner.roots.prune_empty_insets();
-            }
-            retired
-        };
-        drop(retired);
-        Ok(())
+        Self::commit_structure(slf, &expected, incoming, changes, &refs)
     }
 
     #[pyo3(signature=(*, cancel=None))]

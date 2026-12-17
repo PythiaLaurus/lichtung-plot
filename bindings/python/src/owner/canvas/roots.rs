@@ -8,7 +8,8 @@ use super::{
     ElementRootKey, ElementRootSlot, ElementSnapshot, LayerSlot, PanelPath, PanelRoots,
     PyCanvasOwner, PyMemoryError, PyResult, PyRuntimeError, Python, RootCapture,
 };
-use lichtung_plot::elements::ElementQuery;
+use crate::owner::rails;
+use lichtung_plot::elements::{ElementAttachment, ElementQuery};
 
 #[derive(Default)]
 pub(super) struct PanelStore {
@@ -215,7 +216,12 @@ impl Changes {
                 if !changes.retire.contains(&key) {
                     changes.set(canvas, key, clone_roots(py, incoming)?)?;
                 }
-            } else {
+            } else if canvas
+                .element_info(reference)
+                .map_err(crate::native_error)?
+                .attachment()
+                != ElementAttachment::Component
+            {
                 changes.direct(py, canvas, Some(store), reference, incoming)?;
             }
         }
@@ -239,25 +245,29 @@ impl Changes {
 
     pub(super) fn remove(
         py: Python<'_>,
+        before: &Canvas,
         canvas: &Canvas,
         store: &PanelStore,
         refs: &[ElementRef],
     ) -> PyResult<Self> {
         let mut changes = Self::default();
+        let mut components = rails::Changes::default();
         for reference in refs {
             if let Some(slot) = reference.layer_slot() {
                 if reference.role() == ElementRole::Layer {
                     changes.retire_layer(reference, slot)?;
                 }
-            } else {
+            } else if !components.change(py, before, canvas, reference, None)? {
                 changes.direct(py, canvas, Some(store), reference, &[])?;
             }
         }
+        changes.rails(py, canvas, store, components)?;
         Ok(changes)
     }
 
     pub(super) fn replace(
         py: Python<'_>,
+        before: &Canvas,
         canvas: &Canvas,
         store: &PanelStore,
         target: &ElementRef,
@@ -265,6 +275,11 @@ impl Changes {
     ) -> PyResult<Self> {
         let mut changes = Self::default();
         let Some(slot) = target.layer_slot() else {
+            let mut components = rails::Changes::default();
+            if components.change(py, before, canvas, target, Some(&mut incoming))? {
+                changes.rails(py, canvas, store, components)?;
+                return Ok(changes);
+            }
             let previous = (target.role() != ElementRole::Layer).then_some(store);
             changes.direct(py, canvas, previous, target, &incoming)?;
             return Ok(changes);
@@ -283,6 +298,74 @@ impl Changes {
         }
         changes.set(canvas, key, incoming)?;
         Ok(changes)
+    }
+
+    pub(super) fn movement(
+        py: Python<'_>,
+        before: &Canvas,
+        canvas: &Canvas,
+        store: &PanelStore,
+        first: Option<&ElementRef>,
+    ) -> PyResult<Self> {
+        let components = rails::Changes::movement(before, canvas, first, |panel, order| {
+            let Some(index) = store
+                .by_panel
+                .get(panel)
+                .and_then(|slots| slots.get(&ElementRootSlot::Component(order)))
+            else {
+                return Ok(Vec::new());
+            };
+            callbacks::clone_live_roots(py, &store[*index].roots)
+        })?;
+        let mut changes = Self::default();
+        changes.rails(py, canvas, store, components)?;
+        Ok(changes)
+    }
+
+    /// Canvas stores sparse pins. A root removal shifts even untouched
+    /// rails; rekey the affected panel once, without borrowing projection,
+    /// primary or other component roots.
+    fn rails(
+        &mut self,
+        py: Python<'_>,
+        canvas: &Canvas,
+        store: &PanelStore,
+        components: rails::Changes,
+    ) -> PyResult<()> {
+        for (panel, mut scope) in components.scopes {
+            let key = |order| ElementRootKey {
+                panel: panel.clone(),
+                slot: ElementRootSlot::Component(order),
+            };
+            scope.removed.sort_unstable();
+            let compact = |order: usize| order - scope.removed.partition_point(|&i| i < order);
+            if let (Some(first), Some(slots)) = (scope.removed.first(), store.by_panel.get(&panel))
+            {
+                for (&slot, &index) in slots {
+                    let ElementRootSlot::Component(order) = slot else {
+                        continue;
+                    };
+                    if order < *first {
+                        continue;
+                    }
+                    self.retire.try_reserve(1).map_err(|e| memory(&e))?;
+                    self.retire.insert(key(order));
+                    if !scope.writes.contains_key(&order)
+                        && scope.removed.binary_search(&order).is_err()
+                    {
+                        self.set(
+                            canvas,
+                            key(compact(order)),
+                            clone_roots(py, &store[index].roots)?,
+                        )?;
+                    }
+                }
+            }
+            for (order, pins) in scope.writes {
+                self.set(canvas, key(compact(order)), pins)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn apply(
