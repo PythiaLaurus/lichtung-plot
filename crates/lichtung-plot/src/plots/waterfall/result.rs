@@ -26,16 +26,9 @@ impl super::PreparedWaterfall {
         let slots =
             crate::data::source::collect_source(self.spans.iter().map(|span| Ok(span.alpha.slot)))?;
         let keys = crate::data::source::collect_source(slots.iter().map(|&slot| {
-            source_categories
-                .key_for_level(
-                    source_categories
-                        .get(slot)
-                        .flatten()
-                        .expect("actual category"),
-                )
-                .ok_or_else(|| {
-                    crate::Error::Render("waterfall category has no original key".into())
-                })
+            source_categories.key_at(slot).ok_or_else(|| {
+                crate::Error::Render("waterfall category has no original key".into())
+            })
         }))?;
         let direct = crate::data::source::collect_source(slots.iter().map(|&slot| {
             Ok(Some(SourceMembers::from_slots(

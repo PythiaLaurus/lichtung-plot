@@ -1,4 +1,6 @@
+mod drawing;
 mod heatmap;
+mod rows;
 
 use lichtung_plot::{
     coordinates::{Axis, AxisInterval, AxisOptions, AxisRef, AxisTick, MajorTicks, TickGeneration},

@@ -1383,7 +1383,9 @@ pub(crate) fn render_single_plot_owned(
     picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
 ) -> Result<(), Error> {
     crate::decorations::apply::panel_surface(plot, backend)?;
-    if plot.result.decoration_mode == DecorationMode::Standard {
+    if plot.result.decoration_mode == DecorationMode::Standard
+        || !source.grid_lines_spec().is_empty()
+    {
         crate::decorations::apply::apply_grid(
             &plot.layers.as_ref().expect("standalone plot layers").grid,
             plot,

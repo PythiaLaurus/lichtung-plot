@@ -701,7 +701,7 @@ impl AxisSource {
                 Error::Render("borrowed secondary axis source was not captured".into())
             })?;
         let source = &captured.frozen;
-        if !source.visible {
+        if !source.axis.visible {
             return Ok(None);
         }
         let horizontal = self.side.is_horizontal();

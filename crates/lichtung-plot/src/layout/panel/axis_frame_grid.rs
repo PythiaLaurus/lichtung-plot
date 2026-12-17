@@ -115,6 +115,7 @@ impl<P> AxisTick<P> {
 
 #[derive(Debug, Clone)]
 pub(crate) struct AxisSystemPlan {
+    pub(crate) component_visible: [bool; 2],
     projection: Projection,
     semantics: [super::AxisSemanticInputs; 2],
     standard: super::CoordinateLayoutInputs,
@@ -495,7 +496,7 @@ impl AxisSystemPlan {
 mod grid;
 mod independent;
 pub(crate) use grid::{
-    build_plot_grid_lines, validate_borrowed_secondary_axis, validate_standalone_plot_grid_lines,
+    build_plot_grid_lines, validate_borrowed_axis_source, validate_standalone_plot_grid_lines,
 };
 pub(crate) use independent::AxisPanelPlan;
 
@@ -839,6 +840,7 @@ impl Layout {
             *extent = (*extent * 1024.0).ceil() / 1024.0;
         }
         Ok(AxisSystemPlan {
+            component_visible: [true; 2],
             projection: self.projection.clone(),
             semantics,
             standard,

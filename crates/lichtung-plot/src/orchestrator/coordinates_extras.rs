@@ -2475,14 +2475,21 @@ fn emit_secondary_axis(
         }
     };
     crate::data::source::reserve_source(&mut snap.secondary_axes, 1)?;
+    let borrowable = !source.has_facets()
+        && source.coordinates_spec().is_cartesian()
+        && crate::layout::interior::InteriorRoute::classify(source.kind())
+            .supports_secondary_axis_components()
+        && registered.secondary_has_domain(&sec_axis_ref, sec)
+        && !(matches!(sec.kind(), SecondaryAxisKind::Converted(_))
+            && registered.axes.categories(usize::from(!horiz)).is_some());
     // Hidden secondary axes retain full validation above, but emit no geometry.
     if !opts.visible {
         snap.secondary_axes
             .push(crate::elements::projection::CapturedSecondaryAxis {
                 axis: sec_axis_ref.clone(),
                 projection: captured_projection,
+                borrowable,
                 frozen: FrozenSecondaryAxis {
-                    visible: false,
                     axis: FrozenAxis::hidden(borrowed_mapping, minor_supported, minor_has_format),
                     picking: None,
                 },
@@ -3285,7 +3292,6 @@ fn emit_secondary_axis(
         minor_operands: build_operands(captured_minor_operands, captured_minor_source_indices),
     });
     let frozen = FrozenSecondaryAxis {
-        visible: true,
         axis: FrozenAxis::from_secondary(
             true,
             borrowed_mapping,
@@ -3306,6 +3312,7 @@ fn emit_secondary_axis(
         .push(crate::elements::projection::CapturedSecondaryAxis {
             axis: sec_axis_ref.clone(),
             projection: captured_projection,
+            borrowable,
             frozen,
         });
     let explanation = snap.axis_explanation(

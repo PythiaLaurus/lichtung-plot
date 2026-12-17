@@ -1,7 +1,7 @@
 //! Blank authorable 2D drawing area (`Plot<kind::Drawing>` / `Drawing`, `01`).
 //!
 //! When no axes are declared via `.axes(...)`, a `Drawing` produces zero axis
-//! spines, ticks, gridlines, or axis gutters and never fabricates `[0, 1]`
+//! spines, ticks, default gridlines, or axis gutters and never fabricates `[0, 1]`
 //! placeholder observations. Requesting visible `X` or `Y` axes without either
 //! explicit limits/categories or trainable data fails naming the missing axis.
 
@@ -306,10 +306,6 @@ pub(crate) fn intrinsic_body_minimum() -> (f64, f64) {
 
 /// Measure a `Drawing` owner: zero gutters/axes when `.axes(...)` is empty,
 /// standard measured axes for requested `X` and/or `Y`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "measures optional x/y axes or completely gutterless blank drawing viewport"
-)]
 pub(crate) fn measure(
     context: &PlotMeasureContext<'_, '_>,
     request: &TextRequestContext<'_, '_>,
@@ -322,28 +318,22 @@ pub(crate) fn measure(
             "Drawing measure called with non-Drawing registration".into(),
         )));
     };
-    let show_x = source.drawing_axes_spec().contains(&AxisRef::X);
-    let show_y = source.drawing_axes_spec().contains(&AxisRef::Y);
-    let show_secondary = source
-        .drawing_axes_spec()
-        .iter()
-        .any(|a| matches!(a, AxisRef::Secondary { .. }))
-        || !source.secondary_axes_spec().is_empty();
+    let has_axes =
+        !source.drawing_axes_spec().is_empty() || !source.secondary_axes_spec().is_empty();
     let (canvas_w, canvas_h) = context
         .assignment
         .local
         .dimensions
         .canvas_size()
         .layout_dimensions()?;
-    let raw_panel = if show_x || show_y || show_secondary || context.canvas.is_some() {
+    let raw_panel = if has_axes || context.canvas.is_some() {
         context.assignment.local.body
     } else {
         PixelRect::new(0.0, canvas_w, 0.0, canvas_h)
     };
-    let (horiz_spec, horiz_visible) = context.registered.local_ticks(0);
-    let (vert_spec, vert_visible) = context.registered.local_ticks(1);
-    let show_x = show_x && horiz_visible;
-    let show_y = show_y && vert_visible;
+    let (horiz_spec, _) = context.registered.local_ticks(0);
+    let (vert_spec, _) = context.registered.local_ticks(1);
+
     let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
         raw_panel.as_tuple(),
         context.registered,
@@ -383,190 +373,61 @@ pub(crate) fn measure(
         ],
     )?;
 
-    let mut layout = Layout::envelope(raw_panel);
-    layout.projection = projection;
-
-    let x_domain = if prepared.x_categories.is_some() {
-        AxisDomain::Categorical
+    let mut result = if (0..2).any(|side| context.registered.component_axis_visible(side)) {
+        crate::layout::interior::InteriorRoute::measure_pair(context, request, projection, None)?
     } else {
-        AxisDomain::Continuous
+        measure_viewport(context, request, projection)?
     };
-    let y_domain = if prepared.y_categories.is_some() {
-        AxisDomain::Categorical
-    } else {
-        AxisDomain::Continuous
-    };
-
-    let (axes_plan, decoration_mode, grid_axis_gutters) = if show_x || show_y {
-        let assigned = context
-            .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
-            .axes;
-        let numeric_binding = context.registered.axis_numeric_binding(context.operation)?;
-        if show_x {
-            if let Some(cats) = &prepared.x_categories {
-                if let Some(prep) = context.registered.axes.categories(0) {
-                    layout.x_axis.ticks =
-                        crate::data::source::collect_source(prep.ticks.iter().map(|tick| {
-                            Ok(crate::layout::DisplayTick::new(
-                                tick.position,
-                                crate::data::source::copy_source_string(&tick.label)?,
-                            ))
-                        }))?;
-                } else {
-                    let key_entries: Vec<(&str, &crate::data::RawKey, Option<&str>, bool)> = cats
-                        .iter()
-                        .map(|e| {
-                            (
-                                e.raw.as_str(),
-                                &e.key,
-                                e.source_display.as_deref(),
-                                e.from_host,
-                            )
-                        })
-                        .collect();
-                    let display = source
-                        .resolve_axis_key_domain("x-axis categories", &key_entries)
-                        .map_err(PlanError::from)?;
-                    #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
-                    let ticks: Vec<_> = display
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, label)| crate::layout::DisplayTick::new(i as f64, label))
-                        .collect();
-                    layout.x_axis.ticks = ticks;
-                }
-            } else {
-                let ticks = assigned[0].layout_ticks(
-                    context.registered,
-                    &layout.projection,
-                    crate::layout::AxisSide::Bottom,
-                    request,
-                    context.fit_scope(),
-                    numeric_binding,
-                )?;
-                layout.x_axis.ticks = ticks.ticks;
-                layout.x_axis.temporal_context = ticks.temporal_context;
-                layout.x_axis.explicit_ticks = ticks.source == crate::layout::TickSource::EXACT;
-                if assigned[0].base.source.temporal.is_some() || layout.x_axis.explicit_ticks {
-                    layout.x_axis.source = ticks.source;
-                }
-            }
-            layout.x_axis.label = context.registered.axes.copy_label(0)?;
-        } else {
-            layout.x_axis.ticks.clear();
-            layout.x_axis.label = None;
-        }
-        if show_y {
-            if let Some(cats) = &prepared.y_categories {
-                if let Some(prep) = context.registered.axes.categories(1) {
-                    layout.y_axis.ticks =
-                        crate::data::source::collect_source(prep.ticks.iter().map(|tick| {
-                            Ok(crate::layout::DisplayTick::new(
-                                tick.position,
-                                crate::data::source::copy_source_string(&tick.label)?,
-                            ))
-                        }))?;
-                } else {
-                    let key_entries: Vec<(&str, &crate::data::RawKey, Option<&str>, bool)> = cats
-                        .iter()
-                        .map(|e| {
-                            (
-                                e.raw.as_str(),
-                                &e.key,
-                                e.source_display.as_deref(),
-                                e.from_host,
-                            )
-                        })
-                        .collect();
-                    let display = source
-                        .resolve_axis_key_domain("y-axis categories", &key_entries)
-                        .map_err(PlanError::from)?;
-                    #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
-                    let ticks: Vec<_> = display
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, label)| crate::layout::DisplayTick::new(i as f64, label))
-                        .collect();
-                    layout.y_axis.ticks = ticks;
-                }
-            } else {
-                let ticks = assigned[1].layout_ticks(
-                    context.registered,
-                    &layout.projection,
-                    crate::layout::AxisSide::Left,
-                    request,
-                    context.fit_scope(),
-                    numeric_binding,
-                )?;
-                layout.y_axis.ticks = ticks.ticks;
-                layout.y_axis.temporal_context = ticks.temporal_context;
-                layout.y_axis.explicit_ticks = ticks.source == crate::layout::TickSource::EXACT;
-                if assigned[1].base.source.temporal.is_some() || layout.y_axis.explicit_ticks {
-                    layout.y_axis.source = ticks.source;
-                }
-            }
-            layout.y_axis.label = context.registered.axes.copy_label(1)?;
-        } else {
-            layout.y_axis.ticks.clear();
-            layout.y_axis.label = None;
-        }
-        let axes = layout.measure_axes(
-            &request.with_text_projection(
-                context.registered,
-                &layout,
-                context.assignment.local.dimensions,
-            ),
-            context.fit_scope(),
-            std::array::from_fn(|side| {
-                let mut input = assigned[side].semantic_inputs();
-                input
-                    .text_layout
-                    .clone_from(&request.text_layouts.ticks[side]);
-                input
-            }),
-        )?;
-        (Some(axes), DecorationMode::Standard, None)
-    } else {
-        layout.x_axis.ticks.clear();
-        layout.y_axis.ticks.clear();
-        (None, DecorationMode::SelfManaged, Some([0.0; 4]))
-    };
-
-    let marks = crate::data::source::source_arc(SelectedMarkPlan {
+    result.marks = Some(crate::data::source::source_arc(SelectedMarkPlan {
         payload: crate::layout::interior::MarkPayload::Drawing(DrawingPayload),
         geometry: crate::render::geometry::GeometrySnapshot::new(),
-    })?;
+    })?);
+    Ok(result)
+}
 
-    Ok(PlotRenderResult {
+// Blank and secondary-only drawings retain their gutterless viewport.
+// Explicit grids need the actual clip and grid theme, but no default frame.
+fn measure_viewport(
+    context: &PlotMeasureContext<'_, '_>,
+    request: &TextRequestContext<'_, '_>,
+    projection: crate::layout::Projection,
+) -> std::result::Result<PlotRenderResult, PlanError> {
+    let mut layout = Layout::envelope(projection.panel_box());
+    layout.projection = projection;
+    let mut result = PlotRenderResult::new(
         layout,
-        axes: axes_plan,
-        grid_axis_gutters,
-        x_domain,
-        y_domain,
-        significance: None,
-        discrete_guide: crate::orchestrator::registration::guide_descriptor(Some(
-            context.registered,
-        ))?,
-        decoration_mode,
-        x_tick_keys: prepared
-            .x_categories
-            .as_ref()
-            .map(|v| v.iter().map(|e| e.raw.clone()).collect()),
-        y_tick_keys: prepared
-            .y_categories
-            .as_ref()
-            .map(|v| v.iter().map(|e| e.raw.clone()).collect()),
-        deferred_annotation_text: Vec::new(),
-        producer_text: Vec::new(),
-        panel_text: Vec::new(),
-        self_managed_legend: None,
-        matrix_axes: None,
-        marks: Some(marks),
-        annotations: None,
-        numeric_presentation: None,
-        primary_context: None,
-        borrowed_axes: None,
-        frozen_primary_scaled: [None, None],
-        secondary_axes: None,
-    })
+        crate::orchestrator::registration::guide_descriptor(Some(context.registered))?,
+    );
+    result.decoration_mode = DecorationMode::SelfManaged;
+    result.grid_axis_gutters = Some([0.; 4]);
+    for (side, (domain, keys)) in [
+        (&mut result.x_domain, &mut result.x_tick_keys),
+        (&mut result.y_domain, &mut result.y_tick_keys),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(categories) = context.registered.axes.categories(side) {
+            *domain = AxisDomain::Categorical;
+            *keys = Some(crate::data::source::collect_source(
+                categories
+                    .raw
+                    .iter()
+                    .map(|level| crate::data::source::copy_source_string(level)),
+            )?);
+        }
+    }
+    if !context.registered.source.grid_lines_spec().is_empty() {
+        result.axes = Some(result.layout.measure_axes_with_inputs(
+            request,
+            context.fit_scope(),
+            context.semantic_inputs(crate::orchestrator::assignment::AxisPairScope::Pair)?,
+            || {
+                let mut inputs = crate::layout::CoordinateLayoutInputs::new(request)?;
+                inputs.axes = inputs.axes.frame(None)?;
+                Ok(inputs)
+            },
+        )?);
+    }
+    Ok(result)
 }

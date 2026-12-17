@@ -46,7 +46,7 @@ pub(crate) use sources::{
 };
 
 pub(crate) use axis_frame_grid::{
-    build_plot_grid_lines, validate_borrowed_secondary_axis, validate_standalone_plot_grid_lines,
+    build_plot_grid_lines, validate_borrowed_axis_source, validate_standalone_plot_grid_lines,
     AxisPanelPlan, AxisSystemPlan, GridPlan,
 };
 pub(crate) use cells::category_label_span;
@@ -369,11 +369,13 @@ pub(crate) struct BorrowedAxisSource {
 /// finalized `Axis::from_panel` and `Ticks::major`/`Ticks::minor` copies.
 #[derive(Debug, Clone)]
 pub(crate) struct FrozenAxis {
+    pub(crate) visible: bool,
     pub(crate) mapping: BorrowedAxisMapping,
     pub(crate) category_count: Option<usize>,
     pub(crate) nonlinear: bool,
-    pub(crate) minor_supported: bool,
-    pub(crate) minor_has_format: bool,
+    /// None for axes without a minor lattice, otherwise whether its labels
+    /// have an explicit format (even when no minor ticks survived clipping).
+    pub(crate) minor_format: Option<bool>,
     pub(crate) axis: Axis,
     pub(crate) major_scaled: Option<SharedScaled>,
     pub(crate) minor_scaled: Option<SharedScaled>,
@@ -386,11 +388,11 @@ impl FrozenAxis {
         minor_has_format: bool,
     ) -> Self {
         Self {
+            visible: false,
             mapping,
             category_count: None,
             nonlinear: false,
-            minor_supported,
-            minor_has_format,
+            minor_format: minor_supported.then_some(minor_has_format),
             axis: Axis {
                 label: None,
                 ticks: Vec::new(),
@@ -454,11 +456,11 @@ impl FrozenAxis {
             Some(SharedScaled::from_vec(scaled)?)
         };
         Ok(Self {
+            visible,
             mapping,
             category_count: None,
             nonlinear: false,
-            minor_supported,
-            minor_has_format,
+            minor_format: minor_supported.then_some(minor_has_format),
             axis: Axis {
                 label: title,
                 ticks,
@@ -516,7 +518,6 @@ pub(crate) struct BorrowedSecondaryPicking {
 /// live Canvas secondary borrows.
 #[derive(Debug, Clone)]
 pub(crate) struct FrozenSecondaryAxis {
-    pub(crate) visible: bool,
     pub(crate) axis: FrozenAxis,
     pub(crate) picking: Option<BorrowedSecondaryPicking>,
 }

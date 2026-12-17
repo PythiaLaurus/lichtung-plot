@@ -23,6 +23,9 @@ pub(super) fn title_minima(
         .filter(|_| registered.source.kind() != crate::plots::PlotKind::Heatmap)
     {
         for (side, span) in spans.iter_mut().enumerate() {
+            if !registered.component_axis_declared(side) {
+                continue;
+            }
             let (spec, visible) = registered.effective_ticks(side);
             if visible && spec.has_exact() {
                 let role = theme.tick_text_appearance([AxisSide::Bottom, AxisSide::Left][side]);
@@ -440,10 +443,6 @@ pub(crate) fn projection_for_panel(
 }
 
 impl InteriorRoute {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one native boundary freezes both sibling axes before projecting retained marks"
-    )]
     pub(crate) fn measure(
         self,
         plot: &PlotDescription,
@@ -518,10 +517,6 @@ impl InteriorRoute {
                 context.axis_range(side)
             }
         });
-        let (horiz_spec, horiz_visible) = context.registered.local_ticks(0);
-        let (vert_spec, vert_visible) = context.registered.local_ticks(1);
-        let eff_specs = [horiz_spec, vert_spec];
-        let eff_visible = [horiz_visible, vert_visible];
         let projection = projection_for_panel_cached(
             context.registered,
             context.intrinsic().projection_cache(),
@@ -532,6 +527,28 @@ impl InteriorRoute {
                 .map(|categories| categories.map(|categories| categories.raw.len())),
         )?;
 
+        let mut result = Self::measure_pair(context, request, projection, None)?;
+        let marks = super::measure_selected_interior(context, &result.layout, request)?;
+        result.marks = Some(marks.marks);
+        result.significance = marks.significance;
+        result.deferred_annotation_text = marks.deferred_annotation_text;
+        result.numeric_presentation = marks.numeric_presentation;
+        Ok(result)
+    }
+
+    /// Select one native pair. Row producers supply their already allocated
+    /// Y edges, while the common planner owns labels, minor records and copies.
+    pub(crate) fn measure_pair(
+        context: &PlotMeasureContext<'_, '_>,
+        request: &crate::text::TextRequestContext<'_, '_>,
+        projection: Projection,
+        bands: Option<(&[(f64, f64)], f64)>,
+    ) -> Result<PlotRenderResult, PlanError> {
+        let inputs = &context.registered.axes;
+        let eff_visible = [0, 1].map(|side| {
+            context.registered.component_axis_declared(side)
+                && context.registered.local_ticks(side).1
+        });
         let mut keys = [None, None];
         let domains = [inputs.categories(0), inputs.categories(1)].map(|categories| {
             if categories.is_some() {
@@ -544,205 +561,23 @@ impl InteriorRoute {
             .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
             .axes;
         let borrowed_channels = context.registered.policy.borrowed_axes;
-        let capture_picking = context.operation.pick_collector.is_some();
         let mut borrowed_sources: [Option<crate::layout::panel::BorrowedAxisSource>; 2] =
             [None, None];
         let mut axes = fit::collect(
             "native coordinate axes",
             (0..2).map(|side| {
-                let base = inputs.axis(context.registered.source, side);
-                let supplied = if let Some(categories) = inputs.categories(side) {
-                    let display = &categories.ticks;
-                    if display.len() != categories.raw.len() {
-                        return Err(Error::Render(
-                            "native category sources are not aligned".into(),
-                        )
-                        .into());
-                    }
-                    keys[side] = Some(crate::data::source::collect_source(
-                        categories
-                            .raw
-                            .iter()
-                            .map(|label| crate::data::source::copy_source_string(label)),
-                    )?);
-                    crate::data::source::collect_source(display.iter().map(|tick| {
-                        Ok(crate::layout::DisplayTick::new(
-                            tick.position,
-                            crate::data::source::copy_source_string(&tick.label)?,
-                        ))
-                    }))?
-                } else {
-                    Vec::new()
-                };
-                let assigned = assigned[side];
-                // A title-only edit must not replace the prepared tick source
-                // (including the raw-to-display projection of exact ticks).
-                let shared = base.source.tick_group();
-                let authored_override = (shared.is_none()
-                    && matches!(eff_specs[side], std::borrow::Cow::Owned(_))
-                    && Some(eff_specs[side].as_ref()) != base.authored())
-                .then_some(eff_specs[side].as_ref());
-                let authored =
-                    shared.map_or(eff_specs[side].as_ref(), |group| group.policy.primary());
-                let has_exact_ticks = authored.has_exact();
-                let tick_labels_visible =
-                    eff_visible[side] && context.registered.policy.axis_text.tick_labels[side];
-                let capture_temporal = base.source.temporal.is_some()
-                    && borrowed_channels[side]
-                    && capture_picking
-                    && eff_visible[side];
-                let (ticks, temporal_values) = assigned.layout_ticks_with_override_values(
-                    supplied,
-                    &projection,
-                    if side == 0 {
-                        AxisSide::Bottom
-                    } else {
-                        AxisSide::Left
-                    },
+                let mut axis = select_axis(
+                    context,
                     request,
-                    context.fit_scope(),
-                    context.registered.axis_numeric_binding(context.operation)?,
-                    authored_override,
-                    tick_labels_visible,
-                    capture_temporal,
+                    &projection,
+                    side,
+                    &mut keys[side],
+                    &mut borrowed_sources[side],
                 )?;
-                let minor_enabled = eff_visible[side]
-                    && inputs.categories(side).is_none()
-                    && base.source.temporal.is_none();
-                let minor = if let Some(group) = shared {
-                    let shared_proj = assigned
-                        .domain
-                        .shared_tick_span
-                        .filter(|s| s.is_finite() && *s > 0.0)
-                        .map(|span| projection.with_axis_span(side == 0, span));
-                    let eff_projection = shared_proj.as_ref().unwrap_or(&projection);
-                    let span = if side == 0 {
-                        eff_projection.panel_box().width()
-                    } else {
-                        eff_projection.panel_box().height()
-                    };
-                    let major_view = crate::orchestrator::shared_ticks::SharedTickView::new(
-                        assigned.domain.extent,
-                        assigned.domain.provenance,
-                        span,
-                        base.source.temporal.is_some() && tick_labels_visible,
-                        base.source.temporal.as_ref(),
-                    );
-                    let show_minor_labels =
-                        tick_labels_visible && authored.minor_ticks.labels_visible();
-                    let minor_view = crate::orchestrator::shared_ticks::SharedMinorView::new(
-                        major_view,
-                        minor_enabled,
-                        show_minor_labels,
-                    );
-                    let operation = context.operation;
-                    let plan = group.minor.resolve(
-                        group,
-                        minor_view,
-                        |owner| -> std::result::Result<
-                            crate::orchestrator::shared_ticks::SharedMinorPlan,
-                            PlanError,
-                        > {
-                            let binding = crate::numeric::source::NumericBinding::shared(
-                                &operation.root_identity(),
-                                operation,
-                                owner,
-                            )
-                            .map_err(PlanError::Fatal)?;
-                            let records = Axis::minor_records(
-                                authored,
-                                &ticks.ticks,
-                                eff_projection,
-                                side,
-                                assigned.domain.provenance,
-                                minor_enabled,
-                                tick_labels_visible,
-                                request,
-                                || Ok(binding),
-                            )?;
-                            crate::orchestrator::shared_ticks::SharedMinorPlan::from_records(
-                                records,
-                            )
-                            .map_err(PlanError::Fatal)
-                        },
-                    )?;
-                    if show_minor_labels {
-                        if let Some(set) = &plan.numeric {
-                            set.admit_explanation(request, &request.typography.axes.tick_label)?;
-                        }
-                    }
-                    plan.into_records()?
-                } else {
-                    Axis::minor_records(
-                        authored,
-                        &ticks.ticks,
-                        &projection,
-                        side,
-                        assigned.domain.provenance,
-                        minor_enabled,
-                        tick_labels_visible,
-                        request,
-                        || context.registered.axis_numeric_binding(context.operation),
-                    )?
-                };
-                let axis_ticks = if eff_visible[side] {
-                    ticks.ticks
-                } else {
-                    Vec::new()
-                };
-                if borrowed_channels[side] && capture_picking && eff_visible[side] {
-                    let unlabelled_major = if ticks.unlabelled.is_some() {
-                        ticks.unlabelled
-                    } else if side == 0 && inputs.logarithmic() && has_exact_ticks {
-                        authored
-                            .exact_ticks
-                            .as_deref()
-                            .map(|raw| {
-                                Ok::<_, Error>(crate::layout::panel::UnlabelledOperands {
-                                    operands: crate::data::source::collect_source(raw.iter().map(
-                                        |tick| {
-                                            Ok(crate::numeric::operand::Operand::number(
-                                                tick.position,
-                                                false,
-                                            ))
-                                        },
-                                    ))?,
-                                    source_indices: None,
-                                })
-                            })
-                            .transpose()?
-                    } else {
-                        None
-                    };
-                    let temporal_major = capture_temporal.then_some(temporal_values);
-                    if unlabelled_major.is_some()
-                        || minor.source_indices.is_some()
-                        || temporal_major.is_some()
-                    {
-                        borrowed_sources[side] = Some(crate::layout::panel::BorrowedAxisSource {
-                            major_scaled: None,
-                            minor_scaled: None,
-                            temporal_major,
-                            category_keys: None,
-                            unlabelled_major,
-                            minor_source_indices: minor.source_indices,
-                        });
-                    }
+                if let Some((edges, width)) = bands.filter(|_| side == 1 && eff_visible[side]) {
+                    super::tracks::apply_bands(&mut axis, &projection, edges, width)?;
                 }
-                Ok(Axis {
-                    label: inputs.copy_label(side)?,
-                    ticks: axis_ticks,
-                    minor_ticks: minor.ticks,
-                    minor_numeric: minor.numeric,
-                    tick_labels_visible,
-                    category_labels: authored.category_labels.clone(),
-                    explicit_ticks: has_exact_ticks,
-                    assigned_tick_width: None,
-                    assigned_cells: None,
-                    source: ticks.source,
-                    numeric: ticks.numeric,
-                    temporal_context: ticks.temporal_context,
-                })
+                Ok(axis)
             }),
         )?;
         let y_axis = axes.pop().expect("two measured axes");
@@ -777,43 +612,12 @@ impl InteriorRoute {
             context.registered.policy.replace_default_grid,
             || CoordinateLayoutInputs::new(request),
         )?;
-        let mut frozen_primary_scaled: [Option<crate::layout::panel::CapturedAxisScaled>; 2] =
-            [None, None];
-        for (side, (slot, capture)) in borrowed_sources.iter_mut().zip(scaled_captures).enumerate()
-        {
-            let Some(capture) = capture else {
-                continue;
-            };
-            let major = if capture.major.is_empty() {
-                None
-            } else {
-                Some(crate::layout::panel::SharedScaled::from_vec(capture.major)?)
-            };
-            let minor = if capture.minor.is_empty() {
-                None
-            } else {
-                Some(crate::layout::panel::SharedScaled::from_vec(capture.minor)?)
-            };
-            if major.is_none() && minor.is_none() {
-                continue;
-            }
-            if borrowed_channels[side] {
-                let entry = slot.get_or_insert_with(Default::default);
-                entry.major_scaled.clone_from(&major);
-                entry.minor_scaled.clone_from(&minor);
-            }
-            frozen_primary_scaled[side] =
-                Some(crate::layout::panel::CapturedAxisScaled { major, minor });
-        }
-        let marks = super::measure_selected_interior(context, &layout, request)?;
+        let frozen_primary_scaled =
+            capture_scaled(&mut borrowed_sources, scaled_captures, borrowed_channels)?;
         let mut result = PlotRenderResult::new(
             layout,
             crate::orchestrator::registration::guide_descriptor(Some(context.registered))?,
         );
-        result.marks = Some(marks.marks);
-        result.significance = marks.significance;
-        result.deferred_annotation_text = marks.deferred_annotation_text;
-        result.numeric_presentation = marks.numeric_presentation;
         result.axes = Some(frozen);
         [result.x_tick_keys, result.y_tick_keys] = keys;
         result.x_domain = domains[0];
@@ -824,4 +628,272 @@ impl InteriorRoute {
         }
         Ok(result)
     }
+}
+
+fn select_axis(
+    context: &PlotMeasureContext<'_, '_>,
+    request: &crate::text::TextRequestContext<'_, '_>,
+    projection: &Projection,
+    side: usize,
+    keys: &mut Option<Vec<String>>,
+    borrowed_source: &mut Option<crate::layout::panel::BorrowedAxisSource>,
+) -> Result<Axis, PlanError> {
+    let inputs = &context.registered.axes;
+    let (spec, visible) = context.registered.local_ticks(side);
+    let capture_picking = context.operation.pick_collector.is_some();
+    let borrowed = context.registered.policy.borrowed_axes[side];
+    let base = inputs.axis(context.registered.source, side);
+    let supplied = if let Some(categories) = inputs.categories(side) {
+        let display = &categories.ticks;
+        if display.len() != categories.raw.len() {
+            return Err(Error::Render("native category sources are not aligned".into()).into());
+        }
+        *keys = Some(crate::data::source::collect_source(
+            categories
+                .raw
+                .iter()
+                .map(|label| crate::data::source::copy_source_string(label)),
+        )?);
+        crate::data::source::collect_source(display.iter().map(|tick| {
+            Ok(crate::layout::DisplayTick::new(
+                tick.position,
+                crate::data::source::copy_source_string(&tick.label)?,
+            ))
+        }))?
+    } else {
+        Vec::new()
+    };
+    if !context.registered.component_axis_visible(side) {
+        return Ok(Axis::empty());
+    }
+    let assigned = context
+        .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
+        .axes[side];
+    // A title-only edit must not replace the prepared tick source
+    // (including the raw-to-display projection of exact ticks).
+    let shared = base.source.tick_group();
+    let authored_override = (shared.is_none()
+        && matches!(spec, std::borrow::Cow::Owned(_))
+        && Some(spec.as_ref()) != base.authored())
+    .then_some(spec.as_ref());
+    let authored = shared.map_or(spec.as_ref(), |group| group.policy.primary());
+    let has_exact_ticks = authored.has_exact();
+    let tick_labels_visible = visible && context.registered.policy.axis_text.tick_labels[side];
+    let capture_temporal = base.source.temporal.is_some() && borrowed && capture_picking && visible;
+    let (ticks, temporal_values) = assigned.layout_ticks_with_override_values(
+        supplied,
+        projection,
+        [AxisSide::Bottom, AxisSide::Left][side],
+        request,
+        context.fit_scope(),
+        context.registered.axis_numeric_binding(context.operation)?,
+        authored_override,
+        tick_labels_visible,
+        capture_temporal,
+    )?;
+    let minor = select_minor(
+        context,
+        request,
+        projection,
+        side,
+        assigned,
+        &ticks.ticks,
+        tick_labels_visible,
+    )?;
+    let axis_ticks = if visible { ticks.ticks } else { Vec::new() };
+    if borrowed && capture_picking && visible {
+        *borrowed_source = pick_source(
+            ticks.unlabelled,
+            minor.source_indices,
+            capture_temporal.then_some(temporal_values),
+            authored,
+            side == 0 && inputs.logarithmic() && has_exact_ticks,
+        )?;
+    }
+    Ok(Axis {
+        label: inputs.copy_label(side)?,
+        ticks: axis_ticks,
+        minor_ticks: minor.ticks,
+        minor_numeric: minor.numeric,
+        tick_labels_visible,
+        category_labels: authored.category_labels.clone(),
+        explicit_ticks: has_exact_ticks,
+        assigned_tick_width: None,
+        assigned_cells: None,
+        source: ticks.source,
+        numeric: ticks.numeric,
+        temporal_context: ticks.temporal_context,
+    })
+}
+
+fn select_minor(
+    context: &PlotMeasureContext<'_, '_>,
+    request: &crate::text::TextRequestContext<'_, '_>,
+    projection: &Projection,
+    side: usize,
+    assigned: crate::orchestrator::assignment::AssignedAxisRef<'_>,
+    ticks: &[crate::layout::DisplayTick],
+    tick_labels_visible: bool,
+) -> Result<crate::layout::panel::MinorRecords, PlanError> {
+    let base = assigned.base;
+    let minor_enabled = context.registered.local_ticks(side).1
+        && base.source.categories.is_none()
+        && base.source.temporal.is_none();
+    let shared = base.source.tick_group();
+    let (authored, _) = context.registered.effective_ticks(side);
+    let authored = authored.as_ref();
+    let minor = if let Some(group) = shared {
+        let shared_proj = assigned
+            .domain
+            .shared_tick_span
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .map(|span| projection.with_axis_span(side == 0, span));
+        let eff_projection = shared_proj.as_ref().unwrap_or(projection);
+        let span = if side == 0 {
+            eff_projection.panel_box().width()
+        } else {
+            eff_projection.panel_box().height()
+        };
+        let major_view = crate::orchestrator::shared_ticks::SharedTickView::new(
+            assigned.domain.extent,
+            assigned.domain.provenance,
+            span,
+            base.source.temporal.is_some() && tick_labels_visible,
+            base.source.temporal.as_ref(),
+        );
+        let show_minor_labels = tick_labels_visible && authored.minor_ticks.labels_visible();
+        let minor_view = crate::orchestrator::shared_ticks::SharedMinorView::new(
+            major_view,
+            minor_enabled,
+            show_minor_labels,
+        );
+        let operation = context.operation;
+        let plan = group.minor.resolve(
+            group,
+            minor_view,
+            |owner| -> std::result::Result<
+                crate::orchestrator::shared_ticks::SharedMinorPlan,
+                PlanError,
+            > {
+                let binding = crate::numeric::source::NumericBinding::shared(
+                    &operation.root_identity(),
+                    operation,
+                    owner,
+                )
+                .map_err(PlanError::Fatal)?;
+                let records = Axis::minor_records(
+                    authored,
+                    ticks,
+                    eff_projection,
+                    side,
+                    assigned.domain.provenance,
+                    minor_enabled,
+                    tick_labels_visible,
+                    request,
+                    || Ok(binding),
+                )?;
+                crate::orchestrator::shared_ticks::SharedMinorPlan::from_records(records)
+                    .map_err(PlanError::Fatal)
+            },
+        )?;
+        if show_minor_labels {
+            if let Some(set) = &plan.numeric {
+                set.admit_explanation(request, &request.typography.axes.tick_label)?;
+            }
+        }
+        plan.into_records()?
+    } else {
+        Axis::minor_records(
+            authored,
+            ticks,
+            projection,
+            side,
+            assigned.domain.provenance,
+            minor_enabled,
+            tick_labels_visible,
+            request,
+            || context.registered.axis_numeric_binding(context.operation),
+        )?
+    };
+
+    Ok(minor)
+}
+
+fn pick_source(
+    unlabelled: Option<crate::layout::panel::UnlabelledOperands>,
+    minor_indices: Option<Vec<usize>>,
+    temporal_major: Option<Vec<crate::coordinates::AxisValue>>,
+    authored: &crate::layout::panel::AuthoredAxisSpec,
+    log_exact: bool,
+) -> crate::Result<Option<crate::layout::panel::BorrowedAxisSource>> {
+    let unlabelled_major = if unlabelled.is_some() {
+        unlabelled
+    } else if log_exact {
+        authored
+            .exact_ticks
+            .as_deref()
+            .map(|raw| {
+                Ok::<_, Error>(crate::layout::panel::UnlabelledOperands {
+                    operands: crate::data::source::collect_source(raw.iter().map(|tick| {
+                        Ok(crate::numeric::operand::Operand::number(
+                            tick.position,
+                            false,
+                        ))
+                    }))?,
+                    source_indices: None,
+                })
+            })
+            .transpose()?
+    } else {
+        None
+    };
+
+    if unlabelled_major.is_some() || minor_indices.is_some() || temporal_major.is_some() {
+        return Ok(Some(crate::layout::panel::BorrowedAxisSource {
+            major_scaled: None,
+            minor_scaled: None,
+            temporal_major,
+            category_keys: None,
+            unlabelled_major,
+            minor_source_indices: minor_indices,
+        }));
+    }
+
+    Ok(None)
+}
+
+fn capture_scaled(
+    borrowed_sources: &mut [Option<crate::layout::panel::BorrowedAxisSource>; 2],
+    scaled_captures: [Option<crate::layout::panel::AxisScaledCapture>; 2],
+    borrowed_channels: [bool; 2],
+) -> crate::Result<[Option<crate::layout::panel::CapturedAxisScaled>; 2]> {
+    let mut frozen_primary_scaled: [Option<crate::layout::panel::CapturedAxisScaled>; 2] =
+        [None, None];
+    for (side, (slot, capture)) in borrowed_sources.iter_mut().zip(scaled_captures).enumerate() {
+        let Some(capture) = capture else {
+            continue;
+        };
+        let major = if capture.major.is_empty() {
+            None
+        } else {
+            Some(crate::layout::panel::SharedScaled::from_vec(capture.major)?)
+        };
+        let minor = if capture.minor.is_empty() {
+            None
+        } else {
+            Some(crate::layout::panel::SharedScaled::from_vec(capture.minor)?)
+        };
+        if major.is_none() && minor.is_none() {
+            continue;
+        }
+        if borrowed_channels[side] {
+            let entry = slot.get_or_insert_with(Default::default);
+            entry.major_scaled.clone_from(&major);
+            entry.minor_scaled.clone_from(&minor);
+        }
+        frozen_primary_scaled[side] =
+            Some(crate::layout::panel::CapturedAxisScaled { major, minor });
+    }
+
+    Ok(frozen_primary_scaled)
 }

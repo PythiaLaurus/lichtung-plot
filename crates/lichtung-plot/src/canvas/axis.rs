@@ -272,6 +272,9 @@ impl AxisSource {
                 Some(stage),
             );
         }
+        if !supplier.component_axis_visible(side) {
+            return Ok(());
+        }
         PreparedTextRequirement::push_authored(
             requirements,
             owner.clone(),
@@ -440,7 +443,7 @@ impl AxisSource {
                     explanation: None,
                     title,
                     fixed_labels: true,
-                    has_minor_format: source.minor_has_format,
+                    has_minor_format: source.minor_format == Some(true),
                 },
             )?;
         } else {
@@ -598,6 +601,9 @@ impl AxisSource {
                 secondary.as_ref(),
                 root_request,
             );
+        }
+        if !supplier.component_axis_visible(channel) {
+            return Ok(intrinsic);
         }
         let vertical = !self.side.is_horizontal();
         let role = theme.tick_text_appearance(self.orientation());
@@ -1056,6 +1062,12 @@ impl AxisSource {
             self.measure_borrowed_secondary(
                 panel, supplier, reference, request, operation, owner_path, scope,
             )
+        } else if supplier
+            .axes
+            .as_ref()
+            .is_none_or(|axes| !axes.component_visible[source_side])
+        {
+            return Ok(FitOutcome::Measured(None));
         } else {
             let source_capture = supplier
                 .borrowed_axes
@@ -1238,68 +1250,6 @@ fn resolve_borrowed_path<'src>(
     Err(Error::Data("requires a non-empty Canvas panel path".into()))
 }
 
-fn validate_borrowed_axis_source(
-    plot: &crate::builder::PlotDescription,
-    registered: &PlotRegistration<'_>,
-    reference: &AxisRef,
-    minor_label: Option<&str>,
-    fail: &impl Fn(&str) -> Error,
-) -> Result<usize> {
-    let (side, secondary) = match reference {
-        AxisRef::X => (0, None),
-        AxisRef::Y => (1, None),
-        AxisRef::Secondary { side, index } => {
-            (usize::from(!side.is_horizontal()), Some((*side, *index)))
-        }
-        AxisRef::Floating(_) => {
-            return Err(fail("floating axes are not yet supported"));
-        }
-    };
-    if plot.has_facets() {
-        return Err(fail("faceted plots are not yet supported"));
-    }
-    if !plot.coordinates_spec().is_cartesian() {
-        return Err(fail(&format!(
-            "requires an ordinary Cartesian Plot, not {} coordinates",
-            plot.coordinates_spec().kind_name()
-        )));
-    }
-    let route = crate::layout::interior::InteriorRoute::classify(plot.kind());
-    if !route.supports_primary_axis_components() || (secondary.is_some() && !route.is_coordinate())
-    {
-        return Err(fail(&format!(
-            "requires a single-panel Cartesian coordinate Plot, not {:?}",
-            plot.kind()
-        )));
-    }
-    let axes = registered
-        .axes
-        .coordinate()
-        .ok_or_else(|| fail("target Plot has no primary coordinate axes"))?;
-    if let Some((secondary_side, index)) = secondary {
-        crate::layout::panel::validate_borrowed_secondary_axis(
-            plot,
-            registered,
-            axes.categories(side).is_some(),
-            secondary_side,
-            index,
-            minor_label,
-            fail,
-        )?;
-    } else if let Some(minor_label) = minor_label {
-        let (spec, _) = registered.effective_ticks(side);
-        if axes.sources()[side].temporal.is_some()
-            || axes.categories(side).is_some()
-            || !spec.minor_ticks.is_enabled()
-        {
-            return Err(fail(&format!(
-                "{minor_label} requires enabled minor ticks on a numeric source axis"
-            )));
-        }
-    }
-    Ok(side)
-}
-
 fn validate_resolved_borrowed_source(
     nodes: &[super::CanvasNodeMeta<'_>],
     plots: &[PlotRegistration<'_>],
@@ -1333,7 +1283,7 @@ fn validate_resolved_borrowed_source(
                 .get(source_slot)
                 .filter(|plot| plot.scope.id == plot_id)
                 .ok_or_else(|| fail("target Plot has no prepared registration"))?;
-            let side = validate_borrowed_axis_source(
+            let side = crate::layout::panel::validate_borrowed_axis_source(
                 registered.source,
                 registered,
                 reference,
@@ -1381,7 +1331,13 @@ impl Canvas {
         let registered = plots
             .get(source_slot)
             .ok_or_else(|| fail("target Plot has no prepared registration"))?;
-        let side = validate_borrowed_axis_source(plot, registered, reference, minor_label, &fail)?;
+        let side = crate::layout::panel::validate_borrowed_axis_source(
+            plot,
+            registered,
+            reference,
+            minor_label,
+            &fail,
+        )?;
         Ok((source_slot, side))
     }
 
@@ -1715,7 +1671,7 @@ fn self_ruler(
     if !reference.path.is_root() {
         return Err(fail("non-root panel paths require a Canvas"));
     }
-    let side = validate_borrowed_axis_source(
+    let side = crate::layout::panel::validate_borrowed_axis_source(
         host.source,
         host,
         &reference.axis,

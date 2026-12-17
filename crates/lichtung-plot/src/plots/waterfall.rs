@@ -12,7 +12,7 @@ use crate::alpha::{
     AlphaTarget, AlphaUnitKind,
 };
 use crate::builder::PlotDescription;
-use crate::layout::{DisplayTick, PhysicalTextAlignment, PixelRect, ResolvedTextPlan};
+use crate::layout::{PhysicalTextAlignment, PixelRect, ResolvedTextPlan};
 use crate::render::backend::{
     with_clip, Backend, FillStyle, LineStyle, PlacedText, PlannedTextPlacement, Point2D, TextAnchor,
 };
@@ -347,7 +347,7 @@ pub(crate) fn natural_body_height(
     );
     let panel = PixelRect::new(0.0, width, 0.0, 1.0);
     let registered_owner = registered.expect("prepared Waterfall occurrence");
-    let projection = waterfall_projection(
+    let projection = crate::layout::interior::tracks::projection(
         registered_owner,
         range,
         selected_ranges.map_or_else(
@@ -476,26 +476,6 @@ fn prepare_spans(
     Ok((spans, range))
 }
 
-// Shelves and stage geometry have different vertical boxes but share
-// the same effective numeric axis, including local axis edits.
-fn waterfall_projection(
-    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
-    x: (f64, f64),
-    y: (f64, f64),
-    panel: PixelRect,
-) -> Result<crate::layout::Projection, Error> {
-    let (axis, _) = registered.local_ticks(0);
-    crate::layout::Projection::new(x, y, panel.as_tuple()).with_axis_transforms(
-        crate::coordinates::AxisScale::Linear,
-        crate::coordinates::AxisScale::Linear,
-        axis.reversed,
-        false,
-        Vec::new(),
-        Vec::new(),
-        crate::coordinates::Aspect::Auto,
-    )
-}
-
 pub(crate) fn measure(
     context: &PlotMeasureContext<'_, '_>,
     request: &crate::text::TextRequestContext<'_, '_>,
@@ -515,8 +495,9 @@ pub(crate) fn measure(
     let x_range = context.axis_range(crate::layout::AxisSide::Bottom)?;
     let panel = context.assignment.local.body;
     let y_range = context.axis_range(crate::layout::AxisSide::Left)?;
-    let annotation_projection = waterfall_projection(context.registered, x_range, y_range, panel)?
-        .with_categories([None, Some(labels.len())]);
+    let annotation_projection =
+        crate::layout::interior::tracks::projection(context.registered, x_range, y_range, panel)?
+            .with_categories([None, Some(labels.len())]);
     let selected_totals = prepared.selected_totals(&annotation_projection)?;
     let annotations = plan_annotations(
         &annotation_projection,
@@ -619,78 +600,22 @@ pub(crate) fn measure(
         &specs,
         (mark_panel.y0, mark_panel.y1),
         0.0,
-        false,
+        context.registered.local_ticks(1).0.reversed,
         context.fit_scope(),
     )?;
-    let projection = waterfall_projection(
+    let projection = crate::layout::interior::tracks::projection(
         context.registered,
         x_range,
         (0.0, labels.len() as f64),
         mark_panel,
     )?;
-    let assigned = context
-        .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
-        .axes;
-    let x = assigned[0].layout_ticks(
-        context.registered,
-        &projection,
-        crate::layout::AxisSide::Bottom,
+    let mut result = crate::layout::interior::InteriorRoute::measure_pair(
+        context,
         theme,
-        context.fit_scope(),
-        context.registered.axis_numeric_binding(context.operation)?,
-    )?;
-    let ticks =
-        crate::data::source::collect_source(display.iter().zip(&bands).map(|(label, band)| {
-            Ok(DisplayTick::new(
-                (f64::midpoint(band.0, band.1) - mark_panel.y0) / mark_panel.height()
-                    * labels.len() as f64,
-                crate::data::source::copy_source_string(&label.label)?,
-            ))
-        }))?;
-    let layout = crate::layout::Layout {
         projection,
-        x_axis: crate::layout::Axis {
-            label: axes.copy_label(0)?,
-            ticks: x.ticks,
-            minor_ticks: Vec::new(),
-            minor_numeric: None,
-            tick_labels_visible: true,
-            category_labels: pair[0]
-                .authored()
-                .expect("coordinate authored intent")
-                .category_labels
-                .clone(),
-            source: x.source,
-            numeric: x.numeric,
-            temporal_context: x.temporal_context,
-            explicit_ticks: x.source == crate::layout::TickSource::EXACT,
-            assigned_tick_width: None,
-            assigned_cells: None,
-        },
-        y_axis: crate::layout::Axis {
-            label: axes.copy_label(1)?,
-            ticks,
-            minor_ticks: Vec::new(),
-            minor_numeric: None,
-            tick_labels_visible: crate::orchestrator::registration::axis_tick_labels_visible(
-                Some(context.registered),
-                1,
-            ),
-            category_labels: pair[1]
-                .authored()
-                .expect("coordinate authored intent")
-                .category_labels
-                .clone(),
-            source: crate::layout::TickSource::SUPPLIED,
-            numeric: None,
-            temporal_context: None,
-            explicit_ticks: false,
-            assigned_tick_width: Some(width),
-            assigned_cells: Some(crate::data::source::collect_source(
-                bands.iter().map(|band| Ok(*band)),
-            )?),
-        },
-    };
+        Some((&bands, width)),
+    )?;
+    let layout = &result.layout;
     let mut bars = Vec::new();
     let mut source_rows = Vec::new();
     let mut connectors = Vec::new();
@@ -748,9 +673,12 @@ pub(crate) fn measure(
         source_rows.push(span.alpha.source_row);
         if index + 1 < spans.len() {
             let x = right;
-            let from_y = top;
             let next = bands[index + 1];
-            let to_y = next.0 + geometry.low * (next.1 - next.0);
+            let (from_y, to_y) = if next.0 < band.0 {
+                (bottom, next.0 + geometry.high * (next.1 - next.0))
+            } else {
+                (top, next.0 + geometry.low * (next.1 - next.0))
+            };
             connectors.push((
                 [Point2D::new(x, from_y), Point2D::new(x, to_y)],
                 theme
@@ -930,26 +858,7 @@ pub(crate) fn measure(
             );
         }
     }
-    let mut result = PlotRenderResult::new(
-        layout,
-        crate::orchestrator::registration::guide_descriptor(Some(context.registered))?,
-    );
     result.numeric_presentation = Some(selected_totals.numeric.clone());
-    result.y_domain = crate::spec::AxisDomain::Categorical;
-    result.y_tick_keys =
-        Some(crate::data::source::collect_source(labels.iter().map(
-            |label| crate::data::source::copy_source_string(label),
-        ))?);
-    result.axes = Some(result.layout.measure_axes_with_inputs(
-        &theme.with_text_projection(
-            context.registered,
-            &result.layout,
-            context.assignment.local.dimensions,
-        ),
-        context.fit_scope(),
-        context.semantic_inputs(crate::orchestrator::assignment::AxisPairScope::Pair)?,
-        || crate::layout::CoordinateLayoutInputs::new(theme),
-    )?);
     result.producer_text =
         crate::data::source::collect_source(payload.text.iter().map(|text| Ok(text.clone())))?;
     result.marks = Some(crate::data::source::source_arc(
