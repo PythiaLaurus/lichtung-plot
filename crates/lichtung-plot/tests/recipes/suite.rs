@@ -4,6 +4,7 @@ mod composition;
 mod concise_time;
 mod configuration;
 mod definitions;
+mod faceted;
 mod formulas;
 mod outlines;
 mod run;

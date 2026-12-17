@@ -14,11 +14,12 @@ macro_rules! families {
         /// A rebuilt, editable native figure retains its exact family.
         #[derive(Clone)]
         #[non_exhaustive]
-        #[expect(clippy::large_enum_variant,reason="the exact native Canvas branch owns its editable value directly")]
         pub enum RecipeFigure {
             $(#[doc=concat!("A native ",$name," plot.")] $family(Plot<kind::$family>),)+
             /// A rebuilt editable Canvas grid.
             Canvas(crate::Canvas),
+            /// An ordered collection of independently editable scientific panels.
+            Faceted(crate::Faceted),
             /// An independent complete theme declaration.
             Theme(Box<Theme>),
         }
@@ -34,7 +35,7 @@ macro_rules! families {
             pub const fn kind(&self)->Option<PlotKind> {
                 match self {
                     $(Self::$family(_)=>Some(PlotKind::$family),)+
-                    Self::Canvas(_)|Self::Theme(_)=>None,
+                    Self::Canvas(_)|Self::Faceted(_)|Self::Theme(_)=>None,
                 }
             }
 
@@ -42,6 +43,7 @@ macro_rules! families {
                 match self {
                     $(Self::$family(plot)=>check_plot(plot.description()),)+
                     Self::Canvas(canvas)=>canvas.check_recipe_science(),
+                    Self::Faceted(root)=>root.canvas.check_recipe_science(),
                     Self::Theme(_)=>Ok(()),
                 }
             }
@@ -56,6 +58,7 @@ macro_rules! families {
                 match self {
                     $(Self::$family(plot)=>plot.preflight_with_operation(options),)+
                     Self::Canvas(canvas)=>canvas.preflight_with_operation(options),
+                    Self::Faceted(root)=>root.preflight_with_operation(options),
                     Self::Theme(_)=>Ok(()),
                 }
             }
@@ -70,6 +73,7 @@ macro_rules! families {
                 match self {
                     $(Self::$family(plot)=>plot.layout_report_with_operation(options),)+
                     Self::Canvas(canvas)=>canvas.layout_report_with_operation(options),
+                    Self::Faceted(root)=>root.layout_report_with_operation(options),
                     Self::Theme(_)=>Err(no_figure()),
                 }
             }
@@ -84,6 +88,7 @@ macro_rules! families {
                 match self {
                     $(Self::$family(plot)=>plot.render_with_results_with_operation(options),)+
                     Self::Canvas(canvas)=>canvas.render_with_results_with_operation(options),
+                    Self::Faceted(root)=>root.render_with_results_with_operation(options),
                     Self::Theme(_)=>Err(no_figure()),
                 }
             }
@@ -98,6 +103,7 @@ macro_rules! families {
                 match self {
                     $(Self::$family(plot)=>plot.get_recipe_with_operation(options),)+
                     Self::Canvas(canvas)=>canvas.get_recipe_with_operation(options),
+                    Self::Faceted(root)=>root.get_recipe_with_operation(options),
                     Self::Theme(theme)=>theme.get_recipe_with_operation(options),
                 }
             }
@@ -116,6 +122,7 @@ macro_rules! families {
                 match self {
                     $(Self::$family(plot)=>plot.freeze(),)+
                     Self::Canvas(canvas)=>canvas.freeze(),
+                    Self::Faceted(root)=>root.canvas.freeze(),
                     Self::Theme(_)=>Err(no_figure()),
                 }
             }
@@ -174,6 +181,7 @@ macro_rules! families {
                 match self {
                     $(Self::$family(plot)=>plot.recipe_with_operation(path,options),)+
                     Self::Canvas(canvas)=>canvas.recipe_with_operation(path,options),
+                    Self::Faceted(root)=>root.recipe_with_operation(path,options),
                     Self::Theme(theme)=>theme.recipe_with_operation(path,options),
                 }
             }
@@ -185,6 +193,7 @@ macro_rules! families {
                 match figure{
                     $(RecipeFigure::$family(plot)=>Ok(plot.into()),)+
                     RecipeFigure::Canvas(canvas)=>Ok(canvas.into()),
+                    RecipeFigure::Faceted(root)=>Ok((&root.canvas).into()),
                     RecipeFigure::Theme(_)=>Err(no_figure()),
                 }
             }

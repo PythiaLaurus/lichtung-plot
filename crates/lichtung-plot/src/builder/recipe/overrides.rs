@@ -5225,10 +5225,14 @@ fn validate_rebuilt_added_layers(desc: &PlotDescription) -> Result<()> {
                         "{ctx}: cannot combine facet_target with split"
                     )));
                 }
-                if let Some(target) = &layer.facet_target {
-                    crate::elements::overlay::validate_view_target_against_host_plot(
-                        desc, target, &ctx,
-                    )?;
+                // Notes may target their enclosing Faceted cell. The final
+                // configuration check validates them with the actual mount.
+                if !entry.content.is_panel_note() {
+                    if let Some(target) = &layer.facet_target {
+                        crate::elements::overlay::validate_view_target_against_host_plot(
+                            desc, target, &ctx,
+                        )?;
+                    }
                 }
                 match (&layer.split, &layer.split_col) {
                     (Some(sr), Some(sc)) => {

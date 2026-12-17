@@ -110,6 +110,11 @@ window. Conflicting explicit windows identify both owners and the axis.
 Local transformations, directions, tick formats and observations stay local.
 Failed preparation leaves the declarations available for editing and retry.
 
+Full root recipes retain the original ordered declarations separately from
+physical occupied slots. In particular, sparse grid sorting and a wrap width
+larger than the occupied count must not change the next acquisition. See
+`09_DATA_ADAPTERS.md`, “Faceted Full Recipes”, for binding and ownership rules.
+
 Portable addresses use `facet="B"` for a simple single key,
 `facet={level={key=["N","all"]}}` for a single tuple and
 `facet={row="N",column="all"}` for a grid. Each side can also carry

@@ -8147,6 +8147,36 @@
         }
       ]
     },
+    "FacetLayout": {
+      "oneOf": [
+        {
+          "enum": [
+            "row",
+            "column",
+            "grid"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "wrap": {
+              "$ref": "#/$defs/usize",
+              "allOf": [
+                {
+                  "not": {
+                    "const": 0
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "wrap"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "FacetScales": {
       "enum": [
         "fixed",
@@ -8154,6 +8184,72 @@
         "free_y",
         "free"
       ]
+    },
+    "Faceted": {
+      "additionalProperties": false,
+      "properties": {
+        "default_theme": {
+          "$ref": "#/$defs/Theme"
+        },
+        "layout": {
+          "$ref": "#/$defs/FacetLayout"
+        },
+        "panels": {
+          "allOf": [
+            {
+              "minItems": 1
+            }
+          ],
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "facet": {
+                "$ref": "#/$defs/FacetCell"
+              },
+              "parent_annotations": {
+                "$ref": "#/$defs/Vec_usize",
+                "allOf": [
+                  {
+                    "uniqueItems": true
+                  }
+                ]
+              },
+              "parent_axes": {
+                "$ref": "#/$defs/usize"
+              },
+              "parent_theme": {
+                "$ref": "#/$defs/bool"
+              },
+              "plot": {
+                "$ref": "#/$defs/Plot"
+              }
+            },
+            "required": [
+              "facet",
+              "plot"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "scales": {
+          "$ref": "#/$defs/FacetScales"
+        },
+        "scope": {
+          "const": "full"
+        },
+        "size": {
+          "$ref": "#/$defs/RootRequest"
+        },
+        "theme": {
+          "$ref": "#/$defs/Theme"
+        }
+      },
+      "required": [
+        "layout",
+        "panels"
+      ],
+      "type": "object"
     },
     "FontStack": {
       "anyOf": [
@@ -49087,6 +49183,11 @@
                   ]
                 },
                 {
+                  "required": [
+                    "faceted"
+                  ]
+                },
+                {
                   "allOf": [
                     {
                       "not": {
@@ -49099,6 +49200,11 @@
                           {
                             "required": [
                               "canvas"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "faceted"
                             ]
                           }
                         ]
@@ -49175,6 +49281,11 @@
               },
               "then": {
                 "anyOf": [
+                  {
+                    "required": [
+                      "faceted"
+                    ]
+                  },
                   {
                     "properties": {
                       "plot": {
@@ -49464,6 +49575,9 @@
             "minLength": 1
           },
           "type": "object"
+        },
+        "faceted": {
+          "$ref": "#/$defs/Faceted"
         },
         "output": {
           "additionalProperties": false,

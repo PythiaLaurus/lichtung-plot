@@ -15,6 +15,7 @@ use super::{
 const DOCUMENT_TASKS: &[&str] = &[
     "theme",
     "canvas",
+    "faceted",
     "canvas_layout",
     "canvas_style",
     "composition",
@@ -185,6 +186,15 @@ fn document_task(text: &mut String, task: &str) -> Result<()> {
             text.push_str("\n[canvas]\nrows = 1\ncolumns = 2\n\n[[canvas.panels]]\nname = \"overview\"\nrow = 0\ncolumn = 0\n");
             plot(text,"canvas.panels.plot",PlotKind::Line,mode)?;
             text.push_str("\n[[canvas.panels]]\nname = \"notes\"\nrow = 0\ncolumn = 1\ntext = { title = \"Notes\", body = \"Describe the figure here.\" }\n");
+            output(text);
+        }
+        "faceted" => {
+            binding(text, "data", "");
+            text.push_str("\n[faceted]\nlayout = \"column\"\nscales = \"fixed\"\n# Both panels use the same table. Select each plot's fields below.\n");
+            for (key, kind) in [("trend",PlotKind::Line),("observations",PlotKind::Scatter)] {
+                writeln!(text,"\n[[faceted.panels]]\nfacet = {key:?}").expect("write to String");
+                plot(text,"faceted.panels.plot",kind,input_mode(kind,Some("xy"))?)?;
+            }
             output(text);
         }
         "canvas_layout" => text.push_str("\n[canvas]\nscope = \"layout\"\nrows = 1\ncolumns = 2\n# Fill the declared footprints through the Canvas API by name or anchor.\n\n[[canvas.panels]]\nname = \"overview\"\nrow = 0\ncolumn = 0\n\n[[canvas.panels]]\nname = \"detail\"\nrow = 0\ncolumn = 1\n"),
