@@ -150,9 +150,22 @@ def _is_set(value: object) -> bool:
     return value is not _UNSET
 
 if TYPE_CHECKING:
-    from .composition import _AxisInput, _CompositionInput, _ProjectionFrom, _Source
+    from .composition import _AxisInput, _CompositionInput, _ProjectionFrom
     from typing import Any
     from .text import TextSyntax
+
+    _PlacementSource: TypeAlias = (
+        "Plot | Canvas | Output | Composite | ImageAsset | Text | TextPanel"
+        " | Axis | Ticks | Legend | LegendGroup | LegendEntry | LegendSymbol"
+        " | Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D"
+        " | DrawnElement | str | PathLike[str] | PathLike[bytes]"
+    )
+    _RailComponent: TypeAlias = (
+        GridLines | Axis | Ticks | Element | Text | TextPanel | Legend | LegendGroup
+        | LegendEntry | LegendSymbol | Path2D | Polygon | MultiPolygon | Geometry2D
+        | ImageAsset | Output | Composite | DrawnElement | PlotComponent
+    )
+    _ComponentInput: TypeAlias = _RailComponent | Placement | _PlacementSource
 
     import numpy as _np
     import pandas as _pd
@@ -808,13 +821,50 @@ class Plot(_Handle):
     def get_coordinates(self) -> Coordinates:
         return self._owner.get_coordinates()
 
+    @overload
     def component(
         self: _P,
-        item: (
-            Placement | GridLines | Axis | Ticks | Element | Text | TextPanel | Legend
-            | LegendGroup | LegendEntry | LegendSymbol | Path2D | Polygon | MultiPolygon
-            | Geometry2D | ImageAsset | Output | Composite | DrawnElement | PlotComponent
-        ),
+        item: _RailComponent,
+        *,
+        side: AxisSide | None = None,
+        gap: float | None = None,
+    ) -> _P: ...
+
+    @overload
+    def component(self: _P, item: Placement) -> _P: ...
+
+    @overload
+    def component(
+        self: _P,
+        item: _PlacementSource,
+        *,
+        at: _Point,
+        anchor: _AnchorInput | None = None,
+        width: float | None = None,
+        height: float | None = None,
+        projection_from: _ProjectionFrom | None = None,
+        x_axis: _AxisInput | None = None,
+        y_axis: _AxisInput | None = None,
+        image_rendering: ImageRendering | None = None,
+    ) -> _P: ...
+
+    @overload
+    def component(
+        self: _P,
+        item: _PlacementSource,
+        *,
+        box: _Box,
+        fit: ObjectFit | None = None,
+        position: PositionInput | None = None,
+        projection_from: _ProjectionFrom | None = None,
+        x_axis: _AxisInput | None = None,
+        y_axis: _AxisInput | None = None,
+        image_rendering: ImageRendering | None = None,
+    ) -> _P: ...
+
+    def component(
+        self: _P,
+        item: _ComponentInput,
         *,
         side: AxisSide | None = None,
         gap: float | None = None,
@@ -835,8 +885,8 @@ class Plot(_Handle):
 
         Rail components use side= and gap=. A complete composition.Placement
         is reattached exactly with no other options. at= and box= construct one
-        real Placement with the shared placement options and are mutually
-        exclusive with side= and gap=.
+        real Placement with the applicable placement options and are mutually
+        exclusive with each other and with side= and gap=.
         """
         placement_options = (
             anchor, width, height, fit, position, projection_from, x_axis, y_axis,
@@ -856,7 +906,7 @@ class Plot(_Handle):
             if at is not None and box is not None:
                 raise TypeError("Plot floating placement accepts only one of at= or box=")
             self._owner.component(Placement(
-                cast("_Source", item),
+                cast("_PlacementSource", item),
                 at=at,
                 box=box,
                 width=width,
@@ -873,7 +923,7 @@ class Plot(_Handle):
             return self
         if any(value is not None for value in placement_options):
             raise TypeError("Plot placement options require at= or box=")
-        self._owner.component(item, side=side, gap=gap)
+        self._owner.component(cast("_RailComponent", item), side=side, gap=gap)
         return self
 
     def get_components(self) -> tuple[PlotComponent, ...]:
