@@ -17,6 +17,7 @@ pub(crate) mod style;
 mod text;
 pub use composite::{compose, ComposeOptions, Composite};
 pub(crate) use composite::{FrozenBase, FrozenComposition, FrozenPlacement};
+pub(crate) use placement::{project_placement_point, PlotFloatingOccurrence};
 pub use placement::{CompositionSource, Placement, ProjectionFrom};
 pub use plan::CompositionPlan;
 

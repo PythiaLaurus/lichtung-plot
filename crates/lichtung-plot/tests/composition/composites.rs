@@ -1280,3 +1280,169 @@ fn external_projection_validates_deep_authored_groups_iteratively() -> lichtung_
     assert_eq!(sample(&pixels, 20., 15.), [255, 0, 0, 255]);
     Ok(())
 }
+
+#[test]
+fn plot_floating_component_uses_plot_area_projection_and_component_readback(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisScale,
+        layout::{BoxTarget, PlacePoint},
+        Element,
+    };
+
+    let plot = Plot::scatter(
+        NumericValues::new("x", [20., 80., 40.]),
+        NumericValues::new("y", [0., 4., 1.]),
+    )
+    .x_scale(AxisScale::Log10)
+    .x_limits(20., 80.)
+    .y_limits(0., 4.)
+    .size(300, 200);
+    let green = image(20, 10, [0, 255, 0, 255]);
+    let red = image(6, 6, [255, 0, 0, 255]);
+    let placed = Placement::boxed(&green, (10., 10., 20., 10.))?
+        .fit(ObjectFit::Fill)
+        .image_rendering(ImageRendering::CrispEdges);
+    let projected = Placement::at(&red, PlacePoint::project((40., 1.))?)?.anchor(Anchor::Center);
+    let plot = plot.component(placed)?.component(projected)?;
+    let components = plot.get_components();
+    assert_eq!(components.len(), 2);
+    assert!(components.get(0).unwrap().get_placement().is_some());
+    assert!(components.get(1).unwrap().get_placement().is_some());
+    let pick = plot.render_for_picking()?;
+    let out = pick.output();
+    let report = out.layout_report()?;
+    let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
+    let pixels = out.pixels()?;
+    assert_eq!(
+        sample(&pixels, area.left() + 15., area.top() + 15.),
+        [0, 255, 0, 255]
+    );
+    let center = (
+        area.left() + area.width() * 0.5,
+        area.top() + area.height() * 0.75,
+    );
+    assert_eq!(sample(&pixels, center.0, center.1), [255, 0, 0, 255]);
+    assert!(pick.hit_test(center)?.is_empty());
+    let reattached = plot.clone().component(components.get(0).unwrap())?;
+    let again = reattached.render()?.pixels()?;
+    assert_eq!(
+        sample(&again, area.left() + 15., area.top() + 15.),
+        [0, 255, 0, 255]
+    );
+
+    let element = Element::rect(0., 0., 5., 7.)?;
+    let slot = RectRef::slot(0, 1);
+    for rejected in [
+        Placement::in_slot(&element, 0, 1)?,
+        Placement::at(&element, PlacePoint::on(slot.clone(), Anchor::Center))?,
+        Placement::at(&element, PlacePoint::axes(slot.x(0.5)?, 36.)?)?,
+        Placement::boxed(
+            &element,
+            BoxTarget::corners(
+                PlacePoint::xy(1., 1.)?,
+                PlacePoint::axes(290., slot.y(0.7)?)?,
+            ),
+        )?,
+    ] {
+        assert!(plot.clone().component(rejected).is_err());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn plot_floating_native_children_release_and_report_stack_exhaustion() -> lichtung_plot::Result<()>
+{
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| -> lichtung_plot::Result<()> {
+            let base = Plot::scatter(
+                NumericValues::new("x", [1., 2.]),
+                NumericValues::new("y", [0., 1.]),
+            )
+            .size(860, 650);
+            let mut tree = base.clone();
+            for _ in 0..4000 {
+                tree = base
+                    .clone()
+                    .component(Placement::boxed(tree, (0., 0., 740., 510.))?)?;
+            }
+            drop(tree);
+            let mut tree = base.clone();
+            for _ in 0..48 {
+                tree = base
+                    .clone()
+                    .component(Placement::boxed(tree, (0., 0., 740., 510.))?)?;
+            }
+            let error = tree.render().unwrap_err();
+            assert!(error.to_string().contains("thread stack"), "{error}");
+            drop(tree);
+            base.preflight()?;
+            Ok(())
+        })
+        .unwrap()
+        .join()
+        .unwrap()?;
+    Ok(())
+}
+
+#[test]
+fn plot_floating_projection_distinguishes_host_from_named_local_supplier(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::Axis,
+        elements::{ElementQuery, LayerSlot},
+        scales::ColorChannel,
+        Color,
+    };
+    let base = Plot::scatter(
+        NumericValues::new("x", [0., 10.]),
+        NumericValues::new("y", [0., 10.]),
+    )
+    .x_limits(0., 10.)
+    .y_limits(0., 10.);
+    let mark = Plot::scatter(NumericValues::new("x", [2.]), NumericValues::new("y", [5.]))
+        .point_color(ColorChannel::fixed(Color::rgb(253, 7, 111)));
+    let layer =
+        mark.read_element(&mark.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
+    let host = base
+        .clone()
+        .component(Axis::top((0., 100.))?)?
+        .component(
+            Placement::boxed(&layer, RectRef::plot_area(PanelPath::root()))?
+                .projection_from(PanelPath::from("supplier"))
+                .fit(ObjectFit::Fill),
+        )?
+        .component(
+            Placement::at(
+                image(8, 8, [7, 111, 253, 255]),
+                PlacePoint::project((2., 5.))?,
+            )?
+            .anchor(Anchor::Center),
+        )?;
+    let mounted = |reversed| -> lichtung_plot::Result<_> {
+        Canvas::grid(1, 2)?
+            .panel(0, 0, &host)?
+            .panel(0, 1, base.clone().x_reversed(reversed))?
+            .name_panel(0, 1, "supplier")
+    };
+    let page = Canvas::grid(2, 1)?
+        .size(1350, 900)
+        .panel(0, 0, mounted(true)?)?
+        .name_panel(0, 0, "supplier")?
+        .panel(1, 0, mounted(false)?)?;
+    let frame = page.render_for_picking()?;
+    let pixels = frame.output().pixels()?;
+    for row in 0..2 {
+        let panel = PanelPath::root().panel(row, 0).panel(0, 0);
+        let host_point = frame.project_in(&panel, (2., 5.))?.unwrap();
+        assert_eq!(
+            sample(&pixels, host_point.0, host_point.1),
+            [7, 111, 253, 255]
+        );
+        let mirror = frame.project_in(&panel, (8., 5.))?.unwrap();
+        assert_eq!(color_near(&pixels, mirror, [253, 7, 111, 255]), row == 0);
+    }
+    Ok(())
+}

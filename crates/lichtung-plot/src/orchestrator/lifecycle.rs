@@ -244,7 +244,16 @@ pub(crate) fn capture_selected(
             .into_iter()
             .chain(root.nested_canvases.iter().map(|level| level.canvas))
     };
-    let has_placements = canvases().any(crate::Canvas::has_free_placements);
+    let mut has_placements = canvases().any(crate::Canvas::has_free_placements);
+    let mut needs_shared = false;
+    for plot in &root.plots {
+        crate::operation::check()?;
+        let placements = plot.source.floating_components_spec();
+        has_placements |= !placements.is_empty();
+        needs_shared |= placements
+            .iter()
+            .any(crate::composition::Placement::uses_shared_legend);
+    }
     let (winning_panels, projection_index) =
         capture_winning_panel_projections(root, &plan, has_placements)?;
     {
@@ -266,11 +275,16 @@ pub(crate) fn capture_selected(
     } else {
         None
     };
+    let legends = crate::canvas::captured_legends(root, &plan)?.map(std::sync::Arc::new);
+    let floating = std::cell::RefCell::new(Vec::new());
     let placement_context = crate::canvas::CanvasPlacementContext::new(
         provisional_report.as_ref(),
         &winning_panels,
         projection_index.as_ref(),
         retained_fonts.as_ref(),
+        legends.as_deref(),
+        needs_shared,
+        &floating,
     );
     let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
     capture_calls(
@@ -279,7 +293,7 @@ pub(crate) fn capture_selected(
         stage,
         retained_fonts.clone(),
         texts,
-        crate::canvas::captured_legends(root, &plan)?.map(std::sync::Arc::new),
+        legends.clone(),
         |backend| {
             let (width, height) = plan.size.layout_dimensions()?;
             let picking = root.operation.pick_collector.as_deref();
@@ -292,6 +306,7 @@ pub(crate) fn capture_selected(
                         width,
                         height,
                         &plan,
+                        &placement_context,
                         backend,
                         picking,
                     )?;
@@ -307,11 +322,9 @@ pub(crate) fn capture_selected(
                     picking,
                 )?,
             };
-            Ok(Some(crate::layout::LayoutReport::capture(
-                root,
-                &plan,
-                &captured_free_nodes,
-            )?))
+            let report = crate::layout::LayoutReport::capture(root, &plan, &captured_free_nodes)?;
+            placement_context.complete_plots(root, &report, backend)?;
+            Ok(Some(report))
         },
     )
 }
@@ -1120,7 +1133,7 @@ impl PlotPlan {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "standalone scene rendering keeps root occurrence, picked inset ownership and frozen layout explicit"
+    reason = "standalone scene rendering keeps root occurrence, frozen placement and pick contexts, measured layout and backend explicit"
 )]
 fn render_plot_scene(
     root: &Root<'_>,
@@ -1129,6 +1142,7 @@ fn render_plot_scene(
     width: f64,
     height: f64,
     layout: &MeasuredOwnedPlan,
+    placement_context: &crate::canvas::CanvasPlacementContext<'_>,
     backend: &mut dyn Backend,
     picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
 ) -> Result<(), Error> {
@@ -1147,6 +1161,7 @@ fn render_plot_scene(
                 legend.as_ref(),
                 &layout.frame,
                 &PanelPath::root(),
+                placement_context,
                 backend,
                 picking,
             )?;
@@ -1155,6 +1170,7 @@ fn render_plot_scene(
                 layout,
                 &plot.plot_id,
                 plot.result.layout.projection.panel_box(),
+                placement_context,
                 backend,
                 picking,
             )
@@ -1347,7 +1363,7 @@ pub(crate) fn complete_single(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "owned single-plot rendering keeps prose owner, picking and frozen plot inputs explicit"
+    reason = "owned single-plot rendering keeps prose owner, placement/frozen plot inputs, picking and backend explicit"
 )]
 pub(crate) fn render_single_plot_owned(
     source: &PlotDescription,
@@ -1357,6 +1373,7 @@ pub(crate) fn render_single_plot_owned(
     legend: Option<&(String, crate::decorations::legend::LegendDrawPlan)>,
     frame: &crate::layout::RootFramePlan,
     prose_owner: &PanelPath,
+    placement_context: &crate::canvas::CanvasPlacementContext<'_>,
     backend: &mut dyn Backend,
     picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
 ) -> Result<(), Error> {
@@ -1407,9 +1424,11 @@ pub(crate) fn render_single_plot_owned(
         None,
         |backend| frame.root_text.draw(source.prose(), backend),
     )?;
+    placement_context.defer_plot(source, plot, backend)?;
     debug_assert_eq!(rendered, plot.result.decoration_mode);
     Ok(())
 }
+
 #[cfg(test)]
 impl Plot {
     pub(crate) fn preflight_panel(

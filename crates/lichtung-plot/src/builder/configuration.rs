@@ -15,7 +15,7 @@ use crate::{
     BooleanValues, CategoryValues, NumericFormat, NumericValues,
 };
 
-fn reserve_rail_components<T>(
+fn reserve_components<T>(
     components: &mut Vec<T>,
     order: &mut Vec<super::description::ComponentOrder>,
 ) -> crate::Result<()> {
@@ -1527,16 +1527,18 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Attach a plot component to its default destination.
     ///
-    /// [`crate::coordinates::GridLines`] attach to the data area. Local
-    /// [`crate::Element`] rails, including owned or borrowed `Path2D`,
+    /// [`crate::coordinates::GridLines`] attach to the data area. A complete
+    /// [`crate::composition::Placement`] with a point or box target floats
+    /// over the actual plot area without adding a rail or training the axes.
+    /// Local [`crate::Element`] rails, including owned or borrowed `Path2D`,
     /// `Polygon`, `MultiPolygon`, or `Geometry2D` declarations converted to
     /// the same real Element rail, fixed `ImageAsset`, `Output`, `Composite`,
     /// or `DrawnElement` rails, [`crate::Text`],
     /// [`crate::layout::TextPanel`] and authored legend rails require a
     /// physical side: bare declarations are rejected here with a guiding error
     /// through [`Self::component_with`], while a view obtained from
-    /// [`Self::get_components`] carries its original side and gap and may be
-    /// reattached directly.
+    /// [`Self::get_components`] carries its original rail options or floating
+    /// placement and may be reattached directly.
     ///
     /// An [`crate::coordinates::Axis`] or [`crate::coordinates::Ticks`] uses
     /// its own physical side and a zero gap. Use [`Self::component_with`]
@@ -1612,6 +1614,7 @@ impl<K: crate::kind::Marker> Plot<K> {
                 "Element components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
                     .into(),
             )),
+            super::description::PlotComponentKind::Placement(placement) => self.attach_floating_component(*placement),
             super::description::PlotComponentKind::Fixed {
                 declaration,
                 options: Some(options),
@@ -1677,7 +1680,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// use either parallel edge (top/bottom or left/right). Its spine follows
     /// the final host plot area, retaining the supplier's axis reference.
     /// Gridlines have no side option and keep their default data-area behavior
-    /// through [`Self::component`].
+    /// through [`Self::component`]. Floating placements reject side and gap options.
     pub fn component_with(
         self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
@@ -1692,6 +1695,9 @@ impl<K: crate::kind::Marker> Plot<K> {
             super::description::PlotComponentKind::Element { declaration, .. } => {
                 self.attach_element_rail(*declaration, options)
             }
+            super::description::PlotComponentKind::Placement(_) => Err(crate::Error::Data(
+                "Plot floating placements do not accept side or gap options; pass Placement::at or Placement::boxed directly to Plot::component".into(),
+            )),
             super::description::PlotComponentKind::Fixed { declaration, .. } => {
                 self.attach_fixed_rail(*declaration, options)
             }
@@ -1711,6 +1717,24 @@ impl<K: crate::kind::Marker> Plot<K> {
         }
     }
 
+    fn attach_floating_component(
+        mut self,
+        placement: crate::composition::Placement,
+    ) -> crate::Result<Self> {
+        self.description.validate_floating_host()?;
+        let payload = self.description.payload_mut();
+        reserve_components(
+            &mut payload.floating_components,
+            &mut payload.component_order,
+        )?;
+        let index = payload.floating_components.len();
+        payload.floating_components.push(placement);
+        payload
+            .component_order
+            .push(super::description::ComponentOrder::Placement(index));
+        Ok(self)
+    }
+
     fn attach_element_rail(
         mut self,
         declaration: crate::Element,
@@ -1720,7 +1744,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             crate::canvas::element_panel::ElementPanelSource::from_attached_rail(declaration),
         )?;
         let payload = self.description.payload_mut();
-        reserve_rail_components(
+        reserve_components(
             &mut payload.element_components,
             &mut payload.component_order,
         )?;
@@ -1744,7 +1768,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         options: crate::layout::ComponentOptions,
     ) -> crate::Result<Self> {
         let payload = self.description.payload_mut();
-        reserve_rail_components(&mut payload.fixed_components, &mut payload.component_order)?;
+        reserve_components(&mut payload.fixed_components, &mut payload.component_order)?;
         let index = payload.fixed_components.len();
         payload
             .fixed_components
@@ -1767,7 +1791,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         let source =
             crate::data::source::source_arc(super::description::PlotTextSource::new(declaration))?;
         let payload = self.description.payload_mut();
-        reserve_rail_components(&mut payload.text_components, &mut payload.component_order)?;
+        reserve_components(&mut payload.text_components, &mut payload.component_order)?;
         let index = payload.text_components.len();
         payload
             .text_components
@@ -1816,7 +1840,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         }
         let source = crate::data::source::source_arc(declaration)?;
         let payload = self.description.payload_mut();
-        reserve_rail_components(&mut payload.guide_components, &mut payload.component_order)?;
+        reserve_components(&mut payload.guide_components, &mut payload.component_order)?;
         let index = payload.guide_components.len();
         payload
             .guide_components

@@ -746,6 +746,7 @@ pub(crate) fn render_parent_insets(
     plan: &crate::orchestrator::plan::MeasuredOwnedPlan,
     parent_id: &PlotOccurrenceId,
     parent_plot_area: PixelRect,
+    placement_context: &crate::canvas::CanvasPlacementContext<'_>,
     backend: &mut dyn crate::render::backend::Backend,
     picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
 ) -> Result<(), Error> {
@@ -787,6 +788,7 @@ pub(crate) fn render_parent_insets(
                 node.legend.as_ref(),
                 &node.frame,
                 &node.plot.panel_path,
+                placement_context,
                 &mut clipped,
                 picking,
             )?;

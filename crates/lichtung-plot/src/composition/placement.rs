@@ -220,6 +220,53 @@ fn frozen_legend_from_base(
     }
 }
 
+/// Share the same typed target projection for final, editable and Plot placements.
+/// A pair of figure fractions needs no scientific panel unless one was selected.
+pub(crate) fn project_placement_point<'a>(
+    point: &crate::layout::ProjectedPosition,
+    panel: Option<&crate::layout::PanelPath>,
+    x_axis: Option<&crate::coordinates::AxisRef>,
+    y_axis: Option<&crate::coordinates::AxisRef>,
+    viewport: Rect,
+    resolve_panel: impl FnOnce(
+        Option<&crate::layout::PanelPath>,
+    ) -> Result<&'a crate::elements::drawn::CapturedPanelProjection>,
+) -> Result<(f64, f64)> {
+    let css = match point {
+        crate::layout::ProjectedPosition::Data(position) => {
+            resolve_panel(panel)?.project_position_css(position, x_axis, y_axis)?
+        }
+        crate::layout::ProjectedPosition::Text(position) => {
+            let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
+                return Err(Error::Data(
+                        "PlacePoint::project does not accept TextPosition::corner; pass explicit TextPosition::new(x, y) coordinates or use PlacePoint::on(RectRef::plot_area(...), Anchor::...)"
+                            .into(),
+                    ));
+            };
+            if let (
+                None,
+                crate::text::position::Coordinate::Figure(fx),
+                crate::text::position::Coordinate::Figure(fy),
+            ) = (panel, &x.0, &y.0)
+            {
+                let css_x = viewport.left() + fx.get() * viewport.width();
+                let css_y = viewport.top() + (1.0 - fy.get()) * viewport.height();
+                if !css_x.is_finite() || !css_y.is_finite() {
+                    return Err(Error::Data(
+                        "projected placement coordinates are not finite".into(),
+                    ));
+                }
+                (css_x, css_y)
+            } else {
+                resolve_panel(panel)?
+                    .project_text_coordinates_css(x, y, viewport, x_axis, y_axis)?
+            }
+        }
+    };
+    crate::operation::checkpoint()?;
+    Ok(css)
+}
+
 impl crate::elements::drawn::PlacementBase for FullPlacementBase<'_> {
     fn canonical_panel(
         &self,
@@ -249,44 +296,7 @@ impl crate::elements::drawn::PlacementBase for FullPlacementBase<'_> {
                 .transpose()?;
             registry.scientific_panel_projection(canonical.as_ref())
         };
-        let css = match point {
-            crate::layout::ProjectedPosition::Data(position) => {
-                resolve_panel(panel)?.project_position_css(position, x_axis, y_axis)?
-            }
-            crate::layout::ProjectedPosition::Text(position) => {
-                let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
-                    return Err(Error::Data(
-                        "PlacePoint::project does not accept TextPosition::corner; pass explicit TextPosition::new(x, y) coordinates or use PlacePoint::on(RectRef::plot_area(...), Anchor::...)"
-                            .into(),
-                    ));
-                };
-                if let (
-                    None,
-                    crate::text::position::Coordinate::Figure(fx),
-                    crate::text::position::Coordinate::Figure(fy),
-                ) = (panel, &x.0, &y.0)
-                {
-                    let css_x = self.viewport.left() + fx.get() * self.viewport.width();
-                    let css_y = self.viewport.top() + (1.0 - fy.get()) * self.viewport.height();
-                    if !css_x.is_finite() || !css_y.is_finite() {
-                        return Err(Error::Data(
-                            "projected placement coordinates are not finite".into(),
-                        ));
-                    }
-                    (css_x, css_y)
-                } else {
-                    resolve_panel(panel)?.project_text_coordinates_css(
-                        x,
-                        y,
-                        self.viewport,
-                        x_axis,
-                        y_axis,
-                    )?
-                }
-            }
-        };
-        crate::operation::checkpoint()?;
-        Ok(css)
+        project_placement_point(point, panel, x_axis, y_axis, self.viewport, resolve_panel)
     }
 
     fn panel_projection(
@@ -330,6 +340,175 @@ impl crate::elements::drawn::PlacementBase for FullPlacementBase<'_> {
         legend: &crate::guides::Legend,
     ) -> Result<crate::decorations::legend::FrozenLegend> {
         frozen_legend_from_base(self.report, self.captured_legends, legend)
+    }
+}
+
+/// Resolved frozen base views for one actual Plot occurrence's floating
+/// components.
+pub(crate) struct PlotFloatingOccurrence<'a> {
+    report: &'a crate::layout::LayoutReport,
+    host_panel: crate::layout::PanelPath,
+    scope_prefix: crate::layout::PanelPath,
+    captured: &'a crate::elements::drawn::CapturedPanelProjection,
+    context: &'a crate::canvas::CanvasPlacementContext<'a>,
+    origin: crate::layout::Rect,
+    projections: &'a crate::elements::drawn::ProjectionIndex,
+}
+
+impl<'a> PlotFloatingOccurrence<'a> {
+    pub(crate) fn resolve(
+        context: &'a crate::canvas::CanvasPlacementContext<'_>,
+        plot_panel: &crate::layout::PanelPath,
+    ) -> Result<Self> {
+        let report = context
+            .report
+            .ok_or_else(|| Error::Render("missing layout for floating Plot component".into()))?;
+        let host_panel = report.canonical_panel(plot_panel)?;
+        // The owner of a cell, free panel or inset is its immediate parent.
+        // The same Plot declaration can occur under several such parents.
+        let scope_prefix = host_panel
+            .steps()
+            .split_last()
+            .map_or_else(crate::layout::PanelPath::root, |(_, parent)| {
+                crate::layout::PanelPath::from_steps(parent)
+            });
+        let projections = context.projections.ok_or_else(|| {
+            Error::Render(
+                "prepared plot occurrence has no projection index for its floating components"
+                    .into(),
+            )
+        })?;
+        let captured = projections.panel_projection(context.panels, &scope_prefix, &host_panel)?;
+        let origin = report.rect(&crate::layout::RectRef::plot_area(host_panel.clone()))?;
+        Ok(Self {
+            report,
+            host_panel,
+            scope_prefix,
+            captured,
+            context,
+            origin,
+            projections,
+        })
+    }
+
+    pub(crate) fn prepare(
+        &self,
+        placement: &Placement,
+        parent_theme: &crate::Theme,
+        builds: &SharedLegendBuilds,
+    ) -> Result<PlacedContent> {
+        placement.clone().prepare(
+            |reference| self.resolve_rect(reference),
+            Some(parent_theme),
+            Some(self),
+            (self.origin.left(), self.origin.top()),
+            builds,
+        )
+    }
+
+    fn canonical_panel(
+        &self,
+        panel: &crate::layout::PanelPath,
+    ) -> Result<crate::layout::PanelPath> {
+        if panel.is_root() {
+            return Ok(self.host_panel.clone());
+        }
+        self.report
+            .canonical_panel(&self.scope_prefix.prefixed(panel))
+    }
+
+    fn resolve_rect(&self, reference: &RectRef) -> Result<Rect> {
+        self.report
+            .rect(&reference.canonical_paths(&|path| self.canonical_panel(path))?)
+    }
+}
+
+impl crate::elements::drawn::PlacementBase for PlotFloatingOccurrence<'_> {
+    fn canonical_panel(
+        &self,
+        panel: &crate::layout::PanelPath,
+    ) -> Result<crate::layout::PanelPath> {
+        PlotFloatingOccurrence::canonical_panel(self, panel)
+    }
+
+    fn project_point(
+        &self,
+        point: &crate::layout::ProjectedPosition,
+        panel: Option<&crate::layout::PanelPath>,
+        x_axis: Option<&crate::coordinates::AxisRef>,
+        y_axis: Option<&crate::coordinates::AxisRef>,
+    ) -> Result<(f64, f64)> {
+        crate::operation::checkpoint()?;
+        project_placement_point(
+            point,
+            panel,
+            x_axis,
+            y_axis,
+            self.report.viewport(),
+            |target| {
+                let captured = if let Some(path) = target {
+                    self.panel_projection(&self.canonical_panel(path)?)?
+                } else {
+                    self.captured
+                };
+                if !captured.is_scientific() {
+                    return Err(Error::Data(
+                        format!("panel {:?} has no scientific projection", captured.panel).into(),
+                    ));
+                }
+                Ok(captured)
+            },
+        )
+    }
+
+    fn panel_projection(
+        &self,
+        path: &crate::layout::PanelPath,
+    ) -> Result<&crate::elements::drawn::CapturedPanelProjection> {
+        // PlacementBase callers already canonicalized this path. Prefixing it
+        // again would select a different supplier in repeated nested mounts.
+        self.projections
+            .panel_projection(self.context.panels, &self.scope_prefix, path)
+    }
+
+    fn unique_panel(&self) -> Option<&crate::elements::drawn::CapturedPanelProjection> {
+        Some(self.captured)
+    }
+
+    fn panel_count(&self) -> usize {
+        1
+    }
+
+    fn drawn_element(
+        &self,
+        _reference: &crate::elements::ElementRef,
+        _panel: Option<&crate::layout::PanelPath>,
+    ) -> Result<crate::elements::DrawnElement> {
+        Err(Error::Data(
+            "Plot floating components do not support ElementRef shorthand; pass a drawn element or source declaration"
+                .into(),
+        ))
+    }
+
+    fn frozen_legend(
+        &self,
+        legend: &crate::guides::Legend,
+    ) -> Result<crate::decorations::legend::FrozenLegend> {
+        if matches!(legend.source(), crate::guides::LegendSource::Shared) {
+            return self.context.shared_legend.cloned().ok_or_else(|| {
+                Error::Data(
+                    "Legend::shared(): host Canvas has no effective Shared legend to copy".into(),
+                )
+            });
+        }
+        let resolved;
+        let legend = if let crate::guides::LegendSource::Panel(path) = legend.source() {
+            resolved = crate::guides::Legend::from_panel(self.canonical_panel(path)?);
+            &resolved
+        } else {
+            legend
+        };
+        frozen_legend_from_base(Some(self.report), self.context.captured_legends, legend)
     }
 }
 
@@ -934,6 +1113,12 @@ pub struct Placement {
     pub(super) content_axes: ContentAxes,
 }
 
+impl std::fmt::Debug for Placement {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Placement").finish_non_exhaustive()
+    }
+}
+
 impl Placement {
     pub(super) fn new(source: CompositionSource, target: Target) -> Self {
         Self {
@@ -1035,6 +1220,42 @@ impl Placement {
     pub fn at_boundary(mut self, boundary: BoundaryRef) -> Self {
         self.boundary = Some(boundary);
         self
+    }
+
+    pub(crate) fn uses_shared_legend(&self) -> bool {
+        matches!(&self.source.0, Source::Guide(super::guide::Source::Legend(legend))
+            if matches!(legend.source(), crate::guides::LegendSource::Shared))
+    }
+
+    /// Validate one Plot-attached floating placement without a base scene.
+    ///
+    /// Plot components reuse ordinary [`Placement`] preparation, but boundary
+    /// insertion and reserved Canvas slots belong to explicit editable/frozen
+    /// Canvas placement rather than a single Plot.
+    pub(crate) fn validate_plot_component(&self) -> Result<()> {
+        self.validate()?;
+        if self.boundary.is_some() {
+            return Err(Error::Data(
+                "Plot floating components do not support a paint boundary; use final composition for boundary insertion"
+                    .into(),
+            ));
+        }
+        let mut reserved_slot = false;
+        self.visit_target_rect_refs(&mut |reference| {
+            reserved_slot |= reference.reservation_slot().is_some();
+        });
+        if reserved_slot {
+            return Err(Error::Data(
+                "Plot floating components do not support reserved-slot targets".into(),
+            ));
+        }
+        if matches!(self.source.0, Source::DrawnRef(_)) {
+            return Err(Error::Data(
+                "Plot floating components do not support ElementRef shorthand; pass a drawn element or source declaration"
+                    .into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Borrow the frozen projection of one native base panel when preparing a
@@ -1192,6 +1413,12 @@ impl Placement {
             | Source::Drawn(_)
             | Source::DrawnRef(_) => {}
         }
+    }
+
+    // Only inspect the immediate edge: SharedPayload uses this even for
+    // arbitrarily deep chains of Plot-in-Plot placements.
+    pub(crate) fn owns_native_root(&self) -> bool {
+        matches!(self.source.0, Source::Plot(_) | Source::Canvas(_))
     }
 
     pub(crate) fn has_recursive_contents(&self) -> bool {

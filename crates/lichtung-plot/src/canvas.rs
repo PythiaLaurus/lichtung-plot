@@ -134,12 +134,12 @@ struct CapturedCanvasPlacement {
     visit: CapturedPlacementVisit,
 }
 
-#[derive(Default)]
-struct CapturedCanvasPlacements {
+struct CapturedCanvasPlacements<'a> {
+    context: &'a CanvasPlacementContext<'a>,
     placements: Vec<CapturedCanvasPlacement>,
 }
 
-impl CapturedCanvasPlacements {
+impl CapturedCanvasPlacements<'_> {
     fn defer(
         &mut self,
         level_id: usize,
@@ -162,11 +162,24 @@ impl CapturedCanvasPlacements {
     }
 }
 
-/// Frozen base views available while the accepted Canvas scene is captured.
+/// Paint slots for one mounted Plot, retained until Canvas placement frames
+/// are known. The occurrence id, not the source identity, selects the theme.
+pub(crate) struct DeferredPlot {
+    id: crate::orchestrator::registration::PlotOccurrenceId,
+    owner: PanelPath,
+    shared: Option<crate::decorations::legend::FrozenLegend>,
+    tokens: Vec<usize>,
+}
+
+/// Frozen base views shared by editable Canvas items and Plot components.
 pub(crate) struct CanvasPlacementContext<'a> {
     pub(crate) report: Option<&'a crate::layout::LayoutReport>,
     pub(crate) panels: &'a [crate::elements::drawn::CapturedPanelProjection],
     pub(crate) projections: Option<&'a crate::elements::drawn::ProjectionIndex>,
+    pub(crate) captured_legends: Option<&'a crate::decorations::legend::CapturedLegends>,
+    pub(crate) shared_legend: Option<&'a crate::decorations::legend::FrozenLegend>,
+    needs_shared: bool,
+    floating: &'a std::cell::RefCell<Vec<DeferredPlot>>,
     fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
 }
 
@@ -176,13 +189,113 @@ impl<'a> CanvasPlacementContext<'a> {
         panels: &'a [crate::elements::drawn::CapturedPanelProjection],
         projections: Option<&'a crate::elements::drawn::ProjectionIndex>,
         fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
+        captured_legends: Option<&'a crate::decorations::legend::CapturedLegends>,
+        needs_shared: bool,
+        floating: &'a std::cell::RefCell<Vec<DeferredPlot>>,
     ) -> Self {
         Self {
             report,
             panels,
             projections,
+            captured_legends,
+            shared_legend: captured_legends
+                .and_then(crate::decorations::legend::CapturedLegends::shared),
+            needs_shared,
+            floating,
             fonts,
         }
+    }
+    pub(crate) fn defer_plot(
+        &self,
+        source: &crate::builder::PlotDescription,
+        plot: &crate::decorations::plan::MeasuredPlotPlan,
+        backend: &mut dyn Backend,
+    ) -> crate::Result<()> {
+        let placements = source.floating_components_spec();
+        if placements.is_empty() {
+            return Ok(());
+        }
+        let report = self
+            .report
+            .ok_or_else(|| Error::Render("missing Plot placement layout".into()))?;
+        let owner = report.canonical_panel(&plot.panel_path)?;
+        let panel = report.rect(&crate::layout::RectRef::panel(&owner))?;
+        let height = report.viewport().height();
+        let clip = PixelRect::new(
+            panel.left(),
+            panel.left() + panel.width(),
+            height - (panel.top() + panel.height()),
+            height - panel.top(),
+        );
+        let mut clipped = FreePanelBackend::new(backend, clip);
+        let mut tokens = Vec::new();
+        crate::layout::fit::reserve(&mut tokens, placements.len(), "Plot placement tokens")?;
+        for placement in placements {
+            crate::operation::check()?;
+            let role = if placement.paints_frozen() {
+                PaintRole::FrozenPanel
+            } else {
+                PaintRole::ImagePanel
+            };
+            tokens.push(with_paint(&mut clipped, &owner, role, None, |backend| {
+                backend.defer_fixed_content()
+            })?);
+        }
+        let mut pending = self.floating.borrow_mut();
+        crate::layout::fit::reserve_growth(&mut pending, 1, "mounted Plot placements")?;
+        pending.push(DeferredPlot {
+            id: plot.plot_id.clone(),
+            owner,
+            shared: self.shared_legend.cloned(),
+            tokens,
+        });
+        Ok(())
+    }
+
+    // Resolve only after all editable items have their final frames. Completing
+    // a token preserves the original ancestor clips, paint order and pick owner.
+    pub(crate) fn complete_plots(
+        &self,
+        root: &Root<'_>,
+        report: &crate::layout::LayoutReport,
+        backend: &mut dyn Backend,
+    ) -> crate::Result<()> {
+        let pending = self.floating.take();
+        if pending.is_empty() {
+            return Ok(());
+        }
+        crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+        for plot in pending {
+            crate::operation::checkpoint()?;
+            let registered = root.plot(&plot.id)?;
+            let local = CanvasPlacementContext {
+                report: Some(report),
+                shared_legend: plot.shared.as_ref(),
+                ..*self
+            };
+            let occurrence =
+                crate::composition::PlotFloatingOccurrence::resolve(&local, &plot.owner)?;
+            let declarations = registered.source.floating_components_spec();
+            for (index, (placement, token)) in declarations.iter().zip(plot.tokens).enumerate() {
+                crate::operation::checkpoint()?;
+                let content = occurrence
+                    .prepare(
+                        placement,
+                        &registered.appearance,
+                        &root.operation.legend_builds,
+                    )
+                    .map_err(|error| {
+                        error.with_prefix(&format!("Plot component placement {index}"))
+                    })?;
+                if content.is_empty() {
+                    backend.cancel_fixed_content(token)?;
+                } else {
+                    backend.complete_fixed_content(token, &content)?;
+                }
+            }
+        }
+        crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
+        Ok(())
     }
 }
 
@@ -218,40 +331,14 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
                 canonical.as_ref(),
             )
         };
-        let css = match point {
-            crate::layout::ProjectedPosition::Data(position) => {
-                resolve_panel(panel)?.project_position_css(position, x_axis, y_axis)?
-            }
-            crate::layout::ProjectedPosition::Text(position) => {
-                let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
-                    return Err(Error::Data(
-                        "PlacePoint::project does not accept TextPosition::corner; pass explicit TextPosition::new(x, y) coordinates or use PlacePoint::on(RectRef::plot_area(...), Anchor::...)"
-                            .into(),
-                    ));
-                };
-                let viewport = self.report.viewport();
-                if let (
-                    None,
-                    crate::text::position::Coordinate::Figure(fx),
-                    crate::text::position::Coordinate::Figure(fy),
-                ) = (panel, &x.0, &y.0)
-                {
-                    let css_x = viewport.left() + fx.get() * viewport.width();
-                    let css_y = viewport.top() + (1.0 - fy.get()) * viewport.height();
-                    if !css_x.is_finite() || !css_y.is_finite() {
-                        return Err(Error::Data(
-                            "projected placement coordinates are not finite".into(),
-                        ));
-                    }
-                    (css_x, css_y)
-                } else {
-                    resolve_panel(panel)?
-                        .project_text_coordinates_css(x, y, viewport, x_axis, y_axis)?
-                }
-            }
-        };
-        crate::operation::checkpoint()?;
-        Ok(css)
+        crate::composition::project_placement_point(
+            point,
+            panel,
+            x_axis,
+            y_axis,
+            self.report.viewport(),
+            resolve_panel,
+        )
     }
 
     fn panel_projection(
@@ -1981,7 +2068,7 @@ fn placement_identity(
 
 fn validate_captured_placement_dependencies(
     root: &Root<'_>,
-    state: &mut CapturedCanvasPlacements,
+    state: &mut CapturedCanvasPlacements<'_>,
     report: &crate::layout::LayoutReport,
 ) -> Result<(), Error> {
     state
@@ -2092,7 +2179,7 @@ fn placement_cycle_error(
 
 fn captured_placement_evaluation_order(
     root: &Root<'_>,
-    state: &mut CapturedCanvasPlacements,
+    state: &mut CapturedCanvasPlacements<'_>,
 ) -> Result<Vec<usize>, Error> {
     let count = state.placements.len();
     let mut order = Vec::new();
@@ -2158,7 +2245,7 @@ fn captured_placement_evaluation_order(
 fn prepare_deferred_canvas_placements(
     root: &Root<'_>,
     context: &CanvasPlacementContext<'_>,
-    state: &mut CapturedCanvasPlacements,
+    state: &mut CapturedCanvasPlacements<'_>,
     backend: &mut dyn Backend,
 ) -> Result<Vec<crate::layout::CapturedCanvasFreeNode>, Error> {
     if state.placements.is_empty() {
@@ -3239,6 +3326,30 @@ impl Canvas {
                         )?;
                         stack.extend(children.iter().map(|child| &child.child));
                         current = stack.pop();
+                    }
+                    // Implicit projections and root paths bind to the Plot
+                    // itself. Only explicit local references borrow siblings.
+                    for (ordinal, pin) in plot.floating_components_spec().iter().enumerate() {
+                        crate::operation::check()?;
+                        let mut dependency = None;
+                        let mut visit = |path: &PanelPath| {
+                            dependency =
+                                dependency.or_else(|| self.free_reference_target(path, &targets));
+                        };
+                        pin.visit_target_panel_paths(&mut visit);
+                        if let Some(path) = pin.projection_from_path() {
+                            visit(path);
+                        }
+                        pin.visit_source_panel_paths(&mut visit);
+                        if let Some(target) = dependency {
+                            return Err(fail(
+                                target,
+                                format!(
+                                    "Plot floating placement {ordinal} at {}",
+                                    self.placements.owner_label(index)
+                                ),
+                            ));
+                        }
                     }
                     for (grid_index, grid) in plot.grid_lines_spec().iter().enumerate() {
                         let Some(reference) = grid.get_axis().borrowed_ref() else {
@@ -8474,7 +8585,10 @@ impl Canvas {
         use crate::decorations::apply;
         let scope = CanvasScope::root(prepared_root);
         let root_path = PanelPath::root();
-        let mut placements = CapturedCanvasPlacements::default();
+        let mut placements = CapturedCanvasPlacements {
+            context: placement_context,
+            placements: Vec::new(),
+        };
         apply::root_surface(
             backend,
             PixelRect::new(0.0, width, 0.0, height),
@@ -8527,7 +8641,7 @@ impl Canvas {
         nested: &NestedCanvasPlan,
         root: &Root<'_>,
         measured: &MeasuredOwnedPlan,
-        placements: &mut CapturedCanvasPlacements,
+        placements: &mut CapturedCanvasPlacements<'_>,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
@@ -8591,13 +8705,23 @@ impl Canvas {
         content: &OwnedCanvasPlan,
         prepared_root: &Root<'_>,
         measured: &MeasuredOwnedPlan,
-        placements: &mut CapturedCanvasPlacements,
+        placements: &mut CapturedCanvasPlacements<'_>,
         level_clip: PixelRect,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
         use crate::decorations::apply;
         let root = scope.prefix_path();
+        // Each nested mount owns its own Shared route (including the absence
+        // of one). Only the root route belongs to the published Output.
+        let nested_shared;
+        let mut local = CanvasPlacementContext {
+            ..*placements.context
+        };
+        if !scope.is_root_level() && local.needs_shared {
+            nested_shared = capture_shared_legend(scope.canvas_topology(), content)?;
+            local.shared_legend = nested_shared.as_ref();
+        }
         let grid_len = self.placements.grid_len();
         if self.placements.is_grid() {
             for panel in content
@@ -8624,7 +8748,7 @@ impl Canvas {
                 .iter()
                 .filter(|panel| panel.anchor.0 < grid_len)
             {
-                self.render_plot_content(panel, prepared_root, measured, backend, picking)?;
+                self.render_plot_content(panel, prepared_root, measured, &local, backend, picking)?;
             }
             for panel in content.axes.iter().filter(|panel| panel.anchor < grid_len) {
                 if let Some(plan) = &panel.plan {
@@ -8809,6 +8933,7 @@ impl Canvas {
                         panel,
                         prepared_root,
                         measured,
+                        &local,
                         &mut clipped,
                         picking,
                     )?;
@@ -8868,6 +8993,7 @@ impl Canvas {
         panel: &OwnedCanvasPlot,
         root: &Root<'_>,
         measured: &MeasuredOwnedPlan,
+        placement_context: &CanvasPlacementContext<'_>,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
@@ -8899,11 +9025,13 @@ impl Canvas {
                 panel.prose.draw_retained(backend)
             })
         })?;
+        placement_context.defer_plot(plot, &panel.plot, backend)?;
         crate::orchestrator::insets::render_parent_insets(
             root,
             measured,
             &panel.plot.plot_id,
             panel.plot.result.layout.projection.panel_box(),
+            placement_context,
             backend,
             picking,
         )
@@ -9837,47 +9965,58 @@ fn source_canvas_plot<'a>(
         .map(|position| &content.plots[position]))
 }
 
+fn capture_shared_legend(
+    topology: &PreparedCanvasTopology,
+    content: &OwnedCanvasPlan,
+) -> crate::Result<Option<crate::decorations::legend::FrozenLegend>> {
+    use crate::decorations::legend::FrozenLegend;
+    let routed = topology
+        .legend_routes
+        .destinations
+        .get(&guide_panel::Source::Shared)
+        .and_then(|&index| topology.slots.get(index))
+        .and_then(Option::as_ref);
+    if let Some(CanvasAnchor::Guide(panel)) = routed {
+        if topology.shared_guide.is_some() {
+            return Err(Error::Render(
+                "Canvas contains two actual shared legends".into(),
+            ));
+        }
+        return FrozenLegend::from_live(panel.descriptor(), panel.placement()).map(Some);
+    }
+    topology
+        .shared_guide
+        .as_ref()
+        .map(|slot| {
+            let placement = content
+                .shared_guide_placement
+                .unwrap_or(GuidePlacement::Outside { horizontal: false });
+            FrozenLegend::from_live(&slot.descriptor, placement)
+        })
+        .transpose()
+}
+
 fn capture_route_legends(
     contents: &[Option<&OwnedCanvasPlan>],
     topology: &PreparedCanvasTopology,
-    is_root: bool,
     panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
-    shared: &mut Option<crate::decorations::legend::FrozenLegend>,
 ) -> crate::Result<()> {
     use crate::decorations::legend::FrozenLegend;
     for (&source, &destination) in &topology.legend_routes.destinations {
         crate::operation::checkpoint()?;
-        match source {
-            guide_panel::Source::Shared => {
-                if !is_root {
-                    continue;
-                }
-                let Some(CanvasAnchor::Guide(panel)) =
-                    topology.slots.get(destination).and_then(Option::as_ref)
-                else {
-                    continue;
-                };
-                let legend = FrozenLegend::from_live(panel.descriptor(), panel.placement())?;
-                if shared.replace(legend).is_some() {
-                    return Err(Error::Render(
-                        "Canvas contains two actual shared legends".into(),
-                    ));
-                }
-            }
-            guide_panel::Source::Plot { level, index } => {
-                let Some(source_plot) = source_canvas_plot(contents, level, index)? else {
-                    return Err(Error::Render(
-                        "routed Canvas legend source Plot is missing".into(),
-                    ));
-                };
-                let Some(CanvasAnchor::Guide(guide)) =
-                    topology.slots.get(destination).and_then(Option::as_ref)
-                else {
-                    continue;
-                };
-                let legend = FrozenLegend::from_live(guide.descriptor(), guide.placement())?;
-                push_plot_captured_legend(panels, &source_plot.plot, &legend)?;
-            }
+        if let guide_panel::Source::Plot { level, index } = source {
+            let Some(source_plot) = source_canvas_plot(contents, level, index)? else {
+                return Err(Error::Render(
+                    "routed Canvas legend source Plot is missing".into(),
+                ));
+            };
+            let Some(CanvasAnchor::Guide(guide)) =
+                topology.slots.get(destination).and_then(Option::as_ref)
+            else {
+                continue;
+            };
+            let legend = FrozenLegend::from_live(guide.descriptor(), guide.placement())?;
+            push_plot_captured_legend(panels, &source_plot.plot, &legend)?;
         }
     }
     Ok(())
@@ -9888,12 +10027,10 @@ fn capture_level_legends(
     contents: &[Option<&OwnedCanvasPlan>],
     level_content: &OwnedCanvasPlan,
     topology: &PreparedCanvasTopology,
-    is_root: bool,
     panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
-    shared: &mut Option<crate::decorations::legend::FrozenLegend>,
 ) -> crate::Result<()> {
     use crate::decorations::legend::FrozenLegend;
-    capture_route_legends(contents, topology, is_root, panels, shared)?;
+    capture_route_legends(contents, topology, panels)?;
     for panel in &level_content.plots {
         crate::operation::checkpoint()?;
         if !topology
@@ -9907,19 +10044,6 @@ fn capture_level_legends(
             }
         }
         capture_plot_insets(plan, panels, &panel.plot.plot_id)?;
-    }
-    if is_root {
-        if let Some(slot) = &topology.shared_guide {
-            let placement = level_content
-                .shared_guide_placement
-                .unwrap_or(GuidePlacement::Outside { horizontal: false });
-            let legend = FrozenLegend::from_live(&slot.descriptor, placement)?;
-            if shared.replace(legend).is_some() {
-                return Err(Error::Render(
-                    "Canvas contains two actual shared legends".into(),
-                ));
-            }
-        }
     }
     Ok(())
 }
@@ -9971,7 +10095,7 @@ pub(crate) fn captured_legends(
                 }
             }
             let mut panels = Vec::new();
-            let mut shared: Option<FrozenLegend> = None;
+            let shared = capture_shared_legend(root_topology, content)?;
             for (level_id, entry) in contents.iter().enumerate() {
                 crate::operation::checkpoint()?;
                 let Some(level_content) = *entry else {
@@ -9998,15 +10122,7 @@ pub(crate) fn captured_legends(
                     };
                     topology
                 };
-                capture_level_legends(
-                    plan,
-                    &contents,
-                    level_content,
-                    topology,
-                    level_id == 0,
-                    &mut panels,
-                    &mut shared,
-                )?;
+                capture_level_legends(plan, &contents, level_content, topology, &mut panels)?;
             }
             if panels.is_empty() && shared.is_none() {
                 return Ok(None);

@@ -33,12 +33,6 @@ pub(super) fn unsupported_axis(path: &str) -> crate::Error {
     )
 }
 
-pub(super) fn unsupported_grid_lines(path: &str) -> crate::Error {
-    crate::Error::Data(
-        format!("{path}: Plot GridLines components cannot be exported in a portable recipe").into(),
-    )
-}
-
 choice!(CanvasCategoryLabels {EveryPlot=>"every_plot",FirstColumnPerRow=>"first_column_per_row"});
 choice!(CanvasLegendPolicy {PerPlot=>"per_plot",Shared=>"shared",Hidden=>"hidden"});
 
@@ -761,41 +755,7 @@ impl Canvas {
                 return Err(unsupported_nested_canvas(&panel_path));
             }
             if let placement::Payload::Plot(plot) = payload {
-                if !plot.grid_lines_spec().is_empty() {
-                    return Err(unsupported_grid_lines(&panel_path));
-                }
-                if !plot.element_components_spec().is_empty() {
-                    return Err(crate::Error::Data(
-                        format!(
-                            "{panel_path}: Plot Element components cannot be exported in a portable recipe"
-                        )
-                        .into(),
-                    ));
-                }
-                if !plot.fixed_components_spec().is_empty() {
-                    return Err(crate::Error::Data(
-                        format!(
-                            "{panel_path}: Plot fixed components cannot be exported in a portable recipe"
-                        )
-                        .into(),
-                    ));
-                }
-                if !plot.text_components_spec().is_empty() {
-                    return Err(crate::Error::Data(
-                        format!(
-                            "{panel_path}: Plot Text components cannot be exported in a portable recipe"
-                        )
-                        .into(),
-                    ));
-                }
-                if !plot.guide_components_spec().is_empty() {
-                    return Err(crate::Error::Data(
-                        format!(
-                            "{panel_path}: Plot guide components cannot be exported in a portable recipe"
-                        )
-                        .into(),
-                    ));
-                }
+                plot.validate_recipe_components(&panel_path)?;
             }
             let mut panel = capture_slot(&slot);
             if let Some((width, height)) = slot.reservation() {

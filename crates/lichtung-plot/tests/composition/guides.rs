@@ -116,3 +116,42 @@ fn frozen_output_legend_copy_preserves_edits_without_callbacks() -> lichtung_plo
     assert_eq!(svg(&out)?, original);
     Ok(())
 }
+
+#[test]
+fn plot_floating_legend_uses_only_the_mounted_shared_route() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::Placement,
+        guides::{CanvasLegendPolicy, Legend},
+        output::Format,
+        Canvas, CategoryValues, NumericValues, Plot,
+    };
+    let series = |label| -> lichtung_plot::Result<_> {
+        Ok(Plot::scatter(
+            NumericValues::new("x", [1., 2.]),
+            NumericValues::new("y", [3., 4.]),
+        )
+        .hue(CategoryValues::new("group", [label, "B"])?))
+    };
+    let inner = series("Inner")?.component(Placement::at(Legend::shared(), (10., 10.))?)?;
+    let local = Canvas::grid(1, 2)?.panel(0, 0, inner)?;
+    let outer = Canvas::grid(1, 2)?
+        .size(1600, 540)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .panel(0, 0, series("Outer")?)?;
+    let missing = outer.clone().panel(0, 1, &local)?;
+    assert!(missing
+        .preflight()
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("Legend::shared"));
+    let shared = local.legend_policy(CanvasLegendPolicy::Shared);
+    for mount in [shared.clone(), shared.panel(0, 1, Legend::shared())?] {
+        let out = outer.clone().panel(0, 1, mount)?.render()?;
+        let bytes = out.encode(Format::svg().preserve_text(true))?;
+        let labels = String::from_utf8_lossy(&bytes);
+        assert_eq!(labels.matches(">Inner</text>").count(), 2);
+        assert_eq!(labels.matches(">Outer</text>").count(), 1);
+    }
+    Ok(())
+}
