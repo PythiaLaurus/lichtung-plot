@@ -379,40 +379,12 @@ macro_rules! bind_scoped_entry {
     };
 }
 
-macro_rules! scope_value {
-    ($scope:expr, $value:expr) => {{
-        let mut value = $value;
-        if $scope.facets {
-            if $scope.copies == 1 {
-                if $scope.rows {
-                    value = CapturedValue::row_scoped(value);
-                }
-            } else {
-                let len = value.len();
-                len.checked_mul($scope.copies)
-                    .ok_or_else(|| binding("panel draw", "expanded slot count exceeds usize"))?;
-                let indices = (0..len)
-                    .flat_map(|row| std::iter::repeat_n(row, $scope.copies))
-                    .collect::<Vec<_>>();
-                value = value.select(&indices).map_err(AdapterError::from)?;
-            }
-        }
-        value
-    }};
-}
-
-fn scope_integer(value: IntegerValues, scope: EntryScope) -> BindingResult<IntegerValues> {
-    if scope.facets && scope.copies != 1 {
-        return Err(binding(
-            "panel id",
-            "row-scoped panel ID fields cannot be repeated across expanded observations; supply per-cell exact integers",
-        ));
-    }
-    Ok(if scope.facets && scope.rows {
-        CapturedValue::row_scoped(value)
+fn scope_captured<T: CapturedValue>(value: T, scope: EntryScope) -> BindingResult<T> {
+    if scope.facets && (scope.rows || scope.copies != 1) {
+        CapturedValue::repeat_rows(value, scope.copies).map_err(AdapterError::from)
     } else {
-        value
-    })
+        Ok(value)
+    }
 }
 
 fn bind_entries(
@@ -438,7 +410,7 @@ fn bind_entries(
                         bind_numeric_repeated
                     ),
                     Prepared::Native(value) => value,
-                    Prepared::Value(value) => scope_value!(scope, value),
+                    Prepared::Value(value) => scope_captured(value, scope)?,
                 };
                 inputs = inputs.numeric(key, values).map_err(AdapterError::from)?;
             }
@@ -456,7 +428,7 @@ fn bind_entries(
                         bind_category_repeated
                     ),
                     Prepared::Native(value) => value,
-                    Prepared::Value(value) => scope_value!(scope, value),
+                    Prepared::Value(value) => scope_captured(value, scope)?,
                 };
                 inputs = inputs.category(key, values).map_err(AdapterError::from)?;
             }
@@ -471,7 +443,7 @@ fn bind_entries(
                         bind_boolean_repeated
                     ),
                     Prepared::Native(value) => value,
-                    Prepared::Value(value) => scope_value!(scope, value),
+                    Prepared::Value(value) => scope_captured(value, scope)?,
                 };
                 inputs = inputs.boolean(alias, values).map_err(AdapterError::from)?;
             }
@@ -484,10 +456,10 @@ fn bind_entries(
                             let values = source.integer_column(input, "panel id")?;
                             IntegerValues::nullable(name, values).map_err(AdapterError::from)
                         })?;
-                        scope_integer(values, scope)?
+                        scope_captured(values, scope)?
                     }
                     Prepared::Native(value) => value,
-                    Prepared::Value(value) => scope_integer(value, scope)?,
+                    Prepared::Value(value) => scope_captured(value, scope)?,
                 };
                 inputs = inputs.id(alias, values).map_err(AdapterError::from)?;
             }
@@ -533,7 +505,10 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     ) -> std::result::Result<Faceted, AdapterError> {
         let PanelDraw { draw, entries } = draw.into();
         let capture = self.capture();
-        let parent_len = self.bindings.len.unwrap_or(0);
+        let parent_len = self
+            .bindings
+            .len
+            .ok_or_else(|| binding("map_facets", "this plot has no aligned observation domain"))?;
         let scope = EntryScope {
             parent_len,
             copies: self.row_copies(),

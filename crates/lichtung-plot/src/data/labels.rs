@@ -13,6 +13,11 @@ pub struct TextValues {
 }
 
 impl TextValues {
+    pub(crate) fn expand_rows(mut self, copies: usize) -> Result<Self> {
+        self.values = super::binding::repeat_source_values(&self.values, copies)?;
+        Ok(self)
+    }
+
     /// Capture an ordered sequence of native declarations.
     pub fn new(name: impl Into<String>, values: impl IntoIterator<Item = Text>) -> Result<Self> {
         Self::nullable(name, values.into_iter().map(Some))

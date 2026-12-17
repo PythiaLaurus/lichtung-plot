@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::data::binding::repeat_source_values;
 use crate::data::source::{collect_source, copy_source_string, reserve_source};
 use crate::data::{binding::VectorSource, DataSourceInfo, RawKey};
 use crate::Error;
@@ -118,6 +119,22 @@ enum Validity {
 }
 
 impl Validity {
+    fn expand_rows(&self, len: usize, copies: usize) -> crate::Result<Self> {
+        if matches!(self, Self::All) {
+            return Ok(Self::All);
+        }
+        let mut words = Vec::new();
+        reserve_source(&mut words, len.div_ceil(64))?;
+        words.resize(len.div_ceil(64), 0_u64);
+        for index in 0..len {
+            crate::operation::check()?;
+            if self.is_valid(index / copies) {
+                words[index / 64] |= 1_u64 << (index % 64);
+            }
+        }
+        Ok(Self::Bitmap(words.into()))
+    }
+
     fn from_flags(flags: &[bool]) -> Self {
         if flags.iter().all(|valid| *valid) {
             return Self::All;
@@ -287,6 +304,12 @@ impl NumericValues {
     #[doc(hidden)]
     pub fn get_source(&self) -> &DataSourceInfo {
         self.source.info()
+    }
+
+    pub(crate) fn expand_rows(mut self, copies: usize) -> crate::Result<Self> {
+        self.values = repeat_source_values(&self.values, copies)?;
+        self.validity = self.validity.expand_rows(self.len(), copies)?;
+        Ok(self)
     }
 
     pub(crate) fn with_row_scope(mut self) -> Self {
@@ -663,6 +686,17 @@ impl CategoryValues {
         self.source.info()
     }
 
+    pub(crate) fn expand_rows(mut self, copies: usize) -> crate::Result<Self> {
+        self.codes = repeat_source_values(&self.codes, copies)?;
+        self.validity = self.validity.expand_rows(self.len(), copies)?;
+        self.original_keys = self
+            .original_keys
+            .as_deref()
+            .map(|keys| keys.expand_rows(copies).map(Arc::new))
+            .transpose()?;
+        Ok(self)
+    }
+
     pub(crate) fn with_row_scope(mut self) -> Self {
         self.source.mark_rows();
         self
@@ -974,6 +1008,12 @@ impl BooleanValues {
     #[doc(hidden)]
     pub fn get_source(&self) -> &DataSourceInfo {
         self.source.info()
+    }
+
+    pub(crate) fn expand_rows(mut self, copies: usize) -> crate::Result<Self> {
+        self.values = repeat_source_values(&self.values, copies)?;
+        self.validity = self.validity.expand_rows(self.len(), copies)?;
+        Ok(self)
     }
 
     pub(crate) fn with_row_scope(mut self) -> Self {

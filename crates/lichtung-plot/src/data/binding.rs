@@ -959,6 +959,35 @@ pub trait CapturedValue: Sized {
         copies: usize,
         field: Option<(RawKey, String)>,
     ) -> Result<Self>;
+    /// Repeat this captured row-scoped value while preserving its original
+    /// source, keys and row-repetition metadata.
+    fn repeat_rows(self, _copies: usize) -> Result<Self> {
+        Err(Error::Data(
+            "row-scoped repetition is not defined for this captured value".into(),
+        ))
+    }
+}
+
+// Expand stored codes, not their labels or an intermediate slot array.
+pub(crate) fn repeat_source_values<T: Clone>(values: &[T], copies: usize) -> Result<Arc<[T]>> {
+    if copies == 0 {
+        return Err(Error::Data(
+            "row repetition requires at least one copy".into(),
+        ));
+    }
+    let len = values
+        .len()
+        .checked_mul(copies)
+        .ok_or_else(|| Error::Data("repeated value count exceeds supported storage".into()))?;
+    let mut repeated = Vec::new();
+    super::source::reserve_source(&mut repeated, len)?;
+    for value in values {
+        for _ in 0..copies {
+            crate::operation::check()?;
+            repeated.push(value.clone());
+        }
+    }
+    Ok(repeated.into())
 }
 
 macro_rules! captured_values {
@@ -979,6 +1008,12 @@ macro_rules! captured_values {
                 } else {
                     value
                 })
+            }
+
+            fn repeat_rows(self, copies: usize) -> Result<Self> {
+                if copies == 1 { return Ok(self.row_scoped()); }
+                let source = self.get_source().clone();
+                self.expand_rows(copies)?.with_repeated_source(source, copies)
             }
         }
     )+};

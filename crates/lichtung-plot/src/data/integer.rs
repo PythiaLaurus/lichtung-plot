@@ -192,8 +192,16 @@ impl IntegerValues {
         })
     }
 
-    pub(crate) fn with_source(mut self, source: super::DataSourceInfo) -> Result<Self> {
-        self.source = super::VectorSource::repeated(source, 1, self.len())?
+    pub(crate) fn with_source(self, source: super::DataSourceInfo) -> Result<Self> {
+        self.with_repeated_source(source, 1)
+    }
+
+    fn with_repeated_source(
+        mut self,
+        source: super::DataSourceInfo,
+        copies: usize,
+    ) -> Result<Self> {
+        self.source = super::VectorSource::repeated(source, copies, self.len())?
             .with_original_validity(self.len(), self.values.iter().any(Option::is_none), |i| {
                 self.values[i].is_some()
             })?;
@@ -279,16 +287,20 @@ impl super::CapturedValue for IntegerValues {
         copies: usize,
         field: Option<(super::RawKey, String)>,
     ) -> Result<Self> {
-        if copies != 1 {
-            return Err(Error::Data(
-                "panel ID columns must have one slot per observation".into(),
-            ));
-        }
-        let value = self.with_source(source)?;
+        let value = self.with_repeated_source(source, copies)?;
         Ok(if let Some((key, _)) = field {
             value.with_field_key(key)
         } else {
             value
         })
+    }
+
+    fn repeat_rows(mut self, copies: usize) -> Result<Self> {
+        if copies == 1 {
+            return Ok(self.row_scoped());
+        }
+        let source = self.source.info().clone();
+        self.values = super::binding::repeat_source_values(&self.values, copies)?;
+        self.with_repeated_source(source, copies)
     }
 }

@@ -657,6 +657,15 @@ missing-field and conversion failures reject before the first factory call.
 Facets remain occupied combinations with the core mapping, margins, orders and
 parent `source_rows` rebinding behavior.
 
+`PlotAdapter::map_facets(&self, draw)` reuses the plot's existing split and
+returns a native `Faceted`. A function may be passed directly. An adapter
+`PanelDraw` may also bind named fields but cannot replace parent roles or IDs.
+On a wide split ordinary attachments repeat by source row, including nullable
+exact `id` fields. These fields are data, not unique observation identities.
+Already native vectors address the actual observation slots. After `into_parts`
+and restoration without data, new direct fields still work; new table selectors
+require a retained source.
+
 PointInterval/Coefficient/Forest status is explicit: Boolean true/false maps to
 Estimated/NotEstimable; categorical status uses an exact supplied mapping.
 Null/unmapped status fails at binding; numeric absence never infers availability.

@@ -382,6 +382,17 @@ pub enum KeyValues {
     Raw(RawKeyValues),
 }
 impl KeyValues {
+    // The containing CategoryValues supplies the actual source relation.
+    pub(crate) fn expand_rows(&self, copies: usize) -> Result<Self> {
+        Ok(match self {
+            Self::Strings(values) => Self::Strings(values.clone().expand_rows(copies)?),
+            Self::Raw(values) => Self::Raw(RawKeyValues {
+                codes: super::binding::repeat_source_values(&values.codes, copies)?,
+                ..values.clone()
+            }),
+        })
+    }
+
     pub(crate) fn key_at(&self, slot: usize) -> Option<RawKey> {
         match self {
             Self::Strings(values) => values.get(slot).flatten().map(RawKey::from),
