@@ -307,8 +307,8 @@ pub(crate) fn axisless(source: &PlotDescription) -> bool {
 }
 
 /// Bare Drawing roots and private training hosts use the entire page.
-/// Windows and floating items do not reserve space. Explicitly themed
-/// roots retain their declared composition insets.
+/// A real root owns the padding of either selected theme slot. A direct
+/// declaration's host only borrows the destination's appearance.
 pub(crate) fn borderless_root(
     registered: &crate::orchestrator::registration::PlotRegistration<'_>,
 ) -> bool {
@@ -316,7 +316,7 @@ pub(crate) fn borderless_root(
     axisless(source)
         && source.prose().iter().all(Option::is_none)
         && !source.has_rail_components()
-        && source.theme_spec().is_none()
+        && (source.panel_root.is_some() || source.standalone_theme_spec().is_none())
         && (registered.guide.descriptor.is_none()
             || crate::orchestrator::registration::discrete_guide_use(source, Some(registered))
                 != GuideUse::Local)

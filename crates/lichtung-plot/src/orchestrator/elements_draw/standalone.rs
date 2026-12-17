@@ -6,7 +6,19 @@ use crate::elements::{AuthoredLayer, DomainUse};
 use crate::layout::{AxisSide, FrozenProjectionAxis};
 use crate::orchestrator::registration::PrimaryInput;
 use crate::theme::ResolvedTheme;
-use crate::{Drawing, Error, Layer, Result};
+use crate::{Error, Layer, Result};
+
+/// Reuse the mounted identities. Detached layers get the same private
+/// panel root as a direct Canvas declaration, never a new public Drawing.
+pub(super) fn authored_host(
+    layer: std::borrow::Cow<'_, AuthoredLayer>,
+    installation: Option<&super::placement::Installation<'_>>,
+) -> Result<crate::builder::PlotDescription> {
+    match installation {
+        Some(site) => Ok(site.host.clone()),
+        None => crate::canvas::panel_host(Layer::from_authored(layer.into_owned()).into(), false),
+    }
+}
 
 /// The private Drawing supplies a coordinate system, never a sheet of paper.
 /// Use only the destination's component theme, even when preparation happens
@@ -65,14 +77,7 @@ pub(super) fn prepare_single_axis(
 
     // Prepare only domains. No rendering, tick generation, or custom mark
     // expansion is needed to obtain the Drawing's own observation window.
-    // Adding an installed layer to a new Drawing would give its marks new
-    // identities. Train a private copy of its existing host instead.
-    let mut source = match &installation {
-        Some(mounted) => mounted.host.clone(),
-        None => Drawing::new()
-            .add(Layer::from_authored(layer.into_owned()))?
-            .into_description(),
-    };
+    let mut source = authored_host(layer, installation.as_ref())?;
     source.added_layers_mut()[0]
         .as_authored_mut()
         .expect("one authored Layer")

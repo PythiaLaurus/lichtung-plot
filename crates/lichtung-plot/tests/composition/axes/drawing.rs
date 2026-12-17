@@ -159,6 +159,37 @@ fn axisless_drawing_projects_into_the_body_below_its_title() -> Result<()> {
 }
 
 #[test]
+fn axisless_drawing_honors_the_selected_root_theme() -> Result<()> {
+    use lichtung_plot::{
+        layout::{Insets, Length, Rect},
+        Theme,
+    };
+    let padding = Insets::zero()
+        .left(Length::px(39.)?)
+        .top(Length::px(7.)?)
+        .right(Length::px(5.)?)
+        .bottom(Length::px(20.)?);
+    let base = Theme::publication();
+    let composition = base.composition().clone().root_padding(padding)?;
+    let theme = base.customize().composition(composition).build()?;
+    let captured = theme.with_context(Plot::drawing);
+    for drawing in [
+        Plot::drawing().theme(theme.clone()),
+        Plot::drawing().default_theme(theme),
+        captured.theme(Theme::nature()).theme(None),
+    ] {
+        let output = drawing.size(351, 219).render()?;
+        assert_eq!(
+            output
+                .layout_report()?
+                .rect(&RectRef::plot_area(PanelPath::root()))?,
+            Rect::new(39., 7., 307., 192.)?
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn drawing_pixel_extent_is_not_a_secondary_domain() -> Result<()> {
     use lichtung_plot::coordinates::UnitTransform;
 
