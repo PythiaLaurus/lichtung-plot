@@ -280,13 +280,18 @@ fn allocated_grid_text_wraps_at_the_free_panels_width() -> lichtung_plot::Result
             Text::new("station one station two station three station four station five"),
         )?
         .name_panel(0, 0, "body")?
+        .panel_placement((
+            "pin",
+            lichtung_plot::composition::Placement::at(Text::new("A"), (8., 10.))?,
+        ))?
         .panel_at(Text::new("key"), ("key", narrow))?;
     let before = page.layout_report()?.rect(&RectRef::panel("body"))?;
-    let page = page.align_with(
-        AxisRef::X,
-        ["body", "key"],
-        AlignmentOptions::allocated(AlignmentEdges::Both),
-    )?;
+    let both = AlignmentOptions::allocated(AlignmentEdges::Both);
+    assert!(page
+        .clone()
+        .align_with(AxisRef::X, ["body", "pin"], both)
+        .is_err());
+    let page = page.align_with(AxisRef::X, ["body", "key"], both)?;
     let output = page.render()?;
     let report = output.layout_report()?;
     let body = report.rect(&RectRef::panel("body"))?;

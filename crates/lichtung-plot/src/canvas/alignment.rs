@@ -306,7 +306,10 @@ impl Canvas {
 
     fn validate_alignment_member(&self, index: usize, target: AlignmentBox) -> Result<(), Error> {
         if target == AlignmentBox::Allocated {
-            if self.placements.free_order(index).is_some()
+            if self
+                .placements
+                .free_order(index)
+                .is_some_and(|order| self.placements.free_owners()[order].is_layout())
                 || self
                     .placements
                     .slot(index)

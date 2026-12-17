@@ -2,6 +2,7 @@
 
 use super::{Canvas, PanelProse};
 use crate::builder::PlotDescription;
+use crate::composition::{CompositionSource, Placement};
 use crate::{
     data::RawKey,
     errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
@@ -347,6 +348,121 @@ geometry_content!(
     crate::elements::Geometry2D,
 );
 
+/// Value accepted by [`Canvas::replace_free_panel`].
+#[doc(hidden)]
+pub enum FreePanelReplacement {
+    /// Replacement content for a LayoutRect free panel.
+    Content(Box<PanelContent>),
+    /// A complete placement, including any options retained from the old one.
+    Placement(Box<crate::layout::PanelPlacement>),
+}
+
+impl FreePanelReplacement {
+    fn placement(value: impl Into<crate::layout::PanelPlacement>) -> Self {
+        Self::Placement(Box::new(value.into()))
+    }
+}
+
+/// Conversion into a free-panel replacement declaration.
+#[doc(hidden)]
+pub trait IntoFreePanelReplacement {
+    /// Convert only after resolving the destination. Hosting a layer in a
+    /// LayoutRect may turn it into a Drawing, which loses its native bindings.
+    #[doc(hidden)]
+    fn into_free_panel_replacement(
+        self,
+        current: Option<&Placement>,
+    ) -> crate::Result<FreePanelReplacement>;
+}
+
+impl<T> IntoFreePanelReplacement for T
+where
+    T: TryInto<PanelContent, Error: Into<Error>> + TryInto<CompositionSource, Error: Into<Error>>,
+{
+    fn into_free_panel_replacement(
+        self,
+        current: Option<&Placement>,
+    ) -> crate::Result<FreePanelReplacement> {
+        match current {
+            Some(old) => Ok(FreePanelReplacement::placement(
+                old.with_source(self.try_into().map_err(Into::into)?),
+            )),
+            None => Ok(FreePanelReplacement::Content(Box::new(
+                self.try_into().map_err(Into::into)?,
+            ))),
+        }
+    }
+}
+
+impl IntoFreePanelReplacement for PanelContent {
+    fn into_free_panel_replacement(
+        self,
+        current: Option<&Placement>,
+    ) -> crate::Result<FreePanelReplacement> {
+        if current.is_some() {
+            return Err(Error::Data(
+                "a placement requires a native composition source, not hosted PanelContent".into(),
+            ));
+        }
+        Ok(FreePanelReplacement::Content(Box::new(self)))
+    }
+}
+
+impl IntoFreePanelReplacement for crate::composition::PanelImage {
+    fn into_free_panel_replacement(
+        self,
+        current: Option<&Placement>,
+    ) -> crate::Result<FreePanelReplacement> {
+        match current {
+            Some(old) => Ok(FreePanelReplacement::placement(
+                old.with_source(self.into_placement_source()?),
+            )),
+            None => Ok(FreePanelReplacement::Content(Box::new(self.try_into()?))),
+        }
+    }
+}
+
+// These sources have no corresponding LayoutRect declaration.
+macro_rules! placement_source_replacement {
+    ($($ty:ty),+ $(,)?) => { $(
+        impl IntoFreePanelReplacement for $ty {
+            fn into_free_panel_replacement(
+                self,
+                current: Option<&Placement>,
+            ) -> crate::Result<FreePanelReplacement> {
+                let old = current.ok_or_else(|| {
+                    Error::Data("cannot replace the placement source of a LayoutRect free panel".into())
+                })?;
+                Ok(FreePanelReplacement::placement(old.with_source(self.into())))
+            }
+        }
+    )+ };
+}
+
+placement_source_replacement!(
+    CompositionSource,
+    crate::elements::ElementRef,
+    &crate::elements::ElementRef,
+);
+
+impl IntoFreePanelReplacement for Placement {
+    fn into_free_panel_replacement(
+        self,
+        _: Option<&Placement>,
+    ) -> crate::Result<FreePanelReplacement> {
+        Ok(FreePanelReplacement::placement(self))
+    }
+}
+
+impl IntoFreePanelReplacement for crate::layout::PanelPlacement {
+    fn into_free_panel_replacement(
+        self,
+        _: Option<&Placement>,
+    ) -> crate::Result<FreePanelReplacement> {
+        Ok(FreePanelReplacement::placement(self))
+    }
+}
+
 /// A deliberate empty slot with a minimum allocated size in CSS pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ReservedSlot {
@@ -456,21 +572,71 @@ impl Owner {
 }
 
 #[derive(Clone)]
+pub(super) struct LayoutFree {
+    pub(super) rect: LayoutRect,
+    pub(super) payload: Payload,
+}
+
+#[derive(Clone)]
+pub(super) enum FreeItem {
+    Layout(Box<LayoutFree>),
+    Placement(Box<crate::composition::Placement>),
+}
+
+#[derive(Clone)]
 pub(super) struct FreeOwner {
     pub(super) decl_id: usize,
     pub(super) identity: crate::data::InstanceId,
-    pub(super) rect: LayoutRect,
-    pub(super) payload: Payload,
+    pub(super) item: FreeItem,
     pub(super) content_origin: Option<crate::data::DataSourceInfo>,
     pub(super) name: Option<Arc<str>>,
 }
 
 impl FreeOwner {
+    pub(super) fn rect(&self) -> Option<LayoutRect> {
+        match &self.item {
+            FreeItem::Layout(layout) => Some(layout.rect),
+            FreeItem::Placement(_) => None,
+        }
+    }
+
+    pub(super) fn layout_payload(&self) -> Option<&Payload> {
+        match &self.item {
+            FreeItem::Layout(layout) => Some(&layout.payload),
+            FreeItem::Placement(_) => None,
+        }
+    }
+
+    pub(super) fn layout_payload_mut(&mut self) -> Option<&mut Payload> {
+        match &mut self.item {
+            FreeItem::Layout(layout) => Some(&mut layout.payload),
+            FreeItem::Placement(_) => None,
+        }
+    }
+
+    pub(super) fn placement(&self) -> Option<&crate::composition::Placement> {
+        match &self.item {
+            FreeItem::Layout(_) => None,
+            FreeItem::Placement(placement) => Some(placement),
+        }
+    }
+
+    pub(super) fn placement_mut(&mut self) -> Option<&mut crate::composition::Placement> {
+        match &mut self.item {
+            FreeItem::Layout(_) => None,
+            FreeItem::Placement(placement) => Some(placement),
+        }
+    }
+
+    pub(super) fn is_layout(&self) -> bool {
+        matches!(self.item, FreeItem::Layout(_))
+    }
+
     fn descriptor(&self) -> FreePanel {
         FreePanel::new(
             PanelPath::root().free_panel(self.decl_id),
             self.name.clone(),
-            self.rect,
+            self.rect(),
         )
     }
 
@@ -546,7 +712,24 @@ impl Placements {
         self.free_owners.len()
     }
 
-    pub fn has_free_panels(&self) -> bool {
+    pub fn layout_free_count(&self) -> usize {
+        self.free_owners
+            .iter()
+            .filter(|owner| owner.is_layout())
+            .count()
+    }
+
+    pub fn has_layout_free_panels(&self) -> bool {
+        self.free_owners.iter().any(FreeOwner::is_layout)
+    }
+
+    pub fn has_free_placements(&self) -> bool {
+        self.free_owners
+            .iter()
+            .any(|owner| owner.placement().is_some())
+    }
+
+    pub fn has_free_items(&self) -> bool {
         !self.free_owners.is_empty()
     }
 
@@ -576,6 +759,28 @@ impl Placements {
         &self.free_owners
     }
 
+    pub(super) fn free_placements(
+        &self,
+    ) -> impl Iterator<Item = (usize, &FreeOwner, &crate::composition::Placement)> + '_ {
+        self.free_owners
+            .iter()
+            .enumerate()
+            .filter_map(|(order, owner)| {
+                owner.placement().map(|placement| (order, owner, placement))
+            })
+    }
+
+    pub(super) fn free_owners_mut(&mut self) -> &mut [FreeOwner] {
+        &mut self.free_owners
+    }
+
+    pub(super) fn free_layout_owners(&self) -> impl Iterator<Item = (usize, &FreeOwner)> + '_ {
+        self.free_owners
+            .iter()
+            .enumerate()
+            .filter(|(_, owner)| owner.is_layout())
+    }
+
     pub fn free_order_by_id(&self, decl_id: usize) -> Option<usize> {
         if let Some(lookup) = &self.free_lookup {
             return lookup.get(&decl_id).copied();
@@ -592,7 +797,7 @@ impl Placements {
 
     pub fn free_rect_bits_by_id(&self, decl_id: usize) -> Option<[u64; 5]> {
         self.free_order_by_id(decl_id)
-            .map(|order| self.free_owners[order].rect.bits())
+            .and_then(|order| self.free_owners[order].rect().map(LayoutRect::bits))
     }
 
     pub fn owner_origin(&self, index: usize) -> crate::numeric::context::CanvasPanelOrigin {
@@ -737,7 +942,7 @@ impl Placements {
         }
         let order = self.free_order(index)?;
         let owner = &self.free_owners[order];
-        matches!(owner.payload, Payload::Plot(_)).then_some(&owner.identity)
+        matches!(owner.layout_payload(), Some(Payload::Plot(_))).then_some(&owner.identity)
     }
     pub fn owner_identity(&self, index: usize) -> Option<&crate::data::InstanceId> {
         if let Some(owner) = self.owners.get(index) {
@@ -787,17 +992,17 @@ impl Placements {
             return owner.as_ref().map(|owner| &owner.payload);
         }
         self.free_order(index)
-            .map(|order| &self.free_owners[order].payload)
+            .and_then(|order| self.free_owners[order].layout_payload())
     }
 
     pub(super) fn payload_mut(&mut self, index: usize) -> Option<&mut Payload> {
         if index < self.owners.len() {
             return self.owners[index].as_mut().map(|owner| &mut owner.payload);
         }
-        let order = index - self.owners.len();
+        let order = index.checked_sub(self.owners.len())?;
         self.free_owners
             .get_mut(order)
-            .map(|owner| &mut owner.payload)
+            .and_then(FreeOwner::layout_payload_mut)
     }
 
     pub(super) fn content_origin(&self, index: usize) -> Option<&crate::data::DataSourceInfo> {
@@ -817,8 +1022,7 @@ impl Placements {
                 .as_mut()
                 .expect("actual content owner")
                 .content_origin = origin;
-        } else {
-            let order = index - self.owners.len();
+        } else if let Some(order) = self.free_order(index) {
             self.free_owners[order].content_origin = origin;
         }
     }
@@ -1113,13 +1317,20 @@ impl Placements {
     pub fn get_free_rect(&self, path: &PanelPath) -> Option<LayoutRect> {
         self.resolve_free_order(path)
             .ok()
-            .map(|order| self.free_owners[order].rect)
+            .and_then(|order| self.free_owners[order].rect())
     }
 
     pub fn set_free_rect(&mut self, path: &PanelPath, rect: LayoutRect) -> crate::Result<()> {
         let order = self.resolve_free_order(path)?;
-        self.free_owners[order].rect = rect;
-        Ok(())
+        match &mut self.free_owners[order].item {
+            FreeItem::Layout(layout) => {
+                layout.rect = rect;
+                Ok(())
+            }
+            FreeItem::Placement(_) => Err(Error::Data(
+                "free panel was not declared with a LayoutRect".into(),
+            )),
+        }
     }
 
     pub fn validate_new_free_name(&self, name: &str) -> crate::Result<()> {
@@ -1370,6 +1581,12 @@ impl Placements {
         let Some(owner) = self.free_owners.get(order) else {
             return Err(Error::Data("Canvas has no such free panel".into()));
         };
+        if !owner.is_layout() {
+            return Err(Error::Data(
+                "free panel was not declared with a LayoutRect; replace its placement declaration instead"
+                    .into(),
+            ));
+        }
         let decl_id = owner.decl_id;
         let panel = PanelPath::root().free_panel(decl_id);
         let identity = crate::data::InstanceId::new();
@@ -1384,9 +1601,30 @@ impl Placements {
                 },
             )?;
         }
+        let FreeItem::Layout(layout) = &self.free_owners[order].item else {
+            unreachable!("checked layout free item")
+        };
+        let rect = layout.rect;
         let owner = &mut self.free_owners[order];
         owner.identity = identity;
-        owner.payload = payload;
+        owner.item = FreeItem::Layout(Box::new(LayoutFree { rect, payload }));
+        owner.content_origin = None;
+        Ok(())
+    }
+
+    pub(super) fn replace_placement_free_order(
+        &mut self,
+        order: usize,
+        placement: crate::composition::Placement,
+    ) -> crate::Result<()> {
+        crate::operation::check()?;
+        if self.free_owners.get(order).is_none() {
+            return Err(Error::Data("Canvas has no such free panel".into()));
+        }
+        let identity = crate::data::InstanceId::new();
+        let owner = &mut self.free_owners[order];
+        owner.identity = identity;
+        owner.item = FreeItem::Placement(Box::new(placement));
         owner.content_origin = None;
         Ok(())
     }
@@ -1420,6 +1658,51 @@ impl Placements {
                 },
             )?;
         }
+        self.push_free_item(
+            name,
+            decl_id,
+            next_id,
+            identity,
+            FreeItem::Layout(Box::new(LayoutFree { rect, payload })),
+        )?;
+        Ok(panel)
+    }
+
+    pub(super) fn insert_free_placement(
+        &mut self,
+        name: Option<String>,
+        placement: crate::composition::Placement,
+    ) -> crate::Result<PanelPath> {
+        if let Some(name) = name.as_deref() {
+            self.validate_new_free_name(name)?;
+        }
+        let decl_id = self.next_free_id;
+        if u32::try_from(decl_id).is_err() {
+            return Err(Error::Data("Canvas free-panel identity overflowed".into()));
+        }
+        let next_id = decl_id
+            .checked_add(1)
+            .ok_or_else(|| Error::Data("Canvas free-panel identity overflowed".into()))?;
+        let identity = crate::data::InstanceId::new();
+        let panel = PanelPath::root().free_panel(decl_id);
+        self.push_free_item(
+            name,
+            decl_id,
+            next_id,
+            identity,
+            FreeItem::Placement(Box::new(placement)),
+        )?;
+        Ok(panel)
+    }
+
+    fn push_free_item(
+        &mut self,
+        name: Option<String>,
+        decl_id: usize,
+        next_id: usize,
+        identity: crate::data::InstanceId,
+        item: FreeItem,
+    ) -> crate::Result<()> {
         let name = name.map(Arc::<str>::from);
         let owner_index = self
             .owners
@@ -1471,10 +1754,7 @@ impl Placements {
             }
             prepared_lookup = Some(lookup);
         }
-        if self.free_owners.len() == self.free_owners.capacity() {
-            let additional = self.free_owners.len().max(1);
-            crate::data::source::reserve_source(&mut self.free_owners, additional)?;
-        }
+        crate::layout::fit::reserve_growth(&mut self.free_owners, 1, "Canvas free item storage")?;
         if let Some(lookup) = prepared_lookup {
             self.free_lookup = Some(lookup);
         }
@@ -1486,8 +1766,7 @@ impl Placements {
         self.free_owners.push(FreeOwner {
             decl_id,
             identity,
-            rect,
-            payload,
+            item,
             content_origin: None,
             name,
         });
@@ -1495,7 +1774,7 @@ impl Placements {
             lookup.insert(decl_id, free_order);
         }
         self.next_free_id = next_id;
-        Ok(panel)
+        Ok(())
     }
 
     pub fn name(&mut self, row: usize, column: usize, name: &str) -> crate::Result<()> {

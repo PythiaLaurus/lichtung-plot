@@ -4,7 +4,8 @@ use lichtung_plot::{
     elements::{ElementQuery, LayerSlot},
     guides::LegendSymbol,
     layout::{
-        LayoutRect, LayoutRole, PanelOrder, PanelPath, PositionComponent, RectRef, TextPanel,
+        Anchor, LayoutRect, LayoutRole, PanelOrder, PanelPath, PlacePoint, PositionComponent,
+        RectRef, TextPanel,
     },
     scales::{ColorChannel, ScaleChannel, ScaleRef},
     Canvas, Color, Element, NumericValues, Plot, Text,
@@ -416,6 +417,60 @@ fn free_panel_delete_and_replace_keep_addresses_and_sparse_ids() -> lichtung_plo
 }
 
 #[test]
+fn free_placement_replacement_keeps_external_top_axis() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::ObjectFit,
+        coordinates::{AxisScale, AxisSide, SecondaryAxis},
+        Layer,
+    };
+
+    let top = SecondaryAxis::independent(AxisSide::Top)
+        .limits(0., 1.)?
+        .scale(AxisScale::function(|x| Ok(x * x), |x| Ok(x.sqrt())))?;
+    let supplier = scatter()
+        .x_limits(0., 1.)
+        .y_limits(0., 1.)
+        .secondary_axis(top)?
+        .render()?;
+    let old = Element::text("old").at((0.5, 0.5), Transform2D::data())?;
+    let pin = Pin::boxed(old, (30., 30., 320., 200.))?
+        .projection_from((&supplier, PanelPath::root()))
+        .x_axis(AxisRef::secondary(AxisSide::Top, 0))?
+        .fit(ObjectFit::Fill);
+    let page = Canvas::free()
+        .size(440, 340)
+        .panel_placement(("pin", pin))?;
+    assert!(page.clone().replace_free_panel("pin", &supplier).is_err());
+
+    let layer = Layer::new([Element::point()])
+        .x(NumericValues::new("x", [0.5]))?
+        .y(NumericValues::new("y", [0.5]))?
+        .point_color(ColorChannel::fixed(Color::rgb(235, 7, 91)))?;
+    let output = page.replace_free_panel("pin", layer)?.render()?;
+    let area = output.layout_report()?.rect(&RectRef::panel("pin"))?;
+    let pixels = output.pixels()?;
+    let y = area.top() + area.height() * 0.5;
+    let sample = |x| super::assets::sample(&pixels, area.left() + area.width() * x, y);
+    assert_eq!(sample(0.25), [235, 7, 91, 255]);
+    assert_ne!(sample(0.5), [235, 7, 91, 255]);
+    Ok(())
+}
+
+#[test]
+fn implicit_projection_ignores_an_axisless_drawing() -> lichtung_plot::Result<()> {
+    let rect = LayoutRect::pixels(0., 0., 440., 360.)?;
+    let page = Canvas::free()
+        .size(540, 430)
+        .panel_at(Plot::drawing(), ("paper", rect))?
+        .panel_at(scatter(), ("source", rect))?
+        .panel_at(Element::text("pin"), PlacePoint::project((1., 0.5))?)?;
+    page.preflight()?;
+    assert!(page.clone().remove_free_panels(["source"]).is_err());
+    page.remove_free_panels(["paper"])?;
+    Ok(())
+}
+
+#[test]
 fn free_panel_edits_reject_dependencies_and_bad_reorders() -> lichtung_plot::Result<()> {
     let bounds = LayoutRect::pixels(0.0, 0.0, 440.0, 360.0)?;
     let plot = scatter();
@@ -426,11 +481,14 @@ fn free_panel_edits_reject_dependencies_and_bad_reorders() -> lichtung_plot::Res
         .panel_at(&plot, ("free", bounds))?;
     let reference = element_ref(&base, &PanelPath::from("free"))?;
     let text = Element::text("marker").at((0.5, 0.5), Transform2D::data())?;
-    for pin in [
-        Pin::in_slot(&reference, 0, 1)?,
-        Pin::in_slot(text, 0, 1)?.projection_from(PanelPath::from("free")),
+    let slot = base
+        .clone()
+        .panel_placement(("slot", Pin::in_slot(&text, 0, 1)?))?;
+    for page in [
+        slot.replace_free_panel("slot", &reference)?,
+        base.clone()
+            .panel_placement(Pin::in_slot(text, 0, 1)?.projection_from(PanelPath::from("free")))?,
     ] {
-        let page = base.clone().panel_placement(pin)?;
         assert!(page.clone().remove_free_panels(["free"]).is_err());
         assert!(page.replace_free_panel("free", &plot).is_err());
     }
@@ -473,5 +531,37 @@ fn free_panel_edits_reject_dependencies_and_bad_reorders() -> lichtung_plot::Res
         .move_free_panels(["free", "axis"], PanelOrder::before("axis"))
         .is_err());
     linked.remove_free_panels(["free", "axis"])?;
+
+    let pin = Canvas::free()
+        .size(320, 200)
+        .panel_at(
+            scatter(),
+            ("donor", LayoutRect::pixels(10., 10., 200., 140.)?),
+        )?
+        .panel_placement((
+            "pin",
+            Pin::at(
+                Element::rect(0., 0., 20., 16.)?,
+                PlacePoint::on(RectRef::panel("donor"), Anchor::Center),
+            )?,
+        ))?;
+    let stamped = pin.clone().panel_placement((
+        "stamp",
+        Pin::at(
+            Text::new("mark"),
+            PlacePoint::on(RectRef::panel("pin"), Anchor::Center),
+        )?,
+    ))?;
+    assert!(stamped.clone().remove_free_panels(["pin"]).is_err());
+    let rendered = stamped.render()?;
+    let report = rendered.layout_report()?;
+    assert!(report.rect(&RectRef::panel("pin")).is_ok());
+    assert!(report.rect(&RectRef::panel("stamp")).is_ok());
+    let moved = stamped.move_free_panels(["pin"], PanelOrder::Above)?;
+    assert!(moved
+        .render()?
+        .layout_report()?
+        .rect(&RectRef::panel("stamp"))
+        .is_ok());
     Ok(())
 }

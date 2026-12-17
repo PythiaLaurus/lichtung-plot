@@ -43,6 +43,42 @@ impl DrawingPayload {
     }
 }
 
+/// Check implicit placement dependencies without preparing layers or invoking
+/// callbacks. Visible primary axes require domains at admission; hidden axes
+/// can still acquire them from windows and data-bearing authored layers.
+pub(crate) fn declares_projection(
+    source: &PlotDescription,
+    path: &crate::layout::PanelPath,
+) -> Result<bool> {
+    let mut present = [false; 2];
+    for (side, axis) in [AxisRef::X, AxisRef::Y].iter().enumerate() {
+        let (spec, ..) = source.effective_primary_axis_spec(side, None, path);
+        present[side] = source.drawing_axes_spec().contains(axis)
+            || spec.window.is_some()
+            || spec.temporal_window.is_some();
+    }
+    for entry in source.added_layers_spec() {
+        if present == [true, true] {
+            break;
+        }
+        if let crate::builder::AddedLayerContent::Authored(layer) = &entry.content {
+            let (mut x, mut y) = (None, None);
+            layer.data_bounds(&mut x, &mut y);
+            for (side, (axis, bounds)) in [(AxisRef::X, x), (AxisRef::Y, y)].into_iter().enumerate()
+            {
+                present[side] |= bounds.is_some();
+                if !present[side] {
+                    layer.visit_axis_values(side == 0, &axis, |column, included| {
+                        present[side] |= included && column.as_numeric().is_none();
+                        Ok(())
+                    })?;
+                }
+            }
+        }
+    }
+    Ok(present == [true, true])
+}
+
 /// Validate declared visible axes and gather real trainable domains from added layers.
 #[allow(
     clippy::too_many_lines,
