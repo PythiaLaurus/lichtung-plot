@@ -2326,8 +2326,15 @@ owner_api! {
                 )));
             }
         }
-        let view_target = values::object_model::extract_view_target(facet, target)?
-            .unwrap_or_else(core::elements::ViewTarget::each);
+        let view_target = values::object_model::extract_view_target_with_selection(
+            facet,
+            target,
+            |selection| {
+                all_families!(call_configs, expected.as_ref(), config =>
+                    config.native.select_panels(selection).map_err(crate::native_error))
+            },
+        )?
+        .unwrap_or_else(core::elements::ViewTarget::each);
         let scale_present = scale.is_some();
         let update_axis = axis_ref.clone();
         let update_target = view_target.clone();
@@ -3238,6 +3245,21 @@ owner_api! {
         })
     }
 
+    fn facet_space(slf: &Bound<'_, Self>, space: &str) -> PyResult<()> {
+        let space = input::facet_space_mode(space)?;
+        Self::update(slf, |native| {
+            try_map_capability!(Facet, native, plot => input::facet_space(plot, space))
+        })
+    }
+
+    #[pyo3(signature = (mode, labels = None))]
+    fn facet_axes(slf: &Bound<'_, Self>, mode: &str, labels: Option<&str>) -> PyResult<()> {
+        let axes = input::facet_axes_mode(mode, labels)?;
+        Self::update(slf, |native| {
+            try_map_capability!(Facet, native, plot => input::facet_axes(plot, axes))
+        })
+    }
+
     #[pyo3(signature = (*, rows = None, columns = None))]
     fn facet_order(
         slf: &Bound<'_, Self>,
@@ -3258,6 +3280,20 @@ owner_api! {
         })
     }
 
+    #[pyo3(signature = (*, row = None, column = None, margins = true))]
+    fn select_panels(
+        &self,
+        row: Option<&Bound<'_, PyAny>>,
+        column: Option<&Bound<'_, PyAny>>,
+        margins: bool,
+    ) -> PyResult<values::data::access::PyPanelSelection> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let selection = values::data::access::parse_panel_selection(row, column, margins)?;
+        all_families!(call_configs, native.as_ref(), config =>
+            config.native.select_panels(&selection).map_err(crate::native_error))?;
+        Ok(values::data::access::PyPanelSelection { native: selection })
+    }
+
     #[pyo3(signature = (theme, *, facet = None, target = None))]
     fn theme_in(
         slf: &Bound<'_, Self>,
@@ -3267,8 +3303,15 @@ owner_api! {
     ) -> PyResult<()> {
         Self::update(slf, |native| {
             let theme = optional_panel_theme(theme)?;
-            let destination = values::object_model::extract_view_target(facet, target)?
-                .ok_or_else(|| crate::data_error("theme_in requires facet= or target="))?;
+            let destination = values::object_model::extract_view_target_with_selection(
+                facet,
+                target,
+                |selection| {
+                    all_families!(call_configs, &native, config =>
+                        config.native.select_panels(selection).map_err(crate::native_error))
+                },
+            )?
+            .ok_or_else(|| crate::data_error("theme_in requires facet= or target="))?;
             try_map_capability!(All, native, plot =>
                 plot.theme_in(destination.clone(), theme.clone()))
         })

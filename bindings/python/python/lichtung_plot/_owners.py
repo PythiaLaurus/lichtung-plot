@@ -53,7 +53,7 @@ from .guides import (
     LegendRef,
     LegendSymbol,
 )
-from .layout import AlignmentGroup, BoundaryRef, FacetCell, FacetKey, FacetLayout, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
+from .layout import AlignmentGroup, BoundaryRef, FacetCell, FacetKey, FacetLayout, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
@@ -348,7 +348,69 @@ def _attachment_key(key: _LayerKey) -> _KeyOption:
     return {} if key is _UNSET else {"key": key}
 
 
-class _Handle:
+_AxisOwner = TypeVar("_AxisOwner", bound="_LocalAxes")
+
+
+class _LocalAxes:
+    __slots__ = ()
+    _owner: _native._PlotOwner | _native._FacetedOwner
+
+    def axis_in(
+        self: _AxisOwner,
+        axis: Literal["x", "y", "top", "bottom", "left", "right"] | AxisRef,
+        *,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+        window: tuple[object, object] | Literal["auto"] | None = None,
+        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
+        reversed: bool | None = None,
+        major: TickGeneration | TimeTicks | Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        ticks: Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        minor: MinorTicks | None = None,
+        minor_ticks: MinorTicks | None = None,
+        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
+        format: NumericFormat | None | object = _UNSET,
+        minor_format: NumericFormat | None | object = _UNSET,
+        title: TextInput | None = None,
+        visible: bool | None = None,
+        result_unit: str | None | object = _UNSET,
+    ) -> _AxisOwner:
+        """Apply local axis overrides to selected panel(s)."""
+        clear_format = format is None
+        fmt_val = None if (format is _UNSET or format is None) else cast(NumericFormat, format)
+        clear_minor_format = minor_format is None
+        mfmt_val = (
+            None
+            if (minor_format is _UNSET or minor_format is None)
+            else cast(NumericFormat, minor_format)
+        )
+        clear_result_unit = result_unit is None
+        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(str, result_unit)
+        self._owner.axis_in(
+            axis,
+            facet=facet,
+            target=target,
+            window=window,
+            scale=scale,
+            reversed=reversed,
+            major=major,
+            ticks=ticks,
+            minor=minor,
+            minor_ticks=minor_ticks,
+            breaks=breaks,
+            format=fmt_val,
+            clear_format=clear_format,
+            minor_format=mfmt_val,
+            clear_minor_format=clear_minor_format,
+            title=title,
+            visible=visible,
+            result_unit=ru_val,
+            clear_result_unit=clear_result_unit,
+        )
+        return self
+
+
+class _Handle(_LocalAxes):
     __slots__ = ()
     _owner: _native._PlotOwner
 
@@ -1435,60 +1497,6 @@ class Plot(_Handle):
         )
         return self
 
-    def axis_in(
-        self: _H,
-        axis: Literal["x", "y", "top", "bottom", "left", "right"] | AxisRef,
-        *,
-        facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
-        window: tuple[object, object] | Literal["auto"] | None = None,
-        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
-        reversed: bool | None = None,
-        major: TickGeneration | TimeTicks | Sequence[tuple[object, str]] | Literal["auto"] | None = None,
-        ticks: Sequence[tuple[object, str]] | Literal["auto"] | None = None,
-        minor: MinorTicks | None = None,
-        minor_ticks: MinorTicks | None = None,
-        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
-        format: NumericFormat | None | object = _UNSET,
-        minor_format: NumericFormat | None | object = _UNSET,
-        title: TextInput | None = None,
-        visible: bool | None = None,
-        result_unit: str | None | object = _UNSET,
-    ) -> _H:
-        """Apply local axis overrides to selected panel(s)."""
-        clear_format = format is None
-        fmt_val = None if (format is _UNSET or format is None) else cast(NumericFormat, format)
-        clear_minor_format = minor_format is None
-        mfmt_val = (
-            None
-            if (minor_format is _UNSET or minor_format is None)
-            else cast(NumericFormat, minor_format)
-        )
-        clear_result_unit = result_unit is None
-        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(str, result_unit)
-        self._owner.axis_in(
-            axis,
-            facet=facet,
-            target=target,
-            window=window,
-            scale=scale,
-            reversed=reversed,
-            major=major,
-            ticks=ticks,
-            minor=minor,
-            minor_ticks=minor_ticks,
-            breaks=breaks,
-            format=fmt_val,
-            clear_format=clear_format,
-            minor_format=mfmt_val,
-            clear_minor_format=clear_minor_format,
-            title=title,
-            visible=visible,
-            result_unit=ru_val,
-            clear_result_unit=clear_result_unit,
-        )
-        return self
-
     def as_drawing(self) -> Drawing:
         """Convert a copy of this exact plot into a general Drawing keeping its primary layer."""
         return Drawing._from_owner(self._owner.as_drawing())
@@ -1713,6 +1721,29 @@ class _Facet(_Handle):
         self._owner.facet_scales(scales)
         return self
 
+    def facet_space(
+        self: _H,
+        space: Literal["equal", "by_x_span", "by_y_span", "by_both"],
+    ) -> _H:
+        self._owner.facet_space(space)
+        return self
+
+    def facet_axes(
+        self: _H,
+        mode: Literal["all", "outer"],
+        labels: Literal["all", "outer"] | None = None,
+    ) -> _H:
+        self._owner.facet_axes(mode, labels=labels)
+        return self
+
+    def select_panels(
+        self, *,
+        row: _FacetLevel | None = None,
+        column: _FacetLevel | None = None,
+        margins: bool = True,
+    ) -> PanelSelection:
+        return self._owner.select_panels(row=row, column=column, margins=margins)
+
     def facet_order(
         self: _H, *,
         rows: Iterable[_FacetLevel] | None = None,
@@ -1724,7 +1755,7 @@ class _Facet(_Handle):
     def theme_in(
         self: _H, theme: Theme | None, *,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> _H:
         self._owner.theme_in(theme, facet=facet, target=target)
         return self
@@ -4944,7 +4975,7 @@ class Canvas:
         )
 
 
-class Faceted:
+class Faceted(_LocalAxes):
     """An independent heterogeneous faceted root, not a Plot or Canvas."""
 
     __module__ = "lichtung_plot"
@@ -4995,9 +5026,25 @@ class Faceted:
     def theme_in(
         self, theme: Theme | None, *,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> Faceted:
         self._owner.theme_in(theme, facet=facet, target=target)
+        return self
+
+    def select_panels(
+        self, *,
+        row: _FacetLevel | None = None,
+        column: _FacetLevel | None = None,
+        margins: bool = True,
+    ) -> PanelSelection:
+        return self._owner.select_panels(row=row, column=column, margins=margins)
+
+    def facet_axes(
+        self,
+        mode: Literal["all", "outer"],
+        labels: Literal["all", "outer"] | None = None,
+    ) -> Faceted:
+        self._owner.facet_axes(mode, labels=labels)
         return self
 
     def facet_scales(

@@ -80,6 +80,7 @@ __all__: list[str] = [
     "DevicePartial",
     "DataError",
     "PanelPath",
+    "PanelSelection",
     "ColorChannel",
     "Affine2D",
     "ArrowStyle",
@@ -1153,6 +1154,10 @@ class PanelPath:
     def matrix(self, x: RawKey, y: RawKey) -> PanelPath: ...
     def marginal(self, region: MarginalRegion) -> PanelPath: ...
     def inset(self, index: SupportsIndex) -> PanelPath: ...
+
+@final
+class PanelSelection:
+    def __new__(cls, _unavailable: NoReturn, /) -> PanelSelection: ...
 
 @final
 class PanelSlot:
@@ -7359,7 +7364,7 @@ class _PlotOwner:
         axis: Literal["x", "y", "top", "bottom", "left", "right"] | AxisRef,
         *,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
         window: tuple[object, object] | Literal["auto"] | None = None,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
         reversed: bool | None = None,
@@ -7592,6 +7597,17 @@ class _PlotOwner:
     def facet_grid_columns_column_cells(self, row: object) -> None: ...
     def facet_empty(self, mode: Literal["drop", "keep"]) -> None: ...
     def facet_scales(self, scales: Literal["fixed", "free_x", "free_y", "free"]) -> None: ...
+    def facet_space(
+        self, space: Literal["equal", "by_x_span", "by_y_span", "by_both"],
+    ) -> None: ...
+    def facet_axes(
+        self, mode: Literal["all", "outer"],
+        labels: Literal["all", "outer"] | None = None,
+    ) -> None: ...
+    def select_panels(
+        self, *, row: _FacetLevel | None = None,
+        column: _FacetLevel | None = None, margins: bool = True,
+    ) -> PanelSelection: ...
     def facet_order(
         self, *, rows: Iterable[_FacetLevel] | None = None,
         columns: Iterable[_FacetLevel] | None = None,
@@ -7599,7 +7615,7 @@ class _PlotOwner:
     def theme_in(
         self, theme: Theme | None, *,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def get_theme_in(self, path: PanelPath) -> Theme | None: ...
     def x_limits(self, minimum: _AxisValueInput, maximum: _AxisValueInput) -> None: ...
@@ -8147,7 +8163,38 @@ class _FacetedOwner:
     def theme_in(
         self, theme: Theme | None, *,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+    ) -> None: ...
+    def select_panels(
+        self, *, row: _FacetLevel | None = None,
+        column: _FacetLevel | None = None, margins: bool = True,
+    ) -> PanelSelection: ...
+    def facet_axes(
+        self, mode: Literal["all", "outer"],
+        labels: Literal["all", "outer"] | None = None,
+    ) -> None: ...
+    def axis_in(
+        self,
+        axis: Literal["x", "y", "top", "bottom", "left", "right"] | AxisRef,
+        *,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+        window: tuple[object, object] | Literal["auto"] | None = None,
+        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
+        reversed: bool | None = None,
+        major: TickGeneration | TimeTicks | Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        ticks: Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        minor: MinorTicks | None = None,
+        minor_ticks: MinorTicks | None = None,
+        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
+        format: NumericFormat | None = None,
+        clear_format: bool = False,
+        minor_format: NumericFormat | None = None,
+        clear_minor_format: bool = False,
+        title: str | Text | None = None,
+        visible: bool | None = None,
+        result_unit: str | None = None,
+        clear_result_unit: bool = False,
     ) -> None: ...
     def facet_scales(self, scales: Literal["fixed", "free_x", "free_y", "free"]) -> None: ...
     def facet_order(
