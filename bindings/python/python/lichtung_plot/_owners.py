@@ -5104,7 +5104,7 @@ class Faceted:
 
 
 def facet_series(
-    panels: Iterable[tuple[object, Plot]], *, layout: FacetLayout,
+    panels: Iterable[tuple[_FacetAddress, Plot]], *, layout: FacetLayout,
 ) -> Faceted:
     """Acquire ordered independent scientific Plot snapshots at original facet keys."""
     if not isinstance(layout, FacetLayout):
