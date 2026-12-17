@@ -122,12 +122,17 @@ placements and composition plans carrying cuts), while `Style` capture and
 `apply_style` preserve the declared cuts.
 
 `Canvas.column_track(index, size)` and `row_track` assign immutable native
-`layout.TrackSize` declarations (`natural()`, `fixed(css_px)`, `weight(w)` or
-`minmax(min_px, max_px)`); `get_column_track` / `get_row_track` return the declaration
-or `None`, and `clear_column_track` / `clear_row_track` restore ordinary allocation.
-Track setters and clears return the same Canvas, remain isolated across `.copy()`
-and nested snapshots, and reject invalid values, indices, booleans and split cut
-conflicts through the native error protocol.
+`layout.TrackSize` declarations (`natural()`, `fixed(css_px)`, `weight(w)`,
+`minmax(min_px, max_px)` or `aspect(opposite_index, width_per_height)`).
+`aspect` sizes the track exactly from one opposite-axis track at
+`opposite_index` (column width from settled row height times the ratio; row
+height from settled column width divided by the ratio; gaps and gutters are
+excluded; the ratio must be finite and positive). `get_column_track` /
+`get_row_track` return the declaration or `None`, and `clear_column_track` /
+`clear_row_track` restore ordinary allocation. Track setters and clears return
+the same Canvas, remain isolated across `.copy()` and nested snapshots, and
+reject invalid values, indices, booleans and split cut conflicts through the
+native error protocol.
 
 `Canvas.align(axis, panels, *, box="plot_area", edges="both")` aligns the
 selected actual plot-area edges or centers of direct sibling Plots on that

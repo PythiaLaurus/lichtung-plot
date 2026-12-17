@@ -77,8 +77,11 @@ Rust 用 `panel_named(name,item)`、`set_panel_named(name,item)` 和
 
 用 `layout.TrackSize` 声明真实 Canvas 轨道：`natural()` 跟随内容需求且不吸收余量，
 `fixed(css_px)` 保持精确尺寸，`weight(w)` 保留内容偏好并只分其他负担后的余量，
-`minmax(min_px, max_px)` 约束内容轨上下界。声明是不可变原生值；设置和清除返回同一
-`Canvas`：
+`minmax(min_px, max_px)` 约束内容轨上下界，`aspect(opposite_index, width_per_height)`
+从单一对轴轨道精确确定当前轨道：列宽为对轴行落定高度乘以比例，行高为对轴列落定宽度
+除以比例。只使用该单一对轴轨道，不含间隙与边槽；比例必须有限且为正，声明挂载时校验
+对轴索引是否处于 Canvas 形状内。比例轨与固定轨一样精确，不随内容偏好增长也不吸收
+余量。声明是不可变原生值；设置和清除返回同一 `Canvas`：
 
 ```python
 from lichtung_plot.layout import TrackSize

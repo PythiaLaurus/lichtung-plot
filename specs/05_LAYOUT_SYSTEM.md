@@ -221,14 +221,17 @@ axis allows trailing slack instead of requiring full coverage. Root requests, ga
 headers, nested Canvas allocation and responsive reflow use the same allocated
 tracks. Track declarations conflicting with fixed `Canvas::split` cut positions
 reject with axis and index; complete and style recipe capture reject declarations
-they cannot represent. Python exposes the same native `layout.TrackSize` factories:
+they cannot represent. Python exposes the same native `layout.TrackSize` factories,
+including `aspect(opposite_index: SupportsIndex, width_per_height: float)`:
 `Canvas.row_track/column_track` and `clear_row_track/clear_column_track` return the same
 Canvas, while `get_row_track/get_column_track` return an immutable native TrackSize or
-None. Python declarations retain native values across snapshots and copies and
-follow the same numeric, index and error contracts.
+None. Python declarations retain native values across snapshots and copies, preserve
+native equality and readback, and follow the same numeric, boolean, index and error
+contracts, including original conversion-exception identity.
 
-`TrackSize::aspect(opposite_index, width_per_height)` is an exact Rust-only
-layout ratio independent of `Plot.aspect` and data units. It forms a column
+`TrackSize::aspect(opposite_index, width_per_height)` (Python
+`layout.TrackSize.aspect`) is an exact layout ratio independent of `Plot.aspect`
+and data units. It forms a column
 track whose width is the settled actual height of row track `opposite_index`
 multiplied by `width_per_height`, or a row track whose height is the settled
 actual width of column track `opposite_index` divided by `width_per_height`.
@@ -294,8 +297,8 @@ through non-fixed or split rows), and out-of-range or invalid declarations are
 rejected without guessing. Early dependency resolution uses an explicit
 iterative path with per-node state so each sparse aspect declaration is visited
 once with logarithmic lookups; no repeated full scans, recursive layout
-rounds, or arbitrary nesting depth are introduced. Python and recipe round
-trips do not yet expose aspect tracks.
+rounds, or arbitrary nesting depth are introduced. Recipe round trips do not
+yet expose aspect tracks.
 
 Grid edges cumulatively add insets/tracks/gaps. Spans include internal gaps.
 Declared Canvas/facet tracks have hard 1 quantum and preferred one
