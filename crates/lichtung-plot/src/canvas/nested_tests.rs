@@ -843,6 +843,27 @@ fn secondary_time_ticks_can_take_their_only_window_from_another_panel() -> crate
 }
 
 #[test]
+fn converted_ticks_reject_divergent_primary_windows_before_location() -> crate::Result<()> {
+    use crate::coordinates::{AxisSide, SecondaryAxis, TickGeneration, UnitTransform};
+    let side = AxisSide::Top;
+    let axis = SecondaryAxis::converted(side, UnitTransform::affine(2., 1.)?)?.generation(
+        TickGeneration::function(|_| panic!("incompatible primary windows")),
+    );
+    let plot = scatter().secondary_axis(axis)?;
+    let result = Canvas::grid(2, 1)?
+        .panel(0, 0, plot.clone().x_limits(0., 10.))?
+        .panel(1, 0, plot.x_limits(0., 20.))?
+        .range_group_with(
+            AxisRef::secondary(side, 0),
+            crate::scales::RangeShare::Ticks,
+            [(0, 0), (1, 0)],
+        )?
+        .render();
+    assert!(matches!(result, Err(crate::Error::Data(e)) if e.to_string().contains("primary")));
+    Ok(())
+}
+
+#[test]
 fn conflicting_shared_formats_reject_before_callbacks() -> crate::Result<()> {
     use crate::coordinates::AxisRef;
     let calls = Arc::new(AtomicUsize::new(0));
