@@ -534,7 +534,6 @@ pub(crate) fn measure(
         primary_context: None,
         borrowed_axes: None,
         frozen_primary_scaled: [None, None],
-        borrowed_secondary: None,
         secondary_axes: None,
     })
 }

@@ -220,9 +220,13 @@ Composite 不钉住未用外部根。固定图片、文字、Plot、Canvas 和�
 原生轴测量、刻度与文字规划、独立布局反馈以及冻结后的文字／度量读回；精确刻度
 标签保留结构化 `Text`（含数学与 `alt`）。`at`、`box` 与预留 `slot` 放置支持
 显式尺寸和 `fit`。捕获时快照声明及回调根：工作中保活回调，原异常原样传播；
-冻结后的合成释放定位器／格式器根，导出与读回不会重跑回调。冻结基图中的借用主
-`Axis.from_panel(...)` 与 `Ticks.major`／`Ticks.minor` 副本也可进入 `compose`，
-在目标跨度上重新测量且不重跑供方回调；`GridLines` 与独立轴放置配方仍明确拒绝。
+冻结后的合成释放定位器／格式器根，导出与读回不会重跑回调。冻结基图中的借用
+`Axis.from_panel(...)` 主轴及 `AxisRef.secondary(side, index)` 次轴与
+`Ticks.major`／`Ticks.minor` 副本也可进入 `compose`，按冻结刻度、标签、解释、
+映射与次刻度缩放坐标在目标跨度上重新测量，不重跑供方回调。同侧槽位（含隐藏
+声明）、来源可见性、转换／独立轴方向与断隙、精确时间值、自然／最小宽度、
+`fit` 缩放及标签重叠拒绝均保留；缺失或不可投影来源报告带地址的诊断。
+`GridLines`、浮动轴与独立轴放置配方仍明确拒绝。
 
 ```python
 from lichtung_plot.coordinates import Axis, Ticks

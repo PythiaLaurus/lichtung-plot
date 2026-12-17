@@ -279,7 +279,7 @@ impl AxisSource {
         &self,
         cell: &ComponentAddress,
         theme: &TextRequestContext<'_, '_>,
-        source: &crate::layout::panel::FrozenPrimaryAxis,
+        source: &crate::layout::panel::FrozenAxis,
         requirements: &mut Vec<PreparedTextRequirement>,
         stage: &mut PreparedStage<'_>,
     ) -> Result<()> {
@@ -320,7 +320,7 @@ impl AxisSource {
     pub(super) fn frozen_borrowed_intrinsics(
         &self,
         theme: &TextRequestContext<'_, '_>,
-        source: &crate::layout::panel::FrozenPrimaryAxis,
+        source: &crate::layout::panel::FrozenAxis,
         root_request: crate::layout::RootRequest,
     ) -> Result<AxisIntrinsics> {
         let mut hard = MINIMUM_PANEL_SPAN;
