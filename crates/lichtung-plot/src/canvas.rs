@@ -1933,15 +1933,13 @@ fn captured_placement_index(
     let crate::layout::PanelStep::Free(decl_id) = *last else {
         return None;
     };
-    let scope = if prefix_steps.is_empty() {
-        CanvasScope::root(root)
-    } else {
-        let level = root
-            .nested_canvases
-            .iter()
-            .find(|level| level.prefix_path.steps() == prefix_steps)?;
-        canvas_scope_for_level(root, level.id).ok()?
-    };
+    // The report has already canonicalized each step. Follow the mounted
+    // child indices rather than scanning unrelated levels for every edge.
+    let mut scope = CanvasScope::root(root);
+    for step in prefix_steps {
+        let index = scope.canvas().placements.resolve_step(step).ok()?;
+        scope = scope.child_scope(index)?;
+    }
     let order = scope.canvas().placements.free_order_by_id(decl_id)?;
     placements
         .binary_search_by_key(&(scope.level_id(), order), |placement| {
