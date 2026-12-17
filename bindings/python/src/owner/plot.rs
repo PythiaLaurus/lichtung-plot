@@ -593,6 +593,30 @@ impl PyPlotOwner {
         Ok((native_snapshot(self.native.as_ref())?, self.roots.pins(py)?))
     }
 
+    /// Snapshot one independent faceted occurrence: native declaration, callback
+    /// roots and key registry, without retaining the Python source table.
+    pub(super) fn faceted_snapshot(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(Arc<NativePlot>, PlotRoots, input::InputRoots)> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let mut roots = PlotRoots::default();
+        self.roots.clone_into(py, &mut roots)?;
+        Ok((native, roots, self.inputs.detached(py)))
+    }
+
+    pub(super) fn from_faceted_panel(
+        native: NativePlot,
+        roots: PlotRoots,
+        inputs: input::InputRoots,
+    ) -> Self {
+        Self {
+            native: Some(Arc::new(native)),
+            roots,
+            inputs,
+        }
+    }
+
     fn input_snapshot(slf: &Bound<'_, Self>) -> PyResult<(Arc<NativePlot>, input::InputRoots)> {
         let owner = slf.try_borrow()?;
         let native = native_snapshot(owner.native.as_ref())?;

@@ -1,0 +1,685 @@
+//! Independent heterogeneous faceted roots with per-panel Python GC roots.
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use lichtung_plot::{
+    self as core,
+    layout::{FacetCell, FacetLayout, FacetScales, PanelPath},
+    operation::OperationOptions,
+    Faceted, Plot, Theme,
+};
+use pyo3::{
+    exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError},
+    prelude::*,
+    types::{PyAny, PyList, PyTuple},
+    PyTraverseError, PyVisit,
+};
+
+use super::{native_snapshot, NativePlot, PlotRoots, PyPlotOwner};
+use crate::{
+    callbacks::{self, CallbackRoots},
+    input,
+    operation::{self, PyCancelToken},
+    output::PyOutput,
+    values::{
+        self,
+        data::access::{parse_facet_cell, PyFacetLayout, PyPanelPath},
+        layout_report::PyLayoutReport,
+        object_model::PyPickFrame,
+        results::PyRenderWithResults,
+        PyTheme,
+    },
+};
+
+struct FacetedPanelRoots {
+    roots: PlotRoots,
+    inputs: input::InputRoots,
+}
+
+/// A native Faceted plus the per-panel roots reachable by original facet key.
+#[pyclass(name = "_FacetedOwner", module = "lichtung_plot._native")]
+pub(crate) struct PyFacetedOwner {
+    native: Option<Arc<Faceted>>,
+    panels: HashMap<PanelPath, FacetedPanelRoots>,
+}
+
+macro_rules! erase_panel_plot {
+    ([$($kind:ident),+] $native:expr) => {{
+        match $native {
+            $(NativePlot::$kind(config) => config.native.clone().erase(),)+
+        }
+    }};
+}
+
+macro_rules! restore_panel_plot {
+    ([$($kind:ident),+] $plot:expr) => {{
+        let plot = $plot;
+        match plot.kind() {
+            $(core::plots::PlotKind::$kind => {
+                let family = plot
+                    .try_into_family::<core::kind::$kind>()
+                    .map_err(crate::native_error)?;
+                let config = input::Config::<core::kind::$kind>::restored(family)?;
+                (stringify!($kind), NativePlot::$kind(config))
+            })+
+            _ => return Err(crate::data_error("unsupported faceted panel plot family")),
+        }
+    }};
+}
+
+fn pair_parts<'py>(item: &Bound<'py, PyAny>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+    if let Ok(tuple) = item.cast::<PyTuple>() {
+        if tuple.len() != 2 {
+            return Err(PyTypeError::new_err(
+                "facet_series requires (facet key, Plot) pairs",
+            ));
+        }
+        return Ok((tuple.get_item(0)?, tuple.get_item(1)?));
+    }
+    if let Ok(list) = item.cast::<PyList>() {
+        if list.len() != 2 {
+            return Err(PyTypeError::new_err(
+                "facet_series requires (facet key, Plot) pairs",
+            ));
+        }
+        return Ok((list.get_item(0)?, list.get_item(1)?));
+    }
+    if item.is_instance_of::<pyo3::types::PyString>()
+        || item.is_instance_of::<pyo3::types::PyBytes>()
+        || item.is_instance_of::<pyo3::types::PyByteArray>()
+    {
+        return Err(PyTypeError::new_err(
+            "facet_series requires (facet key, Plot) pairs",
+        ));
+    }
+    let mut iter = item.try_iter()?;
+    let first = match iter.next() {
+        Some(value) => value?,
+        None => {
+            return Err(PyTypeError::new_err(
+                "facet_series requires (facet key, Plot) pairs",
+            ))
+        }
+    };
+    let second = match iter.next() {
+        Some(value) => value?,
+        None => {
+            return Err(PyTypeError::new_err(
+                "facet_series requires (facet key, Plot) pairs",
+            ))
+        }
+    };
+    if iter.next().transpose()?.is_some() {
+        return Err(PyTypeError::new_err(
+            "facet_series requires (facet key, Plot) pairs",
+        ));
+    }
+    Ok((first, second))
+}
+
+fn plot_owner<'py>(
+    plot_class: &Bound<'py, PyAny>,
+    value: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyPlotOwner>> {
+    if !value.is_instance(plot_class)? {
+        return Err(PyTypeError::new_err(
+            "facet_series requires each panel value to be a Plot instance",
+        ));
+    }
+    Ok(value.getattr("_owner")?.cast_into::<PyPlotOwner>()?)
+}
+
+fn optional_theme(value: &Bound<'_, PyAny>) -> PyResult<Option<Theme>> {
+    if value.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(value.extract::<PyRef<'_, PyTheme>>()?.native.clone()))
+}
+
+fn layout_matches(layout: &FacetLayout, cell: &FacetCell) -> bool {
+    matches!(
+        (layout, cell.grid_levels()),
+        (FacetLayout::Grid, Some(_))
+            | (
+                FacetLayout::Row | FacetLayout::Column | FacetLayout::Wrap(_),
+                None
+            )
+    )
+}
+
+impl PyFacetedOwner {
+    pub(crate) fn from_recipe(py: Python<'_>, native: Faceted) -> PyResult<Py<PyAny>> {
+        let owner = Self {
+            native: Some(Arc::new(native)),
+            panels: HashMap::new(),
+        };
+        Ok(py
+            .import("lichtung_plot._owners")?
+            .getattr("Faceted")?
+            .call_method1("_from_owner", (Py::new(py, owner)?,))?
+            .unbind())
+    }
+
+    fn current_native(&self) -> PyResult<Arc<Faceted>> {
+        native_snapshot(self.native.as_ref())
+    }
+
+    fn update(
+        slf: &Bound<'_, Self>,
+        edit: impl FnOnce(Faceted) -> PyResult<Faceted>,
+    ) -> PyResult<()> {
+        let expected = {
+            let owner = slf.try_borrow()?;
+            owner.current_native()?
+        };
+        let incoming = Arc::new(edit(expected.as_ref().clone())?);
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = owner.current_native()?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "faceted changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            retired = owner.native.replace(incoming);
+            Ok(())
+        })();
+        drop(retired);
+        result
+    }
+
+    fn all_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        let mut pins = Vec::new();
+        for entry in self.panels.values() {
+            pins.extend(entry.roots.pins(py)?);
+        }
+        Ok(pins)
+    }
+
+    pub(super) fn projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
+        let mut pins = Vec::new();
+        for entry in self.panels.values() {
+            pins.extend(entry.roots.projection_pins(py)?);
+        }
+        Ok(pins)
+    }
+
+    pub(super) fn snapshot(&self, py: Python<'_>) -> PyResult<(Arc<Faceted>, CallbackRoots)> {
+        Ok((self.current_native()?, self.all_pins(py)?))
+    }
+
+    fn with_snapshot<T: Send>(
+        slf: &Bound<'_, Self>,
+        options: OperationOptions,
+        operation: impl FnOnce(&Faceted, &OperationOptions) -> core::Result<T> + Send,
+    ) -> PyResult<T> {
+        let (native, pins) = slf.try_borrow()?.snapshot(slf.py())?;
+        let context = core::errors::ErrorContext::new().with_panel(PanelPath::root());
+        callbacks::with_operation(
+            slf.py(),
+            pins,
+            Some((slf.as_ptr() as usize, context)),
+            options,
+            move |options| operation(native.as_ref(), options),
+        )
+    }
+
+    fn copy_impl(slf: &Bound<'_, Self>) -> PyResult<Self> {
+        let py = slf.py();
+        let (native, panels) = {
+            let owner = slf.try_borrow()?;
+            let native = owner.current_native()?;
+            let mut panels = HashMap::new();
+            panels
+                .try_reserve(owner.panels.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            for (path, entry) in &owner.panels {
+                let mut roots = PlotRoots::default();
+                entry.roots.clone_into(py, &mut roots)?;
+                panels.insert(
+                    path.clone(),
+                    FacetedPanelRoots {
+                        roots,
+                        inputs: entry.inputs.clone_ref(py),
+                    },
+                );
+            }
+            (native, panels)
+        };
+        Ok(Self {
+            native: Some(native),
+            panels,
+        })
+    }
+
+    fn get_panel_impl(&self, py: Python<'_>, path: &PyPanelPath) -> PyResult<Py<PyAny>> {
+        let faceted = self.current_native()?;
+        let plot = faceted
+            .get_panel(&path.native)
+            .map_err(crate::native_error)?;
+        let (class, native) = all_families!(restore_panel_plot, plot);
+        let (roots, inputs) = match self.panels.get(&path.native) {
+            Some(entry) => {
+                let mut roots = PlotRoots::default();
+                entry.roots.clone_into(py, &mut roots)?;
+                (roots, entry.inputs.clone_ref(py))
+            }
+            None => (PlotRoots::default(), input::InputRoots::default()),
+        };
+        let owner = PyPlotOwner::from_faceted_panel(native, roots, inputs);
+        let owner = Py::new(py, owner)?;
+        Ok(py
+            .import("lichtung_plot._owners")?
+            .getattr(class)?
+            .call_method1("_from_owner", (owner,))?
+            .unbind())
+    }
+
+    fn replace_panel_impl(
+        slf: &Bound<'_, Self>,
+        path: &PyPanelPath,
+        plot: &Bound<'_, PyPlotOwner>,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let expected = {
+            let owner = slf.try_borrow()?;
+            owner.current_native()?
+        };
+        let (native_plot, roots, inputs) = {
+            let owner = plot.try_borrow()?;
+            owner.faceted_snapshot(py)?
+        };
+        let erased = all_families!(erase_panel_plot, native_plot.as_ref());
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .replace_panel(&path.native, erased)
+            .map_err(crate::native_error)?;
+        let candidate = Arc::new(candidate);
+        let mut incoming = Some(FacetedPanelRoots { roots, inputs });
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "faceted changed during configuration preparation; the stale replacement was not committed",
+                ));
+            }
+            let old_native = owner.native.replace(candidate);
+            let old_panel = owner.panels.insert(
+                path.native.clone(),
+                incoming.take().expect("prepared panel roots"),
+            );
+            retired = Some((old_native, old_panel));
+            Ok(())
+        })();
+        drop(retired);
+        drop(incoming);
+        result
+    }
+}
+
+#[pymethods]
+impl PyFacetedOwner {
+    #[staticmethod]
+    #[pyo3(signature = (panels, layout))]
+    fn facet_series(
+        py: Python<'_>,
+        panels: &Bound<'_, PyAny>,
+        layout: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
+        let layout = layout.extract::<PyRef<'_, PyFacetLayout>>()?.native;
+        let owners = py.import("lichtung_plot._owners")?;
+        let plot_class = owners.getattr("Plot")?;
+        let mut rows = Vec::new();
+        let mut roots = HashMap::new();
+        let mut seen = HashSet::new();
+        for item in panels.try_iter()? {
+            let item = item?;
+            let (key, plot) = pair_parts(&item)?;
+            let owner = plot_owner(&plot_class, &plot)?;
+            let (native, plot_roots, inputs) = {
+                let owner = owner.try_borrow()?;
+                owner.faceted_snapshot(py)?
+            };
+            let cell = parse_facet_cell(&key)?;
+            if !layout_matches(&layout, &cell) {
+                return Err(crate::data_error(format!(
+                    "facet {cell:?} does not match {layout:?} layout"
+                )));
+            }
+            if !seen.insert(cell.clone()) {
+                return Err(crate::data_error(format!("duplicate facet {cell:?}")));
+            }
+            let erased = all_families!(erase_panel_plot, native.as_ref());
+            let path = PanelPath::root().facet(cell.clone());
+            roots.insert(
+                path,
+                FacetedPanelRoots {
+                    roots: plot_roots,
+                    inputs,
+                },
+            );
+            rows.push((cell, erased));
+        }
+        if rows.is_empty() {
+            return Err(crate::data_error("facet_series requires at least one plot"));
+        }
+        let native = Plot::facet_series(rows, layout)
+            .map_err(crate::native_error)?
+            .default_theme(default_theme);
+        Ok(Self {
+            native: Some(Arc::new(native)),
+            panels: roots,
+        })
+    }
+
+    fn copy(slf: &Bound<'_, Self>) -> PyResult<Self> {
+        Self::copy_impl(slf)
+    }
+
+    #[pyo3(signature = (width, height))]
+    fn size(
+        slf: &Bound<'_, Self>,
+        width: &Bound<'_, PyAny>,
+        height: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let width = crate::input::numeric_argument::<u32>(width)?;
+            let height = crate::input::numeric_argument::<u32>(height)?;
+            Ok(native.size(width, height))
+        })
+    }
+
+    fn theme(slf: &Bound<'_, Self>, theme: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let theme = optional_theme(theme)?;
+            Ok(native.theme(theme))
+        })
+    }
+
+    fn default_theme(slf: &Bound<'_, Self>, theme: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let theme = optional_theme(theme)?;
+            Ok(native.default_theme(theme))
+        })
+    }
+
+    fn get_theme(&self) -> PyResult<Option<PyTheme>> {
+        Ok(self
+            .current_native()?
+            .get_theme()
+            .cloned()
+            .map(|native| PyTheme { native }))
+    }
+
+    fn get_default_theme(&self) -> PyResult<Option<PyTheme>> {
+        Ok(self
+            .current_native()?
+            .get_default_theme()
+            .cloned()
+            .map(|native| PyTheme { native }))
+    }
+
+    #[pyo3(signature = (theme, *, facet=None, target=None))]
+    fn theme_in(
+        slf: &Bound<'_, Self>,
+        theme: &Bound<'_, PyAny>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let theme = optional_theme(theme)?;
+            let destination = values::object_model::extract_view_target(facet, target)?
+                .ok_or_else(|| crate::data_error("theme_in requires facet= or target="))?;
+            native
+                .theme_in(destination, theme)
+                .map_err(crate::native_error)
+        })
+    }
+
+    fn facet_scales(slf: &Bound<'_, Self>, scales: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let scales = match scales.extract::<&str>()? {
+                "fixed" => FacetScales::Fixed,
+                "free_x" => FacetScales::FreeX,
+                "free_y" => FacetScales::FreeY,
+                "free" => FacetScales::Free,
+                _ => return Err(PyValueError::new_err("invalid facet scales")),
+            };
+            native.facet_scales(scales).map_err(crate::native_error)
+        })
+    }
+
+    fn get_panel(&self, py: Python<'_>, path: &PyPanelPath) -> PyResult<Py<PyAny>> {
+        self.get_panel_impl(py, path)
+    }
+
+    fn replace_panel(
+        slf: &Bound<'_, Self>,
+        path: &PyPanelPath,
+        plot: &Bound<'_, PyPlotOwner>,
+    ) -> PyResult<()> {
+        Self::replace_panel_impl(slf, path, plot)
+    }
+
+    #[pyo3(signature = (*, cancel = None))]
+    fn preflight(slf: &Bound<'_, Self>, cancel: Option<PyRef<'_, PyCancelToken>>) -> PyResult<()> {
+        Self::with_snapshot(slf, operation::options(cancel), |native, options| {
+            native.preflight_with_operation(options)
+        })
+    }
+
+    #[pyo3(signature = (*, cancel = None))]
+    fn layout_report(
+        slf: &Bound<'_, Self>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<PyLayoutReport> {
+        let native = Self::with_snapshot(slf, operation::options(cancel), |native, options| {
+            native.layout_report_with_operation(options)
+        })?;
+        Ok(PyLayoutReport { native })
+    }
+
+    #[pyo3(signature = (*, cancel = None))]
+    fn render(
+        slf: &Bound<'_, Self>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<PyOutput> {
+        let py = slf.py();
+        let out_roots = slf.try_borrow()?.projection_pins(py)?;
+        let out = Self::with_snapshot(slf, operation::options(cancel), |native, options| {
+            native.render_with_operation(options)
+        })?;
+        let out_roots = callbacks::retain_frozen_projection_roots(py, out_roots, &out)?;
+        Ok(PyOutput::with_roots(out, out_roots))
+    }
+
+    #[pyo3(signature = (*, cancel = None))]
+    fn render_for_picking(
+        slf: &Bound<'_, Self>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<PyPickFrame> {
+        let py = slf.py();
+        let frame_roots = slf.try_borrow()?.projection_pins(py)?;
+        let frame = Self::with_snapshot(slf, operation::options(cancel), |native, options| {
+            native.render_for_picking_with_operation(options)
+        })?;
+        let frame_roots =
+            callbacks::retain_frozen_projection_roots(py, frame_roots, frame.output())?;
+        Ok(PyPickFrame::with_roots(frame, frame_roots))
+    }
+
+    #[pyo3(signature = (*, cancel = None))]
+    fn render_with_results(
+        slf: &Bound<'_, Self>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<PyRenderWithResults> {
+        let py = slf.py();
+        let out_roots = slf.try_borrow()?.projection_pins(py)?;
+        let native = Self::with_snapshot(slf, operation::options(cancel), |native, options| {
+            native.render_with_results_with_operation(options)
+        })?;
+        let out_roots = callbacks::retain_frozen_projection_roots(py, out_roots, native.output())?;
+        Ok(PyRenderWithResults::with_roots(native, out_roots))
+    }
+
+    #[pyo3(signature = (*, scope = "full", cancel = None))]
+    fn get_recipe(
+        slf: &Bound<'_, Self>,
+        scope: &str,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<crate::recipe::PyRecipe> {
+        if scope != "full" {
+            return Err(PyValueError::new_err(
+                "Faceted recipes support only scope='full'",
+            ));
+        }
+        let declaration =
+            Self::with_snapshot(slf, operation::options(cancel), |native, options| {
+                native.get_recipe_with_operation(options)
+            })?;
+        crate::recipe::PyRecipe::extracted(slf.py(), declaration)
+    }
+
+    #[pyo3(signature = (path, *, scope = "full", cancel = None))]
+    fn recipe(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        scope: &str,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<crate::recipe::PyRecipe> {
+        if scope != "full" {
+            return Err(PyValueError::new_err(
+                "Faceted recipes support only scope='full'",
+            ));
+        }
+        let (native, pins) = slf.try_borrow()?.snapshot(slf.py())?;
+        let path = path.extract::<std::path::PathBuf>()?;
+        let operations = operation::options(cancel);
+        let declaration = callbacks::with_operation(
+            slf.py(),
+            pins,
+            Some((
+                slf.as_ptr() as usize,
+                core::errors::ErrorContext::new().with_panel(PanelPath::root()),
+            )),
+            operations,
+            move |options| native.recipe_with_operation(path, options),
+        )?;
+        crate::recipe::PyRecipe::extracted(slf.py(), declaration)
+    }
+
+    #[pyo3(signature = (path, *, preserve_text = false, region = None, pad = None, transparent = false, matte = None, cancel = None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "explicit publication keywords are public"
+    )]
+    fn svg(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        preserve_text: bool,
+        region: Option<&Bound<'_, PyAny>>,
+        pad: Option<&Bound<'_, PyAny>>,
+        transparent: bool,
+        matte: Option<&Bound<'_, PyAny>>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<PyOutput> {
+        super::publication::save_format(
+            slf.as_any(),
+            path,
+            crate::output::region::format_frame(
+                core::output::Format::svg().preserve_text(preserve_text),
+                region,
+                pad,
+                transparent,
+                matte,
+            )?,
+            operation::options(cancel),
+        )
+    }
+
+    #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced", region = None, pad = None, transparent = false, matte = None, cancel = None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "explicit device and operation keywords are public"
+    )]
+    fn png(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] dpi: Option<f64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<u32>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: Option<u32>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] scale: Option<f64>,
+        compression: &str,
+        region: Option<&Bound<'_, PyAny>>,
+        pad: Option<&Bound<'_, PyAny>>,
+        transparent: bool,
+        matte: Option<&Bound<'_, PyAny>>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<PyOutput> {
+        super::publication::save_format(
+            slf.as_any(),
+            path,
+            crate::output::region::format_frame(
+                crate::output::png_format(dpi, width, height, scale, compression)?,
+                region,
+                pad,
+                transparent,
+                matte,
+            )?,
+            operation::options(cancel),
+        )
+    }
+
+    #[pyo3(signature = (path, *, region = None, pad = None, transparent = false, matte = None, cancel = None))]
+    fn png_preview(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        region: Option<&Bound<'_, PyAny>>,
+        pad: Option<&Bound<'_, PyAny>>,
+        transparent: bool,
+        matte: Option<&Bound<'_, PyAny>>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<PyOutput> {
+        super::publication::save_format(
+            slf.as_any(),
+            path,
+            crate::output::region::format_frame(
+                core::output::Format::png().sizing(core::output::PngSizing::Source),
+                region,
+                pad,
+                transparent,
+                matte,
+            )?,
+            operation::options(cancel),
+        )
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for entry in self.panels.values() {
+            entry.roots.traverse(&visit)?;
+            entry.inputs.traverse(&visit)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) -> PyResult<()> {
+        let retired = {
+            let mut owner = slf.try_borrow_mut()?;
+            (owner.native.take(), std::mem::take(&mut owner.panels))
+        };
+        drop(retired);
+        Ok(())
+    }
+}

@@ -55,11 +55,13 @@ mod methods;
 mod canvas;
 mod components;
 pub(crate) mod composition;
+mod faceted;
 mod plot;
 mod policy;
 pub(crate) mod publication;
 
 pub(crate) use canvas::PyCanvasOwner;
+pub(crate) use faceted::PyFacetedOwner;
 pub(crate) use plot::PyPlotOwner;
 pub(crate) use policy::category_labels;
 
@@ -1523,6 +1525,7 @@ fn native_snapshot<T>(native: Option<&Arc<T>>) -> PyResult<Arc<T>> {
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<plot::PyPlotOwner>()?;
     module.add_class::<canvas::PyCanvasOwner>()?;
+    module.add_class::<faceted::PyFacetedOwner>()?;
     composition::register(module)?;
     publication::register(module)
 }

@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 
-from lichtung_plot import Canvas, Color, Element, Layer, Output, Text, Theme, compose, scatter
+from lichtung_plot import Canvas, Color, Element, Faceted, Layer, Output, Plot, Text, Theme, compose, facet_series, scatter
 from lichtung_plot.composition import Composite, CompositionPlan, ImageAsset, Placement
 from lichtung_plot.coordinates import (
     Axis, AxisOptions, AxisRef, AxisSide, AxisWindow2D, CategoryLabelSelection, DataCoordinate,
@@ -28,7 +28,7 @@ from lichtung_plot.text import (
     FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextCoordinate, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
-from lichtung_plot.layout import FacetBinding, FacetCell, FacetKey, FacetMargin, TextPanel
+from lichtung_plot.layout import FacetBinding, FacetCell, FacetKey, FacetLayout, FacetMargin, TextPanel
 from lichtung_plot.layout import AlignmentGroup, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, TrackSize
 
 
@@ -919,3 +919,50 @@ def component_layout_contract() -> None:
     ComponentPlan()  # type: ignore[call-arg]
     ComponentFitMiss()  # type: ignore[call-arg]
     _roles: tuple[AddressRole, AddressRole] = (AddressRole.COMPONENT_CHILD, AddressRole.CANVAS_FREE_PANEL)
+
+
+def faceted_contract(line: Line, scatter: Scatter) -> None:
+    from lichtung_plot.recipe import Recipe
+    from lichtung_plot.stats import RenderWithResults
+
+    assert_type(FacetLayout.row(), FacetLayout)
+    assert_type(FacetLayout.column(), FacetLayout)
+    assert_type(FacetLayout.grid(), FacetLayout)
+    assert_type(FacetLayout.wrap(columns=2), FacetLayout)
+
+    layout = FacetLayout.wrap(columns=2)
+    faceted = facet_series([("A", line), ("B", scatter)], layout=layout)
+    assert_type(faceted, Faceted)
+    assert_type(faceted.copy(), Faceted)
+    assert_type(faceted.size(800, 500), Faceted)
+    assert_type(faceted.theme(Theme.publication()).theme(None), Faceted)
+    assert_type(faceted.default_theme(Theme.nature()).get_default_theme(), Theme | None)
+    assert_type(faceted.get_theme(), Theme | None)
+    assert_type(faceted.theme_in(Theme.science(), facet="B"), Faceted)
+    assert_type(faceted.theme_in(None, target="all"), Faceted)
+    assert_type(faceted.facet_scales("free_y"), Faceted)
+    path = PanelPath.root().facet("B")
+    panel = faceted.get_panel(path)
+    assert_type(panel, Plot)
+    assert_type(faceted.replace_panel(path, panel), Faceted)
+    assert_type(faceted.get_recipe(), Recipe)
+    assert_type(faceted.recipe("faceted.toml"), Recipe)
+    assert_type(
+        faceted.get_recipe().build({}),
+        Theme | Plot | Canvas | Faceted | CompositionPlan,
+    )
+    assert_type(faceted.preflight(), None)
+    assert_type(faceted.layout_report(), LayoutReport)
+    assert_type(faceted.render(), Output)
+    assert_type(faceted.render_for_picking(), PickFrame)
+    assert_type(faceted.render_with_results(), RenderWithResults)
+    assert_type(faceted.save_with("faceted.svg", "svg"), Output)
+    assert_type(faceted.encode("svg"), bytes)
+    assert_type(faceted.write_to(BytesIO(), "svg"), Output)
+    assert_type(faceted.pixels(), PixelBuffer)
+    assert_type(faceted.svg("faceted.svg"), Output)
+    assert_type(faceted.png("faceted.png"), Output)
+    assert_type(faceted.png_preview("faceted.png"), Output)
+    assert_type(faceted.pixels_into(bytearray(16), width=2, height=2), None)
+    facet_series([("A", line)], layout="row")  # type: ignore[arg-type]
+    FacetLayout.wrap(columns="2")  # type: ignore[arg-type]

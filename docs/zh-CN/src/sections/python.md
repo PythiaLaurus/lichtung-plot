@@ -109,6 +109,25 @@ Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与�
 
 分面地址使用 `layout` 中共享的仅层级模型：`FacetKey.raw(key)` 把完整原始键（包括元组）保留为单个层级，`FacetKey.nested(*levels)` 组合至少两个原始或总计层级，`FacetMargin.total()` 选择与字面值 `"all"` 不同的汇总总计。`FacetCell.single(level)` 与 `FacetCell.grid(row, column)` 构造地址；`.single_level`／`.grid_levels` 读取 `FacetKey` 值，回调短借 `FacetCellView` 返回同型键。相等与哈希按原生类型保留 `True`、`1`、`1.0`、`-0.0` 与 `0.0` 的区别。`PanelPath.facet` 接受单个键、`FacetKey` 或 `FacetCell`、显式行列实参（位置或 `row=`／`column=` 关键字），或运行时一元／二元地址元组；二元元组是网格地址，单侧原 tuple 键须用 `FacetCell.single(...)`／`FacetKey.raw(...)`。overlay、`source_view`、参考线、显著性与路径共用该校验；字面 `"all"` 仍是原始键，`target="all"` 才是广播。旧的 `FacetCell.get_single()`／`get_grid()` 读取方法已移除。
 
+### 独立异类分面根
+
+`facet_series(panels, *, layout=...)` 接收有序的 `(原键, Plot)` 可迭代对象，返回
+独立 `Faceted`，它不是 `Plot` 或 `Canvas`。`layout.FacetLayout.row()`、`.column()`、
+`.grid()` 与 `.wrap(columns=...)` 选择摆放：row／column／wrap 用单键，grid 用交叉单元；
+单个 tuple 原键显式使用 `FacetCell.single(...)`，`True` 与 `1` 仍是不同原键。每项在迭代
+时取得独立快照，保留已绑定选择、显式与缺省主题槽及回调根，不保活 Python Plot 或来源表。
+重复、错维、空集和非 Plot 输入早拒并停止迭代，转换异常原样传播。
+
+`Faceted` 支持 `copy`、`size`、`theme`／`default_theme` 及配对 getter、
+`theme_in(theme, facet=... | target=...)`、`facet_scales("fixed" | "free_x" |
+"free_y" | "free")`、`preflight`、`layout_report`、`render`、`render_for_picking`、
+`render_with_results`、标准文件／字节／流／像素出版方法，以及 Full `get_recipe`／`recipe`。
+`get_panel(PanelPath)` 返回根上最新独立精确族 Plot，保留自己的回调与双主题；
+`replace_panel(path, plot)` 仅替换该原键、成功返回原 `Faceted`，旧快照与回调根保持隔离。
+Full 配方按收取顺序保存，`Recipe.build` 经原生 `RecipeFigure::Faceted` 路由返回 `Faceted`。
+共享尺度冲突在准备时检查；先选 `free_y` 再重试即可只共享相容轴。参考线、文字标注、
+`axis_in`、排序及 Canvas／元素访问留待下一片。
+
 `Element.group(children).layout(layout)` 可为 Canvas 网格、分割或自由板中的独立局部组合，也可为作为 Plot 组件边轨附加的根 `Element.group` 附加响应组件布局：既可使用内置 `layout.BadgeLayout()`，也可传入任意满足 `layout.ComponentLayout` 类型 `Protocol` 的用户自定义实现。`intrinsic(ctx)` 通过 `ctx.child(i)` 读取子项并返回 `layout.Requirements(hard, preferred, width_dependent)`；`measure(ctx, constraints)` 接收 `layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`，通过 `ctx.child(i)`、`measure_child(i, constraints)`、`place(i, (x, y))`、`finish(size, placements)` 或 `miss`／`miss_child` 返回原生 `layout.ComponentPlan`（保留 `size`、`baseline`、`ink`、`clips`）或带真实地址的 `layout.ComponentFitMiss`。`ctx.check_size(size)` 可在消费放置项前检查尺寸约束。
 上下文仅在当前同步调用与所属线程有效；过期上下文、跨宿主或跨轮次的计划与 placement 会明确拒绝，原始 Python 异常原样传播，复制与替换各自释放回调根，冻结后的 `Output`／`PickFrame` 不保活也不重跑布局。
 响应组可直接嵌套响应组。要让文字随可用宽度换行，直接将文字交给布局。要让图标和标签保持相对位置，可先把它们放进普通组；布局按该组的视口或可见墨迹框整体摆放。

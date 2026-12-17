@@ -53,7 +53,7 @@ from .guides import (
     LegendRef,
     LegendSymbol,
 )
-from .layout import AlignmentGroup, BoundaryRef, FacetCell, FacetKey, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
+from .layout import AlignmentGroup, BoundaryRef, FacetCell, FacetKey, FacetLayout, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
@@ -4902,3 +4902,211 @@ class Canvas:
         return self._owner.png_preview(
             path, region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
+
+
+class Faceted:
+    """An independent heterogeneous faceted root, not a Plot or Canvas."""
+
+    __module__ = "lichtung_plot"
+
+    __slots__ = ("_owner", "__weakref__")
+    _owner: _native._FacetedOwner
+
+    def __init__(self, _unavailable: NoReturn, /) -> None:
+        raise TypeError("use facet_series(panels, layout=...)")
+
+    @staticmethod
+    def _from_owner(owner: _native._FacetedOwner) -> Faceted:
+        instance = object.__new__(Faceted)
+        instance._owner = owner
+        return instance
+
+    def copy(self) -> Faceted:
+        return Faceted._from_owner(self._owner.copy())
+
+    def size(self, width: int, height: int) -> Faceted:
+        self._owner.size(width, height)
+        return self
+
+    def theme(self, theme: Theme | None) -> Faceted:
+        self._owner.theme(theme)
+        return self
+
+    def default_theme(self, theme: Theme | None) -> Faceted:
+        self._owner.default_theme(theme)
+        return self
+
+    def get_theme(self) -> Theme | None:
+        return self._owner.get_theme()
+
+    def get_default_theme(self) -> Theme | None:
+        return self._owner.get_default_theme()
+
+    def theme_in(
+        self, theme: Theme | None, *,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+    ) -> Faceted:
+        self._owner.theme_in(theme, facet=facet, target=target)
+        return self
+
+    def facet_scales(
+        self, scales: Literal["fixed", "free_x", "free_y", "free"],
+    ) -> Faceted:
+        self._owner.facet_scales(scales)
+        return self
+
+    def get_panel(self, path: PanelPath) -> Plot:
+        if not isinstance(path, PanelPath):
+            raise TypeError("get_panel() expects a PanelPath")
+        return self._owner.get_panel(path)
+
+    def replace_panel(self, path: PanelPath, plot: Plot) -> Faceted:
+        if not isinstance(path, PanelPath):
+            raise TypeError("replace_panel() expects a PanelPath")
+        if not isinstance(plot, Plot):
+            raise TypeError("replace_panel() expects a Plot instance")
+        self._owner.replace_panel(path, plot._owner)
+        return self
+
+    def get_recipe(
+        self, *, scope: Literal["full"] = "full",
+        cancel: CancelToken | None = None,
+    ) -> _native.Recipe:
+        return self._owner.get_recipe(scope=scope, cancel=cancel)
+
+    def recipe(
+        self, path: str | PathLike[str] | PathLike[bytes], *,
+        scope: Literal["full"] = "full",
+        cancel: CancelToken | None = None,
+    ) -> _native.Recipe:
+        return self._owner.recipe(path, scope=scope, cancel=cancel)
+
+    def preflight(self, *, cancel: CancelToken | None = None) -> None:
+        self._owner.preflight(cancel=cancel)
+
+    def layout_report(self, *, cancel: CancelToken | None = None) -> LayoutReport:
+        return self._owner.layout_report(cancel=cancel)
+
+    def render(self, *, cancel: CancelToken | None = None) -> Output:
+        return self._owner.render(cancel=cancel)
+
+    def render_for_picking(self, *, cancel: CancelToken | None = None) -> PickFrame:
+        return self._owner.render_for_picking(cancel=cancel)
+
+    def render_with_results(
+        self, *, cancel: CancelToken | None = None,
+    ) -> RenderWithResults:
+        return self._owner.render_with_results(cancel=cancel)
+
+    def save_with(
+        self, path: PathInput, format: FormatName, *,
+        preserve_text: bool | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None,
+        scale: float | None = None, compression: PngCompression | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output:
+        return _native._save_with(
+            self._owner, path, format, preserve_text=preserve_text, dpi=dpi,
+            width=width, height=height, scale=scale, compression=compression,
+            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
+        )
+
+    def encode(
+        self, format: FormatName, *,
+        preserve_text: bool | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None,
+        scale: float | None = None, compression: PngCompression | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> bytes:
+        return _native._encode(
+            self._owner, format, preserve_text=preserve_text, dpi=dpi,
+            width=width, height=height, scale=scale, compression=compression,
+            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
+        )
+
+    def write_to(
+        self, writer: BinaryWriter, format: FormatName, *,
+        preserve_text: bool | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None,
+        scale: float | None = None, compression: PngCompression | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output:
+        return _native._write_to(
+            self._owner, writer, format, preserve_text=preserve_text, dpi=dpi,
+            width=width, height=height, scale=scale, compression=compression,
+            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
+        )
+
+    def pixels(
+        self, *, dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> PixelBuffer:
+        return _native._pixels(
+            self._owner, dpi=dpi, width=width, height=height, scale=scale,
+            pixel_format=pixel_format, row_order=row_order, region=region, pad=pad,
+            transparent=transparent, matte=matte, cancel=cancel,
+        )
+
+    def pixels_into(
+        self, dst: object, *, width: int | None = None, height: int | None = None,
+        stride: int | None = None, dpi: float | None = None, scale: float | None = None,
+        pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None:
+        _native._pixels_into(
+            self._owner, dst, width=width, height=height, stride=stride,
+            dpi=dpi, scale=scale, pixel_format=pixel_format,
+            row_order=row_order, region=region, pad=pad,
+            transparent=transparent, matte=matte, cancel=cancel,
+        )
+
+    def svg(
+        self, path: PathInput, *, preserve_text: bool = False,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output:
+        return self._owner.svg(
+            path, preserve_text=preserve_text, region=region, pad=pad,
+            transparent=transparent, matte=matte, cancel=cancel,
+        )
+
+    def png(
+        self, path: PathInput, *,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None,
+        compression: Literal["none", "fast", "balanced", "high"] = "balanced",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output:
+        return self._owner.png(
+            path, dpi=dpi, width=width, height=height, scale=scale,
+            compression=compression, region=region, pad=pad,
+            transparent=transparent, matte=matte, cancel=cancel,
+        )
+
+    def png_preview(
+        self, path: PathInput, *,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output:
+        return self._owner.png_preview(
+            path, region=region, pad=pad, transparent=transparent, matte=matte,
+            cancel=cancel,
+        )
+
+
+def facet_series(
+    panels: Iterable[tuple[object, Plot]], *, layout: FacetLayout,
+) -> Faceted:
+    """Acquire ordered independent scientific Plot snapshots at original facet keys."""
+    if not isinstance(layout, FacetLayout):
+        raise TypeError("facet_series() expects layout=FacetLayout")
+    return Faceted._from_owner(_native._FacetedOwner.facet_series(panels, layout))
