@@ -1246,6 +1246,12 @@ impl PyPlotOwner {
             .rev()
             .find(|id| !before.contains(id))
             .map_or(CallbackSlot::AppendExtra, CallbackSlot::LayerExtra);
+        if matches!(slot, CallbackSlot::AppendExtra)
+            && !roots.is_empty()
+            && regions::install_overlay(slf, expected, &incoming, &roots)?
+        {
+            return Ok(());
+        }
         let mut incoming_roots = Some(roots);
         let mut retired = None;
         let result = (|| {

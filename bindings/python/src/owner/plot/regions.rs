@@ -173,6 +173,8 @@ fn edit(
     }
     let config = input::defaults(Config::restored(plot)?, &staged.inputs, vec![]);
     staged.native = Some(Arc::new(NativePlot::MappedMarginal(config)));
+    slf.try_borrow()?.check_structure_version(&baseline)?;
+    replay_overlays(slf, &baseline, &mut staged)?;
     commit(slf, &baseline, staged)
 }
 
@@ -307,4 +309,87 @@ pub(super) fn get(slf: &Bound<'_, PyPlotOwner>, path: &PanelPath) -> PyResult<Py
         (plot, roots, inputs)
     };
     faceted::restore_panel(py, plot, roots, inputs)
+}
+
+fn overlay_slots(
+    native: &NativePlot,
+) -> PyResult<std::collections::HashMap<PanelPath, Vec<usize>>> {
+    all_families!(call_configs, native, c => c.native.regional_overlay_slots())
+        .map_err(crate::native_error)
+}
+
+// A host overlay appends a group of contributions in each receiving child.
+// Its callbacks must follow those slots even when the child later detaches.
+pub(super) fn install_overlay(
+    slf: &Bound<'_, PyPlotOwner>,
+    expected: &Arc<NativePlot>,
+    incoming: &Arc<NativePlot>,
+    pins: &CallbackRoots,
+) -> PyResult<bool> {
+    let after = overlay_slots(incoming)?;
+    if after.is_empty() {
+        return Ok(false);
+    }
+    let before = overlay_slots(expected)?;
+    let mut staged = PyPlotOwner::copy(slf)?;
+    let mut changed = false;
+    for (path, slots) in after {
+        let prior = before.get(&path).map_or(0, Vec::len);
+        if slots.len() <= prior {
+            continue;
+        }
+        changed = true;
+        let scope = staged.roots.roots_at_mut_or_insert(&path)?;
+        for &id in &slots[prior..] {
+            let slot = CallbackSlot::LayerExtra(id);
+            scope.prepare_slot(&slot, pins)?;
+            scope.replace(slot, callbacks::clone_roots(slf.py(), pins)?);
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
+    staged.native = Some(Arc::clone(incoming));
+    commit(slf, expected, staged)?;
+    Ok(true)
+}
+
+fn replay_overlays(
+    slf: &Bound<'_, PyPlotOwner>,
+    baseline: &NativePlot,
+    staged: &mut PyPlotOwner,
+) -> PyResult<()> {
+    let owner = slf.try_borrow()?;
+    if !owner
+        .roots
+        .insets
+        .iter()
+        .any(|e| !e.roots.layer_extra.is_empty())
+    {
+        return Ok(());
+    }
+    let before = overlay_slots(baseline)?;
+    if before.is_empty() {
+        return Ok(());
+    }
+    let after = overlay_slots(staged.native.as_deref().expect("prepared plot"))?;
+    for (path, old_slots) in before {
+        let (Some(current), Some(old)) = (after.get(&path), owner.roots.roots_at(&path)?) else {
+            continue;
+        };
+        if old_slots.len() != current.len() {
+            return Err(crate::data_error(
+                "regional overlay contribution count changed",
+            ));
+        }
+        for (old_slot, &new_slot) in old_slots.iter().zip(current) {
+            if let Some(pins) = old.layer_extra.get(old_slot) {
+                let scope = staged.roots.roots_at_mut_or_insert(&path)?;
+                let slot = CallbackSlot::ReplaceLayerExtra(new_slot);
+                scope.prepare_slot(&slot, pins)?;
+                scope.replace(slot, callbacks::clone_roots(slf.py(), pins)?);
+            }
+        }
+    }
+    Ok(())
 }

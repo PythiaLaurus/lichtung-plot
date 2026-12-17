@@ -118,3 +118,62 @@ impl<D> MountedPanel<D> {
         Ok(retained)
     }
 }
+
+impl<K: crate::kind::Marker> super::Plot<K> {
+    /// Live contributions of overlays installed by a regional host. Order is
+    /// declaration then contribution, independent of child-local layer slots.
+    #[doc(hidden)]
+    pub fn regional_overlay_slots(
+        &self,
+    ) -> Result<std::collections::HashMap<crate::layout::PanelPath, Vec<usize>>> {
+        use crate::layout::PanelPath;
+        let mut slots = std::collections::HashMap::new();
+        let host = &self.description;
+        for strip in host.payload.strips.iter().flatten() {
+            strip.collect_overlay_slots(&mut slots, || {
+                PanelPath::root().marginal(strip.binding.strip.region())
+            })?;
+        }
+        if let Some(regions) = &host.payload.matrix_regions {
+            let vars = host.matrix_variables().expect("Matrix").variables();
+            for (&(y, x), cell) in &regions.cells {
+                cell.collect_overlay_slots(&mut slots, || {
+                    PanelPath::root().matrix(vars[x].key.clone(), vars[y].key.clone())
+                })?;
+            }
+        }
+        Ok(slots)
+    }
+}
+
+impl<D> MountedPanel<D> {
+    fn collect_overlay_slots(
+        &self,
+        out: &mut std::collections::HashMap<crate::layout::PanelPath, Vec<usize>>,
+        path: impl FnOnce() -> crate::layout::PanelPath,
+    ) -> Result<()> {
+        if self.overlays.is_empty() {
+            return Ok(());
+        }
+        let mut active = std::collections::HashSet::new();
+        let layers = self.child.added_layers_spec();
+        active
+            .try_reserve(layers.len())
+            .map_err(|e| Error::Data(e.to_string().into()))?;
+        active.extend(layers.iter().map(|layer| layer.slot));
+        let slots = crate::data::source::collect_source(
+            self.overlays
+                .iter()
+                .flat_map(|o| &o.slots)
+                .filter(|id| active.contains(*id))
+                .copied()
+                .map(Ok),
+        )?;
+        if !slots.is_empty() {
+            out.try_reserve(1)
+                .map_err(|e| Error::Data(e.to_string().into()))?;
+            out.insert(path(), slots);
+        }
+        Ok(())
+    }
+}
