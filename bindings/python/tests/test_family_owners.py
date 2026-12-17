@@ -108,7 +108,12 @@ def test_heatmap_values_and_continuous_color_keep_distinct_same_holder_edges(tmp
     primary = lp.elements.LayerSlot.PRIMARY
     assert _holder_ids(plot.read_element(plot.element_ref(primary))) == [holder]
     left = canvas.element_ref(primary, panel=lp.layout.PanelPath.root().panel(0, 0))
-    assert _holder_ids(canvas.read_element(left)) == [holder]
+    snapshot = canvas.read_element(left)
+    assert _holder_ids(snapshot) == [holder]
+    direct = lp.Canvas.grid(1, 1).panel(0, 0, snapshot)
+    assert _holder_ids(direct._owner) == [holder]
+    assert _holder_ids(direct.read_element(direct.element_ref())) == [holder]
+    del snapshot, direct
     fresh = lp.NumericFormat.set_function(labels)
     fresh_holder = _holder_ids(fresh)[0]
     plot.color_label_format(fresh)

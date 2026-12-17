@@ -88,24 +88,35 @@ impl<'a> ElementCallbacks<'a> {
         Ok(pins)
     }
 
-    pub(crate) fn panel_projection(
+    /// A scientific Layer already owns only its selected mark formats.
+    /// They have no Element node to visit and, unlike projection transforms,
+    /// must expire when the panel is frozen.
+    pub(crate) fn panel_dependencies(
         py: Python<'_>,
         sources: impl IntoIterator<Item = &'a Py<CallbackHolder>>,
         layer: &Layer,
+        marks: &mut CallbackRoots,
     ) -> PyResult<CallbackRoots> {
-        let mut pins = Vec::new();
-        if layer.panel_projection_ids().next().is_none() {
-            return Ok(pins);
+        let mut projection = Vec::new();
+        if layer.get_elements().is_some() {
+            return Ok(projection);
         }
         for source in sources {
-            if let Some(id) = source.try_borrow(py)?.projection_identity() {
-                if layer.panel_projection_ids().any(|wanted| *wanted == id) {
-                    pins.try_reserve(1).map_err(|e| memory(&e))?;
-                    pins.push(source.clone_ref(py));
-                }
-            }
+            let holder = source.try_borrow(py)?;
+            let pins = if holder.is_numeric_format() {
+                &mut *marks
+            } else if holder
+                .projection_identity()
+                .is_some_and(|id| layer.panel_projection_ids().any(|wanted| *wanted == id))
+            {
+                &mut projection
+            } else {
+                continue;
+            };
+            pins.try_reserve(1).map_err(|e| memory(&e))?;
+            pins.push(source.clone_ref(py));
         }
-        Ok(pins)
+        Ok(projection)
     }
 
     fn bindings(

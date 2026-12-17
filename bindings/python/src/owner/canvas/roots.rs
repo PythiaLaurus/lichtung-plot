@@ -118,16 +118,17 @@ pub(super) fn direct_capture<'a>(
     if sources.clone().next().is_none() {
         return Ok(capture);
     }
-    let pins = callbacks::ElementCallbacks::index(py, sources.clone())?.direct(py, snapshot)?;
-    capture
-        .scoped
-        .push((PanelPath::root(), ElementRootSlot::Direct, pins));
+    let mut pins = callbacks::ElementCallbacks::index(py, sources.clone())?.direct(py, snapshot)?;
     if let ElementSnapshot::Layer(layer) = snapshot {
-        let projection = callbacks::ElementCallbacks::panel_projection(py, sources, layer)?;
+        let projection =
+            callbacks::ElementCallbacks::panel_dependencies(py, sources, layer, &mut pins)?;
         capture
             .scoped
             .push((PanelPath::root(), ElementRootSlot::Projection, projection));
     }
+    capture
+        .scoped
+        .push((PanelPath::root(), ElementRootSlot::Direct, pins));
     Ok(capture)
 }
 
