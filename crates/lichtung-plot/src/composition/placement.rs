@@ -853,7 +853,7 @@ impl CompositionSource {
         };
         match self.0 {
             Source::Fixed(source) => Ok(source),
-            Source::Drawn(piece) => FixedSource::from_drawn(&piece),
+            Source::Drawn(piece) => piece.placement_source(picks),
             Source::DrawnRef(reference) => {
                 let base = base.ok_or_else(|| {
                     Error::Data(
@@ -863,7 +863,7 @@ impl CompositionSource {
                 })?;
                 let canonical = canonical_projection_from()?;
                 let piece = base.drawn_element(&reference, canonical.as_ref())?;
-                FixedSource::from_drawn(&piece)
+                piece.placement_source(picks)
             }
             source @ (Source::Element(_) | Source::Panel(_) | Source::Local(_)) => {
                 Self::prepare_element(source, projection, base, constraint, parent_theme, picks)

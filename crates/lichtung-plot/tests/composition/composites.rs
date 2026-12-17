@@ -2034,3 +2034,48 @@ fn composition_picks_use_the_selected_emission_for_each_projected_row() -> licht
     );
     Ok(())
 }
+
+#[test]
+fn frozen_member_instances_keep_their_capture_and_original_clip() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::CompositionPlan,
+        data::SourceRows,
+        elements::{ElementQuery, ElementRole, LayerSlot},
+    };
+    let plot = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [1., 1.]),
+    )
+    .source_rows(SourceRows::new([8, 904])?)
+    .point_alpha(1.)?;
+    let root = plot.element_ref(LayerSlot::Primary)?;
+    let points = plot.element_ref(ElementQuery::children(&root).role(ElementRole::Point))?;
+    let base = plot.render()?;
+    let marks = base.drawn_element(&points)?;
+    let row = points.row_id(904);
+    let plan = CompositionPlan::new(&base, [Placement::at(&row, (-5., 0.))?.size(10., 10.)])?
+        .then_with_options(
+            [Placement::at(&marks, (-10., 20.))?.size(80., 12.)],
+            ComposeOptions {
+                expand_canvas: true,
+            },
+        )?;
+    let frame = plan.render_for_picking()?;
+    assert!(frame.hit_test((8., 5.))?.is_empty());
+    let hits = frame.hit_test((12., 5.))?;
+    assert_eq!(hits.len(), 1);
+    let el = hits[0].element().unwrap();
+    assert_eq!(el.reference(), Some(&row));
+    assert_eq!(el.source_rows().unwrap().as_slice(), [904]);
+    assert_eq!(el.placement_index(), Some(0));
+    assert_eq!(el.visible_bounds().unwrap().left(), 10.);
+    let members: Vec<_> = frame
+        .elements()
+        .iter()
+        .filter(|el| el.placement_index() == Some(1))
+        .map(|el| el.source_rows().unwrap().as_slice()[0])
+        .collect();
+    assert_eq!(members, [8, 904]);
+    assert_eq!(frame.elements().len(), 3);
+    Ok(())
+}
