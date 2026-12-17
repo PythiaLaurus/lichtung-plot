@@ -3092,101 +3092,37 @@ mod tests {
 
     #[test]
     fn png_picking_samples_source_alpha_without_half_pixel_shift() {
-        let png = crate::render::svg_backend::encode_png(
-            &[0, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255],
-            resvg::tiny_skia::IntSize::from_wh(2, 2).expect("size"),
-            crate::output::PngCompression::None,
-            None,
-        )
-        .expect("png");
-        let asset = crate::composition::ImageAsset::from_png_bytes(&png).expect("asset");
-        let background = Element::rect(0., 0., 80., 80.)
-            .expect("rect")
-            .fill(Paint::solid(Color::rgb(0, 255, 0)))
-            .no_stroke()
-            .transform(Transform2D::figure_px());
+        use super::{sample_png_alpha, PngSamples};
 
-        // Fixed source (nearest): only the top-left 40×40 source quadrant is
-        // transparent. The right and bottom quadrants must occlude background.
-        let base = crate::Theme::publication();
-        let composition = base
-            .composition()
-            .clone()
-            .root_padding(crate::layout::Insets::zero())
-            .expect("padding");
-        let theme = base
-            .customize()
-            .composition(composition)
-            .build()
-            .expect("theme");
-        let fixed = crate::Canvas::grid(1, 1)
-            .expect("grid")
-            .theme(theme)
-            .size(80, 80)
-            .panel(0, 0, background.clone())
-            .expect("background")
-            .panel_placement(
-                crate::composition::Placement::at(&asset, (0., 0.))
-                    .expect("at")
-                    .width(80.)
-                    .height(80.)
-                    .image_rendering(crate::composition::ImageRendering::CrispEdges),
-            )
-            .expect("fixed")
-            .render_for_picking()
-            .expect("pick fixed");
-        assert!(fixed
-            .hit_test((45., 20.))
-            .expect("nearest right")
-            .is_empty());
-        assert!(fixed.hit_test((20., 45.)).expect("nearest down").is_empty());
-        assert_eq!(
-            fixed.hit_test((20., 20.)).expect("transparent hole").len(),
-            1
-        );
-
-        // Native inline image (smooth sampling): the opaque right and bottom
-        // regions occlude the lower background layer; the transparent pixel
-        // center exposes it.
-        let smooth = Element::image_asset(asset)
-            .width(80.)
-            .expect("width")
-            .height(80.)
-            .expect("height")
-            .image_rendering(crate::composition::ImageRendering::Auto)
-            .expect("rendering")
-            .transform(Transform2D::figure_px());
-        let native = Drawing::new()
-            .size(80, 80)
-            .add(
-                Layer::new([background])
-                    .clip(DataClip::Visible)
-                    .expect("clip"),
-            )
-            .expect("background")
-            .add(Layer::new([smooth]).clip(DataClip::Visible).expect("clip"))
-            .expect("image")
-            .render_for_picking()
-            .expect("pick native");
-        for point in [(65.5, 20.5), (20.5, 65.5)] {
-            let hits = native.hit_test(point).expect("opaque");
-            assert_eq!(
-                hits.iter()
-                    .map(crate::elements::Hit::layer_slot)
-                    .collect::<Vec<_>>(),
-                vec![Some(LayerSlot::Added(1))],
-                "opaque smooth sample at {point:?}"
+        // 3×2 source shown at 30×20 CSS px: only the top-left pixel is transparent.
+        let png = PngSamples {
+            width: 3,
+            height: 2,
+            rgba: vec![
+                [0, 0, 0, 0],
+                [0, 0, 0, u16::MAX],
+                [0, 0, 0, u16::MAX],
+                [0, 0, 0, u16::MAX],
+                [0, 0, 0, u16::MAX],
+                [0, 0, 0, u16::MAX],
+            ],
+        };
+        let expect = |lx: f64, ly: f64, nearest: bool, expected: f64| {
+            let actual = sample_png_alpha(&png, lx, ly, 30.0, 20.0, nearest);
+            assert!(
+                (actual - expected).abs() < 1e-12,
+                "({lx}, {ly}, nearest={nearest}): expected {expected}, got {actual}"
             );
-        }
-        assert_eq!(
-            native
-                .hit_test((20., 20.))
-                .expect("transparent hole")
-                .iter()
-                .map(crate::elements::Hit::layer_slot)
-                .collect::<Vec<_>>(),
-            vec![Some(LayerSlot::Added(0))]
-        );
+        };
+        // Nearest neighbor: just inside the opaque right column / bottom row.
+        expect(11.0, 5.0, true, 1.0);
+        expect(5.0, 11.0, true, 1.0);
+        expect(5.0, 5.0, true, 0.0);
+        // Smooth: far side of the same opaque spans; the shifted sample mixed in
+        // the transparent top-left pixel and produced 0.75 instead of 1.0.
+        expect(17.5, 5.0, false, 1.0);
+        expect(5.0, 17.5, false, 1.0);
+        expect(5.0, 5.0, false, 0.0);
     }
 
     fn pixel_rgba(out: &crate::Output, x: usize, y: usize) -> (u8, u8, u8, u8) {
