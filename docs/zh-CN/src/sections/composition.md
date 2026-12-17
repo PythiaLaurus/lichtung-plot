@@ -10,6 +10,10 @@
 单独设置 B 板主题，传入 `None` 恢复继承。条带和绘图区使用单板主题，
 共享标题和板间距仍由父图决定。
 
+用 `canvas.legend_policy(CanvasLegendPolicy::Shared)` 合并按行分面图和相邻图的相容图例。
+要引用某板的条目，向 `LegendRef::owner` 传入完整路径，如
+`PanelPath::from((0, 1)).facet("B")`。即使两板共用调色板，也只能引用该板实际贡献的条目。
+
 每一维默认按首次出现排列。两个站点中要把 B 排在前面，可用
 `FacetSpec::column(stations).column_order(["B", "A"])?`。每个原键须恰好出现一次。
 网格的 `row_order` 和 `column_order` 分别控制两侧；折行布局先按 `column_order`

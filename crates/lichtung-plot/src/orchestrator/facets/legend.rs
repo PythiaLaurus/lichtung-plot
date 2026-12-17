@@ -18,6 +18,22 @@ pub(super) fn prepare_discrete_guide(
     inputs: &mut [crate::orchestrator::registration::PlotRegistrationBuild<'_>],
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<super::PreparedFacetGuide, Error> {
+    prepare_parent_orders(source, inputs)?;
+    validate_shared_colors(inputs, resources)?;
+    let descriptor = crate::layout::interior::guide::prepare_discrete_guides(
+        source,
+        inputs,
+        resources,
+        Some(appearance),
+        None,
+    )?;
+    Ok(super::PreparedFacetGuide { descriptor })
+}
+
+pub(crate) fn prepare_parent_orders(
+    source: &PlotDescription,
+    inputs: &mut [crate::orchestrator::registration::PlotRegistrationBuild<'_>],
+) -> Result<(), Error> {
     let kind = source.kind();
     let (groups, collectives, mut hues) = super::data::parent_orders(source, kind)?;
     let groups = groups.map(crate::data::source::source_arc).transpose()?;
@@ -102,21 +118,13 @@ pub(super) fn prepare_discrete_guide(
             );
         }
     }
-    validate_shared_colors(inputs, resources)?;
-    let descriptor = crate::layout::interior::guide::prepare_discrete_guides(
-        source,
-        inputs,
-        resources,
-        Some(appearance),
-        None,
-    )?;
-    Ok(super::PreparedFacetGuide { descriptor })
+    Ok(())
 }
 
 // A shared categorical domain implies a single mapping even when its
 // legend is hidden. Compare resolved colors, not palette declarations:
 // an explicit scale can override both themes.
-fn validate_shared_colors(
+pub(crate) fn validate_shared_colors(
     panels: &[crate::orchestrator::registration::PlotRegistrationBuild<'_>],
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {

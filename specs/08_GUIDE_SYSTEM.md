@@ -745,7 +745,10 @@ panels and addressable facets (standalone unfaceted root, `PerPlot` self,
 `Shared` participating panels and observed `FacetCell` panels — never display
 titles, ordinals, Canvas root, Hidden plots or routed legend destination panels).
 Zero is canonicalized (`-0.0 == 0.0`) and domain matching uses exact binary64
-equality with no tolerance. Under `Shared`, `owner` filters the final merged
+equality with no tolerance. When a direct child splits rows, supply the anchor followed by its original
+facet key, e.g. `PanelPath::from("stations").facet("S")`. Neither a bare
+partition anchor nor an empty intersection identifies a contributor.
+Under `Shared`, `owner` filters the final merged
 unedited baseline rather than rebuilding a child's local subset: selecting a
 merged group via `owner(A)` keeps the complete merged group, selecting an entry
 or categorical/threshold alpha member requires that `owner` to have contributed
@@ -1176,7 +1179,12 @@ Regression observation/fit, layers append, then first-contribution stable union.
 
 Combined Shared requires one compatible typed primary title+resolved title.
 Supplemental-only panels do not choose it: attach their retained typed layers
-after all primary contributors are known. Separate unions typed sections with
+after all primary contributors are known. A row-partitioned child contributes
+at its anchor in original parent order. Its prepend and append groups enter
+once per mount. Its occupied members retain separate source addresses;
+install the common color domain on each before selecting the final entries
+or formatting shared values. Empty intersections contribute nothing.
+Separate unions typed sections with
 exact title and repeated-entry label/full projected key equality. Cross-family
 compatible keys can merge; equal RGB alone is insufficient. Group neutral RGB
 still comes from each Plot and must agree, while chrome/text comes from Canvas.

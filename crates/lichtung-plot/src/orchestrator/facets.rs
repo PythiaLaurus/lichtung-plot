@@ -24,6 +24,7 @@ mod data;
 mod empty;
 pub(crate) use empty::EmptyCell;
 mod legend;
+pub(crate) use legend::{prepare_parent_orders, validate_shared_colors};
 mod planning;
 mod rendering;
 mod sizing;
@@ -160,6 +161,7 @@ pub(crate) fn text_census_labels(
 }
 
 pub(crate) struct FacetMount<'a> {
+    pub(crate) canvas: &'a crate::Canvas,
     pub(crate) address: crate::layout::ComponentAddress,
     pub(crate) prefix: &'a crate::layout::PanelPath,
     pub(crate) occurrence: crate::elements::OccurrenceIdentity,
@@ -267,6 +269,9 @@ pub(crate) fn prepare_facet_scopes<'src>(
         let key = scope.numeric_owner.original_facet.as_ref();
         let mut policy = super::registration::PlotScopePolicy::for_source(source, key);
         edges.apply(&mut policy, grid_slot.0 / columns, grid_slot.0 % columns);
+        if let Some(mount) = mount {
+            mount.canvas.configure_mounted_guides(source, &mut policy);
+        }
         let panel_theme =
             panel_appearance(source, appearance, key.and_then(|key| themes.remove(key)))?;
         let id = builder.reserve(

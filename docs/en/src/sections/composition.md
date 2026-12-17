@@ -11,6 +11,12 @@ for key `"B"` there. Panels inherit the effective plot theme. To override one, u
 Passing `None` restores inheritance. The strip and plotting area use the
 panel theme; the shared titles and gaps use the parent plot theme.
 
+Use `canvas.legend_policy(CanvasLegendPolicy::Shared)` to combine compatible
+legends from a row-partitioned plot and its neighbors. To select an entry
+from a particular panel, pass its full path to `LegendRef::owner`, for
+example `PanelPath::from((0, 1)).facet("B")`. The panel must contribute that
+entry, even when another panel uses the same palette.
+
 By default each dimension follows first occurrence. To put B first in a
 two-station plot, use `FacetSpec::column(stations).column_order(["B", "A"])?`.
 Specify every original key once. `row_order` and `column_order` act independently

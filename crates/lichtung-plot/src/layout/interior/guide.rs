@@ -859,7 +859,13 @@ fn finalize_discrete_guides(
         scoped::GuideUse, AuthoredGuideOwner, LegendOwnerScope,
     };
     let content = chart.legend_content_spec();
-    if facet_theme.is_some() && matches!(chart.kind(), PlotKind::Heatmap | PlotKind::Beeswarm) {
+    let shared = registered
+        .first()
+        .is_some_and(|panel| panel.policy.discrete_guide_use == GuideUse::SharedSuppressed);
+    if facet_theme.is_some()
+        && !shared
+        && matches!(chart.kind(), PlotKind::Heatmap | PlotKind::Beeswarm)
+    {
         // Native color bodies belong to each actual facet. Their domains,
         // missing blocks and alpha members are not a parent-wide union.
         if !content.is_auto() {
@@ -892,6 +898,11 @@ fn finalize_discrete_guides(
             "prepared discrete guide",
         )?
     };
+    // A Canvas union resolves edits and materializes shared alpha only once,
+    // after contributions from every direct child have been combined.
+    if shared {
+        return Ok(merged);
+    }
     if let Some(parent) = facet_theme {
         if let Some(first) = registered
             .first()
@@ -1112,8 +1123,22 @@ fn parent_guide_order(
                         continue;
                     }
                     crate::data::source::reserve_source(&mut order, levels.len())?;
-                    for value in levels.values() {
-                        let identity = chart.guide_category_identity(field, value)?;
+                    // A Canvas-wide color order can contain raw keys from
+                    // other plots. Their projected palette slots need not be
+                    // present in this declaration's local dictionary.
+                    for index in 0..levels.len() {
+                        let identity = match levels {
+                            crate::data::category::CategoryOrderRef::Raw(values) => {
+                                chart.guide_category_identity(field, &values[index])?
+                            }
+                            crate::data::category::CategoryOrderRef::Keys(domain) => {
+                                let (field, value) = domain.ordered[index].parts();
+                                crate::decorations::legend::GuideEntryIdentity::category(
+                                    field.clone(),
+                                    value.clone(),
+                                )
+                            }
+                        };
                         if !order.contains(&identity) {
                             order.push(identity);
                         }

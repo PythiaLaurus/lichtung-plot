@@ -487,3 +487,37 @@ fn owner_filters_shared_legend_members_and_aliases() -> Result<()> {
         .is_err());
     Ok(())
 }
+
+#[test]
+fn shared_guide_uses_the_union_but_checks_members_on_the_exact_facet() -> Result<()> {
+    let facets = hue_scatter()?.facet(lichtung_plot::layout::FacetSpec::column(
+        CategoryValues::new("station", ["N", "N", "S", "S"])?,
+    ));
+    let sibling = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [3., 4.]),
+    )
+    .hue(CategoryValues::new("group", ["C", "B"])?);
+    let page = Canvas::grid(1, 2)?
+        .size(1440, 560)
+        .legend_policy(CanvasLegendPolicy::Shared)
+        .legend_composition(LegendComposition::Separate)
+        .panel(0, 0, sibling)?
+        .panel(0, 1, facets)?
+        .name_panel(0, 1, "stations")?;
+    let owner = LegendRef::group(LegendGroupKind::Entries)
+        .field("group")
+        .owner(PanelPath::from("stations").facet("S"));
+    let out = page
+        .clone()
+        .legend_content(LegendContent::replace([owner.clone()])?)
+        .render()?;
+    out.text_metrics(TextTarget::guide_entry(0, 2))?;
+    // A belongs to N only; the common palette and legend do not give S that entry.
+    let err = page
+        .legend_content(LegendContent::replace([owner.entry("A")])?)
+        .render()
+        .unwrap_err();
+    assert!(matches!(err, lichtung_plot::Error::Data(_)), "{err}");
+    Ok(())
+}

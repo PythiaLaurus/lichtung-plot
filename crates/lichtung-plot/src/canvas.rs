@@ -4985,6 +4985,41 @@ impl Canvas {
         Ok(())
     }
 
+    pub(crate) fn configure_mounted_guides(
+        &self,
+        plot: &crate::builder::PlotDescription,
+        policy: &mut crate::orchestrator::registration::PlotScopePolicy,
+    ) {
+        if let Some(labels) = &self.labels {
+            policy.labels = labels.for_captured_source(&policy.labels);
+        }
+        let guide_use = match self.legend_policy {
+            CanvasLegendPolicy::Hidden => GuideUse::Hidden,
+            CanvasLegendPolicy::Shared
+                if plot.legend_policy_spec() != crate::guides::LegendPolicy::Hidden =>
+            {
+                GuideUse::SharedSuppressed
+            }
+            CanvasLegendPolicy::PerPlot | CanvasLegendPolicy::Shared => policy.discrete_guide_use,
+        };
+        policy.discrete_guide_use = guide_use;
+        policy.continuous_guide_use = guide_use;
+        if self.legend_policy == CanvasLegendPolicy::Shared {
+            policy.guide_composition = self.legend_composition;
+        }
+        policy.continuous_materialization = match self.legend_policy {
+            CanvasLegendPolicy::Hidden => {
+                crate::orchestrator::registration::ContinuousMaterialization::Suppressed
+            }
+            CanvasLegendPolicy::Shared if plot.color_dimension_key().is_some() => {
+                crate::orchestrator::registration::ContinuousMaterialization::SharedFinal
+            }
+            CanvasLegendPolicy::PerPlot | CanvasLegendPolicy::Shared => {
+                crate::orchestrator::registration::ContinuousMaterialization::Local
+            }
+        };
+    }
+
     fn validate_shared_child(&self, plot: &crate::builder::PlotDescription) -> Result<(), Error> {
         if self.legend_policy != CanvasLegendPolicy::Shared {
             return Ok(());
@@ -5052,12 +5087,10 @@ impl Canvas {
         while let Some((index, entry)) = plots.next() {
             let Some(plot) = entry else { continue };
             let cell = self.placements.facet_cell(index);
-            if plot.has_facets()
-                && (self.legend_policy == CanvasLegendPolicy::Shared
-                    || self.category_labels == CanvasCategoryLabels::FirstColumnPerRow)
+            if plot.has_facets() && self.category_labels == CanvasCategoryLabels::FirstColumnPerRow
             {
                 return Err(Error::Data(
-                    "a row-faceted plot owns its shared guides and category axes".into(),
+                    "a row-faceted plot owns its category axes".into(),
                 ));
             }
             if let Some(facets) = &self.placements.facets {
@@ -5171,6 +5204,12 @@ impl Canvas {
         Ok(())
     }
 
+    fn guide_slots(anchor: Option<&CanvasAnchor>) -> Result<std::ops::Range<usize>, Error> {
+        anchor.and_then(CanvasAnchor::plot_slots).ok_or_else(|| {
+            Error::Render("Canvas guide contributor is missing prepared semantics".into())
+        })
+    }
+
     fn continuous_shared_contributors<'v>(
         &self,
         registry: &'v crate::orchestrator::registration::PlotRegistryBuilder<'_>,
@@ -5187,25 +5226,28 @@ impl Canvas {
             {
                 continue;
             }
-            let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
-                return Err(Error::Render(
-                    "shared continuous guide has no prepared interior".into(),
-                ));
-            };
-            let registered = &registry.panels[id.slot];
-            let contributor =
-                crate::decorations::legend::descriptor::ContinuousContributor::for_plot(
-                    registered,
-                    registered.scope.axis_numeric_binding(
-                        registered.source,
-                        &registered.row_source,
-                        operation,
-                    )?,
-                )?
-                .ok_or_else(|| {
-                    Error::Render("shared continuous guide has no color identity".into())
-                })?;
-            contributors.push(contributor);
+            let panels = &registry.panels[Self::guide_slots(slots[index].as_ref())?];
+            crate::layout::fit::reserve_growth(
+                &mut contributors,
+                panels.len(),
+                "shared continuous contributors",
+            )?;
+            for registered in panels {
+                crate::operation::check()?;
+                let contributor =
+                    crate::decorations::legend::descriptor::ContinuousContributor::for_plot(
+                        registered,
+                        registered.scope.axis_numeric_binding(
+                            registered.source,
+                            &registered.row_source,
+                            operation,
+                        )?,
+                    )?
+                    .ok_or_else(|| {
+                        Error::Render("shared continuous guide has no color identity".into())
+                    })?;
+                contributors.push(contributor);
+            }
         }
         Ok(contributors)
     }
@@ -5281,27 +5323,27 @@ impl Canvas {
             {
                 continue;
             }
-            let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
-                continue;
-            };
-            let registered = &mut registry.panels[id.slot];
-            match plot.kind() {
-                PlotKind::Heatmap => {
-                    if let Some(crate::orchestrator::registration::PreparedFamily::Heatmap(marks)) =
-                        &mut registered.family
-                    {
-                        marks.install_shared_domain(descriptor)?;
+            for registered in &mut registry.panels[Self::guide_slots(slots[index].as_ref())?] {
+                crate::operation::check()?;
+                match plot.kind() {
+                    PlotKind::Heatmap => {
+                        if let Some(crate::orchestrator::registration::PreparedFamily::Heatmap(
+                            marks,
+                        )) = &mut registered.family
+                        {
+                            marks.install_shared_domain(descriptor)?;
+                        }
                     }
-                }
-                PlotKind::Beeswarm => {
-                    if let Some(crate::orchestrator::registration::PreparedFamily::Beeswarm(
-                        marks,
-                    )) = &mut registered.family
-                    {
-                        marks.install_shared_domain(descriptor)?;
+                    PlotKind::Beeswarm => {
+                        if let Some(crate::orchestrator::registration::PreparedFamily::Beeswarm(
+                            marks,
+                        )) = &mut registered.family
+                        {
+                            marks.install_shared_domain(descriptor)?;
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
             }
         }
         Ok(())
@@ -5334,11 +5376,7 @@ impl Canvas {
             let values = plot
                 .color_category_values()
                 .ok_or_else(|| Error::Render("Canvas color field has no original values".into()))?;
-            let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
-                return Err(Error::Render(
-                    "Canvas color domain is missing prepared semantics".into(),
-                ));
-            };
+            let panels = &registry.panels[Self::guide_slots(slots[index].as_ref())?];
             let group_index =
                 crate::data::source::source_position(&groups, |(other, _)| *other == field);
             let domain = if let Some(group_index) = group_index {
@@ -5352,11 +5390,20 @@ impl Canvas {
                 ));
                 &mut groups.last_mut().expect("new guide field").1
             };
-            for level in crate::layout::interior::guide::observed_color_levels(
-                plot,
-                std::slice::from_ref(&registry.panels[id.slot]),
-            )? {
-                let key = CategoryKey::from_raw(field.clone(), values.raw_category(&level)?);
+            let observed;
+            let levels = if let Some(domain) = panels[0]
+                .categorical
+                .as_ref()
+                .and_then(|binding| binding.parent.as_deref())
+                .filter(|_| plot.has_facets())
+            {
+                crate::data::category::CategoryOrderRef::Keys(domain)
+            } else {
+                observed = crate::layout::interior::guide::observed_color_levels(plot, panels)?;
+                crate::data::category::CategoryOrderRef::Raw(&observed)
+            };
+            for level in levels.values() {
+                let key = CategoryKey::from_raw(field.clone(), values.raw_category(level)?);
                 if !domain.ordered.contains(&key) {
                     crate::data::source::reserve_source(&mut domain.ordered, 1)?;
                     domain.ordered.push(key);
@@ -5373,30 +5420,34 @@ impl Canvas {
     ) -> Result<(), Error> {
         let color_domains = self.shared_color_domains(registry, slots)?;
         for (index, plot) in self.placements.plots().enumerate() {
-            if let (Some(plot), Some(CanvasAnchor::Plot(id))) = (plot, slots[index].as_ref()) {
-                let panel = &mut registry.panels[id.slot];
-                if let Some(field) = plot.categorical_color_field() {
-                    if let Some((_, domain)) =
-                        color_domains.iter().find(|(other, _)| *other == field)
-                    {
-                        let values = plot.color_category_values().ok_or_else(|| {
-                            Error::Render("Canvas color field has no original values".into())
-                        })?;
-                        let projected = domain.project_for(&field, values)?;
-                        panel.set_parent_colors(crate::data::source::source_arc(projected)?);
+            let Some(plot) = plot else { continue };
+            if plot.has_facets() && self.legend_policy != CanvasLegendPolicy::Shared {
+                continue;
+            }
+            let panels = &mut registry.panels[Self::guide_slots(slots[index].as_ref())?];
+            if let Some(field) = plot.categorical_color_field() {
+                if let Some((_, domain)) = color_domains.iter().find(|(other, _)| *other == field) {
+                    let values = plot.color_category_values().ok_or_else(|| {
+                        Error::Render("Canvas color field has no original values".into())
+                    })?;
+                    let projected =
+                        crate::data::source::source_arc(domain.project_for(&field, values)?)?;
+                    for panel in panels.iter_mut() {
+                        crate::operation::check()?;
+                        panel.set_parent_colors(Arc::clone(&projected));
                     }
                 }
-                let global_hues = panel
-                    .categorical
-                    .as_ref()
-                    .and_then(|binding| binding.parent.as_deref());
-                crate::layout::interior::guide::validate_categorical_scale(
-                    plot,
-                    std::slice::from_ref(panel),
-                    &panel.appearance,
-                    global_hues,
-                )?;
             }
+            let global_hues = panels[0]
+                .categorical
+                .as_ref()
+                .and_then(|binding| binding.parent.as_deref());
+            crate::layout::interior::guide::validate_categorical_scale(
+                plot,
+                panels,
+                &panels[0].appearance,
+                global_hues,
+            )?;
         }
         Ok(())
     }
@@ -5418,20 +5469,19 @@ impl Canvas {
             let Some(source) = plot else {
                 continue;
             };
-            if source.has_facets() {
+            if source.has_facets() && self.legend_policy != CanvasLegendPolicy::Shared {
                 continue;
             }
-            let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
-                return Err(Error::Render(
-                    "Canvas point/path guide is missing prepared semantics".into(),
-                ));
-            };
-            let registered = &mut registry.panels[id.slot];
+            let panels = &mut registry.panels[Self::guide_slots(slots[index].as_ref())?];
+            let facet = row_facets::topology(slots[index].as_ref());
+            if facet.is_some() {
+                crate::orchestrator::facets::validate_shared_colors(panels, resources)?;
+            }
             let root_guide = crate::layout::interior::guide::prepare_discrete_guides(
                 source,
-                std::slice::from_mut(registered),
+                panels,
                 resources,
-                None,
+                facet.map(|grid| grid.appearance.as_ref()),
                 Some((&self.placements, index)),
             )?;
             if self.legend_policy == CanvasLegendPolicy::Shared {
@@ -5483,7 +5533,7 @@ impl Canvas {
     fn collect_shared_plot_legend_groups<'a>(
         &'a self,
         panels: &'a [crate::orchestrator::registration::PlotRegistrationBuild<'_>],
-        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+        slots: &'a [Option<crate::orchestrator::root::CanvasAnchor>],
     ) -> Result<
         (
             Vec<crate::decorations::legend::discrete::SharedPlotLegendGroups<'a>>,
@@ -5504,19 +5554,16 @@ impl Canvas {
             if content.is_auto() {
                 continue;
             }
-            let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
-                return Err(Error::Render(
-                    "Canvas shared legend contributor is missing prepared semantics".into(),
-                ));
-            };
-            let registered = &panels[id.slot];
+            let registered = &panels[Self::guide_slots(slots[index].as_ref())?.start];
+            let theme = row_facets::topology(slots[index].as_ref())
+                .map_or(&registered.appearance, |grid| grid.appearance.as_ref());
             let prepend = content.prepend_groups();
             if !prepend.is_empty() {
                 crate::decorations::legend::discrete::reserve_growth(&mut plot_prepend, 1)?;
                 plot_prepend.push(
                     crate::decorations::legend::discrete::SharedPlotLegendGroups {
                         groups: prepend,
-                        theme: &registered.appearance,
+                        theme,
                         labels: &registered.policy.labels,
                     },
                 );
@@ -5527,7 +5574,7 @@ impl Canvas {
                 plot_append.push(
                     crate::decorations::legend::discrete::SharedPlotLegendGroups {
                         groups: append,
-                        theme: &registered.appearance,
+                        theme,
                         labels: &registered.policy.labels,
                     },
                 );
@@ -5683,22 +5730,7 @@ impl Canvas {
                 placement,
                 declaring_panel,
             };
-            if let Some(labels) = &self.labels {
-                panel.policy.labels = labels.for_captured_source(&panel.policy.labels);
-            }
-            let guide_use = match self.legend_policy {
-                CanvasLegendPolicy::Hidden => GuideUse::Hidden,
-                CanvasLegendPolicy::Shared
-                    if plot.legend_policy_spec() != crate::guides::LegendPolicy::Hidden =>
-                {
-                    GuideUse::SharedSuppressed
-                }
-                CanvasLegendPolicy::PerPlot | CanvasLegendPolicy::Shared => {
-                    panel.policy.discrete_guide_use
-                }
-            };
-            panel.policy.discrete_guide_use = guide_use;
-            panel.policy.continuous_guide_use = guide_use;
+            self.configure_mounted_guides(plot, &mut panel.policy);
             // An outer grid gutter would put the host axes on top of the
             // ruler tracks. Keep those gutters inside the remaining body.
             panel.policy.gutter_owner =
@@ -5714,20 +5746,6 @@ impl Canvas {
                 let rect = self.placements.footprint(index).expect("occupied facet");
                 edges.apply(&mut panel.policy, rect.row, rect.column);
             }
-            if self.legend_policy == CanvasLegendPolicy::Shared {
-                panel.policy.guide_composition = self.legend_composition;
-            }
-            panel.policy.continuous_materialization = match self.legend_policy {
-                CanvasLegendPolicy::Hidden => {
-                    crate::orchestrator::registration::ContinuousMaterialization::Suppressed
-                }
-                CanvasLegendPolicy::Shared if plot.color_dimension_key().is_some() => {
-                    crate::orchestrator::registration::ContinuousMaterialization::SharedFinal
-                }
-                CanvasLegendPolicy::PerPlot | CanvasLegendPolicy::Shared => {
-                    crate::orchestrator::registration::ContinuousMaterialization::Local
-                }
-            };
             if !source.grid_lines_spec().is_empty() {
                 if grid_plots.len() == grid_plots.capacity() {
                     let remaining = self.placements.len() - index;
@@ -6421,6 +6439,7 @@ impl Canvas {
             let node = &nodes[level];
             let placements = &node.canvas.placements;
             let mount = crate::orchestrator::facets::FacetMount {
+                canvas: node.canvas,
                 address: placements.owner_address_prefixed(&node.prefix_address, slot)?,
                 prefix: &node.prefix_path,
                 occurrence: crate::elements::OccurrenceIdentity {
@@ -6449,34 +6468,33 @@ impl Canvas {
                 unreachable!("row partition")
             };
             let panels = &mut registry.panels[start..];
-            for panel in panels.iter_mut() {
-                if let Some(labels) = &node.canvas.labels {
-                    panel.policy.labels = labels.for_captured_source(&panel.policy.labels);
+            if node.canvas.legend_policy == CanvasLegendPolicy::Shared {
+                crate::orchestrator::facets::prepare_parent_orders(source, panels)?;
+            } else {
+                crate::layout::interior::guide::validate_categorical_scale(
+                    source,
+                    panels,
+                    &appearance,
+                    None,
+                )?;
+                let guide = crate::orchestrator::prepare_discrete_guide(
+                    source,
+                    &appearance,
+                    panels,
+                    &operation,
+                )?;
+                if node.canvas.legend_policy != CanvasLegendPolicy::Hidden {
+                    topology.parent_guide = guide
+                        .descriptor
+                        .map(|descriptor| {
+                            GuideSlot::new(
+                                descriptor,
+                                &mount.address,
+                                source.legend_position_spec(),
+                            )
+                        })
+                        .transpose()?;
                 }
-                if node.canvas.legend_policy == CanvasLegendPolicy::Hidden {
-                    panel.policy.discrete_guide_use = GuideUse::Hidden;
-                    panel.policy.continuous_guide_use = GuideUse::Hidden;
-                }
-            }
-            crate::layout::interior::guide::validate_categorical_scale(
-                source,
-                panels,
-                &appearance,
-                None,
-            )?;
-            let guide = crate::orchestrator::prepare_discrete_guide(
-                source,
-                &appearance,
-                panels,
-                &operation,
-            )?;
-            if node.canvas.legend_policy != CanvasLegendPolicy::Hidden {
-                topology.parent_guide = guide
-                    .descriptor
-                    .map(|descriptor| {
-                        GuideSlot::new(descriptor, &mount.address, source.legend_position_spec())
-                    })
-                    .transpose()?;
             }
             let parent = &mut topologies[level];
             parent.slots[slot] = Some(CanvasAnchor::Facets(Box::new(composition)));

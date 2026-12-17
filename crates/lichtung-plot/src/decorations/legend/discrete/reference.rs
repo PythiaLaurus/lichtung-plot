@@ -115,7 +115,7 @@ pub(super) struct ReferenceResolver<'a, 'src> {
     channels: Vec<ChannelCache>,
     section_owners: Vec<Option<SectionOwnerIndex<'a>>>,
     canvas_names: Option<HashMap<&'a str, usize>>,
-    facet_index: Option<HashMap<&'a FacetCell, usize>>,
+    facet_indices: HashMap<usize, HashMap<&'a FacetCell, usize>>,
     address_labels: Option<HashMap<&'a ComponentAddress, String>>,
     alpha_member_owners: HashMap<(usize, usize), HashSet<usize>>,
     entry_index: Option<HashMap<EntryIndexKey, Positions>>,
@@ -636,7 +636,7 @@ impl<'a, 'src> ReferenceResolver<'a, 'src> {
             channels,
             section_owners,
             canvas_names: None,
-            facet_index: None,
+            facet_indices: HashMap::new(),
             address_labels: None,
             alpha_member_owners: HashMap::new(),
             entry_index: None,
@@ -654,12 +654,19 @@ impl<'a, 'src> ReferenceResolver<'a, 'src> {
     fn resolve_facet_owner(
         &mut self,
         panels: &'a [crate::orchestrator::registration::PlotRegistrationBuild<'src>],
-        path: &PanelPath,
+        steps: &[PanelStep],
     ) -> Result<OwnerResolution<'a>> {
-        let [PanelStep::Facet(cell)] = path.steps() else {
+        let [PanelStep::Facet(cell)] = steps else {
             return Ok(OwnerResolution::Missing);
         };
-        if self.facet_index.is_none() {
+        let Some(first) = panels.first() else {
+            return Ok(OwnerResolution::Missing);
+        };
+        let key = first.scope.id.slot;
+        if !self.facet_indices.contains_key(&key) {
+            self.facet_indices
+                .try_reserve(1)
+                .map_err(|err| Error::Render(format!("facet owners: {err}").into()))?;
             let mut map = HashMap::new();
             map.try_reserve(panels.len()).map_err(|error| {
                 Error::Render(format!("facet owner index reservation: {error}").into())
@@ -670,12 +677,12 @@ impl<'a, 'src> ReferenceResolver<'a, 'src> {
                     map.insert(facet, slot);
                 }
             }
-            self.facet_index = Some(map);
+            self.facet_indices.insert(key, map);
         }
         Ok(
             match self
-                .facet_index
-                .as_ref()
+                .facet_indices
+                .get(&key)
                 .and_then(|map| map.get(cell).copied())
             {
                 Some(slot) => OwnerResolution::Resolved(&panels[slot].scope.address),
@@ -692,16 +699,18 @@ impl<'a, 'src> ReferenceResolver<'a, 'src> {
         prefix_path: &'a PanelPath,
         path: &PanelPath,
     ) -> Result<OwnerResolution<'a>> {
-        let step = match path.steps() {
-            [step] => step,
+        let steps = path.steps();
+        let local = if !prefix_path.is_root()
+            && steps.len() > prefix_path.steps().len()
+            && steps.starts_with(prefix_path.steps())
+            && !matches!(steps, [_, PanelStep::Facet(_)])
+        {
+            &steps[prefix_path.steps().len()..]
+        } else {
             steps
-                if !prefix_path.is_root()
-                    && steps.len() == prefix_path.steps().len() + 1
-                    && steps.starts_with(prefix_path.steps()) =>
-            {
-                &steps[prefix_path.steps().len()]
-            }
-            _ => return Ok(OwnerResolution::Missing),
+        };
+        let Some((step, tail)) = local.split_first() else {
+            return Ok(OwnerResolution::Missing);
         };
         let index = match step {
             PanelStep::Named(name) if !placements.has_name_index() => {
@@ -717,13 +726,20 @@ impl<'a, 'src> ReferenceResolver<'a, 'src> {
         let Some(index) = index else {
             return Ok(OwnerResolution::Missing);
         };
-        let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) =
-            slots.get(index).and_then(Option::as_ref)
-        else {
+        let Some(anchor) = slots.get(index).and_then(Option::as_ref) else {
             return Ok(OwnerResolution::Missing);
         };
-        let panel = &panels[id.slot];
+        let Some(range) = anchor.plot_slots() else {
+            return Ok(OwnerResolution::Missing);
+        };
+        let panel = &panels[range.start];
         if panel.source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
+            return Ok(OwnerResolution::Missing);
+        }
+        if panel.source.has_facets() {
+            return self.resolve_facet_owner(&panels[range], tail);
+        }
+        if !tail.is_empty() {
             return Ok(OwnerResolution::Missing);
         }
         Ok(OwnerResolution::Resolved(&panel.scope.address))
@@ -753,7 +769,7 @@ impl<'a, 'src> ReferenceResolver<'a, 'src> {
                     OwnerResolution::Missing
                 })
             }
-            LegendOwnerScope::Facets { panels } => self.resolve_facet_owner(panels, path),
+            LegendOwnerScope::Facets { panels } => self.resolve_facet_owner(panels, path.steps()),
             LegendOwnerScope::CanvasShared {
                 placements,
                 slots,
@@ -830,11 +846,24 @@ impl<'a, 'src> ReferenceResolver<'a, 'src> {
                     })?;
                     for (index, slot) in slots.iter().enumerate() {
                         crate::operation::check()?;
-                        if let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = slot {
-                            map.insert(
-                                &panels[id.slot].scope.address,
-                                placements.owner_label(index),
-                            );
+                        if let Some(range) = slot
+                            .as_ref()
+                            .and_then(crate::orchestrator::root::CanvasAnchor::plot_slots)
+                        {
+                            map.try_reserve(range.len()).map_err(|error| {
+                                Error::Render(
+                                    format!("owner label index reservation: {error}").into(),
+                                )
+                            })?;
+                            for panel in &panels[range] {
+                                crate::operation::check()?;
+                                let label = if panel.source.has_facets() {
+                                    format!("{:?}", panel.scope.panel_path())
+                                } else {
+                                    placements.owner_label(index)
+                                };
+                                map.insert(&panel.scope.address, label);
+                            }
                         }
                     }
                     self.address_labels = Some(map);

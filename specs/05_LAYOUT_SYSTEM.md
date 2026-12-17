@@ -84,8 +84,10 @@ and frozen text metrics for each note. Its text has no source rows or data
 position.
 
 Fixed and free axes are trained by this partition on the selected rows of
-one source. A Canvas level with such a direct child cannot request
-`CanvasLegendPolicy::Shared` or `CanvasCategoryLabels::FirstColumnPerRow`.
+one source. A directly containing Canvas can combine the occupied panels'
+guide contributions with other Plots using `CanvasLegendPolicy::Shared`.
+The partition retains its own category axes; `CanvasCategoryLabels::FirstColumnPerRow`
+requires single-area children.
 
 `FacetSpec::axes(mode)` and `Faceted::facet_axes(mode)` select the primary
 tick display. `FacetAxes::All` is the default. `OuterLabels` draws tick
