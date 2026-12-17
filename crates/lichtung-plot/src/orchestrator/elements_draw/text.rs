@@ -7,7 +7,7 @@ use super::{
 use crate::elements::{
     drawn::DrawnEntry,
     drawn_store::{HiddenMember, MemberSpanRecorder, ScatterPointMeta},
-    ElementRef, LayerSlot,
+    ElementMount, ElementRef, ElementScope, LayerSlot,
 };
 use crate::layout::{
     fit,
@@ -393,27 +393,27 @@ pub(super) fn emit(
 /// text declarations and eligible original keys; never expand custom nodes.
 pub(super) struct HiddenCapture<'a> {
     layer: &'a AuthoredLayer,
-    slot: LayerSlot,
-    context: super::PickRefContext<'a>,
+    mount: ElementMount,
+    context: ElementScope<'a>,
     height: f64,
     mask: Option<&'a [bool]>,
     theme: &'a crate::theme::ResolvedTheme,
-    scales: &'a super::AuthoredLayerScaleContext<'a>,
+    scales: Option<&'a super::AuthoredLayerScaleContext<'a>>,
 }
 
 impl<'a> HiddenCapture<'a> {
     pub(super) fn new(
         layer: &'a AuthoredLayer,
-        slot: usize,
-        context: super::PickRefContext<'a>,
+        mount: ElementMount,
+        context: ElementScope<'a>,
         height: f64,
         mask: Option<&'a [bool]>,
         theme: &'a crate::theme::ResolvedTheme,
-        scales: &'a super::AuthoredLayerScaleContext<'a>,
+        scales: Option<&'a super::AuthoredLayerScaleContext<'a>>,
     ) -> Self {
         Self {
             layer,
-            slot: LayerSlot::Added(slot),
+            mount,
             context,
             height,
             mask,
@@ -446,39 +446,54 @@ impl<'a> HiddenCapture<'a> {
         path: &[usize],
         entries: &mut Vec<DrawnEntry>,
     ) -> Result<()> {
-        let text = match &element.kind {
-            ElementKind::Group { children } => {
-                for (i, child) in children.iter().enumerate() {
-                    let mut next = path.to_vec();
-                    next.push(i);
-                    self.record(child, &element.id, &next, entries)?;
+        // A local panel can have no measurable ink at all. Scan only
+        // suppressed text in that case; never infer visibility from bounds.
+        let mut path = path.to_vec();
+        let mut stack = Vec::new();
+        let mut current = Some((element, parent, !self.layer.visible));
+        while let Some((el, parent, hidden)) = current.take() {
+            crate::operation::check()?;
+            let hidden = hidden || el.visible == Some(false);
+            if let Some(children) = el.get_elements() {
+                stack.push((&el.id, hidden, children.iter().enumerate(), path.len()));
+            } else if let Some(text) = el.kind.declared_text() {
+                if hidden
+                    || text
+                        .appearance(&self.theme.typography.axes.tick_label)
+                        .hidden()
+                {
+                    self.record_text(el, parent, &path, text, entries)?;
                 }
-                return Ok(());
             }
-            ElementKind::Text { text } | ElementKind::PathText { text, .. } => text,
-            _ => return Ok(()),
-        };
-        let super::PickRefContext {
-            root,
-            ancestors,
-            placement,
-            declaring_panel: declaring,
-            active_panel: panel,
-        } = self.context;
-        let reference = ElementRef::child(
-            root,
-            ancestors,
-            placement,
+            while let Some((id, suppressed, siblings, depth)) = stack.last_mut() {
+                if let Some((index, child)) = siblings.next() {
+                    path.truncate(*depth);
+                    path.push(index);
+                    current = Some((child, *id, *suppressed));
+                    break;
+                }
+                stack.pop();
+            }
+        }
+        Ok(())
+    }
+
+    fn record_text(
+        &self,
+        element: &Element,
+        parent: &crate::data::InstanceId,
+        path: &[usize],
+        text: &Text,
+        entries: &mut Vec<DrawnEntry>,
+    ) -> Result<()> {
+        let reference = super::captured_reference(
+            self.context,
+            self.mount,
             parent,
-            &element.id,
-            self.slot,
-            element.role(),
-            None,
-            panel,
-            declaring,
-            Some(self.layer.id.clone()),
-        )
-        .with_authored_leaf(self.scales.source, self.layer, element);
+            element,
+            self.layer,
+            self.scales,
+        );
         let mut entry = self.entry(reference, path);
         entry.name = element.name.as_deref().map(Into::into);
         let role = &self.theme.typography.axes.tick_label;
@@ -488,7 +503,9 @@ impl<'a> HiddenCapture<'a> {
             let ElementKind::PathText { guide, .. } = &element.kind else {
                 unreachable!()
             };
-            let ctx = self.scales;
+            let ctx = self
+                .scales
+                .expect("repeated labels require a scientific owner");
             super::path_text::visit_keys(guide, ctx, |key| {
                 crate::operation::check()?;
                 let edited = super::path_text::edited_group(
@@ -550,19 +567,27 @@ pub(super) fn hidden_layer(
     layer: &AuthoredLayer,
     scales: &super::AuthoredLayerScaleContext<'_>,
     slot: usize,
-    context: super::PickRefContext<'_>,
+    context: ElementScope<'_>,
     height: f64,
     cell: Option<&crate::layout::FacetCell>,
     theme: &crate::theme::ResolvedTheme,
 ) -> Result<Vec<DrawnEntry>> {
     let mask = layer.row_mask(cell);
-    let capture = HiddenCapture::new(layer, slot, context, height, mask.as_deref(), theme, scales);
+    let capture = HiddenCapture::new(
+        layer,
+        ElementMount::Scientific(LayerSlot::Added(slot)),
+        context,
+        height,
+        mask.as_deref(),
+        theme,
+        Some(scales),
+    );
     let mut entries = Vec::new();
     for (i, element) in layer.elements.iter().enumerate() {
         capture.record(element, &layer.id, &[i], &mut entries)?;
     }
     if !entries.is_empty() {
-        let super::PickRefContext {
+        let ElementScope {
             root,
             ancestors,
             placement,
@@ -574,7 +599,7 @@ pub(super) fn hidden_layer(
             ancestors,
             placement,
             &layer.id,
-            capture.slot,
+            LayerSlot::Added(slot),
             panel,
             declaring,
         )
@@ -585,4 +610,23 @@ pub(super) fn hidden_layer(
         entries.push(entry);
     }
     Ok(entries)
+}
+
+pub(crate) fn capture_empty_local_text(
+    mount: ElementMount,
+    layer: &AuthoredLayer,
+    context: ElementScope<'_>,
+    height: f64,
+    theme: &crate::theme::ResolvedTheme,
+    operation: &crate::font::canonical::OperationContext,
+) -> Result<()> {
+    let capture = HiddenCapture::new(layer, mount, context, height, None, theme, None);
+    let mut entries = Vec::new();
+    capture.record(&layer.elements[0], &layer.id, &[], &mut entries)?;
+    if let Ok(mut guard) = operation.drawn_collector.lock() {
+        for entry in entries {
+            guard.push(entry);
+        }
+    }
+    Ok(())
 }

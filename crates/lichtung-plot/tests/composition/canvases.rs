@@ -233,6 +233,74 @@ fn non_local_canvas_tracks_keep_the_em_preference_floor() -> lichtung_plot::Resu
 }
 
 #[test]
+fn local_root_is_the_installed_element_in_grid_and_free_panels() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{DrawnSelector, ElementAttachment, ElementQuery, ElementRole, LayerSlot},
+        layout::{LayoutRect, PanelPath},
+    };
+    let rect = Element::rect(0., 0., 12., 8.)?.name("mark")?;
+    let page = Canvas::grid(1, 1)?.panel(0, 0, rect)?;
+    let mark = page.element_ref("mark")?;
+    assert_eq!(
+        page.element_ref(ElementQuery::root().panel(PanelPath::root().panel(0, 0)))?,
+        mark
+    );
+    assert!(page.elements(LayerSlot::Added(0).into())?.is_empty());
+    let info = page.element_info(&mark)?;
+    assert_eq!(
+        (info.role(), info.attachment()),
+        (ElementRole::Rectangle, ElementAttachment::Panel)
+    );
+    assert!(info.parent().is_none() && info.layer_slot().is_none() && mark.layer_slot().is_none());
+    let snapshot = page.read_element(&mark)?;
+    assert!(snapshot.get_element().is_some());
+    let remounted = Canvas::free()
+        .size(120, 90)
+        .panel_at(snapshot, ("place", LayoutRect::pixels(5., 8., 60., 40.)?))?;
+    let other = remounted.element_ref(ElementQuery::root().panel("place".into()))?;
+    let out = remounted.render()?;
+    assert!(out.drawn_element(&mark).is_err());
+    assert!(!out.drawn_element(&other)?.is_empty());
+    assert!(out
+        .select_drawn(&DrawnSelector::new().role(ElementRole::Layer))
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn local_record_picks_keep_the_original_slot_without_a_layer() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::ElementQuery;
+    let line = Element::segment(0., 0., 12., 8.)?.visible(true);
+    let page = Canvas::grid(1, 1)?.size(120, 90).panel(0, 0, line)?;
+    let root = page.element_ref(ElementQuery::root())?;
+    let frame = page.render_for_picking()?;
+    let record = frame.elements()[0].reference().unwrap();
+    assert_eq!(record, &root.row_slot(0));
+    assert_eq!(page.element_info(record)?.selection(), record.selection());
+    assert_eq!(page.element_properties(&root)?.visible()?, Some(true));
+    assert_eq!(page.element_properties(record)?.visible()?, None);
+    assert!(page.read_element(record).is_err());
+    assert!(page.element_info(&root.row_slot(1)).is_err());
+    assert!(!frame.output().drawn_element(record)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn hidden_local_group_keeps_text_metadata_without_ink() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::ElementQuery;
+    let group = Element::group([Element::text("secret")]).visible(false);
+    let page = Canvas::grid(1, 1)?.size(120, 90).panel(0, 0, group)?;
+    let root = page.element_ref(ElementQuery::root())?;
+    let label = page.element_ref(ElementQuery::children(&root))?;
+    let frame = page.render_for_picking()?;
+    assert!(frame.elements().is_empty());
+    assert!(frame.output().text_metrics(&label)?.is_hidden());
+    assert!(frame.output().text_outline(&label)?.is_empty());
+    assert!(frame.output().drawn_element(&label).is_err());
+    Ok(())
+}
+
+#[test]
 fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
 ) -> lichtung_plot::Result<()> {
     use super::assets::sample;
@@ -256,10 +324,13 @@ fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
         .extend_path(&repeated)
         .extend_path(&Path2D::rect(40., 5., 20., 16.)?)
         .fill_rule(FillRule::EvenOdd);
-    let frame = Canvas::grid(1, 1)?
-        .theme(theme.clone())
-        .panel(0, 0, Element::path(path).fill_paint(red).no_stroke())?
-        .render_for_picking()?;
+    let page = Canvas::grid(1, 1)?.theme(theme.clone()).panel(
+        0,
+        0,
+        Element::path(path).fill_paint(red).no_stroke(),
+    )?;
+    let mark = page.element_ref(lichtung_plot::elements::ElementQuery::root())?;
+    let frame = page.render_for_picking()?;
     let report = frame.output().layout_report()?;
     assert_px(report.viewport().width(), 20.0);
     assert_px(report.viewport().height(), 16.0);
@@ -284,9 +355,10 @@ fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
     assert_eq!(sample(&pixels, 0., 0.), [220, 30, 30, 255]);
     let hits = frame.hit_test((5., 5.))?;
     assert_eq!(hits.len(), 1);
-    let frozen = frame
-        .output()
-        .drawn_element(hits[0].element().unwrap().reference().unwrap())?;
+    assert_eq!(hits[0].element().unwrap().declaration(), Some(&mark));
+    assert!(hits[0].layer_slot().is_none());
+    let frozen = frame.output().drawn_element(&mark)?;
+    assert!(frozen.layer_slot().is_none());
     assert_px(frozen.width(), 20.0);
     assert_px(frozen.height(), 16.0);
     let duplicate = repeated
@@ -646,14 +718,24 @@ fn responsive_layout_preserves_plan_origin_and_child_viewport() -> lichtung_plot
 #[test]
 fn responsive_finish_is_single_pass_and_rejects_stale_or_extra_placements(
 ) -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::ElementQuery;
     use lichtung_plot::layout::{InkExtent, Rect};
     let theme = flat_theme()?;
     let layout = ProbeLayout::new((20., 15.));
     let child_slot = Arc::clone(&layout.child);
     let plan_slot = Arc::clone(&layout.plan);
-    let group = Element::group([red(0., 0.)?, red(0., 0.)?]).layout(layout)?;
+    let item = red(0., 0.)?;
+    let group = Element::group([item.clone(), item]).layout(layout)?;
     let canvas = grid_panel(group, theme.clone())?;
-    let _ = canvas.render_for_picking()?;
+    let root = canvas.element_ref(ElementQuery::root())?;
+    let children = canvas.elements(ElementQuery::children(&root))?;
+    assert_ne!(children[0], children[1]);
+    assert_eq!(canvas.element_info(&children[1])?.order(), 1);
+    let copy = canvas.read_element(&root)?;
+    assert!(plan_slot.lock().unwrap().is_none());
+    let remounted = canvas.clone().set_panel(0, 0, copy)?;
+    assert!(remounted.element_info(&children[1]).is_err());
+    let _ = remounted.render_for_picking()?;
     let child = child_slot.lock().unwrap().clone().unwrap();
     assert_eq!(child.size(), (20., 15.));
     assert_eq!(child.ink(), InkExtent::Bounds(Rect::new(0., 0., 12., 8.)?));

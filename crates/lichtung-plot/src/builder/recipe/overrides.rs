@@ -6585,7 +6585,7 @@ impl PortableSelector {
             ));
         }
         Ok(Self {
-            layer: match reference.layer_slot() {
+            layer: match reference.scientific_slot()? {
                 LayerSlot::Primary => LayerAddress::Primary,
                 LayerSlot::Added(s) => LayerAddress::AddedSlot(s),
             },

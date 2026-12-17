@@ -408,7 +408,7 @@ fn finish_selected_interior(
                     .original_facet
                     .as_ref(),
                 Some(context.operation),
-                Some(elements_draw::PickRefContext {
+                Some(crate::elements::ElementScope {
                     root: &ref_ctx.root,
                     ancestors: &ref_ctx.ancestors,
                     placement: &ref_ctx.placement,
@@ -462,7 +462,7 @@ fn finish_selected_interior(
                 .original_facet
                 .as_ref(),
             Some(context.operation),
-            Some(elements_draw::PickRefContext {
+            Some(crate::elements::ElementScope {
                 root: &ref_ctx.root,
                 ancestors: &ref_ctx.ancestors,
                 placement: &ref_ctx.placement,

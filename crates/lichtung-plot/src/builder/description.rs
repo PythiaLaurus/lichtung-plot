@@ -2207,7 +2207,7 @@ impl PlotDescription {
             use crate::elements::ops::{authored_declarations, path_text};
             for el in authored_declarations(&layer.elements).filter(|el| path_text::repeated(el)) {
                 if path_text::dependency(el)
-                    .is_some_and(|r| r.layer_slot() == crate::elements::LayerSlot::Primary)
+                    .is_some_and(|r| r.layer_slot() == Some(crate::elements::LayerSlot::Primary))
                 {
                     added_ids.remove(&el.id);
                     if path_text::label(layer).is_some() {
@@ -2509,7 +2509,7 @@ fn resolve_anchor_slot(
                     "order anchor ElementRef does not belong to this plot".into(),
                 ));
             }
-            Ok(reference.layer_slot())
+            reference.scientific_slot()
         }
     }
 }
