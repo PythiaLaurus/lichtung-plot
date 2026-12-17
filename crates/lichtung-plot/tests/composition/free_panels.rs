@@ -696,3 +696,74 @@ fn bound_layer_slot_does_not_hold_an_unrelated_free_panel() -> lichtung_plot::Re
     }
     Ok(())
 }
+
+#[test]
+fn scientific_placement_uses_one_live_domain_and_emits_each_original_row_once(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        data::SourceRows,
+        elements::{CustomElementCallback, CustomElementScope, GuideRangeEffect},
+        Layer,
+    };
+    use std::sync::{Arc, Mutex};
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
+    let layer = Layer::new([Element::custom(
+        CustomElementScope::Row,
+        CustomElementCallback::new(move |ctx| {
+            seen.lock().unwrap().push(ctx.source_rows[0]);
+            Ok(vec![Element::point_at(
+                ctx.x[0].unwrap(),
+                ctx.y[0].unwrap(),
+            )?])
+        }),
+    )])
+    .x(NumericValues::new("x", [1., 2., 3.]))?
+    .y(NumericValues::new("y", [1., 2., 3.]))?
+    .source_rows(SourceRows::new([17, 904, 4])?)?;
+    let panel = Canvas::free()
+        .size(850, 470)
+        .panel_placement(("trained", Pin::boxed(layer, (10., 10., 340., 300.))?))?;
+    let trained = panel.element_ref(ElementQuery::root())?;
+    let mark = panel.element_ref(ElementQuery::children(&trained))?;
+    let snapshot = panel.read_element(&mark)?;
+    let page = panel
+        .panel_at(
+            scatter().x_limits(0., 10.).y_limits(0., 10.),
+            ("plot", LayoutRect::pixels(400., 20., 400., 350.)?),
+        )?
+        .panel_placement((
+            "borrowed",
+            Pin::boxed(&snapshot, RectRef::plot_area("plot"))?,
+        ))?;
+    let borrowed = page.element_ref(ElementQuery::root().panel("borrowed".into()))?;
+    assert!(calls.lock().unwrap().is_empty());
+    let frame = page.render_for_picking()?;
+    let point = frame.project((2., 2.))?.unwrap();
+    let row = borrowed.row_id(904);
+    assert!(frame
+        .hit_test(point)?
+        .iter()
+        .any(|h| h.element().and_then(|e| e.reference()) == Some(&row)));
+    assert!(!frame.output().drawn_element(&row)?.is_empty());
+    assert!(!frame.output().drawn_element(&mark.row_id(904))?.is_empty());
+    frame.output().pixels()?;
+    assert_eq!(*calls.lock().unwrap(), [17, 904, 4, 17, 904, 4]);
+
+    let guide = Element::line_xy([15., 15.], [0., 1.])?
+        .transform(Transform2D::blend(
+            Transform2D::data(),
+            Transform2D::panel(),
+        )?)
+        .range_effect(GuideRangeEffect::Exclude);
+    let missing = Canvas::free()
+        .size(400, 350)
+        .panel_placement(Pin::boxed(guide, (0., 0., 300., 250.))?)?;
+    missing.element_ref(ElementQuery::root())?;
+    assert!(missing
+        .render()
+        .unwrap_err()
+        .to_string()
+        .contains("projection_from"));
+    Ok(())
+}

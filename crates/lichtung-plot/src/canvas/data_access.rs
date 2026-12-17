@@ -58,7 +58,7 @@ impl Canvas {
     ) -> Result<Option<PanelPath>> {
         use crate::plots::PlotKind;
         let mut unique = None;
-        self.walk_owners(|payload, _, _, declaring_steps| {
+        self.walk_owners(false, |payload, _, _, declaring_steps| {
             let Some(plot) = payload else {
                 return Ok(true);
             };
@@ -210,7 +210,7 @@ impl Canvas {
                     return Ok(ResolvedPanel::Element(source.tree(base, 0)));
                 }
             }
-            let Some(plot) = current.placements.plot(idx) else {
+            let Some(plot) = current.placements.declaration_host(idx) else {
                 if tail.is_empty() {
                     return Ok(ResolvedPanel::Empty);
                 }
@@ -294,7 +294,7 @@ impl Canvas {
         let mut placement = current
             .placements
             .plot_identity(leaf)
-            .expect("resolved Plot placement identity")
+            .ok_or_else(|| Error::Data("editing a scientific Placement is unsupported".into()))?
             .clone();
         let mut plot = current
             .placements
@@ -352,6 +352,7 @@ impl Canvas {
 
     fn walk_owners(
         &self,
+        include_placements: bool,
         mut visit: impl FnMut(
             Option<&PlotDescription>,
             &InstanceId,
@@ -383,7 +384,11 @@ impl Canvas {
             }
             let index = frame.next;
             frame.next += 1;
-            let plot = canvas.placements.plot(index);
+            let plot = if include_placements {
+                canvas.placements.declaration_host(index)
+            } else {
+                canvas.placements.plot(index)
+            };
             if plot.is_some() || canvas.placements.local_element(index).is_some() {
                 let identity = canvas
                     .placements
@@ -431,7 +436,7 @@ impl Canvas {
 
     fn unique_element_panel(&self) -> Result<Option<PanelPath>> {
         let mut panel = None;
-        self.walk_owners(|_, _, _, steps| {
+        self.walk_owners(true, |_, _, _, steps| {
             if panel.is_some() {
                 return Err(Error::Data(
                     "multiple independent panels; select an actual PanelPath".into(),
@@ -448,7 +453,7 @@ impl Canvas {
         let root_id = &self.placements.root_id;
         // Direct Element roots can own inputs. Ordinary Plot rails cannot.
         let layers = query.clone().role(crate::elements::ElementRole::Layer);
-        self.walk_owners(|payload, identity, ancestor_ids, declaring_steps| {
+        self.walk_owners(true, |payload, identity, ancestor_ids, declaring_steps| {
             let Some(plot) = payload else {
                 return Ok(true);
             };

@@ -112,8 +112,8 @@ pub(crate) fn extract_outline(
     };
     let mut transform = SpaceTransform::from_command(text, origin, space)?;
     if let (Some(placement), SpaceTransform::Page { origin, scale }) = (placement, &mut transform) {
-        origin.0 += placement.view.object.left();
-        origin.1 += placement.view.object.top();
+        origin.0 += placement.view.translation().0;
+        origin.1 += placement.view.translation().1;
         *scale = placement.view.scale();
     }
     let fonts = command

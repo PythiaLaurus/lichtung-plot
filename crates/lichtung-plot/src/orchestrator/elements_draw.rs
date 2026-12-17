@@ -8,6 +8,8 @@
 //! and `Element` declarations (`01` / `03` / `03a` / `04` / `27bk` / `27cb`).
 
 mod path_text;
+mod placement;
+pub(crate) use placement::{PanelCapture, StandaloneInput, StandaloneOutput};
 mod polyline;
 mod record;
 pub(crate) use polyline::Partitions as NativePartitions;
@@ -568,63 +570,88 @@ impl AuthoredElementsSnapshot {
     )]
     pub(crate) fn prepare_standalone_snapshot(
         domain: StandaloneDomain,
-        snapshot: crate::elements::ElementSnapshot,
+        input: StandaloneInput<'_>,
         projection_from: Option<&crate::layout::PanelPath>,
         axes: &crate::composition::ContentAxes,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<crate::layout::RootRequest>,
         parent_theme: Option<&crate::Theme>,
-    ) -> Result<crate::composition::FixedSource> {
+    ) -> Result<StandaloneOutput> {
         use crate::composition::FixedSource;
-        if let crate::elements::ElementSnapshot::Layer(ref layer) = snapshot {
-            if let crate::elements::LayerDeclaration::Primary(desc, _) = &layer.declaration {
-                if !desc.primary_visible_spec() {
-                    return Ok(FixedSource::Empty);
-                }
-                let resolved_panel = Self::resolve_content_provider(
+        use crate::elements::{ElementSnapshot, LayerDeclaration};
+        use std::borrow::Cow;
+
+        let (snapshot, mut capture) = match input {
+            StandaloneInput::Detached(snapshot) => (Some(*snapshot), None),
+            StandaloneInput::Mounted(capture) => (None, Some(capture)),
+        };
+        let host = capture.as_ref().map(|c| c.host);
+        let entry = host.map(|host| &host.added_layers_spec()[0]);
+        let primary = match &snapshot {
+            Some(ElementSnapshot::Layer(layer)) => match &layer.declaration {
+                LayerDeclaration::Primary(desc, _) => Some(desc),
+                _ => None,
+            },
+            _ => entry.and_then(|e| e.as_scientific()).map(|sci| &sci.source),
+        };
+        if let Some(desc) = primary {
+            if !desc.primary_visible_spec() {
+                return Ok(StandaloneOutput::Empty);
+            }
+            let resolved_panel = Self::resolve_content_provider(
                     projection_from,
                     axes,
                     base,
                     domain,
                     "read_element primary layer needs explicit projection_from on a multi-panel Output base",
                 )?;
-                if let Some(captured) = resolved_panel {
-                    let selected = captured.select_axes(axes.x.as_ref(), axes.y.as_ref())?;
-                    return prepare_standalone_projected_layer(
-                        desc,
-                        captured,
-                        &selected,
-                        parent_theme,
-                    );
-                }
-                let mut owned = crate::canvas::panel_host(snapshot, None)?;
-                if let Some(theme) = parent_theme {
-                    owned.payload_mut().default_theme = Some(Arc::new(theme.clone()));
-                }
-                if let Some(req) = constraint {
-                    owned.set_sizing_request(req);
-                }
-                let scene = crate::orchestrator::render_scene(
-                    crate::orchestrator::root::RootSource::Plot(&owned),
-                )?;
-                return Ok(FixedSource::frozen(crate::Output::new(scene)));
+            if let Some(captured) = resolved_panel {
+                let selected = captured.select_axes(axes.x.as_ref(), axes.y.as_ref())?;
+                return prepare_standalone_projected_layer(
+                    desc,
+                    captured,
+                    &selected,
+                    parent_theme,
+                    capture.as_mut(),
+                );
             }
+            let mut owned = match snapshot {
+                Some(snapshot) => crate::canvas::panel_host(snapshot, None)?,
+                None => host.expect("installed host").clone(),
+            };
+            if let Some(theme) = parent_theme {
+                owned.payload_mut().default_theme = Some(Arc::new(theme.clone()));
+            }
+            if let Some(req) = constraint {
+                owned.set_sizing_request(req);
+            }
+            if let Some(capture) = capture.as_mut() {
+                return super::lifecycle::place_trained_panel(&owned, capture);
+            }
+            let scene = crate::orchestrator::render_scene(
+                crate::orchestrator::root::RootSource::Plot(&owned),
+            )?;
+            return Ok(StandaloneOutput::Frozen(FixedSource::frozen(
+                crate::Output::new(scene),
+            )));
         }
-        let explicit_viewport: Option<crate::layout::Rect> = match &snapshot {
-            crate::elements::ElementSnapshot::Element(el) => el.viewport,
-            crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
-                crate::elements::LayerDeclaration::Authored(al) if al.elements.len() == 1 => {
-                    al.elements[0].viewport
-                }
-                _ => None,
-            },
+        let mut layer = match snapshot {
+            Some(snapshot) => Cow::Owned(snapshot.into_authored_layer()?),
+            None => Cow::Borrowed(
+                entry
+                    .and_then(|e| e.as_authored())
+                    .expect("installed authored layer"),
+            ),
         };
-        let mut layer = snapshot.into_authored_layer()?;
+        let explicit_viewport = match layer.elements.as_slice() {
+            [element] => element.viewport,
+            _ => None,
+        };
         for element in &layer.elements {
             element.visit_text(&mut crate::Text::validate_content)?;
         }
         if !layer.visible {
-            return Ok(FixedSource::Empty);
+            return Ok(StandaloneOutput::Empty);
         }
         let resolved_panel = Self::resolve_content_provider(
             projection_from,
@@ -646,7 +673,18 @@ impl AuthoredElementsSnapshot {
                     "scientific declaration needs a native panel projection; specify projection_from or supply trainable coordinates".into(),
                 ));
             }
-            let mut drawing = crate::Drawing::new().add(crate::Layer::from_authored(layer))?;
+            if let Some(capture) = capture.as_mut() {
+                let mut trained = capture.host.clone();
+                if let Some(theme) = parent_theme {
+                    trained.payload_mut().default_theme = Some(Arc::new(theme.clone()));
+                }
+                if let Some(req) = constraint {
+                    trained.set_sizing_request(req);
+                }
+                return super::lifecycle::place_trained_panel(&trained, capture);
+            }
+            let mut drawing =
+                crate::Drawing::new().add(crate::Layer::from_authored(layer.into_owned()))?;
             if let Some(t) = parent_theme {
                 drawing = drawing.theme(t.clone());
             }
@@ -657,7 +695,9 @@ impl AuthoredElementsSnapshot {
             let scene = crate::orchestrator::render_scene(
                 crate::orchestrator::root::RootSource::Plot(&desc),
             )?;
-            return Ok(FixedSource::frozen(crate::Output::new(scene)));
+            return Ok(StandaloneOutput::Frozen(FixedSource::frozen(
+                crate::Output::new(scene),
+            )));
         }
 
         let resolved_theme = match parent_theme {
@@ -673,12 +713,13 @@ impl AuthoredElementsSnapshot {
                 captured,
                 &selected,
                 &resolved_theme,
+                capture.as_mut(),
             );
         }
 
         // Standalone local top-down CSS geometry (bare Path2D/Element/Group/viewport).
         if layer.transform.is_none() {
-            layer.transform = Some(Transform2D::local());
+            layer.to_mut().transform = Some(Transform2D::local());
         }
         let (frame_w, frame_h) = explicit_viewport.map_or((1024.0, 1024.0), |vp| {
             (vp.width().max(1.0), vp.height().max(1.0))
@@ -687,11 +728,18 @@ impl AuthoredElementsSnapshot {
         let panel_clip = PixelRect::new(0.0, frame_w, 0.0, frame_h);
         // Disable Panel clip on bare local geometry unless author explicitly provided a path clip.
         if matches!(layer.clip, DataClip::Panel) {
-            layer.clip = DataClip::Visible;
+            layer.to_mut().clip = DataClip::Visible;
         }
         let viewport =
             explicit_viewport.map_or(StandaloneViewport::TightInk, StandaloneViewport::Explicit);
-        prepare_standalone_authored_layer(&layer, &frame, panel_clip, &resolved_theme, viewport)
+        prepare_standalone_authored_layer(
+            &layer,
+            &frame,
+            panel_clip,
+            &resolved_theme,
+            viewport,
+            capture.as_mut(),
+        )
     }
 
     /// Prepare one standalone local responsive `Element` group through the same
@@ -2300,13 +2348,14 @@ fn prepare_standalone_projected_layer(
     captured: &crate::elements::drawn::CapturedPanelProjection,
     selected: &crate::elements::projection::SelectedPanelAxes<'_>,
     parent_theme: Option<&crate::Theme>,
-) -> Result<crate::composition::FixedSource> {
+    capture: Option<&mut PanelCapture<'_>>,
+) -> Result<StandaloneOutput> {
     use crate::composition::FixedSource;
     let panel_box = captured.projection.0.panel_box();
     let width = panel_box.width();
     let height = panel_box.height();
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
-        return Ok(FixedSource::Empty);
+        return Ok(StandaloneOutput::Empty);
     }
     validate_projected_axis_domains(owned, selected)?;
     let local_projection = selected
@@ -2321,13 +2370,17 @@ fn prepare_standalone_projected_layer(
         None => crate::Theme::publication().resolve()?,
     };
     let sci = standalone_scientific_layer(owned, &local_projection);
+    let parent = capture.as_ref().map(|c| c.parent);
     let (frozen, _, _) = crate::layout::kernel::plan_root_with_options(
         crate::layout::RootRequest::ExactSize(size),
         false,
         false,
         |prepared_stage| {
             let text = crate::text::TextService::default();
-            let operation = prepared_stage.operation();
+            let mut operation = prepared_stage.operation();
+            if let Some(parent) = parent {
+                operation.pick_collector.clone_from(&parent.pick_collector);
+            }
             let appearance = crate::orchestrator::scientific_overlay::resolve_overlay_appearance(
                 &sci,
                 &host_appearance,
@@ -2403,12 +2456,24 @@ fn prepare_standalone_projected_layer(
             let _ = &prepared.census;
             let StandaloneScientificPlan { draw } = plan;
             let Some(draw) = draw else {
-                return Ok(FixedSource::Empty);
+                return Ok(StandaloneOutput::Empty);
             };
             size.dimensions()?;
             let verifier = crate::font::canonical::SealedTextVerifier::new(
                 prepared.text.prepared_font_environment()?,
             );
+            if let Some(capture) = capture {
+                let mut draw = draw;
+                draw.mount(capture, &prepared.operation);
+                return capture.complete(
+                    &prepared.operation,
+                    Some(&verifier),
+                    crate::layout::Rect::new(0., 0., width, height)?,
+                    (0., 0.),
+                    height,
+                    |backend| draw.draw(backend, None),
+                );
+            }
             let fonts = Some(verifier.retain_fonts().map_err(Error::from)?);
             let mut backend = crate::render::svg_backend::SvgBackend::in_memory_with_frozen_fonts(
                 width, height, fonts,
@@ -2422,7 +2487,9 @@ fn prepare_standalone_projected_layer(
                 "standalone scientific layer",
             )?;
             let scene = crate::scene::RenderedScene::new(size, backend.into_output())?;
-            Ok(FixedSource::frozen(crate::Output::new(scene)))
+            Ok(StandaloneOutput::Frozen(FixedSource::frozen(
+                crate::Output::new(scene),
+            )))
         },
     )?;
     Ok(frozen.plan().clone())
@@ -2439,7 +2506,8 @@ fn prepare_standalone_authored_projected_layer(
     captured: &crate::elements::drawn::CapturedPanelProjection,
     selected: &crate::elements::projection::SelectedPanelAxes<'_>,
     resolved_theme: &ResolvedTheme,
-) -> Result<crate::composition::FixedSource> {
+    capture: Option<&mut PanelCapture<'_>>,
+) -> Result<StandaloneOutput> {
     use crate::elements::projection::CapturedSecondaryProjection;
     let projection = &captured.projection.0;
     let mut temporal_axes = std::collections::HashMap::new();
@@ -2547,6 +2615,7 @@ fn prepare_standalone_authored_projected_layer(
         panel_clip,
         resolved_theme,
         StandaloneViewport::BorrowedPanel(panel_clip),
+        capture,
     )
 }
 impl PreparedStandaloneContent {
@@ -2586,12 +2655,13 @@ fn prepare_standalone_authored_layer(
     panel_clip: PixelRect,
     resolved_theme: &ResolvedTheme,
     viewport: StandaloneViewport,
-) -> Result<crate::composition::FixedSource> {
+    capture: Option<&mut PanelCapture<'_>>,
+) -> Result<StandaloneOutput> {
     use crate::composition::FixedSource;
     match viewport {
         StandaloneViewport::BorrowedPanel(clip) => {
             if (clip.x1 - clip.x0) <= 0.0 || (clip.y1 - clip.y0) <= 0.0 {
-                return Ok(FixedSource::Empty);
+                return Ok(StandaloneOutput::Empty);
             }
         }
         StandaloneViewport::Explicit(vp) => {
@@ -2600,7 +2670,7 @@ fn prepare_standalone_authored_layer(
                 || vp.width() <= 0.0
                 || vp.height() <= 0.0
             {
-                return Ok(FixedSource::Empty);
+                return Ok(StandaloneOutput::Empty);
             }
         }
         StandaloneViewport::TightInk => {}
@@ -2609,13 +2679,19 @@ fn prepare_standalone_authored_layer(
     let root_size = crate::layout::RootSize::css(frame.figure_width, frame.figure_height);
     let request_size = crate::layout::RootRequest::ExactSize(root_size);
     let scope = fit::FitScope::root();
+    let mounted = capture
+        .as_ref()
+        .map(|c| (c.host, c.owner.clone(), c.parent));
     let (frozen, _, _) = crate::layout::kernel::plan_root_with_options(
         request_size,
         false,
         false,
         |prepared_stage| {
             let text = crate::text::TextService::default();
-            let operation = prepared_stage.operation();
+            let mut operation = prepared_stage.operation();
+            if let Some((_, _, parent)) = &mounted {
+                operation.pick_collector.clone_from(&parent.pick_collector);
+            }
             let mut requirements = Vec::new();
             let body_address = crate::layout::ComponentAddress::root()
                 .child(crate::layout::AddressRole::SpecializedInterior, 0)?;
@@ -2652,18 +2728,31 @@ fn prepare_standalone_authored_layer(
             size.dimensions()?;
             let request = TextRequestContext::new(resolved_theme, &prepared.text);
             let mut ops = Vec::new();
-            emit_authored_layer(
-                layer,
-                None,
-                frame,
-                panel_clip,
-                resolved_theme,
-                &request,
-                &scope,
-                None,
-                Some(&prepared.operation),
-                &mut ops,
-            )?;
+            if let Some((host, owner, _)) = &mounted {
+                placement::emit(
+                    host,
+                    owner,
+                    layer,
+                    frame,
+                    panel_clip,
+                    &request,
+                    &prepared.operation,
+                    &mut ops,
+                )?;
+            } else {
+                emit_authored_layer(
+                    layer,
+                    None,
+                    frame,
+                    panel_clip,
+                    resolved_theme,
+                    &request,
+                    &scope,
+                    None,
+                    Some(&prepared.operation),
+                    &mut ops,
+                )?;
+            }
             Ok(crate::layout::MeasuredLayout::new(size, ops))
         },
         |prepared, size, ops, _final_stage| {
@@ -2679,7 +2768,7 @@ fn prepare_standalone_authored_layer(
                     )?
                     .is_none()
                     {
-                        return Ok(FixedSource::Empty);
+                        return Ok(StandaloneOutput::Empty);
                     }
                     (
                         (clip.x0, frame.figure_height - clip.y1),
@@ -2699,12 +2788,34 @@ fn prepare_standalone_authored_layer(
                         sealed_fonts.as_deref(),
                     )?
                     else {
-                        return Ok(FixedSource::Empty);
+                        return Ok(StandaloneOutput::Empty);
                     };
                     let origin = (bounds.left(), bounds.top());
                     (origin, (bounds.width(), bounds.height()), origin)
                 }
             };
+            if let Some(capture) = capture {
+                let verifier = prepared
+                    .census
+                    .as_ref()
+                    .map(|_| {
+                        prepared
+                            .text
+                            .prepared_font_environment()
+                            .map(crate::font::canonical::SealedTextVerifier::new)
+                    })
+                    .transpose()?;
+                let local =
+                    crate::layout::Rect::new(origin_css.0, origin_css.1, out_size.0, out_size.1)?;
+                return capture.complete(
+                    &prepared.operation,
+                    verifier.as_ref(),
+                    local,
+                    local_origin,
+                    frame.figure_height,
+                    |backend| replay_draw_ops(&ops, backend),
+                );
+            }
             let out = crate::elements::drawn::render_ops_to_output(
                 &ops,
                 origin_css,
@@ -2712,7 +2823,9 @@ fn prepare_standalone_authored_layer(
                 frame.figure_height,
                 sealed_fonts.as_ref(),
             )?;
-            Ok(FixedSource::frozen_with_local_origin(out, local_origin))
+            Ok(StandaloneOutput::Frozen(
+                FixedSource::frozen_with_local_origin(out, local_origin),
+            ))
         },
     )?;
     Ok(frozen.plan().clone())

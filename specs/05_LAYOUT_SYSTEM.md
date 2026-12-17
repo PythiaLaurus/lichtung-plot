@@ -2668,7 +2668,24 @@ removals retire superseded holders after committing the native edit; row
 overrides preserve the underlying mapping. Frozen outputs retain only
 callbacks for transforms present in their projections.
 
-Editable Canvas placements of local `Element` content also retain this tree.
+Canvas placements (`at`, `boxed` and `in_slot`) retain the supplied scientific
+`Layer` or `Element` as the actual panel declaration. The canonical free-panel
+path selects it before layout, including its children, input roles and original
+source rows. No training layer appears in the tree. All these references have
+`ElementAttachment::Panel` and no `LayerSlot`.
+
+Installation preserves the declaration's original domain policy. Independent
+layers train under their assigned constraints, or at natural size for explicit
+object-fit. A borrowed projection uses the selected provider's original plot
+rectangle and axes. A placement does not add a projection supplier to its
+enclosing Canvas. Provider errors remain preparation errors. Once the target
+is resolved, the selected plan paints in its reserved position. The same
+viewport and inherited clips apply to picking, text metrics and outlines,
+and frozen fragments, including layer-level row selections. Live references
+use the installed occurrence; a placed reference or frozen fragment creates
+no declaration of its own.
+
+Editable Canvas placements of local `Element` content also retain their tree.
 `Canvas::elements` and `element_ref` select the root at the canonical panel
 anchor or its name; `ElementQuery::children` returns only immediate layer or
 group children, including hidden declarations. `ElementInfo` reports
@@ -3227,7 +3244,8 @@ its existing target and options. Content replacement resolves the destination
 before conversion: a LayoutRect hosts `PanelContent`, while at/box/slot items
 take a native `CompositionSource`. In particular, scientific `Element`, `Layer`
 and `ElementSnapshot` declarations retain their kind, external projection
-supplier and selected axes without being hosted in an intermediate Drawing.
+supplier and selected axes. The private training host is not a placed Drawing
+and cannot change which domain or allocation the source uses.
 Incompatible retained options (such as `projection_from` on a fixed image)
 reject before commit without executing callbacks. Each replacement assigns a
 new mount identity so old content references fail while frozen outputs remain

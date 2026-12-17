@@ -19,7 +19,7 @@ mod text;
 pub use composite::{compose, ComposeOptions, Composite};
 pub(crate) use composite::{FrozenBase, FrozenComposition, FrozenPlacement};
 pub(crate) use placement::{
-    project_placement_point, ClippedView, NativeViewport, PlotFloatingOccurrence,
+    project_placement_point, ClippedView, NativeTarget, NativeViewport, PlotFloatingOccurrence,
 };
 pub use placement::{CompositionSource, Placement, ProjectionFrom};
 pub use plan::CompositionPlan;

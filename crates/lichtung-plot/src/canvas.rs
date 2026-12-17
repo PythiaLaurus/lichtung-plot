@@ -5935,7 +5935,32 @@ impl Canvas {
                     &fallback
                 }
             };
-            if let Some(element) = placement.local_source() {
+            if placement.scientific_host().is_some() {
+                let occurrence = crate::elements::OccurrenceIdentity {
+                    root: scope.canvas_root_id().clone(),
+                    ancestors: scope.ancestors().clone(),
+                    placement: self
+                        .placements
+                        .owner_identity(index)
+                        .expect("placement owner")
+                        .clone(),
+                    declaring_panel: owner.clone(),
+                };
+                let Some(frame) = placement.place_scientific(
+                    occurrence,
+                    scope.operation(),
+                    parent_theme,
+                    resolve,
+                    &base,
+                    raw_origin,
+                    backend,
+                    token,
+                )?
+                else {
+                    return Ok(None);
+                };
+                (LayoutRole::Panel, frame, None)
+            } else if let Some(element) = placement.local_source() {
                 let frame = element.place(
                     placement,
                     scope,
@@ -9130,7 +9155,9 @@ impl Canvas {
                 if let Some(placement) = self.placements.free_owners()[order].placement() {
                     let role = if let Some((panel, _)) = scope.guide_panel(index) {
                         panel.paint_role()
-                    } else if placement.local_source().is_some() {
+                    } else if placement.local_source().is_some()
+                        || placement.scientific_host().is_some()
+                    {
                         PaintRole::Annotation
                     } else if placement.paints_frozen() {
                         PaintRole::FrozenPanel

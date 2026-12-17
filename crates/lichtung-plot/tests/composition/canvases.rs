@@ -1950,3 +1950,164 @@ fn direct_root_replacement_keeps_the_mount_name_not_the_donor_name() -> lichtung
     );
     Ok(())
 }
+
+#[test]
+fn scientific_placement_binds_real_rows_and_freezes_the_selected_view() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        composition::{ObjectFit, Placement},
+        data::SourceRows,
+        elements::{ElementAttachment, ElementQuery, LayerSlot},
+        layout::PanelOrder,
+        Layer,
+    };
+    let layer = Layer::new([Element::point(), Element::text("").name("caption")?])
+        .name("obs")?
+        .x(NumericValues::new("x", [1., 2., 3.]))?
+        .y(NumericValues::new("y", [2., 3., 5.]))?
+        .text(CategoryValues::new("labels", ["a", "b", "c"])?)?
+        .source_rows(SourceRows::new([3, 904, 2])?)?;
+    let child = Canvas::grid(1, 1)?
+        .reserve(0, 0, (360., 240.))?
+        .panel_placement(("data", Placement::in_slot(&layer, 0, 0)?))?;
+    let root = child.element_ref("obs")?;
+    assert!(child.elements(LayerSlot::Added(0).into())?.is_empty());
+    let text = child.element_ref(ElementQuery::children(&root).name("caption"))?;
+    assert_eq!(child.element_info(&text)?.parent(), Some(&root));
+    let caption = child.read_element(&text)?;
+    let child = child.panel_placement((
+        "label",
+        Placement::at(&caption, (30., 24.))?.size(250., 190.),
+    ))?;
+    let page = Canvas::grid(1, 2)?
+        .size(1100, 480)
+        .panel(0, 0, &child)?
+        .panel(0, 1, &child)?;
+    let frame = page.render_for_picking()?;
+    let out = frame.output();
+    let svg = out.encode(lichtung_plot::output::Format::svg().preserve_text(true))?;
+    assert_unique_svg_ids(std::str::from_utf8(&svg).unwrap());
+    for column in 0..2 {
+        for name in ["data", "label"] {
+            let panel = PanelPath::from((0, column)).panel_named(name);
+            let head = page.element_ref(ElementQuery::root().panel(panel.clone()))?;
+            let leaf = if name == "data" {
+                assert!(page.read_element(&head)?.get_layer().is_some());
+                page.element_ref(ElementQuery::children(&head).name("caption"))?
+            } else {
+                assert!(page.read_element(&head)?.get_element().is_some());
+                assert!(page.element_info(&head)?.parent().is_none());
+                head.clone()
+            };
+            assert_eq!(
+                page.element_info(&leaf)?.attachment(),
+                ElementAttachment::Panel
+            );
+            assert_eq!(leaf.layer_slot(), None);
+            let row = leaf.row_id(904);
+            assert!(frame.elements().iter().any(|p| p.reference() == Some(&row)));
+            let bounds = out.drawn_element(&row)?.ink_bounds().unwrap();
+            let ink = out.text_metrics(&row)?.page_ink_bounds().unwrap();
+            assert!((ink.left() - bounds.left()).abs() < 0.1);
+            assert!(!out.text_outline(&row)?.is_empty());
+            let slot = out.layout_report()?.rect(&RectRef::panel(panel))?;
+            assert!(
+                ink.left() >= slot.left() && ink.left() + ink.width() <= slot.left() + slot.width()
+            );
+            assert_eq!(out.drawn_element(&head)?.layer_slot(), None);
+        }
+    }
+    let row = child
+        .element_ref(ElementQuery::root().panel("label".into()))?
+        .row_id(904);
+    let live = child
+        .clone()
+        .panel_placement(("copy", Placement::at(&row, (0., 0.))?))?
+        .move_free_panels(["copy"], PanelOrder::Below)?;
+    assert!(live.clone().remove_free_panels(["label"]).is_err());
+    let piece = live.render()?.drawn_element(&row)?;
+    let replaced = child.replace_free_panel("label", &caption)?;
+    assert!(replaced.element_info(&row).is_err());
+    assert!(replaced.render()?.drawn_element(&row).is_err());
+    let frozen = Canvas::free()
+        .size(400, 300)
+        .panel_placement(Placement::boxed(&piece, (50., 30., 230., 115.))?.fit(ObjectFit::Fill))?;
+    assert!(frozen.elements(ElementQuery::root())?.is_empty());
+    assert!(frozen.render_for_picking()?.elements().is_empty());
+    Ok(())
+}
+
+#[test]
+fn scientific_placement_reuses_the_selected_provider_and_original_primary_rows(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::{ObjectFit, Placement},
+        data::SourceRows,
+        elements::{ElementQuery, ElementRole, LayerSlot},
+        Layer,
+    };
+    let plot = Plot::scatter(
+        NumericValues::new("x", [1., 2., 3.]),
+        NumericValues::new("y", [2., 4., 8.]),
+    )
+    .x_reversed(true)
+    .source_rows(SourceRows::new([10, 904, 90])?);
+    let primary = plot.read_element(&plot.element_ref(LayerSlot::Primary)?)?;
+    let provider = plot.clone().size(600, 440).render()?;
+    let layer = Layer::new([Element::point(), Element::text("")])
+        .text(CategoryValues::new("labels", ["M"])?)?
+        .x(NumericValues::new("x", [2.]))?
+        .y(NumericValues::new("y", [4.]))?
+        .source_rows(SourceRows::new([904])?)?;
+    let mut page = Canvas::free().size(950, 650);
+    for (name, source, x) in [("borrowed", &primary, 30.), ("trained", &primary, 455.)] {
+        let mut pin = Placement::boxed(source, (x, 19., 380., 290.))?.fit(ObjectFit::Fill);
+        if name == "borrowed" {
+            pin = pin.projection_from((&provider, PanelPath::root()));
+        }
+        page = page.panel_placement((name, pin))?;
+    }
+    page = page.panel_placement((
+        "authored",
+        Placement::boxed(&layer, (100., 340., 600., 220.))?
+            .projection_from((&provider, PanelPath::root()))
+            .fit(ObjectFit::Fill),
+    ))?;
+    let frame = page.render_for_picking()?;
+    let out = frame.output();
+    for name in ["borrowed", "trained", "authored"] {
+        let root = page.element_ref(ElementQuery::root().panel(name.into()))?;
+        let point = page
+            .element_ref(ElementQuery::children(&root).role(ElementRole::Point))?
+            .row_id(904);
+        let mark = out.drawn_element(&point)?.ink_bounds().unwrap();
+        if name != "authored" {
+            assert_eq!(
+                out.drawn_element(&root.row_id(904))?.ink_bounds(),
+                Some(mark)
+            );
+        }
+        let center = (
+            mark.left() + mark.width() / 2.,
+            mark.top() + mark.height() / 2.,
+        );
+        let hits = frame.hit_test(center)?;
+        assert!(
+            hits.iter().any(|hit| hit.layer_slot().is_none()
+                && hit.element().and_then(|e| e.reference()) == Some(&point)),
+            "{name} {center:?}"
+        );
+        assert_eq!(out.drawn_element(&root)?.layer_slot(), None);
+        if name == "authored" {
+            let text = page
+                .element_ref(ElementQuery::children(&root).role(ElementRole::Text))?
+                .row_id(904);
+            let ink = out.text_metrics(&text)?.page_ink_bounds().unwrap();
+            assert!(
+                (ink.left() - out.drawn_element(&text)?.ink_bounds().unwrap().left()).abs() < 0.1
+            );
+            assert!(!out.text_outline(&text)?.is_empty());
+        }
+    }
+    Ok(())
+}

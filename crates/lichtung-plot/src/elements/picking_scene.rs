@@ -2357,7 +2357,8 @@ impl Backend for PickSceneBuilder {
 
     fn begin_native_view(&mut self, view: crate::composition::NativeViewport) -> Result<()> {
         let (sx, sy) = view.scale();
-        let transform = kurbo::Affine::new([sx, 0., 0., sy, view.object.left(), view.object.top()]);
+        let (dx, dy) = view.translation();
+        let transform = kurbo::Affine::new([sx, 0., 0., sy, dx, dy]);
         self.push_group(
             OpenGroupKind::Viewport(transform),
             PickGroup {
