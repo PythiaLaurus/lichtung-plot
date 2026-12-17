@@ -8,7 +8,6 @@ use crate::elements::picking::PickCollector;
 use crate::guides::{AxisTickHit, GuideHit};
 use crate::layout::panel::UnlabelledOperands;
 use crate::layout::PanelPath;
-use crate::numeric::context::Identity;
 use crate::numeric::set::FormattedSet;
 use crate::{Error, Result};
 
@@ -79,38 +78,6 @@ impl AxisTickPickData {
     }
 }
 
-pub(super) fn unlabelled_from_set(set: &FormattedSet) -> Result<UnlabelledOperands> {
-    let operands = crate::data::source::collect_source(set.members.iter().cloned().map(Ok))?;
-    let has_explicit = set.context.as_deref().is_some_and(|ctx| {
-        ctx.values
-            .iter()
-            .enumerate()
-            .any(|(i, value)| matches!(value.identity, Identity::Tick(_, idx) if idx != i))
-    });
-    let source_indices = if has_explicit {
-        Some(crate::data::source::collect_source(
-            (0..operands.len()).map(|i| Ok(source_index_from_set(set, i))),
-        )?)
-    } else {
-        None
-    };
-    Ok(UnlabelledOperands {
-        operands,
-        source_indices,
-    })
-}
-
-pub(super) fn try_copy_unlabelled(source: &UnlabelledOperands) -> Result<UnlabelledOperands> {
-    Ok(UnlabelledOperands {
-        operands: crate::data::source::collect_source(source.operands.iter().cloned().map(Ok))?,
-        source_indices: source
-            .source_indices
-            .as_deref()
-            .map(|indices| crate::data::source::collect_source(indices.iter().copied().map(Ok)))
-            .transpose()?,
-    })
-}
-
 /// Registers guide pick owners for drawn independent axis ticks during final scene capture.
 pub(in crate::layout::panel::axis_frame_grid) struct TickOwnerEmitter<'a> {
     panel: &'a PanelPath,
@@ -172,7 +139,7 @@ impl<'a> TickOwnerEmitter<'a> {
             let operand = set.members.get(index).cloned().ok_or_else(|| {
                 Error::Render("independent numeric tick operand metadata mismatch".into())
             })?;
-            let source_index = source_index_from_set(set, index);
+            let source_index = set.tick_source_index(index, index);
             AxisTickHit::from_operand(self.axis.clone(), false, source_index, operand)?
         } else {
             let position = plan
@@ -214,7 +181,7 @@ impl<'a> TickOwnerEmitter<'a> {
             let operand = set.members.get(index).cloned().ok_or_else(|| {
                 Error::Render("independent minor tick operand metadata mismatch".into())
             })?;
-            let source_index = source_index_from_set(set, index);
+            let source_index = set.tick_source_index(index, index);
             AxisTickHit::from_operand(self.axis.clone(), true, source_index, operand)?
         } else {
             let position = *self.data.minor_positions.get(index).ok_or_else(|| {
@@ -242,15 +209,4 @@ impl<'a> TickOwnerEmitter<'a> {
             .map_err(|_| Error::Render("axis tick pick collector synchronization failed".into()))?
             .register_guide_owner(self.panel, GuideHit::AxisTick(hit))
     }
-}
-
-fn source_index_from_set(set: &FormattedSet, fallback: usize) -> usize {
-    set.context
-        .as_deref()
-        .and_then(|ctx| ctx.values.get(fallback))
-        .and_then(|value| match value.identity {
-            Identity::Tick(_, index) => Some(index),
-            _ => None,
-        })
-        .unwrap_or(fallback)
 }

@@ -607,7 +607,7 @@ impl AxisSource {
         )
     }
 
-    /// Re-measure one finalized borrowed primary axis on the destination span
+    /// Re-measure one finalized borrowed axis on the destination span
     /// from frozen ticks, labels, explanations and pre-evaluated scale state.
     pub(crate) fn measure_borrowed_frozen(
         &self,
@@ -615,7 +615,6 @@ impl AxisSource {
         source: &crate::layout::panel::FrozenAxis,
         theme: &TextRequestContext<'_, '_>,
         operation: &crate::font::canonical::OperationContext,
-        capture: Option<&crate::layout::panel::BorrowedAxisSource>,
         scope: &FitScope,
     ) -> std::result::Result<Option<AxisPanelPlan>, PlanError> {
         crate::operation::checkpoint()?;
@@ -628,7 +627,7 @@ impl AxisSource {
         );
         let horizontal = self.side.is_horizontal();
         let side = self.orientation();
-        let reference = if horizontal { AxisRef::X } else { AxisRef::Y };
+        let reference = self.borrowed_ref().expect("borrowed axis").axis.clone();
         let projection = Projection::from_borrowed_mapping_with_categories(
             horizontal,
             panel,
@@ -639,12 +638,12 @@ impl AxisSource {
             BorrowedBuild {
                 axis: &source.axis,
                 panel,
-                capture,
+                capture: source.operands.as_deref(),
                 major_scaled: source.major_scaled.as_deref(),
                 minor_scaled: source.minor_scaled.as_deref(),
                 nonlinear: source.nonlinear,
                 side,
-                capture_picking: capture.is_some(),
+                capture_picking: operation.pick_collector.is_some(),
             },
             theme,
         )?;
@@ -670,7 +669,6 @@ impl AxisSource {
 
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
         reason = "consumes the supplier Plot's frozen secondary axis on the destination panel span"
     )]
     pub(crate) fn measure_borrowed_secondary(
@@ -701,7 +699,7 @@ impl AxisSource {
                 Error::Render("borrowed secondary axis source was not captured".into())
             })?;
         let source = &captured.frozen;
-        if !source.axis.visible {
+        if !source.visible {
             return Ok(None);
         }
         let horizontal = self.side.is_horizontal();
@@ -709,72 +707,18 @@ impl AxisSource {
         let capture_picking = operation.pick_collector.is_some();
         let built = self.build_borrowed_axis(
             BorrowedBuild {
-                axis: &source.axis.axis,
+                axis: &source.axis,
                 panel,
-                capture: None,
+                capture: source.operands.as_deref(),
                 major_scaled: None,
-                minor_scaled: source.axis.minor_scaled.as_deref(),
+                minor_scaled: source.minor_scaled.as_deref(),
                 nonlinear: false,
                 side,
-                capture_picking: false,
+                capture_picking,
             },
             theme,
         )?;
-        let tick_picking = if capture_picking {
-            let picking = source.picking.as_ref();
-            let temporal_major = if source.axis.axis.ticks.is_empty() {
-                None
-            } else {
-                picking
-                    .and_then(|picking| picking.temporal_major.as_deref())
-                    .map(|values| {
-                        crate::data::source::collect_source(values.iter().cloned().map(Ok))
-                    })
-                    .transpose()?
-            };
-            let temporal_source_indices = if temporal_major.is_some() {
-                picking
-                    .and_then(|picking| picking.temporal_source_indices.as_deref())
-                    .map(|indices| {
-                        crate::data::source::collect_source(indices.iter().copied().map(Ok))
-                    })
-                    .transpose()?
-            } else {
-                None
-            };
-            let unlabelled_major = if !source.axis.axis.ticks.is_empty() && temporal_major.is_none()
-            {
-                picking
-                    .and_then(|picking| picking.major_operands.as_ref())
-                    .map(picking::try_copy_unlabelled)
-                    .transpose()?
-            } else {
-                None
-            };
-            let unlabelled_minor = if source.axis.axis.minor_ticks.is_empty() {
-                None
-            } else {
-                picking
-                    .and_then(|picking| picking.minor_operands.as_ref())
-                    .map(picking::try_copy_unlabelled)
-                    .transpose()?
-            };
-            picking::AxisTickPickData::capture(
-                true,
-                temporal_major,
-                temporal_source_indices,
-                None,
-                unlabelled_major,
-                unlabelled_minor,
-                &built.axis.minor_ticks,
-                built.axis.minor_numeric.as_deref(),
-                None,
-            )?
-        } else {
-            None
-        };
-        let projection =
-            Projection::from_borrowed_mapping(horizontal, panel, &source.axis.mapping)?;
+        let projection = Projection::from_borrowed_mapping(horizontal, panel, &source.mapping)?;
         self.freeze_panel_plan(
             panel,
             &projection,
@@ -782,7 +726,7 @@ impl AxisSource {
             reference.clone(),
             &built.axis,
             built.minor_scaled,
-            tick_picking,
+            built.tick_picking,
             theme,
             operation,
             owner,
@@ -1185,6 +1129,14 @@ fn borrowed_pick_data(
     } else {
         None
     };
+    let temporal_source_indices = if temporal_major.is_some() {
+        source_capture
+            .and_then(|capture| capture.temporal_source_indices.as_deref())
+            .map(|indices| crate::data::source::collect_source(indices.iter().copied().map(Ok)))
+            .transpose()?
+    } else {
+        None
+    };
     let category_keys = if capture_picking {
         source_capture.and_then(|capture| capture.category_keys.as_deref())
     } else {
@@ -1193,7 +1145,7 @@ fn borrowed_pick_data(
     picking::AxisTickPickData::capture(
         capture_picking,
         temporal_major,
-        None,
+        temporal_source_indices,
         category_keys,
         unlabelled_major,
         unlabelled_minor,
@@ -1265,31 +1217,46 @@ fn borrowed_major_payload(
             })
         },
     ))?;
-    let has_major = !ticks.is_empty();
-    if major_labels && has_major {
-        let numeric = source_axis.numeric.clone();
-        let unlabelled = if capture_picking && numeric.is_none() {
-            source_capture
-                .and_then(|pick| pick.unlabelled_major.as_ref())
-                .map(picking::try_copy_unlabelled)
-                .transpose()?
-        } else {
-            None
-        };
-        return Ok((ticks, numeric, unlabelled));
-    }
-    let unlabelled = if capture_picking && has_major {
-        match source_axis.numeric.as_deref() {
-            Some(set) => Some(picking::unlabelled_from_set(set)?),
-            None => source_capture
-                .and_then(|pick| pick.unlabelled_major.as_ref())
-                .map(picking::try_copy_unlabelled)
-                .transpose()?,
-        }
+    let set = source_axis.numeric.as_ref();
+    let labelled = major_labels && !ticks.is_empty();
+    let unlabelled = if capture_picking && !ticks.is_empty() {
+        borrowed_operands(
+            source_capture.and_then(|source| source.unlabelled_major.as_ref()),
+            source_capture.and_then(|source| source.major_source_indices.as_deref()),
+            set.map(AsRef::as_ref),
+            labelled,
+        )?
     } else {
         None
     };
-    Ok((ticks, None, unlabelled))
+    Ok((
+        ticks,
+        if labelled { set.cloned() } else { None },
+        unlabelled,
+    ))
+}
+
+/// Prefer supplier-filtered operands. Detached formatted sets lack their
+/// original callback context, so restore sparse slots even with visible labels.
+fn borrowed_operands(
+    retained: Option<&crate::layout::panel::UnlabelledOperands>,
+    slots: Option<&[usize]>,
+    set: Option<&crate::numeric::set::FormattedSet>,
+    labelled: bool,
+) -> Result<Option<crate::layout::panel::UnlabelledOperands>> {
+    if let Some(retained) = retained {
+        return retained.try_copy().map(Some);
+    }
+    let Some(set) = set.filter(|_| !labelled || slots.is_some()) else {
+        return Ok(None);
+    };
+    let mut values = crate::layout::panel::UnlabelledOperands::from_set(set)?;
+    if let Some(slots) = slots {
+        values.source_indices = Some(crate::data::source::collect_source(
+            slots.iter().copied().map(Ok),
+        )?);
+    }
+    Ok(Some(values))
 }
 
 fn borrowed_minor_payload(
@@ -1311,34 +1278,33 @@ fn borrowed_minor_payload(
             };
             Ok(crate::layout::AxisTick::new(tick.position, label))
         }))?;
-    let has_minor = !minor_ticks.is_empty();
-    let copy_slots = || {
-        source_capture
-            .and_then(|pick| pick.minor_source_indices.as_deref())
-            .map(|indices| crate::data::source::collect_source(indices.iter().copied().map(Ok)))
-            .transpose()
-    };
-    if labels && has_minor {
-        let minor_numeric = source_axis.minor_numeric.clone();
-        let minor_slots = if capture_picking && minor_numeric.is_none() {
-            copy_slots()?
+    let set = source_axis.minor_numeric.as_ref();
+    let labelled = labels && !minor_ticks.is_empty();
+    let (unlabelled, slots) = if capture_picking && !minor_ticks.is_empty() {
+        let slots = source_capture.and_then(|source| source.minor_source_indices.as_deref());
+        let operands = borrowed_operands(
+            source_capture.and_then(|source| source.unlabelled_minor.as_ref()),
+            slots,
+            set.map(AsRef::as_ref),
+            labelled,
+        )?;
+        let indices = if operands.is_none() {
+            slots
+                .map(|indices| crate::data::source::collect_source(indices.iter().copied().map(Ok)))
+                .transpose()?
         } else {
             None
         };
-        return Ok((minor_ticks, minor_numeric, None, minor_slots));
-    }
-    if capture_picking && has_minor {
-        if let Some(set) = source_axis.minor_numeric.as_deref() {
-            return Ok((
-                minor_ticks,
-                None,
-                Some(picking::unlabelled_from_set(set)?),
-                None,
-            ));
-        }
-        return Ok((minor_ticks, None, None, copy_slots()?));
-    }
-    Ok((minor_ticks, None, None, None))
+        (operands, indices)
+    } else {
+        (None, None)
+    };
+    Ok((
+        minor_ticks,
+        if labelled { set.cloned() } else { None },
+        unlabelled,
+        slots,
+    ))
 }
 
 #[expect(

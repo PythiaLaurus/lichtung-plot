@@ -7,10 +7,10 @@ use crate::coordinates::time::PreparedTemporalAxis;
 use crate::coordinates::{
     AxisInterval, AxisRef, AxisScale, DataCoordinate, ProjectionTransformId, UnitTransform,
 };
-use crate::data::source::{reserve_source, source_arc};
+use crate::data::source::{collect_source, reserve_source, source_arc};
 use crate::data::RawKey;
 use crate::elements::drawn::{CapturedPanelProjection, PanelAxisKind};
-use crate::layout::panel::{BorrowedAxisMapping, FrozenSecondaryAxis};
+use crate::layout::panel::{BorrowedAxisMapping, FrozenAxis};
 use crate::layout::{FrozenProjectionAxis, Layout, Projection};
 use crate::orchestrator::registration::{FamilyRef, PlotRegistration};
 use crate::plots::bar_data::BarMode;
@@ -22,7 +22,7 @@ use crate::{Error, Result};
 pub(crate) struct CapturedSecondaryAxis {
     pub(crate) axis: AxisRef,
     pub(crate) projection: CapturedSecondaryProjection,
-    pub(crate) frozen: FrozenSecondaryAxis,
+    pub(crate) frozen: FrozenAxis,
     pub(crate) borrowable: bool,
 }
 
@@ -353,6 +353,7 @@ fn capture_frozen_primary_axis(
     layout: &Layout,
     side: usize,
     scaled: Option<&crate::layout::panel::CapturedAxisScaled>,
+    supplied: Option<&crate::layout::panel::BorrowedAxisSource>,
 ) -> Result<crate::layout::panel::FrozenAxis> {
     crate::operation::checkpoint()?;
     let axis_side = if side == 0 {
@@ -373,7 +374,43 @@ fn capture_frozen_primary_axis(
         &layout.y_axis
     };
     let (spec, _) = registered.effective_ticks(side);
+    // The detached formatted sets retain their operands but not the
+    // callback context. Save non-identity slots before that context is dropped.
+    let mut operands = crate::layout::panel::BorrowedAxisSource::default();
+    if let Some(source) = supplied {
+        operands.temporal_major = source
+            .temporal_major
+            .as_deref()
+            .map(|values| collect_source(values.iter().cloned().map(Ok)))
+            .transpose()?;
+        operands.unlabelled_major = source
+            .unlabelled_major
+            .as_ref()
+            .map(crate::layout::panel::UnlabelledOperands::try_copy)
+            .transpose()?;
+        operands.minor_source_indices = source
+            .minor_source_indices
+            .as_deref()
+            .map(|slots| collect_source(slots.iter().copied().map(Ok)))
+            .transpose()?;
+    }
+    if let Some(set) = source_axis.numeric.as_deref() {
+        operands.major_source_indices =
+            crate::layout::panel::UnlabelledOperands::nontrivial_slots(set)?;
+    }
+    if let Some(set) = source_axis.minor_numeric.as_deref() {
+        if let Some(slots) = crate::layout::panel::UnlabelledOperands::nontrivial_slots(set)? {
+            operands.minor_source_indices = Some(slots);
+        }
+    }
+    if let Some(categories) = registered.axes.categories(side) {
+        if !source_axis.ticks.is_empty() && source_axis.ticks.len() == categories.keys.len() {
+            operands.category_keys = Some(collect_source(categories.keys.iter().cloned().map(Ok))?);
+        }
+    }
+    let operands = operands.freeze()?;
     Ok(crate::layout::panel::FrozenAxis {
+        operands,
         visible: registered.component_axis_visible(side),
         mapping: layout.projection.borrowed_mapping(axis_side),
         category_count: layout.projection.category_counts()[side],
@@ -401,6 +438,7 @@ impl PanelProjectionMetadata {
         layout: &Layout,
         secondary: Option<Arc<Vec<CapturedSecondaryAxis>>>,
         primary_scaled: &[Option<crate::layout::panel::CapturedAxisScaled>; 2],
+        supplied: Option<&[Option<crate::layout::panel::BorrowedAxisSource>; 2]>,
     ) -> Result<Arc<Self>> {
         crate::operation::checkpoint()?;
         let mut metadata = Self {
@@ -414,12 +452,7 @@ impl PanelProjectionMetadata {
                 source_arc(metadata)
             };
         };
-        let capture_primary = !registered.source.has_facets()
-            && registered.source.coordinates_spec().is_cartesian()
-            && crate::layout::interior::InteriorRoute::classify(registered.source.kind())
-                .supports_primary_axis_components()
-            && !layout.projection.has_custom_coordinates();
-        if capture_primary {
+        if registered.freezes_primary_axes(&layout.projection) {
             for (side, scaled) in primary_scaled.iter().enumerate() {
                 if !registered.component_axis_declared(side) {
                     continue;
@@ -429,6 +462,7 @@ impl PanelProjectionMetadata {
                     layout,
                     side,
                     scaled.as_ref(),
+                    supplied.and_then(|axes| axes[side].as_ref()),
                 )?);
             }
         }
@@ -495,7 +529,7 @@ impl PanelProjectionMetadata {
     }
 
     /// Borrow one frozen secondary axis captured for finalized `Axis::from_panel`.
-    pub(crate) fn secondary_axis(&self, axis: &AxisRef) -> Option<&FrozenSecondaryAxis> {
+    pub(crate) fn secondary_axis(&self, axis: &AxisRef) -> Option<&FrozenAxis> {
         self.secondary
             .iter()
             .find(|entry| entry.borrowable && &entry.axis == axis)

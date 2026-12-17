@@ -139,6 +139,17 @@ impl FormattedSet {
         })
     }
 
+    pub(crate) fn tick_source_index(&self, position: usize, fallback: usize) -> usize {
+        self.context
+            .as_deref()
+            .and_then(|ctx| ctx.values.get(position))
+            .and_then(|value| match value.identity {
+                crate::numeric::context::Identity::Tick(_, index) => Some(index),
+                _ => None,
+            })
+            .unwrap_or(fallback)
+    }
+
     /// Copy the frozen labels and explanation without retaining the supplier's
     /// contextual generation/scale callbacks.
     pub(crate) fn try_copy_detached(&self) -> Result<Self> {

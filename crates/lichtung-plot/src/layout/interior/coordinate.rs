@@ -640,8 +640,10 @@ fn select_axis(
 ) -> Result<Axis, PlanError> {
     let inputs = &context.registered.axes;
     let (spec, visible) = context.registered.local_ticks(side);
-    let capture_picking = context.operation.pick_collector.is_some();
-    let borrowed = context.registered.policy.borrowed_axes[side];
+    // A finalized Output may supply an axis long after this operation.
+    // Retain the selected operands themselves, never a pick index.
+    let supply = context.registered.policy.borrowed_axes[side]
+        || context.registered.freezes_primary_axes(projection);
     let base = inputs.axis(context.registered.source, side);
     let supplied = if let Some(categories) = inputs.categories(side) {
         let display = &categories.ticks;
@@ -679,7 +681,7 @@ fn select_axis(
     let authored = shared.map_or(spec.as_ref(), |group| group.policy.primary());
     let has_exact_ticks = authored.has_exact();
     let tick_labels_visible = visible && context.registered.policy.axis_text.tick_labels[side];
-    let capture_temporal = base.source.temporal.is_some() && borrowed && capture_picking && visible;
+    let capture_temporal = base.source.temporal.is_some() && supply && visible;
     let (ticks, temporal_values) = assigned.layout_ticks_with_override_values(
         supplied,
         projection,
@@ -701,8 +703,8 @@ fn select_axis(
         tick_labels_visible,
     )?;
     let axis_ticks = if visible { ticks.ticks } else { Vec::new() };
-    if borrowed && capture_picking && visible {
-        *borrowed_source = pick_source(
+    if supply && visible {
+        *borrowed_source = borrowed_tick_source(
             ticks.unlabelled,
             minor.source_indices,
             capture_temporal.then_some(temporal_values),
@@ -819,7 +821,7 @@ fn select_minor(
     Ok(minor)
 }
 
-fn pick_source(
+fn borrowed_tick_source(
     unlabelled: Option<crate::layout::panel::UnlabelledOperands>,
     minor_indices: Option<Vec<usize>>,
     temporal_major: Option<Vec<crate::coordinates::AxisValue>>,
@@ -850,12 +852,10 @@ fn pick_source(
 
     if unlabelled_major.is_some() || minor_indices.is_some() || temporal_major.is_some() {
         return Ok(Some(crate::layout::panel::BorrowedAxisSource {
-            major_scaled: None,
-            minor_scaled: None,
             temporal_major,
-            category_keys: None,
             unlabelled_major,
             minor_source_indices: minor_indices,
+            ..Default::default()
         }));
     }
 
