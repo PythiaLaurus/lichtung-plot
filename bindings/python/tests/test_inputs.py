@@ -221,3 +221,22 @@ def test_independent_histogram_kde_rechecks_earlier_selected_columns():
             auxiliary, x=col[17], y=ReentrantSeries([.25, .5, .25]),
         )
     assert plot.stat_result().geometry.get_kde() is None
+
+
+def test_matrix_corner_reactivates_the_same_original_field_after_rebind():
+    from lichtung_plot import matrix
+
+    pd = pytest.importorskip("pandas")
+    frame = pd.DataFrame({7: [1, 2, 3, 4], "v": [1, 2, 2, 4], "7": [4, 1, 2, 7],
+                          "batch": ["A", "B", "B", "A"]})
+    plot = matrix(frame, x_vars=cols[7, "v"], y_vars=cols["v", "7"], hue="batch", corner=True)
+    plot.column_labels(["Integer", "Measurement", "String"])
+    rebound = plot.get_recipe().build({"data": frame.iloc[:, ::-1]})
+    variables = rebound.data(DataRole.VARIABLES).value
+    assert [v.key for v in variables.x_variables] == [7, "v"]
+    assert [v.key for v in variables.y_variables] == ["v", "7"]
+    rebound.preflight()
+    # Only the previously hidden (v, v) needs a bandwidth for batch B.
+    with pytest.raises(DataError, match='column "v" in hue "batch"="B".*constant'):
+        rebound.corner(False).preflight()
+    assert variables.is_corner

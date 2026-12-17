@@ -692,11 +692,10 @@ pub(crate) fn prepare_axes(
         "matrix variables",
         variables.columns().map(crate::NumericValues::raw_name),
     )?;
-    let cols = crate::data::source::collect_source(variables.columns().enumerate().map(
-        |(index, column)| {
-            Ok((variables.directions(index) != [false; 2]).then_some(column.raw_name()))
-        },
-    ))?;
+    let cols =
+        crate::data::source::collect_source(variables.columns().enumerate().map(
+            |(index, column)| Ok((variables.directions(index) != [false; 2]).then_some(column)),
+        ))?;
     let (mut groups, hues) =
         build_groups(chart, &cols, data, collectives, |i| variables.diagonal(i))?;
     if variables.has_density() {
@@ -739,9 +738,19 @@ pub(crate) fn prepare_axes(
             diagonals.push(None);
             continue;
         };
+        let column = column.name();
         let range = if variables.diagonal(index) {
-            let range =
-                matrix_support_range(&groups, index, column, chart.group_name(), chart.hue_name())?;
+            let range = matrix_support_range(
+                &groups,
+                index,
+                column,
+                chart
+                    .legend_group_values()
+                    .map(crate::CategoryValues::original_name),
+                chart
+                    .legend_hue_values()
+                    .map(crate::CategoryValues::original_name),
+            )?;
             let (density, maximum) = prepare_density(chart, &groups, index, column, range, count)?;
             if maximum <= 0.0 {
                 return Err(Error::Data(
@@ -1467,13 +1476,31 @@ fn prepare_density(
             group.bandwidths[col_idx].expect("active Matrix diagonal"),
         )
         .map_err(|error| {
-            let context = matrix_group_context(column, chart.group_name(), chart.hue_name(), group);
+            let context = matrix_group_context(
+                column,
+                chart
+                    .legend_group_values()
+                    .map(crate::CategoryValues::original_name),
+                chart
+                    .legend_hue_values()
+                    .map(crate::CategoryValues::original_name),
+                group,
+            );
             error.with_prefix(&format!("matrix: {context}"))
         })?;
         let weight = group.samples(col_idx).len() as f64 / n_total;
         let curve = MatrixCurve { values, weight };
         if curve.weighted_values().any(|density| !density.is_finite()) {
-            let context = matrix_group_context(column, chart.group_name(), chart.hue_name(), group);
+            let context = matrix_group_context(
+                column,
+                chart
+                    .legend_group_values()
+                    .map(crate::CategoryValues::original_name),
+                chart
+                    .legend_hue_values()
+                    .map(crate::CategoryValues::original_name),
+                group,
+            );
             return Err(Error::Data(
                 format!("matrix: {context} produced non-finite weighted KDE density").into(),
             ));
@@ -1566,7 +1593,7 @@ fn select_diagonal_kde(
 /// Build graphical groups while preserving hue as color-only metadata.
 fn build_groups(
     chart: &crate::builder::PlotDescription,
-    cols: &[Option<&str>],
+    cols: &[Option<&crate::NumericValues>],
     data: crate::data::PlotData<'_, '_>,
     collectives: Option<&[crate::data::CollectivePair]>,
     density: impl Fn(usize) -> bool,
@@ -1654,8 +1681,12 @@ fn build_groups(
     validate_group_kdes(
         &mut groups,
         cols,
-        chart.group_name(),
-        chart.hue_name(),
+        chart
+            .legend_group_values()
+            .map(crate::CategoryValues::original_name),
+        chart
+            .legend_hue_values()
+            .map(crate::CategoryValues::original_name),
         density,
     )?;
     Ok((groups, hue_levels))
@@ -1663,7 +1694,7 @@ fn build_groups(
 
 fn validate_group_kdes(
     groups: &mut [HueGroup],
-    columns: &[Option<&str>],
+    columns: &[Option<&crate::NumericValues>],
     group_column: Option<&str>,
     hue_column: Option<&str>,
     density: impl Fn(usize) -> bool,
@@ -1674,7 +1705,7 @@ fn validate_group_kdes(
                 if !density(i) {
                     return Ok(None);
                 }
-                let column = column.expect("active Matrix diagonal");
+                let column = column.expect("active Matrix diagonal").name();
                 strict_scott_bandwidth(group.samples(i))
                     .map(Some)
                     .map_err(|error| {
@@ -1771,11 +1802,11 @@ fn matrix_group_context(
 
 fn extract_columns_f64(
     data: crate::data::PlotData<'_, '_>,
-    cols: &[Option<&str>],
+    cols: &[Option<&crate::NumericValues>],
 ) -> Result<Vec<Option<Vec<f64>>>, Error> {
     let columns = crate::data::source::collect_source(cols.iter().map(|column| {
         column
-            .map(|name| crate::data::strict_finite_f64(data, name, "matrix"))
+            .map(|column| crate::data::strict_finite_f64(data, column.raw_name(), "matrix"))
             .transpose()
     }))?;
     if columns

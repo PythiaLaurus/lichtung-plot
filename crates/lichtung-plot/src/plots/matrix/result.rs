@@ -115,14 +115,23 @@ fn prepare_result(
     selected: Option<&GroupKey>,
 ) -> Result<Vec<DensityResult>> {
     let variables = chart.matrix_variables().expect("actual matrix variables");
-    let name = variables
+    let variable = &variables
         .get_at(column)
         .expect("actual diagonal variable")
-        .values
-        .raw_name();
-    let (groups, _) = super::build_groups(chart, &[Some(name)], data, None, |_| true)?;
-    let range =
-        super::matrix_support_range(&groups, 0, name, chart.group_name(), chart.hue_name())?;
+        .values;
+    let name = variable.name();
+    let (groups, _) = super::build_groups(chart, &[Some(variable)], data, None, |_| true)?;
+    let range = super::matrix_support_range(
+        &groups,
+        0,
+        name,
+        chart
+            .legend_group_values()
+            .map(crate::CategoryValues::original_name),
+        chart
+            .legend_hue_values()
+            .map(crate::CategoryValues::original_name),
+    )?;
     let count = groups.iter().map(|group| group.alphas.len()).sum();
     let groups = if let Some(selected) = selected {
         let mut retained = Vec::new();
