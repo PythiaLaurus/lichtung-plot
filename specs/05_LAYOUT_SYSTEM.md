@@ -4037,13 +4037,10 @@ the clearance on that same side; a conflicting side is an error, including
 when reattaching a view. `PlotComponentRef::get_axis()` and `get_ticks()`
 return the original declaration only for the matching kind. Reattaching the
 view through `component` preserves its side and gap. Both Rust data adapters
-forward these operations. Python attaches the same independent `Axis` and
-`Ticks` declarations through `plot.component(item, *, side=None, gap=None)`,
-defaults to the declared side with zero gap, permits a gap-only same-side
-option, rejects conflicting explicit sides including reattached views, and
-reads back them through `PlotComponent.get_axis()`/`get_ticks()`. Borrowed
-`Axis::from_panel` rail candidates remain a separate unsupported attachment
-and report their native error.
+and Python forward these operations, including the borrowed rail contract
+below. Python attaches independent and borrowed `Axis` and `Ticks`
+declarations through `plot.component(item, *, side=None, gap=None)` and
+`PlotComponent.get_axis()`/`get_ticks()` without a separate borrowed path.
 
 The rail uses the native independent axis planner and its own declared
 domain, transformations, direction, units, raw category keys, time values,
@@ -4178,10 +4175,15 @@ starts from zero gap once given a side. Independent `coordinates.Axis` and
 `Ticks.major`/`Ticks.minor` rails use the axis's declared physical side with
 zero gap by default; `gap` alone keeps that declared side, same-side rails
 coexist, and a conflicting explicit `side` rejects including when reattaching
-a view. Reattached axis/tick views preserve their selected declaration, type,
-side and gap; `get_axis()` and `get_ticks()` return only the matching
-snapshot, and borrowed `Axis::from_panel` candidates reject with their native
-error rather than becoming a separate Python path. The existing `GridLines`
+a view. Borrowed `Axis.from_panel` axes and their tick bands forward the
+native borrowed rail contract above: root self-borrow, same-level, nested/inset
+and repeated Canvas mounts resolve during preparation, missing or ineligible
+suppliers fail then rather than at attachment, either parallel explicit edge
+is accepted and perpendicular edges reject. Readback keeps `get_axis()` as the
+original declaration (including `get_source()` and declared `side`) separate
+from the effective attached `view.side`/`view.gap`. Reattached axis/tick views
+preserve their selected declaration, type, side and gap; `get_axis()` and
+`get_ticks()` return only the matching snapshot. The existing `GridLines`
 and gridline readback path stays the data-area component entry, and explicit
 `side` or `gap` on either rejects with the native GridLines diagnostic. A
 bare component without a side rejects with the native message directing callers
@@ -4219,8 +4221,8 @@ and the text/guide getters), selected views retain only their own roots, and
 they traverse and clear for GC cycles and retire when those owners are replaced
 or collected. Native callback execution keeps the existing synchronous context
 expiry, re-entrancy snapshot isolation and original Python exception identity;
-Plot rail Python bindings mirror the independent axis rails above and add no
-floating `at`/`box` targets, borrowed axis rail candidates or recipes.
+Plot rail Python bindings mirror the independent and borrowed axis rails above
+and add no floating `at`/`box` targets or recipes.
 
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
@@ -4239,11 +4241,13 @@ shared borrowed-panel contract above with no separate Python path: supplier
 callbacks are kept alive only by the original Plot anchor, rejected panel
 placement leaves the previous owner and its callbacks intact, replacing the
 supplier panel re-resolves the borrowed axis on the next render, and previously
-frozen `Output` values remain unchanged. Python finalized `compose` forwards
-these `Axis.from_panel` primary and secondary declarations and their
-`Ticks.major`/`Ticks.minor` copies through the same native composition snapshot
-and frozen panel metadata, reusing the existing frozen axis capture without
-re-running or retaining supplier callbacks.
+frozen `Output` values remain unchanged. The same borrowed declarations and
+their tick bands attach as Plot component rails through the generic
+`plot.component` path and the borrowed rail contract above. Python finalized
+`compose` forwards these `Axis.from_panel` primary and secondary declarations
+and their `Ticks.major`/`Ticks.minor` copies through the same native
+composition snapshot and frozen panel metadata, reusing the existing frozen
+axis capture without re-running or retaining supplier callbacks.
 
 Python `SecondaryAxis.independent(side, *, limits=...)` accepts matching
 `datetime.date`, `Timestamp`/timezone-aware `datetime` (preserving exact
