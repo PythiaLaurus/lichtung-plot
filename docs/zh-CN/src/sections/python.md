@@ -141,6 +141,27 @@ Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 
 次网格要求数值轴已启用次刻度。网格线走原生通路：不支持的目标与类型报告原生错误，
 回调由真实 Plot／Canvas／读回根保活，且不调用刻度格式器。
 
+要让备注栏的横线对准瀑布图的各个阶段，先借用阶段中心，再纵向对齐两个绘图区。
+只借轴时，中心位置会按备注栏自身的高度换算。
+
+```python
+from lichtung_plot import Canvas, Drawing, waterfall
+from lichtung_plot.coordinates import Axis, GridLines
+
+stages = waterfall(category=["A", "B", "A"], delta=[3., -1., 2.], base=4.)
+rows = Axis.from_panel("stages", "y")
+notes = Drawing().component(GridLines.major(rows))
+page = (Canvas.grid(1, 2).size(1200, 500)
+        .panel(0, 0, stages).name_panel(0, 0, "stages")
+        .panel(0, 1, notes).align("y", ["stages", (0, 1)]))
+out = page.render()
+```
+
+备注栏有三条横线：每笔增减各占一行，两次 A 分列两行。起始值和最终合计不占行。
+换成蜂群图，两次 A 观测共用一个类别带。热图则提供各格的实测中心，即使格子大小不同。
+空白 `Drawing` 可以像这样接收网格。要让其他板借用它自己的主轴，须先声明轴
+（例如 `.axes(["y"])`），再给出范围或数据。
+
 `plot.component(item, *, side=None, gap=None)` 也可附加受支持的本地 `Element`、
 `Text`、`TextPanel` 边轨（静态几何、本地文字或根响应组），并返回同一 Plot。它
 直接接受 `elements.Path2D`、`Polygon`、`MultiPolygon` 与 `Geometry2D`，经几何快照

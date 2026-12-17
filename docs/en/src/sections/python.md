@@ -205,6 +205,30 @@ require a numeric axis with minor ticks enabled. They use the native
 gridline path, so unsupported targets and types report native errors, callbacks
 stay with real plot/Canvas/readback roots, and tick formatters are never called.
 
+To line up a notes column with a waterfall chart, borrow the stage centers
+and align the two plot areas vertically. Borrowing alone maps the centers
+onto the height of the receiving plot.
+
+```python
+from lichtung_plot import Canvas, Drawing, waterfall
+from lichtung_plot.coordinates import Axis, GridLines
+
+stages = waterfall(category=["A", "B", "A"], delta=[3., -1., 2.], base=4.)
+rows = Axis.from_panel("stages", "y")
+notes = Drawing().component(GridLines.major(rows))
+page = (Canvas.grid(1, 2).size(1200, 500)
+        .panel(0, 0, stages).name_panel(0, 0, "stages")
+        .panel(0, 1, notes).align("y", ["stages", (0, 1)]))
+out = page.render()
+```
+
+The notes column gets three lines: each contribution has its own row,
+including both occurrences of A. The starting and ending totals take no
+rows. A beeswarm groups both A observations in one band instead. A heatmap
+supplies its measured cell centers even when cells differ in size.
+A blank `Drawing` can receive a grid like this. To lend its own primary
+axis, declare it with e.g. `.axes(["y"])` and supply limits or data.
+
 `plot.component(item, *, side=None, gap=None)` also attaches supported local
 `Element`, `Text` and `TextPanel` rails (static geometry, local text or a root
 responsive group) and returns the same plot. It accepts `elements.Path2D`,
