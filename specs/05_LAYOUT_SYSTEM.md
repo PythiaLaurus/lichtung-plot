@@ -4098,8 +4098,14 @@ affecting the perpendicular axis. Attaching only `GridLines::minor` preserves
 built-in default major gridlines. Distinct explicit `GridLines` declarations are
 retained and emitted in declaration order without merging.
 
-Supported sources are standalone continuous numeric `Axis` declarations and
-borrowed primary continuous numeric, temporal or categorical panel axes
+Major gridlines accept standalone numeric, temporal and categorical `Axis`
+declarations. Temporal positions use the exact origin-relative window and
+the target's parallel span; a locator sees that target's owner. Categorical
+positions cover every distinct key's band center in the declared direction,
+independently of label selection and aliases. Neither path lays out labels.
+Minor gridlines require a numeric axis with enabled minor ticks.
+
+Borrowed sources include primary numeric, temporal or categorical panel axes
 (`Axis::from_panel(path, AxisRef::X | AxisRef::Y)`) plus ordinary numeric and
 temporal secondary panel axes (`AxisRef::secondary(side, index)`, converted or
 independent, including inherited rich exact ticks), on standalone `Plot`s and

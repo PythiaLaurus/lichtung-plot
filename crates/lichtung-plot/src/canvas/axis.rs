@@ -1456,7 +1456,7 @@ impl Canvas {
             let theme = TextRequestContext::new(&registered.appearance, &root.text);
             let outcome = fit::outcome(crate::layout::panel::build_plot_grid_lines(
                 registered.source.grid_lines_spec(),
-                |index| registered.source.grid_line_breaks(index),
+                |index| registered.source.grid_line_input(index),
                 &entry.sources,
                 target_axes,
                 &supplier,

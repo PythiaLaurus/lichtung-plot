@@ -11,6 +11,7 @@ mod input;
 mod parts;
 pub use input::AxisInput;
 use input::{AxisData, Observed};
+pub(crate) use parts::GridInput;
 pub use parts::{GridLines, Ticks};
 
 const NAME: &str = "independent Canvas axis";

@@ -979,6 +979,79 @@ fn borrowed_axis_reprojects_reversed_callbacks_slots_and_replaces() -> Result<()
 }
 
 #[test]
+fn independent_grids_keep_unlabelled_categories_and_exact_time_positions() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{CategoryLabelSelection, GridLines, TimeTickPositions, TimeTicks},
+        data::{RawKey, RawKeyValues, TimeValues, Timestamp},
+        layout::RectRef,
+        NumericValues as N, Plot,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Arc,
+    };
+
+    let start = 1_800_000_000_000_000_123_i128;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let locator = TimeTicks::function(move |_| {
+        seen.fetch_add(1, Relaxed);
+        Ok(TimeTickPositions::Instants(vec![
+            Timestamp::from_unix_ns(start + 2)?,
+            Timestamp::from_unix_ns(start + 10)?,
+        ]))
+    });
+    let clock = Axis::top(TimeValues::unix_ns(
+        "time",
+        [Some(start), Some(start + 13)],
+    )?)?
+    .options(AxisOptions::new().time_generation(locator).reversed(true));
+    let groups = Axis::right(RawKeyValues::new(
+        "group",
+        [RawKey::from(true), 1.into(), "1".into(), 1.into()],
+    )?)?
+    .category_labels(CategoryLabelSelection::every(2)?)?;
+    let target = Plot::scatter(N::new("x", [0., 1.]), N::new("y", [0., 1.]));
+    assert!(target.clone().component(GridLines::minor(&clock)).is_err());
+    let out = Canvas::grid(1, 1)?
+        .size(800, 500)
+        .panel(
+            0,
+            0,
+            target
+                .component(GridLines::major(&clock))?
+                .component(GridLines::major(&groups))?
+                .component(GridLines::major(&clock))?,
+        )?
+        .render()?;
+    let area = out.layout_report()?.rect(&RectRef::plot_area((0, 0)))?;
+    let svg = out.encode(Format::svg())?;
+    assert_eq!(calls.load(Relaxed), 1);
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    let grid = doc
+        .descendants()
+        .find(|n| n.attribute("id") == Some("panel-0-grid"))
+        .unwrap();
+    let grid = &svg[grid.range()];
+    for (horizontal, origin, step, expected) in [
+        (
+            true,
+            area.left(),
+            area.width() / 13.,
+            &[11., 3., 11., 3.][..],
+        ),
+        (false, area.top(), area.height() / 6., &[5., 3., 1.][..]),
+    ] {
+        let positions = tick_positions(grid, horizontal);
+        assert_eq!(positions.len(), expected.len());
+        for (pos, slot) in positions.into_iter().zip(expected) {
+            assert!((pos - (origin + step * slot)).abs() <= 1. / 1024., "{pos}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn borrowed_time_axis_preserves_nanoseconds_zone_reverse_and_gridlines() -> Result<()> {
     use lichtung_plot::{
         coordinates::{AxisValue, GridLines, TimeFormat, TimeTickPositions, TimeTicks},

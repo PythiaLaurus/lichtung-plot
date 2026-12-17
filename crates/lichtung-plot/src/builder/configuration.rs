@@ -1573,7 +1573,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         match component.kind {
             super::description::PlotComponentKind::GridLines {
                 declaration,
-                normalized_breaks,
+                input,
             } => {
                 let payload = self.description.payload_mut();
                 let grid_lines = payload
@@ -1587,12 +1587,12 @@ impl<K: crate::kind::Marker> Plot<K> {
                     )?;
                 }
                 let index = grid_lines.declarations.len();
-                if !normalized_breaks.is_empty() {
-                    if grid_lines.breaks.len() == grid_lines.breaks.capacity() {
-                        let additional = grid_lines.breaks.capacity().max(4);
-                        crate::data::source::reserve_source(&mut grid_lines.breaks, additional)?;
+                if let Some(input) = input {
+                    if grid_lines.inputs.len() == grid_lines.inputs.capacity() {
+                        let additional = grid_lines.inputs.capacity().max(4);
+                        crate::data::source::reserve_source(&mut grid_lines.inputs, additional)?;
                     }
-                    grid_lines.breaks.push((index, normalized_breaks));
+                    grid_lines.inputs.push((index, input));
                 }
                 if payload.component_order.len() == payload.component_order.capacity() {
                     let additional = payload.component_order.capacity().max(4);

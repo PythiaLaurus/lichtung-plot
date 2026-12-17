@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::{Axis, AxisSide, AxisSystemPlan, GridPlan, Projection};
-use crate::coordinates::{Axis as AxisDecl, AxisInterval, AxisRef, GridLines};
+use crate::coordinates::{Axis as AxisDecl, AxisRef, AxisSource, GridInput, GridLines};
 use crate::data::InstanceId;
 use crate::layout::fit::{self, FitScope, PlanError};
 use crate::layout::panel::cells;
@@ -21,6 +21,70 @@ struct CachedStandaloneGrid {
     major_source: crate::layout::TickSource,
     major_coords: Option<Vec<f64>>,
     minor_coords: Option<Vec<f64>>,
+}
+
+impl CachedStandaloneGrid {
+    fn new(
+        range: (f64, f64),
+        projection: Projection,
+        major_ticks: Vec<(f64, Option<f64>)>,
+        major_source: crate::layout::TickSource,
+    ) -> Self {
+        Self {
+            range,
+            projection,
+            major_ticks,
+            major_source,
+            major_coords: None,
+            minor_coords: None,
+        }
+    }
+}
+
+fn non_numeric_grid<'a>(
+    source: &AxisSource,
+    panel: crate::layout::PixelRect,
+    theme: &TextRequestContext<'_, '_>,
+    binding: &impl Fn() -> Result<NumericBinding<'a>, Error>,
+) -> Result<CachedStandaloneGrid, Error> {
+    let range = source.range()?;
+    let projection = source.projection(panel, range)?;
+    if let Some(temporal) = source.temporal() {
+        let plan = temporal.layout_ticks(
+            source.standalone_spec(),
+            &projection,
+            source.orientation(),
+            theme,
+            binding()?,
+            false,
+        )?;
+        let ticks = crate::data::source::collect_source(
+            plan.ticks
+                .into_iter()
+                .map(|tick| Ok((tick.position, tick.scaled))),
+        )?;
+        return Ok(CachedStandaloneGrid::new(
+            range,
+            projection,
+            ticks,
+            plan.source,
+        ));
+    }
+    // Category selection and aliases affect labels only. Every distinct key
+    // contributes one native band, even when display labels would collide.
+    let keys = source
+        .category_keys()
+        .expect("non-temporal categorical ruler");
+    let mut counts = [None; 2];
+    counts[usize::from(!source.side.is_horizontal())] = Some(keys.len());
+    let ticks =
+        crate::layout::panel::category_ticks(keys, false, false, |position, _| (position, None))?;
+    Ok(CachedStandaloneGrid::new(
+        range,
+        projection.with_categories(counts),
+        ticks,
+        crate::layout::TickSource::SUPPLIED,
+    ))
 }
 
 fn push_grid_line(
@@ -428,11 +492,11 @@ fn compute_standalone_minor_coords(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "standalone gridline evaluation shares per-target cache, breaks, and lazy numeric binding"
+    reason = "standalone gridline evaluation shares per-target cache, domain, and lazy numeric binding"
 )]
 fn append_standalone_grid_lines<'s, 'a>(
     grid: &'s GridLines,
-    breaks: &[AxisInterval],
+    input: Option<&GridInput>,
     target_panel: crate::layout::PixelRect,
     theme: &TextRequestContext<'_, '_>,
     binding: &impl Fn() -> Result<NumericBinding<'a>, Error>,
@@ -446,36 +510,31 @@ fn append_standalone_grid_lines<'s, 'a>(
     let dest_axis_side = axis.orientation();
     let identity = axis.identity();
     if !standalone_cache.contains_key(identity) {
-        let range = axis.numeric_range()?;
-        let breaks_owned = if breaks.is_empty() {
-            Vec::new()
+        let entry = if let Some(GridInput::NonNumeric(source)) = input {
+            non_numeric_grid(source, target_panel, theme, binding)?
         } else {
-            crate::data::source::collect_source(breaks.iter().copied().map(Ok))?
+            let range = axis.numeric_range()?;
+            let breaks = if let Some(GridInput::Breaks(breaks)) = input {
+                crate::data::source::collect_source(breaks.iter().copied().map(Ok))?
+            } else {
+                Vec::new()
+            };
+            let projection = super::independent::single_channel_projection(
+                horizontal,
+                target_panel,
+                range,
+                options.scale.clone(),
+                options.reversed,
+                breaks,
+            )?;
+            let (ticks, source) =
+                select_standalone_major_positions(axis, &projection, range, theme, binding, scope)?;
+            CachedStandaloneGrid::new(range, projection, ticks, source)
         };
-        let projection = super::independent::single_channel_projection(
-            horizontal,
-            target_panel,
-            range,
-            options.scale.clone(),
-            options.reversed,
-            breaks_owned,
-        )?;
-        let (major_ticks, major_source) =
-            select_standalone_major_positions(axis, &projection, range, theme, binding, scope)?;
         standalone_cache.try_reserve(1).map_err(|error| {
             Error::Render(format!("standalone gridline cache reservation: {error}").into())
         })?;
-        standalone_cache.insert(
-            identity,
-            CachedStandaloneGrid {
-                range,
-                projection,
-                major_ticks,
-                major_source,
-                major_coords: None,
-                minor_coords: None,
-            },
-        );
+        standalone_cache.insert(identity, entry);
     }
     let entry = standalone_cache
         .get_mut(identity)
@@ -510,11 +569,11 @@ fn append_standalone_grid_lines<'s, 'a>(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "gridline builder shares declarations, sparse breaks, resolved targets, supplier lookup, and lazy numeric binding"
+    reason = "gridline builder shares declarations, sparse inputs, resolved targets, supplier lookup, and lazy numeric binding"
 )]
 pub(crate) fn build_plot_grid_lines<'a, 'b>(
     declarations: &[GridLines],
-    breaks_for: impl Fn(usize) -> &'b [AxisInterval],
+    input_for: impl Fn(usize) -> Option<&'b GridInput>,
     resolved: &[PreparedGridLineSource],
     target_axes: &AxisSystemPlan,
     supplier: impl Fn(usize) -> Option<&'a crate::spec::PlotRenderResult>,
@@ -549,7 +608,7 @@ pub(crate) fn build_plot_grid_lines<'a, 'b>(
             PreparedGridLineSource::Standalone => {
                 append_standalone_grid_lines(
                     grid,
-                    breaks_for(index),
+                    input_for(index),
                     target_panel,
                     theme,
                     &binding,

@@ -193,7 +193,12 @@ explicitly rejected in composition (see `specs/05_LAYOUT_SYSTEM.md`).
 gridlines from independent or borrowed axes (`get_axis()` returns the original
 declaration with the same generic type and `is_minor` is read-only). Attach one
 with `plot.component(component)`, which returns the same plot, and read the live
-declarations in order through `plot.get_grid_lines()`. They use the native
+declarations in order through `plot.get_grid_lines()`. Major gridlines accept
+numeric, time and category axes. For example,
+`plot.component(GridLines.major(Axis.bottom(values=dates)))` uses the dates'
+own range without changing the plot's x limits. A category axis draws a line
+at every band center, even when only some labels are shown. Minor gridlines
+require a numeric axis with minor ticks enabled. They use the native
 gridline path, so unsupported targets and types report native errors, callbacks
 stay with real plot/Canvas/readback roots, and tick formatters are never called.
 

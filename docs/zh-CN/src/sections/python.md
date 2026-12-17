@@ -133,7 +133,10 @@ Canvas 每次布局重新解析，供方回调仍只由原锚保活，已冻结�
 `coordinates.GridLines.major(axis)` 与 `GridLines.minor(axis)` 从独立轴或借用轴捕获
 Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 只读）。用
 `plot.component(component)` 附加（返回同一 Plot），再通过 `plot.get_grid_lines()`
-按声明顺序读回存活组件。它们走原生网格线通路：不支持的目标与类型报告原生错误，
+按声明顺序读回存活组件。主网格可用数值、时间和类别轴。例如
+`plot.component(GridLines.major(Axis.bottom(values=dates)))` 用日期自身的范围
+定位，不改原图的 x 窗。类别轴在每个类别带中心画线，即使只显示部分标签。
+次网格要求数值轴已启用次刻度。网格线走原生通路：不支持的目标与类型报告原生错误，
 回调由真实 Plot／Canvas／读回根保活，且不调用刻度格式器。
 
 `plot.component(item, *, side=None, gap=None)` 也可附加受支持的本地 `Element`、

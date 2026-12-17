@@ -760,7 +760,9 @@ plot gridline components from independent or borrowed axes; `get_axis()` returns
 the original axis declaration with the same generic type and `is_minor` is
 read-only. Attach one with `plot.component(component)`, which returns the same
 plot, and read the live declarations in declaration order as a tuple through
-`plot.get_grid_lines()`. Unsupported types, sources, families and faceted or
+`plot.get_grid_lines()`. Major lines follow numeric, time or category axes,
+including every category band when labels are sparse. Minor lines require a
+numeric axis with enabled minor ticks. Unsupported types, sources, families and faceted or
 non-Cartesian plots report explicit errors; callbacks follow the real plot,
 copy, Canvas placement and readback roots, and gridlines never call tick
 formatters.
