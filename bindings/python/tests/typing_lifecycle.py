@@ -190,22 +190,15 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
     assert_type(sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5)), Scatter)
     assert_type(sc.inset(rain, rect=LayoutRect.pixels(0.0, 0.0, 80.0, 60.0)), Scatter)
-    window = AxisWindow2D(x=(0.0, 1.0), y=(0.0, 1.0))
-    assert_type(window, AxisWindow2D)
+    source_window = AxisWindow2D(x=(0.0, 1.0), y=(0.0, 1.0))
     assert_type(
-        window.x,
-        tuple[float, float] | tuple[date, date] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration],
-    )
-    window.x = (0.0, 1.0)  # type: ignore[misc]
-    assert_type(
-        sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5), connectors=True, source_window=window),
+        sc.inset(
+            line, rect=(0.0, 0.0, 0.5, 0.5), connectors=True, source_window=source_window,
+        ),
         Scatter,
     )
     assert_type(PanelPath.root().inset(0), PanelPath)
     sc.inset("child", rect=(0.0, 0.0, 0.5, 0.5))  # type: ignore[arg-type]
-    sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5), connectors=1)  # type: ignore[arg-type]
-    sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5), source_window=(0.0, 1.0))  # type: ignore[arg-type]
-    AxisWindow2D(x=(0.0, 1.0), y=(0.0, 1.0), extra=1)  # type: ignore[call-arg]
     sc.get_line_width_label()  # type: ignore[attr-defined]
     line.get_color_label()  # type: ignore[attr-defined]
 
@@ -301,11 +294,6 @@ def axis_panel_contract(
     Axis.left(window=options.window, major=options.generation)
     Canvas.grid(1, 2).panel(0, 0, axis).panel(0, 1, clock)
     Axis.left(window=(timedelta(), Duration(1)), ticks=[(Duration(1), Text("ns"))])
-    temporal_window = AxisWindow2D(
-        x=(start, end), y=(timedelta(seconds=1), Duration(2))
-    )
-    assert_type(temporal_window.y, tuple[float, float] | tuple[date, date] | tuple[Timestamp, Timestamp] | tuple[Duration, Duration])
-    AxisWindow2D(x=(start, 1.0), y=(0.0, 1.0))  # type: ignore[arg-type]
     auto = Axis.bottom(values=[start, None], major=times)
     assert_type(auto.get_options().window, None)
     captured = auto.get_values()

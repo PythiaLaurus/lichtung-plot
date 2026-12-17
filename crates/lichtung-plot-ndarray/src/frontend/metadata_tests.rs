@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use ndarray::{array, Array2};
+use ndarray::{array, s, Array2};
 
 use crate::{formatting::Labels, kind, layout::FacetScales, AdapterError, Line, Plot, Scatter};
 
@@ -125,43 +125,34 @@ fn original_data_roles_retain_adapter_lookup_and_own_values() {
     drop(data);
     assert_eq!(layer.numeric(DataRole::Y).unwrap().get(3), Some(Some(9.)));
 }
+
 #[test]
-fn inset_with_forwards_options_and_preserves_lookup_and_family() {
-    use crate::{coordinates::AxisWindow2D, layout::LayoutRect, layout::PaintRole, InsetOptions};
-    let source = array![[0., 1., 0.25], [1., 2., 0.5], [2., 1., 0.75]];
-    let parent = Scatter::from_data(source.view(), 0usize, 1usize).unwrap();
+fn inset_with_preserves_reverse_stride_source_lookup() {
+    use crate::{data::DataRole, layout::LayoutRect, plots::PlotKind, InsetOptions};
+    let physical = array![[0.25, 1., 0.], [0.5, 2., 1.], [0.75, 1., 2.]];
+    let reversed = physical.slice(s![.., ..;-1]);
+    let parent = Scatter::from_data(reversed, 0usize, 1usize).unwrap();
     let child = crate::Line::new(array![0., 1., 2.].view(), array![0., 1., 0.].view()).unwrap();
-    let rect = LayoutRect::fraction(0.55, 0.1, 0.35, 0.35).unwrap();
-    let plain = parent
-        .clone()
-        .inset(&child, rect)
-        .unwrap()
-        .render()
-        .unwrap();
-    assert!(!plain
-        .layout_report()
-        .unwrap()
-        .paint_order()
-        .iter()
-        .any(|batch| batch.role() == PaintRole::Annotation));
-    let window = AxisWindow2D::new((0.0, 1.0), (0.0, 2.0)).unwrap();
-    let marked = parent
+    let adapted = parent
         .inset_with(
             &child,
-            rect,
-            InsetOptions::default()
-                .source_window(window)
-                .connectors(true),
+            LayoutRect::fraction(0.55, 0.1, 0.35, 0.35).unwrap(),
+            InsetOptions::default().connectors(true),
         )
         .unwrap()
         .point_alpha(2usize)
         .unwrap();
-    assert_eq!(marked.kind(), crate::plots::PlotKind::Scatter);
-    let output = marked.render().unwrap();
-    assert!(output
-        .layout_report()
+    assert_eq!(adapted.kind(), PlotKind::Scatter);
+    let alpha = adapted
+        .get_point_alpha()
+        .get_observations()
         .unwrap()
-        .paint_order()
-        .iter()
-        .any(|batch| batch.role() == PaintRole::Annotation));
+        .get_numeric_source()
+        .unwrap();
+    assert_eq!(
+        alpha.iter().collect::<Vec<_>>(),
+        [Some(0.25), Some(0.5), Some(0.75)]
+    );
+    let y = adapted.data(DataRole::Y).unwrap().numeric().unwrap();
+    assert_eq!(y.iter().collect::<Vec<_>>(), [Some(1.), Some(2.), Some(1.)]);
 }

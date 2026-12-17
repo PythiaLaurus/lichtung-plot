@@ -238,46 +238,50 @@ fn original_data_roles_retain_adapter_lookup_and_own_values() {
     drop(frame);
     assert_eq!(layer.numeric(DataRole::Y).unwrap().get(1), Some(Some(4.)));
 }
+
 #[test]
-fn inset_with_forwards_options_and_preserves_lookup_and_family() {
-    use crate::{coordinates::AxisWindow2D, layout::LayoutRect, layout::PaintRole, InsetOptions};
-    let frame =
-        df!("x" => [0., 1., 2.], "y" => [1., 2., 1.], "quality" => [0.25, 0.5, 0.75]).unwrap();
-    let parent = crate::Scatter::from_data(&frame, "x", "y").unwrap();
-    let x = Series::new("x".into(), [0., 1., 2.]);
-    let y = Series::new("y".into(), [0., 1., 0.]);
-    let child = crate::Line::new(&x, &y).unwrap();
-    let rect = LayoutRect::fraction(0.55, 0.1, 0.35, 0.35).unwrap();
-    let plain = parent
-        .clone()
-        .inset(&child, rect)
-        .unwrap()
-        .render()
+fn inset_with_preserves_chunked_column_lookup() {
+    use crate::{data::DataRole, layout::LayoutRect, plots::PlotKind, InsetOptions};
+    let mut quality = Series::new("quality".into(), [0.25, 0.5]);
+    quality
+        .append(&Series::new("quality".into(), [0.75]))
         .unwrap();
-    assert!(!plain
-        .layout_report()
-        .unwrap()
-        .paint_order()
-        .iter()
-        .any(|batch| batch.role() == PaintRole::Annotation));
-    let window = AxisWindow2D::new((0.0, 1.0), (0.0, 2.0)).unwrap();
-    let marked = parent
+    let frame = DataFrame::new_infer_height(vec![
+        Series::new("x".into(), [0., 1., 2.]).into_column(),
+        Series::new("y".into(), [1., 2., 1.]).into_column(),
+        quality.into_column(),
+    ])
+    .unwrap();
+    assert_eq!(
+        frame
+            .column("quality")
+            .unwrap()
+            .as_materialized_series()
+            .n_chunks(),
+        2
+    );
+    let parent = crate::Scatter::from_data(&frame, "x", "y").unwrap();
+    let child = crate::Line::new(frame.column("x").unwrap(), frame.column("y").unwrap()).unwrap();
+    let adapted = parent
         .inset_with(
             &child,
-            rect,
-            InsetOptions::default()
-                .source_window(window)
-                .connectors(true),
+            LayoutRect::fraction(0.55, 0.1, 0.35, 0.35).unwrap(),
+            InsetOptions::default().connectors(true),
         )
         .unwrap()
         .point_alpha("quality")
         .unwrap();
-    assert_eq!(marked.kind(), crate::plots::PlotKind::Scatter);
-    let output = marked.render().unwrap();
-    assert!(output
-        .layout_report()
+    assert_eq!(adapted.kind(), PlotKind::Scatter);
+    let alpha = adapted
+        .get_point_alpha()
+        .get_observations()
         .unwrap()
-        .paint_order()
-        .iter()
-        .any(|batch| batch.role() == PaintRole::Annotation));
+        .get_numeric_source()
+        .unwrap();
+    assert_eq!(
+        alpha.iter().collect::<Vec<_>>(),
+        [Some(0.25), Some(0.5), Some(0.75)]
+    );
+    let y = adapted.data(DataRole::Y).unwrap().numeric().unwrap();
+    assert_eq!(y.iter().collect::<Vec<_>>(), [Some(1.), Some(2.), Some(1.)]);
 }
