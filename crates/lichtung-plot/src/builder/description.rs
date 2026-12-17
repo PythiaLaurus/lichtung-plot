@@ -122,6 +122,7 @@ impl ScientificLayer {
             p.component_order.clear();
             p.element_components.clear();
             p.fixed_components.clear();
+            p.floating_components.clear();
             p.text_components.clear();
             p.guide_components.clear();
         }
@@ -335,6 +336,7 @@ pub(crate) enum PlotComponentKind {
         declaration: Box<crate::Element>,
         options: Option<crate::layout::ComponentOptions>,
     },
+    Placement(Box<crate::composition::Placement>),
     Fixed {
         declaration: Box<crate::composition::PlotFixedSource>,
         options: Option<crate::layout::ComponentOptions>,
@@ -356,11 +358,10 @@ pub(crate) enum PlotComponentKind {
 /// Borrowed view of one attached Plot component in declaration order.
 ///
 /// The view borrows the unique GridLines, Element, fixed-content, text,
-/// axis, ticks or authored legend rail declaration and never clones geometry,
-/// images, outputs, fragments, prose or guides. Cloning the view yields
-/// another lightweight reference accepted by `Plot::component` and
-/// `Plot::component_with`; it preserves the view's exact source type, side and
-/// gap. Explicit options must respect any intrinsic axis side.
+/// axis, ticks, authored legend rail or floating placement declaration without
+/// cloning its payload. `Plot::component` reattaches the exact source and
+/// placement or rail options. `Plot::component_with` accepts rail views only;
+/// explicit options must respect any intrinsic axis side.
 #[derive(Debug, Clone, Copy)]
 pub struct PlotComponentRef<'a> {
     pub(crate) kind: PlotComponentRefKind<'a>,
@@ -374,6 +375,7 @@ pub(crate) enum PlotComponentRefKind<'a> {
         side: crate::coordinates::AxisSide,
         gap: f64,
     },
+    Placement(&'a crate::composition::Placement),
     Fixed {
         declaration: &'a PlotFixedComponent,
     },
@@ -425,6 +427,7 @@ impl PlotComponentRef<'_> {
         match self.kind {
             PlotComponentRefKind::GridLines(declaration) => Some(declaration),
             PlotComponentRefKind::Element { .. }
+            | PlotComponentRefKind::Placement(_)
             | PlotComponentRefKind::Fixed { .. }
             | PlotComponentRefKind::Text { .. }
             | PlotComponentRefKind::TextPanel { .. }
@@ -437,11 +440,21 @@ impl PlotComponentRef<'_> {
     pub fn get_element(&self) -> Option<&crate::Element> {
         match self.kind {
             PlotComponentRefKind::GridLines(_)
+            | PlotComponentRefKind::Placement(_)
             | PlotComponentRefKind::Fixed { .. }
             | PlotComponentRefKind::Text { .. }
             | PlotComponentRefKind::TextPanel { .. }
             | PlotComponentRefKind::Guide { .. } => None,
             PlotComponentRefKind::Element { declaration, .. } => Some(declaration),
+        }
+    }
+
+    /// Borrow the attached floating placement when this is a floating component.
+    #[must_use]
+    pub fn get_placement(&self) -> Option<&crate::composition::Placement> {
+        match self.kind {
+            PlotComponentRefKind::Placement(placement) => Some(placement),
+            _ => None,
         }
     }
 
@@ -559,11 +572,11 @@ impl PlotComponentRef<'_> {
         }
     }
 
-    /// Selected physical rail side, or `None` for default data-area gridlines.
+    /// Selected physical rail side, or `None` for gridlines or floating placements.
     #[must_use]
     pub fn get_side(&self) -> Option<crate::coordinates::AxisSide> {
         match self.kind {
-            PlotComponentRefKind::GridLines(_) => None,
+            PlotComponentRefKind::GridLines(_) | PlotComponentRefKind::Placement(_) => None,
             PlotComponentRefKind::Fixed { declaration } => Some(declaration.side),
             PlotComponentRefKind::Element { side, .. }
             | PlotComponentRefKind::Text { side, .. }
@@ -572,11 +585,11 @@ impl PlotComponentRef<'_> {
         }
     }
 
-    /// Exact CSS-pixel rail clearance, zero for gridline components.
+    /// Exact CSS-pixel rail clearance, zero for gridlines or floating placements.
     #[must_use]
     pub fn get_gap(&self) -> f64 {
         match self.kind {
-            PlotComponentRefKind::GridLines(_) => 0.0,
+            PlotComponentRefKind::GridLines(_) | PlotComponentRefKind::Placement(_) => 0.0,
             PlotComponentRefKind::Fixed { declaration } => declaration.gap,
             PlotComponentRefKind::Element { gap, .. }
             | PlotComponentRefKind::Text { gap, .. }
@@ -729,6 +742,25 @@ impl TryFrom<crate::Element> for PlotComponent {
                 options: None,
             },
         })
+    }
+}
+
+impl TryFrom<crate::composition::Placement> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: crate::composition::Placement) -> crate::Result<Self> {
+        value.validate_plot_component()?;
+        Ok(Self {
+            kind: PlotComponentKind::Placement(Box::new(value)),
+        })
+    }
+}
+
+impl TryFrom<&crate::composition::Placement> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(value: &crate::composition::Placement) -> crate::Result<Self> {
+        Self::try_from(value.clone())
     }
 }
 
@@ -1065,6 +1097,7 @@ impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
                     },
                 })
             }
+            PlotComponentRefKind::Placement(placement) => Self::try_from(placement),
             PlotComponentRefKind::Fixed { declaration } => {
                 let options =
                     crate::layout::ComponentOptions::side(declaration.side).gap(declaration.gap)?;
@@ -1251,6 +1284,9 @@ impl SharedPayload {
                     },
                 })
             }
+            ComponentOrder::Placement(index) => Some(PlotComponentRef {
+                kind: PlotComponentRefKind::Placement(self.floating_components.get(index)?),
+            }),
             ComponentOrder::Fixed(index) => {
                 let component = self.fixed_components.get(index)?;
                 Some(PlotComponentRef {
@@ -1304,6 +1340,7 @@ pub(crate) enum ComponentOrder {
     GridLines(usize),
     Element(usize),
     Fixed(usize),
+    Placement(usize),
     Text(usize),
     Guide(usize),
 }
@@ -1408,6 +1445,7 @@ pub(crate) struct SharedPayload {
     pub(crate) grid_lines: Option<Box<PlotGridLines>>,
     pub(crate) element_components: Vec<PlotElementComponent>,
     pub(crate) fixed_components: Vec<PlotFixedComponent>,
+    pub(crate) floating_components: Vec<crate::composition::Placement>,
     pub(crate) text_components: Vec<PlotTextComponent>,
     pub(crate) guide_components: Vec<PlotGuideComponent>,
     pub(crate) component_order: Vec<ComponentOrder>,
@@ -1475,6 +1513,10 @@ impl SharedPayload {
     pub(crate) fn has_recursive_contents(&self) -> bool {
         !self.insets.is_empty()
             || self
+                .floating_components
+                .iter()
+                .any(crate::composition::Placement::owns_native_root)
+            || self
                 .added_layers
                 .iter()
                 .any(|entry| matches!(&entry.content, AddedLayerContent::Scientific(_)))
@@ -1488,6 +1530,9 @@ impl SharedPayload {
             pending.push(crate::composition::release::Pending::Plot(
                 inset.child.into_payload(),
             ));
+        }
+        for placement in std::mem::take(&mut self.floating_components) {
+            placement.take_recursive_contents(pending);
         }
         for entry in std::mem::take(&mut self.added_layers) {
             if let AddedLayerContent::Scientific(layer) = entry.content {
@@ -1582,6 +1627,7 @@ impl PlotDescription {
                 grid_lines: None,
                 element_components: Vec::new(),
                 fixed_components: Vec::new(),
+                floating_components: Vec::new(),
                 text_components: Vec::new(),
                 guide_components: Vec::new(),
                 component_order: Vec::new(),
@@ -2401,6 +2447,10 @@ impl PlotDescription {
 
     pub(crate) fn element_components_spec(&self) -> &[PlotElementComponent] {
         &self.payload.element_components
+    }
+
+    pub(crate) fn floating_components_spec(&self) -> &[crate::composition::Placement] {
+        &self.payload.floating_components
     }
 
     pub(crate) fn fixed_components_spec(&self) -> &[PlotFixedComponent] {

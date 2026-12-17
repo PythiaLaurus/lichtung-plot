@@ -12,6 +12,20 @@ use crate::spec::{
 };
 
 impl PlotDescription {
+    pub(crate) fn validate_floating_host(&self) -> Result<(), Error> {
+        if self.has_facets() {
+            return Err(Error::Data(
+                "Plot floating placement components are not yet supported on faceted plots".into(),
+            ));
+        }
+        if !self.is_single_scientific_area() {
+            return Err(Error::Data(
+                "Plot floating placement components require a single-panel plot".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn is_single_scientific_area(&self) -> bool {
         !self.has_facets() && !matches!(self.kind(), PlotKind::Matrix | PlotKind::Marginal)
     }
@@ -300,6 +314,9 @@ impl PlotDescription {
                 "Plot Text, TextPanel and guide component rails are not yet supported on faceted plots"
                     .into(),
             ));
+        }
+        if !self.floating_components_spec().is_empty() {
+            self.validate_floating_host()?;
         }
         if !self.fixed_components_spec().is_empty() && self.has_facets() {
             return Err(Error::Data(

@@ -293,7 +293,8 @@ impl PlotRailSet {
         for entry in plot.component_order_spec() {
             crate::operation::check()?;
             match *entry {
-                crate::builder::description::ComponentOrder::GridLines(_) => {}
+                crate::builder::description::ComponentOrder::GridLines(_)
+                | crate::builder::description::ComponentOrder::Placement(_) => {}
                 crate::builder::description::ComponentOrder::Element(position) => {
                     let component =
                         plot.element_components_spec()

@@ -599,3 +599,58 @@ fn free_panel_edits_reject_dependencies_and_bad_reorders() -> lichtung_plot::Res
         .is_ok());
     Ok(())
 }
+
+#[test]
+fn plot_floating_target_tracks_editable_frame_without_changing_paint_order(
+) -> lichtung_plot::Result<()> {
+    let block = |size, color| -> lichtung_plot::Result<_> {
+        Ok(Element::rect(0., 0., size, size)?
+            .no_stroke()
+            .fill_paint(color))
+    };
+    let red = Color::rgb(242, 7, 52);
+    let blue = Color::rgb(7, 52, 242);
+    let plot = scatter().component(
+        Pin::at(
+            block(40., red)?,
+            PlacePoint::on(RectRef::panel("marker"), Anchor::Center),
+        )?
+        .anchor(Anchor::Center),
+    )?;
+    let page = Canvas::free()
+        .size(720, 480)
+        .panel_at(plot, ("chart", LayoutRect::fraction(0., 0., 1., 1.)?))?
+        .panel_placement(("marker", Pin::at(block(10., blue)?, (260., 180.))?))?;
+    let snapshot = page.render_for_picking()?;
+    let panel = RectRef::panel("marker");
+    let frame = snapshot.output().layout_report()?.rect(&panel)?;
+    let center = (
+        frame.left() + frame.width() / 2.,
+        frame.top() + frame.height() / 2.,
+    );
+    let before = snapshot.output().pixels()?;
+    assert_eq!(
+        super::assets::sample(&before, center.0, center.1),
+        [7, 52, 242, 255]
+    );
+    assert_eq!(
+        super::assets::sample(&before, center.0 + 12., center.1),
+        [242, 7, 52, 255]
+    );
+    assert!(page.clone().remove_free_panels(["marker"]).is_err());
+    assert!(page
+        .clone()
+        .replace_free_panel("marker", block(20., blue)?)
+        .is_err());
+    let moved = page
+        .clone()
+        .move_free_panels(["marker"], PanelOrder::Below)?
+        .render()?;
+    assert_eq!(moved.layout_report()?.rect(&panel)?, frame);
+    assert_eq!(
+        super::assets::sample(&moved.pixels()?, center.0, center.1),
+        [242, 7, 52, 255]
+    );
+    page.remove_free_panels(["marker", "chart"])?;
+    Ok(())
+}

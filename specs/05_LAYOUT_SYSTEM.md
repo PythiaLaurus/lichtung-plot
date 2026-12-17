@@ -3959,6 +3959,50 @@ element hits/text, text targets, report allocation and operation cancellation;
 the selected plan is measured once in the existing feedback lifecycle and
 replayed without callbacks during freeze or publication.
 
+##### Plot floating placement components (Rust)
+
+A complete `Placement` with an `at` or `boxed` target attaches through
+`Plot::component(placement)?` or a readback `PlotComponentRef` and floats over
+the single plot's actual plot area without adding a rail, changing layout or
+changing scientific domains. Local elements (including responsive groups),
+`Text`/`TextPanel`, fixed assets and other natively placeable sources reuse
+ordinary `Placement` preparation inside the same operation and captured plot
+layout. Bare CSS coordinates are relative to that plot area's top-left; a box
+or point may mix actual rectangle/axis components, projected data positions on
+the plot's real reversed/log/temporal axes, corner targets and source-local
+anchors. Every mounted Plot occurrence resolves its own plot area and relative
+panel paths independently, including nested equal names, repeated mounts of
+one cloned Plot and inset children. The implicit projection and `PanelPath::root()`
+select the host itself. Explicit local targets and `projection_from` suppliers
+resolve relative to its containing occurrence; a supplier does not change the
+host clip or train its axes. A `RectRef::panel` may refer to an editable
+placement whose final frame becomes known later. Its frame is resolved before
+the floating content is prepared, without changing either item's paint order.
+Removing or replacing a free panel still referenced by a surviving Plot's
+floating target or source rejects before committing the edit.
+
+Floating components inside an inset use
+that child's host PanelPath, sub-frame, inset clip and pick order; a parent's
+floating components paint before its child insets, which remain after parent
+content in declaration order. Floating components coexist with Element, Text,
+TextPanel and authored guide rails, and frozen PerPlot or shared legend routes
+resolve against the actual host occurrence's captured legends. `Legend::shared()`
+copies the containing Canvas level's automatic or explicitly routed guide,
+never an ancestor's. Floating components paint over plot content in declaration
+order with the host panel clip and pick occlusion, without callbacks on freeze
+or publication. A non-empty paint boundary, any
+reserved-slot reference in an `at` or `boxed` target, explicit component side
+option, unsupported `ElementRef` shorthand, faceted or multi-panel
+Matrix/Marginal target rejects before mutating the Plot. Portable recipe
+capture rejects floating components explicitly. Nested Plot/Canvas/inset and
+added-layer ownership releases through one explicit stack without per-panel
+entries or fresh identities for ordinary non-nested drops, and recursive
+native render entry returns a stack error when real thread stack headroom is
+insufficient rather than overflowing or imposing a depth cap.
+`Plot::component` without a `Placement` preserves existing GridLines and
+Element rail behavior; readback `get_placement()` returns the floating
+declaration for exact reattachment.
+
 ##### Plot fixed-content component rails (Rust)
 
 `Plot::component_with(item, layout::ComponentOptions::side(AxisSide))` also

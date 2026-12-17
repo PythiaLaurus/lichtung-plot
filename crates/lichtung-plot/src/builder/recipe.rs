@@ -1412,6 +1412,29 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
 }
 
 impl PlotDescription {
+    pub(crate) fn validate_recipe_components(&self, path: &str) -> Result<()> {
+        let payload = &self.payload;
+        let kind = if payload.grid_lines.is_some() {
+            "GridLines"
+        } else if !payload.element_components.is_empty() {
+            "Element"
+        } else if !payload.floating_components.is_empty() {
+            "floating placement"
+        } else if !payload.fixed_components.is_empty() {
+            "fixed"
+        } else if !payload.text_components.is_empty() {
+            "Text"
+        } else if !payload.guide_components.is_empty() {
+            "guide"
+        } else {
+            return Ok(());
+        };
+        Err(Error::Data(
+            format!("{path}: Plot {kind} components cannot be exported in a portable recipe")
+                .into(),
+        ))
+    }
+
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
         self.capture_recipe_body(context, path, false)
     }
@@ -1451,38 +1474,7 @@ impl PlotDescription {
         }
         context.begin_plot();
         let payload = &self.payload;
-        if payload.grid_lines.is_some() {
-            return Err(Error::Data(
-                format!(
-                    "{path}: Plot GridLines components cannot be exported in a portable recipe"
-                )
-                .into(),
-            ));
-        }
-        if !payload.element_components.is_empty() {
-            return Err(Error::Data(
-                format!("{path}: Plot Element components cannot be exported in a portable recipe")
-                    .into(),
-            ));
-        }
-        if !payload.fixed_components.is_empty() {
-            return Err(Error::Data(
-                format!("{path}: Plot fixed components cannot be exported in a portable recipe")
-                    .into(),
-            ));
-        }
-        if !payload.text_components.is_empty() {
-            return Err(Error::Data(
-                format!("{path}: Plot Text components cannot be exported in a portable recipe")
-                    .into(),
-            ));
-        }
-        if !payload.guide_components.is_empty() {
-            return Err(Error::Data(
-                format!("{path}: Plot guide components cannot be exported in a portable recipe")
-                    .into(),
-            ));
-        }
+        self.validate_recipe_components(path)?;
         let mut fields = InlineTable::new();
         fields.insert("kind", Value::from(self.kind.name()));
         fields.insert("input", plot_input::capture(&payload.input, context, path)?);
