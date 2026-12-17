@@ -2,20 +2,23 @@
 
 use polars_core::prelude::{Column, DataFrame, IntoColumn};
 
+use super::PlotAdapter;
 use crate::{
     binding::{BooleanInput, CategoryInput, NumericInput, SourceRowsInput},
     capture::Capture,
     data::{
-        BindingSelector, DataSelector, FacetGridDraw, IntegerValues, PanelData,
-        PanelDraw as CorePanelDraw, PanelInputs, RawKey, SourceRows,
+        BindingSelector, CapturedValue, DataSelector, FacetGridDraw, IntegerValues, IntoPanelDraw,
+        PanelData, PanelDraw as CorePanelDraw, PanelInputs, RawKey, SourceRows,
     },
     error::{binding, BindingResult},
+    kind,
     layout::{FacetDimension, FacetPlotSource, FacetSpec, FacetVars},
     AdapterError, BooleanValues, CategoryValues, Faceted, NumericValues, Plot,
 };
 
 enum Prepared<T> {
     SourceField(String),
+    Native(T),
     Value(T),
 }
 
@@ -48,7 +51,8 @@ enum Entry {
 /// their corresponding methods. Resolution and validation happen at
 /// [`Faceted::map_grid`] before any factory runs; a function with no declared
 /// inputs still draws the parent observation slots, and duplicate `source_rows`
-/// declarations are rejected.
+/// declarations are rejected. Resolution and validation also precede
+/// [`PlotAdapter::map_facets`] factory calls.
 pub struct PanelDraw {
     draw: CorePanelDraw,
     entries: Vec<Entry>,
@@ -90,6 +94,7 @@ impl PanelDraw {
     pub fn numeric(mut self, key: impl Into<DataSelector>, input: impl NumericInput) -> Self {
         let key = key.into();
         let selector = input.binding_selector();
+        let native = input.native_slots();
         let value = match source_field_name(selector, "panel numeric") {
             Err(error) => Err(error),
             Ok(Some(field)) => Ok(Prepared::SourceField(field)),
@@ -97,7 +102,13 @@ impl PanelDraw {
                 .bind(input, 1, |input, source| {
                     input.bind_numeric(source, "panel numeric")
                 })
-                .map(Prepared::Value),
+                .map(|value| {
+                    if native {
+                        Prepared::Native(value)
+                    } else {
+                        Prepared::Value(value)
+                    }
+                }),
         };
         self.entries.push(Entry::Numeric { key, value });
         self
@@ -108,6 +119,7 @@ impl PanelDraw {
     pub fn category(mut self, key: impl Into<DataSelector>, input: impl CategoryInput) -> Self {
         let key = key.into();
         let selector = input.binding_selector();
+        let native = input.native_slots();
         let value = match source_field_name(selector, "panel category") {
             Err(error) => Err(error),
             Ok(Some(field)) => Ok(Prepared::SourceField(field)),
@@ -115,7 +127,13 @@ impl PanelDraw {
                 .bind(input, 1, |input, source| {
                     input.bind_category(source, "panel category")
                 })
-                .map(Prepared::Value),
+                .map(|value| {
+                    if native {
+                        Prepared::Native(value)
+                    } else {
+                        Prepared::Value(value)
+                    }
+                }),
         };
         self.entries.push(Entry::Category { key, value });
         self
@@ -126,6 +144,7 @@ impl PanelDraw {
     pub fn boolean(mut self, alias: impl Into<String>, input: impl BooleanInput) -> Self {
         let alias = alias.into();
         let selector = input.binding_selector();
+        let native = input.native_slots();
         let projected = input.projected_origin().is_some();
         let direct_fields = input.direct_fields().is_some();
         let value = match source_field_name(selector, "panel boolean") {
@@ -139,7 +158,13 @@ impl PanelDraw {
                 .bind(input, 1, |input, source| {
                     input.bind_boolean(source, "panel boolean")
                 })
-                .map(Prepared::Value),
+                .map(|value| {
+                    if native {
+                        Prepared::Native(value)
+                    } else {
+                        Prepared::Value(value)
+                    }
+                }),
         };
         self.entries.push(Entry::Boolean { alias, value });
         self
@@ -149,9 +174,16 @@ impl PanelDraw {
     #[must_use]
     pub fn id(mut self, alias: impl Into<String>, input: impl PanelIdInput) -> Self {
         let alias = alias.into();
+        let native = input.native_slots();
         let value = match input.source_field() {
             Some(field) => Ok(Prepared::SourceField(field)),
-            None => input.direct_id(&alias).map(Prepared::Value),
+            None => input.direct_id(&alias).map(|value| {
+                if native {
+                    Prepared::Native(value)
+                } else {
+                    Prepared::Value(value)
+                }
+            }),
         };
         self.entries.push(Entry::Id { alias, value });
         self
@@ -181,6 +213,15 @@ impl PanelDraw {
     }
 }
 
+impl<T: IntoPanelDraw> From<T> for PanelDraw {
+    fn from(draw: T) -> Self {
+        Self {
+            draw: draw.into_panel_draw(),
+            entries: Vec::new(),
+        }
+    }
+}
+
 fn source_field_name(
     selector: Option<BindingSelector>,
     role: &'static str,
@@ -205,6 +246,11 @@ pub trait PanelIdInput: id_sealed::Sealed {
     #[doc(hidden)]
     fn source_field(&self) -> Option<String> {
         None
+    }
+
+    #[doc(hidden)]
+    fn native_slots(&self) -> bool {
+        false
     }
 
     #[doc(hidden)]
@@ -262,6 +308,10 @@ impl PanelIdInput for &polars_core::prelude::Series {
 
 impl id_sealed::Sealed for IntegerValues {}
 impl PanelIdInput for IntegerValues {
+    fn native_slots(&self) -> bool {
+        true
+    }
+
     fn direct_id(self, _: &str) -> std::result::Result<IntegerValues, AdapterError> {
         Ok(self)
     }
@@ -293,61 +343,152 @@ impl<T: CategoryInput + Clone> PanelFacetSide for FacetVars<T> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct EntryScope {
+    parent_len: usize,
+    copies: usize,
+    rows: bool,
+    facets: bool,
+}
+
+fn named_field_error(role: &'static str, key: &DataSelector) -> AdapterError {
+    binding(
+        role,
+        format!(
+            "map_facets requires a named draw field, got {key:?}; base role selectors are only available to map_grid"
+        ),
+    )
+}
+
+macro_rules! bind_scoped_entry {
+    ($capture:expr, $input:expr, $scope:expr, $role:literal, $plain:ident, $repeated:ident) => {
+        if $scope.copies == 1 && !$scope.rows {
+            $capture.bind($input, 1, |input, source| input.$plain(source, $role))?
+        } else {
+            $capture.bind_scoped($input, $scope.copies, $scope.rows, |input, source| {
+                input.$repeated(source, $role, $scope.copies)
+            })?
+        }
+    };
+}
+
+macro_rules! scope_value {
+    ($scope:expr, $value:expr) => {{
+        let mut value = $value;
+        if $scope.facets {
+            if $scope.copies == 1 {
+                if $scope.rows {
+                    value = CapturedValue::row_scoped(value);
+                }
+            } else {
+                let len = value.len();
+                len.checked_mul($scope.copies)
+                    .ok_or_else(|| binding("panel draw", "expanded slot count exceeds usize"))?;
+                let indices = (0..len)
+                    .flat_map(|row| std::iter::repeat_n(row, $scope.copies))
+                    .collect::<Vec<_>>();
+                value = value.select(&indices).map_err(AdapterError::from)?;
+            }
+        }
+        value
+    }};
+}
+
+fn scope_integer(value: IntegerValues, scope: EntryScope) -> BindingResult<IntegerValues> {
+    if scope.facets && scope.copies != 1 {
+        return Err(binding(
+            "panel id",
+            "row-scoped panel ID fields cannot be repeated across expanded observations; supply per-cell exact integers",
+        ));
+    }
+    Ok(if scope.facets && scope.rows {
+        CapturedValue::row_scoped(value)
+    } else {
+        value
+    })
+}
+
 fn bind_entries(
     capture: &Capture<'_>,
     entries: Vec<Entry>,
-    parent_len: usize,
+    scope: EntryScope,
 ) -> BindingResult<PanelInputs> {
-    let mut inputs = PanelInputs::observations(parent_len);
+    let mut inputs = PanelInputs::observations(scope.parent_len);
     let mut rows_bound = false;
     for entry in entries {
         match entry {
             Entry::Numeric { key, value } => {
+                if scope.facets && !matches!(key, DataSelector::Named(_)) {
+                    return Err(named_field_error("panel numeric", &key));
+                }
                 let values = match value? {
-                    Prepared::SourceField(field) => {
-                        capture.bind(field.as_str(), 1, |input, source| {
-                            input.bind_numeric(source, "panel numeric")
-                        })?
-                    }
-                    Prepared::Value(values) => values,
+                    Prepared::SourceField(field) => bind_scoped_entry!(
+                        capture,
+                        field.as_str(),
+                        scope,
+                        "panel numeric",
+                        bind_numeric,
+                        bind_numeric_repeated
+                    ),
+                    Prepared::Native(value) => value,
+                    Prepared::Value(value) => scope_value!(scope, value),
                 };
                 inputs = inputs.numeric(key, values).map_err(AdapterError::from)?;
             }
             Entry::Category { key, value } => {
+                if scope.facets && !matches!(key, DataSelector::Named(_)) {
+                    return Err(named_field_error("panel category", &key));
+                }
                 let values = match value? {
-                    Prepared::SourceField(field) => {
-                        capture.bind(field.as_str(), 1, |input, source| {
-                            input.bind_category(source, "panel category")
-                        })?
-                    }
-                    Prepared::Value(values) => values,
+                    Prepared::SourceField(field) => bind_scoped_entry!(
+                        capture,
+                        field.as_str(),
+                        scope,
+                        "panel category",
+                        bind_category,
+                        bind_category_repeated
+                    ),
+                    Prepared::Native(value) => value,
+                    Prepared::Value(value) => scope_value!(scope, value),
                 };
                 inputs = inputs.category(key, values).map_err(AdapterError::from)?;
             }
             Entry::Boolean { alias, value } => {
                 let values = match value? {
-                    Prepared::SourceField(field) => {
-                        capture.bind(field.as_str(), 1, |input, source| {
-                            input.bind_boolean(source, "panel boolean")
-                        })?
-                    }
-                    Prepared::Value(values) => values,
+                    Prepared::SourceField(field) => bind_scoped_entry!(
+                        capture,
+                        field.as_str(),
+                        scope,
+                        "panel boolean",
+                        bind_boolean,
+                        bind_boolean_repeated
+                    ),
+                    Prepared::Native(value) => value,
+                    Prepared::Value(value) => scope_value!(scope, value),
                 };
                 inputs = inputs.boolean(alias, values).map_err(AdapterError::from)?;
             }
             Entry::Id { alias, value } => {
                 let values = match value? {
                     Prepared::SourceField(field) => {
-                        capture.bind(field.as_str(), 1, |input, source| {
+                        let values = capture.bind(field.as_str(), 1, |input, source| {
                             let column = crate::input::lookup(source, input, "panel id")?;
                             let values = crate::provenance::integers(column)?;
                             IntegerValues::nullable(column.name().as_str(), values)
                                 .map_err(AdapterError::from)
-                        })?
+                        })?;
+                        scope_integer(values, scope)?
                     }
-                    Prepared::Value(values) => values,
+                    Prepared::Native(value) => value,
+                    Prepared::Value(value) => scope_integer(value, scope)?,
                 };
                 inputs = inputs.id(alias, values).map_err(AdapterError::from)?;
+            }
+            Entry::SourceRows { .. } if scope.facets => {
+                return Err(binding(
+                    "panel source rows",
+                    "source_rows is only available to map_grid; map_facets retains the existing plot's parent source rows",
+                ));
             }
             Entry::SourceRows { value } => {
                 if rows_bound {
@@ -363,13 +504,41 @@ fn bind_entries(
                             input.bind_source_rows(source, "panel source rows")
                         })?
                     }
-                    Prepared::Value(values) => values,
+                    Prepared::Native(value) | Prepared::Value(value) => value,
                 };
                 inputs = inputs.source_rows(values).map_err(AdapterError::from)?;
             }
         }
     }
     Ok(inputs)
+}
+
+impl<K: kind::Marker> PlotAdapter<'_, K> {
+    /// Reuse this plot's row facets to draw each panel from its original
+    /// observations, retaining their roles, source slots and identities.
+    ///
+    /// The draw is a direct function, a core declaration, or this adapter's
+    /// [`PanelDraw`]. Attached adapter fields are bound in one capture batch;
+    /// on an expanded wide table they follow ordinary row-scoped repetition.
+    /// `source_rows` and explicit base-role selectors remain available only to
+    /// [`Faceted::map_grid`].
+    pub fn map_facets(
+        &self,
+        draw: impl Into<PanelDraw>,
+    ) -> std::result::Result<Faceted, AdapterError> {
+        let PanelDraw { draw, entries } = draw.into();
+        let capture = self.capture();
+        let parent_len = self.bindings.len.unwrap_or(0);
+        let scope = EntryScope {
+            parent_len,
+            copies: self.row_copies(),
+            rows: self.bindings.cell_shape().is_some(),
+            facets: true,
+        };
+        let inputs = bind_entries(&capture, entries, scope)?;
+        let draw = inputs.attach_to(draw).map_err(AdapterError::from)?;
+        self.plot.map_facets(draw).map_err(AdapterError::from)
+    }
 }
 
 impl<R, C> FacetGridDraw<&DataFrame, R, C> for PanelDraw
@@ -401,7 +570,13 @@ where
         }
         let spec = FacetSpec::grid(row, column).map_err(AdapterError::from)?;
         let Self { draw, entries } = self;
-        let inputs = bind_entries(&capture, entries, parent_len)?;
+        let scope = EntryScope {
+            parent_len,
+            copies: 1,
+            rows: false,
+            facets: false,
+        };
+        let inputs = bind_entries(&capture, entries, scope)?;
         Plot::facet_map(spec, inputs, draw).map_err(AdapterError::from)
     }
 }
