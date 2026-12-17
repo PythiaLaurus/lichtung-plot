@@ -1182,6 +1182,20 @@ type CustomBuildFn = dyn Fn(&CustomElementContext) -> Result<Vec<Element>> + Sen
 #[derive(Clone)]
 pub struct CustomElementCallback(Arc<CustomBuildFn>);
 
+impl PartialEq for CustomElementCallback {
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other)
+    }
+}
+
+impl Eq for CustomElementCallback {}
+
+impl std::hash::Hash for CustomElementCallback {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::ptr::hash(Arc::as_ptr(&self.0).cast::<()>(), state);
+    }
+}
+
 impl std::panic::UnwindSafe for CustomElementCallback {}
 impl std::panic::RefUnwindSafe for CustomElementCallback {}
 

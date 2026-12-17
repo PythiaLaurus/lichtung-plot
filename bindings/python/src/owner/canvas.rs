@@ -6,7 +6,7 @@ use crate::operation::{self, PyCancelToken};
 use lichtung_plot::operation::OperationOptions;
 use lichtung_plot::{
     composition::CompositionSource,
-    elements::{ElementEditField, ElementRef, ElementRole, LayerSlot},
+    elements::{ElementEditField, ElementRef, ElementRole, ElementSnapshot, LayerSlot},
     layout::{
         FreePanelTarget, LayoutRect, PanelContent, PanelOrder, PanelPath, PanelPlacement,
         PositionComponent, ReservedSlot,
@@ -2235,9 +2235,15 @@ impl PyCanvasOwner {
         let snap = native
             .read_element(&reference.native)
             .map_err(crate::native_error)?;
+        let slot = reference.native.layer_slot();
+        if slot.is_none() {
+            if let ElementSnapshot::Element(element) = snap {
+                let selected = values::elements::PyElement::local_snapshot(py, element)?;
+                return Ok(Py::new(py, selected)?.into_any());
+            }
+        }
         let declaration = reference.native.declaration();
         let panel = declaration.panel().clone();
-        let slot = reference.native.layer_slot();
         let whole_plot =
             reference.native.role() == ElementRole::Layer && slot == Some(LayerSlot::Primary);
         let pins = matching_keyed_roots(py, &self.roots, |key| {
