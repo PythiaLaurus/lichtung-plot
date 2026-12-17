@@ -1,6 +1,9 @@
 //! A panel note is an ordinary attached text leaf. Retain its selected operations
 //! for the original panel-text pass, after guides and value explanations.
-use super::{Backend, DrawOp, Element, PixelRect, StandaloneDomain, TextRequestContext};
+use super::{
+    AuthoredLayer, AxisRef, Backend, DrawOp, Element, PixelRect, StandaloneDomain,
+    TextRequestContext,
+};
 use crate::decorations::panel_text::{self, PlotTextAnnotationPlan};
 use crate::layout::fit::{self, FitScope, PlanError};
 use crate::text::position::{Coordinate, Position};
@@ -14,19 +17,46 @@ pub(super) fn domain(element: &Element) -> StandaloneDomain {
     }
 }
 
+/// A layer's own axis overrides a placement default on that side only.
+pub(super) fn axes<'a>(
+    layer: Option<&'a AuthoredLayer>,
+    element: &Element,
+    defaults: [Option<&'a AxisRef>; 2],
+) -> crate::Result<[Option<&'a AxisRef>; 2]> {
+    let used = panel_text::data_axes(element);
+    let axes = [
+        layer.and_then(|l| l.x_axis.as_ref()).or(defaults[0]),
+        layer.and_then(|l| l.y_axis.as_ref()).or(defaults[1]),
+    ];
+    for (side, axis) in axes.iter().enumerate() {
+        let Some(axis) = axis else { continue };
+        let valid = match axis {
+            AxisRef::X => side == 0,
+            AxisRef::Y => side == 1,
+            AxisRef::Secondary { side: edge, .. } => edge.is_horizontal() == (side == 0),
+            AxisRef::Floating(_) => false,
+        };
+        if !valid || !used[side] {
+            return Err(crate::Error::Data(
+                format!("panel annotation requires a matching data coordinate for {axis:?}").into(),
+            ));
+        }
+    }
+    Ok(axes)
+}
+
 /// Project against the same frozen axis and category metadata as placement
 /// anchors. Convert only this request's data direction to a screen rotation.
 pub(super) fn projected(
     element: &Element,
     theme: &TextRequestContext<'_, '_>,
-    frame: &super::FrameContext<'_>,
+    [horizontal, vertical]: [Option<&AxisRef>; 2],
     provider: &crate::elements::drawn::CapturedPanelProjection,
     scope: &FitScope,
 ) -> Result<PlotTextAnnotationPlan, PlanError> {
     use crate::text::position::resolve::ReferenceAxis;
     let position = element.get_at().expect("panel annotation");
     let text = element.kind.declared_text().expect("panel annotation");
-    let (horizontal, vertical) = (frame.default_x_axis, frame.default_y_axis);
     let panel = provider.projection.0.panel_box();
     let (width, height) = provider.root_size;
     let coordinates = match &position.0 {
@@ -74,7 +104,7 @@ pub(super) fn projected(
         text
     };
     panel_text::measure_block(
-        position,
+        element,
         text,
         panel,
         coordinates,
@@ -86,6 +116,7 @@ pub(super) fn projected(
 
 #[derive(Debug, Default)]
 pub(crate) struct Batch {
+    provider: Option<Box<crate::elements::drawn::CapturedPanelProjection>>,
     entries: Vec<(Option<PlotTextAnnotationPlan>, Command)>,
     pub(crate) figure_clip: bool,
 }
@@ -111,18 +142,50 @@ impl Command {
 }
 
 impl Batch {
+    pub(crate) fn new(
+        registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+        result: &crate::spec::PlotRenderResult,
+        size: (f64, f64),
+    ) -> crate::Result<Self> {
+        let selected = registered
+            .source
+            .added_layers_spec()
+            .iter()
+            .filter_map(|entry| entry.as_authored())
+            .any(|layer| {
+                (layer.x_axis.is_some() || layer.y_axis.is_some())
+                    && layer.panel_annotation().is_some()
+            });
+        let provider = selected
+            .then(|| {
+                crate::orchestrator::lifecycle::capture_panel_projection(
+                    registered,
+                    result,
+                    registered.scope.panel_path(),
+                    size,
+                )
+                .map(Box::new)
+            })
+            .transpose()?;
+        Ok(Self {
+            provider,
+            ..Self::default()
+        })
+    }
+
     pub(super) fn select(
         &mut self,
         index: usize,
-        visible: bool,
+        layer: &AuthoredLayer,
         element: &Element,
         theme: &TextRequestContext<'_, '_>,
         scope: &FitScope,
     ) -> Result<Option<&PlotTextAnnotationPlan>, PlanError> {
+        layer.validate_panel_placement()?;
         let text = element.kind.declared_text().expect("panel annotation");
         let appearance = text.appearance(element.text_role(theme));
         let mut size = appearance.theme.get_font_size();
-        let plan = if visible && element.visible != Some(false) {
+        let plan = if layer.visible && element.visible != Some(false) {
             self.figure_clip |= element.get_at().is_some_and(|p| p.as_corner().is_none())
                 || appearance.layout.is_some_and(|layout| {
                     layout
@@ -134,7 +197,17 @@ impl Batch {
                         })
                 });
             let scope = scope.child(crate::layout::AddressRole::Annotation, index)?;
-            let plan = panel_text::measure(element, theme, &scope)?;
+            let plan = if layer.x_axis.is_some() || layer.y_axis.is_some() {
+                projected(
+                    element,
+                    theme,
+                    axes(Some(layer), element, [None; 2])?,
+                    self.provider.as_deref().expect("selected panel axes"),
+                    &scope,
+                )?
+            } else {
+                panel_text::measure(element, theme, &scope)?
+            };
             size = plan.text_plan.style.font_size;
             Some(plan)
         } else {

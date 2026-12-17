@@ -1022,19 +1022,8 @@ pub(crate) fn check_assigned_body(
     ))? {
         FitFailure::retain_least(&mut miss, reason);
     }
-    let annotations = match fit::outcome(crate::decorations::panel_text::measure_plans(
-        context.registered,
-        context.assignment.local.dimensions,
-        &discovered.layout,
-        theme,
-        scope,
-    ))? {
-        FitOutcome::Measured(plans) => plans,
-        FitOutcome::Miss(failure) => {
-            FitFailure::retain_least(&mut miss, failure);
-            Vec::new()
-        }
-    };
+    // The discovery pass already resolved typed anchors on its actual axes.
+    let annotations = &discovered.panel_text;
     for (index, annotation) in annotations.iter().enumerate() {
         if annotation.text_plan.width() + 16.0 > width
             || annotation.text_plan.height() + 16.0 > height
@@ -1708,24 +1697,13 @@ fn plan_plot_attempt(
     if let Some(legend) = &resolved {
         let mut resolving_auto_bounds = None;
         if auto_annotation_miss && (gutter_request.is_some() || ink_request.is_some()) {
-            let annotations =
-                match crate::layout::fit::outcome(crate::decorations::panel_text::measure_plans(
-                    factory.registered,
-                    selected.dimensions,
-                    &result.layout,
-                    &request,
-                    &scope,
-                ))? {
-                    FitOutcome::Measured(plans) => plans,
-                    FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
-                };
             let candidates = legend.legend.inside_candidates(next_axes)?;
             let preferred = auto_candidate_index.expect("automatic preferred attempt");
             for offset in 0..candidates.len() {
                 let bounds = candidates[(preferred + offset) % candidates.len()];
                 if legend.legend.fits_inside(bounds, next_axes)?
                     && crate::decorations::panel_text::conflict_resolved_by_assignment(
-                        &annotations,
+                        &result.panel_text,
                         next_axes,
                         bounds,
                     )

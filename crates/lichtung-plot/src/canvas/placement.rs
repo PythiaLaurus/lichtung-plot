@@ -299,6 +299,7 @@ pub(crate) fn panel_host_named(
             // them in here would override a subsequent scientific child edit.
             if layout_panel
                 && !layer.from_read_element
+                && layer.panel_annotation().is_none()
                 && !crate::orchestrator::elements_draw::layer_uses_data_bindings(layer)
                 && layer.transform.is_none()
             {

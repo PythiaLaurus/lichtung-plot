@@ -444,7 +444,7 @@ impl AuthoredElementsSnapshot {
             let placed = if let Some(element) = annotation {
                 let index = note_index.expect("declaration is a panel note");
                 target_items.push(MeasuredAddedOp::PanelNote(index));
-                notes.select(index, layer.visible, element, request, scope)?
+                notes.select(index, layer, element, request, scope)?
             } else {
                 None
             };
@@ -1005,6 +1005,9 @@ fn has_inline_coordinates(el: &Element) -> bool {
 
 pub(crate) fn element_uses_data_space(el: &Element, inherited: Option<&Transform2D>) -> bool {
     fn own_uses_data_space(el: &Element, transform: Option<&Transform2D>) -> bool {
+        if el.get_at().is_some() && crate::decorations::panel_text::data_axes(el).contains(&true) {
+            return true;
+        }
         transform.map_or_else(
             || has_inline_coordinates(el),
             |t| t.uses_data_x() || t.uses_data_y(),
@@ -2938,6 +2941,7 @@ fn prepare_standalone_authored_layer(
             members = MemberOverrides::new(host, None);
         }
     }
+    layer.validate_panel_placement()?;
     let (frozen, collector, _) = crate::layout::kernel::plan_root_with_options(
         request_size,
         false,
@@ -2994,8 +2998,18 @@ fn prepare_standalone_authored_layer(
                         "panel annotation requires its actual coordinate frame".into(),
                     ));
                 };
-                placed = panel_annotation::projected(element, &request, frame, provider, &scope)
-                    .map_err(fit::PlanError::into_error)?;
+                placed = panel_annotation::projected(
+                    element,
+                    &request,
+                    panel_annotation::axes(
+                        Some(layer),
+                        element,
+                        [frame.default_x_axis, frame.default_y_axis],
+                    )?,
+                    provider,
+                    &scope,
+                )
+                .map_err(fit::PlanError::into_error)?;
                 selected_frame.component_text =
                     Some(crate::coordinates::space::ComponentText::Panel(&placed));
             }
@@ -3541,7 +3555,7 @@ pub(crate) fn apply_authored_record(
 
 type LayerComposite = (f64, BlendMode, Isolation);
 
-pub(crate) fn apply_authored_layer_overrides(
+fn apply_authored_layer_overrides(
     layer: &AuthoredLayer,
     overrides: &std::collections::HashMap<
         crate::elements::model::OverrideKey,
@@ -9040,9 +9054,10 @@ impl<'a, 'b> ExternalProjectionCollector<'a, 'b> {
         })?;
         if element.get_at().is_some() {
             let needed = crate::decorations::panel_text::data_axes(element);
+            let axes = panel_annotation::axes(layer, element, self.selected.frame_default_axes())?;
             for (side, used) in needed.into_iter().enumerate() {
                 if used {
-                    self.add_axis(side, &self.selected.axes[side].axis)?;
+                    self.add_axis(side, axes[side].unwrap_or(&self.selected.axes[side].axis))?;
                 }
             }
             if needed == [true; 2] && self.captured.projection.0.has_custom_coordinates() {

@@ -2160,6 +2160,13 @@ fn authored_fields(el: &Element) -> Vec<ElementEditField> {
     }
     if path_text::contains_dependency(el) {
         fields.retain(|f| !path_text::placement_field(*f));
+    } else if el.get_at().is_some() {
+        fields.retain(|f| {
+            !matches!(
+                f,
+                ElementEditField::Transform | ElementEditField::PlacementAnchor
+            )
+        });
     }
     fields
 }
@@ -2619,7 +2626,18 @@ struct AuthoredFieldPlan<'a> {
 }
 
 fn authored_field_plan(layer: &AuthoredLayer) -> AuthoredFieldPlan<'_> {
-    let own = editable_fields_for_role(ElementRole::Layer);
+    let mut own = editable_fields_for_role(ElementRole::Layer);
+    if layer.panel_annotation().is_some() {
+        // One semantic position: delegate the terminal offset to its text leaf.
+        own.retain(|f| {
+            !matches!(
+                f,
+                ElementEditField::Transform
+                    | ElementEditField::PlacementAnchor
+                    | ElementEditField::PlacementOffset
+            )
+        });
+    }
     let mut candidates: Vec<_> = layer.elements.iter().collect();
     let live = path_text::has_reference(layer);
     if live {

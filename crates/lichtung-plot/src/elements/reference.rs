@@ -1147,6 +1147,7 @@ impl Layer {
     pub(crate) fn into_authored(self) -> Result<super::AuthoredLayer> {
         match self.declaration {
             LayerDeclaration::Authored(mut a) => {
+                a.validate_panel_placement()?;
                 if a.from_read_element {
                     a.name = None;
                     a.facet_target = None;
@@ -1381,7 +1382,7 @@ impl ElementSnapshot {
             Self::Layer(layer) => layer.into_authored(),
             Self::Element(mut el) => {
                 let closed = el.closed_env.take();
-                let mut layer = if let Some(env) = closed {
+                let layer = if let Some(env) = closed {
                     if let Some(dep_err) = &env.dependency_error {
                         return Err(crate::Error::Data(dep_err.clone().into()));
                     }
@@ -1407,9 +1408,7 @@ impl ElementSnapshot {
                     l.name = name;
                     l
                 };
-                if layer.name.is_none() {
-                    layer.name = None;
-                }
+                layer.validate_panel_placement()?;
                 Ok(layer)
             }
         }

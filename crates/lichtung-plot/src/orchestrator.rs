@@ -366,7 +366,8 @@ fn finish_selected_interior(
         clip_override: None,
     });
     let host_categories = [host_cat_vecs[0].as_deref(), host_cat_vecs[1].as_deref()];
-    let mut notes = elements_draw::panel_annotation::Batch::default();
+    let mut notes =
+        elements_draw::panel_annotation::Batch::new(context.registered, &result, (root_w, root_h))?;
     let authored = if !source.added_layers_spec().is_empty()
         && matches!(source.kind(), PlotKind::Marginal | PlotKind::Matrix)
     {
