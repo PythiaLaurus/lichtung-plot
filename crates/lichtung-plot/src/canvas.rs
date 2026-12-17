@@ -7645,11 +7645,13 @@ impl Canvas {
                 &scope,
                 &owner_address,
                 round,
-                // An aligned mount imposes a real height limit even if
-                // the child would size itself to content as a root.
+                // Keep the original automatic-height constraints only
+                // when that exact cached plan fits an aligned allocation.
                 self.root_size.automatic_height()
-                    && !root.inside_aligned_height
-                    && !root.constrains_height(index),
+                    && ((!root.inside_aligned_height && !root.constrains_height(index))
+                        || intrinsic
+                            .cached_natural_height(cell.width())?
+                            .is_some_and(|height| height <= cell.height())),
             )? {
                 FitOutcome::Measured(mut plan) => {
                     if !root.is_root_level() {

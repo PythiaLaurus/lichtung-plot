@@ -15,7 +15,7 @@ impl CanvasScope<'_, '_> {
     pub(in crate::canvas) fn aligned_allocations(
         self,
         horizontal: bool,
-        mut bounds: impl FnMut(usize) -> Result<(i64, i64, i64), Error>,
+        mut bounds: impl FnMut(usize) -> Result<(i64, i64, i64, i64), Error>,
     ) -> Result<Vec<AlignedSpan>, Error> {
         let Some(constraints) = self
             .canvas_topology()
@@ -33,11 +33,12 @@ impl CanvasScope<'_, '_> {
                 crate::operation::checkpoint()?;
             }
             crate::operation::check()?;
-            let (low, high, minimum) = bounds(panel.index)?;
+            let (low, high, minimum, measured) = bounds(panel.index)?;
             metrics.push(AlignmentMemberMetrics {
                 low,
                 high,
                 required: minimum.max(1),
+                measured,
                 body_after: high - low,
                 minimum,
             });
@@ -118,6 +119,7 @@ impl Canvas {
             low,
             high: area_high,
             required,
+            measured: required,
             body_after,
             minimum,
         })
@@ -615,10 +617,9 @@ impl Canvas {
                 left_floor,
             });
         }
-        let mut low: Option<i64> = None;
-        let mut high: Option<i64> = None;
-        let mut lower_panel: Option<usize> = None;
-        let mut upper_panel: Option<usize> = None;
+        let mut hard = CenterRange::default();
+        let mut measured = CenterRange::default();
+        let mut retain = true;
         for &position in &component.panels {
             crate::operation::check()?;
             let panel = &constraints.panels[position];
@@ -648,10 +649,6 @@ impl Canvas {
                     )
                 }
             };
-            let width_limit = alignment_neg(
-                member.required,
-                "Canvas center alignment width limit overflowed",
-            )?;
             for &(left_slope, left_intercept) in &left_terms[..left_len] {
                 for &(right_slope, right_intercept) in &right_terms[..right_len] {
                     let total_slope = i32::from(left_slope) + i32::from(right_slope);
@@ -660,50 +657,25 @@ impl Canvas {
                         right_intercept,
                         "Canvas center alignment width term overflowed",
                     )?;
-                    match total_slope {
-                        0 => {
-                            if intercept > width_limit {
-                                return Err(self.center_alignment_error(
-                                    scope,
-                                    horizontal,
-                                    constraints,
-                                    group,
-                                    Some(position),
-                                    "required plot-area width conflicts with the hard minimum",
-                                )?);
-                            }
-                        }
-                        positive if positive > 0 => {
-                            let numerator = alignment_sub(
-                                width_limit,
-                                intercept,
-                                "Canvas center alignment upper bound overflowed",
-                            )?;
-                            let bound = numerator.div_euclid(i64::from(positive));
-                            let previous = high;
-                            tighten_alignment_high(&mut high, bound);
-                            if previous.is_none_or(|value| bound < value) {
-                                upper_panel = Some(position);
-                            }
-                        }
-                        negative => {
-                            let numerator = alignment_sub(
-                                intercept,
-                                width_limit,
-                                "Canvas center alignment lower bound overflowed",
-                            )?;
-                            let bound = signed_ceil_div(numerator, i64::from(-negative));
-                            let previous = low;
-                            tighten_alignment_low(&mut low, bound);
-                            if previous.is_none_or(|value| bound > value) {
-                                lower_panel = Some(position);
-                            }
-                        }
+                    if !hard.restrict(total_slope, intercept, member.required, position)? {
+                        return Err(self.center_alignment_error(
+                            scope,
+                            horizontal,
+                            constraints,
+                            group,
+                            Some(position),
+                            "required span conflicts with the hard minimum",
+                        )?);
+                    }
+                    if retain && member.measured > member.required {
+                        retain =
+                            measured.restrict(total_slope, intercept, member.measured, position)?;
                     }
                 }
             }
         }
-        let (Some(low_bound), Some(high_bound)) = (low, high) else {
+        let (Some((mut low_bound, lower_panel)), Some((mut high_bound, _))) = (hard.low, hard.high)
+        else {
             return Err(self.center_alignment_error(
                 scope,
                 horizontal,
@@ -719,9 +691,22 @@ impl Canvas {
                 horizontal,
                 constraints,
                 group,
-                lower_panel.or(upper_panel),
+                Some(lower_panel),
                 "center alignment has no common feasible range",
             )?);
+        }
+        // Retain the measured plans together when their interval intersects
+        // the hard range. Otherwise the actual allocation can adapt them.
+        if retain {
+            let low = measured
+                .low
+                .map_or(low_bound, |(value, _)| low_bound.max(value));
+            let high = measured
+                .high
+                .map_or(high_bound, |(value, _)| high_bound.min(value));
+            if low <= high {
+                (low_bound, high_bound) = (low, high);
+            }
         }
         let mut min_center = i64::MAX;
         let mut max_center = i64::MIN;
@@ -889,9 +874,42 @@ impl Canvas {
             minimax_row.push(minimax_variable, -1.0);
             inequalities.push(minimax_row);
         }
-        let Some(solution) =
-            lp::find_feasible(variables, Some(minimax_variable), &equations, &inequalities)?
-        else {
+        // Keep the same local LP and objective. Extra bounds are soft:
+        // drop only this component's witnesses on proven infeasibility.
+        for &position in &component.panels {
+            crate::operation::check()?;
+            let member = &metrics[position];
+            if member.measured <= member.required {
+                continue;
+            }
+            let panel = &constraints.panels[position];
+            let base = alignment_sub(
+                right_values[panel.right],
+                left_values[panel.left],
+                "Canvas alignment measured span overflowed",
+            )?;
+            if member.measured > base {
+                inequalities.truncate(inequality_count);
+                break;
+            }
+            let mut row = lp::LpRow::new(quanta_f64(base - member.measured));
+            row.push(find_left(panel.left)?, 1.0);
+            row.push(find_right(panel.right)?, 1.0);
+            crate::layout::fit::reserve_growth(
+                &mut inequalities,
+                1,
+                "Canvas measured alignment bounds",
+            )?;
+            inequalities.push(row);
+        }
+        let solve = |bounds: &[lp::LpRow]| {
+            lp::find_feasible(variables, Some(minimax_variable), &equations, bounds)
+        };
+        let mut solution = solve(&inequalities)?;
+        if solution.is_none() && inequalities.len() > inequality_count {
+            solution = solve(&inequalities[..inequality_count])?;
+        }
+        let Some(solution) = solution else {
             return Err(self.center_component_error(
                 scope,
                 horizontal,
@@ -987,12 +1005,49 @@ impl Canvas {
     }
 }
 
-fn tighten_alignment_low(low: &mut Option<i64>, value: i64) {
-    *low = Some(low.map_or(value, |current| current.max(value)));
+#[derive(Default)]
+struct CenterRange {
+    low: Option<(i64, usize)>,
+    high: Option<(i64, usize)>,
 }
 
-fn tighten_alignment_high(high: &mut Option<i64>, value: i64) {
-    *high = Some(high.map_or(value, |current| current.min(value)));
+impl CenterRange {
+    /// Restrict twice the center by slope * center + intercept <= -span.
+    /// A constant contradiction cannot be repaired by moving the center.
+    fn restrict(
+        &mut self,
+        slope: i32,
+        intercept: i64,
+        span: i64,
+        position: usize,
+    ) -> Result<bool, Error> {
+        let limit = alignment_neg(span, "Canvas center alignment width limit overflowed")?;
+        if slope == 0 {
+            return Ok(intercept <= limit);
+        }
+        if slope > 0 {
+            let numerator = alignment_sub(
+                limit,
+                intercept,
+                "Canvas center alignment upper bound overflowed",
+            )?;
+            let bound = numerator.div_euclid(i64::from(slope));
+            if self.high.is_none_or(|(value, _)| bound < value) {
+                self.high = Some((bound, position));
+            }
+        } else {
+            let numerator = alignment_sub(
+                intercept,
+                limit,
+                "Canvas center alignment lower bound overflowed",
+            )?;
+            let bound = signed_ceil_div(numerator, i64::from(-slope));
+            if self.low.is_none_or(|(value, _)| bound > value) {
+                self.low = Some((bound, position));
+            }
+        }
+        Ok(true)
+    }
 }
 
 fn signed_ceil_div(value: i64, divisor: i64) -> i64 {

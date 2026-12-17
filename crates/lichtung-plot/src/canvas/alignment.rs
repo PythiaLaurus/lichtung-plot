@@ -283,6 +283,7 @@ struct AlignmentMemberMetrics {
     low: i64,
     high: i64,
     required: i64,
+    measured: i64,
     body_after: i64,
     minimum: i64,
 }

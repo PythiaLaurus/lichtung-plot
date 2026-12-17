@@ -1604,6 +1604,23 @@ impl ElementPanelIntrinsics {
         Ok(logical_size)
     }
 
+    /// Read a witness from normal content sizing without invoking layout.
+    /// A responsive plan at this width can be retained if it fits, but
+    /// failure to retain it says nothing about a shorter assignment.
+    pub(super) fn cached_natural_height(&self, width: f64) -> Result<Option<f64>> {
+        let Self::Responsive(panel) = self else {
+            return Ok(None);
+        };
+        if panel.viewport.is_some() || !panel.requirements.width_dependent {
+            return Ok(None);
+        }
+        let key = Constraints::new(0.0, Some(width), 0.0, None)?.key();
+        Ok(match panel.cache_lookup(&key)? {
+            Some(FitOutcome::Measured(plan)) => Some(plan.size().1),
+            _ => None,
+        })
+    }
+
     pub(super) fn has_height_floor_at_width(&self) -> bool {
         matches!(self, Self::Responsive(panel) if panel.rigid_at_width && panel.viewport.is_none())
     }

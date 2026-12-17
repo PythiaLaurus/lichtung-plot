@@ -1440,16 +1440,17 @@ fn align_columns(
 ) -> Result<Vec<AlignedSpan>, Error> {
     let placements = &root.canvas().placements;
     let mut aligned = root.aligned_allocations(true, |index| {
-        if let Some(order) = placements.free_order(index) {
+        let (low, high, hard) = if let Some(order) = placements.free_order(index) {
             let (left, right) = free[order];
-            Ok((
+            (
                 checked(i128::from(origin) + i128::from(left))?,
                 checked(i128::from(origin) + i128::from(right))?,
                 free_hard[order],
-            ))
+            )
         } else {
-            grid(index)
-        }
+            grid(index)?
+        };
+        Ok((low, high, hard, hard))
     })?;
     aligned.retain(|span| {
         if let Some(order) = placements.free_order(span.index) {
@@ -1873,10 +1874,21 @@ impl CanvasGridAssignment {
             let floor =
                 owner_height_floor(root, index, (rect.x0, rect.x1), request, round, parity)?;
             let hard = required(minimum.max(floor))?;
+            let mut measured = hard;
+            if let Some(super::PanelIntrinsics::Element(element)) =
+                root.canvas_panels()[index].as_ref()
+            {
+                if let Some(height) = element.cached_natural_height(rect.width())? {
+                    if height <= rect.height() {
+                        measured = required(height)?.max(hard);
+                    }
+                }
+            }
             Ok((
                 nearest_spatial_quanta(rect.y0)?,
                 nearest_spatial_quanta(rect.y1)?,
                 hard,
+                measured,
             ))
         })?;
         for AlignedSpan { index, low, high } in aligned {
@@ -2034,7 +2046,11 @@ pub(super) fn allocate(
             parity,
         )? {
             FitOutcome::Measured(Measurement::Complete(mut assignment)) => {
-                assignment.align_rows(root, request, round, parity)?;
+                // Natural sizing consumes only the height envelope. Grid
+                // and free owners do not yet share a final top origin.
+                if !content.is_some_and(|sizing| sizing.natural_height) {
+                    assignment.align_rows(root, request, round, parity)?;
+                }
                 FitOutcome::Measured(assignment)
             }
             FitOutcome::Miss(failure) => FitOutcome::Miss(failure),

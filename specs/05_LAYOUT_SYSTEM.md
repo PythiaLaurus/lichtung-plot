@@ -2849,8 +2849,12 @@ height is also a floor: the height constraint can reject a row but cannot
 rearrange it. This proof does not extend through arbitrary `ComponentLayout`
 callbacks or height-fitting text. Their preferred heights are not hard
 bounds; allocation alignment must not probe user callbacks for hypothetical
-heights. Final selection validates the actual constraints and retains the
-normal per-occurrence plan cache.
+heights. If normal content sizing already measured a direct responsive
+owner at the solved width, prefer a center that retains the measured
+heights together within each connected center component. If they conflict,
+solve that component with its hard bounds. Automatic-height selection can
+keep its original cached plan when it fits; otherwise select under the
+real height limit. Only identical measurement constraints reuse a plan.
 
 For a nested Canvas with independently determined columns, project the
 assigned horizontal interval through its padding, grid and free placements
