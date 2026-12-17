@@ -4278,27 +4278,48 @@ isolation.
 `plot.get_components()` returns an ordered tuple of `layout.PlotComponent`
 readback views in native declaration order. Each view owns an isolated native
 snapshot and its cloned callback roots, exposes read-only `side` (`AxisSide`
-or `None` for GridLines) and `gap` (zero for GridLines), and the matching
-`get_axis()`, `get_ticks()`, `get_element()`, `get_image_asset()`,
-`get_output()`, `get_composite()`, `get_drawn_element()`, `get_text()`,
-`get_text_panel()`, `get_legend()`, `get_legend_group()`,
-`get_legend_entry()`, `get_legend_symbol()` and `get_grid_lines()`
-accessors return only their selected declaration snapshot or
-`None`; title/body text targets render and resolve under the rail's own
-read-back `PanelPath` from the same operation, whose report role is
-`LayoutRole.COMPONENT_RAIL`. Passing a view back to `plot.component(view)`
-reattaches its declaration without options, preserving rail side and gap and
-GridLines breaks; a single explicit `side` or `gap` combines with the other
-carried rail option. `plot.get_grid_lines()` keeps returning only gridline
-snapshots in declaration order, including when other rails are interleaved.
-Callback roots are strongly owned by the real Plot and Canvas owners, copies,
-readback views and snapshot accessors (including `get_axis()`, `get_element()`,
-and the text/guide getters), selected views retain only their own roots, and
-they traverse and clear for GC cycles and retire when those owners are replaced
-or collected. Native callback execution keeps the existing synchronous context
+or `None` for GridLines or a floating placement) and `gap` (zero for GridLines
+or a floating placement), and the matching `get_axis()`, `get_ticks()`,
+`get_element()`, `get_placement()`, `get_image_asset()`, `get_output()`,
+`get_composite()`, `get_drawn_element()`, `get_text()`, `get_text_panel()`,
+`get_legend()`, `get_legend_group()`, `get_legend_entry()`,
+`get_legend_symbol()` and `get_grid_lines()` accessors return only their
+selected declaration snapshot or `None`; title/body text targets render and
+resolve under the rail's own read-back `PanelPath` from the same operation,
+whose report role is `LayoutRole.COMPONENT_RAIL`. Passing a view back to
+`plot.component(view)` reattaches its declaration without options, preserving
+rail side and gap, GridLines breaks and floating placement declarations; a
+single explicit `side` or `gap` combines with the other carried rail option.
+`plot.get_grid_lines()` keeps returning only gridline snapshots in declaration
+order, including when other rails are interleaved. Callback roots are strongly
+owned by the real Plot and Canvas owners, copies, readback views and snapshot
+accessors (including `get_axis()`, `get_element()`, `get_placement()` and the
+text/guide getters), selected views retain only their own roots, and they
+traverse and clear for GC cycles and retire when those owners are replaced or
+collected. Native callback execution keeps the existing synchronous context
 expiry, re-entrancy snapshot isolation and original Python exception identity;
 Plot rail Python bindings mirror the independent and borrowed axis rails above
-and add no floating `at`/`box` targets or recipes.
+and add no recipes.
+
+Python also floats placement components through
+`plot.component(item, *, at=... | box=..., anchor=..., width=..., height=...,
+fit=..., position=..., projection_from=..., x_axis=..., y_axis=...,
+image_rendering=..., boundary=...)` or `plot.component(Placement(...))`.
+The `at`/`box` form constructs one real `composition.Placement` and calls
+the native `Plot::component(Placement(...))` path; `at` and `box` are
+mutually exclusive with each other and with `side`/`gap`, while a complete
+`Placement` accepts no extra placement options. Native placement validation
+rejects reserved-slot targets, non-empty boundaries, `ElementRef` shorthand,
+faceted, Matrix or Marginal hosts and unsupported declarations with its existing
+errors; the binding performs no Python projection, measurement or callback
+execution. Placement callback roots are captured through the existing
+`composition.Placement` snapshot and stored separately for the declaration,
+content projection and effective external projection supplier, so copies,
+readback views, `get_placement()` snapshots and reattachment keep exactly
+those roots alive while GC traverses and clears them without pinning unrelated
+host callbacks. Failed placement attachment is atomic and leaves existing
+declarations and roots unchanged; `get_placement()` returns an isolated
+`Placement` snapshot or `None` for non-placement component kinds.
 
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same

@@ -5,9 +5,12 @@ import weakref
 
 import pytest
 
-from lichtung_plot import Canvas, Color, DataError, Element, NumericFormat, scatter
-from lichtung_plot.composition import ImageAsset
-from lichtung_plot.coordinates import Axis, AxisRef, AxisScale, TickGeneration, Ticks
+from lichtung_plot import Canvas, Color, DataError, Element, Layer, NumericFormat, scatter
+from lichtung_plot.composition import ImageAsset, Placement
+from lichtung_plot.coordinates import (
+    Axis, AxisRef, AxisScale, SecondaryAxis, TickGeneration, Ticks,
+)
+from lichtung_plot.elements import LayerSlot
 from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import BadgeLayout, PanelPath, PlacePoint
 from lichtung_plot.scales import AlphaMapping
@@ -143,6 +146,85 @@ def test_borrowed_tick_view_keeps_the_path_but_not_the_supplier() -> None:
     with pytest.raises(DataError):
         rebound.component(view, side="right")
     assert len(rebound.get_components()) == 1
+
+
+def test_floating_placement_readback_keeps_effective_supplier_roots_and_reattaches() -> None:
+    def scale():
+        def forward(value):
+            return value * value
+
+        def inverse(value):
+            return value ** 0.5
+
+        return AxisScale.function(forward, inverse), weakref.ref(forward), weakref.ref(inverse)
+
+    selected, selected_fwd, selected_inv = scale()
+    unused, unused_fwd, unused_inv = scale()
+
+    def locate(_ctx):
+        return [0.0, 0.5, 1.0]
+
+    locate_ref = weakref.ref(locate)
+    source = (
+        chart().x_limits(1.0, 10.0).y_limits(1.0, 10.0)
+        .x_scale(unused)
+        .secondary_axis(SecondaryAxis.independent(
+            "top", limits=(1.0, 10.0), scale=selected,
+        ))
+    ).render()
+    layer = Layer(
+        [Element.point()], x=[3.0], y=[3.0], point_color=Color(250, 13, 117),
+    )
+    placement = Placement(
+        layer, box=(20.0, 20.0, 300.0, 200.0),
+        projection_from=(source, PanelPath.root()),
+        x_axis=AxisRef.secondary("top", 0), fit="fill",
+    )
+    host = chart().x_tick_generation(TickGeneration.function(locate)).component(placement)
+    view = host.get_components()[0]
+    exported = view.get_placement()
+    assert isinstance(exported, Placement)
+    assert view.side is None and view.gap == 0.0
+    del host, placement, layer, source, selected, unused, locate
+    gc.collect()
+    assert locate_ref() is None
+    assert selected_fwd() is not None and selected_inv() is not None
+    assert unused_fwd() is None and unused_inv() is None
+
+    rebound = chart().component(view)
+    shifted = chart().component(exported)
+    rebound.preflight()
+    shifted.preflight()
+    del view, exported, rebound, shifted
+    gc.collect()
+    assert selected_fwd() is None and selected_inv() is None
+
+
+def test_floating_placement_failure_is_atomic_and_cycle_is_collected() -> None:
+    kept_callback = Tracker()
+    kept_ref = weakref.ref(kept_callback)
+    host = chart().component(rail(kept_callback), side="right")
+    boundary = (
+        Canvas.grid(1, 1).size(600, 400).panel(0, 0, chart())
+        .render().layout_report().boundaries[0]
+    )
+    extra = Tracker()
+    extra_ref = weakref.ref(extra)
+    badge = rail(extra)
+    with pytest.raises(DataError, match="paint boundary"):
+        host.component(badge, at=(4.0, 3.0), boundary=boundary)
+    del badge, extra
+    gc.collect()
+    assert kept_ref() is not None and extra_ref() is None
+    assert len(host.get_components()) == 1
+
+    cyclic = Tracker()
+    cyclic_ref = weakref.ref(cyclic)
+    floating = chart().component(rail(cyclic), at=(2.0, 2.0))
+    cyclic.plot = floating
+    del floating, cyclic, host, kept_callback
+    gc.collect()
+    assert kept_ref() is None and cyclic_ref() is None
 
 
 def test_multigroup_legend_roots_follow_selected_group_and_build_once() -> None:

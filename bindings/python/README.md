@@ -768,27 +768,43 @@ declared `side`) separate from the effective attached `view.side`/`view.gap`.
 A bare non-axis rail requires `side="bottom"|"left"|"top"|"right"` and accepts
 finite nonnegative CSS-pixel `gap` (default 0); explicit options follow native
 `ComponentOptions` semantics, GridLines reject `side`/`gap`, and native errors
-cover unsupported kinds, targets and fixed media validation. Attachment
-snapshots declarations and callback roots before committing without a Python
-layout implementation, so failed or stale edits leave existing components and
-roots unchanged and active operations keep native snapshot isolation.
+cover unsupported kinds, targets and fixed media validation. Python also floats
+placement components through `plot.component(item, *, at=... | box=...,
+anchor=..., width=..., height=..., fit=..., position=..., projection_from=...,
+x_axis=..., y_axis=..., image_rendering=..., boundary=...)` or
+`plot.component(Placement(...))`. The `at`/`box` form constructs one real
+`composition.Placement` and calls the native placement path; `at`/`box` are
+mutually exclusive with each other and with `side`/`gap`, and a complete
+`Placement` accepts no extra placement options. Native validation rejects
+reserved-slot targets, non-empty boundaries, `ElementRef` shorthand, faceted,
+Matrix or Marginal hosts and unsupported declarations with its existing errors.
+Placement declaration, content-projection and effective external projection
+supplier roots are retained separately across owners, copies, readback views,
+`get_placement()` snapshots and reattachment, while GC traverses and clears
+them and failed attachment stays atomic. Attachment snapshots declarations and
+callback roots before committing without a Python layout implementation, so
+failed or stale edits leave existing components and roots unchanged and active
+operations keep native snapshot isolation.
 `plot.get_components()` returns ordered `layout.PlotComponent` snapshot views
 with read-only `side`/`gap` and `get_axis()`, `get_ticks()`, `get_element()`,
-`get_image_asset()`, `get_output()`, `get_composite()`, `get_drawn_element()`,
-`get_text()`, `get_text_panel()`, `get_legend()`, `get_legend_group()`,
-`get_legend_entry()`, `get_legend_symbol()` and `get_grid_lines()`;
-`get_axis()` and `get_ticks()` return only the matching selected declaration
-snapshot. Reattaching a view preserves rail side/gap and GridLines breaks; overriding
-only `side` or `gap` keeps the other carried option, while giving both overrides
-both. `plot.get_grid_lines()` continues to return only gridline declarations
-in order. Fixed Output/Composite readback keeps only the selected declaration's
-projection roots and remains reusable after the source is released, including
-its actual projection callbacks, while host-rendered frozen outputs retain only
-their own effective projection roots. Text and guide rails report
-`LayoutRole.COMPONENT_RAIL` with their exact `PanelPath` for same-operation text
-targets. Callback roots follow Plot/Canvas owners, copies, selected views and
-snapshots, preserve native re-entrancy and original exceptions, and release
-with GC. Floating components are not part of this Python API yet.
+`get_placement()`, `get_image_asset()`, `get_output()`, `get_composite()`,
+`get_drawn_element()`, `get_text()`, `get_text_panel()`, `get_legend()`,
+`get_legend_group()`, `get_legend_entry()`, `get_legend_symbol()` and
+`get_grid_lines()`; `get_axis()` and `get_ticks()` return only the matching
+selected declaration snapshot, and `get_placement()` returns the isolated
+floating `Placement` snapshot or `None`. Reattaching a view preserves rail
+side/gap, GridLines breaks and floating placement declarations; overriding
+only `side` or `gap` keeps the other carried rail option, while giving both
+overrides both. `plot.get_grid_lines()` continues to return only gridline
+declarations in order. Fixed Output/Composite readback keeps only the selected
+declaration's projection roots and remains reusable after the source is
+released, including its actual projection callbacks, while host-rendered frozen
+outputs retain only their own effective projection roots. Text and guide rails
+report `LayoutRole.COMPONENT_RAIL` with their exact `PanelPath` for
+same-operation text targets. Callback roots follow Plot/Canvas owners, copies,
+selected views, `get_placement()` snapshots and owner snapshots, preserve
+native re-entrancy and original exceptions, and release with GC. Portable recipe
+capture rejects floating components.
 
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets

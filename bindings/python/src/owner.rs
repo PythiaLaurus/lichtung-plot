@@ -173,11 +173,52 @@ struct AxisProjectionOverrideRoot {
     roots: CallbackRoots,
 }
 
+pub(crate) struct PlacementRoots {
+    pub(crate) roots: CallbackRoots,
+    pub(crate) projection_roots: CallbackRoots,
+    pub(crate) supplier_projection_roots: CallbackRoots,
+}
+
+impl PlacementRoots {
+    pub(crate) fn new(
+        roots: CallbackRoots,
+        projection_roots: CallbackRoots,
+        supplier_projection_roots: CallbackRoots,
+    ) -> Self {
+        Self {
+            roots,
+            projection_roots,
+            supplier_projection_roots,
+        }
+    }
+
+    pub(crate) fn clone_refs(&self, py: Python<'_>) -> PyResult<Self> {
+        Ok(Self {
+            roots: clone_roots(py, &self.roots)?,
+            projection_roots: clone_roots(py, &self.projection_roots)?,
+            supplier_projection_roots: clone_roots(py, &self.supplier_projection_roots)?,
+        })
+    }
+
+    pub(crate) fn groups(&self) -> [&CallbackRoots; 3] {
+        [
+            &self.roots,
+            &self.projection_roots,
+            &self.supplier_projection_roots,
+        ]
+    }
+
+    pub(crate) fn projection_groups(&self) -> [&CallbackRoots; 2] {
+        [&self.projection_roots, &self.supplier_projection_roots]
+    }
+}
+
 pub(crate) enum ComponentRoots {
     GridLines(AxisRoots),
     Axis(AxisRoots),
     Ticks(AxisRoots),
     Element(CallbackRoots),
+    Placement(PlacementRoots),
     Fixed(CallbackRoots),
     Text,
     TextPanel,
@@ -200,6 +241,7 @@ impl ComponentRoots {
             Self::GridLines(roots) | Self::Axis(roots) | Self::Ticks(roots) => {
                 ComponentRootsIter::GridLines(roots.groups().into_iter())
             }
+            Self::Placement(roots) => ComponentRootsIter::Placement(roots.groups().into_iter()),
             Self::Element(roots)
             | Self::Fixed(roots)
             | Self::LegendGroup(roots)
@@ -212,6 +254,9 @@ impl ComponentRoots {
 
     fn projection_root_groups(&self) -> ComponentRootsIter<'_> {
         match self {
+            Self::Placement(roots) => {
+                ComponentRootsIter::Projection(roots.projection_groups().into_iter())
+            }
             Self::Fixed(roots) => ComponentRootsIter::One(std::iter::once(roots)),
             _ => ComponentRootsIter::Empty(std::iter::empty()),
         }
@@ -219,6 +264,7 @@ impl ComponentRoots {
 
     fn non_projection_root_groups(&self) -> ComponentRootsIter<'_> {
         match self {
+            Self::Placement(roots) => ComponentRootsIter::One(std::iter::once(&roots.roots)),
             Self::Fixed(_) => ComponentRootsIter::Empty(std::iter::empty()),
             _ => self.root_groups(),
         }
@@ -230,6 +276,7 @@ impl ComponentRoots {
             Self::Axis(roots) => Ok(Self::Axis(roots.clone_refs(py)?)),
             Self::Ticks(roots) => Ok(Self::Ticks(roots.clone_refs(py)?)),
             Self::Element(roots) => Ok(Self::Element(clone_roots(py, roots)?)),
+            Self::Placement(roots) => Ok(Self::Placement(roots.clone_refs(py)?)),
             Self::Fixed(roots) => Ok(Self::Fixed(clone_roots(py, roots)?)),
             Self::Text => Ok(Self::Text),
             Self::TextPanel => Ok(Self::TextPanel),
@@ -243,6 +290,8 @@ impl ComponentRoots {
 
 enum ComponentRootsIter<'a> {
     GridLines(std::array::IntoIter<&'a CallbackRoots, 4>),
+    Placement(std::array::IntoIter<&'a CallbackRoots, 3>),
+    Projection(std::array::IntoIter<&'a CallbackRoots, 2>),
     One(std::iter::Once<&'a CallbackRoots>),
     Many(std::slice::Iter<'a, CallbackRoots>),
     Empty(std::iter::Empty<&'a CallbackRoots>),
@@ -254,6 +303,8 @@ impl<'a> Iterator for ComponentRootsIter<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::GridLines(iter) => iter.next(),
+            Self::Placement(iter) => iter.next(),
+            Self::Projection(iter) => iter.next(),
             Self::One(iter) => iter.next(),
             Self::Many(iter) => iter.next(),
             Self::Empty(iter) => iter.next(),
