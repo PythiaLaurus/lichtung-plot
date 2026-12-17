@@ -137,25 +137,30 @@ Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 
 `elements.DrawnElement` 声明沿用同一 side／gap 选项与原生固定边轨通路，不重渲染、
 不拷贝大载荷；读回通过 `get_image_asset()`、`get_output()`、`get_composite()` 或
 `get_drawn_element()` 只返回所选精确来源（仅对应 getter 为 `Some`），重新附加保留
-来源类型、side 与 gap。裸边轨必须明给 `side`（`"bottom"`、`"left"`、`"top"` 或
-`"right"`），可选 `gap` 为有限非负 CSS 像素净空（默认 0）；显式选项沿用原生
-`ComponentOptions` 语义，GridLines 拒绝 `side`／`gap`，不支持的元素、目标、路由图例
-或固定媒体校验报告原生错误。附加时经原生 `Plot::component`／`component_with` 快照
+来源类型、side 与 gap。独立 `coordinates.Axis` 与
+`Ticks.major`／`Ticks.minor` 边轨默认使用声明物理侧与零 gap；只给 `gap` 保留该声明侧，
+同侧边轨可并存，显式冲突的 `side` 即使重挂视图也拒绝。借用 `Axis.from_panel` 边轨候选
+仍是独立的未支持附加项，报告原生错误。裸的非轴边轨必须明给 `side`（`"bottom"`、
+`"left"`、`"top"` 或 `"right"`），可选 `gap` 为有限非负 CSS 像素净空（默认 0）；
+显式选项沿用原生 `ComponentOptions` 语义，GridLines 拒绝 `side`／`gap`，不支持的元素、
+目标、路由图例或固定媒体校验报告原生错误。附加时经原生 `Plot::component`／`component_with` 快照
 声明与真实回调根（包括根组上自定义 `layout.ComponentLayout`、手写指南回调与固定
 Output／Composite 投影回调），不另建 Python 影子布局；失败附加保持已有组件与根
 不变。`plot.get_components()` 按声明顺序读回 `layout.PlotComponent` 快照视图，只读
-属性 `side`、`gap` 与 `get_element()`、`get_image_asset()`、`get_output()`、
-`get_composite()`、`get_drawn_element()`、`get_text()`、`get_text_panel()`、
-`get_legend()`、`get_legend_group()`、`get_legend_entry()`、`get_legend_symbol()`、
-`get_grid_lines()` 分别读取对应声明；把视图再传给 `plot.component(view)` 会保留
+属性 `side`、`gap` 与 `get_axis()`、`get_ticks()`、`get_element()`、
+`get_image_asset()`、`get_output()`、`get_composite()`、`get_drawn_element()`、
+`get_text()`、`get_text_panel()`、`get_legend()`、`get_legend_group()`、
+`get_legend_entry()`、`get_legend_symbol()`、`get_grid_lines()` 分别读取对应声明，
+其中 `get_axis()` 与 `get_ticks()` 只返回匹配的选中声明快照；把视图再传给
+`plot.component(view)` 会保留
 边轨的 side／gap 与 GridLines 断轴；只给 `side` 或只给 `gap` 时保留另一项携带的
 选项，同时给两项才同时覆盖。`plot.get_grid_lines()` 仍只按序返回网格线声明。
 固定 Output／Composite 读回只保留所选声明的投影根，来源释放后仍可实际再用（包括
 其投影回调）；宿主渲染冻结结果只保留自身有效投影根。已绘文字／指南边轨报告
 `LayoutRole.COMPONENT_RAIL` 及各自 `PanelPath`，在同次操作中按精确路径读取
 `TextTarget`。回调根由真实 Plot／Canvas、副本、读回视图与快照访问器保活，选中视图
-只保活自身根，随 GC 释放，并保持原生重入与原始 Python 异常语义。浮放组件与轴边轨
-尚不属于此 Python API。
+只保活自身根，随 GC 释放，并保持原生重入与原始 Python 异常语义。浮放组件与借轴边轨
+候选尚不属于此 Python API。
 
 ```python
 from lichtung_plot import Element, scatter

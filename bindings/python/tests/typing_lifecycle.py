@@ -242,6 +242,8 @@ def axis_panel_contract(
     chart = scatter(x=[0., 1.], y=[0., 1.])
     assert_type(chart.component(grid), Scatter)
     assert_type(chart.get_grid_lines(), tuple[GridLines, ...])
+    assert_type(chart.component(axis), Scatter)
+    assert_type(chart.component(band, gap=4.0), Scatter)
     side: AxisSide = "right"
     rail = Element.rect(0.0, 0.0, 12.0, 8.0)
     assert_type(chart.component(rail, side=side, gap=4.0), Scatter)
@@ -255,6 +257,8 @@ def axis_panel_contract(
     assert_type(item.get_output(), Output | None)
     assert_type(item.get_composite(), Composite | None)
     assert_type(item.get_drawn_element(), DrawnElement | None)
+    assert_type(item.get_axis(), Axis | None)
+    assert_type(item.get_ticks(), Ticks | None)
     assert_type(item.get_grid_lines(), GridLines | None)
     assert_type(item.get_text(), Text | None)
     assert_type(item.get_text_panel(), TextPanel | None)
@@ -291,7 +295,7 @@ def axis_panel_contract(
     assert_type(chart.component(fragment, side="bottom"), Scatter)
     chart.component(rail, side="up")  # type: ignore[arg-type]
     chart.component(rail, gap="4")  # type: ignore[arg-type]
-    chart.component(axis)  # type: ignore[arg-type]
+    chart.component(axis, gap="4")  # type: ignore[arg-type]
     Axis.from_panel(PanelPath.root().panel("hero"), AxisRef.x())
     Axis.from_panel("hero", "z")  # type: ignore[arg-type]
     Axis.from_panel(1, "x")  # type: ignore[arg-type]

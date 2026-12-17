@@ -737,7 +737,12 @@ Fixed `composition.ImageAsset`, frozen `Output`, `composition.Composite` and
 fixed rail pipeline without re-rendering or copying payloads; readback exposes
 the exact selected source through `get_image_asset()`, `get_output()`,
 `get_composite()` or `get_drawn_element()` (only the matching getter is
-non-`None`) and reattaching preserves its source type, side and gap. A bare
+non-`None`) and reattaching preserves its source type, side and gap. Independent
+`coordinates.Axis` and `Ticks.major`/`Ticks.minor` rails use their declared
+physical side with zero gap by default; a `gap` alone keeps that same side,
+same-side rails coexist, and a conflicting explicit `side` rejects including
+when reattaching a view. Borrowed `Axis.from_panel` rail candidates remain a
+separate unsupported attachment and report their native error. A bare non-axis
 rail requires `side="bottom"|"left"|"top"|"right"` and accepts finite nonnegative
 CSS-pixel `gap` (default 0); explicit options follow native `ComponentOptions`
 semantics, GridLines reject `side`/`gap`, and native errors cover unsupported
@@ -746,11 +751,12 @@ and callback roots before committing without a Python layout implementation, so
 failed or stale edits leave existing components and roots unchanged and active
 operations keep native snapshot isolation.
 `plot.get_components()` returns ordered `layout.PlotComponent` snapshot views
-with read-only `side`/`gap` and `get_element()`, `get_image_asset()`,
-`get_output()`, `get_composite()`, `get_drawn_element()`, `get_text()`,
-`get_text_panel()`, `get_legend()`, `get_legend_group()`,
+with read-only `side`/`gap` and `get_axis()`, `get_ticks()`, `get_element()`,
+`get_image_asset()`, `get_output()`, `get_composite()`, `get_drawn_element()`,
+`get_text()`, `get_text_panel()`, `get_legend()`, `get_legend_group()`,
 `get_legend_entry()`, `get_legend_symbol()` and `get_grid_lines()`;
-reattaching a view preserves rail side/gap and GridLines breaks; overriding
+`get_axis()` and `get_ticks()` return only the matching selected declaration
+snapshot. Reattaching a view preserves rail side/gap and GridLines breaks; overriding
 only `side` or `gap` keeps the other carried option, while giving both overrides
 both. `plot.get_grid_lines()` continues to return only gridline declarations
 in order. Fixed Output/Composite readback keeps only the selected declaration's
@@ -760,8 +766,8 @@ their own effective projection roots. Text and guide rails report
 `LayoutRole.COMPONENT_RAIL` with their exact `PanelPath` for same-operation text
 targets. Callback roots follow Plot/Canvas owners, copies, selected views and
 snapshots, preserve native re-entrancy and original exceptions, and release
-with GC. Floating components and axis rails are not part of this Python API
-yet.
+with GC. Floating components and borrowed axis rail candidates are not part of
+this Python API yet.
 
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets

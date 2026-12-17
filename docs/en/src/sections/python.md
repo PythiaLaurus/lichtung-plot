@@ -195,20 +195,28 @@ the same side/gap options and native fixed rail pipeline without re-rendering or
 copying payloads; readback exposes the exact selected source through
 `get_image_asset()`, `get_output()`, `get_composite()` or `get_drawn_element()`
 (only the matching getter is `Some`) and reattaching it preserves the source
-type, side and gap. Bare rails require an explicit `side` of `"bottom"`,
-`"left"`, `"top"` or `"right"` and accept an exact finite nonnegative CSS-pixel
-`gap` (default zero); explicit options follow native `ComponentOptions`
-semantics, GridLines reject `side` or `gap`, and unsupported elements, targets,
-routed legends or fixed media validation report native errors. Attachment
+type, side and gap. Independent `coordinates.Axis` and
+`Ticks.major`/`Ticks.minor` rails use their declared physical side with zero
+gap by default; a `gap` alone keeps that same side, same-side rails coexist,
+and a conflicting explicit `side` rejects including when reattaching a view.
+Borrowed `Axis.from_panel` rail candidates remain a separate unsupported
+attachment and report their native error. Bare non-axis rails require an
+explicit `side` of `"bottom"`, `"left"`, `"top"` or `"right"` and accept an
+exact finite nonnegative CSS-pixel `gap` (default zero); explicit options
+follow native `ComponentOptions` semantics, GridLines reject `side` or
+`gap`, and unsupported elements, targets, routed legends or fixed media
+validation report native errors. Attachment
 snapshots the declaration and real callback roots through native
 `Plot::component` / `component_with`, including custom `layout.ComponentLayout`,
 authored guide callbacks and fixed Output/Composite projection callbacks,
 without a Python shadow layout; a failed attachment leaves existing components
 and roots unchanged. `plot.get_components()` reads ordered `layout.PlotComponent`
-snapshot views with read-only `side` and `gap` plus `get_element()`,
-`get_image_asset()`, `get_output()`, `get_composite()`, `get_drawn_element()`,
-`get_text()`, `get_text_panel()`, `get_legend()`, `get_legend_group()`,
-`get_legend_entry()`, `get_legend_symbol()` and `get_grid_lines()`. Passing a
+snapshot views with read-only `side` and `gap` plus `get_axis()`,
+`get_ticks()`, `get_element()`, `get_image_asset()`, `get_output()`,
+`get_composite()`, `get_drawn_element()`, `get_text()`, `get_text_panel()`,
+`get_legend()`, `get_legend_group()`, `get_legend_entry()`,
+`get_legend_symbol()` and `get_grid_lines()`; `get_axis()` and `get_ticks()`
+return only the matching selected declaration snapshot. Passing a
 view back to `plot.component(view)` reattaches it with its rail side/gap and
 GridLines breaks preserved; overriding only `side` or `gap` keeps the other
 carried option, and giving both overrides both. `plot.get_grid_lines()` still
@@ -221,7 +229,8 @@ Rendered text/guide rails report `LayoutRole.COMPONENT_RAIL` and their own
 Callback roots stay alive through Plot/Canvas owners, copies, readback views and
 snapshots, selected views retain only their own roots, release with GC, and
 preserve native re-entrancy and original Python exception behavior. Floating
-components and axis rails are not part of this Python API yet.
+components and borrowed axis rail candidates are not part of this Python API
+yet.
 
 ```python
 from lichtung_plot import Element, scatter

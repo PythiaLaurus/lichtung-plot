@@ -5,9 +5,9 @@ import weakref
 
 import pytest
 
-from lichtung_plot import Canvas, Color, Element, NumericFormat, scatter
+from lichtung_plot import Canvas, Color, DataError, Element, NumericFormat, scatter
 from lichtung_plot.composition import ImageAsset
-from lichtung_plot.coordinates import AxisScale
+from lichtung_plot.coordinates import Axis, AxisScale, TickGeneration, Ticks
 from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import BadgeLayout, PanelPath, PlacePoint
 from lichtung_plot.scales import AlphaMapping
@@ -63,6 +63,48 @@ def test_readback_keeps_only_selected_rail_callback_across_reattach_and_gc() -> 
     del attached
     gc.collect()
     assert selected_ref() is None
+
+
+def test_independent_axis_and_ticks_rails_preserve_selection_roots_and_remount() -> None:
+    def traced(label):
+        def locate(_ctx):
+            return [0.0, 5.0, 10.0]
+
+        def fmt(ctx):
+            return label + ctx.format_builtin()
+
+        axis = Axis.top(
+            window=(0.0, 10.0), title=f"rail-{label}",
+            major=TickGeneration.function(locate),
+            format=NumericFormat.value_function(fmt),
+        )
+        return axis, weakref.ref(locate), weakref.ref(fmt)
+
+    left, left_locate, left_fmt = traced("A")
+    right, right_locate, right_fmt = traced("B")
+    draft = chart().component(left).component(Ticks.major(right.show_labels(False)), gap=7.0)
+    axis_view, ticks_view = draft.copy().get_components()
+    assert (axis_view.side, axis_view.gap) == ("top", 0.0)
+    assert (ticks_view.side, ticks_view.gap) == ("top", 7.0)
+    assert axis_view.get_axis() is not None and axis_view.get_ticks() is None
+    assert ticks_view.get_axis() is None and ticks_view.get_ticks().get_axis().side == "top"
+    del draft, left, right, ticks_view
+    gc.collect()
+    assert left_locate() is not None and left_fmt() is not None
+    assert right_locate() is None and right_fmt() is None
+    host = chart()
+    with pytest.raises(DataError):
+        host.component(axis_view, side="bottom")
+    assert not host.get_components()
+    host.component(axis_view)
+    del axis_view
+    gc.collect()
+    assert left_locate() is not None and left_fmt() is not None
+    del host
+    gc.collect()
+    assert left_locate() is None and left_fmt() is None
+    with pytest.raises(DataError):
+        chart().component(Axis.from_panel("missing", "x"))
 
 
 def test_multigroup_legend_roots_follow_selected_group_and_build_once() -> None:

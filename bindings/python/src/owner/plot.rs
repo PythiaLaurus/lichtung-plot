@@ -28,7 +28,8 @@ use crate::values::elements::{extract_geometry_snapshot, PyElement};
 use crate::values::numeric::coords::PyAxisWindow2D;
 use crate::values::numeric::scale::{extract_aspect, extract_axis_scale};
 use crate::values::numeric::{
-    PyAxisInterval, PyGridLines, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks,
+    PyAxis, PyAxisInterval, PyGridLines, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTicks,
+    PyTimeTicks,
 };
 use crate::values::object_model::PyDrawnElement;
 use crate::values::text_owners::PyTextPanel;
@@ -373,11 +374,35 @@ fn fixed_component_snapshot(
     Ok(None)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "routes every supported Python Plot component kind through one declaration snapshot path"
+)]
 fn component_snapshot(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<ComponentSnapshot> {
     if let Ok(grid) = item.extract::<PyRef<'_, PyGridLines>>() {
         let (native, roots) = grid.snapshot(py)?;
         drop(grid);
         return Ok(ComponentSnapshot::GridLines { native, roots });
+    }
+    if let Ok(axis) = item.extract::<PyRef<'_, PyAxis>>() {
+        let (native, roots) = axis.snapshot(py)?;
+        drop(axis);
+        let options = core::layout::ComponentOptions::side(native.side());
+        return Ok(ComponentSnapshot::Axis {
+            native,
+            roots,
+            options: Some(options),
+        });
+    }
+    if let Ok(ticks) = item.extract::<PyRef<'_, PyTicks>>() {
+        let (native, roots) = ticks.snapshot(py)?;
+        drop(ticks);
+        let options = core::layout::ComponentOptions::side(native.get_axis().side());
+        return Ok(ComponentSnapshot::Ticks {
+            native,
+            roots,
+            options: Some(options),
+        });
     }
     if let Ok(component) = item.extract::<PyRef<'_, PyPlotComponent>>() {
         let snapshot = component.snapshot(py)?;
@@ -461,7 +486,7 @@ fn component_snapshot(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<Compo
         });
     }
     Err(PyTypeError::new_err(
-        "Plot.component expects a coordinates.GridLines, Element, Path2D, Polygon, MultiPolygon, Geometry2D, composition.ImageAsset, Output, composition.Composite, elements.DrawnElement, Text, TextPanel, guides.Legend, LegendGroup, LegendEntry, LegendSymbol, or layout.PlotComponent",
+        "Plot.component expects a coordinates.GridLines, coordinates.Axis, coordinates.Ticks, Element, Path2D, Polygon, MultiPolygon, Geometry2D, composition.ImageAsset, Output, composition.Composite, elements.DrawnElement, Text, TextPanel, guides.Legend, LegendGroup, LegendEntry, LegendSymbol, or layout.PlotComponent",
     ))
 }
 

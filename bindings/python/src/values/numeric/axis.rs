@@ -112,6 +112,10 @@ pub(crate) struct PyAxis {
 }
 
 impl PyAxis {
+    pub(crate) fn from_parts(native: Axis, roots: AxisRoots) -> Self {
+        Self { native, roots }
+    }
+
     pub(crate) fn panel_content(&self, py: Python<'_>) -> PyResult<(PanelContent, CallbackRoots)> {
         let content = PanelContent::try_from(&self.native).map_err(native_error)?;
         Ok((content, self.roots.pinned_roots(py)?))
@@ -122,7 +126,7 @@ impl PyAxis {
         Ok((self.native.clone(), roots))
     }
 
-    pub(super) fn snapshot(&self, py: Python<'_>) -> PyResult<(Axis, AxisRoots)> {
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(Axis, AxisRoots)> {
         Ok((self.native.clone(), self.roots.snapshot(py)?))
     }
 }

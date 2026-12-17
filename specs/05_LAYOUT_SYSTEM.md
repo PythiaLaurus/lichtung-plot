@@ -3938,7 +3938,13 @@ the clearance on that same side; a conflicting side is an error, including
 when reattaching a view. `PlotComponentRef::get_axis()` and `get_ticks()`
 return the original declaration only for the matching kind. Reattaching the
 view through `component` preserves its side and gap. Both Rust data adapters
-forward these operations.
+forward these operations. Python attaches the same independent `Axis` and
+`Ticks` declarations through `plot.component(item, *, side=None, gap=None)`,
+defaults to the declared side with zero gap, permits a gap-only same-side
+option, rejects conflicting explicit sides including reattached views, and
+reads back them through `PlotComponent.get_axis()`/`get_ticks()`. Borrowed
+`Axis::from_panel` rail candidates remain a separate unsupported attachment
+and report their native error.
 
 The rail uses the native independent axis planner and its own declared
 domain, transformations, direction, units, raw category keys, time values,
@@ -4048,11 +4054,18 @@ sides or gaps report the shared native diagnostics. Explicit rail options
 follow native `ComponentOptions` semantics: overriding one field on a readback
 rail view retains the other carried field (a side-only override keeps its
 stored gap, and a gap-only override keeps its stored side), while a bare rail
-starts from zero gap once given a side. The existing `GridLines` and gridline
-readback path stays the data-area component entry, and explicit `side` or
-`gap` on either rejects with the native GridLines diagnostic. A bare component
-without a side rejects with the native message directing callers to explicit
-placement. The binding uses native `Plot::component` / `component_with`
+starts from zero gap once given a side. Independent `coordinates.Axis` and
+`Ticks.major`/`Ticks.minor` rails use the axis's declared physical side with
+zero gap by default; `gap` alone keeps that declared side, same-side rails
+coexist, and a conflicting explicit `side` rejects including when reattaching
+a view. Reattached axis/tick views preserve their selected declaration, type,
+side and gap; `get_axis()` and `get_ticks()` return only the matching
+snapshot, and borrowed `Axis::from_panel` candidates reject with their native
+error rather than becoming a separate Python path. The existing `GridLines`
+and gridline readback path stays the data-area component entry, and explicit
+`side` or `gap` on either rejects with the native GridLines diagnostic. A
+bare component without a side rejects with the native message directing callers
+to explicit placement. The binding uses native `Plot::component` / `component_with`
 validation, measurement, layout, freeze, picking, report and error paths
 without a Python layout implementation or shadow declaration; supported local
 elements, including root responsive `Element.group(...).layout(...)` groups
@@ -4068,10 +4081,11 @@ isolation.
 readback views in native declaration order. Each view owns an isolated native
 snapshot and its cloned callback roots, exposes read-only `side` (`AxisSide`
 or `None` for GridLines) and `gap` (zero for GridLines), and the matching
-`get_element()`, `get_image_asset()`, `get_output()`, `get_composite()`,
-`get_drawn_element()`, `get_text()`, `get_text_panel()`, `get_legend()`,
-`get_legend_group()`, `get_legend_entry()`, `get_legend_symbol()` and
-`get_grid_lines()` accessors return only their selected declaration snapshot or
+`get_axis()`, `get_ticks()`, `get_element()`, `get_image_asset()`,
+`get_output()`, `get_composite()`, `get_drawn_element()`, `get_text()`,
+`get_text_panel()`, `get_legend()`, `get_legend_group()`,
+`get_legend_entry()`, `get_legend_symbol()` and `get_grid_lines()`
+accessors return only their selected declaration snapshot or
 `None`; title/body text targets render and resolve under the rail's own
 read-back `PanelPath` from the same operation, whose report role is
 `LayoutRole.COMPONENT_RAIL`. Passing a view back to `plot.component(view)`
@@ -4085,8 +4099,8 @@ and the text/guide getters), selected views retain only their own roots, and
 they traverse and clear for GC cycles and retire when those owners are replaced
 or collected. Native callback execution keeps the existing synchronous context
 expiry, re-entrancy snapshot isolation and original Python exception identity;
-Plot rail Python bindings add no floating `at`/`box` targets or axis rails, and
-no recipes.
+Plot rail Python bindings mirror the independent axis rails above and add no
+floating `at`/`box` targets, borrowed axis rail candidates or recipes.
 
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
