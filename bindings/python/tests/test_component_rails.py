@@ -42,10 +42,14 @@ def test_readback_keeps_only_selected_rail_callback_across_reattach_and_gc() -> 
     selected_ref, sibling_ref = weakref.ref(selected_callback), weakref.ref(sibling_callback)
     origin = (
         chart()
-        .component(rail(selected_callback), side="right", gap=5.0)
+        .component(rail(selected_callback).name("selected"), side="right", gap=5.0)
         .component(rail(sibling_callback), side="top", gap=9.0)
     )
     selected = origin.get_components()[0]
+    root = origin.element_ref("selected")
+    assert origin.element_info(root).attachment == ElementAttachment.COMPONENT
+    read = origin.read_element(root)
+    assert isinstance(read, Element)
     del origin, selected_callback, sibling_callback
     gc.collect()
     assert selected_ref() is not None and sibling_ref() is None
@@ -65,26 +69,10 @@ def test_readback_keeps_only_selected_rail_callback_across_reattach_and_gc() -> 
     assert "measure" in selected_ref().calls
     del attached
     gc.collect()
-    assert selected_ref() is None
-
-    read_a, read_b = Tracker(), Tracker()
-    a_ref, b_ref = weakref.ref(read_a), weakref.ref(read_b)
-    plot = (
-        chart()
-        .component(rail(read_a).name("a"), side="right")
-        .component(rail(read_b).name("b"), side="top")
-    )
-    a, b = plot.element_ref("a"), plot.element_ref("b")
-    assert plot.element_info(a).attachment == ElementAttachment.COMPONENT
-    assert plot.element_info(b).attachment == ElementAttachment.COMPONENT
-    read = plot.read_element(a)
-    del plot, a, b, read_a, read_b
-    gc.collect()
-    assert isinstance(read, Element)
-    assert a_ref() is not None and b_ref() is None
+    assert selected_ref() is not None
     del read
     gc.collect()
-    assert a_ref() is None
+    assert selected_ref() is None
 
 
 def test_independent_axis_and_ticks_rails_preserve_selection_roots_and_remount() -> None:

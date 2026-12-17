@@ -2460,7 +2460,7 @@ owner_api! {
         let native = native_snapshot(self.native.as_ref())?;
         let snap = all_families!(call_configs, native.as_ref(), config => config.native.read_element(&reference.native)).map_err(crate::native_error)?;
         let snap = match snap {
-            core::elements::ElementSnapshot::Element(element) => {
+            core::elements::ElementSnapshot::Element(element) if reference.native.layer_slot().is_none() => {
                 let attachment = all_families!(
                     call_configs,
                     native.as_ref(),
