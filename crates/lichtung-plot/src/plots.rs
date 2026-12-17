@@ -22,6 +22,8 @@ pub(crate) mod line;
 pub(crate) mod marginal;
 pub(crate) mod matrix;
 pub use matrix::regions::MatrixMark;
+#[doc(hidden)]
+pub use matrix::regions::MatrixRegion;
 pub(crate) mod point_interval;
 pub(crate) mod point_labels;
 pub(crate) mod qq;

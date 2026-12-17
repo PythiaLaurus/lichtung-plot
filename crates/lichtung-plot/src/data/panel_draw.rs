@@ -206,6 +206,12 @@ impl PanelDraw {
         self
     }
 
+    /// Opaque declaration key for bindings that own a factory outside Rust.
+    #[doc(hidden)]
+    pub fn declaration_id(&self) -> &super::InstanceId {
+        &self.declaration
+    }
+
     /// Clones retain a draw until an attachment or recipe binding changes.
     /// Equal-valued columns or two independently captured functions are not
     /// proof of the same declaration.

@@ -31,7 +31,8 @@ pub use binding::{
 };
 #[doc(hidden)]
 pub use binding::{ColumnKeyLookup, ColumnKeySource, GeneratedColumns};
-pub(crate) use identity::InstanceId;
+#[doc(hidden)]
+pub use identity::InstanceId;
 pub use integer::{ExactInteger, IntegerValues};
 pub(crate) use key::key_bytes;
 pub use key::{

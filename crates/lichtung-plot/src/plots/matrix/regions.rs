@@ -27,13 +27,23 @@ impl<D: IntoPanelDraw> From<D> for MatrixMark {
     }
 }
 
+/// Binding-time address of one rule, including currently empty regions.
+#[doc(hidden)]
+pub enum MatrixRegion {
+    Diagonal,
+    OffDiagonal,
+    Lower,
+    Upper,
+    Pair([RawKey; 2]),
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Rules {
     pub(crate) diagonal: Option<MatrixMark>,
     pub(crate) off_diagonal: Option<MatrixMark>,
     pub(crate) lower: Option<MatrixMark>,
     pub(crate) upper: Option<MatrixMark>,
-    pub(crate) pairs: Vec<([RawKey; 2], MatrixMark)>,
+    pub(crate) pairs: BTreeMap<(usize, usize), ([RawKey; 2], MatrixMark)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,13 +70,20 @@ enum Selection<'a> {
 }
 
 impl Rules {
+    pub(crate) fn draws(&self) -> impl Iterator<Item = &PanelDraw> {
+        [&self.diagonal, &self.off_diagonal, &self.lower, &self.upper]
+            .into_iter()
+            .flatten()
+            .chain(self.pairs.values().map(|(_, mark)| mark))
+            .filter_map(|mark| match mark {
+                MatrixMark::Draw(draw) => Some(draw),
+                _ => None,
+            })
+    }
+
     fn select(&self, grid: &VariableValues, row: usize, x: usize) -> Selection<'_> {
         let y = grid.rows()[row];
-        let vars = grid.variables();
-        let explicit = self
-            .pairs
-            .iter()
-            .find(|([a, b], _)| a == &vars[x].key && b == &vars[y].key);
+        let explicit = self.pairs.get(&(x, y));
         let region = if x == y {
             self.diagonal.as_ref()
         } else {
@@ -118,7 +135,7 @@ impl Rules {
         .filter_map(|(name, mark)| Some((name.to_owned(), mark.as_ref()?)))
         .chain(
             self.pairs
-                .iter()
+                .values()
                 .map(|([x, y], m)| (format!("pair_mark({x:?},{y:?})"), m)),
         );
         for (name, mark) in declarations {
@@ -132,17 +149,10 @@ impl Rules {
     }
 }
 
-fn project(
-    chart: &PlotDescription,
-    draw: &PanelDraw,
-    input: Input,
-    path: &PanelPath,
-    x: usize,
-    y: usize,
-) -> Result<PanelData> {
+fn inputs(chart: &PlotDescription, x: usize, y: usize, single: bool) -> Result<PanelInputs> {
     let vars = chart.matrix_variables().expect("Matrix").variables();
     let mut base = PanelInputs::new();
-    if input == Input::Value {
+    if single {
         base = base.numeric(DataRole::Value, vars[x].values.clone())?;
     } else {
         base = base
@@ -160,6 +170,60 @@ fn project(
     if let Some(ids) = &chart.payload.source_rows {
         base = base.source_rows(ids.clone())?;
     }
+    Ok(base)
+}
+
+impl MatrixRegion {
+    // Only establish a constructor's role layout. Never read a masked
+    // column to bind an empty region; each actual draw gets its own axes.
+    pub(crate) fn inputs(&self, chart: &PlotDescription) -> Result<PanelInputs> {
+        let grid = chart.matrix_variables().expect("Matrix");
+        grid.validate()?;
+        if let Self::Pair([a, b]) = self {
+            let (x, y) = grid.cell(a, b)?;
+            return inputs(chart, x, y, x == y);
+        }
+        if matches!(self, Self::Diagonal) {
+            let i = grid
+                .rows()
+                .iter()
+                .copied()
+                .find(|&i| grid.diagonal(i))
+                .unwrap_or(0);
+            return inputs(chart, i, i, true);
+        }
+        let (x, y) = grid
+            .rows()
+            .iter()
+            .enumerate()
+            .find_map(|(row, &y)| {
+                let start = if matches!(self, Self::Upper) {
+                    row + 1
+                } else {
+                    0
+                };
+                let end = if matches!(self, Self::Lower) {
+                    row.min(grid.row_width(row))
+                } else {
+                    grid.row_width(row)
+                };
+                (start..end).find(|&x| x != y).map(|x| (x, y))
+            })
+            .unwrap_or((0, grid.rows()[0]));
+        inputs(chart, x, y, false)
+    }
+}
+
+fn project(
+    chart: &PlotDescription,
+    draw: &PanelDraw,
+    input: Input,
+    path: &PanelPath,
+    x: usize,
+    y: usize,
+) -> Result<PanelData> {
+    let vars = chart.matrix_variables().expect("Matrix").variables();
+    let base = inputs(chart, x, y, input == Input::Value)?;
     let fields = draw.bind_inputs(&base)?;
     let slots = crate::data::source::collect_source((0..vars[x].values.len()).map(Ok))?;
     // A single projected column may carry IDs that the complete parent
@@ -222,7 +286,7 @@ impl Regions {
         for mark in [diagonal, off_diagonal, lower, upper]
             .into_iter()
             .flatten()
-            .chain(pairs.into_iter().map(|(_, mark)| mark))
+            .chain(pairs.into_values().map(|(_, mark)| mark))
         {
             if let MatrixMark::Draw(draw) = mark {
                 draw.take_recursive_contents(pending);
@@ -256,7 +320,7 @@ impl Regions {
         let grid = chart.matrix_variables().expect("Matrix");
         grid.validate()?;
         chart.validate_value_alignment()?;
-        for ([x, y], _) in &rules.pairs {
+        for ([x, y], _) in rules.pairs.values() {
             grid.cell(x, y)?;
         }
         let previous = chart.payload.matrix_regions.as_deref();

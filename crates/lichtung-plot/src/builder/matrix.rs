@@ -1,22 +1,30 @@
 //! Member-changing edits rebind only the effective Matrix drawings.
 use super::Plot;
 use crate::{
-    data::{PanelDraw, RawKey, SourceRows},
+    data::{InstanceId, PanelDraw, PanelInputs, RawKey, SourceRows},
     kind::{MappedMatrix, Matrix, MatrixFamily},
     layout::PanelPath,
     plots::{
         matrix::regions::{Regions, Rules},
-        MatrixMark,
+        MatrixMark, MatrixRegion,
     },
     CategoryValues, Error, Result,
 };
 use std::marker::PhantomData;
 
+impl Plot {
+    /// Recover the member-edit contract of an erased Matrix snapshot.
+    #[doc(hidden)]
+    pub fn has_matrix_regions(&self) -> bool {
+        self.description.payload.matrix_regions.is_some()
+    }
+}
+
 impl<K: MatrixFamily> Plot<K> {
     fn map_matrix(
         mut self,
         members_changed: bool,
-        edit: impl FnOnce(&mut Rules),
+        edit: impl FnOnce(&mut Rules, &crate::data::VariableValues) -> Result<()>,
     ) -> Result<Plot<MappedMatrix>> {
         let mut rules = self
             .description
@@ -25,7 +33,10 @@ impl<K: MatrixFamily> Plot<K> {
             .as_ref()
             .map(|r| r.rules.clone())
             .unwrap_or_default();
-        edit(&mut rules);
+        edit(
+            &mut rules,
+            self.description.matrix_variables().expect("Matrix"),
+        )?;
         let regions = Regions::bind(&self.description, rules, members_changed)?;
         self.description.payload_mut().matrix_regions = Some(Box::new(regions));
         Ok(Plot {
@@ -34,24 +45,53 @@ impl<K: MatrixFamily> Plot<K> {
         })
     }
 
+    /// Capture full-length roles for one regional constructor.
+    #[doc(hidden)]
+    pub fn matrix_inputs(&self, region: &MatrixRegion) -> Result<PanelInputs> {
+        region.inputs(&self.description)
+    }
+
+    /// Resolve a set of declarations before acquiring any child.
+    #[doc(hidden)]
+    pub fn matrix_marks(
+        self,
+        marks: impl IntoIterator<Item = (MatrixRegion, MatrixMark)>,
+    ) -> Result<Plot<MappedMatrix>> {
+        self.map_matrix(false, |rules, grid| {
+            for (region, mark) in marks {
+                match region {
+                    MatrixRegion::Diagonal => rules.diagonal = Some(mark),
+                    MatrixRegion::OffDiagonal => rules.off_diagonal = Some(mark),
+                    MatrixRegion::Lower => rules.lower = Some(mark),
+                    MatrixRegion::Upper => rules.upper = Some(mark),
+                    MatrixRegion::Pair(keys) => {
+                        let cell = grid.cell(&keys[0], &keys[1])?;
+                        rules.pairs.insert(cell, (keys, mark));
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// Replace the univariate drawing at occupied equal-key pairs.
     pub fn diagonal(self, mark: impl Into<MatrixMark>) -> Result<Plot<MappedMatrix>> {
-        self.map_matrix(false, |rules| rules.diagonal = Some(mark.into()))
+        self.matrix_marks([(MatrixRegion::Diagonal, mark.into())])
     }
 
     /// Replace the default bivariate drawing, including unequal keys at equal positions.
     pub fn off_diagonal(self, mark: impl Into<MatrixMark>) -> Result<Plot<MappedMatrix>> {
-        self.map_matrix(false, |rules| rules.off_diagonal = Some(mark.into()))
+        self.matrix_marks([(MatrixRegion::OffDiagonal, mark.into())])
     }
 
     /// Replace unequal-key pairs strictly below the positional diagonal.
     pub fn lower(self, mark: impl Into<MatrixMark>) -> Result<Plot<MappedMatrix>> {
-        self.map_matrix(false, |rules| rules.lower = Some(mark.into()))
+        self.matrix_marks([(MatrixRegion::Lower, mark.into())])
     }
 
     /// Replace unequal-key pairs strictly above the positional diagonal.
     pub fn upper(self, mark: impl Into<MatrixMark>) -> Result<Plot<MappedMatrix>> {
-        self.map_matrix(false, |rules| rules.upper = Some(mark.into()))
+        self.matrix_marks([(MatrixRegion::Upper, mark.into())])
     }
 
     /// Replace one occupied cell by original keys, ahead of every regional rule.
@@ -61,23 +101,50 @@ impl<K: MatrixFamily> Plot<K> {
         y: impl Into<RawKey>,
         mark: impl Into<MatrixMark>,
     ) -> Result<Plot<MappedMatrix>> {
-        let keys = [x.into(), y.into()];
-        self.map_matrix(false, |rules| {
-            rules.pairs.retain(|(pair, _)| pair != &keys);
-            rules.pairs.push((keys, mark.into()));
-        })
+        self.matrix_marks([(MatrixRegion::Pair([x.into(), y.into()]), mark.into())])
     }
 }
 
 impl Plot<MappedMatrix> {
+    fn regions(&self) -> &Regions {
+        self.description
+            .payload
+            .matrix_regions
+            .as_deref()
+            .expect("mapped Matrix")
+    }
+
+    /// All declared draws, including shadowed rules and empty regions.
+    #[doc(hidden)]
+    pub fn matrix_draws(&self) -> impl Iterator<Item = &PanelDraw> {
+        self.regions().rules.draws()
+    }
+
+    /// Actual mounts, their birth identities and the selected declarations.
+    #[doc(hidden)]
+    pub fn matrix_occurrences(
+        &self,
+    ) -> impl Iterator<Item = (PanelPath, &InstanceId, Option<&PanelDraw>)> {
+        let grid = self.description.matrix_variables().expect("Matrix");
+        let regions = self.regions();
+        regions.cells.iter().map(move |(&(y, x), cell)| {
+            let [a, b] = [x, y].map(|i| grid.variables()[i].key.clone());
+            let row = grid.row_position(y).expect("occupied row");
+            (
+                PanelPath::root().matrix(a, b),
+                &cell.identity,
+                regions.rules.panel_draw(grid, row, x),
+            )
+        })
+    }
+
     /// Resume the effective regional rule at an occupied pair.
     pub fn clear_pair_mark(self, x: impl Into<RawKey>, y: impl Into<RawKey>) -> Result<Self> {
         let keys = [x.into(), y.into()];
-        self.description
-            .matrix_variables()
-            .expect("Matrix")
-            .cell(&keys[0], &keys[1])?;
-        self.map_matrix(false, |rules| rules.pairs.retain(|(pair, _)| pair != &keys))
+        self.map_matrix(false, |rules, grid| {
+            rules.pairs.remove(&grid.cell(&keys[0], &keys[1])?);
+            Ok(())
+        })
     }
 
     /// Effective original draw before local edits. Native and blank cells
@@ -91,13 +158,7 @@ impl Plot<MappedMatrix> {
         let grid = self.description.matrix_variables().expect("Matrix");
         let (x, y) = grid.cell(x, y)?;
         let row = grid.row_position(y).expect("occupied row");
-        let regions = self
-            .description
-            .payload
-            .matrix_regions
-            .as_ref()
-            .expect("mapped Matrix");
-        Ok(regions.rules.panel_draw(grid, row, x))
+        Ok(self.regions().rules.panel_draw(grid, row, x))
     }
 
     /// Snapshot the bound child at a Matrix path.
@@ -121,7 +182,7 @@ impl Plot<MappedMatrix> {
             description: self.description,
             marker: PhantomData,
         })
-        .map_matrix(changed, |_| {})
+        .map_matrix(changed, |_, _| Ok(()))
     }
 
     /// Change occupancy by position, binding only newly occupied children.

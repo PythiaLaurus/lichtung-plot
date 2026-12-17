@@ -13,7 +13,7 @@ static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
 /// inherited across `Clone` (pre-fork identity), and always yield fresh values
 /// for post-fork additions, re-insertions, and structural replacements.
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub(crate) struct InstanceId(u64);
+pub struct InstanceId(u64);
 
 impl InstanceId {
     pub(crate) fn new() -> Self {
