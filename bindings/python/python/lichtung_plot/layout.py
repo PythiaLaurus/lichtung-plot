@@ -71,6 +71,7 @@ class LayoutRole(_Enum):
     ROW_HEADER = "row_header"
     ROW_TITLE = "row_title"
     FACET_STRIP = "facet_strip"
+    COMPONENT_RAIL = "component_rail"
 
 class GridCellState(_Enum):
     EMPTY = "empty"

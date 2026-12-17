@@ -123,6 +123,29 @@ pub(crate) enum FixedSource {
     Empty,
 }
 
+/// Exact owned fixed declaration stored by a Plot component rail.
+///
+/// Keeps the original source type for borrowed readback and reattachment while
+/// preparation reuses the existing FixedPanel admission path.
+#[derive(Clone)]
+pub(crate) enum PlotFixedSource {
+    Image(ImageAsset),
+    Output(Output),
+    Composite(super::Composite),
+    Drawn(crate::elements::DrawnElement),
+}
+
+impl PlotFixedSource {
+    pub(crate) fn prepare_panel(&self) -> Result<FixedPanel> {
+        match self {
+            Self::Image(asset) => PanelImage::from(asset).admit(),
+            Self::Output(output) => PanelImage::from(output).admit(),
+            Self::Composite(composite) => PanelImage::from(composite).admit(),
+            Self::Drawn(piece) => PanelImage::try_from_drawn(piece)?.admit(),
+        }
+    }
+}
+
 impl FixedSource {
     pub(crate) fn frozen(output: Output) -> Self {
         Self::Frozen {
@@ -466,6 +489,10 @@ pub(crate) struct FixedPanel {
 impl FixedPanel {
     pub(crate) fn is_frozen(&self) -> bool {
         self.source.is_frozen()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.source.is_empty()
     }
 
     pub(crate) fn minimum(&self) -> (f64, f64) {

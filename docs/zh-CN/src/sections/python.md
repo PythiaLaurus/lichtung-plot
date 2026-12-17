@@ -96,6 +96,8 @@ Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与�
 自身画框，不把旧图内部轴或投影变成外层 Canvas 的图层。共享嵌套 Canvas
 契约与其余明确拒绝项见 `specs/05_LAYOUT_SYSTEM.md`。
 
+`plot.inset(child, *, rect)` 将另一张同精确族 `Plot` 快照到本图最终科学绘图区内，并返回原父 `Plot`。裸 `(left, top, width, height)` 四元组为父绘图区比例；固定 CSS 像素须传 `layout.LayoutRect.pixels(...)`（也可用 `LayoutRect.fraction(...)`）。子图地址为 `PanelPath.root().inset(index)`（递归嵌套按声明顺序追加 `.inset(...)`），`PanelPath.inset(index)` 按现有非负整数协议接受 `SupportsIndex`。子图文字度量／轮廓、元素发现／读回／编辑、投影、拾取、嵌套与重复挂载均通过该真实 `PanelPath` 解析。插入时快照子图配置及回调／投影根，不保留外部子 `Plot` 对象；之后修改子图、复制、GC 与可重入输入转换保持隔离和原子性，原 Python 异常原样传播，冻结输出只保留生效自定义投影根。facet、Matrix、Marginal 父子图及配方导出明确拒绝插图；source window、connectors 与 facet/target 插图选项暂不暴露。
+
 `Element.group(children).layout(layout)` 可为 Canvas 网格、分割或自由板中的独立局部组合，也可为作为 Plot 组件边轨附加的根 `Element.group` 附加响应组件布局：既可使用内置 `layout.BadgeLayout()`，也可传入任意满足 `layout.ComponentLayout` 类型 `Protocol` 的用户自定义实现。`intrinsic(ctx)` 通过 `ctx.child(i)` 读取子项并返回 `layout.Requirements(hard, preferred, width_dependent)`；`measure(ctx, constraints)` 接收 `layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`，通过 `ctx.child(i)`、`measure_child(i, constraints)`、`place(i, (x, y))`、`finish(size, placements)` 或 `miss`／`miss_child` 返回原生 `layout.ComponentPlan`（保留 `size`、`baseline`、`ink`、`clips`）或带真实地址的 `layout.ComponentFitMiss`。`ctx.check_size(size)` 可在消费放置项前检查尺寸约束。
 上下文仅在当前同步调用与所属线程有效；过期上下文、跨宿主或跨轮次的计划与 placement 会明确拒绝，原始 Python 异常原样传播，复制与替换各自释放回调根，冻结后的 `Output`／`PickFrame` 不保活也不重跑布局。非组元素、嵌套响应组、`PathText`、嵌套文字、Plot 图层／叠加、`LegendSymbol.build` 与配方均显式拒绝响应组。
 
@@ -113,31 +115,39 @@ Canvas 每次布局重新解析，供方回调仍只由原锚保活，已冻结�
 独立 `Axis` 与 `Ticks` 也可直接传入 `compose(base, ...)`、接收者 `compose(...)`
 与 `Placement`，支持 `at`、`box` 和预留 `slot` 目标。它们保留结构化精确文字，
 捕获时快照并在工作中保活回调根，原异常原样传播；冻结后释放定位器／格式器根，
-读回和导出不会重跑回调。合成中明确拒绝借用 `Axis.from_panel(...)`、`GridLines`
-与独立轴放置配方（共享契约见 `specs/05_LAYOUT_SYSTEM.md`）。
+读回和导出不会重跑回调。冻结基图中的借用主 `Axis.from_panel(...)` 及
+`Ticks.major`／`Ticks.minor` 副本也可传入 `compose`，对首张冻结基图重新测量
+且不重跑供方回调；`GridLines` 与独立轴放置配方仍明确拒绝（共享契约见
+`specs/05_LAYOUT_SYSTEM.md`）。
 `coordinates.GridLines.major(axis)` 与 `GridLines.minor(axis)` 从独立轴或借用轴捕获
 Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 只读）。用
 `plot.component(component)` 附加（返回同一 Plot），再通过 `plot.get_grid_lines()`
 按声明顺序读回存活组件。它们走原生网格线通路：不支持的目标与类型报告原生错误，
 回调由真实 Plot／Canvas／读回根保活，且不调用刻度格式器。
 
-`plot.component(item, *, side=None, gap=None)` 也可附加受支持的本地 `Element`
-边轨（静态几何、本地文字或根响应组），并返回同一 Plot。它还直接接受
-`elements.Path2D`、`Polygon`、`MultiPolygon` 与 `Geometry2D`，经几何快照转换
-成为同一个真实 `Element` 边轨声明；转换错误原样传播，`get_element()` 仍返回
-`Element`，不引入独立的几何组件类型。裸元素必须明给
+`plot.component(item, *, side=None, gap=None)` 也可附加受支持的本地 `Element`、
+`Text`、`TextPanel` 边轨（静态几何、本地文字或根响应组），并返回同一 Plot。它
+直接接受 `elements.Path2D`、`Polygon`、`MultiPolygon` 与 `Geometry2D`，经几何快照
+转换成为同一个真实 `Element` 边轨声明；转换错误原样传播，`get_element()` 仍返回
+`Element`，不引入独立的几何组件类型。独立手写 `guides.Legend`（`Legend.groups`）、
+`LegendGroup`、`LegendEntry` 与 `LegendSymbol` 声明（包括色条、alpha 和
+`LegendSymbol.build`）沿用同一原生边轨校验与 side／gap 选项。裸边轨必须明给
 `side`（`"bottom"`、`"left"`、`"top"` 或 `"right"`），可选 `gap` 为有限非负
 CSS 像素净空（默认 0）；显式选项沿用原生 `ComponentOptions` 语义，GridLines 拒绝
-`side`／`gap`，不支持的元素或目标报告原生错误。附加时经原生 `Plot::component`／
-`component_with` 快照声明与真实回调根（包括根组上自定义 `layout.ComponentLayout`
-回调），不另建 Python 影子布局；失败附加保持已有组件与根不变。
-`plot.get_components()` 按声明顺序读回 `layout.PlotComponent` 快照视图，只读属性
-`side`、`gap` 与 `get_element()`／`get_grid_lines()` 分别读取对应声明；把视图
-再传给 `plot.component(view)` 会保留 Element 的 side／gap 与 GridLines 断轴；
-在 Element 读回视图上只给 `side` 或只给 `gap` 时保留另一项携带的选项，同时给
-两项才同时覆盖。`plot.get_grid_lines()` 仍只按序返回网格线声明。
-回调根由真实 Plot／Canvas、副本、读回视图与快照访问器保活，随 GC 释放，并保持
-原生重入与原始 Python 异常语义。浮放组件及其他组件类型尚不属于此 Python API。
+`side`／`gap`，不支持的元素、目标或路由图例报告原生错误。附加时经原生
+`Plot::component`／`component_with` 快照声明与真实回调根（包括根组上自定义
+`layout.ComponentLayout` 与手写指南回调），不另建 Python 影子布局；失败附加保持
+已有组件与根不变。`plot.get_components()` 按声明顺序读回
+`layout.PlotComponent` 快照视图，只读属性 `side`、`gap` 与
+`get_element()`、`get_text()`、`get_text_panel()`、`get_legend()`、
+`get_legend_group()`、`get_legend_entry()`、`get_legend_symbol()`、
+`get_grid_lines()` 分别读取对应声明；把视图再传给 `plot.component(view)` 会保留
+边轨的 side／gap 与 GridLines 断轴；只给 `side` 或只给 `gap` 时保留另一项携带的
+选项，同时给两项才同时覆盖。`plot.get_grid_lines()` 仍只按序返回网格线声明。
+已绘文字／指南边轨报告 `LayoutRole.COMPONENT_RAIL` 及各自 `PanelPath`，在同次操作
+中按精确路径读取 `TextTarget`。回调根由真实 Plot／Canvas、副本、读回视图与快照
+访问器保活，选中视图只保活自身根，随 GC 释放，并保持原生重入与原始 Python 异常
+语义。浮放组件、固定媒体与轴边轨尚不属于此 Python API。
 
 ```python
 from lichtung_plot import Element, scatter
@@ -187,9 +197,15 @@ symbol=None)` 与 `.replace(target, item)` 沿用同一原生声明与验证，�
 增量添加均拒绝原生引用，隐藏或休眠拥有者只做结构校验而不解析目标。
 `Canvas.panel` 也可直接接受单个 `guides.LegendEntry` 或裸 `guides.LegendSymbol`，
 沿原生单条目／无标签符号指南面板放置，不构造伪组或隐式标签，并拒绝图片选项。
-`composition.Placement` 与 `compose` 同样直接接受独立手写的 `Legend`、
-`LegendGroup`（含色条）、`LegendEntry` 与 `LegendSymbol`，支持 Canvas 预留槽放置；
-自动路由与配方明确拒绝，不复制或丢弃依赖原拥有者的配置。
+`composition.Placement` 与 `compose` 同样直接接受 `Legend`、
+`LegendGroup`（含色条）、`LegendEntry` 与 `LegendSymbol`，独立手写组支持
+Canvas 预留槽放置。自动路由（`Legend.shared()` 与
+`Legend.from_panel(path)`）通过 `Placement`、`compose`、`Output.compose`
+与 `Composite.compose` 按原生规范拥有者、根 Shared 限定、Marginal／插图、
+重排与回调释放规则复制基图冻结后的有效图例；链式复制按有效图例累积（如
+2→3→4），且不重跑回调。扁平 `ImageAsset` 基图与可编辑
+`Canvas.panel(Placement(...))`／`panel_placement` 仍拒绝自动路由；配方
+拒绝手写或路由指南放置。
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center",
 key_size="native")` 直接接收 `composition.ImageAsset`，不构造中间图也不隐式读取路径。
 `fit` 与 `position` 沿用固定图片的 `ObjectFit`／`PositionInput` 规则；`key_size`

@@ -419,6 +419,6 @@ fn cell_alpha_retains_original_members_through_normalized_order_and_missing_grid
     else {
         panic!("finite-cell alpha section")
     };
-    assert_eq!(alpha.sources[0].glyphs[0].members.len(), 3);
-    assert_eq!(alpha.sources[0].input.values().unwrap().len(), 4);
+    assert_eq!(alpha.sources()[0].glyphs[0].members.len(), 3);
+    assert_eq!(alpha.sources()[0].input.values().unwrap().len(), 4);
 }

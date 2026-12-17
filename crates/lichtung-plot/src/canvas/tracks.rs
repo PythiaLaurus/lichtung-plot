@@ -3889,7 +3889,7 @@ fn free_y_requirements<'a>(
                 .preferred_height(*intrinsic, &prepared.containers[order], content.round)?
         } else if let Some(text) = placements.text(index) {
             if free_owner.rect.is_fraction() {
-                super::text_panel::natural_height(text, width, request)?
+                super::text_panel::natural_height(text.as_ref(), width, request)?
             } else {
                 0.0
             }
@@ -5657,7 +5657,7 @@ fn measure(
                     parity,
                 )?
             } else if let Some(text) = placements.text(index) {
-                super::text_panel::natural_height(text, width, theme)?
+                super::text_panel::natural_height(text.as_ref(), width, theme)?
             } else if let Some(super::PanelIntrinsics::Element(element)) =
                 root.canvas_panels()[index].as_ref()
             {

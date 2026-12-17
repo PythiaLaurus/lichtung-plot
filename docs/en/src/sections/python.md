@@ -123,6 +123,8 @@ image's internal axes or projections as layers of the enclosing Canvas. See
 `specs/05_LAYOUT_SYSTEM.md` for the shared nested Canvas contract and remaining
 unsupported boundaries.
 
+`plot.inset(child, *, rect)` snapshots another exact-family `Plot` into this plot's final scientific plotting area and returns the same parent `Plot`. A bare `(left, top, width, height)` tuple is a fraction of the parent's final plotting area; pass `layout.LayoutRect.pixels(...)` for fixed CSS pixels (or `LayoutRect.fraction(...)`). The inserted child address is `PanelPath.root().inset(index)` (with further `.inset(...)` steps in declaration order), and `PanelPath.inset(index)` accepts `SupportsIndex` using the same nonnegative protocol as other logical indices. Child text metrics/outlines, elements and edits, projections, picking, nested insets and repeated Canvas mounts resolve through that actual `PanelPath`. Attachment snapshots the child configuration and callback/projection roots without keeping the child Plot alive; later child edits, copies, GC and re-entrant input conversion stay isolated and atomic, original Python exceptions propagate, and frozen outputs keep only effective custom projection roots. Faceted, Matrix and Marginal parents or children and recipe export reject insets explicitly; source windows, connectors and facet/target inset options are not exposed.
+
 `Element.group(children).layout(layout)` attaches a responsive component layout
 to a standalone local `Canvas` group (in a grid, split or free panel) or to a
 root `Element.group` attached as a Plot component rail. Pass the built-in
@@ -163,9 +165,11 @@ Standalone `Axis` and `Ticks` values also enter `compose(base, ...)`, recipient
 `slot` targets. They retain structured exact labels, snapshot and pin callback
 roots during work, propagate original exceptions unchanged, and release
 locator/formatter roots after freezing so readback and exports do not rerun
-callbacks. Borrowed `Axis.from_panel(...)`, `GridLines` and standalone axis
-placement recipes are explicitly rejected in composition (see
-`specs/05_LAYOUT_SYSTEM.md`).
+callbacks. Borrowed primary `Axis.from_panel(...)` and its `Ticks.major` /
+`Ticks.minor` copies also enter `compose` and re-measure against the first
+frozen base output without replaying supplier callbacks; `GridLines` and
+standalone axis placement recipes remain explicitly rejected in composition
+(see `specs/05_LAYOUT_SYSTEM.md`).
 `coordinates.GridLines.major(axis)` and `GridLines.minor(axis)` capture plot
 gridlines from independent or borrowed axes (`get_axis()` returns the original
 declaration with the same generic type and `is_minor` is read-only). Attach one
@@ -174,30 +178,37 @@ declarations in order through `plot.get_grid_lines()`. They use the native
 gridline path, so unsupported targets and types report native errors, callbacks
 stay with real plot/Canvas/readback roots, and tick formatters are never called.
 
-`plot.component(item, *, side=None, gap=None)` also attaches a supported local
-`Element` rail (static geometry, local text or a root responsive group) and
-returns the same plot. It also accepts `elements.Path2D`, `Polygon`,
-`MultiPolygon` and `Geometry2D` directly through the geometry snapshot
+`plot.component(item, *, side=None, gap=None)` also attaches supported local
+`Element`, `Text` and `TextPanel` rails (static geometry, local text or a root
+responsive group) and returns the same plot. It accepts `elements.Path2D`,
+`Polygon`, `MultiPolygon` and `Geometry2D` through the geometry snapshot
 conversion to the same real `Element` rail declaration; conversion errors
 propagate unchanged, `get_element()` still returns `Element`, and no separate
-geometry component type is introduced. Bare elements require an explicit `side`
-of `"bottom"`, `"left"`, `"top"` or `"right"` and accept an exact finite nonnegative
+geometry component type is introduced. Independent authored `guides.Legend`
+(`Legend.groups`), `LegendGroup`, `LegendEntry` and `LegendSymbol` declarations,
+including colorbar, alpha and `LegendSymbol.build`, follow the same native rail
+validation and side/gap options. Bare rails require an explicit `side` of
+`"bottom"`, `"left"`, `"top"` or `"right"` and accept an exact finite nonnegative
 CSS-pixel `gap` (default zero); explicit options follow native
 `ComponentOptions` semantics, GridLines reject `side` or `gap`, and unsupported
-elements or targets report native errors. Attachment snapshots the declaration
-and real callback roots through native `Plot::component` / `component_with`,
-including custom `layout.ComponentLayout` callbacks on a root group, without a
-Python shadow layout; a failed attachment leaves existing components and roots
-unchanged. `plot.get_components()` reads ordered `layout.PlotComponent` snapshot
-views with read-only `side` and `gap` plus `get_element()` /
+elements, targets or routed legends report native errors. Attachment snapshots
+the declaration and real callback roots through native `Plot::component` /
+`component_with`, including custom `layout.ComponentLayout` and authored guide
+callbacks, without a Python shadow layout; a failed attachment leaves existing
+components and roots unchanged. `plot.get_components()` reads ordered
+`layout.PlotComponent` snapshot views with read-only `side` and `gap` plus
+`get_element()`, `get_text()`, `get_text_panel()`, `get_legend()`,
+`get_legend_group()`, `get_legend_entry()`, `get_legend_symbol()` and
 `get_grid_lines()`. Passing a view back to `plot.component(view)` reattaches it
-with its Element side/gap and GridLines breaks preserved; overriding only
-`side` or `gap` on a readback Element view keeps the other carried option, and
-giving both overrides both. `plot.get_grid_lines()` still returns only gridline
-declarations in order. Callback roots stay alive through Plot/Canvas owners,
-copies, readback views and snapshots, release with GC, and preserve native
-re-entrancy and original Python exception behavior. Floating components and
-other component kinds are not part of this Python API yet.
+with its rail side/gap and GridLines breaks preserved; overriding only `side` or
+`gap` keeps the other carried option, and giving both overrides both.
+`plot.get_grid_lines()` still returns only gridline declarations in order.
+Rendered text/guide rails report `LayoutRole.COMPONENT_RAIL` and their own
+`PanelPath`, which resolves their exact `TextTarget` slots in the same operation.
+Callback roots stay alive through Plot/Canvas owners, copies, readback views and
+snapshots, selected views retain only their own roots, release with GC, and
+preserve native re-entrancy and original Python exception behavior. Floating
+components, fixed media and axis rails are not part of this Python API yet.
 
 ```python
 from lichtung_plot import Element, scatter
@@ -258,11 +269,17 @@ automatic baseline: independent groups, panels, `Legend.groups` and incremental
 structural validation without target lookup. `Canvas.panel` also accepts a standalone
 `guides.LegendEntry` or bare `guides.LegendSymbol` directly through the native
 entry/symbol guide path, without a synthetic group or implicit label, and
-rejects image options. `composition.Placement` and `compose` accept independent
-authored `Legend`, `LegendGroup` (including colorbars), `LegendEntry` and
-`LegendSymbol` values directly too, including Canvas reserved-slot placements;
-automatic routes and recipes reject composition instead of copying or dropping
-their owner-dependent configuration.
+rejects image options. `composition.Placement` and `compose` accept
+`Legend`, `LegendGroup` (including colorbars), `LegendEntry` and
+`LegendSymbol` values directly, including Canvas reserved-slot placements for
+authored groups. Automatic routes (`Legend.shared()` and
+`Legend.from_panel(path)`) through `Placement`, `compose`, `Output.compose`
+and `Composite.compose` copy the base's frozen effective legend following the
+same native canonical-owner, root-Shared, Marginal/inset, reflow and
+callback-release rules; chained copies accumulate effective occurrences (for
+example 2→3→4) without rerunning callbacks. Flat `ImageAsset` bases and
+editable `Canvas.panel(Placement(...))`/`panel_placement` still reject
+automatic routes; recipes reject authored or routed guide placements.
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center", key_size="native")` wraps a `composition.ImageAsset` directly without creating
 an intermediate image or reading a path. `fit` and `position` follow the fixed
 image `ObjectFit` and `PositionInput` rules; `key_size` accepts "native",

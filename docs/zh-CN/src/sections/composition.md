@@ -42,6 +42,15 @@ Python 用 `range_group("x", ["overview", "detail"])`，Rust 用
 Shared 图例保留原始身份／画笔兼容要求，使用 Canvas 的组合策略；alias 或样式冲突
 会报错，不作启发式合并，参见[主题](#themes)。
 
+Python 用 `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")`，
+Rust 用 `Canvas::align(AxisRef::X, ["upper", "lower"])?`，对齐同一 Canvas 层级上直接
+兄弟 Plot 实际科学绘图区的两端。面板选择器接受名称、`(row, column)` 锚点或
+`PanelPath`；`alignments()` 按声明顺序读回 `(axis, tuple[PanelPath, ...])` 分组，
+`clear_alignments()` 与 `clear_alignment(axis)` 返回同一 `Canvas`。对齐只改变几何，
+各成员保留自己的科学域、刻度、变换与标签，`range_group`／`scale_group` 仍执行各自
+的科学检查。目前仅暴露默认的 `plot_area`／`both` 选项值；非法选择器、重复地址、
+少于两个成员以及非 Plot 或跨层级目标都会失败且不改原配置。
+
 应在插入前配置精确类型的子图。Canvas 克隆共享不可变放置数据，编辑时分离；未改变的
 原生 Plot 载荷仍共享，但不会与外部子图形成实时别名。需要借用式、失败安全编辑时，使用
 `place_panel(row,column,row_span,column_span,item,overwrite)`。
@@ -192,13 +201,28 @@ Rust 使用 `Placement::at(&Text::new("复核 2"), point)?` 和
 Composite 不钉住未用外部根。固定图片、文字、Plot、Canvas 和冻结片段拒绝
 `projection_from`；现阶段配方捕获显式拒绝外源供方，不丢弃该供方。
 
+`Placement(..., x_axis=..., y_axis=...)`（以及模块 `compose`、`Output`／`Composite`／
+`Plot`／`Canvas`／`ImageAsset` 接收者 `compose`、直接 `Canvas.panel(Placement)` 与
+`CompositionPlan.then` 中的放置）选择冻结内容供方的实际横纵科学轴，与目标
+`PlacePoint.project` 的轴选择互相独立。`x_axis`／`y_axis` 接受 `"x"`／`"y"` 或
+`AxisRef`（如 `AxisRef.secondary("top", 0)`）；浮轴、方向不符、非科学内容及响应式
+组合静态拒绝。外部 `projection_from=(out, path)` 在构造放置时校验所选供方轴，本地
+路径供方在组合时校验。主轴、独立次轴与转换次轴复用供方冻结范围、尺度、方向、断区、
+时间／类别映射与转换回调，适用于 authored `Element`／`Layer` 和
+`read_element` `Primary` 层，并支持内容显式声明的轴绑定。放置及其持有者仅按
+实际生效的分量轴优先级（含嵌套混合变换与祖先／元素覆盖）、有效数据行及生效显式
+绑定保留回调根；被覆盖默认轴、隐藏／空元素与未选外部供方次轴分支正常释放，回调
+异常跨重试与重入组合保持原对象，冻结输出导出不会重跑回调。可移植配方显式拒绝所选
+内容供方轴，不静默丢弃。
+
 独立的 `coordinates.Axis` 与 `Ticks` 也可直接放置，无需内部包装 Canvas；
 `compose(axis, ...)` 可直接以轴为基图，接收者 `compose` 也接受它们。它们复用
 原生轴测量、刻度与文字规划、独立布局反馈以及冻结后的文字／度量读回；精确刻度
 标签保留结构化 `Text`（含数学与 `alt`）。`at`、`box` 与预留 `slot` 放置支持
 显式尺寸和 `fit`。捕获时快照声明及回调根：工作中保活回调，原异常原样传播；
-冻结后的合成释放定位器／格式器根，导出与读回不会重跑回调。合成中明确拒绝借用
-`Axis.from_panel(...)`、`GridLines`，以及独立轴放置的配方。
+冻结后的合成释放定位器／格式器根，导出与读回不会重跑回调。冻结基图中的借用主
+`Axis.from_panel(...)` 与 `Ticks.major`／`Ticks.minor` 副本也可进入 `compose`，
+在目标跨度上重新测量且不重跑供方回调；`GridLines` 与独立轴放置配方仍明确拒绝。
 
 ```python
 from lichtung_plot.coordinates import Axis, Ticks
@@ -215,9 +239,21 @@ plate = out.compose([
 `GuidePanel` 测量、指南字体普查、真实键框，以及不带 Canvas 外层留白或伪标题的
 透明独立底图。独立源使用 Publication；可编辑 Canvas 预留槽放置继承实际父主题。
 `box` 或槽位放置未显式给 `fit` 时按目标约束重排指南；显式 `fit` 先按自然
-指南视口布局，再整体缩放。自动路由（`Legend.shared()` 与
-`Legend::from_panel(...)`）仍归原 Canvas 所有，在合成中明确拒绝；配方明确
-拒绝手写指南放置。
+指南视口布局，再整体缩放。在冻结的原生 `Output` 基图上，Rust 最终合成还会
+复制依赖原拥有者的指南：
+`Placement::at/boxed/in_slot(Legend::shared() | Legend::from_panel(path), ...)`
+冻结已接受的最终有效图例，不保留或重跑格式器、编辑或构建回调，且不改变
+原基图。`Legend::shared()` 只复制根 Canvas 的有效 Shared 图例；嵌套 Canvas
+的 Shared 图例仍留在本级。`Legend::from_panel(path)` 按完整规范 Plot
+拥有者路径解析嵌套 Canvas 网格与自由板，涵盖向下跨层路由源、重复挂载、
+静态插图子面板以及实际 Marginal 区域（选中其所属 Plot 的图例），并拒绝
+非 Plot 拥有者、伪造子路径以及缺失或隐藏的图例。新放置复用原生指南测量与
+`fit` 重排，在硬性适配失败时报错。可编辑 Canvas 的 `panel_placement` 仍
+拒绝这些路由（请改用 Canvas 面板路由）；配方拒绝手写指南放置。Python 最终
+合成也通过 `Placement`、`compose`、`Output.compose` 与
+`Composite.compose` 提供同样的冻结复制，包括链式合成累积有效图例（如
+2→3→4）且不重跑格式器或构建回调；扁平 `ImageAsset` 基图与可编辑
+`Canvas.panel(Placement(...))` 预留槽入口仍拒绝自动路由。
 
 ```python
 from lichtung_plot import Color

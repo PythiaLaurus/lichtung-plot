@@ -357,6 +357,13 @@ impl GuidePanelPlan {
     pub(crate) fn report_node(&self, owner: &PanelPath, root_height: f64) -> Result<LayoutNode> {
         self.draw.report_node(owner, root_height, false)
     }
+
+    pub(crate) fn observe_geometry(
+        &self,
+        geometry: &mut crate::render::geometry::GeometrySnapshot,
+    ) -> Result<()> {
+        self.draw.geometry(geometry)
+    }
 }
 
 pub(crate) struct GuidePanel {
@@ -390,6 +397,37 @@ impl GuidePanel {
         Ok(Self::from_slot(slot, Orientation::Vertical, None))
     }
 
+    pub(crate) fn authored_for_rail(
+        owner: crate::layout::ComponentAddress,
+        scope: &crate::orchestrator::registration::Scope,
+        rail: usize,
+        groups: &[crate::guides::LegendGroup],
+        theme: &crate::theme::ResolvedTheme,
+        labels: Option<&crate::formatting::Labels>,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Self> {
+        let slot = GuideSlot {
+            descriptor: PreparedGuide::authored_for_rail(
+                groups, scope, rail, theme, labels, operation,
+            )?,
+            owner,
+        };
+        Ok(Self::from_slot(slot, Orientation::Vertical, None))
+    }
+
+    pub(crate) fn authored_entry(
+        owner: crate::layout::ComponentAddress,
+        entry: &crate::guides::LegendEntry,
+        theme: &crate::theme::ResolvedTheme,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Self> {
+        let slot = GuideSlot {
+            descriptor: PreparedGuide::authored_entry_for_rail(entry, theme, operation)?,
+            owner,
+        };
+        Ok(Self::from_slot(slot, Orientation::Vertical, None))
+    }
+
     pub(crate) fn authored_detached(
         owner: crate::layout::ComponentAddress,
         groups: &[crate::guides::LegendGroup],
@@ -415,6 +453,28 @@ impl GuidePanel {
             owner,
         };
         Ok(Self::from_slot(slot, Orientation::Vertical, None))
+    }
+
+    pub(crate) fn frozen(
+        owner: crate::layout::ComponentAddress,
+        descriptor: std::sync::Arc<PreparedGuide>,
+        placement: GuidePlacement,
+    ) -> Self {
+        let slot = GuideSlot { descriptor, owner };
+        Self {
+            slot,
+            source_slot: None,
+            placement,
+            intrinsics: std::sync::OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn descriptor(&self) -> &std::sync::Arc<PreparedGuide> {
+        &self.slot.descriptor
+    }
+
+    pub(crate) const fn placement(&self) -> GuidePlacement {
+        self.placement
     }
 
     pub(crate) fn append_requirements(
@@ -481,6 +541,29 @@ impl GuidePanel {
             } else {
                 format!("canvas-{level_id}-panel-{anchor}-legend")
             },
+            draw: resolved.legend.select(bounds)?,
+            descriptor: self.slot.descriptor.clone(),
+        }))
+    }
+
+    pub(crate) fn select_rail(
+        &self,
+        cell: PixelRect,
+        request: &TextRequestContext<'_, '_>,
+        round: &mut crate::layout::kernel::FeedbackRound,
+        layer: String,
+    ) -> Result<FitOutcome<GuidePanelPlan>> {
+        let legend = match self.measure(cell.width(), Some(cell.height()), request)? {
+            FitOutcome::Measured(legend) => legend,
+            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+        };
+        let bounds = legend.box_at(cell.x0, cell.y1 - legend.allocation_height())?;
+        let resolved = crate::decorations::plan::ResolvedLegend { legend, bounds };
+        resolved.observe_feedback(round, resolved.legend.available_width())?;
+        Ok(FitOutcome::Measured(GuidePanelPlan {
+            anchor: 0,
+            role: PaintRole::Legend,
+            layer,
             draw: resolved.legend.select(bounds)?,
             descriptor: self.slot.descriptor.clone(),
         }))

@@ -44,8 +44,16 @@ from .elements import (
     SignificanceTarget,
 )
 from .formatting import NumericTarget, _FixedNumericTarget
-from .guides import LegendContent, LegendEdit, LegendGroup, LegendRef
-from .layout import BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TrackSize
+from .guides import (
+    Legend,
+    LegendContent,
+    LegendEdit,
+    LegendEntry,
+    LegendGroup,
+    LegendRef,
+    LegendSymbol,
+)
+from .layout import BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
@@ -142,7 +150,7 @@ def _is_set(value: object) -> bool:
     return value is not _UNSET
 
 if TYPE_CHECKING:
-    from .composition import _CompositionInput, _ProjectionFrom
+    from .composition import _AxisInput, _CompositionInput, _ProjectionFrom
     from typing import Any
     from .text import TextSyntax
 
@@ -374,6 +382,23 @@ class Plot(_Handle):
 
     def copy(self: _P) -> _P:
         return type(self)._from_owner(self._owner.copy())
+
+    def inset(
+        self: _P,
+        child: Plot,
+        *,
+        rect: LayoutRect | tuple[float, float, float, float],
+    ) -> _P:
+        """Place a snapshotted child Plot inside this plot's scientific plot area.
+
+        A four-tuple is a fraction of this parent's final plotting area; use
+        ``LayoutRect.pixels(...)`` for fixed CSS pixels. The child configuration
+        and callback roots are captured at attach time. Returns this parent.
+        """
+        if not isinstance(child, Plot):
+            raise TypeError("inset() expects a Plot instance")
+        self._owner.inset(child._owner, rect=rect)
+        return self
 
     @overload
     def numeric_format(
@@ -778,17 +803,20 @@ class Plot(_Handle):
 
     def component(
         self: _P,
-        item: GridLines | Element | Path2D | Polygon | MultiPolygon | Geometry2D | PlotComponent,
+        item: (
+            GridLines | Element | Text | TextPanel | Legend | LegendGroup | LegendEntry
+            | LegendSymbol | Path2D | Polygon | MultiPolygon | Geometry2D | PlotComponent
+        ),
         *,
         side: AxisSide | None = None,
         gap: float | None = None,
     ) -> _P:
-        """Attach a GridLines, Element, direct geometry rail, or component view and return the same plot."""
+        """Attach GridLines, Element, geometry, Text, TextPanel or authored Legend rail components and return the same plot."""
         self._owner.component(item, side=side, gap=gap)
         return self
 
     def get_components(self) -> tuple[PlotComponent, ...]:
-        """Read attached GridLines and Element rail components in declaration order."""
+        """Read attached Plot components in declaration order."""
         return self._owner.get_components()
 
     def get_grid_lines(self) -> tuple[GridLines, ...]:
@@ -1031,6 +1059,7 @@ class Plot(_Handle):
         anchor: _AnchorInput | None = None, width: float | None = None,
         height: float | None = None, boundary: BoundaryRef | None = None,
         projection_from: _ProjectionFrom | None = None,
+        x_axis: _AxisInput | None = None, y_axis: _AxisInput | None = None,
         image_rendering: ImageRendering | None = None, expand_canvas: bool = False,
         cancel: CancelToken | None = None,
     ) -> Composite:
@@ -1038,7 +1067,8 @@ class Plot(_Handle):
         return _compose(
             self, asset, slot=slot, box=box, at=at, fit=fit, position=position,
             anchor=anchor, width=width, height=height, boundary=boundary,
-            projection_from=projection_from, image_rendering=image_rendering,
+            projection_from=projection_from, x_axis=x_axis, y_axis=y_axis,
+            image_rendering=image_rendering,
             expand_canvas=expand_canvas, cancel=cancel,
         )
     def render(self, *, cancel: CancelToken | None = None) -> Output:
@@ -4378,6 +4408,32 @@ class Canvas:
         self._owner.category_labels(policy)
         return self
 
+    def align(
+        self,
+        axis: Literal["x", "y"] | AxisRef,
+        panels: Iterable[tuple[SupportsIndex, SupportsIndex] | str | PanelPath],
+        *,
+        box: Literal["plot_area"] = "plot_area",
+        edges: Literal["both"] = "both",
+    ) -> Canvas:
+        """Align both actual plot-area edges of direct sibling Plots on this level."""
+        self._owner.align(axis, panels, box=box, edges=edges)
+        return self
+
+    def alignments(self) -> tuple[tuple[Literal["x", "y"], tuple[PanelPath, ...]], ...]:
+        """Read declared plot-area alignment groups in declaration order."""
+        return tuple((axis, tuple(panels)) for axis, panels in self._owner.alignments())
+
+    def clear_alignments(self) -> Canvas:
+        """Remove all declared plot-area alignment groups."""
+        self._owner.clear_alignments()
+        return self
+
+    def clear_alignment(self, axis: Literal["x", "y"] | AxisRef) -> Canvas:
+        """Remove declared plot-area alignment groups for a primary axis."""
+        self._owner.clear_alignment(axis)
+        return self
+
     def range_group(
         self,
         axis: Literal["x", "y"] | AxisRef,
@@ -4482,6 +4538,7 @@ class Canvas:
         anchor: _AnchorInput | None = None, width: float | None = None,
         height: float | None = None, boundary: BoundaryRef | None = None,
         projection_from: _ProjectionFrom | None = None,
+        x_axis: _AxisInput | None = None, y_axis: _AxisInput | None = None,
         image_rendering: ImageRendering | None = None, expand_canvas: bool = False,
         cancel: CancelToken | None = None,
     ) -> Composite:
@@ -4489,7 +4546,8 @@ class Canvas:
         return _compose(
             self, asset, slot=slot, box=box, at=at, fit=fit, position=position,
             anchor=anchor, width=width, height=height, boundary=boundary,
-            projection_from=projection_from, image_rendering=image_rendering,
+            projection_from=projection_from, x_axis=x_axis, y_axis=y_axis,
+            image_rendering=image_rendering,
             expand_canvas=expand_canvas, cancel=cancel,
         )
     def render(self, *, cancel: CancelToken | None = None) -> Output:

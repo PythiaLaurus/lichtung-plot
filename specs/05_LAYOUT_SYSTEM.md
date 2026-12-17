@@ -2787,7 +2787,8 @@ replacing an aligned free or grid member rejects before commit like
 `range_group` dependencies; editing independent non-members remains allowed.
 `alignments()` borrows the declared `AlignmentGroup` values (`axis()` and
 canonical direct `panels()`) in declaration order; `clear_alignments()` clears
-all declarations and `clear_alignment(axis)` clears the matching primary axis.
+all declarations and `clear_alignment(axis)` clears the matching primary axis,
+returning an error for secondary or floating axes.
 Alignment changes geometry only: members retain their complete scientific domains, ticks,
 directions, transforms and labels. X aligns both left and right actual
 plot-area edges; Y aligns both top and bottom edges. Grid cells, spanning
@@ -2813,6 +2814,17 @@ feedback rounds without adding a convergence loop, rerendering trial widths or
 invoking extra callbacks, and absent alignments leave default geometry
 unchanged. `Full` and `Layout` recipe capture explicitly reject nonempty
 alignment declarations instead of dropping them.
+
+Python exposes `Canvas.align(axis, panels, *, box="plot_area", edges="both")`,
+`alignments()`, `clear_alignments()` and `clear_alignment(axis)`. `axis` accepts
+`"x"`/`"y"` or primary `AxisRef`; `panels` accepts an iterable of panel names,
+`(row, column)` anchors and canonical `PanelPath` selectors. `box` and `edges`
+admit only the currently native `"plot_area"` and `"both"` values. Calls return
+the same `Canvas` on success, reject invalid options or selections without
+changing it, and `alignments()` returns `(axis, tuple[PanelPath, ...])` pairs in
+declaration order. Python performs all selector conversion before borrowing the
+native owner, preserving re-entrant edits and committing no failed batch; it does
+not reserve storage from untrusted length hints.
 
 A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
@@ -3221,13 +3233,86 @@ duplicate Python lookup/validation) and retain their owner across
 `compose`/`Output.compose`, `PlacePoint`/`BoxTarget` and `ExportRegion`.
 Native unsupported nested-Canvas boundaries remain unchanged.
 
-#### Single scientific plot-area insets (foundation)
+#### Single scientific plot-area insets
+`Plot::inset(child, rect)?` snapshots an owned or borrowed exact-family child into the parent
+declaration and returns a new plot with default options; `Plot::inset_with(child, rect,
+InsetOptions::default().source_window(AxisWindow2D).connectors(bool))?` supplies non-default
+source-frame and connector options. `rect` is a `LayoutRect::fraction` or `LayoutRect::pixels`
+measured from the parent final scientific plotting-area top-left (not the parent frame).
+`AxisWindow2D` carries one validated typed `AxisWindow` per axis: numeric pairs for continuous
+numeric axes, or matching date/instant/duration bounds for the corresponding temporal axis.
+Repeated attaches append declaration slots in declaration order; nested insets use further
+original slots. The public child `PanelPath` appends `PanelPath::inset(index)` to the parent
+panel path. Only single scientific plotting-area parents and children are supported: faceted,
+Matrix and Marginal parents or children are rejected explicitly at attach and configuration
+validation. Recipe capture (Plot/Canvas full, layout and style scopes, including adapters
+delegating to it) and recipe science checks reject inset declarations explicitly, including
+source-window and connector options; the `PanelPath` recipe codec retains inset steps instead of
+dropping them.
 
-`Plot::inset(child, rect)?` snapshots an owned or borrowed exact-family child into the parent declaration and returns a new plot; repeated attaches append declaration slots. `rect` is a `LayoutRect::fraction` or `LayoutRect::pixels` measured from the parent's final scientific plotting-area top-left (not the parent frame). The public child `PanelPath` appends `PanelPath::inset(index)` to the parent panel path; nested insets append further original slots in declaration order. Only single scientific plotting-area parents and children are supported: faceted, Matrix and Marginal parents or children are rejected explicitly at attach and configuration validation. Recipe capture (Plot/Canvas full, layout and style scopes, including adapters delegating to it) and recipe science checks reject inset declarations explicitly; the `PanelPath` recipe codec retains inset steps instead of dropping them. Non-default connector/source-window/options entry points are not exposed in this foundation.
+Inset source-window/connector behavior has four states: (1) neither a source window nor
+connectors adds no parent frame, connectors or annotation paint batch and requires no
+parent/child coordinate correspondence; (2) an explicit `source_window` marks that parent-data
+region with an outline in the parent actual projection, without connectors, without changing the
+child window and without expanding the parent domain; (3) `connectors(true)` without
+`source_window` infers the parent frame from the child same-operation actual final window
+(including automatic margins or explicit limits) only when both parent and child axes clearly
+correspond; (4) an explicit `source_window` with `connectors(true)` marks that parent region and
+draws four corner connectors, allowing different parent/child scientific coordinates while
+leaving the child window untouched. Explicit windows are projected on the winning parent axes
+(including reversed, temporal and built-in log/nonlinear scales), remain clipped to the parent
+plotting area and ancestor inset clips, and never retrain or expand a domain. Frame and connector
+segments are clipped exactly to the visible parent plotting area, so even a source window far
+outside the parent domain keeps precisely clipped visible edges. Open-break gaps subtract only
+their open strips from those clipped segments, preserving strokes on break-boundary endpoints;
+canvas-space gap bounds and projected window endpoints are taken from the same frozen parent
+projection so no stroke crosses a gap and boundary edges are not lost. Statically detectable
+explicit-window errors (wrong temporal kind or numeric/temporal mismatch, categorical axis,
+invalid built-in scale domain, endpoint inside an open break, parent custom function scale or
+joint custom 2D transform) fail at attachment and are checked again against the final parent
+configuration before preparation; projection-dependent errors such as a non-finite or degenerate
+projected frame fail during preparation. Parent custom function scales and joint custom 2D
+transforms always fail explicitly because projecting would rerun user callbacks or approximate
+them. Automatic inference requires the same continuous axis family and equal built-in
+`AxisScale` on each side (equal temporal kind for temporal axes), converting exact child
+temporal windows through the parent temporal origin; categorical axes, differing parent/child
+scales or axis families, custom function scales and custom 2D transforms report the missing
+explicit parent region and direct the caller to provide `source_window` or disable connectors.
+No physical-unit compatibility is inferred yet: mutable display titles and data-column names are
+never treated as scientific units, so only the actual prepared axis types, scales and temporal
+frames decide automatic correspondence. Source geometry is computed once from the same prepared
+parent and child final projections without re-running child preparation or user callbacks and
+without substituting sample extrema for actual auto windows.
 
-Each inset child is registered in the same root preparation, font census, feedback, freeze, replay and picking operation as its parent, with its own single-plot registration, axes, guides, scientific results, prefixed component address and full `PanelPath`. Child effective theme follows G24d: explicit child theme, otherwise the actual parent's effective resolved theme (including parent default or Publication), then the child's text layouts and kind text defaults; a child local default never overrides a real parent. Child root sizing ignores its standalone size request and measures the child root frame inside the exact target box derived from the parent's final plot area; the child's plot area and independent axes/domain are then measured inside that frame. Insets never resize or move the parent's plotting area or root dimensions.
+Each inset child is registered in the same root preparation, font census, feedback, freeze,
+replay and picking operation as its parent, with its own single-plot registration, axes, guides,
+scientific results, prefixed component address and full `PanelPath`. Child effective theme
+follows G24d: explicit child theme, otherwise the actual parent effective resolved theme
+(including parent default or Publication), then the child text layouts and kind text defaults; a
+child local default never overrides a real parent. Child root sizing ignores its standalone size
+request and measures the child root frame inside the exact target box derived from the parent
+final plot area; the child plot area and independent axes/domain are then measured inside that
+frame. Insets never resize or move the parent plotting area or root dimensions.
 
-Insets paint after parent content in declaration order through the same captured backend, with every child batch clipped to its target/parent plotting area while retaining child-owned paint batches, report nodes, `RectRef::panel`/`plot_area` rectangles, text metrics/outlines, guides, annotations and picked elements/projections. Nested Canvas panels and recursively nested insets keep the complete prefixed path and global coordinates; the parent panel does not claim descendant inset paint ink. Root and nested configuration remains bounded by the existing layout feedback rounds and failure addresses. Scientific element discovery, readback, metadata, atomic edits, replacement, same-panel reordering, removal, `data_roles`/`data`, text metrics/outlines, picking, scientific results and `Output::drawn_element` resolve inset occurrences by their prefixed `PanelPath` with a real root, ancestor attachment chain, fresh per-mount placement identity and declaring panel across Plot and multi-level Canvas mounts; repeated mounts of one child snapshot and native authored path-text declarations remain isolated, while stale, replaced-ancestor and foreign-root references reject explicitly. Inset structure editing, source windows, connectors, Python bindings and recipe options remain future work.
+Insets paint after parent content in declaration order through the same captured backend, with
+every child batch clipped to its target/parent plotting area while retaining child-owned paint
+batches, report nodes, `RectRef::panel`/`plot_area` rectangles, text metrics/outlines, guides,
+annotations and picked elements/projections. A source-window frame and optional connectors are a
+parent-owned `PaintRole::Annotation` batch painted after parent content and immediately before
+that child inset in declaration order, derived from the parent effective theme reference and
+connector strokes and clipped to the visible parent plotting area; nested occurrences use their
+own parent plot area and ancestor clips. Nested Canvas panels and recursively nested insets keep
+the complete prefixed path and global coordinates; the parent panel does not claim descendant
+inset paint ink. Root and nested configuration remains bounded by the existing layout feedback
+rounds and failure addresses. Scientific element discovery, readback, metadata, atomic edits,
+replacement, same-panel reordering, removal, `data_roles`/`data`, text metrics/outlines,
+picking, scientific results and `Output::drawn_element` resolve inset occurrences by their
+prefixed `PanelPath` with a real root, ancestor attachment chain, fresh per-mount placement
+identity and declaring panel across Plot and multi-level Canvas mounts; repeated mounts of one
+child snapshot and native authored path-text declarations remain isolated, while stale,
+replaced-ancestor and foreign-root references reject explicitly. Inset structure editing, facet/target options and portable recipe options remain future work.
+
+Python and the ndarray and Polars adapters expose the basic inset declaration. `Plot.inset(child, *, rect)` snapshots a child Plot into the parent and returns the same parent object; a bare four-tuple `(left, top, width, height)` is a fraction of the parent's final plotting area while `LayoutRect.pixels(...)` is explicit CSS pixels. `PanelPath.inset(index)` accepts `SupportsIndex` under the existing nonnegative logical-index protocol. The actual prefixed `PanelPath` threads child text metrics/outlines, element discovery/readback/edits/replacement/removal, projection (`PickFrame` and frozen `Output` retention), picking, nested insets and repeated Canvas mounts. Attachment isolates child configuration and callback/projection roots by selected plot and snapshot across copies, GC, and mutable child edits; user input conversion may re-enter without retaining native borrows, stale commits fail atomically, original Python exceptions propagate, and faceted, Matrix, Marginal, recipe and facet/target boundaries match the native foundation. Source-window and connector options currently require the Rust core.
 
 #### Independent numeric, temporal and categorical axes (Canvas)
 
@@ -3360,18 +3445,30 @@ anchors, nested Canvas levels (single-step paths resolve strictly within the
 declaring level's namespace with no outer fallback; multi-step paths drill
 downward through nested Canvases, such as
 `PanelPath::from("results").panel_named("source")`), and re-resolution after
-panel replacement without affecting previously frozen `Output`s. Resolution
+panel replacement without affecting previously frozen `Output`s. After a
+placed Plot, the path may continue through one or more
+`PanelStep::Inset(slot)` steps, resolving each actual prepared inset level by
+its original declaration slot through arbitrary inset chains on root or nested
+Canvas mounts (for an inset child itself or any descendant inset). Resolution
 rejects root, non-Canvas intermediate steps, subpaths into non-Canvas panels
 (facets, matrix cells or marginal regions), dangling anchors, covered cells of
-spanning panels at any level, non-Plot targets, and unsupported sources with
-explicit prefixed errors rather than silent degradation or placeholders.
+spanning panels at any level, inset steps without a preceding placed Plot,
+missing inset declaration slots, non-Plot inset parents, subpaths after an
+inset step, non-Plot targets, and unsupported sources with explicit prefixed
+errors rather than silent degradation or placeholders.
 
 Borrowed panel axes support primary continuous numeric, temporal and
 categorical axes (`AxisRef::X` or `AxisRef::Y`) plus ordinary numeric and
 temporal secondary axes (`AxisRef::secondary(side, index)`) on single-panel
 ordinary Cartesian coordinate `Plot`s inside root or nested `Canvas::grid`,
 `Canvas::split`, or free-panel placements, including categorical `Bar`
-suppliers without a direct numeric X column.
+suppliers without a direct numeric X column and placed Plot suppliers reached
+through an inset path chain. Inset suppliers are measured from their parent
+Plot's settled plotting area and reused by every borrowed axis, tick band and
+GridLines declaration from the same layout attempt without independent
+rendering, extra feedback rounds or duplicate supplier callbacks; failed Shared
+layout trials roll back their inset measurements with the rest of the trial
+so retries never reuse stale geometry.
 Numeric axes retain automatic ticks, explicit/rich `exact` ticks, function and
 multiplicative locators, major and minor tick bands, logarithmic and custom
 scales, reversed direction, axis breaks, numeric units and explanations, and
@@ -3428,18 +3525,25 @@ evaluations, direction, breaks, title, units, major/minor ticks, frozen
 re-projecting and re-measuring on the destination panel's own physical span
 (including unequal widths or heights). Neither the first nor any subsequent
 borrowed axis re-runs supplier locators, formatters, or `AxisScale::function`
-callbacks, adds extra layout feedback rounds, or allocates supplier capture
-state when no borrowed axis references that channel. Ordinary `render()` builds
-no pick index and does not capture borrowed-axis pick tick values; those metadata
-are copied only for `render_for_picking()`, which emits
+callbacks, adds extra layout feedback rounds, or allocates live borrow/picking
+capture state when no live borrowed axis references that channel. Ordinary
+`render()` builds no pick index and does not capture borrowed-axis pick tick
+values; those metadata are copied only for `render_for_picking()`, which emits
 `GuideHit::AxisTick(AxisTickHit)`
 at the destination panel's canonical anchor with the borrowed axis's scientific
 tick identity, lossless mathematical operands, exact temporal `AxisValue`s
 (including original nanoseconds and timezone metadata), or original category
 `RawKey`s, and original pre-filter major/minor source slots. Independently of
-pick indexing, the captured winning panel projection retains only the compact
-prepared temporal bounds and ordered category/series metadata needed by typed
-`PlacePoint::project` resolution, without retaining source tables.
+pick indexing, every captured winning ordinary coordinate panel retains compact
+frozen primary-axis state for later finalized composition (title, selected
+major/minor ticks and rich labels, source kind, explanation and temporal
+context text, category count and label eligibility, frozen mapping and
+pre-evaluated scaled tick coordinates for nonlinear scales). That frozen
+primary snapshot retains no supplier `AxisScale` or other callbacks, picking
+slots or source tables, and capturing it adds no supplier callback execution;
+alongside it the projection metadata retains only the compact prepared
+temporal bounds and ordered category/series metadata needed by typed
+`PlacePoint::project` resolution.
 
 ##### Plot gridlines (Rust)
 
@@ -3485,10 +3589,12 @@ panel's own `(row, col)`, panel name, or free-panel path within its declaring
 Cross-panel references inside `Canvas` support named grid and free panels,
 `(row, col)`, free-panel paths, spanning anchors, forward placement order,
 same-level shorthand within nested Canvases (never falling back to an outer
-level), and downward multi-step drill-down into nested Canvases, consuming the
-supplier Plot's already-measured domain, scale evaluations, direction, breaks,
-and major/minor, temporal or categorical ticks from the same layout round and
-re-projecting onto the target `plot_area`'s physical span (coinciding with
+level), downward multi-step drill-down into nested Canvases, and inset path
+chains after a placed Plot (resolving original inset declaration slots on root
+or nested Canvas mounts), consuming the supplier Plot's already-measured domain,
+scale evaluations, direction, breaks, and major/minor, temporal or categorical
+ticks from the same layout round (including the shared inset supplier cache)
+and re-projecting onto the target `plot_area`'s physical span (coinciding with
 source tick marks under matching span, direction, and transform, and
 re-projecting proportionally under different spans rather than copying pixels).
 Nested and free-panel targets and sources retain full canonical prefixed owners
@@ -3508,8 +3614,10 @@ ticks or nonlinear numeric scales on temporal secondary axes, floating axes,
 faceted or non-Cartesian target Plots, specialized grid families (`Heatmap`,
 `Matrix`, `Marginal`, `Beeswarm`, `Waterfall`, `Drawing`), non-root `PanelPath`
 on a standalone `Plot`, non-Canvas intermediate steps, subpaths into non-Canvas
-panels (facets, matrix cells or marginal regions), covered cells at any level,
-dangling anchors, and non-Plot targets.
+panels (facets, matrix cells or marginal regions), inset steps without a
+preceding placed Plot, missing inset declaration slots, non-Plot inset parents,
+subpaths after an inset step, covered cells at any level, dangling anchors, and
+non-Plot targets.
 
 ##### Plot local Element component rails (Rust)
 
@@ -3584,6 +3692,74 @@ element hits/text, text targets, report allocation and operation cancellation;
 the selected plan is measured once in the existing feedback lifecycle and
 replayed without callbacks during freeze or publication.
 
+##### Plot fixed-content component rails (Rust)
+
+`Plot::component_with(item, layout::ComponentOptions::side(AxisSide))` also
+accepts owned or borrowed `composition::ImageAsset`, `Output`,
+`composition::Composite` and `elements::DrawnElement` declarations as fixed
+rails, using the same four physical sides, exact CSS-pixel gap, quantized track
+allocation, hard limits, nested Canvas sizing and typed `ComponentRail` miss
+addresses as Element rails. `Plot::component` rejects a bare fixed declaration
+without an explicit side; existing ndarray and Polars adapters inherit direct
+owned/borrowed support through their generic `component_with` forwarding.
+Fixed declarations participate in the same declaration-order `component_order`
+and O(1) borrowed `PlotComponents<'_>` view without cloning payloads. A
+borrowed `PlotComponentRef` exposes the exact stored source through
+`get_image_asset()`, `get_output()`, `get_composite()` or
+`get_drawn_element()` (only the matching getter is `Some`) plus `get_side()`
+and `get_gap()`; passing the view to `component` or `component_with`
+reattaches that exact source type, preserving carried side and gap while
+explicit options override both.
+
+Preparation reuses the existing `PanelImage` / `FixedPanel` / `PlacedContent`
+fixed-source admission and placement path. ImageAsset rails use the asset's
+intrinsic viewport; Output and Composite rails use the complete final viewport
+**including canvas expansion**, never tight ink bounds; DrawnElement rails use
+the clipped fragment's own original origin and clip scopes through the existing
+fragment materialization (transparent viewport translated from its clipped
+source origin), so visible content, clipping and placement are preserved.
+Fixed preparation never retrains domains, re-shapes or re-lays-out native
+content, replays user callbacks, or inserts supplier panels, element
+registries, hits or internal projections into the host; its content remains an
+opaque fixed source. Each fixed rail owns its exact `ComponentRail(index)`
+`PanelPath` for the `ComponentRail` report node and `ImagePanel` /
+`FrozenPanel` paint batch, with report ink and clips derived from that batch.
+Rails paint in declaration order after the plot body and
+legend with native clips/occlusion, never adopting the host plot theme. Fixed rails contribute
+their natural viewport through the shared rail envelope (preferred sizes grow
+the plot geometry and nested allocation; the fixed hard minimum and all track
+failure paths match existing fixed panels), while storage growth is fallible.
+Portable recipe capture explicitly rejects Plot fixed rails in Full, Style and
+Canvas Layout scopes rather than dropping them.
+
+Bare `Text` and two-row `TextPanel` declarations also attach through the same
+side/gap options and borrowed `PlotComponents` view (`get_text()` and
+`get_text_panel()`). Bare `Text` keeps TextPanel body-only padding without an
+empty title row, while `TextPanel` retains both rows. Both reuse native
+TextPanel intrinsics, census, rich/math shaping, quantized allocation,
+width-dependent wrapping and relayout, feedback, report nodes, text targets and
+failure addresses; each rail owns a distinct rail `PanelPath`, so repeated
+attachments do not alias layout text or paint batches. Layout-text queries resolve
+only the exact owner path rather than scanning for descendant rail owners. Plot
+text component rails remain unsupported in portable recipes and on faceted
+plots.
+
+Independent authored `Legend::groups` (including colorbar groups),
+`LegendGroup`, `LegendEntry` and `LegendSymbol` declarations also attach
+through the same side/gap options and borrowed component view
+(`get_legend()`, `get_legend_group()`, `get_legend_entry()` and
+`get_legend_symbol()`). They reuse native authored guide preparation,
+`GuidePanel` intrinsics, measurement, census, paint and report under the
+actual host Plot theme, labels and owner; clone-stable
+`LegendSymbol::build` callbacks evaluate once per declaration per operation
+through the shared legend build cache. Numeric guide owners retain the actual
+rail index and owning Plot occurrence in addition to mounted Canvas occurrence,
+so different rails and repeated mounts format their own labels independently.
+`Legend::shared()`, `Legend::from_panel(...)` and native `LegendRef`
+declarations are rejected as rail components rather than routed. Each guide rail
+retains its own rail owner path, report allocation and guide hit ownership;
+automatic legend moving and routing remain unsupported.
+
 ##### Python axis windows
 
 Python exposes `Axis` and the read-only `AxisOptions` view in
@@ -3648,49 +3824,60 @@ by the real Plot and Canvas owners, plot/canvas copies and readback wrappers
 
 Python attaches a supported local `Element` rail through
 `plot.component(item, *, side=None, gap=None)`, returning the same plot
-receiver. A bare `Element` requires an explicit `side` among the four physical
-`"bottom"`, `"left"`, `"top"` and `"right"` edges; direct
-`elements.Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D` arguments also
-attach through the Python geometry snapshot conversion to a real local
-`Element` declaration with no callback roots, preserving conversion errors
-unchanged and reading back as `Element`; `gap` is an exact finite
-nonnegative CSS-pixel clearance defaulting to zero, and invalid sides or gaps
-report the shared native diagnostics. Explicit rail options follow native
-`ComponentOptions` semantics: overriding one field on a readback Element view
-retains the other carried field (a side-only override keeps its stored gap, and
-a gap-only override keeps its stored side), while a bare Element starts from
-zero gap once given a side. The
-existing `GridLines` and gridline readback path stays the data-area component
-entry, and explicit `side` or `gap` on either rejects with the native GridLines
-diagnostic. Bare `Element` without a side rejects with the native message
-directing callers to explicit placement. The binding uses native
-`Plot::component` / `Plot::component_with` validation, measurement, layout,
-freeze, picking, report and error paths without a Python layout implementation
-or shadow declaration; supported local elements, including root responsive
-`Element.group(...).layout(...)` groups with real Python `ComponentLayout`
-callbacks, follow the Rust rail contract above and unsupported element kinds,
-targets and options report native errors. Attachment snapshots declarations and
-clones callback roots before committing; supported options and callback roots
-are validated together, and a failed or stale attachment leaves the existing
-declarations and roots unchanged. Callbacks that edit the Plot during an active
-operation observe native snapshot isolation.
+receiver. A bare `Element`, `Text` or `TextPanel` requires an explicit `side`
+among the four physical `"bottom"`, `"left"`, `"top"` and `"right"` edges;
+direct `elements.Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`
+arguments also attach through the Python geometry snapshot conversion to a real
+local `Element` declaration with no callback roots, preserving conversion
+errors unchanged and reading back as `Element`. Independent authored
+`guides.Legend` (`Legend::groups`), `LegendGroup`, `LegendEntry` and
+`LegendSymbol` declarations, including colorbar, alpha and `LegendSymbol.build`
+callback roots, follow the same side/gap options and native rail validation;
+`Legend::shared()`, `Legend::from_panel(...)` and native `LegendRef`
+declarations report their native rejection rather than routing. `gap` is an
+exact finite nonnegative CSS-pixel clearance defaulting to zero, and invalid
+sides or gaps report the shared native diagnostics. Explicit rail options
+follow native `ComponentOptions` semantics: overriding one field on a readback
+rail view retains the other carried field (a side-only override keeps its
+stored gap, and a gap-only override keeps its stored side), while a bare rail
+starts from zero gap once given a side. The existing `GridLines` and gridline
+readback path stays the data-area component entry, and explicit `side` or
+`gap` on either rejects with the native GridLines diagnostic. A bare component
+without a side rejects with the native message directing callers to explicit
+placement. The binding uses native `Plot::component` / `component_with`
+validation, measurement, layout, freeze, picking, report and error paths
+without a Python layout implementation or shadow declaration; supported local
+elements, including root responsive `Element.group(...).layout(...)` groups
+with real Python `ComponentLayout` callbacks, follow the Rust rail contract
+above and unsupported element kinds, targets and options report native errors.
+Attachment snapshots declarations and clones callback roots before committing;
+supported options and callback roots are validated together, and a failed or
+stale attachment leaves the existing declarations and roots unchanged.
+Callbacks that edit the Plot during an active operation observe native snapshot
+isolation.
 
 `plot.get_components()` returns an ordered tuple of `layout.PlotComponent`
 readback views in native declaration order. Each view owns an isolated native
 snapshot and its cloned callback roots, exposes read-only `side` (`AxisSide`
-or `None` for GridLines) and `gap` (zero for GridLines), and `get_element()` /
-`get_grid_lines()` return the matching snapshot or `None`. Passing a view back
-to `plot.component(view)` reattaches its declaration without options, preserving
-Element rail side and gap and GridLines breaks; a single explicit `side` or
-`gap` combines with the other carried rail option. `plot.get_grid_lines()`
-keeps returning only gridline snapshots in declaration order, including when Element rails are interleaved.
+or `None` for GridLines) and `gap` (zero for GridLines), and the matching
+`get_element()`, `get_text()`, `get_text_panel()`, `get_legend()`,
+`get_legend_group()`, `get_legend_entry()`, `get_legend_symbol()` and
+`get_grid_lines()` accessors return only their selected declaration snapshot or
+`None`; title/body text targets render and resolve under the rail's own
+read-back `PanelPath` from the same operation, whose report role is
+`LayoutRole.COMPONENT_RAIL`. Passing a view back to `plot.component(view)`
+reattaches its declaration without options, preserving rail side and gap and
+GridLines breaks; a single explicit `side` or `gap` combines with the other
+carried rail option. `plot.get_grid_lines()` keeps returning only gridline
+snapshots in declaration order, including when other rails are interleaved.
 Callback roots are strongly owned by the real Plot and Canvas owners, copies,
-readback views and snapshot accessors (`get_element()`, `get_grid_lines()`,
-`get_axis()`), traverse and clear for GC cycles, and retire when those owners are
-replaced or collected. Native callback execution keeps the existing synchronous
-context expiry, re-entrancy snapshot isolation and original Python exception
-identity; Plot rail Python bindings add no floating `at`/`box` targets or
-recipes.
+readback views and snapshot accessors (including `get_axis()`, `get_element()`,
+and the text/guide getters), selected views retain only their own roots, and
+they traverse and clear for GC cycles and retire when those owners are replaced
+or collected. Native callback execution keeps the existing synchronous context
+expiry, re-entrancy snapshot isolation and original Python exception identity;
+Plot rail Python bindings add no floating `at`/`box` targets, fixed media or
+axis rails, and no recipes.
 
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
@@ -3922,9 +4109,25 @@ Canvas reservation; frozen composition never supplies the base's theme. Box or
 slot placement without explicit `fit` relayouts the guide under target
 constraints and fails on hard fit misses, while explicit `fit` lays out the
 natural guide viewport first and then applies object-fit scaling.
-`projection_from` rejects guide sources. Owner-dependent routes
-`Legend::shared()` and `Legend::from_panel(...)` are rejected rather than
-copied, and portable recipes explicitly reject authored guide placements.
+`projection_from` rejects guide sources. On a frozen native `Output` base,
+Rust final composition also copies accepted owner-dependent effective legends
+without retaining or rerunning formatter, edit or build callbacks.
+`Legend::shared()` copies only the root Canvas effective Shared legend;
+nested-Canvas Shared legends stay local and are not exposed.
+`Legend::from_panel(path)` resolves the canonical owner path across nested
+Canvas grids and free or named panels, including downward cross-level PerPlot
+route sources and repeated mounts, a standalone single-Plot root, actual inset
+child paths, and actual Marginal Joint, Top or Right subregions; non-Plot
+owners, forged or missing subregions, hidden or absent PerPlot legends, and
+bases without an effective root Shared legend fail explicitly. The copied
+legend uses native `GuidePanel` measurement, text census, box/fit reflow and
+frozen drawing without changing the base output. Editable Canvas
+`panel_placement` still rejects these routes (use Canvas panel routing), and
+portable recipes explicitly reject authored guide placements. Python final
+composition mirrors this frozen-Output copy through `Placement`, `compose`,
+`Output.compose` and `Composite.compose`, including chained copies that
+accumulate effective occurrences without rerunning callbacks; flat image bases
+and editable Canvas reserved-slot placements still reject automatic routes.
 
 `CompositionSource`, `Placement`, `compose` and receiver compose also accept
 owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`,
@@ -4125,8 +4328,28 @@ without running unused transforms. Conversion, scale, category, live transform
 and other required callbacks remain intact; content is never retrained, switched
 per point, given a fabricated scientific axis, or fitted to tight ink instead
 of the borrowed plot-area viewport. Portable recipes explicitly reject selected
-content provider axes rather than dropping them. Python bindings are not yet
-connected.
+content provider axes rather than dropping them.
+
+Python `Placement(..., x_axis=None, y_axis=None)` accepts `"x"`/`"y"` or the
+shared `AxisRef` input convention (including secondary axes) and routes through
+the same native validation and selection, independent of target
+`PlacePoint.project` axes. The same options are accepted by module `compose`,
+receiver `compose` on `Output`, `Composite`, `Plot`, `Canvas` and `ImageAsset`,
+direct `Canvas.panel(Placement)`, and placements passed to
+`CompositionPlan.then`. External `projection_from=(output, path)` validates
+the selected supplier panel and axes while the placement is constructed, then
+resolves content components by effective transform priority (including nested
+blends, ancestor or element overrides, and only data-bearing sides and rows)
+and filters callback roots to transforms required by those effective axes and
+bindings; overridden default axes, hidden or empty elements and unselected
+supplier secondary branches stay released. Local path providers validate during
+composition, matching Rust.
+Selected primary, independent and converted axes preserve frozen projection,
+callbacks, exception identity across retries, reentrancy and GC clearing on the
+same ownership paths as other placements; frozen outputs and composites retain
+no unused external roots and encode without replaying callbacks. Portable
+Python recipe capture surfaces the native explicit rejection of selected content
+provider axes.
 
 A standalone local responsive `Element` group placed by `Placement::at`,
 `boxed` or `in_slot` reuses the Canvas local component intrinsic,
@@ -4163,11 +4386,24 @@ receiver compose, `Placement` and editable Canvas reserved-slot placements.
 Capture snapshots authored structured exact labels and callback roots; working
 operations pin that snapshot, original exceptions propagate unchanged, and
 frozen outputs release locator/formatter roots and replay readback and exports
-without re-running callbacks. Borrowed `Axis::from_panel` / `Ticks` (including
-Python `Axis.from_panel`) placements and `projection_from` are explicitly
-rejected by Rust pending their supplier contract, `GridLines` placement is
-explicitly rejected by Rust, and portable independent-axis placement recipes
-are explicitly rejected by Rust pending the unified 36a declaration codec.
+without re-running callbacks.
+
+Finalized `compose` / `Placement` accepts
+borrowed primary `Axis::from_panel(path, AxisRef::X | AxisRef::Y)` and
+`Ticks::major`/`Ticks::minor` copies resolved against the first frozen base
+Output's canonical `LayoutReport` and captured winning panel; the original
+supplier output and its own axis remain unchanged. Copies re-project and
+re-measure on the destination span from the captured frozen ticks, rich labels,
+title, category/temporal identity, direction, breaks, nonlinear pre-evaluated
+coordinates, explanations and temporal context without re-running supplier
+callbacks, and preserve the title override, independent part switches and band
+presentation rules (including hidden minor validation and omitted label/
+explanation/context semantics) on finalized outputs and repeated compositions.
+Secondary, floating and `projection_from`-qualified standalone axis placements,
+flat image bases, unknown/covered/non-Plot/non-ordinary/faceted/non-Cartesian
+sources and specialized grids are rejected with explicit errors, and portable
+independent-axis placement recipes explicitly reject pending the unified 36a
+declaration codec. `GridLines` remains a Plot component.
 
 `compose(base, items)` and the receiver's `compose(items)` use the same
 operation. They freeze any editable base once, resolve targets against its

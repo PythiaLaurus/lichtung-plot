@@ -154,7 +154,42 @@ impl PartialEq for ContinuousDescriptor {
 
 impl Eq for ContinuousDescriptor {}
 
+impl ContinuousTicks {
+    pub(crate) fn detached(&self) -> crate::Result<Self> {
+        crate::operation::check()?;
+        Ok(Self {
+            numeric: self.numeric.try_copy_detached()?,
+            fractions: crate::data::source::collect_source(self.fractions.iter().copied().map(Ok))?,
+        })
+    }
+}
+
 impl ContinuousDescriptor {
+    /// Copy the final resolved continuous guide without retaining callbacks.
+    pub(crate) fn detached(&self) -> crate::Result<Self> {
+        crate::operation::checkpoint()?;
+        if self.pending.is_some() {
+            return Err(Error::Render(
+                "cannot copy a continuous legend before its numeric presentation is materialized"
+                    .into(),
+            ));
+        }
+        Ok(Self {
+            mapping: self.mapping.clone(),
+            paint: self.paint.clone(),
+            selection: self.selection.without_callbacks(),
+            center: self.center,
+            missing: self.missing.clone(),
+            domain: self.domain,
+            exact: self.exact,
+            format: None,
+            ticks: crate::data::source::source_arc(self.ticks.detached()?)?,
+            channel: self.channel,
+            sources: std::sync::Arc::clone(&self.sources),
+            pending: None,
+        })
+    }
+
     pub(crate) fn materialize_pending_ticks(
         &mut self,
         operation: &crate::font::canonical::OperationContext,

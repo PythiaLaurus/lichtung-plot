@@ -52,6 +52,19 @@ formatting choices. Shared guides retain raw
 identity/paint compatibility and use Canvas composition; conflicting aliases or
 styles fail rather than being merged heuristically. See [themes](#themes).
 
+Use `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")` in
+Python, or `Canvas::align(AxisRef::X, ["upper", "lower"])?` in Rust, to align
+both edges of the direct sibling Plots' actual scientific plot areas on one
+Canvas level. Panel selectors accept names, `(row, column)` anchors or
+`PanelPath`; `alignments()` reads `(axis, tuple[PanelPath, ...])` groups in
+declaration order, while `clear_alignments()` and `clear_alignment(axis)` return
+the same `Canvas`. Alignment changes geometry only, so each member keeps its own
+scientific domain, ticks, transform and labels, and `range_group`/
+`scale_group` retain their scientific checks. Only the default `plot_area` and
+`both` option values are exposed currently; invalid selectors, duplicate
+addresses, fewer than two members and non-Plot or cross-level targets reject
+without changing the configuration.
+
 Configure exact children before insertion. Canvas clones share immutable placements
 until an edit separates them; unchanged native Plot payloads remain shared, without
 live child aliases. For borrowed failure-safe edits, use
@@ -228,6 +241,27 @@ unused external roots. Fixed images, text, plots, canvases and frozen fragments
 reject `projection_from`; recipe capture currently rejects an external supplier
 explicitly instead of dropping it.
 
+`Placement(..., x_axis=..., y_axis=...)` — and the same options on module
+`compose`, receiver `compose` on `Output`, `Composite`, `Plot`, `Canvas` and
+`ImageAsset`, direct `Canvas.panel(Placement)`, and `CompositionPlan.then`
+placements — selects the frozen content provider's actual horizontal and
+vertical scientific axes independently of target `PlacePoint.project`.
+`x_axis`/`y_axis` accept `"x"`/`"y"` or an `AxisRef` such as
+`AxisRef.secondary("top", 0)`; floating axes, wrong orientations, non-scientific
+content and responsive groups reject statically. External
+`projection_from=(out, path)` validates the selected provider axes while
+building the placement; local path providers validate during composition.
+Primary, independent and converted secondary axes reuse the frozen range,
+scale, direction, breaks, temporal/category mapping and conversion callbacks for
+authored `Element`/`Layer` content and `read_element` `Primary` layers, while
+explicit authored axis bindings remain supported. Only callback roots needed by
+the effective content component axes and actually present data (honoring nested
+blends and ancestor/element overrides) stay pinned until frozen; overridden
+defaults and unselected supplier secondary branches are released, original Python callback
+exceptions retain identity across retries and reentrant composition, and frozen
+outputs do not rerun callbacks during export. Portable recipes explicitly reject
+selected content-provider axes instead of dropping them.
+
 Independent authored `coordinates.Axis` and `Ticks` values can be placed
 directly without a wrapper Canvas, including as the base of `compose(axis, ...)`
 and in recipient `compose` forms. They reuse native axis measurement, tick and
@@ -237,8 +271,10 @@ exact tick labels retain structured `Text` (including math and `alt`). `at`,
 snapshots the declaration and its callback roots: callbacks stay pinned during
 working operations, original exceptions propagate unchanged, and frozen
 compositions release locator/formatter roots and replay exports and readback
-without re-running callbacks. Borrowed `Axis.from_panel(...)`, `GridLines` and
-standalone axis placement recipes are rejected in composition.
+without re-running callbacks. Borrowed primary `Axis.from_panel(...)` and its
+`Ticks.major`/`Ticks.minor` copies from a frozen base are also accepted by
+`compose` and re-measure on the destination span without replaying supplier
+callbacks; `GridLines` and standalone axis placement recipes remain rejected.
 
 ```python
 from lichtung_plot.coordinates import Axis, Ticks
@@ -258,9 +294,25 @@ with no Canvas outer padding or fabricated title. Direct sources use Publication
 an editable Canvas reserved-slot placement inherits its actual parent theme.
 Box or slot placement without explicit `fit` relayouts the guide under the
 target constraints; explicit `fit` lays out the natural guide viewport first
-and then scales it. Automatic routes (`Legend.shared()` and
-`Legend::from_panel(...)`) remain owned by their Canvas and are rejected in
-composition; recipes reject authored guide placements.
+and then scales it. On a frozen native `Output` base, Rust final composition
+also copies owner-dependent guides:
+`Placement::at/boxed/in_slot(Legend::shared() | Legend::from_panel(path), ...)`
+freezes the accepted effective legend without retaining or rerunning formatter,
+edit or build callbacks and leaves the base unchanged. `Legend::shared()`
+copies only the root Canvas Shared legend; nested-Canvas Shared legends stay
+local. `Legend::from_panel(path)` resolves the full canonical Plot owner path
+across nested Canvas grids and free panels, including downward cross-level
+route sources, repeated mounts, static inset children and actual Marginal
+regions selecting their owning Plot's legend, and rejects non-Plot owners,
+forged subpaths, and absent or hidden legends. The new
+placement reflows through native guide measurement/fit and fails on hard fit
+misses. Editable Canvas `panel_placement` still rejects these routes (use
+Canvas routing); recipes reject authored guide placements. Python final
+composition mirrors this copy through `Placement`, `compose`,
+`Output.compose` and `Composite.compose`, including chained copies that
+accumulate effective occurrences (for example 2→3→4) without rerunning
+formatters or build callbacks; flat `ImageAsset` bases and editable
+`Canvas.panel(Placement(...))` reserved slots still reject automatic routes.
 
 ```python
 from lichtung_plot import Color
