@@ -955,6 +955,7 @@ fn prepare_overlay_registration<'src>(
     if let Some(binding) = panel.categorical.as_mut() {
         binding.install_shared(shared_cat, shared_order);
     }
+    crate::scales::resolve::install_facet_channels(source, &mut panel.scope)?;
     match source.kind() {
         PlotKind::Scatter => {
             let data = panel.data(operation)?;

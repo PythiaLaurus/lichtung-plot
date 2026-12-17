@@ -844,6 +844,7 @@ pub(crate) fn prepare_registered(
         if let Some(binding) = panel.categorical.as_mut() {
             binding.install_shared(shared_cat, shared_order);
         }
+        crate::scales::resolve::install_facet_channels(source, &mut panel.scope)?;
         crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
             panel, resources,
         )?;

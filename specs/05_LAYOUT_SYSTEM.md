@@ -3957,6 +3957,17 @@ values or unrelated sibling mounts. Wrong-level paths, non-anchor cells,
 duplicate resolved aliases, and explicit-domain or mapping conflicts reject
 atomically.
 
+On a row-faceted Plot, a Plot-root scale reference trains on the whole
+source. A concrete facet reference requires an occupied cell, even with
+`FacetEmpty::Keep`. Its primary layer trains on the original input slots
+matching all addressed raw levels, in input order. Display ranks and
+diagnostic row IDs are not input slots. Added layers use their own source
+selection or split. Reconcile the resulting numeric domains and first-seen
+category keys only for the declared occurrences. Panel-side marks and scale
+blocks use the installed group domain or order, falling back to their own
+partition. Sharing a scale does not select contributors to a Canvas `Shared`
+legend: each eligible real panel still contributes its own prepared guide.
+
 An embedded child Canvas may carry its own same-level free placement items
 (`at`/`box`/reserved-slot). Each declaration receives its own canonical
 `Free(id)` identity and name, optional target and content dependencies, and
