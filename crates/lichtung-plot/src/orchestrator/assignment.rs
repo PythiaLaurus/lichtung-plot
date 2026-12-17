@@ -58,6 +58,7 @@ pub(crate) enum AxisDomainAssignments {
     Matrix {
         variables: Vec<Option<AxisDomainAssignment>>,
         diagonal_density: Vec<Option<AxisDomainAssignment>>,
+        bands: Vec<[f64; 4]>,
     },
     Marginal {
         central: [AxisDomainAssignment; 2],
@@ -490,8 +491,16 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                             axes.iter().map(|axis| Ok(axis.as_ref().map(seed_domain))),
                         )
                     };
+                let mut variables = domains(variables)?;
+                let crate::orchestrator::registration::PreparedFamily::Matrix(marks) =
+                    &self.registered.family
+                else {
+                    unreachable!("Matrix")
+                };
+                let bands = marks.track_feedback(&mut variables, consumed)?;
                 Ok(AxisDomainAssignments::Matrix {
-                    variables: domains(variables)?,
+                    bands,
+                    variables,
                     diagonal_density: domains(diagonal_density)?,
                 })
             }
@@ -759,7 +768,9 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         .into_iter()
         .enumerate()
         {
-            if self.registered.axes.sources()[side].canvas.is_some() {
+            if self.registered.axes.sources()[side].canvas.is_some()
+                || self.registered.policy.matrix_measurements[side]
+            {
                 // The entry already consumed all members' feedback for this round.
                 continue;
             }

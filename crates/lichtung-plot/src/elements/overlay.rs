@@ -997,10 +997,13 @@ pub(crate) fn extract_composite_source_view(
                 ));
             };
             let (x, y) = variables.cell(x_key, y_key).map_err(|e| e.with_prefix("overlay source_view"))?;
+            if let Some(cell) = other.matrix_child(region)? {
+                return Ok(cell.child.clone());
+            }
             let x_var = &variables.variables()[x];
             let y_var = &variables.variables()[y];
             let mut extracted = other.clone();
-            let (new_kind, new_input) = if x_key == y_key {
+            let (new_kind, new_input) = if x_key == y_key && other.matrix_density(x) {
                 (
                     PlotKind::Density,
                     PlotInput::Density {
@@ -1018,6 +1021,7 @@ pub(crate) fn extract_composite_source_view(
             };
             extracted.kind = new_kind;
             let p = extracted.payload_mut();
+            p.matrix_regions = None;
             p.input = std::sync::Arc::new(new_input);
             p.default_theme = None;
             p.added_layers.clear();

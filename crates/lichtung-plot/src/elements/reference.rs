@@ -79,6 +79,16 @@ impl OccurrenceIdentity {
         }
     }
 
+    pub(crate) fn matrix_cell(
+        &self,
+        grid: &crate::data::VariableValues,
+        (y, x): (usize, usize),
+        mount: &InstanceId,
+    ) -> Result<Self> {
+        let [a, b] = [x, y].map(|i| grid.variables()[i].key.clone());
+        self.child(self.declaring_panel.clone().matrix(a, b), mount)
+    }
+
     pub(crate) fn marginal_strip(
         &self,
         panel: &crate::plots::marginal::StripPanel,

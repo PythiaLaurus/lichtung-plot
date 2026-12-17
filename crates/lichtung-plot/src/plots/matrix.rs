@@ -44,6 +44,7 @@ use crate::stats::distribution::{gaussian_kde, strict_scott_bandwidth};
 use crate::theme::{AccentColors, CategoryColors};
 use crate::Error;
 
+pub(crate) mod regions;
 pub(crate) mod result;
 
 /// One graphical group for the matrix plot.
@@ -70,12 +71,56 @@ impl HueGroup {
 }
 
 #[derive(Debug)]
+pub(crate) struct Link {
+    pub(crate) slots: [usize; 2],
+    pub(crate) single: bool,
+    pub(crate) child: usize,
+    pub(crate) address: layout::ComponentAddress,
+}
+
+#[derive(Debug)]
 pub(crate) struct PreparedMatrixAxes {
+    pub(crate) links: Vec<Link>,
+    pub(crate) track_minima: std::sync::OnceLock<Vec<[f64; 2]>>,
     groups: Vec<HueGroup>,
     diagonals: Vec<Option<MatrixDensity>>,
 }
 
 impl PreparedMatrixAxes {
+    pub(crate) fn track_feedback(
+        &self,
+        variables: &mut [Option<crate::orchestrator::assignment::AxisDomainAssignment>],
+        round: &layout::kernel::FeedbackRound,
+    ) -> crate::Result<Vec<[f64; 4]>> {
+        use layout::kernel::FeedbackKind::{AutomaticDomainX, AutomaticDomainY, LinkedFrame};
+        if self.links.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut bands =
+            crate::data::source::collect_source(variables.iter().map(|_| Ok([0.0_f64; 4])))?;
+        for link in &self.links {
+            let measured = round.insets(&link.address, LinkedFrame);
+            for (side, &variable) in link.slots.iter().enumerate() {
+                for index in [side * 2, side * 2 + 1] {
+                    bands[variable][index] = bands[variable][index].max(measured[index]);
+                }
+                if side == 1 && link.single {
+                    continue;
+                }
+                let domain = variables[variable].as_mut().expect("active variable");
+                if domain.provenance == layout::RangeProvenance::Automatic {
+                    if let Some((lower, upper)) = round
+                        .feedback_domain(&link.address, [AutomaticDomainX, AutomaticDomainY][side])
+                    {
+                        domain.extent.lower = domain.extent.lower.min(lower);
+                        domain.extent.upper = domain.extent.upper.max(upper);
+                    }
+                }
+            }
+        }
+        Ok(bands)
+    }
+
     pub(crate) fn alpha_guide(
         &self,
         chart: &crate::builder::PlotDescription,
@@ -89,10 +134,9 @@ impl PreparedMatrixAxes {
             theme.marks.get_points().get_radii().get_matrix(),
         );
         let fill = theme.marks.get_fills().get_densities().get_matrix_density();
-        let grid = chart.matrix_variables().expect("Matrix variables");
-        let density = grid.has_density();
+        let density = chart.matrix_has_density();
         for group in &self.groups {
-            if grid.has_points() {
+            if chart.matrix_has_points() {
                 for &alpha in &group.alphas {
                     guide.point(AlphaGlyphRole::Primary, alpha, point.clone(), false)?;
                 }
@@ -136,11 +180,7 @@ impl PreparedMatrixAxes {
         chart: &PlotDescription,
         theme: &crate::text::TextRequestContext<'_, '_>,
     ) -> Result<(f64, f64), Error> {
-        if !chart
-            .matrix_variables()
-            .expect("Matrix variables")
-            .has_points()
-        {
+        if !chart.matrix_has_points() {
             return Ok((0., 0.));
         }
         let style = chart.point_style(
@@ -247,6 +287,13 @@ fn matrix_track_minimum(
                     appearance,
                     side == layout::AxisSide::Left,
                 )?);
+            }
+        }
+    }
+    if let crate::orchestrator::registration::PreparedFamily::Matrix(marks) = &registered.family {
+        if let Some(minima) = marks.track_minima.get() {
+            for (extent, minimum) in extents.iter_mut().zip(minima[index]) {
+                *extent = extent.max(minimum);
             }
         }
     }
@@ -531,6 +578,7 @@ impl MatrixPrimitive {
 
 #[derive(Debug)]
 struct MatrixCellPayload {
+    mounted: bool,
     address: layout::ComponentAddress,
     clip: PixelRect,
     plot_area: PixelRect,
@@ -550,6 +598,10 @@ pub(crate) struct MatrixPayload {
 }
 
 impl MatrixPayload {
+    pub(crate) fn child_area(&self, ordinal: usize) -> PixelRect {
+        self.cells[ordinal].plot_area
+    }
+
     pub(crate) fn legend_draw(&self) -> Option<&crate::decorations::legend::LegendDrawPlan> {
         self.legend.as_ref()
     }
@@ -562,7 +614,7 @@ impl MatrixPayload {
             &layout::Projection,
         ),
     > + '_ {
-        self.cells.iter().map(|cell| {
+        self.cells.iter().filter(|c| !c.mounted).map(|cell| {
             let [x, y] = cell.slots.map(|i| &self.grid.variables()[i].key);
             (x, y, &cell.projection)
         })
@@ -570,9 +622,10 @@ impl MatrixPayload {
 
     pub(crate) fn layout_regions(
         &self,
-    ) -> impl ExactSizeIterator<Item = ([usize; 2], PixelRect, PixelRect)> + '_ {
+    ) -> impl Iterator<Item = ([usize; 2], PixelRect, PixelRect)> + '_ {
         self.cells
             .iter()
+            .filter(|c| !c.mounted)
             .map(|cell| (cell.slots, cell.clip, cell.plot_area))
     }
 
@@ -636,7 +689,9 @@ impl MatrixPayload {
                     }
                     Ok(())
                 })?;
-                with_mark_tag(backend, &PrimaryMarkTag::chrome(), |b| cell.axes.draw(b))
+                with_mark_tag(backend, &PrimaryMarkTag::chrome(), |b| {
+                    cell.axes.draw_axes(b, true)
+                })
             })?;
         }
         if let Some(legend) = &self.legend {
@@ -697,8 +752,8 @@ pub(crate) fn prepare_axes(
             |(index, column)| Ok((variables.directions(index) != [false; 2]).then_some(column)),
         ))?;
     let (mut groups, hues) =
-        build_groups(chart, &cols, data, collectives, |i| variables.diagonal(i))?;
-    if variables.has_density() {
+        build_groups(chart, &cols, data, collectives, |i| chart.matrix_density(i))?;
+    if chart.matrix_has_density() {
         let fill_alpha = chart.prepare_collective_alpha(
             AlphaTarget::Fill,
             AlphaUnitKind::Series,
@@ -739,7 +794,7 @@ pub(crate) fn prepare_axes(
             continue;
         };
         let column = column.name();
-        let range = if variables.diagonal(index) {
+        let range = if chart.matrix_density(index) {
             let range = matrix_support_range(
                 &groups,
                 index,
@@ -783,7 +838,12 @@ pub(crate) fn prepare_axes(
         )));
     }
     Ok((
-        PreparedMatrixAxes { groups, diagonals },
+        PreparedMatrixAxes {
+            groups,
+            diagonals,
+            links: Vec::new(),
+            track_minima: std::sync::OnceLock::new(),
+        },
         PreparedAxesOwner::Matrix {
             variables: axes,
             diagonal_density,
@@ -866,6 +926,11 @@ pub(crate) fn measure(
     }
     let ink = prepared.density_ink(theme)?;
     let point = prepared.point_dimensions(chart, theme)?;
+    let crate::orchestrator::assignment::AxisDomainAssignments::Matrix { bands, .. } =
+        &context.assignment.local.domains
+    else {
+        unreachable!("Matrix")
+    };
     let specs = crate::data::source::collect_source(variables.iter().enumerate().map(
         |(index, source)| {
             let Some(source) = source else {
@@ -882,8 +947,9 @@ pub(crate) fn measure(
                 point,
                 ink,
             )?;
-            let x = layout::kernel::ceil_spatial_quanta(width)?;
-            let y = layout::kernel::ceil_spatial_quanta(height)?;
+            let [left, right, bottom, top] = bands.get(index).copied().unwrap_or_default();
+            let x = layout::kernel::ceil_spatial_quanta(width + left + right)?;
+            let y = layout::kernel::ceil_spatial_quanta(height + bottom + top)?;
             let preferred = layout::kernel::ceil_spatial_quanta(
                 12.0 * theme.typography.axes.tick_label.font_size,
             )?
@@ -973,6 +1039,9 @@ pub(crate) fn measure(
             // The native cell owns the polygon outline reserve. All cells in
             // a variable track use the same inset, so pairwise coordinates and
             // diagonal sources remain aligned with their frozen axes.
+            let [left, right, ..] = bands.get(col).copied().unwrap_or_default();
+            let [_, _, bottom, top] = bands.get(y_var).copied().unwrap_or_default();
+            let (x0, x1, y0, y1) = (x0 + left, x1 - right, y0 + bottom, y1 - top);
             let mark_panel = PixelRect::new(
                 x0 + ink.0 + 2.0 / 1024.0,
                 x1 - ink.0 - 2.0 / 1024.0,
@@ -1073,8 +1142,18 @@ pub(crate) fn measure(
             for (semantic, tick_layout) in semantics.iter_mut().zip(&theme.text_layouts.ticks) {
                 semantic.text_layout.clone_from(tick_layout);
             }
-            let cell_axes = cell_layout.measure_axes(&axis_theme, &scope, semantics)?;
-            let overlay_proj = if y_var == col {
+            let mounted = chart
+                .payload
+                .matrix_regions
+                .as_ref()
+                .is_some_and(|r| r.cells.contains_key(&(y_var, col)));
+            let outer_bands = [
+                if mounted && col == 0 { left } else { 0. },
+                if mounted && row == ny - 1 { bottom } else { 0. },
+            ];
+            let cell_axes =
+                cell_layout.measure_matrix_axes(&axis_theme, &scope, semantics, outer_bands)?;
+            let overlay_proj = if y_var == col && chart.matrix_density(col) {
                 let diag_y = context
                     .axis_pair(
                         crate::orchestrator::assignment::AxisPairScope::MatrixDiagonalDensity {
@@ -1101,6 +1180,7 @@ pub(crate) fn measure(
                 cell_layout.projection.clone()
             };
             let mut cell = MatrixCellPayload {
+                mounted,
                 address: scope.address,
                 clip: cell_panel,
                 plot_area: mark_panel,
@@ -1159,9 +1239,13 @@ pub(crate) fn measure(
                     &clearance.top.add_pixels(required.top)?,
                 )?);
             }
+            if mounted {
+                cells.push(cell);
+                continue;
+            }
             crate::data::source::reserve_source(&mut cell.marks, groups.len())?;
 
-            if y_var == col {
+            if y_var == col && chart.matrix_density(col) {
                 select_diagonal_kde(
                     theme,
                     &mut cell.marks,
@@ -1221,9 +1305,11 @@ pub(crate) fn measure(
             }
             let raw_windows = registered.raw_windows();
             if full.bounds().iter().any(|bounds| {
-                (raw_windows[0].is_none()
+                (assigned.axes[0].domain.provenance == layout::RangeProvenance::Automatic
+                    && raw_windows[0].is_none()
                     && (bounds.left < cell_panel.x0 || bounds.right > cell_panel.x1))
-                    || (raw_windows[1].is_none()
+                    || (assigned.axes[1].domain.provenance == layout::RangeProvenance::Automatic
+                        && raw_windows[1].is_none()
                         && (bounds.bottom < cell_panel.y0 || bounds.top > cell_panel.y1))
             }) {
                 return Err(layout::fit::FitScope::new(&cell.address, 0)
@@ -1421,8 +1507,10 @@ fn matrix_guide_entries(
     {
         return Ok(Vec::new());
     }
-    let grid = chart.matrix_variables().expect("Matrix variables");
-    let density = grid.has_density();
+    let density = chart.matrix_has_density();
+    if !density && !chart.matrix_has_points() {
+        return Ok(Vec::new());
+    }
     let mut entries = Vec::new();
     crate::data::source::reserve_source(&mut entries, groups.len())?;
     for (group, &color) in groups
@@ -1435,7 +1523,7 @@ fn matrix_guide_entries(
             chart,
             false,
         )?;
-        if grid.has_points() {
+        if chart.matrix_has_points() {
             entry = entry.with_point(
                 chart.point_style(
                     theme,

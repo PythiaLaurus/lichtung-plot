@@ -62,8 +62,19 @@ impl<K: crate::kind::Marker> Plot<K> {
         theme: impl Into<Option<Theme>>,
     ) -> Result<Self> {
         let target = target.into();
+        let theme = theme.into();
+        if self
+            .description
+            .edit_matrix_children(Some(&target), |cell| {
+                cell.child.payload_mut().theme = theme.clone().map(Arc::new);
+                cell.theme_edited = true;
+                Ok(())
+            })?
+        {
+            return Ok(self);
+        }
         if let Some(panel) = self.description.targeted_strip_mut(Some(&target)) {
-            panel.child.payload_mut().theme = theme.into().map(Arc::new);
+            panel.child.payload_mut().theme = theme.map(Arc::new);
             panel.theme_edited = true;
             return Ok(self);
         }
@@ -90,7 +101,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         paths.retain(|path| updated.insert(path.clone()));
         let entries = &mut self.description.payload_mut().panel_themes.0;
         entries.retain(|(path, _)| !updated.contains(path));
-        if let Some(theme) = theme.into() {
+        if let Some(theme) = theme {
             let theme = Arc::new(theme);
             crate::data::source::reserve_source(entries, paths.len())?;
             entries.extend(paths.into_iter().map(|path| (path, Arc::clone(&theme))));
@@ -100,6 +111,9 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Read the panel's explicit slot, without resolving any parent theme.
     pub fn get_theme_in(&self, panel: &PanelPath) -> Result<Option<&Theme>> {
+        if let Some(cell) = self.description.matrix_child(panel)? {
+            return Ok(cell.child.theme_spec());
+        }
         if let Some(mounted) = self.description.mounted_strip(panel) {
             return Ok(mounted.child.theme_spec());
         }

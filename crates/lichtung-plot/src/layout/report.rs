@@ -645,8 +645,12 @@ impl LayoutNode {
                     .matrix_variables()
                     .expect("accepted matrix variables");
                 let regions = payload.layout_regions();
-                crate::data::source::reserve_source(&mut node.children, regions.len())?;
                 for ([column, row], allocation, area) in regions {
+                    crate::layout::fit::reserve_growth(
+                        &mut node.children,
+                        1,
+                        "Matrix layout region",
+                    )?;
                     let x = &variables.variables()[column].key;
                     let y = &variables.variables()[row].key;
                     node.children.push(Self::region(

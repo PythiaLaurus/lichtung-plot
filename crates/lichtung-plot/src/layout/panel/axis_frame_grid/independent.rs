@@ -1527,7 +1527,7 @@ impl AxisPanelPlan {
         }
         let mut emitter = TickOwnerEmitter::new(panel, &self.reference, data, picking);
         self.axis
-            .draw_with_ticks(&self.reference, backend, Some(&mut emitter))
+            .draw_with_ticks(&self.reference, backend, Some(&mut emitter), false)
     }
 
     pub(crate) fn requirements(

@@ -1727,6 +1727,30 @@ axis must have finite observations. Removed cells have no axes, paths,
 results or picks. The retained measurement tracks share their variable
 domains; an active density has its own amplitude domain.
 
+Rust Matrix regional setters accept an `IntoPanelDraw` directly. Resolve each
+occupied pair once: explicit `pair_mark(x, y, draw)` by original keys first,
+then `diagonal` for equal keys regardless of position, then `upper` or
+`lower` for distinct keys strictly above or below the positional diagonal.
+`off_diagonal` is the fallback for either half and the sole general rule for
+distinct keys at equal positions. `clear_pair_mark(x, y)` restores that
+selection. Explicit pairs must remain occupied; an empty region is valid.
+`plots::MatrixMark::Pair` selects the general bivariate draw (default scatter)
+even on equal keys. `MatrixMark::Blank` retains a framed measurement pair
+with no primary marks and accepts targeted overlays.
+
+Univariate draws receive Value; bivariate draws receive X and Y. The shared
+`PanelInputs` projection includes the parent's aligned IDs, Hue and Group
+and explicitly attached fields. Initial attachment, changed membership and
+changed effective draws acquire the affected children. An independent Plot
+draw never projects parent rows; changes to parent IDs, Hue or Group retain
+its edited child and occurrence identity. On a mapped Matrix, `panel_draw`
+returns the selected declaration before local edits (none for native and
+blank cells), and `get_panel` snapshots the edited mount. Layout, publication
+and repeated Canvas placement never regenerate children. Only native retained KDE cells train bandwidths
+and produce Matrix density results. Each generated child contributes its own
+scientific results. Full capture rejects regional rules until their binding
+format is available, naming the rule for process-local functions.
+
 Marginal and Matrix density results belong to their actual top/right and
 diagonal regions, respectively. Each result retains only the actual variable's
 original member relation. The unmodified scientific density is distinct from

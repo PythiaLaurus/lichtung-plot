@@ -1190,7 +1190,9 @@ impl Plot<crate::kind::Matrix> {
         variables.set_corner(corner);
         self
     }
+}
 
+impl<K: crate::kind::MatrixFamily> Plot<K> {
     /// Replace one original variable's numeric tick presentation in both
     /// Matrix directions. `variable` selects the original typed
     /// [`crate::data::RawKey`], not a display alias or inferred position.

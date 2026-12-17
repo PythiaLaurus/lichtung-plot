@@ -1,0 +1,379 @@
+//! Original-key rules are stored once. Only selected, occupied cells own children.
+use crate::{
+    builder::{mount::MountedPanel, PlotDescription},
+    data::{
+        DataRole, IntoPanelDraw, PanelData, PanelDraw, PanelDrawKind, PanelInputs, RawKey,
+        VariableValues,
+    },
+    elements::ViewTarget,
+    layout::{PanelPath, PanelStep},
+    Error, Plot, Result,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A Matrix region accepts any `IntoPanelDraw` directly, or a structural choice.
+#[derive(Clone)]
+pub enum MatrixMark {
+    /// Retain a framed, overlayable measurement pair without a primary mark.
+    Blank,
+    /// Use the general bivariate rule (scatter by default), even on equal keys.
+    Pair,
+    /// Equal keys supply Value; distinct keys supply X and Y.
+    Draw(PanelDraw),
+}
+impl<D: IntoPanelDraw> From<D> for MatrixMark {
+    fn from(draw: D) -> Self {
+        Self::Draw(draw.into_panel_draw())
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Rules {
+    pub(crate) diagonal: Option<MatrixMark>,
+    pub(crate) off_diagonal: Option<MatrixMark>,
+    pub(crate) lower: Option<MatrixMark>,
+    pub(crate) upper: Option<MatrixMark>,
+    pub(crate) pairs: Vec<([RawKey; 2], MatrixMark)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Input {
+    Blank,
+    Pair,
+    Value,
+}
+pub(crate) type Cell = MountedPanel<Input>;
+
+#[derive(Clone, Default)]
+pub(crate) struct Regions {
+    pub(crate) rules: Rules,
+    // Catalog slots, not display positions. Y first, then X.
+    pub(crate) cells: BTreeMap<(usize, usize), Cell>,
+    scatter_diagonal: BTreeSet<usize>,
+    points: bool,
+}
+
+enum Selection<'a> {
+    Kde,
+    Scatter,
+    Child(Input, Option<&'a PanelDraw>),
+}
+
+impl Rules {
+    fn select(&self, grid: &VariableValues, row: usize, x: usize) -> Selection<'_> {
+        let y = grid.rows()[row];
+        let vars = grid.variables();
+        let explicit = self
+            .pairs
+            .iter()
+            .find(|([a, b], _)| a == &vars[x].key && b == &vars[y].key);
+        let region = if x == y {
+            self.diagonal.as_ref()
+        } else {
+            match x.cmp(&row) {
+                std::cmp::Ordering::Less => self.lower.as_ref(),
+                std::cmp::Ordering::Greater => self.upper.as_ref(),
+                std::cmp::Ordering::Equal => None,
+            }
+            .or(self.off_diagonal.as_ref())
+        };
+        let mark = explicit.map(|(_, m)| m).or(region);
+        let pair = matches!(mark, Some(MatrixMark::Pair));
+        let mark = if pair {
+            self.off_diagonal.as_ref()
+        } else {
+            mark
+        };
+        let single = x == y && !pair;
+        match mark {
+            Some(MatrixMark::Draw(draw)) => {
+                Selection::Child(if single { Input::Value } else { Input::Pair }, Some(draw))
+            }
+            Some(MatrixMark::Blank) => Selection::Child(Input::Blank, None),
+            _ if single => Selection::Kde,
+            _ => Selection::Scatter,
+        }
+    }
+
+    pub(crate) fn panel_draw(
+        &self,
+        grid: &VariableValues,
+        row: usize,
+        x: usize,
+    ) -> Option<&PanelDraw> {
+        match self.select(grid, row, x) {
+            Selection::Child(_, draw) => draw,
+            Selection::Kde | Selection::Scatter => None,
+        }
+    }
+
+    pub(crate) fn export_error(&self, path: &str) -> Error {
+        let declarations = [
+            ("diagonal", &self.diagonal),
+            ("off_diagonal", &self.off_diagonal),
+            ("lower", &self.lower),
+            ("upper", &self.upper),
+        ]
+        .into_iter()
+        .filter_map(|(name, mark)| Some((name.to_owned(), mark.as_ref()?)))
+        .chain(
+            self.pairs
+                .iter()
+                .map(|([x, y], m)| (format!("pair_mark({x:?},{y:?})"), m)),
+        );
+        for (name, mark) in declarations {
+            if let MatrixMark::Draw(draw) = mark {
+                if draw.kind() == PanelDrawKind::Function {
+                    return Error::Data(format!("{path}.matrix.{name}.draw: a process-local function cannot be exported").into());
+                }
+            }
+        }
+        Error::Data(format!("{path}.matrix: regional declarations cannot be exported").into())
+    }
+}
+
+fn project(
+    chart: &PlotDescription,
+    draw: &PanelDraw,
+    input: Input,
+    path: &PanelPath,
+    x: usize,
+    y: usize,
+) -> Result<PanelData> {
+    let vars = chart.matrix_variables().expect("Matrix").variables();
+    let mut base = PanelInputs::new();
+    if input == Input::Value {
+        base = base.numeric(DataRole::Value, vars[x].values.clone())?;
+    } else {
+        base = base
+            .numeric(DataRole::X, vars[x].values.clone())?
+            .numeric(DataRole::Y, vars[y].values.clone())?;
+    }
+    for (role, column) in [
+        (DataRole::Hue, &chart.payload.hue),
+        (DataRole::Group, &chart.payload.group),
+    ] {
+        if let Some(column) = column {
+            base = base.category(role, column.clone())?;
+        }
+    }
+    if let Some(ids) = &chart.payload.source_rows {
+        base = base.source_rows(ids.clone())?;
+    }
+    let fields = draw.bind_inputs(&base)?;
+    let slots = crate::data::source::collect_source((0..vars[x].values.len()).map(Ok))?;
+    // A single projected column may carry IDs that the complete parent
+    // domain does not share. Only the parent's alignment can prove them.
+    if chart.payload.panel_rows.is_some() {
+        fields.project_on(&base, path.clone(), &slots)
+    } else {
+        let mut aligned = PanelInputs::observations(slots.len());
+        if let Some(ids) = chart.source_row_map() {
+            aligned = aligned.source_rows(ids.clone())?;
+        }
+        fields.project_on(&aligned, path.clone(), &slots)
+    }
+}
+
+fn mount(
+    chart: &PlotDescription,
+    draw: Option<&PanelDraw>,
+    input: Input,
+    path: &PanelPath,
+    [x, y]: [usize; 2],
+    previous: Option<&Cell>,
+) -> Result<Cell> {
+    let child = match draw {
+        None => Plot::drawing()
+            .axes([
+                crate::coordinates::AxisRef::X,
+                crate::coordinates::AxisRef::Y,
+            ])?
+            .into_description(),
+        Some(draw) => draw
+            .generate(|| project(chart, draw, input, path, x, y))?
+            .into_description(),
+    };
+    if !child.is_single_scientific_area() {
+        return Err(Error::Data(
+            "Matrix requires a single scientific child area".into(),
+        ));
+    }
+    child.validate_value_alignment()?;
+    Cell::acquire(child, input, previous)
+}
+
+impl Regions {
+    pub(crate) fn take_recursive_contents(
+        self,
+        pending: &mut Vec<crate::composition::release::Pending>,
+    ) {
+        for cell in self.cells.into_values() {
+            cell.release(pending);
+        }
+        // Even a currently shadowed declaration may own an independent Plot.
+        let Rules {
+            diagonal,
+            off_diagonal,
+            lower,
+            upper,
+            pairs,
+        } = self.rules;
+        for mark in [diagonal, off_diagonal, lower, upper]
+            .into_iter()
+            .flatten()
+            .chain(pairs.into_iter().map(|(_, mark)| mark))
+        {
+            if let MatrixMark::Draw(draw) = mark {
+                draw.take_recursive_contents(pending);
+            }
+        }
+    }
+
+    fn reusable(
+        &self,
+        grid: &VariableValues,
+        row: usize,
+        x: usize,
+        draw: Option<&PanelDraw>,
+        members_changed: bool,
+    ) -> bool {
+        let Some(draw) = draw else {
+            return true;
+        };
+        (!members_changed || draw.kind() == PanelDrawKind::Plot)
+            && self
+                .rules
+                .panel_draw(grid, row, x)
+                .is_some_and(|old| old.same_declaration(draw))
+    }
+
+    pub(crate) fn bind(
+        chart: &PlotDescription,
+        rules: Rules,
+        members_changed: bool,
+    ) -> Result<Self> {
+        let grid = chart.matrix_variables().expect("Matrix");
+        grid.validate()?;
+        chart.validate_value_alignment()?;
+        for ([x, y], _) in &rules.pairs {
+            grid.cell(x, y)?;
+        }
+        let previous = chart.payload.matrix_regions.as_deref();
+        let mut regions = Self {
+            rules,
+            ..Self::default()
+        };
+        for (row, &y) in grid.rows().iter().enumerate() {
+            for x in 0..grid.row_width(row) {
+                crate::operation::check()?;
+                let choice = regions.rules.select(grid, row, x);
+                let old = previous.and_then(|p| p.cells.get(&(y, x)));
+                let (input, draw) = match choice {
+                    Selection::Kde => continue,
+                    Selection::Scatter => {
+                        regions.points = true;
+                        if x == y {
+                            regions.scatter_diagonal.insert(x);
+                        }
+                        continue;
+                    }
+                    Selection::Child(input, draw) => (input, draw),
+                };
+                if let (Some(previous), Some(cell)) = (previous, old) {
+                    if cell.binding == input
+                        && previous.reusable(grid, row, x, draw, members_changed)
+                    {
+                        regions.cells.insert((y, x), cell.clone());
+                        continue;
+                    }
+                }
+                let [a, b] = [x, y].map(|i| grid.variables()[i].key.clone());
+                let path = PanelPath::root().matrix(a, b);
+                let cell = mount(chart, draw, input, &path, [x, y], old).map_err(|e| {
+                    let mut error = e.with_prefix(&format!("matrix at {path:?}"));
+                    if let Error::Data(d) = &mut error {
+                        *d = d.clone().with_context(d.context().clone().with_panel(path));
+                    }
+                    error
+                })?;
+                regions.cells.insert((y, x), cell);
+            }
+        }
+        Ok(regions)
+    }
+}
+
+impl PlotDescription {
+    pub(crate) fn matrix_density(&self, column: usize) -> bool {
+        self.matrix_variables().expect("Matrix").diagonal(column)
+            && self.payload.matrix_regions.as_ref().is_none_or(|r| {
+                !r.cells.contains_key(&(column, column)) && !r.scatter_diagonal.contains(&column)
+            })
+    }
+
+    pub(crate) fn matrix_has_points(&self) -> bool {
+        self.payload.matrix_regions.as_ref().map_or_else(
+            || self.matrix_variables().expect("Matrix").has_points(),
+            |r| r.points,
+        )
+    }
+
+    pub(crate) fn matrix_has_density(&self) -> bool {
+        let grid = self.matrix_variables().expect("Matrix");
+        if self.payload.matrix_regions.is_none() {
+            return grid.has_density();
+        }
+        grid.rows().iter().any(|&i| self.matrix_density(i))
+    }
+
+    pub(crate) fn matrix_child(&self, panel: &PanelPath) -> Result<Option<&Cell>> {
+        let [PanelStep::Matrix(x, y)] = panel.steps() else {
+            return Ok(None);
+        };
+        let Some(grid) = self.matrix_variables() else {
+            return Ok(None);
+        };
+        let (x, y) = grid.cell(x, y)?;
+        Ok(self
+            .payload
+            .matrix_regions
+            .as_ref()
+            .and_then(|r| r.cells.get(&(y, x))))
+    }
+
+    pub(crate) fn edit_matrix_children(
+        &mut self,
+        target: Option<&ViewTarget>,
+        mut edit: impl FnMut(&mut Cell) -> Result<()>,
+    ) -> Result<bool> {
+        let Some(ViewTarget::Members(paths)) = target else {
+            return Ok(false);
+        };
+        let Some(grid) = self.matrix_variables() else {
+            return Ok(false);
+        };
+        let mut keys = BTreeSet::new();
+        for path in paths {
+            let [PanelStep::Matrix(x, y)] = path.steps() else {
+                return Ok(false);
+            };
+            let (x, y) = grid.cell(x, y)?;
+            keys.insert((y, x));
+        }
+        let Some(regions) = self.payload.matrix_regions.as_ref() else {
+            return Ok(false);
+        };
+        if !keys.iter().any(|k| regions.cells.contains_key(k)) {
+            return Ok(false);
+        }
+        let regions = self.payload_mut().matrix_regions.as_mut().expect("mapped");
+        for key in keys {
+            let cell = regions.cells.get_mut(&key).ok_or_else(|| {
+                Error::Data("select mounted Matrix children separately from native cells".into())
+            })?;
+            edit(cell)?;
+        }
+        Ok(true)
+    }
+}

@@ -33,6 +33,12 @@ pub enum TextTarget {
     TextPanelBody,
     /// A facet cell's actual strip block, by layout-report ordinal.
     FacetStrip(usize),
+    /// Outer Matrix measurement title, including cells with their own child axes.
+    MatrixVariableTitle(AxisRef),
+    /// Major label on the outer Matrix measurement ruler.
+    MatrixVariableTick(AxisRef, usize),
+    /// Common numeric explanation on the outer Matrix measurement ruler.
+    MatrixVariableExplanation(AxisRef),
     /// The selected scientific axis title.
     AxisTitle(AxisRef),
     /// A major tick's label, by source index on its axis.
@@ -296,6 +302,7 @@ impl TextOccurrence<'_> {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum LayoutTextSlot {
     Axis(AxisRef, AxisText),
+    MatrixVariable(AxisRef, AxisText),
     Guide(usize, GuideText),
     Scale(ScaleGuide, GuideText),
     Decoration(LayoutRole, usize),
@@ -431,9 +438,24 @@ impl LayoutTexts {
             owner
         };
         let key = (owner, slot);
-        let (selected, mut head) = self.entries.get(&key).cloned().ok_or_else(|| {
-            Error::Data(format!("layout text {:?} not found at {:?}", key.1, key.0).into())
-        })?;
+        let (selected, mut head) = self
+            .entries
+            .get(&key)
+            .or_else(|| {
+                // Native cells have only outer variables. A mounted child's
+                // own axis slots always take precedence at its path.
+                let LayoutTextSlot::Axis(axis, role) = &key.1 else {
+                    return None;
+                };
+                self.entries.get(&(
+                    key.0.clone(),
+                    LayoutTextSlot::MatrixVariable(axis.clone(), *role),
+                ))
+            })
+            .cloned()
+            .ok_or_else(|| {
+                Error::Data(format!("layout text {:?} not found at {:?}", key.1, key.0).into())
+            })?;
         let mut occurrence = TextOccurrence::new(selected);
         occurrence.viewport = self.guide_views.get(&key.0).copied();
         while let Some(id) = head {

@@ -131,6 +131,11 @@ the same description, including bindings and element identities, without
 preparing the plot or running callbacks. Enabling Drawing edits on a scientific
 plot does not change that check.
 
+A Matrix with regional rules has marker `kind::MappedMatrix` and keeps
+`PlotKind::Matrix`. Its fallible member-edit contract also covers `corner`:
+restoring occupied cells may generate children. Only the native `kind::Matrix`
+has infallible member edits and implements `kind::IntoDrawing`.
+
 A Marginal with a mounted drawing has marker `kind::MappedMarginal` and
 keeps `PlotKind::Marginal`. It supports erasure and Canvas placement but
 cannot become a native-only `kind::Marginal` or an infallibly editable

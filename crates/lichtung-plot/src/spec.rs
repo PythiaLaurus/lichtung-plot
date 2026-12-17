@@ -919,6 +919,7 @@ impl<'v, 'src> PlotMeasureContext<'v, 'src> {
                 D::Matrix {
                     variables,
                     diagonal_density,
+                    ..
                 },
             ) => [
                 (

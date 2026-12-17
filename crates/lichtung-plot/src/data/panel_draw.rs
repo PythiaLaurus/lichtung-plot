@@ -57,9 +57,30 @@ pub enum PanelDrawKind {
     Function,
 }
 
+// A Plot may itself own regional draws. Check Send + Sync at capture,
+// rather than expanding the entire recursive ownership graph in consumers.
+trait IndependentPlot: Send + Sync {
+    fn snapshot(&self) -> &Plot;
+    fn release(self: Arc<Self>, pending: &mut Vec<crate::composition::release::Pending>);
+}
+
+impl IndependentPlot for Plot {
+    fn snapshot(&self) -> &Plot {
+        self
+    }
+
+    fn release(self: Arc<Self>, pending: &mut Vec<crate::composition::release::Pending>) {
+        if let Some(plot) = Arc::into_inner(self) {
+            pending.push(crate::composition::release::Pending::Plot(
+                plot.into_description().into_payload(),
+            ));
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Factory {
-    Plot(Arc<Plot>),
+    Plot(Arc<dyn IndependentPlot>),
     Function(Arc<Function>),
     Recipe(Arc<PanelRecipe>),
 }
@@ -118,7 +139,7 @@ impl PanelDraw {
     /// Original independent snapshot, before any mount-local edits.
     pub fn get_plot(&self) -> Option<&Plot> {
         match &self.factory {
-            Factory::Plot(plot) => Some(plot),
+            Factory::Plot(plot) => Some(plot.snapshot()),
             _ => None,
         }
     }
@@ -128,11 +149,7 @@ impl PanelDraw {
         pending: &mut Vec<crate::composition::release::Pending>,
     ) {
         if let Factory::Plot(plot) = self.factory {
-            if let Some(plot) = Arc::into_inner(plot) {
-                pending.push(crate::composition::release::Pending::Plot(
-                    plot.into_description().into_payload(),
-                ));
-            }
+            plot.release(pending);
         }
     }
 
@@ -230,7 +247,7 @@ impl PanelDraw {
                     "an independent plot draw cannot consume panel fields".into(),
                 ));
             }
-            return Ok(plot.as_ref().clone());
+            return Ok(plot.snapshot().clone());
         }
         let panel = project()?;
         let result = match &self.factory {

@@ -23,6 +23,7 @@ use DataRole as Role;
 /// Only the first inset step can follow a facet. Never compact its slot.
 #[derive(Default, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct InsetPath {
+    pub(crate) matrix_cell: Option<(usize, usize)>,
     pub(crate) strip: Option<crate::plots::marginal::MarginalStrip>,
     pub(crate) facet: Option<crate::layout::FacetCell>,
     pub(crate) slots: Vec<usize>,
@@ -169,6 +170,18 @@ impl PlotDescription {
         base: &OccurrenceIdentity,
         steps: &[PanelStep],
     ) -> Result<ResolvedInsetPath<'a>> {
+        if let ([PanelStep::Matrix(x, y), rest @ ..], Some(regions)) =
+            (steps, self.payload.matrix_regions.as_ref())
+        {
+            let grid = self.matrix_variables().expect("Matrix");
+            let (x, y) = grid.cell(x, y)?;
+            if let Some(cell) = regions.cells.get(&(y, x)) {
+                let owner = base.matrix_cell(grid, (y, x), &cell.identity)?;
+                let mut resolved = cell.child.resolve_local_insets(&owner, rest)?;
+                resolved.inset_slots.matrix_cell = Some((y, x));
+                return Ok(resolved);
+            }
+        }
         if let [PanelStep::Marginal(region), rest @ ..] = steps {
             if let Some(panel) = crate::plots::marginal::MarginalStrip::from_region(*region)
                 .and_then(|strip| self.payload.strips[strip.side()].as_deref())
@@ -280,6 +293,7 @@ impl PlotDescription {
             },
             canonical_panel,
             inset_slots: InsetPath {
+                matrix_cell: None,
                 strip: None,
                 facet: facet.cloned(),
                 slots: inset_slots,
@@ -311,7 +325,15 @@ impl PlotDescription {
         &'a mut self,
         inset_slots: &InsetPath,
     ) -> Result<&'a mut PlotDescription> {
-        let mut current = if let Some(strip) = inset_slots.strip {
+        let mut current = if let Some(key) = inset_slots.matrix_cell {
+            &mut self
+                .payload_mut()
+                .matrix_regions
+                .as_mut()
+                .and_then(|r| r.cells.get_mut(&key))
+                .ok_or_else(|| Error::Data("no mounted Matrix child".into()))?
+                .child
+        } else if let Some(strip) = inset_slots.strip {
             &mut self.payload_mut().strips[strip.side()]
                 .as_mut()
                 .ok_or_else(|| Error::Data("no mounted Marginal child".into()))?

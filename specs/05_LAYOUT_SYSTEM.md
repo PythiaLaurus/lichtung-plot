@@ -2801,6 +2801,19 @@ height preference is max(hard,ceil(central natural height/4)); right width simil
 central natural width/4. Derive once, no alternating subpanel search. Domain changes
 may rebuild render grids from retained samples, not recompute statistics.
 
+Matrix draws at `PanelPath::root().matrix(x, y)` are actual child
+occurrences. `get_panel` snapshots a mounted child. Explicit child targets
+of `axis_in`, `theme_in` and `overlay_with` edit its axes, theme and
+layers. The parent resolves each original variable's increasing unbroken
+linear measurement window across both directions, taking the union of
+automatic domains unless an explicit window is present. Conflicting windows
+fail. The second axis of a univariate child belongs to its statistic alone.
+Child decorations contribute measured bands to their column and row; all
+data areas in the same track use matching spans. The outer Matrix variable
+rulers are distinct from the child's axes even at the same path. Use
+`TextTarget::MatrixVariableTitle`, `MatrixVariableTick` and
+`MatrixVariableExplanation` for their text.
+
 Rust `Plot::marginal(x, y)` accepts `.top(draw)?` and `.right(draw)?`.
 Each replaces one KDE with a scientific child at the corresponding
 `PanelPath::root().marginal(region)`. Only native strips train bandwidths,

@@ -353,18 +353,24 @@ pub(crate) fn active_primary_children_in(
             }
         },
         PlotKind::Matrix => match rel_panel_steps.last() {
-            Some(PanelStep::Matrix(xv, yv)) if xv == yv => {
+            Some(PanelStep::Matrix(xv, yv))
+                if xv == yv
+                    && desc
+                        .matrix_variables()
+                        .expect("Matrix")
+                        .cell(xv, yv)
+                        .is_ok_and(|(i, _)| desc.matrix_density(i)) =>
+            {
                 out.push((R::DensityFill, None, 0));
             }
             Some(PanelStep::Matrix(_, _)) => {
                 out.push((R::Point, None, 0));
             }
             _ => {
-                let grid = desc.matrix_variables().expect("Matrix variables");
-                if grid.has_points() {
+                if desc.matrix_has_points() {
                     out.push((R::Point, None, 0));
                 }
-                if grid.has_density() {
+                if desc.matrix_has_density() {
                     out.push((R::DensityFill, None, 0));
                 }
             }

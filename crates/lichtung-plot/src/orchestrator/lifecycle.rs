@@ -725,7 +725,10 @@ pub(super) fn complete_plot_root<'src>(
     }
     let parent_count = registry.panels.len();
     let mut insets = super::insets::PreparedInsets::default();
-    if !source.insets_spec().is_empty() || source.payload.has_mounted_strips() {
+    if !source.insets_spec().is_empty()
+        || source.payload.has_mounted_strips()
+        || source.payload.matrix_regions.is_some()
+    {
         let operation = prepared_stage.operation();
         for slot in 0..parent_count {
             super::insets::prepare_children(slot, &mut registry, &operation, &mut insets)?;

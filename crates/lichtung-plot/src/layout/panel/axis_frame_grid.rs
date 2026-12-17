@@ -463,13 +463,17 @@ impl AxisSystemPlan {
     }
 
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
+        self.draw_axes(backend, false)
+    }
+
+    pub(crate) fn draw_axes(&self, backend: &mut dyn Backend, matrix: bool) -> Result<(), Error> {
         if let Some(frame) = &self.frame {
             for side in frame.sides.iter().flatten() {
                 backend.draw_line(side, &frame.style)?;
             }
         }
         for (axis, reference) in [(&self.x_axis, AxisRef::X), (&self.y_axis, AxisRef::Y)] {
-            axis.draw(&reference, backend)?;
+            axis.draw_with_ticks(&reference, backend, None, matrix)?;
         }
         Ok(())
     }
@@ -552,7 +556,7 @@ impl FrozenAxisPlan {
     }
 
     fn draw(&self, reference: &AxisRef, backend: &mut dyn Backend) -> Result<(), Error> {
-        self.draw_with_ticks(reference, backend, None)
+        self.draw_with_ticks(reference, backend, None, false)
     }
 
     fn draw_with_ticks(
@@ -560,8 +564,15 @@ impl FrozenAxisPlan {
         reference: &AxisRef,
         backend: &mut dyn Backend,
         mut tick_owner: Option<&mut independent::TickOwnerEmitter<'_>>,
+        matrix: bool,
     ) -> Result<(), Error> {
-        let slot = |role| LayoutTextSlot::Axis(reference.clone(), role);
+        let slot = |role| {
+            if matrix {
+                LayoutTextSlot::MatrixVariable(reference.clone(), role)
+            } else {
+                LayoutTextSlot::Axis(reference.clone(), role)
+            }
+        };
         for &(role, size) in &self.hidden {
             backend.hidden_layout_text(slot(role), size)?;
         }
@@ -775,8 +786,66 @@ impl Layout {
         replace_default_grid: [bool; 2],
         standard: impl FnOnce() -> Result<super::CoordinateLayoutInputs, Error>,
     ) -> Result<AxisSystemPlan, PlanError> {
+        self.measure_axes_at(
+            theme,
+            scope,
+            semantics,
+            scaled_capture,
+            replace_default_grid,
+            standard()?,
+            [&self.projection; 2],
+        )
+    }
+
+    /// Place the outer variable rulers outside the child's own axes.
+    /// Only their transverse anchors move.
+    pub(crate) fn measure_matrix_axes(
+        &self,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        scope: &FitScope,
+        semantics: [super::AxisSemanticInputs; 2],
+        bands: [f64; 2],
+    ) -> Result<AxisSystemPlan, PlanError> {
+        if bands.iter().all(|&band| band == 0.) {
+            return self.measure_axes(theme, scope, semantics);
+        }
+        let mut left = self.projection.panel_box();
+        let mut bottom = left;
+        left.x0 -= bands[0];
+        bottom.y0 -= bands[1];
+        let outer = [bottom, left].map(|area| {
+            Projection::new(
+                self.projection.x_range(),
+                self.projection.y_range(),
+                area.as_tuple(),
+            )
+        });
+        self.measure_axes_at(
+            theme,
+            scope,
+            semantics,
+            [None, None],
+            [false; 2],
+            super::CoordinateLayoutInputs::new(theme)?,
+            outer.each_ref(),
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the outer left ruler can be offset from a child statistic without changing the shared data projection"
+    )]
+    fn measure_axes_at(
+        &self,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        scope: &FitScope,
+        semantics: [super::AxisSemanticInputs; 2],
+        scaled_capture: [Option<&mut super::AxisScaledCapture>; 2],
+        replace_default_grid: [bool; 2],
+        standard: super::CoordinateLayoutInputs,
+        projections: [&Projection; 2],
+    ) -> Result<AxisSystemPlan, PlanError> {
         let [x_capture, y_capture] = scaled_capture;
-        let standard = standard()?;
         let appearance = theme.theme.clone();
         let directional = crate::text::TextRequestContext {
             theme: &appearance,
@@ -786,7 +855,7 @@ impl Layout {
         let theme = &directional;
         // Evaluate both siblings: a later fatal error takes precedence over a fit miss.
         let x_axis = self.x_axis.measure_with_scaled(
-            &self.projection,
+            projections[0],
             AxisSide::Bottom,
             theme,
             &standard,
@@ -796,7 +865,7 @@ impl Layout {
             x_capture,
         );
         let y_axis = self.y_axis.measure_with_scaled(
-            &self.projection,
+            projections[1],
             AxisSide::Left,
             theme,
             &standard,

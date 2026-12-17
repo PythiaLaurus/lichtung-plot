@@ -141,6 +141,20 @@ impl PlotDescription {
         kind: PlotKind,
         mounted: Option<&crate::layout::FacetCell>,
     ) -> Result<(), Error> {
+        if let Some(regions) = &self.payload.matrix_regions {
+            let grid = self.matrix_variables().expect("Matrix");
+            for (&(y, x), cell) in &regions.cells {
+                cell.child
+                    .validate_configuration(cell.child.kind())
+                    .map_err(|e| {
+                        e.with_prefix(&format!(
+                            "matrix({:?},{:?})",
+                            grid.variables()[x].key,
+                            grid.variables()[y].key
+                        ))
+                    })?;
+            }
+        }
         for panel in self.payload.strips.iter().flatten() {
             panel
                 .child

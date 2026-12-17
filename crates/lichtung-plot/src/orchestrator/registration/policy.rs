@@ -7,6 +7,7 @@ pub(crate) struct LinkedAxis {
 }
 
 pub(crate) struct PlotScopePolicy {
+    pub(crate) matrix_measurements: [bool; 2],
     /// A mounted measurement axis publishes clearance to its actual owner.
     pub(crate) linked_axis: Option<Box<LinkedAxis>>,
     pub(crate) labels: crate::formatting::Labels,
@@ -72,6 +73,7 @@ impl PlotScopePolicy {
             crate::decorations::legend::discrete::scoped::GuideUse::Local
         };
         Self {
+            matrix_measurements: [false; 2],
             linked_axis: None,
             labels: source.get_labels().clone(),
             significance_indices: source

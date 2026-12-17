@@ -96,6 +96,7 @@ pub(crate) fn prepare(
     inputs: [crate::orchestrator::registration::PrimaryInput<'_>; 2],
     scientific_overlays: &[crate::orchestrator::scientific_overlay::ScientificOverlaySlot<'_>],
     temporal_axes: [Option<&crate::coordinates::time::PreparedTemporalAxis>; 2],
+    linked: [bool; 2],
 ) -> Result<PreparedDrawing> {
     use crate::orchestrator::scientific_overlay::OverlayBounds;
     let bounds = inputs.map(|input| {
@@ -258,12 +259,12 @@ pub(crate) fn prepare(
     // Verify every requested visible axis has an actual scientific domain or trainable data.
     for axis in source.drawing_axes_spec() {
         match axis {
-            AxisRef::X if x_range.is_none() => {
+            AxisRef::X if !linked[0] && x_range.is_none() => {
                 return Err(Error::Data(
                     "Drawing axis \"x\" requires an explicit domain (x_limits) or trainable data from an added layer; blank drawings do not fabricate [0, 1] observations".into(),
                 ));
             }
-            AxisRef::Y if y_range.is_none() => {
+            AxisRef::Y if !linked[1] && y_range.is_none() => {
                 return Err(Error::Data(
                     "Drawing axis \"y\" requires an explicit domain (y_limits) or trainable data from an added layer; blank drawings do not fabricate [0, 1] observations".into(),
                 ));
@@ -413,7 +414,7 @@ pub(crate) fn measure(
         .unwrap_or((0.0, ph));
     let mut ranges = [x_range, y_range];
     for (side, axis) in context.registered.axes.sources().iter().enumerate() {
-        if axis.canvas.is_some() {
+        if axis.canvas.is_some() || context.registered.policy.matrix_measurements[side] {
             ranges[side] = context.axis_range(
                 [
                     crate::layout::AxisSide::Bottom,

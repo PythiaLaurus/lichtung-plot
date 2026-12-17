@@ -190,8 +190,13 @@ impl VariableValues {
         [index < self.width(), self.catalog.row_for[index].is_some()]
     }
 
+    pub(crate) fn row_position(&self, index: usize) -> Option<usize> {
+        self.catalog.row_for[index]
+    }
+
     pub(crate) fn diagonal(&self, index: usize) -> bool {
-        self.catalog.row_for[index].is_some_and(|row| index < self.row_width(row))
+        self.row_position(index)
+            .is_some_and(|row| index < self.row_width(row))
     }
 
     pub(crate) fn has_points(&self) -> bool {
@@ -214,7 +219,7 @@ impl VariableValues {
             ))
         };
         let &b = self.catalog.indices.get(y).ok_or_else(|| missing(y))?;
-        let row = self.catalog.row_for[b].ok_or_else(|| missing(y))?;
+        let row = self.row_position(b).ok_or_else(|| missing(y))?;
         let &a = self
             .catalog
             .indices

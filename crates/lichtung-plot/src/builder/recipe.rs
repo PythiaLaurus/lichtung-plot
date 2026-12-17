@@ -1489,6 +1489,9 @@ impl PlotDescription {
         path: &str,
         key_from_overlay: bool,
     ) -> Result<Value> {
+        if let Some(regions) = &self.payload.matrix_regions {
+            return Err(regions.rules.export_error(path));
+        }
         if self.payload.axis_order == super::AxisOrder::Transposed {
             return Err(Error::Data(
                 format!("{path}: transposed scientific axes cannot be exported").into(),

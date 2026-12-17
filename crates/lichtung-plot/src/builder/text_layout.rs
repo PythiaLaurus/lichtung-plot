@@ -30,7 +30,7 @@ impl<K: crate::kind::Legend> Plot<K> {
         self
     }
 }
-impl Plot<crate::kind::Matrix> {
+impl<K: crate::kind::MatrixFamily> Plot<K> {
     /// Configure the actual left-edge variable titles, not cell ticks.
     #[must_use]
     pub fn matrix_row_text_layout(mut self, layout: TextLayout) -> Self {

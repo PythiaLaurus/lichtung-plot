@@ -89,6 +89,17 @@ impl RenderedScene {
         self
     }
 
+    fn text_origin(&self) -> Result<(&Self, (f64, f64)), Error> {
+        Ok(if let Some(composition) = self.composition() {
+            let crate::composition::FrozenBase::Native(base) = &composition.base else {
+                return Err(Error::Data("flat output has no native text roles".into()));
+            };
+            (base.scene(), composition.origin())
+        } else {
+            (self, (0., 0.))
+        })
+    }
+
     /// Only the native base owns queryable text. Its viewport still clips its
     /// paint after a placement expands the page around it.
     pub(crate) fn resolve_text(
@@ -105,14 +116,7 @@ impl RenderedScene {
             },
             TextTarget,
         };
-        let (scene, origin) = if let Some(composition) = self.composition() {
-            let crate::composition::FrozenBase::Native(base) = &composition.base else {
-                return Err(Error::Data("flat output has no native text roles".into()));
-            };
-            (base.scene(), composition.origin())
-        } else {
-            (self, (0., 0.))
-        };
+        let (scene, origin) = self.text_origin()?;
         let mut panel = panel
             .map(|path| scene.layout_report()?.canonical_panel(path))
             .transpose()?;
@@ -143,6 +147,15 @@ impl RenderedScene {
                     registry.resolve_text(reference, panel.as_ref())?,
                     origin,
                 ));
+            }
+            TextTarget::MatrixVariableTitle(axis) => {
+                LayoutTextSlot::MatrixVariable(axis.clone(), AxisText::Title)
+            }
+            TextTarget::MatrixVariableTick(axis, index) => {
+                LayoutTextSlot::MatrixVariable(axis.clone(), AxisText::Tick(*index))
+            }
+            TextTarget::MatrixVariableExplanation(axis) => {
+                LayoutTextSlot::MatrixVariable(axis.clone(), AxisText::Explanation)
             }
             TextTarget::AxisTitle(axis) => LayoutTextSlot::Axis(axis.clone(), AxisText::Title),
             TextTarget::TickLabel(axis, index) => {

@@ -313,6 +313,10 @@ impl Canvas {
             declaring_panel: PanelPath::from_steps_owned(declaring_steps),
         };
         let mut steps = Vec::new();
+        if let Some((y, x)) = inset_slots.matrix_cell {
+            let vars = plot.matrix_variables().expect("Matrix").variables();
+            steps.push(PanelStep::Matrix(vars[x].key.clone(), vars[y].key.clone()));
+        }
         if let Some(strip) = inset_slots.strip {
             steps.push(PanelStep::Marginal(strip.region()));
         }
@@ -492,6 +496,20 @@ impl Canvas {
                 )?;
                 reserve_growth(&mut out, found.len(), "Canvas element query output")?;
                 out.extend(found);
+                if let Some(regions) = &desc.payload.matrix_regions {
+                    let grid = desc.matrix_variables().expect("Matrix");
+                    reserve_growth(
+                        &mut stack,
+                        regions.cells.len(),
+                        "Matrix child element traversal",
+                    )?;
+                    for (&key, cell) in regions.cells.iter().rev() {
+                        stack.push((
+                            &cell.child,
+                            occurrence.matrix_cell(grid, key, &cell.identity)?,
+                        ));
+                    }
+                }
                 for panel in desc.payload.strips.iter().rev().flatten() {
                     reserve_growth(&mut stack, 1, "Marginal strip element traversal")?;
                     stack.push((&panel.child, occurrence.marginal_strip(panel)?));

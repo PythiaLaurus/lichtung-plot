@@ -18,6 +18,7 @@ mod facets;
 mod inset;
 mod layout;
 mod marginal;
+mod matrix;
 pub(crate) mod mount;
 mod panel_selection;
 mod panel_themes;
@@ -552,7 +553,14 @@ impl Plot<crate::kind::Any> {
                 format!("expected {} plot, got {}", K::KIND.name(), actual.name()).into(),
             ));
         }
-        if self.description.payload.has_mounted_strips() != K::MAPPED {
+        let config = &self.description.payload;
+        if (config.has_mounted_strips() || config.matrix_regions.is_some()) != K::MAPPED {
+            if actual == crate::plots::PlotKind::Matrix {
+                let expected = if K::MAPPED { "Matrix" } else { "MappedMatrix" };
+                return Err(crate::Error::Data(
+                    format!("this Matrix configuration requires kind::{expected}").into(),
+                ));
+            }
             let expected = if K::MAPPED {
                 "Marginal"
             } else {
@@ -1214,6 +1222,12 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut options: crate::elements::Overlay,
     ) -> crate::Result<Self> {
         let mut source = other.into_description();
+        if let Some(region) = &options.source_region {
+            if let Some(cell) = source.matrix_child(region)? {
+                source = cell.child.clone();
+                options.source_region = None;
+            }
+        }
         if let Some(panel) = options
             .source_region
             .as_ref()
@@ -1221,6 +1235,17 @@ impl<K: crate::kind::Marker> Plot<K> {
         {
             source = panel.child.clone();
             options.source_region = None;
+        }
+        if self
+            .description
+            .edit_matrix_children(options.target.as_ref(), |cell| {
+                options.validate()?;
+                let mut local = options.clone();
+                local.target = None;
+                cell.overlay(source.clone(), local)
+            })?
+        {
+            return Ok(self);
         }
         if let Some(panel) = self.description.targeted_strip_mut(options.target.as_ref()) {
             options.validate()?;
@@ -1244,6 +1269,22 @@ impl<K: crate::kind::Marker> Plot<K> {
         axis: crate::coordinates::AxisRef,
         edit: crate::coordinates::AxisOptions,
     ) -> crate::Result<Self> {
+        if self
+            .description
+            .edit_matrix_children(Some(&target), |cell| {
+                let local = crate::elements::ViewTarget::Each;
+                validate_axis_in_entry(&cell.child, &local, &axis, &edit)?;
+                cell.child.payload_mut().local_axis_overrides.push((
+                    local,
+                    axis.clone(),
+                    edit.clone(),
+                ));
+                cell.axis_edits += 1;
+                Ok(())
+            })?
+        {
+            return Ok(self);
+        }
         if let Some(panel) = self.description.targeted_strip_mut(Some(&target)) {
             let local = crate::elements::ViewTarget::Each;
             validate_axis_in_entry(&panel.child, &local, &axis, &edit)

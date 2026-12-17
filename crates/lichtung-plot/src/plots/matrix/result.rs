@@ -99,9 +99,9 @@ fn column_index(chart: &PlotDescription, panel: &PanelPath) -> Result<usize> {
         .matrix_variables()
         .expect("actual matrix variables")
         .cell(x, y)?;
-    if column != row {
+    if column != row || !chart.matrix_density(column) {
         return Err(crate::Error::Data(
-            "an off-diagonal Matrix scatter region has no density result".into(),
+            "this Matrix cell has no native density result".into(),
         ));
     }
     Ok(column)
@@ -156,49 +156,59 @@ fn prepare_result(
     diagonal_results(chart, owner, &groups, column, 0, &density)
 }
 
-impl crate::Plot<crate::kind::Matrix> {
-    /// Prepare the actual selected diagonal density without fonts or layout.
-    pub fn stat_result_in(&self, panel: &PanelPath) -> Result<DensityResult> {
-        self.stat_result_in_with_operation(panel, &OperationOptions::default())
-    }
+macro_rules! matrix_results {
+    ($family:ty) => {
+        impl crate::Plot<$family> {
+            /// Prepare the actual selected diagonal density without fonts or layout.
+            pub fn stat_result_in(&self, panel: &PanelPath) -> Result<DensityResult> {
+                self.stat_result_in_with_operation(panel, &OperationOptions::default())
+            }
 
-    /// Prepare the diagonal density with explicit per-call operation limits.
-    pub fn stat_result_in_with_operation(
-        &self,
-        panel: &PanelPath,
-        options: &OperationOptions,
-    ) -> Result<DensityResult> {
-        self.stat_result_selected(panel, None, options)
-    }
+            /// Prepare the diagonal density with explicit per-call operation limits.
+            pub fn stat_result_in_with_operation(
+                &self,
+                panel: &PanelPath,
+                options: &OperationOptions,
+            ) -> Result<DensityResult> {
+                self.stat_result_selected(panel, None, options)
+            }
 
-    /// Prepare the selected diagonal for an explicit original group.
-    pub fn stat_result_group(&self, panel: &PanelPath, group: &GroupKey) -> Result<DensityResult> {
-        self.stat_result_group_with_operation(panel, group, &OperationOptions::default())
-    }
+            /// Prepare the selected diagonal for an explicit original group.
+            pub fn stat_result_group(
+                &self,
+                panel: &PanelPath,
+                group: &GroupKey,
+            ) -> Result<DensityResult> {
+                self.stat_result_group_with_operation(panel, group, &OperationOptions::default())
+            }
 
-    /// Prepare the selected diagonal group with explicit operation limits.
-    pub fn stat_result_group_with_operation(
-        &self,
-        panel: &PanelPath,
-        group: &GroupKey,
-        options: &OperationOptions,
-    ) -> Result<DensityResult> {
-        self.stat_result_selected(panel, Some(group), options)
-    }
+            /// Prepare the selected diagonal group with explicit operation limits.
+            pub fn stat_result_group_with_operation(
+                &self,
+                panel: &PanelPath,
+                group: &GroupKey,
+                options: &OperationOptions,
+            ) -> Result<DensityResult> {
+                self.stat_result_selected(panel, Some(group), options)
+            }
 
-    fn stat_result_selected(
-        &self,
-        panel: &PanelPath,
-        group: Option<&GroupKey>,
-        options: &OperationOptions,
-    ) -> Result<DensityResult> {
-        let chart = self.description();
-        let column = column_index(chart, panel)?;
-        crate::orchestrator::science::with_scope(chart, panel, options, |data, owner| {
-            DensityResult::select(prepare_result(chart, data, owner, column, group)?, group)
-        })
-    }
+            fn stat_result_selected(
+                &self,
+                panel: &PanelPath,
+                group: Option<&GroupKey>,
+                options: &OperationOptions,
+            ) -> Result<DensityResult> {
+                let chart = self.description();
+                let column = column_index(chart, panel)?;
+                crate::orchestrator::science::with_scope(chart, panel, options, |data, owner| {
+                    DensityResult::select(prepare_result(chart, data, owner, column, group)?, group)
+                })
+            }
+        }
+    };
 }
+matrix_results!(crate::kind::Matrix);
+matrix_results!(crate::kind::MappedMatrix);
 
 #[cfg(test)]
 #[test]

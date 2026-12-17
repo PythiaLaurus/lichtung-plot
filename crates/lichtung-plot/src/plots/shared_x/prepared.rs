@@ -359,6 +359,7 @@ pub(crate) fn prepare_plot_registration(
                     panel.scope.temporal_axes[0].as_ref(),
                     panel.scope.temporal_axes[1].as_ref(),
                 ],
+                panel.policy.matrix_measurements,
             )?;
             Ok(PreparedFamily::Drawing(marks))
         }
@@ -1016,6 +1017,7 @@ pub(crate) fn prepare_registered(
                         panel.scope.temporal_axes[0].as_ref(),
                         panel.scope.temporal_axes[1].as_ref(),
                     ],
+                    panel.policy.matrix_measurements,
                 )?),
                 PlotKind::Scatter => {
                     let (marks, ranges) =
@@ -1511,7 +1513,7 @@ fn prepare(
                 marks
             } else {
                 owned = crate::plots::drawing::prepare(
-                    chart, inputs, scientific_overlays, temporal_axes,
+                    chart, inputs, scientific_overlays, temporal_axes, [false;2],
                 )?;
                 &owned
             };

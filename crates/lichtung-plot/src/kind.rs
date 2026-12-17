@@ -269,3 +269,31 @@ impl PointOutline for MappedMarginal {}
 impl Legend for MappedMarginal {}
 impl PointAlpha for MappedMarginal {}
 impl FillAlpha for MappedMarginal {}
+
+/// Matrix with regional rules and fallible member edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MappedMatrix;
+
+impl sealed::Sealed for MappedMatrix {
+    fn into_erased(plot: crate::Plot<Self>) -> crate::Plot<Any> {
+        plot.erase()
+    }
+}
+impl Marker for MappedMatrix {}
+impl ExactFamily for MappedMatrix {
+    const KIND: crate::plots::PlotKind = crate::plots::PlotKind::Matrix;
+    const MAPPED: bool = true;
+}
+
+/// Matrix plots with either native or explicitly mounted drawings.
+pub trait MatrixFamily: ExactFamily {}
+impl MatrixFamily for Matrix {}
+impl MatrixFamily for MappedMatrix {}
+
+impl XAxisText for MappedMatrix {}
+impl YAxisText for MappedMatrix {}
+impl CategoricalScale for MappedMatrix {}
+impl PointOutline for MappedMatrix {}
+impl Legend for MappedMatrix {}
+impl PointAlpha for MappedMatrix {}
+impl FillAlpha for MappedMatrix {}

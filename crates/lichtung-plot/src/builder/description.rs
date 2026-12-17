@@ -1661,6 +1661,7 @@ pub(crate) struct SharedPayload {
     pub(crate) panel_rows: Option<Arc<crate::data::PanelRows>>,
     /// Inset children in original declaration order, snapshotted at attach time.
     pub(crate) insets: Vec<PlotInset>,
+    pub(crate) matrix_regions: Option<Box<crate::plots::matrix::regions::Regions>>,
     pub(crate) strips: [Option<Box<crate::plots::marginal::StripPanel>>; 2],
     /// A split already consumed by selecting an enclosing overlay's source
     /// facet. Indexed by original input slot, independent of the new host.
@@ -1777,12 +1778,22 @@ impl Drop for SharedPayload {
 }
 
 impl SharedPayload {
+    fn inherit_primary_bindings(&mut self, src: &Self) {
+        self.binding_revisions.clone_from(&src.binding_revisions);
+        self.domain_revisions.clone_from(&src.domain_revisions);
+        self.source_rows.clone_from(&src.source_rows);
+        self.panel_rows.clone_from(&src.panel_rows);
+        self.matrix_regions.clone_from(&src.matrix_regions);
+        self.strips.clone_from(&src.strips);
+    }
+
     pub(crate) fn has_mounted_strips(&self) -> bool {
         self.strips.iter().any(Option::is_some)
     }
 
     pub(crate) fn has_recursive_contents(&self) -> bool {
         self.has_mounted_strips()
+            || self.matrix_regions.is_some()
             || !self.insets.is_empty()
             || self
                 .floating_components
@@ -1798,6 +1809,9 @@ impl SharedPayload {
         &mut self,
         pending: &mut Vec<crate::composition::release::Pending>,
     ) {
+        if let Some(regions) = self.matrix_regions.take() {
+            regions.take_recursive_contents(pending);
+        }
         for panel in self.strips.iter_mut().filter_map(Option::take) {
             panel.take_recursive_contents(pending);
         }
@@ -1842,11 +1856,7 @@ impl PlotDescription {
         primary.inherit_panel_projection(self);
 
         let dst = primary.payload_mut();
-        dst.binding_revisions.clone_from(&src.binding_revisions);
-        dst.domain_revisions.clone_from(&src.domain_revisions);
-        dst.source_rows.clone_from(&src.source_rows);
-        dst.panel_rows.clone_from(&src.panel_rows);
-        dst.strips.clone_from(&src.strips);
+        dst.inherit_primary_bindings(src);
         dst.axis_order = src.axis_order;
         dst.overlay_row_mask.clone_from(&src.overlay_row_mask);
         dst.series.clone_from(&src.series);
@@ -2009,6 +2019,7 @@ impl PlotDescription {
                 source_rows: None,
                 panel_rows: None,
                 insets: Vec::new(),
+                matrix_regions: None,
                 strips: [None, None],
                 axis_order: super::AxisOrder::Direct,
                 overlay_row_mask: None,

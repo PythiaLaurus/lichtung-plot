@@ -95,7 +95,7 @@ pub(super) fn prepare_single_axis(
     times[independent] = temporal.as_ref();
     let inputs =
         [source.x_axis_spec(), source.y_axis_spec()].map(|spec| PrimaryInput::new(spec, None));
-    let drawing = crate::plots::drawing::prepare(&source, inputs, &[], times)?;
+    let drawing = crate::plots::drawing::prepare(&source, inputs, &[], times, [false; 2])?;
     let (range, categories) = if independent == 0 {
         (drawing.x_range, drawing.x_categories)
     } else {

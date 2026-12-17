@@ -1,6 +1,7 @@
 //! Native single scientific plot-area inset preparation and measurement.
 
 mod linked;
+mod matrix;
 mod source;
 
 use std::fmt::Write as _;
@@ -31,6 +32,7 @@ use crate::Error;
 enum ChildArea {
     Inset { slot: usize, rect: LayoutRect },
     Strip { parent: usize, strip: MarginalStrip },
+    Matrix(matrix::Target),
 }
 
 /// One prepared scientific child level. Levels live in a flat arena so arbitrarily
@@ -120,7 +122,7 @@ impl PreparedInsets {
         roots
             .binary_search_by_key(&Some(slot), |index| match self.levels[*index].area {
                 ChildArea::Inset { slot, .. } => Some(slot),
-                ChildArea::Strip { .. } => None,
+                ChildArea::Strip { .. } | ChildArea::Matrix(_) => None,
             })
             .ok()
             .map(|i| roots[i])
@@ -384,6 +386,9 @@ fn prepare_child_registration<'src>(
     if let ChildArea::Strip { parent, strip } = pending.area {
         linked::inherit(registry, parent, id.slot, strip)?;
     }
+    if let ChildArea::Matrix(target) = pending.area {
+        target.configure(&mut registry.panels[id.slot])?;
+    }
     let panel = &mut registry.panels[id.slot];
     panel.scope.panel_prefix = occurrence.declaring_panel.clone();
     panel.scope.occurrence = occurrence.clone();
@@ -423,7 +428,9 @@ fn prepare_child_registration<'src>(
         crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(
             std::slice::from_mut(panel),
         )?;
-        if panel.canvas_axes.iter().any(Option::is_some) {
+        if panel.canvas_axes.iter().any(Option::is_some)
+            || matches!(pending.area, ChildArea::Matrix(_))
+        {
             crate::plots::shared_x::prepared::prepare_single_plot_axes(panel, resources)?;
         } else {
             crate::plots::shared_x::prepare_single_plot_panel(panel, resources)?;
@@ -457,6 +464,34 @@ struct PendingInset<'a> {
     parent_level: Option<usize>,
 }
 
+impl PendingInset<'_> {
+    fn address(&self) -> Result<(ComponentAddress, String), Error> {
+        Ok(match self.area {
+            ChildArea::Inset { slot, .. } => {
+                let ordinal = u32::try_from(slot)
+                    .map_err(|_| Error::Render("inset declaration slot overflowed".into()))?;
+                (
+                    self.parent_address.child(AddressRole::Inset, ordinal)?,
+                    child_render_name(self.parent_render_name.as_deref(), slot)?,
+                )
+            }
+            ChildArea::Matrix(target) => target.address(self)?,
+            ChildArea::Strip { strip, .. } => {
+                let (role, suffix) = match strip {
+                    MarginalStrip::Top => (AddressRole::MarginalTop, "marginal-top"),
+                    MarginalStrip::Right => (AddressRole::MarginalRight, "marginal-right"),
+                };
+                (
+                    self.parent_address.child(role, 0)?,
+                    self.parent_render_name
+                        .as_deref()
+                        .map_or_else(|| suffix.to_owned(), |name| format!("{name}-{suffix}")),
+                )
+            }
+        })
+    }
+}
+
 fn pending_children<'src>(
     parent_slot: usize,
     registry: &PlotRegistryBuilder<'src>,
@@ -472,7 +507,7 @@ fn pending_children<'src>(
     if let Some(key) = cell {
         occurrence = occurrence.facet_parent(key, parent.source)?;
     }
-    let mut stack = Vec::new();
+    let mut stack = matrix::pending(parent_slot, registry, &occurrence)?;
     for panel in parent.source.payload.strips.iter().rev().flatten() {
         crate::layout::fit::reserve_growth(&mut stack, 1, "Marginal strip")?;
         stack.push(PendingInset {
@@ -528,29 +563,7 @@ pub(crate) fn prepare_children(
     while let Some(pending) = stack.pop() {
         crate::operation::check()?;
         let appearance = child_appearance(pending.source, &pending.parent_appearance)?;
-        let (address, render_name) = match pending.area {
-            ChildArea::Inset { slot, .. } => {
-                let ordinal = u32::try_from(slot)
-                    .map_err(|_| Error::Render("inset declaration slot overflowed".into()))?;
-                (
-                    pending.parent_address.child(AddressRole::Inset, ordinal)?,
-                    child_render_name(pending.parent_render_name.as_deref(), slot)?,
-                )
-            }
-            ChildArea::Strip { strip, .. } => {
-                let (role, suffix) = match strip {
-                    MarginalStrip::Top => (AddressRole::MarginalTop, "marginal-top"),
-                    MarginalStrip::Right => (AddressRole::MarginalRight, "marginal-right"),
-                };
-                (
-                    pending.parent_address.child(role, 0)?,
-                    pending
-                        .parent_render_name
-                        .as_deref()
-                        .map_or_else(|| suffix.to_owned(), |name| format!("{name}-{suffix}")),
-                )
-            }
-        };
+        let (address, render_name) = pending.address()?;
         let id = prepare_child_registration(
             &pending,
             address.clone(),
@@ -561,11 +574,17 @@ pub(crate) fn prepare_children(
         )
         .map_err(|error| match pending.area {
             ChildArea::Strip { strip, .. } => error.with_prefix(strip.name()),
+            ChildArea::Matrix(_) => {
+                error.with_prefix(&format!("matrix {:?}", pending.occurrence.declaring_panel))
+            }
             ChildArea::Inset { .. } => error,
         })?;
         if let ChildArea::Strip { parent, strip } = pending.area {
             linked::reconcile(registry, parent, id.slot, strip)
                 .map_err(|e| e.with_prefix(strip.name()))?;
+        }
+        if let ChildArea::Matrix(target) = pending.area {
+            target.link(registry, id.slot)?;
         }
         let child_count = pending.source.insets_spec().len();
         let mut children = Vec::new();
@@ -609,6 +628,7 @@ pub(crate) fn prepare_children(
             }
         }
     }
+    matrix::finish(registry, parent_slot, resources)?;
     insets.roots.insert(&parent_id, roots)?;
     Ok(())
 }
@@ -693,7 +713,7 @@ pub(crate) fn prepare_root_text_intrinsics(
             )?;
         }
     }
-    Ok(())
+    matrix::prepare_minima(insets, plots, plot_intrinsics, text, operation)
 }
 
 pub(crate) fn prepare_plot_intrinsics_for_insets(
@@ -936,6 +956,7 @@ fn measure_child(
         ChildArea::Inset { rect, .. } => {
             inset_target_outer(parent.result.layout.projection.panel_box(), rect)?
         }
+        ChildArea::Matrix(target) => target.outer(registered, parent, round)?,
         ChildArea::Strip { strip, .. } => linked::outer(strip, registered, parent, round)?,
     };
     let target_size = RootSize::new(outer.width(), outer.height());
@@ -1021,6 +1042,8 @@ fn measure_child(
     )?;
     if let ChildArea::Strip { strip, .. } = prepared.area {
         linked::assign(strip, parent, &mut entry)?;
+    } else if let ChildArea::Matrix(target) = prepared.area {
+        target.assign(parent, &mut entry);
     }
     crate::orchestrator::validate_interior_preparation(registered)?;
     let discrete_guide = if registered.policy.discrete_guide_use
@@ -1095,9 +1118,11 @@ fn measure_child(
         .transpose()?;
     if let ChildArea::Strip { strip, .. } = prepared.area {
         linked::align(strip, root, parent, registered, &panel_plan, outer, round)?;
+    } else if let ChildArea::Matrix(target) = prepared.area {
+        target.align(parent, registered, &panel_plan, outer, round)?;
     }
     Ok(MeasuredInsetPlan {
-        linked: matches!(prepared.area, ChildArea::Strip { .. }),
+        linked: !matches!(prepared.area, ChildArea::Inset { .. }),
         outer,
         plot: panel_plan,
         borrowed_rails: Box::default(),

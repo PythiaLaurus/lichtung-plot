@@ -87,7 +87,11 @@ pub(crate) fn collect(
                     .source
                     .matrix_variables()
                     .expect("actual Matrix variables");
-                for &column in grid.rows().iter().filter(|&&i| grid.diagonal(i)) {
+                for &column in grid
+                    .rows()
+                    .iter()
+                    .filter(|&&i| registered.source.matrix_density(i))
+                {
                     let variable = &grid.variables()[column];
                     let layer = primary(
                         registered,
