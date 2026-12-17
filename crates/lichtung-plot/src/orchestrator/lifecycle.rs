@@ -406,6 +406,7 @@ fn capture_winning_panel_projections(
                     &plot.result.layout,
                     plot.result.secondary_axes.clone(),
                     &plot.result.frozen_primary_scaled,
+                    plot.result.borrowed_axes.as_deref(),
                 )?;
                 push_panel(
                     &mut panels,

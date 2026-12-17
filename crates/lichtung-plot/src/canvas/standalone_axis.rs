@@ -10,7 +10,7 @@ use crate::elements::drawn::PlacementBase;
 use crate::layout::canvas::MINIMUM_PANEL_SPAN;
 use crate::layout::fit::{FitKind, FitScope, PlanError};
 use crate::layout::kernel::{plan_root_with_options, root_dimension, FeedbackRound};
-use crate::layout::panel::{AxisPanelPlan, BorrowedAxisSource, FrozenAxis};
+use crate::layout::panel::{AxisPanelPlan, FrozenAxis};
 use crate::layout::{
     ComponentAddress, FrozenRoot, LayoutNode, MeasuredLayout, PaintRole, PanelPath, PixelRect,
     Rect, RootRequest, RootSize,
@@ -321,14 +321,9 @@ fn measure_axis(
     )
 }
 
-struct FrozenSupplier<'a> {
-    axis: &'a FrozenAxis,
-    ticks: Option<BorrowedAxisSource>,
-}
-
 fn measure_borrowed_axis(
     axis: &AxisSource,
-    source: &FrozenSupplier<'_>,
+    source: &FrozenAxis,
     prepared: &PreparedAxis,
     assigned: RootRequest,
     bounds: Bounds,
@@ -346,14 +341,7 @@ fn measure_borrowed_axis(
         previous[2] + panel_height,
     );
     let theme = TextRequestContext::new(&prepared.theme, &prepared.text);
-    let measured = axis.measure_borrowed_frozen(
-        panel,
-        source.axis,
-        &theme,
-        &prepared.operation,
-        source.ticks.as_ref(),
-        &scope,
-    );
+    let measured = axis.measure_borrowed_frozen(panel, source, &theme, &prepared.operation, &scope);
     finish_measured_axis(
         prepared, assigned, bounds, vertical, round, &scope, measured,
     )
@@ -375,8 +363,7 @@ fn resolve_frozen_axis<'a>(
     path: &PanelPath,
     axis_ref: &AxisRef,
     base: Option<&'a dyn PlacementBase>,
-    picking: bool,
-) -> Result<FrozenSupplier<'a>> {
+) -> Result<&'a FrozenAxis> {
     let prefix = || format!("Axis::from_panel({path:?}, {axis_ref:?})");
     let fail = |message: &str| Error::Data(format!("{}: {message}", prefix()).into());
     let base = base.ok_or_else(|| {
@@ -388,23 +375,21 @@ fn resolve_frozen_axis<'a>(
     let panel = base
         .panel_projection(&canonical)
         .map_err(|error| error.with_prefix(&prefix()))?;
-    let (source, side) = match axis_ref {
+    let source = match axis_ref {
         AxisRef::X | AxisRef::Y => {
             let side = usize::from(matches!(axis_ref, AxisRef::Y));
-            let source = panel.metadata.primary_axis(side).ok_or_else(|| {
+            panel.metadata.primary_axis(side).ok_or_else(|| {
                 fail("source panel has no declared primary axis on this side or is not a single-panel Cartesian coordinate Plot")
-            })?;
-            (source, side)
+            })?
         }
         AxisRef::Secondary { side, index } => {
-            let source = panel.metadata.secondary_axis(axis_ref).ok_or_else(|| {
+            panel.metadata.secondary_axis(axis_ref).ok_or_else(|| {
                 fail(&format!(
                     "secondary axis {}[{}] does not exist on the source Plot or is not projectable from this frozen panel",
                     side.as_str(),
                     index
                 ))
-            })?;
-            (&source.axis, usize::from(!side.is_horizontal()))
+            })?
         }
         AxisRef::Floating(_) => return Err(fail("floating axes are not yet supported")),
     };
@@ -413,48 +398,16 @@ fn resolve_frozen_axis<'a>(
             "Ticks::minor requires enabled minor ticks on a numeric source axis",
         ));
     }
-    let ticks = if picking && source.visible {
-        use crate::elements::drawn::PanelAxisKind;
-        let selected = panel.resolve_axis(side, Some(axis_ref))?;
-        match selected.kind {
-            PanelAxisKind::Numeric => Some(BorrowedAxisSource::default()),
-            PanelAxisKind::Categorical => {
-                // Only an aligned supplier retains one original key per tick.
-                // Labels and display coordinates are not scientific identities.
-                let aligned = selected
-                    .categories
-                    .filter(|s| s.positions.len() == source.axis.ticks.len());
-                aligned
-                    .map(|s| {
-                        let keys = crate::data::source::collect_source(
-                            s.positions.iter().map(|(key, _)| Ok(key.clone())),
-                        )?;
-                        Ok::<_, Error>(BorrowedAxisSource {
-                            category_keys: Some(keys),
-                            ..BorrowedAxisSource::default()
-                        })
-                    })
-                    .transpose()?
-            }
-            PanelAxisKind::Temporal(_) | PanelAxisKind::Unprojected => None,
-        }
-    } else {
-        None
-    };
-    Ok(FrozenSupplier {
-        axis: source,
-        ticks,
-    })
+    Ok(source)
 }
 
 fn prepare_borrowed_standalone_axis(
     axis: &AxisSource,
-    supplier: &FrozenSupplier<'_>,
+    source: &FrozenAxis,
     constraint: Option<RootRequest>,
     parent_theme: Option<&Theme>,
     picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<crate::composition::FixedSource> {
-    let source = supplier.axis;
     if !axis.visible {
         return Ok(crate::composition::FixedSource::Empty);
     }
@@ -506,11 +459,9 @@ fn prepare_borrowed_standalone_axis(
         },
         |prepared, assigned, round| {
             round.begin_owner(&prepared.address)?;
-            measure_borrowed_axis(axis, supplier, prepared, assigned, bounds, vertical, round)
+            measure_borrowed_axis(axis, source, prepared, assigned, bounds, vertical, round)
         },
-        |prepared, assigned, plan, stage| {
-            capture_axis(prepared, assigned, &plan, stage, supplier.ticks.is_some())
-        },
+        |prepared, assigned, plan, stage| capture_axis(prepared, assigned, &plan, stage),
     )?;
     standalone::validate_replay(
         &frozen,
@@ -536,17 +487,11 @@ pub(crate) fn prepare_standalone_axis(
     picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<crate::composition::FixedSource> {
     if let Some(reference) = axis.borrowed_ref() {
-        let resolved = resolve_frozen_axis(
-            axis,
-            &reference.path,
-            &reference.axis,
-            base,
-            picks.is_some(),
-        )?;
-        if !resolved.axis.visible {
+        let resolved = resolve_frozen_axis(axis, &reference.path, &reference.axis, base)?;
+        if !resolved.visible {
             return Ok(crate::composition::FixedSource::Empty);
         }
-        return prepare_borrowed_standalone_axis(axis, &resolved, constraint, parent_theme, picks);
+        return prepare_borrowed_standalone_axis(axis, resolved, constraint, parent_theme, picks);
     }
     if !axis.visible {
         return Ok(crate::composition::FixedSource::Empty);
@@ -610,7 +555,7 @@ pub(crate) fn prepare_standalone_axis(
             round.begin_owner(&prepared.address)?;
             measure_axis(axis, prepared, assigned, bounds, vertical, round)
         },
-        |prepared, assigned, plan, stage| capture_axis(prepared, assigned, &plan, stage, true),
+        |prepared, assigned, plan, stage| capture_axis(prepared, assigned, &plan, stage),
     )?;
     standalone::validate_replay(&frozen, "prepared standalone axis scene Null replay")?;
     let picks = picks.zip(collector).map(|(target, collector)| {
@@ -626,13 +571,8 @@ fn capture_axis(
     assigned: RootSize,
     plan: &AxisPanelPlan,
     stage: &mut crate::layout::kernel::FinalStage<'_>,
-    typed_ticks: bool,
 ) -> Result<TextReplayPlan> {
-    let picking = prepared
-        .operation
-        .pick_collector
-        .as_deref()
-        .filter(|_| typed_ticks);
+    let picking = prepared.operation.pick_collector.as_deref();
     let root = PanelPath::root();
     standalone::capture_standalone(
         assigned,
