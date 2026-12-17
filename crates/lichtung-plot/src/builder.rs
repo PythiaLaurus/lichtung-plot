@@ -524,11 +524,30 @@ pub(crate) struct ComposedInputs {
 }
 
 impl Plot<crate::kind::Any> {
-    fn new<K: crate::kind::Marker>(input: PlotInput, kind: PlotKind) -> Plot<K> {
+    fn new<K: crate::kind::ExactFamily>(input: PlotInput) -> Plot<K> {
         Plot {
-            description: PlotDescription::new(input, kind),
+            description: PlotDescription::new(input, K::KIND),
             marker: PhantomData,
         }
+    }
+
+    /// Recover the exact marker of an erased plot without preparing it.
+    ///
+    /// The requested family must match [`Self::kind`]. In particular,
+    /// converting a scientific plot with [`Plot::into_drawing`] enables
+    /// editing but does not change its scientific family. The original
+    /// inputs, bindings, element identities and configuration move together.
+    pub fn try_into_family<K: crate::kind::ExactFamily>(self) -> crate::Result<Plot<K>> {
+        let actual = self.kind();
+        if actual != K::KIND {
+            return Err(crate::Error::Data(
+                format!("expected {} plot, got {}", K::KIND.name(), actual.name()).into(),
+            ));
+        }
+        Ok(Plot {
+            description: self.description,
+            marker: PhantomData,
+        })
     }
 
     /// Construct a scatter plot accepting numeric or exact temporal axes.
@@ -537,31 +556,28 @@ impl Plot<crate::kind::Any> {
         x: impl crate::data::QuantitativeAxis,
         y: impl crate::data::QuantitativeAxis,
     ) -> Plot<crate::kind::Scatter> {
-        Self::new(
-            PlotInput::Scatter {
-                x: x.into(),
-                y: y.into(),
-            },
-            PlotKind::Scatter,
-        )
+        Self::new(PlotInput::Scatter {
+            x: x.into(),
+            y: y.into(),
+        })
     }
 
     /// Construct a histogram.
     #[must_use]
     pub fn histogram(input: HistogramInput) -> Plot<crate::kind::Histogram> {
-        Self::new(PlotInput::Histogram { input }, PlotKind::Histogram)
+        Self::new(PlotInput::Histogram { input })
     }
 
     /// Construct a Gaussian density plot.
     #[must_use]
     pub fn density(values: NumericValues) -> Plot<crate::kind::Density> {
-        Self::new(PlotInput::Density { values }, PlotKind::Density)
+        Self::new(PlotInput::Density { values })
     }
 
     /// Construct a normal Q-Q plot.
     #[must_use]
     pub fn qq(values: NumericValues) -> Plot<crate::kind::Qq> {
-        Self::new(PlotInput::Qq { values }, PlotKind::Qq)
+        Self::new(PlotInput::Qq { values })
     }
 
     /// Construct a point-interval plot.
@@ -571,14 +587,11 @@ impl Plot<crate::kind::Any> {
         estimate: NumericValues,
         bounds: Bounds,
     ) -> Plot<crate::kind::PointInterval> {
-        Self::new(
-            PlotInput::PointInterval {
-                estimate,
-                category,
-                bounds,
-            },
-            PlotKind::PointInterval,
-        )
+        Self::new(PlotInput::PointInterval {
+            estimate,
+            category,
+            bounds,
+        })
     }
 
     /// Construct an ordered line plot accepting numeric or exact temporal axes.
@@ -587,13 +600,10 @@ impl Plot<crate::kind::Any> {
         x: impl crate::data::QuantitativeAxis,
         y: impl crate::data::QuantitativeAxis,
     ) -> Plot<crate::kind::Line> {
-        Self::new(
-            PlotInput::Line {
-                x: x.into(),
-                y: y.into(),
-            },
-            PlotKind::Line,
-        )
+        Self::new(PlotInput::Line {
+            x: x.into(),
+            y: y.into(),
+        })
     }
 
     /// Construct explicit-group repeated trajectories.
@@ -603,14 +613,11 @@ impl Plot<crate::kind::Any> {
         y: impl crate::data::QuantitativeAxis,
         group: CategoryValues,
     ) -> Plot<crate::kind::Trajectory> {
-        Self::new(
-            PlotInput::Trajectory {
-                x: x.into(),
-                y: y.into(),
-                group,
-            },
-            PlotKind::Trajectory,
-        )
+        Self::new(PlotInput::Trajectory {
+            x: x.into(),
+            y: y.into(),
+            group,
+        })
     }
 
     /// Construct a single path in source-row order, with no group key.
@@ -619,14 +626,11 @@ impl Plot<crate::kind::Any> {
         x: impl crate::data::QuantitativeAxis,
         y: impl crate::data::QuantitativeAxis,
     ) -> Plot<crate::kind::LinePath> {
-        Self::new(
-            PlotInput::LinePath {
-                x: x.into(),
-                y: y.into(),
-                group: None,
-            },
-            PlotKind::LinePath,
-        )
+        Self::new(PlotInput::LinePath {
+            x: x.into(),
+            y: y.into(),
+            group: None,
+        })
     }
 
     /// Construct separately connected paths using explicit group keys.
@@ -636,14 +640,11 @@ impl Plot<crate::kind::Any> {
         y: impl crate::data::QuantitativeAxis,
         group: CategoryValues,
     ) -> Plot<crate::kind::LinePath> {
-        Self::new(
-            PlotInput::LinePath {
-                x: x.into(),
-                y: y.into(),
-                group: Some(group),
-            },
-            PlotKind::LinePath,
-        )
+        Self::new(PlotInput::LinePath {
+            x: x.into(),
+            y: y.into(),
+            group: Some(group),
+        })
     }
 
     /// Construct a precomputed interaction-profile plot.
@@ -654,15 +655,12 @@ impl Plot<crate::kind::Any> {
         group: CategoryValues,
         bounds: Bounds,
     ) -> Plot<crate::kind::Interaction> {
-        Self::new(
-            PlotInput::Interaction {
-                condition,
-                estimate,
-                group,
-                bounds,
-            },
-            PlotKind::Interaction,
-        )
+        Self::new(PlotInput::Interaction {
+            condition,
+            estimate,
+            group,
+            bounds,
+        })
     }
 
     /// Construct a model-coefficient plot.
@@ -671,10 +669,7 @@ impl Plot<crate::kind::Any> {
         term: CategoryValues,
         input: CoefficientInput,
     ) -> Plot<crate::kind::Coefficient> {
-        Self::new(
-            PlotInput::Coefficient { input, term },
-            PlotKind::Coefficient,
-        )
+        Self::new(PlotInput::Coefficient { input, term })
     }
 
     /// Construct a forest plot with complete bounds and a scientific reference.
@@ -685,15 +680,12 @@ impl Plot<crate::kind::Any> {
         bounds: Bounds,
         reference: f64,
     ) -> Plot<crate::kind::Forest> {
-        Self::new(
-            PlotInput::Forest {
-                estimate,
-                term,
-                bounds,
-                reference,
-            },
-            PlotKind::Forest,
-        )
+        Self::new(PlotInput::Forest {
+            estimate,
+            term,
+            bounds,
+            reference,
+        })
     }
 
     /// Construct a horizontal paired-endpoint dumbbell plot.
@@ -704,15 +696,12 @@ impl Plot<crate::kind::Any> {
         right: NumericValues,
         endpoints: DumbbellEndpoints,
     ) -> Plot<crate::kind::Dumbbell> {
-        Self::new(
-            PlotInput::Dumbbell {
-                category,
-                left,
-                right,
-                endpoints,
-            },
-            PlotKind::Dumbbell,
-        )
+        Self::new(PlotInput::Dumbbell {
+            category,
+            left,
+            right,
+            endpoints,
+        })
     }
 
     /// Construct a categorical heatmap.
@@ -722,19 +711,16 @@ impl Plot<crate::kind::Any> {
         y: CategoryValues,
         fill: NumericValues,
     ) -> Plot<crate::kind::Heatmap> {
-        Self::new(PlotInput::Heatmap { x, y, fill }, PlotKind::Heatmap)
+        Self::new(PlotInput::Heatmap { x, y, fill })
     }
 
     /// Construct a vertical bar plot.
     #[must_use]
     pub fn bar(category: CategoryValues, input: impl Into<BarInput>) -> Plot<crate::kind::Bar> {
-        Self::new(
-            PlotInput::Bar {
-                category,
-                input: input.into(),
-            },
-            PlotKind::Bar,
-        )
+        Self::new(PlotInput::Bar {
+            category,
+            input: input.into(),
+        })
     }
 
     /// Construct a horizontal bar plot.
@@ -743,13 +729,10 @@ impl Plot<crate::kind::Any> {
         category: CategoryValues,
         input: impl Into<BarInput>,
     ) -> Plot<crate::kind::HorizontalBar> {
-        Self::new(
-            PlotInput::HorizontalBar {
-                category,
-                input: input.into(),
-            },
-            PlotKind::HorizontalBar,
-        )
+        Self::new(PlotInput::HorizontalBar {
+            category,
+            input: input.into(),
+        })
     }
 
     /// Construct a stacked vertical bar plot.
@@ -759,14 +742,11 @@ impl Plot<crate::kind::Any> {
         value: NumericValues,
         series: CategoryValues,
     ) -> Plot<crate::kind::StackedBar> {
-        Self::new(
-            PlotInput::StackedBar {
-                category,
-                value,
-                series,
-            },
-            PlotKind::StackedBar,
-        )
+        Self::new(PlotInput::StackedBar {
+            category,
+            value,
+            series,
+        })
     }
 
     /// Construct a stacked horizontal bar plot.
@@ -776,68 +756,59 @@ impl Plot<crate::kind::Any> {
         value: NumericValues,
         series: CategoryValues,
     ) -> Plot<crate::kind::StackedHorizontalBar> {
-        Self::new(
-            PlotInput::StackedHorizontalBar {
-                category,
-                value,
-                series,
-            },
-            PlotKind::StackedHorizontalBar,
-        )
+        Self::new(PlotInput::StackedHorizontalBar {
+            category,
+            value,
+            series,
+        })
     }
 
     /// Construct a box-and-whisker plot.
     #[must_use]
     pub fn boxplot(category: CategoryValues, value: NumericValues) -> Plot<crate::kind::Boxplot> {
-        Self::new(PlotInput::Boxplot { category, value }, PlotKind::Boxplot)
+        Self::new(PlotInput::Boxplot { category, value })
     }
 
     /// Construct a violin plot.
     #[must_use]
     pub fn violin(category: CategoryValues, value: NumericValues) -> Plot<crate::kind::Violin> {
-        Self::new(PlotInput::Violin { category, value }, PlotKind::Violin)
+        Self::new(PlotInput::Violin { category, value })
     }
 
     /// Construct a raincloud plot.
     #[must_use]
     pub fn raincloud(input: RaincloudInput) -> Plot<crate::kind::Raincloud> {
-        Self::new(PlotInput::Raincloud { input }, PlotKind::Raincloud)
+        Self::new(PlotInput::Raincloud { input })
     }
 
     /// Construct a regression plot.
     #[must_use]
     pub fn regression(x: NumericValues, y: NumericValues) -> Plot<crate::kind::Regression> {
-        Self::new(PlotInput::Regression { x, y }, PlotKind::Regression)
+        Self::new(PlotInput::Regression { x, y })
     }
 
     /// Construct a marginal plot.
     #[must_use]
     pub fn marginal(x: NumericValues, y: NumericValues) -> Plot<crate::kind::Marginal> {
-        Self::new(PlotInput::Marginal { x, y }, PlotKind::Marginal)
+        Self::new(PlotInput::Marginal { x, y })
     }
 
     /// Construct a scatter matrix from ordered named numeric variables.
     #[must_use]
     pub fn matrix(variables: Vec<NumericValues>) -> Plot<crate::kind::Matrix> {
-        Self::new(
-            PlotInput::Matrix {
-                variables: crate::data::VariableValues::from_columns(variables),
-            },
-            PlotKind::Matrix,
-        )
+        Self::new(PlotInput::Matrix {
+            variables: crate::data::VariableValues::from_columns(variables),
+        })
     }
 
     /// Construct a categorical beeswarm with the theme's default point color.
     #[must_use]
     pub fn beeswarm(category: CategoryValues, value: NumericValues) -> Plot<crate::kind::Beeswarm> {
-        Self::new(
-            PlotInput::Beeswarm {
-                value,
-                category,
-                color: None,
-            },
-            PlotKind::Beeswarm,
-        )
+        Self::new(PlotInput::Beeswarm {
+            value,
+            category,
+            color: None,
+        })
     }
 
     /// Construct a beeswarm with aligned numeric colors or a complete fixed color.
@@ -847,14 +818,11 @@ impl Plot<crate::kind::Any> {
         value: NumericValues,
         color: impl Into<crate::scales::ColorSource>,
     ) -> Plot<crate::kind::Beeswarm> {
-        Self::new(
-            PlotInput::Beeswarm {
-                value,
-                category,
-                color: Some(color.into()),
-            },
-            PlotKind::Beeswarm,
-        )
+        Self::new(PlotInput::Beeswarm {
+            value,
+            category,
+            color: Some(color.into()),
+        })
     }
 
     /// Construct a cumulative signed-delta waterfall plot.
@@ -864,20 +832,17 @@ impl Plot<crate::kind::Any> {
         deltas: NumericValues,
         base: f64,
     ) -> Plot<crate::kind::Waterfall> {
-        Self::new(
-            PlotInput::Waterfall {
-                labels,
-                deltas,
-                base,
-            },
-            PlotKind::Waterfall,
-        )
+        Self::new(PlotInput::Waterfall {
+            labels,
+            deltas,
+            base,
+        })
     }
 
     /// Construct a blank authorable 2D drawing area with zero default axes (`01`).
     #[must_use]
     pub fn drawing() -> Plot<crate::kind::Drawing> {
-        Self::new(PlotInput::Drawing, PlotKind::Drawing)
+        Self::new(PlotInput::Drawing)
     }
 }
 
@@ -1025,7 +990,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         content: impl Into<crate::elements::ElementSnapshot>,
     ) -> crate::Result<Self> {
         let content = content.into();
-        if self.description.kind() == crate::plots::PlotKind::Line {
+        if self.description.kind() == PlotKind::Line {
             if let crate::elements::ElementSnapshot::Layer(crate::elements::Layer {
                 declaration: crate::elements::LayerDeclaration::Points(snapshot),
                 ..

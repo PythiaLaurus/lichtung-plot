@@ -122,6 +122,11 @@ data-dependent restrictions. An already faceted Plot cannot be embedded in Canva
 `crates/lichtung-plot/src/kind.rs` owns the closed capability sets; no erased
 fallback expands them. `Plot::into_drawing` (Python `as_drawing()`) retains the
 primary scientific layer while enabling direct authored layers and editing.
+An erased Rust plot can recover an exact marker with
+`try_into_family::<K>()` only when its actual `PlotKind` matches
+`K::KIND`. This moves the same description, including bindings and element
+identities, without preparing the plot or running callbacks. Enabling
+Drawing edits on a scientific plot does not change that check.
 
 ## Ownership And Preparation
 

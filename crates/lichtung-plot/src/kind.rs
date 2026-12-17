@@ -20,7 +20,10 @@ pub trait Marker: sealed::Sealed + Clone {}
 ///
 /// This trait is sealed. It is implemented by every concrete plot-family marker
 /// and is deliberately not implemented by [`Any`].
-pub trait ExactFamily: Marker {}
+pub trait ExactFamily: Marker {
+    /// Semantic family selected by this marker's constructors.
+    const KIND: crate::plots::PlotKind;
+}
 
 /// The erased plot-family marker used by heterogeneous storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -46,7 +49,9 @@ macro_rules! markers {
                 }
             }
             impl Marker for $name {}
-            impl ExactFamily for $name {}
+            impl ExactFamily for $name {
+                const KIND: crate::plots::PlotKind = crate::plots::PlotKind::$name;
+            }
         )+
     };
 }
