@@ -1375,6 +1375,10 @@ text-owner and significance-placement declarations are rejected before data
 resolution. Static alpha mapping declarations likewise validate their domains,
 coefficients and complete tables before reading bound observation values.
 
+`plot.facet.axes` and `faceted.axes` accept `"all"` (default), `"outer_labels"`
+or `"outer"` for primary tick display. Recompute the outer panels from the
+occupied grid after rebinding and ordering.
+
 ### Derived panel themes
 
 Rust core, ndarray and Polars expose `theme_in` and `get_theme_in` on the

@@ -224,7 +224,7 @@ fn track_pixels(quanta: i64) -> f64 {
 fn assigned_columns<'a>(
     prepared: &HeatmapData,
     levels: [&[String]; 2],
-    label_count: usize,
+    labels_visible: bool,
     label: impl Fn(usize) -> &'a str,
     selection: &crate::coordinates::CategoryLabelSelection,
     panel: PixelRect,
@@ -237,15 +237,17 @@ fn assigned_columns<'a>(
 
     let count = levels[0].len();
     let cell = intrinsic_cell_ink(prepared, levels, theme)?;
-    let label_pitch = if selection.is_all() {
+    let label_pitch = if !labels_visible || selection.is_all() {
         0.0
     } else {
         crate::layout::category_label_span(selection, count, |index| {
             column_label_hard(prepared, label(index), theme)
         })? / count as f64
     };
-    let mut hard = crate::data::source::collect_source((0..label_count).map(|index| {
-        let text = if selection.is_all() {
+    let mut hard = crate::data::source::collect_source((0..count).map(|index| {
+        let text = if !labels_visible {
+            0.
+        } else if selection.is_all() {
             column_label_hard(prepared, label(index), theme)?
         } else {
             label_pitch
@@ -721,7 +723,7 @@ pub(crate) fn natural_body_height(
     let columns = assigned_columns(
         marks,
         levels,
-        labels.ticks.len(),
+        crate::orchestrator::registration::axis_tick_labels_visible(registered, 0),
         |index| &labels.ticks[index].label,
         &axes
             .axis(registered.expect("prepared Heatmap occurrence").source, 0)
@@ -971,11 +973,13 @@ pub(crate) fn heatmap_minima(
         .ok_or_else(|| Error::Render("Heatmap y intrinsic labels missing".into()))?;
     let (x_labels, y_labels) = (&x_labels.ticks, &y_labels.ticks);
     for (index, label) in x_labels.iter().enumerate().filter(|(index, _)| {
-        axes.axis(source, 0)
-            .authored()
-            .expect("coordinate authored intent")
-            .category_labels
-            .includes(*index, x_labels.len())
+        input.registered.policy.axis_text.tick_labels[0]
+            && axes
+                .axis(source, 0)
+                .authored()
+                .expect("coordinate authored intent")
+                .category_labels
+                .includes(*index, x_labels.len())
     }) {
         column_hard[index] =
             column_hard[index].max(column_label_hard(prepared, &label.label, theme)?);
@@ -1296,7 +1300,7 @@ pub(crate) fn measure(
         let assigned = assigned_columns(
             prepared,
             levels,
-            x_labels.len(),
+            context.registered.policy.axis_text.tick_labels[0],
             |index| &x_labels[index],
             &chart.x_axis_spec().category_labels,
             panel,
@@ -1405,7 +1409,7 @@ pub(crate) fn measure(
                 ticks: x_ticks,
                 minor_ticks: Vec::new(),
                 minor_numeric: None,
-                tick_labels_visible: true,
+                tick_labels_visible: context.registered.policy.axis_text.tick_labels[0],
                 category_labels: axes
                     .axis(context.registered.source, 0)
                     .authored()
@@ -1515,7 +1519,7 @@ pub(crate) fn measure(
         context.semantic_inputs(crate::orchestrator::assignment::AxisPairScope::Pair)?,
         [None, None],
         context.registered.policy.replace_default_grid,
-        || crate::layout::CoordinateLayoutInputs::new(theme),
+        || crate::layout::CoordinateLayoutInputs::for_panel(theme, context.registered),
     )?);
 
     let texts = payload

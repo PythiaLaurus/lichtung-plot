@@ -100,6 +100,7 @@ pub struct Faceted {
 /// The layout solver uses physical slots. Only occupied slots are addressable.
 #[derive(Clone, Default)]
 pub(super) struct FacetPositions {
+    pub(super) axes: crate::layout::FacetAxes,
     pub(super) slots: HashMap<Arc<FacetCell>, usize>,
     pub(super) cells: Vec<Arc<super::strip::FacetSlot>>,
     // Acquisition ordinal -> occupied slot. Sparse row-major order alone
@@ -342,15 +343,25 @@ impl TryFrom<&Faceted> for PanelContent {
 }
 
 impl Faceted {
+    /// Control primary tick marks and labels without changing shared domains.
+    #[must_use]
+    pub fn facet_axes(mut self, axes: crate::layout::FacetAxes) -> Self {
+        let placements = Arc::make_mut(&mut self.canvas.placements);
+        Arc::make_mut(placements.facets.as_mut().expect("facet root")).axes = axes;
+        self
+    }
+
+    /// Current primary tick display policy.
+    pub fn get_facet_axes(&self) -> crate::layout::FacetAxes {
+        self.positions().axes
+    }
+
     /// Share only the selected raw domains. Child formatting and direction remain local.
     pub fn facet_scales(mut self, scales: FacetScales) -> Result<Self> {
         self.scales = scales;
         self.canvas.clear_range_groups_in_place();
-        for (axis, free) in [
-            (AxisRef::X, FacetScales::FreeX),
-            (AxisRef::Y, FacetScales::FreeY),
-        ] {
-            if scales != FacetScales::Free && scales != free {
+        for (axis, shared) in [AxisRef::X, AxisRef::Y].into_iter().zip(scales.shared()) {
+            if shared {
                 let placements = Arc::clone(&self.canvas.placements);
                 let paths = (0..placements.grid_len()).map(|i| placements.owner_path(i));
                 self.canvas

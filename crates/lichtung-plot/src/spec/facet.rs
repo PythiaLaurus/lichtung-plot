@@ -22,6 +22,29 @@ pub enum FacetScales {
     Free,
 }
 
+impl FacetScales {
+    pub(crate) const fn shared(self) -> [bool; 2] {
+        [
+            matches!(self, Self::Fixed | Self::FreeY),
+            matches!(self, Self::Fixed | Self::FreeX),
+        ]
+    }
+}
+
+/// Primary tick display on a facet grid, independent of scientific sharing.
+/// Outer means the bottommost occupied panel in a column for x, and the
+/// leftmost occupied panel in a row for y.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FacetAxes {
+    /// Draw ticks and labels on every panel.
+    #[default]
+    All,
+    /// Draw ticks everywhere, but label only outer axes.
+    OuterLabels,
+    /// Draw both ticks and labels only on outer axes.
+    Outer,
+}
+
 /// Track sizing for a row-partitioned plot, independent of axis sharing.
 ///
 /// Span modes divide the available data tracks proportionally, subject to
@@ -62,6 +85,7 @@ pub struct FacetSpec {
     column_order: Option<Arc<FacetOrder>>,
     scales: FacetScales,
     space: FacetSpace,
+    axes: FacetAxes,
 }
 
 #[derive(Debug, Clone)]
@@ -96,6 +120,7 @@ impl FacetSpec {
             column_order: None,
             scales: FacetScales::Fixed,
             space: FacetSpace::Equal,
+            axes: FacetAxes::All,
         }
     }
 
@@ -186,6 +211,18 @@ impl FacetSpec {
     /// Current track sizing policy, initially [`FacetSpace::Equal`].
     pub const fn get_space(&self) -> FacetSpace {
         self.space
+    }
+
+    /// Choose which primary tick marks and labels appear on inner panels.
+    #[must_use]
+    pub const fn axes(mut self, axes: FacetAxes) -> Self {
+        self.axes = axes;
+        self
+    }
+
+    /// Current primary tick display policy.
+    pub const fn get_axes(&self) -> FacetAxes {
+        self.axes
     }
 
     /// Configure whether facet panels share numeric axes.

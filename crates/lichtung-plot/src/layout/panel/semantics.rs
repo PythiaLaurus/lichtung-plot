@@ -150,6 +150,7 @@ pub(crate) fn range_policies(kind: PlotKind) -> [RangePolicy; 2] {
 /// T5a supplies typography and preferred aspect; mark/density inputs belong to T5c.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CoordinateLayoutInputs {
+    pub(crate) tick_marks: [bool; 2],
     tick_layouts: [Option<crate::text::TextLayout>; 2],
     pub(crate) axes: crate::theme::AxisTheme,
     pub(crate) tick_label: crate::theme::TextTheme,
@@ -159,6 +160,15 @@ pub(crate) struct CoordinateLayoutInputs {
 }
 
 impl CoordinateLayoutInputs {
+    pub(crate) fn for_panel(
+        theme: &crate::theme::ResolvedTheme,
+        registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    ) -> crate::Result<Self> {
+        let mut result = Self::new(theme)?;
+        result.tick_marks = registered.policy.tick_marks;
+        Ok(result)
+    }
+
     pub(crate) fn new(theme: &crate::theme::ResolvedTheme) -> Result<Self, crate::Error> {
         let retain = |source: &crate::theme::TextTheme| -> Result<_, crate::Error> {
             let stack = source
@@ -174,6 +184,7 @@ impl CoordinateLayoutInputs {
             )
         };
         Ok(Self {
+            tick_marks: [true; 2],
             axes: theme.axes.clone(),
             tick_layouts: theme.text_layouts.ticks.clone(),
             tick_label: retain(&theme.typography.axes.tick_label)?,
@@ -197,6 +208,9 @@ impl CoordinateLayoutInputs {
         &self,
         round: &mut crate::layout::kernel::FeedbackRound,
     ) -> Result<(), crate::Error> {
+        for visible in self.tick_marks {
+            round.observe_count(usize::from(visible))?;
+        }
         self.axes.observe_feedback(round)?;
         for layout in &self.tick_layouts {
             round.observe_text_layout(layout.as_ref())?;

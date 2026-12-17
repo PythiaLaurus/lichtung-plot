@@ -376,3 +376,52 @@ fn selected_paths_reject_a_missing_cross_even_when_both_keys_survive() -> Result
         .contains("no actual panel"));
     Ok(())
 }
+
+#[test]
+fn outer_tick_labels_follow_the_occupied_edges_after_reordering() -> Result<()> {
+    use lichtung_plot::layout::{FacetAxes, FacetLayout};
+    let plot = Plot::scatter(N::new("x", [1., 3.]), N::new("y", [3., 1.]))
+        .x_ticks(vec![(2., Text::new("middle x"))])
+        .y_ticks(vec![(2., Text::new("middle y"))]);
+    let series = Plot::facet_series(
+        [
+            (("S", "A"), &plot),
+            (("N", "B"), &plot),
+            (("N", "A"), &plot),
+        ],
+        FacetLayout::grid(),
+    )?
+    .facet_axes(FacetAxes::OuterLabels)
+    .row_order(["N", "S"])?
+    .size(960, 840);
+    let check = |out: &lichtung_plot::Output| -> Result<()> {
+        for (key, x, y) in [
+            (("N", "A"), false, true),
+            (("N", "B"), true, false),
+            (("S", "A"), true, true),
+        ] {
+            let panel = PanelPath::root().facet(key);
+            for (axis, visible) in [(AxisRef::X, x), (AxisRef::Y, y)] {
+                let m = out.text_metrics_in(&panel, TextTarget::tick_label(axis, 0))?;
+                assert_eq!(!m.is_hidden(), visible, "{key:?}");
+            }
+        }
+        Ok(())
+    };
+    check(&series.render()?)?;
+    let split = FacetSpec::grid(
+        C::new("r", ["S", "S", "N", "N", "N", "N"])?,
+        C::new("c", ["A", "A", "B", "B", "A", "A"])?,
+    )?
+    .row_order(["N", "S"])?
+    .axes(FacetAxes::Outer);
+    let partition = Plot::scatter(
+        N::new("x", [1., 3., 1., 3., 1., 3.]),
+        N::new("y", [3., 1., 3., 1., 3., 1.]),
+    )
+    .x_ticks(vec![(2., Text::new("middle x"))])
+    .y_ticks(vec![(2., Text::new("middle y"))])
+    .facet(split)
+    .size(960, 840);
+    check(&partition.render()?)
+}
