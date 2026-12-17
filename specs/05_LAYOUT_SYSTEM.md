@@ -2843,7 +2843,16 @@ track allocation (including a spanning anchor's interior gaps) or the resolved
 free `LayoutRect` inside the current parent content box. Solve X in common
 layout coordinates before measuring height at the assigned width. Solve Y
 inside the assigned rows and free intervals, including wrapped text's hard
-height at the solved width. Each result is a positive subinterval of its
+height at the solved width. For a native `BadgeLayout` tree whose child
+sizes at that width are independent of the height limit, the measured flow
+height is also a floor: the height constraint can reject a row but cannot
+rearrange it. This proof does not extend through arbitrary `ComponentLayout`
+callbacks or height-fitting text. Their preferred heights are not hard
+bounds; allocation alignment must not probe user callbacks for hypothetical
+heights. Final selection validates the actual constraints and retains the
+normal per-occurrence plan cache.
+
+Each result is a positive subinterval of its
 original allocation, subject to that owner's hard minimum. The declaration
 and grid cells stay intact. Normal child fit rules still apply; alignment
 does not introduce scaling. The resulting box drives child layout, nested origins,

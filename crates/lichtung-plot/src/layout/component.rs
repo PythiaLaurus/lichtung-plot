@@ -923,12 +923,21 @@ impl ComponentLayout for BadgeLayout {
     }
 }
 
+// Keep native layout identity inside the erased handle. A user callback
+// with identical intrinsic requirements need not follow the same flow.
+trait StoredLayout: ComponentLayout + std::any::Any {}
+impl<L: ComponentLayout> StoredLayout for L {}
+
 #[derive(Clone)]
-pub(crate) struct SharedComponentLayout(Arc<dyn ComponentLayout>);
+pub(crate) struct SharedComponentLayout(Arc<dyn StoredLayout>);
 
 impl SharedComponentLayout {
     pub(crate) fn new(layout: impl ComponentLayout) -> Self {
         Self(Arc::new(layout))
+    }
+
+    pub(crate) fn is_native_flow(&self) -> bool {
+        (self.0.as_ref() as &dyn std::any::Any).is::<BadgeLayout>()
     }
 
     pub(crate) fn layout(&self) -> &dyn ComponentLayout {

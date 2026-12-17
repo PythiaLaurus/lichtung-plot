@@ -394,6 +394,46 @@ fn responsive_badge_wraps_and_reports_real_hard_minimum() -> lichtung_plot::Resu
     Ok(())
 }
 
+#[test]
+fn allocated_center_keeps_a_flow_wrapped_at_the_aligned_width() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        layout::{BadgeLayout, LayoutRect, RectRef, TrackSize},
+        AlignmentEdges, AlignmentOptions,
+    };
+    let flow = Element::group([red(0., 0.)?, Element::rect(0., 0., 28., 8.)?.no_stroke()])
+        .layout(BadgeLayout)?;
+    let key = Element::rect(0., 0., 5., 4.)?.no_stroke();
+    let page = Canvas::grid(1, 1)?
+        .theme(flat_theme()?)
+        .size(180, 200)
+        .row_track(0, TrackSize::fixed(100.)?)?
+        .panel(0, 0, flow)?
+        .name_panel(0, 0, "flow")?
+        .panel_at(&key, ("column", LayoutRect::pixels(10., 120., 28., 40.)?))?
+        .panel_at(&key, ("key", LayoutRect::pixels(90., 86., 24., 104.)?))?
+        .align_with(
+            AxisRef::X,
+            ["flow", "column"],
+            AlignmentOptions::allocated(AlignmentEdges::Both),
+        )?
+        .align_with(
+            AxisRef::Y,
+            ["flow", "key"],
+            AlignmentOptions::allocated(AlignmentEdges::Center),
+        )?;
+    let report = page.layout_report()?;
+    let flow = report.rect(&RectRef::panel("flow"))?;
+    let key = report.rect(&RectRef::panel("key"))?;
+    assert_px(flow.width(), 28.);
+    assert_px(flow.height(), 20.);
+    assert_px(
+        flow.top() + flow.height() / 2.,
+        key.top() + key.height() / 2.,
+    );
+    Ok(())
+}
+
 type PlanSlot = Arc<Mutex<Option<ComponentPlan>>>;
 #[derive(Default)]
 struct ProbeLayout {

@@ -556,6 +556,7 @@ pub(crate) struct ResponsivePanel {
     children: Vec<ResponsiveChild>,
     viewport: Option<Rect>,
     cache: RefCell<Vec<ComponentCacheEntry>>,
+    rigid_at_width: bool,
 }
 
 impl Drop for ResponsivePanel {
@@ -1296,7 +1297,26 @@ fn prepare_responsive_panel(
             requirements =
                 Requirements::new((vp.width(), vp.height()), (vp.width(), vp.height()), false)?;
         }
+        // Native flow uses height only to reject overflow. That remains true
+        // through nested flows iff every child is height-independent too.
+        // A custom layout's width_dependent flag describes a preference,
+        // not this stronger property.
+        let rigid_at_width = finished.layout.is_native_flow()
+            && finished.child_data.iter().all(|child| match &child.kind {
+                ResponsiveChildKind::Static => true,
+                ResponsiveChildKind::Group(group) => group.panel.rigid_at_width,
+                ResponsiveChildKind::Text(text) => {
+                    let ElementKind::Text { text } = &text.element.kind else {
+                        return false;
+                    };
+                    text.appearance(&request.typography.axes.tick_label)
+                        .layout
+                        .and_then(crate::text::TextLayout::get_fit)
+                        .is_none()
+                }
+            });
         let panel = ResponsivePanel {
+            rigid_at_width,
             host_id: InstanceId::new(),
             layout: finished.layout,
             requirements,
@@ -1582,6 +1602,28 @@ impl ElementPanelIntrinsics {
             ops.clear();
         }
         Ok(logical_size)
+    }
+
+    /// A flow with a height-independent child tree has a unique measured
+    /// height at this width. Use the operation's actual plan cache; never
+    /// probe a user callback or equate an intrinsic preference with a floor.
+    pub(super) fn height_floor(
+        &self,
+        width: f64,
+        scope: &FitScope,
+        request: &TextRequestContext<'_, '_>,
+    ) -> Result<Option<f64>> {
+        let Self::Responsive(panel) = self else {
+            return Ok(None);
+        };
+        if !panel.rigid_at_width || panel.viewport.is_some() {
+            return Ok(None);
+        }
+        let constraints = Constraints::new(0.0, Some(width), 0.0, None)?;
+        match panel.measure(constraints, scope, request)? {
+            FitOutcome::Measured(plan) => Ok(Some(plan.size().1)),
+            FitOutcome::Miss(failure) => Err(failure.into_error()),
+        }
     }
 
     pub(crate) fn natural_height(

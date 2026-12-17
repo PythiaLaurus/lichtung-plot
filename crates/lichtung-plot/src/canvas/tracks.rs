@@ -879,6 +879,24 @@ fn empty_canvas_owner(
     }
 }
 
+fn measured_height_floor(
+    root: CanvasScope<'_, '_>,
+    index: usize,
+    width: f64,
+    request: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<f64, Error> {
+    if let Some(text) = root.canvas().placements.text(index) {
+        return super::text_panel::hard_height(text.as_ref(), width, request);
+    }
+    if let Some(super::PanelIntrinsics::Element(element)) = root.canvas_panels()[index].as_ref() {
+        let scope = FitScope::new(&root.owner_container_address(index)?, 0);
+        return Ok(element
+            .height_floor(width, &scope, request)?
+            .unwrap_or_default());
+    }
+    Ok(0.0)
+}
+
 fn owner_hard_minimum(
     placements: &super::placement::Placements,
     root: CanvasScope<'_, '_>,
@@ -1815,16 +1833,8 @@ impl CanvasGridAssignment {
             } else {
                 self.owner_minima[index].map_or(0.0, |(_, h)| h)
             };
-            // A wrapped paragraph can require more than its intrinsic
-            // single-line floor, even when the root has a fixed height.
-            let mut hard = required(minimum)?;
-            if let Some(text) = root.canvas().placements.text(index) {
-                hard = hard.max(required(super::text_panel::hard_height(
-                    text.as_ref(),
-                    rect.width(),
-                    request,
-                )?)?);
-            }
+            let hard =
+                required(minimum.max(measured_height_floor(root, index, rect.width(), request)?))?;
             Ok((
                 nearest_spatial_quanta(rect.y0)?,
                 nearest_spatial_quanta(rect.y1)?,
