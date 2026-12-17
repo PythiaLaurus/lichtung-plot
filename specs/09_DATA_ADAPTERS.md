@@ -553,6 +553,15 @@ selection, invokes the callable on each actual member once in display
 order, and commits only if every result succeeds and the receiver is still
 current. A Python failure propagates the original exception object.
 
+Python `data.PanelDraw.recipe(recipe, bind={"data": data.PanelRole.DATA})`
+snapshots a Full Plot. Resolve the effective binding chain against the
+supplied table, capturing only the selected vectors. Rebase positional
+addresses on the projected columns while preserving the original external
+selectors. The child cannot fall back to a file. `X`, `Y` and `VALUE` require
+actual parent roles. On a restored root, use only declared inputs and
+explicit new vectors. Mapped dimensions and explicit category fields
+retain typed raw keys, including integer and Boolean levels, on rebuild.
+
 `data::PanelDraw::function(f)` retains the direct function declaration when no
 extra input is required. A draw declaration may also attach independent named
 fields with chained `numeric(alias, NumericValues)`, `category(alias,

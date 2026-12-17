@@ -995,12 +995,18 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
 
     import pandas as pd
     from lichtung_plot import facet_map
-    from lichtung_plot.data import PanelDraw
+    from lichtung_plot.data import PanelDraw, PanelRole
     from lichtung_plot.layout import FacetVars
 
     fields = FacetVars.nested("region", "site")
     draw = PanelDraw.function(lambda s: line, numeric={"m": "mass"})
-    mapped = facet_map(pd.DataFrame(), row=fields, column="season", draw=draw)
+    recipe = line.get_recipe()
+    native = PanelDraw.recipe(recipe, bind={"data": PanelRole.DATA})
+    assert_type(native, PanelDraw)
+    PanelDraw.recipe(recipe, bind={"data": "data"})  # type: ignore[dict-item]
+    mapped = facet_map(pd.DataFrame(), row=fields, column="season", draw=native)
+    assert_type(mapped.facet_margins(over=["season"], draw=native), Faceted)
+    assert_type(mapped.map_facets(native, target="all"), Faceted)
     assert_type(mapped.facet_shrink(True), Faceted)
     assert_type(mapped.get_facet_shrink(), bool | None)
     assert_type(mapped.source_rows("id").facet_margins(over=["site"]), Faceted)

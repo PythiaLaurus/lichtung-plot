@@ -20,6 +20,8 @@ from ._native import (
     DataComponentInfo,
     DataValue,
     PanelData,
+    Recipe as _Recipe,
+    _PanelRecipe,
     MemberAddress,
     ComponentPathPart,
     SourceMembers,
@@ -422,12 +424,37 @@ class Wide(_Generic[_V_co]):
         return Wide("columns", None)
 
 
+class PanelRole(_Enum):
+    """Source supplied to one named binding of a panel recipe."""
+
+    X = "x"
+    Y = "y"
+    VALUE = "value"
+    DATA = "data"
+
+
 @_dataclass(frozen=True, slots=True, eq=False)
 class PanelDraw:
-    """A function and the only named input columns it may read in each panel."""
+    """A native recipe or a function over explicitly projected panel fields."""
 
-    _function: _Callable[[PanelData], _Plot]
+    _draw: _Callable[[PanelData], _Plot] | _PanelRecipe
     _fields: tuple[tuple[str, str, object], ...]
+
+    @staticmethod
+    def recipe(recipe: _Recipe, *, bind: _Mapping[str, PanelRole]) -> PanelDraw:
+        """Snapshot a Full Plot and map its bindings to actual panel sources.
+
+        DATA selects only the columns required by the recipe. X, Y and VALUE
+        require positional roles supplied by the parent, not column names.
+        """
+        if not isinstance(bind, _Mapping):
+            raise TypeError("bind must map recipe binding names to PanelRole")
+        bindings = []
+        for name, role in bind.items():
+            if not isinstance(name, str) or type(role) is not PanelRole:
+                raise TypeError("bind must map recipe binding names to PanelRole")
+            bindings.append((name, role.value))
+        return PanelDraw(_PanelRecipe(recipe, bindings), ())
 
     @staticmethod
     def function(
@@ -451,6 +478,7 @@ class PanelDraw:
 
 __all__ = [
     "PanelDraw",
+    "PanelRole",
     "NumericValues",
     "DataRoleRef",
     "GroupKey",

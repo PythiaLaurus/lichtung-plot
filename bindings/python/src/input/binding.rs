@@ -33,6 +33,17 @@ pub(super) struct Selected {
     discovered: Vec<(usize, DataType)>,
 }
 
+impl Selected {
+    pub(super) fn column(index: usize, selector: BindingSelector) -> Self {
+        Self {
+            indices: vec![index],
+            collection: false,
+            selector,
+            discovered: Vec::new(),
+        }
+    }
+}
+
 /// This finite enum is call-local container dispatch, not a retained source model.
 pub(super) enum Source<'py> {
     Numpy {

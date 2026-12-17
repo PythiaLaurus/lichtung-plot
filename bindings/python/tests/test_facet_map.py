@@ -76,3 +76,55 @@ def test_factory_cycle_is_collectible_while_generated_plot_survives():
     gc.collect()
     assert owner() is None and factory() is None
     assert tuple(child.data(DataRole.Y)) == (2.,)
+
+
+def test_recipe_overlay_does_not_steal_python_factory_on_row_rebind(tmp_path):
+    from lichtung_plot.data import PanelRole
+    from lichtung_plot.recipe import Recipe
+
+    path = tmp_path / "pair.toml"
+    path.write_text(
+        'recipe_version="0.5.0"\n[bindings.data]\npath="missing.csv"\n'
+        '[bindings.pair]\nbinding="data"\nkeys=["unused","v"]\n'
+        '[plot]\nkind="scatter"\n'
+        'input.xy={binding="data",x="t",y={binding="pair",index=-1}}\n'
+    )
+    recipe = Recipe.read(path)
+    draw = PanelDraw.recipe(recipe, bind={"data": PanelRole.DATA})
+    recipe.rename_binding("data", "changed")
+    table = pd.DataFrame(dict(g=[1, 2, 1], unused=[object()] * 3,
+                              t=[1., 2., 3.], v=[4., 5., 6.]))
+    root = lp.facet_map(table, row="g", draw=draw)
+    a = PanelPath.root().facet(1)
+    # The outer recipe must take integer keys from the new table; the
+    # original unselected object column is not a projected dependency.
+    changed = table.drop(columns="unused").assign(g=[2, 1, 1])
+    rebuilt = root.get_recipe().build({"data": changed})
+    assert tuple(rebuilt.get_panel(a).data(DataRole.Y)) == (5., 6.)
+    calls = []
+
+    def overlay(panel):
+        calls.append(panel.source_rows)
+        assert not panel.data
+        return lp.scatter(x=[1.], y=[2.])
+
+    ref = weakref.ref(overlay)
+    root.map_facets(overlay, target=a, mode="overlay")
+    root.map_facets(draw, target=a, mode="overlay")
+    del overlay
+    table["v"] = -1.
+    root.source_rows([10, 11, 12])
+    root.remove_elements(root.elements(panel=a)[-1])
+    gc.collect()
+    assert ref() is not None
+    root.source_rows([20, 21, 22])
+    child = root.get_panel(a)
+    y = child.data(DataRole.Y)
+    assert y.info.selector.key == "v"
+    assert y.info.source.same_source(child.data(DataRole.X).info.source)
+    assert tuple(y) == (4., 6.) and y.source_rows == (20, 22)
+    assert y.numeric().source_slot(1) == 2
+    assert calls == [None, (10, 12), (20, 22)]
+    root.map_facets(draw, target=a)
+    gc.collect()
+    assert ref() is None

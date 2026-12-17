@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use lichtung_plot::{
-    data::{BindingSelector, BindingSlice, ExactInteger, RawKey},
+    data::{BindingSelector, BindingSlice, ExactInteger, PanelDraw, PanelRole, RawKey},
     recipe::{
         BindingInfo, BindingRequirement, BindingSource, Bindings, OutputDeclaration, Recipe,
         RecipeFigure, RecipeWarning, RunAction, RunOptions, RunResult,
@@ -193,6 +193,32 @@ impl PyRecipeIssue {
 #[derive(Clone)]
 pub(crate) struct PyRecipe {
     pub(crate) native: Recipe,
+}
+
+/// Immutable draw snapshot: no Python callable, reader or live Recipe handle.
+#[pyclass(name = "_PanelRecipe", frozen, skip_from_py_object)]
+pub(crate) struct PyPanelRecipe {
+    pub(crate) draw: PanelDraw,
+}
+
+#[pymethods]
+impl PyPanelRecipe {
+    #[new]
+    fn new(recipe: &PyRecipe, bindings: Vec<(String, String)>) -> PyResult<Self> {
+        let mut draw = PanelDraw::recipe(&recipe.native);
+        for (name, role) in bindings {
+            let role = match role.as_str() {
+                "x" => PanelRole::X,
+                "y" => PanelRole::Y,
+                "value" => PanelRole::Value,
+                "data" => PanelRole::Data,
+                _ => return Err(PyTypeError::new_err("expected PanelRole")),
+            };
+            draw = draw.bind(name, role).map_err(crate::native_error)?;
+        }
+        draw.recipe_requirements().map_err(crate::native_error)?;
+        Ok(Self { draw })
+    }
 }
 
 impl PyRecipe {
@@ -1179,6 +1205,7 @@ fn source(
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRecipe>()?;
+    module.add_class::<PyPanelRecipe>()?;
     module.add_class::<PyBindingInfo>()?;
     module.add_class::<PyBindingRequirement>()?;
     module.add_class::<PyBindingSource>()?;

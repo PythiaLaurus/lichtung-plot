@@ -1,11 +1,13 @@
 //! Internal mother-table capture bridge for Python panel bindings.
 
+mod recipe;
+
 use std::collections::{HashMap, HashSet};
 
 use lichtung_plot::{
     data::{
         CapturedValue, DataSourceInfo, DataSourceRef, ExactInteger, IntegerValues, KeyValues,
-        PanelInputs, RawKey, RawKeyValues, SourceRows,
+        PanelDraw, PanelInputs, RawKey, RawKeyValues, SourceRows,
     },
     BooleanValues, CategoryValues, NumericValues,
 };
@@ -32,6 +34,7 @@ pub(crate) fn capture(
     rows: &Bound<'_, PyTuple>,
     columns: &Bound<'_, PyTuple>,
     fields: &Bound<'_, PyAny>,
+    draw: &mut PanelDraw,
 ) -> PyResult<Captured> {
     let source = Source::new(data)?;
     source.verify()?;
@@ -47,7 +50,7 @@ pub(crate) fn capture(
         &mut roots,
         &mut aliases,
     )?;
-    let inputs = capture_fields(Some(&source), fields, &mut roots, &mut aliases)?;
+    let inputs = capture_fields(Some(&source), fields, draw, &mut roots, &mut aliases)?;
     source.verify()?;
     Ok(Captured {
         roots,
@@ -61,6 +64,7 @@ pub(crate) fn capture(
 pub(crate) fn fields(
     base: &InputRoots,
     fields: &Bound<'_, PyAny>,
+    draw: &mut PanelDraw,
 ) -> PyResult<(InputRoots, PanelInputs)> {
     let py = fields.py();
     let mut staged = base.stage(py)?;
@@ -68,7 +72,7 @@ pub(crate) fn fields(
     if let Some(source) = &source {
         source.verify()?;
     }
-    let inputs = capture_fields(source.as_ref(), fields, &mut staged, &mut Vec::new())?;
+    let inputs = capture_fields(source.as_ref(), fields, draw, &mut staged, &mut Vec::new())?;
     if let Some(source) = &source {
         source.verify()?;
     }
@@ -185,12 +189,26 @@ fn capture_axis(
 fn capture_fields(
     source: Option<&Source<'_>>,
     fields: &Bound<'_, PyAny>,
+    draw: &mut PanelDraw,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<PanelInputs> {
     let entries = fields.cast::<PyTuple>().map_err(|_| {
         PyTypeError::new_err("fields must be a tuple of (kind, alias, selector) entries")
     })?;
+    if draw.get_recipe().is_some() {
+        if !entries.is_empty() {
+            return Err(PyTypeError::new_err(
+                "recipe fields come from its binding requirements",
+            ));
+        }
+        // A restored map can only use its declared mother roles and columns.
+        // The native bind checks those against the actual requirements.
+        return match source {
+            Some(source) => recipe::capture(source, fields.py(), draw, roots, aliases),
+            None => Ok(PanelInputs::new()),
+        };
+    }
     let mut inputs =
         source.map_or_else(PanelInputs::new, |s| PanelInputs::observations(s.shape().0));
     let mut seen = HashSet::new();
@@ -342,16 +360,7 @@ fn capture_id(
                 "{role} requires one variable, not a collection"
             )));
         }
-        let index = selected.indices[0];
-        let scratch = source.numpy_column(index, Role::Ids)?;
-        let (names, origin) = source.capture_selection(&selected, roots, aliases)?;
-        let name = origin.field(0).map_or_else(
-            || names.first().cloned().unwrap_or_else(|| alias.to_owned()),
-            |(_, name)| name,
-        );
-        let value = integer_values_from_scratch(&name, &scratch, role)?;
-        let field = origin.field(0);
-        return value.retain(origin, 1, field).map_err(crate::native_error);
+        return id_from_selection(source, &selected, alias, role, roots, aliases);
     }
     if super::native_sequence(value) {
         let cells = super::entries(value, role)?;
@@ -414,6 +423,26 @@ fn capture_id(
     }?;
     let field = origin.field(0);
     values.retain(origin, 1, field).map_err(crate::native_error)
+}
+
+fn id_from_selection(
+    source: &Source<'_>,
+    selected: &binding::Selected,
+    alias: &str,
+    role: &str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<IntegerValues> {
+    let index = selected.indices[0];
+    let scratch = source.numpy_column(index, Role::Ids)?;
+    let (names, origin) = source.capture_selection(selected, roots, aliases)?;
+    let name = origin.field(0).map_or_else(
+        || names.first().cloned().unwrap_or_else(|| alias.to_owned()),
+        |(_, name)| name,
+    );
+    let value = integer_values_from_scratch(&name, &scratch, role)?;
+    let field = origin.field(0);
+    value.retain(origin, 1, field).map_err(crate::native_error)
 }
 
 fn integer_values_from_scratch(

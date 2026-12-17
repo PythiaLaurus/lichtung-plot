@@ -145,6 +145,13 @@ page.source_rows("id").facet_margins(over=["site"])
 只合并点名的维度，默认 `"nested"` 同时合并其内层维度。`facet_shrink(False)` 将相同科学量
 的原始测量值纳入位置域训练。函数画法仅在当前进程内使用。
 
+要保存画法，可将完整 Plot 配方交给 `PanelDraw.recipe`。例如 `pair.toml`
+从名为 `data` 的绑定中选择 `time` 和 `mass`，可写作
+`draw=PanelDraw.recipe(Recipe.read("pair.toml"), bind={"data": PanelRole.DATA})`。
+从 `lichtung_plot.recipe` 导入 `Recipe`，从 `lichtung_plot.data` 导入 `PanelRole`。
+画法保存声明快照，只从传入的表中取这两列，不读取子配方的默认文件。
+`PanelRole.X`、`Y`、`VALUE` 要求母图具有实际角色，列名 `"x"` 不会创建角色。
+
 ### 独立异类分面根
 
 `facet_series(panels, *, layout=...)` 接收有序的 `(原键, Plot)` 可迭代对象，返回

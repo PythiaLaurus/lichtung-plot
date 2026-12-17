@@ -123,7 +123,7 @@ impl Blueprint {
                 check_portable_key(&key)?;
                 Ok(Dimension {
                     key,
-                    field: group.required("field", BindingValueType::Category)?,
+                    field: group.required("field", BindingValueType::Key)?,
                 })
             }))
         };
@@ -195,7 +195,7 @@ impl Blueprint {
     pub(crate) fn build(self, layout: FacetLayout, resolver: &mut Resolver<'_>) -> Result<Faceted> {
         let mut side = |fields: Vec<Dimension>| {
             collect_source(fields.into_iter().map(|d| {
-                let values = d.field.category(resolver)?;
+                let values = d.field.key_category(resolver)?;
                 let name = values.original_name().to_owned();
                 Ok(values.with_field_key(d.key, name))
             }))

@@ -216,24 +216,33 @@ impl Plot {
 }
 
 impl Faceted {
-    /// Original overlay slot groups in declaration order, including any
-    /// individual slots removed since installation. Used by language
-    /// bindings that keep per-layer callback roots outside native plots.
-    #[doc(hidden)]
-    pub fn mapped_overlay_slots(
-        &self,
-        path: &PanelPath,
-    ) -> Result<impl DoubleEndedIterator<Item = &[usize]>> {
-        let index = self.index(path)?;
-        let ordinal = self.positions().cells[index].ordinal;
+    fn mapped_member(&self, path: &PanelPath) -> Result<&Member> {
+        let ordinal = self.positions().cells[self.index(path)?].ordinal;
         let mapping = self
             .mapping
             .as_ref()
             .ok_or_else(|| Error::Data("not a data facet".into()))?;
-        Ok(mapping.members[ordinal]
+        Ok(&mapping.members[ordinal])
+    }
+
+    /// Owner of the mapped primary, absent after an independent replacement.
+    #[doc(hidden)]
+    pub fn mapped_primary_draw(&self, path: &PanelPath) -> Result<Option<&PanelDraw>> {
+        Ok(self.mapped_member(path)?.primary.as_ref().map(|b| &b.draw))
+    }
+
+    /// Overlay draws and original slot groups, including slots removed since
+    /// installation. Language bindings pin callbacks only for live layers.
+    #[doc(hidden)]
+    pub fn mapped_overlay_draws(
+        &self,
+        path: &PanelPath,
+    ) -> Result<impl DoubleEndedIterator<Item = (&PanelDraw, &[usize])>> {
+        Ok(self
+            .mapped_member(path)?
             .overlays
             .iter()
-            .map(|entry| entry.slots.as_slice()))
+            .map(|entry| (&entry.draw.draw, entry.slots.as_slice())))
     }
 
     fn take_mapping(&mut self, operation: &str) -> Result<Arc<Mapping>> {

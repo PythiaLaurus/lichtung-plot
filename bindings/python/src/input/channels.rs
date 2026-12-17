@@ -363,26 +363,7 @@ impl Booleans {
                     "{role} requires one Boolean variable"
                 )));
             }
-            let mut columns = Vec::new();
-            for index in &selected.indices {
-                columns.push(if matches!(&source, binding::Source::Polars { .. }) {
-                    Self::polars_column(&source.polars_column(*index, Role::Numeric)?)?
-                } else {
-                    source.numpy_column(*index, Role::Numeric)?
-                });
-            }
-            let (names, origin) = source.capture_selection(&selected, roots, aliases)?;
-            let name = if selected.collection {
-                fallback.to_owned()
-            } else {
-                names[0].clone()
-            };
-            return Self::columns(
-                columns,
-                if selected.collection { 2 } else { 1 },
-                name,
-                origin,
-            );
+            return Self::selected(&source, &selected, fallback, roots, aliases);
         }
         if super::native_sequence(value) {
             let entries = super::entries(value, fallback)?;
@@ -486,6 +467,35 @@ impl Booleans {
                 .first()
                 .cloned()
                 .unwrap_or_else(|| fallback.to_owned()),
+            origin,
+        )
+    }
+
+    pub(super) fn selected(
+        source: &binding::Source<'_>,
+        selected: &binding::Selected,
+        fallback: &str,
+        roots: &mut InputRoots,
+        aliases: &mut Vec<(String, String)>,
+    ) -> PyResult<Self> {
+        let mut columns = Vec::new();
+        for index in &selected.indices {
+            columns.push(if matches!(source, binding::Source::Polars { .. }) {
+                Self::polars_column(&source.polars_column(*index, Role::Numeric)?)?
+            } else {
+                source.numpy_column(*index, Role::Numeric)?
+            });
+        }
+        let (names, origin) = source.capture_selection(selected, roots, aliases)?;
+        let name = if selected.collection {
+            fallback.to_owned()
+        } else {
+            names[0].clone()
+        };
+        Self::columns(
+            columns,
+            if selected.collection { 2 } else { 1 },
+            name,
             origin,
         )
     }

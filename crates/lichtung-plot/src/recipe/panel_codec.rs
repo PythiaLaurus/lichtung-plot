@@ -364,9 +364,8 @@ fn read_fields(
             "values",
             match kind {
                 Kind::Numeric => BindingValueType::Numeric,
-                Kind::Category => BindingValueType::Category,
                 Kind::Boolean => BindingValueType::Boolean,
-                Kind::Id => BindingValueType::Key,
+                Kind::Category | Kind::Id => BindingValueType::Key,
             },
         )?;
         result.push(Scalar {
@@ -391,7 +390,7 @@ impl Scalar {
                 PanelColumn::Numeric(v.with_field_key(key, name))
             }
             Kind::Category => {
-                let v = self.values.category(resolver)?;
+                let v = self.values.key_category(resolver)?;
                 let name = v.original_name().to_owned();
                 PanelColumn::Category(v.with_field_key(key, name))
             }

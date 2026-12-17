@@ -93,7 +93,7 @@ pub(crate) struct DrawnPanel {
     path: PanelPath,
     snapshot: FacetedPanelRoots,
     overlay: bool,
-    factory: Holder,
+    factory: Option<Holder>,
 }
 
 impl DrawnPanel {
@@ -123,7 +123,7 @@ impl DrawnPanel {
                 path: panel.path().clone(),
                 snapshot: FacetedPanelRoots { roots, inputs },
                 overlay,
-                factory,
+                factory: Some(factory),
             },
         ))
     }
@@ -146,6 +146,13 @@ fn install(
         entries.try_reserve(1).map_err(|e| memory(&e))?;
         entries.push(event);
     }
+    if rebind {
+        // Native primaries produce no callback event. They can still own
+        // Python edits, or have a mix of native and Python overlays.
+        for path in owner.panels.keys() {
+            grouped.entry(path.clone()).or_default();
+        }
+    }
     owner
         .panels
         .try_reserve(grouped.len())
@@ -157,36 +164,60 @@ fn install(
     for (path, events) in grouped {
         let member = mapping.panels.entry(path.clone()).or_default();
         let panel = owner.panels.entry(path.clone()).or_default();
-        let active = if rebind && !member.overlays.is_empty() {
+        let mut events = events.into_iter().peekable();
+        // Use the native declaration as the authority for which groups
+        // produce Python events. A restored recipe owns no Python holders.
+        if rebind {
+            if native
+                .mapped_primary_draw(&path)
+                .map_err(crate::native_error)?
+                .is_none()
+            {
+                let old = owner.native.as_deref().expect("rebind has an old root");
+                for (_, slots) in old
+                    .mapped_overlay_draws(&path)
+                    .map_err(crate::native_error)?
+                {
+                    panel.roots.root.remove_layers(slots);
+                }
+            } else {
+                *panel = FacetedPanelRoots::default();
+            }
             member.overlays.clear();
+        }
+        if events.peek().is_some_and(|e| !e.overlay) {
+            let primary = events.next().expect("primary event");
+            *panel = primary.snapshot;
+            member.primary = primary.factory;
+            member.overlays.clear();
+        }
+        if events.len() == 0 {
+            continue;
+        }
+        let active = if rebind {
             let slots = native
                 .get_panel(&path)
                 .map_err(crate::native_error)?
                 .active_added_layer_slots();
-            panel.roots.retain_layers(&slots);
             Some(slots.into_iter().collect::<std::collections::HashSet<_>>())
         } else {
             None
         };
-        // Match the newest installed native groups, including multi-layer
-        // sources. An ordinary map call only contributes the final group.
-        let added = events.iter().filter(|e| e.overlay).count();
-        let mut groups = native
-            .mapped_overlay_slots(&path)
+        let groups = native
+            .mapped_overlay_draws(&path)
             .map_err(crate::native_error)?
             .rev()
-            .take(added)
+            .filter(|(draw, _)| draw.get_recipe().is_none())
+            .take(events.len())
             .collect::<Vec<_>>();
-        for event in events {
-            if !event.overlay {
-                *panel = event.snapshot;
-                member.primary = Some(event.factory);
-                member.overlays.clear();
-                continue;
-            }
-            let slots = groups
-                .pop()
-                .ok_or_else(|| crate::data_error("missing mapped overlay"))?;
+        if groups.len() != events.len() {
+            return Err(crate::data_error("missing mapped overlay"));
+        }
+        member
+            .overlays
+            .try_reserve(events.len())
+            .map_err(|e| memory(&e))?;
+        for (event, (_, slots)) in events.zip(groups.into_iter().rev()) {
             let slots = slots
                 .iter()
                 .copied()
@@ -203,11 +234,20 @@ fn install(
                     .roots
                     .replace(slot, callbacks::clone_roots(py, &pins)?);
             }
-            member.overlays.try_reserve(1).map_err(|e| memory(&e))?;
-            member.overlays.push((slots, event.factory));
+            member
+                .overlays
+                .push((slots, event.factory.expect("Python overlay")));
         }
     }
     Ok(())
+}
+
+fn declaration(draw: &Bound<'_, PyAny>, overlay: bool) -> PyResult<(PanelDraw, Option<Holder>)> {
+    if let Ok(recipe) = draw.cast::<crate::recipe::PyPanelRecipe>() {
+        return Ok((recipe.get().draw.clone(), None));
+    }
+    let (draw, holder) = callbacks::panel_function(draw, overlay)?;
+    Ok((draw, Some(holder)))
 }
 
 fn build(
@@ -248,25 +288,27 @@ pub(super) fn create(
 ) -> PyResult<PyFacetedOwner> {
     let py = data.py();
     let theme = PyTheme::capture_default(py)?;
-    let (draw, default) = callbacks::panel_function(draw, false)?;
+    let (mut draw, default) = declaration(draw, false)?;
     let input::panel::Captured {
         roots,
         len,
         rows,
         columns,
         inputs,
-    } = input::panel::capture(data, rows, columns, fields)?;
+    } = input::panel::capture(data, rows, columns, fields, &mut draw)?;
     let draw = inputs.attach_to(draw).map_err(crate::native_error)?;
-    let (native, events) = callbacks::draw_batch(py, vec![default.clone_ref(py)], move || {
-        build(rows, columns, PanelInputs::observations(len), draw)
-    })?;
+    let (native, events) = callbacks::draw_batch(
+        py,
+        default.iter().map(|pin| pin.clone_ref(py)).collect(),
+        move || build(rows, columns, PanelInputs::observations(len), draw),
+    )?;
     let mut owner = PyFacetedOwner {
         native: None,
         panels: HashMap::new(),
         axis_overrides: HashMap::new(),
         mapping: Some(Roots {
             inputs: roots,
-            default: Some(default),
+            default,
             panels: HashMap::new(),
         }),
     };
@@ -319,9 +361,9 @@ fn prepare_draw(
     draw: &Bound<'_, PyAny>,
     fields: &Bound<'_, PyAny>,
     overlay: bool,
-) -> PyResult<(PanelDraw, Holder)> {
-    let (draw, holder) = callbacks::panel_function(draw, overlay)?;
-    let (roots, inputs) = input::panel::fields(&mapping.inputs, fields)?;
+) -> PyResult<(PanelDraw, Option<Holder>)> {
+    let (mut draw, holder) = declaration(draw, overlay)?;
+    let (roots, inputs) = input::panel::fields(&mapping.inputs, fields, &mut draw)?;
     mapping.inputs = roots;
     Ok((inputs.attach_to(draw).map_err(crate::native_error)?, holder))
 }
@@ -349,7 +391,7 @@ pub(super) fn margins(
             .collect::<PyResult<Vec<_>>>()?;
         if let Some(draw) = draw {
             let (draw, pin) = prepare_draw(mapping, draw, fields, false)?;
-            callbacks::draw_batch(slf.py(), vec![pin], move || {
+            callbacks::draw_batch(slf.py(), pin.into_iter().collect(), move || {
                 native.facet_margins_draw(keys, mode, draw)
             })
         } else {
@@ -358,7 +400,7 @@ pub(super) fn margins(
                 mapping
                     .default
                     .iter()
-                    .map(|h| h.clone_ref(slf.py()))
+                    .map(|pin| pin.clone_ref(slf.py()))
                     .collect(),
                 move || native.facet_margins_with(keys, mode),
             )
@@ -390,8 +432,21 @@ pub(super) fn map(
             })?
             .ok_or_else(|| crate::data_error("map_facets requires facet= or target="))?;
         let (draw, pin) = prepare_draw(mapping, draw, fields, mode == FacetMapMode::Overlay)?;
-        callbacks::draw_batch(slf.py(), vec![pin], move || {
-            native.map_facets(draw, target, mode)
-        })
+        let paths = if pin.is_none() && mode == FacetMapMode::Replace {
+            super::selected_panel_paths(&native, &target)?
+        } else {
+            Vec::new()
+        };
+        let (native, mut events) =
+            callbacks::draw_batch(slf.py(), pin.into_iter().collect(), move || {
+                native.map_facets(draw, target, mode)
+            })?;
+        events.extend(paths.into_iter().map(|path| DrawnPanel {
+            path,
+            snapshot: FacetedPanelRoots::default(),
+            overlay: false,
+            factory: None,
+        }));
+        Ok((native, events))
     })
 }

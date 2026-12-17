@@ -4851,9 +4851,11 @@ class Canvas(_Elements):
 _Draw: TypeAlias = PanelDraw | Callable[[PanelData], Plot]
 
 
-def _draw_parts(draw: _Draw) -> tuple[Callable[[PanelData], Plot], tuple[tuple[str, str, object], ...]]:
+def _draw_parts(draw: _Draw) -> tuple[
+    Callable[[PanelData], Plot] | _native._PanelRecipe, tuple[tuple[str, str, object], ...]
+]:
     if type(draw) is PanelDraw:
-        return draw._function, draw._fields
+        return draw._draw, draw._fields
     return cast(Callable[[PanelData], Plot], draw), ()
 
 
@@ -5162,7 +5164,7 @@ def facet_map(
     data: _DataSource, *, row: _CategoryInput | FacetVars | None = None,
     column: _CategoryInput | FacetVars | None = None, draw: _Draw,
 ) -> Faceted:
-    """Run a drawing function once per occupied combination of grouping fields."""
+    """Draw a recipe or function once per occupied combination of grouping fields."""
     def axis(value: object) -> tuple[object, ...]:
         if value is None:
             return ()

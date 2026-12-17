@@ -183,6 +183,15 @@ only the named fields; the default `"nested"` also pools their inner fields.
 `facet_shrink(False)` includes corresponding raw measurements in position
 training. Function draws stay in the current process.
 
+To save the drawing rule, pass a Full Plot recipe to `PanelDraw.recipe`.
+For example, if `pair.toml` selects `time` and `mass` from a binding called
+`data`, use `draw=PanelDraw.recipe(Recipe.read("pair.toml"),
+bind={"data": PanelRole.DATA})`. Import `Recipe` from `lichtung_plot.recipe`
+and `PanelRole` from `lichtung_plot.data`. The draw snapshots the declaration
+and takes just those two fields from the supplied table. It never reads the
+child recipe's default file. `PanelRole.X`, `Y` and `VALUE` require actual
+parent roles; a column named `"x"` does not create one.
+
 ### Independent heterogeneous faceted roots
 
 `facet_series(panels, *, layout=...)` accepts an ordered iterable of

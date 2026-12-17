@@ -288,7 +288,7 @@ pub(super) fn apply(
                 .map_err(|e| invalid(format!("removed overlay slots: {e}")))?;
             removed.extend(edit.removed.iter().copied());
             let mut matched = 0;
-            for group in root.mapped_overlay_slots(&path)? {
+            for (_, group) in root.mapped_overlay_draws(&path)? {
                 let count = group.iter().filter(|slot| removed.contains(slot)).count();
                 if count == group.len() {
                     return Err(invalid("omit a fully removed overlay from the recipe"));
