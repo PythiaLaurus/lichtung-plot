@@ -25,7 +25,7 @@ use crate::input::{
 };
 use crate::output::PyOutput;
 use crate::owner::composition::{PyComposite, PyPlacement};
-use crate::values::component::{ComponentSnapshot, FixedMedia, PyPlotComponent};
+use crate::values::component::{ComponentKind, ComponentSnapshot, FixedMedia, PyPlotComponent};
 use crate::values::composition::{load_image_asset, PyImageAsset};
 use crate::values::elements::{extract_geometry_snapshot, PyElement};
 use crate::values::numeric::coords::PyAxisWindow2D;
@@ -322,16 +322,32 @@ fn attach_component_native(
     native: NativePlot,
     component: core::layout::PlotComponent,
     options: Option<core::layout::ComponentOptions>,
+    target: Option<core::elements::ViewTarget>,
 ) -> PyResult<NativePlot> {
     Ok(all_families!(map_configs, native, config => {
         let mut config = config;
-        config.native = match options {
-            Some(options) => config.native.component_with(component, options),
-            None => config.native.component(component),
+        config.native = match (options, target) {
+            (Some(options), Some(target)) => config
+                .native
+                .component_with(component, options.target(target)),
+            (Some(options), None) => config.native.component_with(component, options),
+            (None, Some(target)) => config.native.component_with(component, target),
+            (None, None) => config.native.component(component),
         }
         .map_err(crate::native_error)?;
         config
     }))
+}
+
+fn component_target(
+    facet: Option<&Bound<'_, PyAny>>,
+    target: Option<&Bound<'_, PyAny>>,
+    native: &NativePlot,
+) -> PyResult<Option<core::elements::ViewTarget>> {
+    crate::values::object_model::extract_view_target_with_selection(facet, target, |selection| {
+        all_families!(call_configs, native, config =>
+            config.native.select_panels(selection).map_err(crate::native_error))
+    })
 }
 
 fn fixed_component_snapshot(
@@ -341,38 +357,38 @@ fn fixed_component_snapshot(
     if let Ok(asset) = item.extract::<PyRef<'_, PyImageAsset>>() {
         let native = asset.native.clone();
         drop(asset);
-        return Ok(Some(ComponentSnapshot::Fixed {
+        return Ok(Some(ComponentSnapshot::new(ComponentKind::Fixed {
             source: FixedMedia::Image(native),
             roots: Vec::new(),
             options: None,
-        }));
+        })));
     }
     if let Ok(output) = item.extract::<PyRef<'_, PyOutput>>() {
         let (native, roots) = output.component_snapshot(py)?;
         drop(output);
-        return Ok(Some(ComponentSnapshot::Fixed {
+        return Ok(Some(ComponentSnapshot::new(ComponentKind::Fixed {
             source: FixedMedia::Output(native),
             roots,
             options: None,
-        }));
+        })));
     }
     if let Ok(composite) = item.extract::<PyRef<'_, PyComposite>>() {
         let (native, roots) = composite.component_snapshot(py)?;
         drop(composite);
-        return Ok(Some(ComponentSnapshot::Fixed {
+        return Ok(Some(ComponentSnapshot::new(ComponentKind::Fixed {
             source: FixedMedia::Composite(native),
             roots,
             options: None,
-        }));
+        })));
     }
     if let Ok(drawn) = item.extract::<PyRef<'_, PyDrawnElement>>() {
         let native = drawn.native.clone();
         drop(drawn);
-        return Ok(Some(ComponentSnapshot::Fixed {
+        return Ok(Some(ComponentSnapshot::new(ComponentKind::Fixed {
             source: FixedMedia::Drawn(native),
             roots: Vec::new(),
             options: None,
-        }));
+        })));
     }
     Ok(None)
 }
@@ -392,11 +408,11 @@ fn path_component_snapshot(
     }
     let path = item.extract::<PathBuf>()?;
     let asset = load_image_asset(py, path, OperationOptions::default())?;
-    Ok(Some(ComponentSnapshot::Fixed {
+    Ok(Some(ComponentSnapshot::new(ComponentKind::Fixed {
         source: FixedMedia::Image(asset),
         roots: Vec::new(),
         options: None,
-    }))
+    })))
 }
 
 #[expect(
@@ -407,36 +423,39 @@ fn component_snapshot(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<Compo
     if let Ok(grid) = item.extract::<PyRef<'_, PyGridLines>>() {
         let (native, roots) = grid.snapshot(py)?;
         drop(grid);
-        return Ok(ComponentSnapshot::GridLines { native, roots });
+        return Ok(ComponentSnapshot::new(ComponentKind::GridLines {
+            native,
+            roots,
+        }));
     }
     if let Ok(axis) = item.extract::<PyRef<'_, PyAxis>>() {
         let (native, roots) = axis.snapshot(py)?;
         drop(axis);
         let options = core::layout::ComponentOptions::side(native.side());
-        return Ok(ComponentSnapshot::Axis {
+        return Ok(ComponentSnapshot::new(ComponentKind::Axis {
             native,
             roots,
             options: Some(options),
-        });
+        }));
     }
     if let Ok(ticks) = item.extract::<PyRef<'_, PyTicks>>() {
         let (native, roots) = ticks.snapshot(py)?;
         drop(ticks);
         let options = core::layout::ComponentOptions::side(native.get_axis().side());
-        return Ok(ComponentSnapshot::Ticks {
+        return Ok(ComponentSnapshot::new(ComponentKind::Ticks {
             native,
             roots,
             options: Some(options),
-        });
+        }));
     }
     if let Ok(placement) = item.extract::<PyRef<'_, PyPlacement>>() {
         let (native, roots, projection_roots, supplier_projection_roots) =
             placement.snapshot_canvas(py)?;
         drop(placement);
-        return Ok(ComponentSnapshot::Placement {
+        return Ok(ComponentSnapshot::new(ComponentKind::Placement {
             native: Box::new(native),
             roots: PlacementRoots::new(roots, projection_roots, supplier_projection_roots),
-        });
+        }));
     }
     if let Ok(component) = item.extract::<PyRef<'_, PyPlotComponent>>() {
         let snapshot = component.snapshot(py)?;
@@ -446,11 +465,11 @@ fn component_snapshot(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<Compo
     if let Ok(element) = item.extract::<PyRef<'_, PyElement>>() {
         let (native, roots) = element.snapshot(py)?;
         drop(element);
-        return Ok(ComponentSnapshot::Element {
+        return Ok(ComponentSnapshot::new(ComponentKind::Element {
             native: Box::new(native),
             roots,
             options: None,
-        });
+        }));
     }
     if let Some(snapshot) = extract_geometry_snapshot(item)? {
         let Some(native) = snapshot.get_element().cloned() else {
@@ -458,11 +477,11 @@ fn component_snapshot(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<Compo
                 "Plot.component geometry conversion did not produce an Element",
             ));
         };
-        return Ok(ComponentSnapshot::Element {
+        return Ok(ComponentSnapshot::new(ComponentKind::Element {
             native: Box::new(native),
             roots: Vec::new(),
             options: None,
-        });
+        }));
     }
     if let Some(fixed) = fixed_component_snapshot(py, item)? {
         return Ok(fixed);
@@ -470,54 +489,54 @@ fn component_snapshot(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<Compo
     if let Ok(text) = item.extract::<PyRef<'_, PyText>>() {
         let native = text.native.clone();
         drop(text);
-        return Ok(ComponentSnapshot::Text {
+        return Ok(ComponentSnapshot::new(ComponentKind::Text {
             native,
             options: None,
-        });
+        }));
     }
     if let Ok(panel) = item.extract::<PyRef<'_, PyTextPanel>>() {
         let native = panel.native.clone();
         drop(panel);
-        return Ok(ComponentSnapshot::TextPanel {
+        return Ok(ComponentSnapshot::new(ComponentKind::TextPanel {
             native,
             options: None,
-        });
+        }));
     }
     if let Ok(legend) = item.extract::<PyRef<'_, PyLegend>>() {
         let (native, roots) = legend.component_snapshot(py)?;
         drop(legend);
-        return Ok(ComponentSnapshot::Legend {
+        return Ok(ComponentSnapshot::new(ComponentKind::Legend {
             native,
             roots,
             options: None,
-        });
+        }));
     }
     if let Ok(group) = item.extract::<PyRef<'_, PyLegendGroup>>() {
         let (native, roots) = group.snapshot(py)?;
         drop(group);
-        return Ok(ComponentSnapshot::LegendGroup {
+        return Ok(ComponentSnapshot::new(ComponentKind::LegendGroup {
             native,
             roots,
             options: None,
-        });
+        }));
     }
     if let Ok(entry) = item.extract::<PyRef<'_, PyLegendEntry>>() {
         let (native, roots) = entry.snapshot(py)?;
         drop(entry);
-        return Ok(ComponentSnapshot::LegendEntry {
+        return Ok(ComponentSnapshot::new(ComponentKind::LegendEntry {
             native,
             roots,
             options: None,
-        });
+        }));
     }
     if let Ok(symbol) = item.extract::<PyRef<'_, PyLegendSymbol>>() {
         let (native, roots) = symbol.snapshot(py)?;
         drop(symbol);
-        return Ok(ComponentSnapshot::LegendSymbol {
+        return Ok(ComponentSnapshot::new(ComponentKind::LegendSymbol {
             native,
             roots,
             options: None,
-        });
+        }));
     }
     if let Some(snapshot) = path_component_snapshot(py, item)? {
         return Ok(snapshot);
@@ -879,12 +898,14 @@ impl PyPlotOwner {
         input: ComponentSnapshot,
         side: Option<&str>,
         gap: Option<f64>,
+        target: Option<core::elements::ViewTarget>,
     ) -> PyResult<()> {
-        let attachment = input.into_attachment(side, gap)?;
+        let attachment = input.into_attachment(side, gap, target)?;
         let incoming = attach_component_native(
             expected.as_ref().clone(),
             attachment.component,
             attachment.options,
+            attachment.target,
         )?;
         Self::commit_component(slf, expected, Arc::new(incoming), attachment.roots)
     }
@@ -3793,15 +3814,17 @@ owner_api! {
         ))
     }
 
-    #[pyo3(signature = (item, *, side=None, gap=None))]
+    #[pyo3(signature = (item, *, side=None, gap=None, facet=None, target=None))]
     fn component(
         slf: &Bound<'_, Self>,
         item: &Bound<'_, PyAny>,
         side: Option<&str>,
         gap: Option<&Bound<'_, PyAny>>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         let py = slf.py();
-        // Snapshot the receiver before item or numeric conversion can run Python.
+        // Snapshot the receiver before target iteration or item/numeric conversion.
         let expected = {
             let owner = slf.try_borrow()?;
             native_snapshot(owner.native.as_ref())?
@@ -3809,22 +3832,28 @@ owner_api! {
         let gap = gap
             .map(crate::input::numeric_argument::<f64>)
             .transpose()?;
+        let target = component_target(facet, target, expected.as_ref())?;
         let input = component_snapshot(py, item)?;
-        Self::commit_component_snapshot(slf, &expected, input, side, gap)
+        Self::commit_component_snapshot(slf, &expected, input, side, gap, target)
     }
 
+    #[pyo3(signature = (prepare, *, facet=None, target=None))]
     fn component_placement(
         slf: &Bound<'_, Self>,
         prepare: &Bound<'_, PyAny>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         let py = slf.py();
+        // Snapshot the receiver before placement or target conversion can run Python.
         let expected = {
             let owner = slf.try_borrow()?;
             native_snapshot(owner.native.as_ref())?
         };
         let placement = prepare.call0()?;
+        let target = component_target(facet, target, expected.as_ref())?;
         let input = component_snapshot(py, &placement)?;
-        Self::commit_component_snapshot(slf, &expected, input, None, None)
+        Self::commit_component_snapshot(slf, &expected, input, None, None, target)
     }
 
     fn get_components<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {

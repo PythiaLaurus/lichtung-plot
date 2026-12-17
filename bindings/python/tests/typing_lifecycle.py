@@ -276,18 +276,26 @@ def axis_panel_contract(
     assert_type(GridLines.minor(borrowed).get_axis(), Axis[None, float, TickGeneration])
     chart = scatter(x=[0., 1.], y=[0., 1.])
     assert_type(chart.component(grid), Scatter)
+    assert_type(chart.component(grid, target="all"), Scatter)
     assert_type(chart.get_grid_lines(), tuple[GridLines, ...])
     assert_type(chart.component(axis), Scatter)
     assert_type(chart.component(band, gap=4.0), Scatter)
     assert_type(chart.component(borrowed), Scatter)
+    assert_type(chart.component(borrowed, facet="B"), Scatter)
     assert_type(chart.component(borrowed_band, side="top", gap=4.0), Scatter)
     assert_type(chart.component(borrow_band), Scatter)
     side: AxisSide = "right"
     rail = Element.rect(0.0, 0.0, 12.0, 8.0)
     assert_type(chart.component(rail, side=side, gap=4.0), Scatter)
+    assert_type(chart.component(rail, side=side, gap=4.0, facet="B"), Scatter)
     point = PlacePoint.project((0.5, 0.5))
     assert_type(chart.component(rail, at=point, anchor="center", width=24.0, height=12.0), Scatter)
+    assert_type(chart.component(rail, at=point, facet="B"), Scatter)
     assert_type(chart.component(rail, box=(0.0, 0.0, 12.0, 8.0), fit="contain", position="center"), Scatter)
+    assert_type(
+        chart.component(rail, box=(0.0, 0.0, 12.0, 8.0), target=[PanelPath.root().facet("B")]),
+        Scatter,
+    )
     assert_type(
         chart.component(
             rail, box=(0.0, 0.0, 12.0, 8.0),
@@ -298,6 +306,8 @@ def axis_panel_contract(
     assert_type(chart.component(fixed_image, box=(0.0, 0.0, 12.0, 8.0), image_rendering="auto"), Scatter)
     placement = Placement(rail, box=(0.0, 0.0, 12.0, 8.0))
     assert_type(chart.component(placement), Scatter)
+    assert_type(chart.component(placement, target="all"), Scatter)
+    assert_type(chart.component(placement, facet=FacetCell.single("all")), Scatter)
     layer = Layer([Element.point()], x=[3.0], y=[4.0])
     assert_type(chart.component(layer, box=(0.0, 0.0, 12.0, 8.0)), Scatter)
     assert_type(chart.component(Canvas.grid(1, 1), at=point), Scatter)
@@ -317,6 +327,7 @@ def axis_panel_contract(
     item = components[0]
     assert_type(item.side, AxisSide | None)
     assert_type(item.gap, float)
+    assert_type(item.get_target(), FacetCell | Literal["all"] | tuple[PanelPath, ...] | None)
     assert_type(item.get_element(), Element | None)
     assert_type(item.get_image_asset(), ImageAsset | None)
     assert_type(item.get_output(), Output | None)
@@ -333,6 +344,8 @@ def axis_panel_contract(
     assert_type(item.get_legend_entry(), LegendEntry | None)
     assert_type(item.get_legend_symbol(), LegendSymbol | None)
     assert_type(chart.component(item), Scatter)
+    assert_type(chart.component(item, facet="B"), Scatter)
+    assert_type(chart.component(item, target="all"), Scatter)
     chart.component(item, side="left", gap=2.0)
     text_rail = Text("side marker")
     panel_rail = TextPanel("Panel title", "Panel body")
@@ -975,6 +988,11 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(line_selection, PanelSelection)
     assert_type(facet_line.theme_in(Theme.science(), target=line_selection), Line)
     assert_type(facet_line.axis_in("x", target=line_selection, title="x"), Line)
+    assert_type(
+        facet_line.component(Element.rect(0.0, 0.0, 12.0, 8.0), side="right", target=line_selection),
+        Line,
+    )
+    assert_type(facet_line.component(GridLines.major(Axis.from_panel(PanelPath.root(), "x")), facet="B"), Line)
     assert_type(facet_line.facet_space("by_x_span"), Line)
     assert_type(facet_line.facet_axes("outer", labels="outer"), Line)
     assert_type(facet_line.get_theme_in(PanelPath.root().facet("A")), Theme | None)

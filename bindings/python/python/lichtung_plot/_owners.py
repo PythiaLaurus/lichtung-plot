@@ -132,6 +132,7 @@ _FreePanelTargets: TypeAlias = PanelPath | str | Iterable[PanelPath | str]
 _TargetRefs: TypeAlias = _native.ElementRef | Iterable[_native.ElementRef]
 _FacetLevel: TypeAlias = RawKey | FacetKey
 _FacetAddress: TypeAlias = _FacetLevel | FacetCell | tuple[_FacetLevel] | tuple[_FacetLevel, _FacetLevel]
+_PanelTarget: TypeAlias = Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None
 _ColorEdit: TypeAlias = ColorChannel | Color | OpaqueColor | str | None
 _AlphaEdit: TypeAlias = Alpha | _native._AlphaEncoding | float | None
 _StrokeEdit: TypeAlias = Stroke | Literal[False] | None
@@ -887,10 +888,18 @@ class Plot(_Handle):
         *,
         side: AxisSide | None = None,
         gap: float | None = None,
+        facet: _FacetAddress | None = None,
+        target: _PanelTarget = None,
     ) -> _P: ...
 
     @overload
-    def component(self: _P, item: Placement) -> _P: ...
+    def component(
+        self: _P,
+        item: Placement,
+        *,
+        facet: _FacetAddress | None = None,
+        target: _PanelTarget = None,
+    ) -> _P: ...
 
     @overload
     def component(
@@ -905,6 +914,8 @@ class Plot(_Handle):
         x_axis: _AxisInput | None = None,
         y_axis: _AxisInput | None = None,
         image_rendering: ImageRendering | None = None,
+        facet: _FacetAddress | None = None,
+        target: _PanelTarget = None,
     ) -> _P: ...
 
     @overload
@@ -919,6 +930,8 @@ class Plot(_Handle):
         x_axis: _AxisInput | None = None,
         y_axis: _AxisInput | None = None,
         image_rendering: ImageRendering | None = None,
+        facet: _FacetAddress | None = None,
+        target: _PanelTarget = None,
     ) -> _P: ...
 
     def component(
@@ -939,14 +952,23 @@ class Plot(_Handle):
         y_axis: _AxisInput | None = None,
         image_rendering: ImageRendering | None = None,
         boundary: BoundaryRef | None = None,
+        facet: _FacetAddress | None = None,
+        target: _PanelTarget = None,
     ) -> _P:
         """Attach rail components or float a Placement, at= or box= item over this plot.
 
         Rail components use side= and gap=; a bare string or PathLike[str] names
-        a local image file read once as a fixed image rail. A complete
-        composition.Placement is reattached exactly with no other options. at=
-        and box= construct one real Placement with the applicable placement
-        options and are mutually exclusive with each other and with side= and gap=.
+        a local image file read once as a fixed image rail. facet= and target=
+        select occupied panels on a faceted Plot; facet= keeps one literal
+        original key (including "all" and tuple addresses) while target="all"
+        broadcasts or accepts a PanelPath, path sequence or reusable
+        PanelSelection. Untargeted GridLines still apply to every occupied
+        panel; other faceted components require a target. A complete
+        composition.Placement is reattached exactly with no other placement
+        options, while facet=/target= may retarget it. at= and box= construct
+        one real Placement with the applicable placement options and may also
+        carry facet=/target=. at= and box= are mutually exclusive with each
+        other and with side= and gap=.
         """
         placement_options = (
             anchor, width, height, fit, position, projection_from, x_axis, y_axis,
@@ -958,7 +980,7 @@ class Plot(_Handle):
                 raise TypeError(
                     "a Placement already specifies its placement; no other options are accepted"
                 )
-            self._owner.component(item)
+            self._owner.component(item, facet=facet, target=target)
             return self
         if at is not None or box is not None:
             if side is not None or gap is not None:
@@ -979,11 +1001,13 @@ class Plot(_Handle):
                 x_axis=x_axis,
                 y_axis=y_axis,
                 image_rendering=image_rendering,
-            ))
+            ), facet=facet, target=target)
             return self
         if any(value is not None for value in placement_options):
             raise TypeError("Plot placement options require at= or box=")
-        self._owner.component(cast("_RailComponent", item), side=side, gap=gap)
+        self._owner.component(
+            cast("_RailComponent", item), side=side, gap=gap, facet=facet, target=target,
+        )
         return self
 
     def get_components(self) -> tuple[PlotComponent, ...]:
