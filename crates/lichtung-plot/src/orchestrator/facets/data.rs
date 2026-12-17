@@ -268,7 +268,21 @@ pub(super) fn validate_significance_facet_anchors(
     plot: &PlotDescription,
     panels: &[(GridSlot, FacetCell, RowSelection)],
 ) -> Result<(), Error> {
+    if plot.significance_annotations().is_empty() {
+        return Ok(());
+    }
     let dimensions = panels.first().map_or(0, |(_, cell, _)| cell.dimensions());
+    let mut observed = std::collections::HashSet::new();
+    observed
+        .try_reserve(panels.len())
+        .map_err(|error| Error::Render(format!("facet anchor index: {error}").into()))?;
+    for (_, _, rows) in panels {
+        crate::operation::check()?;
+        observed.insert(
+            rows.original_cell(plot)
+                .ok_or_else(|| Error::Render("facet anchor has no original key".into()))?,
+        );
+    }
     for annotation in plot.significance_annotations() {
         let Some(cell) = annotation.facet_cell() else {
             return Err(Error::Render(
@@ -281,17 +295,7 @@ pub(super) fn validate_significance_facet_anchors(
                 "significance FacetCell shape does not match the configured facet layout".into(),
             ));
         }
-        let mut anchored = false;
-        for (_, panel, _) in panels {
-            if plot
-                .facet_spec()
-                .is_some_and(|facet| facet.matches_original_cell(panel, cell))
-            {
-                anchored = true;
-                break;
-            }
-        }
-        if !anchored {
+        if !observed.contains(cell) {
             return Err(Error::Render(
                 "faceted significance annotation does not identify an observed facet panel".into(),
             ));

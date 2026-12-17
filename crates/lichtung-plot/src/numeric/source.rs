@@ -152,24 +152,16 @@ impl OwnerInfo {
     }
     pub(crate) fn for_source(
         source: &crate::builder::PlotDescription,
-        facet: Option<&crate::layout::FacetCell>,
+        facet: Option<(&crate::layout::FacetCell, crate::layout::FacetCell)>,
     ) -> Result<Self> {
+        let (facet, original_facet) = facet.unzip();
         Ok(Self {
             kind: Some(source.kind()),
             layer_slot: crate::elements::LayerSlot::Primary,
             canvas: None,
             free_panel: None,
             facet: facet.map(crate::layout::FacetCell::try_copy).transpose()?,
-            original_facet: facet
-                .map(|panel| {
-                    source
-                        .facet_spec()
-                        .and_then(|spec| spec.original_cell(panel))
-                        .ok_or_else(|| {
-                            Error::Render("prepared facet occurrence has no original key".into())
-                        })
-                })
-                .transpose()?,
+            original_facet,
             shared: false,
             canvas_occurrence: None,
             component_rail: None,

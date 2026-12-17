@@ -45,15 +45,15 @@ pub(super) fn scientific_rows(
     cell: &crate::layout::FacetCell,
 ) -> Result<(crate::layout::FacetCell, RowSelection), Error> {
     let panels = data::partition(source)?.panels;
-    let facet = source.facet_spec().expect("validated facet selectors");
-    panels
-        .into_iter()
-        .find_map(|(_, actual, rows)| {
-            facet
-                .matches_original_cell(&actual, cell)
-                .then_some((actual, rows))
-        })
-        .ok_or_else(|| Error::Data("selected facet has no scientific observations".into()))
+    for (_, actual, rows) in panels {
+        crate::operation::check()?;
+        if rows.original_cell(source).as_ref() == Some(cell) {
+            return Ok((actual, rows));
+        }
+    }
+    Err(Error::Data(
+        "selected facet has no scientific observations".into(),
+    ))
 }
 
 #[cfg(test)]
@@ -187,7 +187,10 @@ pub(crate) fn prepare_facet_scopes<'src>(
             Some(&cell),
             Some(render_name),
         )?;
-        let policy = super::registration::PlotScopePolicy::for_source(source, Some(&cell));
+        let policy = super::registration::PlotScopePolicy::for_source(
+            source,
+            scope.numeric_owner.original_facet.as_ref(),
+        );
         let id = builder.reserve(
             source,
             scope.address,

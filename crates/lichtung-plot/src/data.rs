@@ -554,7 +554,7 @@ pub(crate) fn with_source_data_for_test<'src, T>(
         crate::orchestrator::registration::PlotRegistryBuilder::new(operation.root_identity());
     let policy = crate::orchestrator::registration::PlotScopePolicy::for_source(
         source.description(),
-        scope.numeric_owner.facet.as_ref(),
+        scope.numeric_owner.original_facet.as_ref(),
     );
     let id = registry.reserve(
         source.description(),

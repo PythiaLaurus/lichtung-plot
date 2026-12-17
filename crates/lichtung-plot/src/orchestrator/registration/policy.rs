@@ -41,7 +41,7 @@ pub(crate) struct AxisTextVisibility {
 impl PlotScopePolicy {
     pub(crate) fn for_source(
         source: &crate::builder::PlotDescription,
-        facet: Option<&crate::layout::FacetCell>,
+        original_facet: Option<&crate::layout::FacetCell>,
     ) -> Self {
         let guide_use = if source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
             crate::decorations::legend::discrete::scoped::GuideUse::Hidden
@@ -54,13 +54,8 @@ impl PlotScopePolicy {
                 .significance_annotations()
                 .iter()
                 .enumerate()
-                .filter(|(_, annotation)| match facet {
-                    Some(facet) => annotation.facet_cell().is_some_and(|authored| {
-                        source
-                            .facet_spec()
-                            .is_some_and(|spec| spec.matches_original_cell(facet, authored))
-                    }),
-                    None => true,
+                .filter(|(_, annotation)| {
+                    original_facet.is_none_or(|cell| annotation.facet_cell() == Some(cell))
                 })
                 .map(|(index, _)| index)
                 .collect(),

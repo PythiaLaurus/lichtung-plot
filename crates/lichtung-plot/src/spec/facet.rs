@@ -123,25 +123,16 @@ impl FacetSpec {
         }
     }
 
-    pub(crate) fn matches_original_cell(&self, panel: &FacetCell, authored: &FacetCell) -> bool {
-        self.original_cell(panel).as_ref() == Some(authored)
-    }
-
-    /// Convert a prepared renderer occurrence to its complete original keys.
-    pub(crate) fn original_cell(&self, panel: &FacetCell) -> Option<FacetCell> {
-        if let Some((row, column)) = panel.prepared_grid() {
-            return Some(FacetCell::grid(
-                self.row_values()?.key_for_level(row)?,
-                self.column_values()?.key_for_level(column)?,
-            ));
-        }
-        let level = panel.prepared_single()?;
-        let mut fields = self.values();
-        let field = fields.next()?;
-        if fields.next().is_some() {
-            return None;
-        }
-        Some(FacetCell::single(field.key_for_level(level)?))
+    /// Each occupied cell has an input slot carrying all its original keys.
+    pub(crate) fn original_cell_at(&self, slot: usize) -> Option<FacetCell> {
+        Some(match &self.layout {
+            FacetLayout::Grid { row, column } => {
+                FacetCell::grid(row.key_at(slot)?, column.key_at(slot)?)
+            }
+            FacetLayout::Column(values)
+            | FacetLayout::Row(values)
+            | FacetLayout::Wrap { values, .. } => FacetCell::single(values.key_at(slot)?),
+        })
     }
 
     pub(crate) const fn scale_policy(&self) -> FacetScales {

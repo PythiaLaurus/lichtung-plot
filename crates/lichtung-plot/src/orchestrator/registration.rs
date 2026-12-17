@@ -288,6 +288,15 @@ impl Scope {
         facet: Option<&crate::layout::FacetCell>,
         render_name: Option<String>,
     ) -> Result<Self, Error> {
+        let facet = facet
+            .map(|level| {
+                rows.original_cell(source)
+                    .map(|key| (level, key))
+                    .ok_or_else(|| {
+                        Error::Render("prepared facet occurrence has no original key".into())
+                    })
+            })
+            .transpose()?;
         let numeric_owner = crate::numeric::context::OwnerInfo::for_source(source, facet)?;
         let mut axis_numeric_owner = numeric_owner.try_copy()?;
         axis_numeric_owner.scope = render_name
@@ -996,6 +1005,14 @@ pub(crate) enum RowSelection {
 }
 
 impl RowSelection {
+    pub(super) fn original_cell(
+        &self,
+        source: &PlotDescription,
+    ) -> Option<crate::layout::FacetCell> {
+        let (slots, _) = self.selected()?;
+        source.facet_spec()?.original_cell_at(*slots.first()?)
+    }
+
     pub(crate) fn selected(&self) -> Option<(&[usize], &[usize])> {
         match self {
             Self::Full => None,

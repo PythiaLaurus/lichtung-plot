@@ -776,24 +776,18 @@ impl Labels {
         domain: &str,
         raw_labels: impl IntoIterator<Item = &'a str>,
     ) -> Result<Vec<String>, Error> {
-        let mut identities = Vec::new();
+        let mut seen = HashMap::<String, &str>::new();
         let mut resolved = Vec::new();
         let raw_labels = raw_labels.into_iter();
         let minimum = raw_labels.size_hint().0;
-        crate::data::source::reserve_source(&mut identities, minimum)?;
+        let storage_error =
+            |error| Error::Render(format!("label index allocation: {error}").into());
+        seen.try_reserve(minimum).map_err(storage_error)?;
         crate::data::source::reserve_source(&mut resolved, minimum)?;
         for raw in raw_labels {
-            crate::data::source::reserve_source(&mut identities, 1)?;
-            crate::data::source::reserve_source(&mut resolved, 1)?;
+            crate::operation::check()?;
             let display = self.resolve(raw)?;
-            let mut collision = None;
-            for (&previous, prior) in identities.iter().zip(&resolved) {
-                if prior == &display && previous != raw {
-                    collision = Some(previous);
-                    break;
-                }
-            }
-            if let Some(previous) = collision {
+            if let Some(previous) = seen.get(&display).copied().filter(|&key| key != raw) {
                 let prev_key = self.captured_identity(previous).map(|(k, _)| k);
                 let curr_key = self.captured_identity(raw).map(|(k, _)| k);
                 let explicit = self.is_explicit_alias(previous, prev_key, true)
@@ -818,7 +812,9 @@ impl Labels {
                     .into(),
                 ));
             }
-            identities.push(raw);
+            seen.try_reserve(1).map_err(storage_error)?;
+            seen.insert(copy_label(&display)?, raw);
+            crate::data::source::reserve_source(&mut resolved, 1)?;
             resolved.push(display);
         }
         Ok(resolved)
