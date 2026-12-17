@@ -13,4 +13,5 @@ mod composites;
 mod foundations;
 mod free_panels;
 mod guides;
+mod scientific_components;
 mod text;

@@ -1731,8 +1731,8 @@ impl<K: crate::kind::Marker> Plot<K> {
             &mut payload.floating_components,
             &mut payload.component_order,
         )?;
-        if let Some(source) = placement.local_source() {
-            payload.index_component(source.root())?;
+        if let Some(root) = placement.component_birth() {
+            payload.index_component(root)?;
         }
         let index = payload.floating_components.len();
         payload.floating_components.push(placement);
@@ -1755,7 +1755,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             &mut payload.element_components,
             &mut payload.component_order,
         )?;
-        payload.index_component(source.root())?;
+        payload.index_component(&source.root().id)?;
         let index = payload.element_components.len();
         payload
             .element_components

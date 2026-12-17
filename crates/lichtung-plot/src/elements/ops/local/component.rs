@@ -27,25 +27,25 @@ impl SharedPayload {
         let (mut rails, mut floats) = (0, 0);
         for (order, entry) in self.component_order.iter_mut().enumerate() {
             crate::operation::check()?;
-            let root = match entry {
+            let birth = match entry {
                 ComponentOrder::Element(index) => {
                     *index = rails;
                     rails += 1;
-                    self.element_components[*index].declaration()
+                    &self.element_components[*index].declaration().id
                 }
                 ComponentOrder::Placement(index) => {
                     *index = floats;
                     floats += 1;
-                    let Some(source) = self.floating_components[*index].local_source() else {
+                    let Some(id) = self.floating_components[*index].component_birth() else {
                         continue;
                     };
-                    source.root()
+                    id
                 }
                 _ => continue,
             };
             *self
                 .element_component_orders
-                .get_mut(&root.id)
+                .get_mut(birth)
                 .expect("installed component") = order;
         }
         debug_assert_eq!(rails, self.element_components.len());
@@ -61,10 +61,9 @@ impl SharedPayload {
                 .contains_key(&rail.declaration().id)
         });
         self.floating_components.retain(|float| {
-            float.local_source().is_none_or(|source| {
-                self.element_component_orders
-                    .contains_key(&source.root().id)
-            })
+            float
+                .component_birth()
+                .is_none_or(|id| self.element_component_orders.contains_key(id))
         });
         let mut order = 0;
         self.component_order.retain(|_| {

@@ -18,6 +18,7 @@ use crate::elements::{
 use crate::layout::fit::reserve_growth;
 use crate::{Error, Result};
 
+#[derive(Debug)]
 struct Edge {
     parent: InstanceId,
     order: usize,
@@ -27,21 +28,39 @@ type Edges = HashMap<InstanceId, Edge>;
 
 /// Derived from one immutable installation. A structural replacement starts
 /// cold. Neither the index nor the handles store nodes or full child paths.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct LocalIndex(OnceLock<Arc<Edges>>);
 
 impl LocalIndex {
-    fn edges(&self, root: &Element) -> Result<&Edges> {
+    /// A scientific installation has a real Layer or a private training
+    /// Layer above its Elements. Both use the same immutable parent edges.
+    pub(super) fn layer_path(
+        &self,
+        layer: &crate::elements::AuthoredLayer,
+        reference: &ElementRef,
+    ) -> Result<Vec<usize>> {
+        let edges = self.edges(&layer.id, &layer.elements)?;
+        let mut id = reference.instance();
+        let mut path = Vec::new();
+        while id != &layer.id {
+            crate::operation::check()?;
+            let edge = edges.get(id).ok_or_else(|| stale_ref_error(reference))?;
+            reserve_growth(&mut path, 1, "scientific component ancestor path")?;
+            path.push(edge.order);
+            id = &edge.parent;
+        }
+        path.reverse();
+        Ok(path)
+    }
+
+    fn edges(&self, root: &InstanceId, children: &[Element]) -> Result<&Edges> {
         if let Some(edges) = self.0.get() {
             return Ok(edges);
         }
         let mut edges = Edges::new();
         let mut stack = Vec::new();
         reserve_growth(&mut stack, 1, "local Element index stack")?;
-        stack.push((
-            &root.id,
-            root.get_elements().unwrap_or_default().iter().enumerate(),
-        ));
+        stack.push((root, children.iter().enumerate()));
         while let Some((parent, siblings)) = stack.last_mut() {
             crate::operation::check()?;
             let Some((order, child)) = siblings.next() else {
@@ -97,6 +116,15 @@ impl<'a> LocalTree<'a> {
         super::check_reference_owner(root, ancestors, placement, declaring_panel, reference)?;
         if reference.is_occurrence_restricted() {
             return Err(stale_ref_error(reference));
+        }
+        if desc.component_birth() == Some(id) {
+            // Already routed to the installed scientific host for a read.
+            return Ok(None);
+        }
+        if desc.scientific_component(id).is_some() {
+            return Err(Error::Data(
+                "editing a scientific Plot placement is not supported".into(),
+            ));
         }
         let (order, source) = desc
             .element_component(id)
@@ -171,7 +199,9 @@ impl<'a> LocalTree<'a> {
         let mut grandparent = None;
         let mut order = self.order;
         if r.parent_id().is_some() {
-            let edges = self.index.edges(self.root)?;
+            let edges = self
+                .index
+                .edges(&self.root.id, self.root.get_elements().unwrap_or_default())?;
             let leaf = edges.get(r.instance()).ok_or_else(stale)?;
             // Keep only this lookup's ancestors. Direct children need no stack.
             let mut ancestors = Vec::new();
