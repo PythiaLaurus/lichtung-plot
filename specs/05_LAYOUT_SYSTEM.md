@@ -3399,7 +3399,11 @@ before converting native `CompositionSource` content, retains only the external
 projection supplier roots still required by the replacement (comparing transform
 identities as a set), and explicitly rejects a newly required released supplier
 transform with guidance to pass a complete `Placement` replacement instead of
-silently dropping roots; complete placement replacement swaps source,
+silently dropping roots. The same rule applies to declaration edits inside
+nested placements: validate the effective transforms of the whole candidate
+before committing, using only the supplier retained by that occurrence.
+A detached declaration never acquires external supplier callbacks.
+Complete placement replacement swaps source,
 projection and roots while preserving canonical identity, and LayoutRect content
 replacement keeps its original path and rectangle. A bare Python
 four-tuple `(left, top, width, height)` is fractional; `LayoutRect` values retain

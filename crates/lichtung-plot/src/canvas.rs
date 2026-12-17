@@ -3113,16 +3113,24 @@ impl Canvas {
         )
     }
 
-    /// Borrow the current declaration of a direct placement free item, by
-    /// name or canonical path. Other targets have no placement.
+    /// Borrow a placement by name or by its path through nested Canvases.
+    /// Other targets have no placement.
     #[doc(hidden)]
     #[must_use]
     pub fn free_panel_placement(
         &self,
         path: impl Into<PanelPath>,
     ) -> Option<&crate::composition::Placement> {
-        let order = self.placements.resolve_free_order(&path.into()).ok()?;
-        self.placements.free_owners()[order].placement()
+        let path = path.into();
+        let (leaf, parents) = path.steps().split_last()?;
+        let mut canvas = self;
+        for step in parents {
+            let index = canvas.placements.resolve_step(step).ok()?;
+            canvas = canvas.placements.canvas(index)?;
+        }
+        let placements = &canvas.placements;
+        let order = placements.free_order(placements.resolve_step(leaf).ok()?)?;
+        placements.free_owners()[order].placement()
     }
 
     /// Replace the declared [`crate::layout::LayoutRect`] of an existing LayoutRect

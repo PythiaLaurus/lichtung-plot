@@ -227,6 +227,28 @@ impl Changes {
         Ok(())
     }
 
+    /// Reconcile each external supplier once against the *whole* candidate,
+    /// even when neither the old nor the new mark has any Python producers.
+    pub(super) fn suppliers(
+        &mut self,
+        py: Python<'_>,
+        canvas: &Canvas,
+        store: &PanelStore,
+        refs: &[ElementRef],
+    ) -> PyResult<()> {
+        for reference in refs.iter().filter(|r| r.layer_slot().is_none()) {
+            let key = element_root_key(reference, ElementRootSlot::PlacementSupplier);
+            if self.retire.contains(&key) {
+                continue;
+            }
+            if let Some(placement) = canvas.free_panel_placement(&key.panel) {
+                let pins = store.supplier_pins(py, &key.panel, placement)?;
+                self.set(canvas, key, pins)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn point_color(
         py: Python<'_>,
         canvas: &Canvas,
@@ -290,6 +312,7 @@ impl Changes {
             }
         }
         changes.rails(py, canvas, store, components)?;
+        changes.suppliers(py, canvas, store, refs)?;
         Ok(changes)
     }
 
@@ -310,6 +333,7 @@ impl Changes {
             }
             let previous = (target.role() != ElementRole::Layer).then_some(store);
             changes.direct(py, canvas, previous, target, &incoming)?;
+            changes.suppliers(py, canvas, store, std::slice::from_ref(target))?;
             return Ok(changes);
         };
         let root = target.role() == ElementRole::Layer;

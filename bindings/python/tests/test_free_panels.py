@@ -101,11 +101,21 @@ def test_free_placement_content_replacement_tracks_active_external_supplier_root
     page = (
         Canvas.grid(1, 1).size(830, 520)
         .panel(0, 0, Text("keep"))
-        .panel(placement)
+        .panel(placement, name="marks")
     )
     del placement
     gc.collect()
     assert primary_ref() is not None and selected_ref() is None
+    # A nested declaration edit must consult the supplier retained for
+    # this occurrence, even when neither Layer has callbacks of its own.
+    nested = Canvas.grid(1, 1).size(960, 640).panel(0, 0, page)
+    root = nested.element_ref(panel=PanelPath.root().panel(0, 0).panel("marks"))
+    with pytest.raises(DataError, match="complete Placement"):
+        nested.replace_element(root, Layer([Element.point()], x=[3.0], y=[3.0], x_axis=top))
+    assert nested.element_ref(panel=root.panel) == root
+    nested.replace_element(root, Layer([Element.point()], x=[4.0], y=[3.0]))
+    assert nested.render().encode("svg")
+    del nested
     path, = (panel.path for panel in page.free_panels())
     item = Element.text("test-point").at((3.0, 3.0), transform=Transform2D.data())
     assert page.replace_free_panel(path, item) is page

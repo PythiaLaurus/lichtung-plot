@@ -51,7 +51,8 @@ struct PanelRoots {
 }
 
 /// A placement owns the mounted content and borrows any external projections
-/// independently. Only the former follows edits to the declaration tree.
+/// independently. Neither a detached snapshot nor a sibling placement owns
+/// these external supplier callbacks.
 fn placement_capture(
     roots: CallbackRoots,
     projection_roots: CallbackRoots,
@@ -2042,12 +2043,18 @@ impl PyCanvasOwner {
         let changes_color = edit_list
             .iter()
             .any(|edit| edit.field() == ElementEditField::PointColor);
+        let changes_projection = edit_list.iter().any(|edit| {
+            matches!(
+                edit.field(),
+                ElementEditField::Transform | ElementEditField::Clip | ElementEditField::Visible
+            )
+        });
         let candidate = expected
             .as_ref()
             .clone()
             .edit_elements(refs.iter().cloned(), edit_list)
             .map_err(crate::native_error)?;
-        let changes = if changes_color {
+        let mut changes = if changes_color {
             Changes::point_color(
                 slf.py(),
                 &candidate,
@@ -2058,6 +2065,9 @@ impl PyCanvasOwner {
         } else {
             Changes::default()
         };
+        if changes_projection {
+            changes.suppliers(slf.py(), &candidate, &slf.try_borrow()?.roots, &refs)?;
+        }
         Self::commit_declarations(slf, &expected, candidate, changes)
     }
 
