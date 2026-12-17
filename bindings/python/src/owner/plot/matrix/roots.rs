@@ -123,13 +123,14 @@ impl MatrixRoots {
             return Ok(Default::default());
         };
         match draw.kind() {
-            PanelDrawKind::Plot => {
-                let snapshot = self
-                    .prototypes
-                    .get(draw.declaration_id())
-                    .ok_or_else(|| crate::data_error("missing Matrix plot prototype"))?;
-                copy_plot(py, snapshot)
-            }
+            // Independent plots restored from a Full recipe have no Python
+            // edges, even when a masked rule acquires its first occurrence.
+            PanelDrawKind::Plot => self
+                .prototypes
+                .get(draw.declaration_id())
+                .map(|snapshot| copy_plot(py, snapshot))
+                .transpose()
+                .map(Option::unwrap_or_default),
             PanelDrawKind::Recipe => Ok(Default::default()),
             PanelDrawKind::Function => Err(crate::data_error("missing Matrix draw event")),
         }

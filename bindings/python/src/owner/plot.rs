@@ -722,21 +722,19 @@ impl PyPlotOwner {
         macro_rules! restored {
             ([$($kind:ident),+])=>{
                 match figure {
-                    $(RecipeFigure::$kind(native)=>(stringify!($kind),NativePlot::$kind(input::Config::restored(native)?)),)+
-                    _=>return Err(PyTypeError::new_err("recipe does not describe a plot")),
+                    $(RecipeFigure::$kind(native) => native.erase(),)+
+                    _ => return Err(PyTypeError::new_err("recipe does not describe a plot")),
                 }
             };
         }
-        let (class, native) = ordinary_families!(restored,);
-        let owner = Self {
-            native: Some(Arc::new(native)),
-            roots: PlotRoots::default(),
-            inputs: input::InputRoots::default(),
-        };
-        let class = py.import("lichtung_plot._owners")?.getattr(class)?;
-        Ok(class
-            .call_method1("_from_owner", (Py::new(py, owner)?,))?
-            .unbind())
+        // A native recipe and a detached panel restore the same exact family,
+        // including the fallible editing contract of mounted drawings.
+        super::faceted::restore_panel(
+            py,
+            all_families!(restored,),
+            PlotRoots::default(),
+            input::InputRoots::default(),
+        )
     }
 
     fn from_prepared(prepared: PreparedPlot, default_theme: Option<core::Theme>) -> Self {
