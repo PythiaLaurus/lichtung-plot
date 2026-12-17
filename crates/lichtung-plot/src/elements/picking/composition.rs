@@ -3,6 +3,33 @@ use super::{PanelProjectionRecord, PickCollector, PickFrame, PickOwner, PickScen
 use crate::data::source::reserve_source;
 use crate::{Error, Output, Result};
 
+impl PickCollector {
+    pub(crate) fn register_prose(&mut self) -> Result<u32> {
+        let panel = crate::layout::PanelPath::root();
+        self.register_authored_owner(
+            &panel,
+            super::PickedElement {
+                placement_index: None,
+                frame_id: self.frame_id(),
+                panel: panel.clone(),
+                layer_slot: None,
+                role: super::ElementRole::Text,
+                geometry_kinds: vec![super::GeometryKind::Text],
+                declaration: None,
+                reference: None,
+                member_key: None,
+                source_rows: None,
+                data_position: None,
+                draw_order: 0,
+                ink_bounds: None,
+                visible_bounds: None,
+                parts: Vec::new(),
+            },
+        )
+        .ok_or_else(|| Error::Render("text pick owner overflow".into()))
+    }
+}
+
 pub(crate) struct CompositionPicks {
     pub(crate) base: PickCollector,
     placements: Vec<(u32, Option<PickScene>)>,

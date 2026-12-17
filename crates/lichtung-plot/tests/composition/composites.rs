@@ -1964,3 +1964,73 @@ fn composition_picks_follow_closed_cuts_and_the_expanded_base_origin() -> lichtu
     assert!(placed.draw_order() < hits[0].element().unwrap().draw_order());
     Ok(())
 }
+
+#[test]
+fn composition_picks_use_the_selected_emission_for_each_projected_row() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{
+        composition::CompositionPlan,
+        data::SourceRows,
+        elements::{CustomElementCallback, CustomElementScope, LayerSlot, Path2D},
+        Color, Element, Layer,
+    };
+    let base = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .x_limits(0., 1.)
+    .y_limits(0., 1.)
+    .render()?;
+    let donor = Plot::scatter(
+        NumericValues::new("x", [0.25]),
+        NumericValues::new("y", [0.5]),
+    )
+    .source_rows(SourceRows::new([29])?);
+    let primary = donor.read_element(&donor.element_ref(LayerSlot::Primary)?)?;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let rows = Layer::new([Element::custom(
+        CustomElementScope::Row,
+        CustomElementCallback::new(move |ctx| {
+            seen.fetch_add(1, Ordering::Relaxed);
+            Ok(vec![Element::point_at(
+                ctx.x[0].unwrap(),
+                ctx.y[0].unwrap(),
+            )?
+            .point_radius(6.)?])
+        }),
+    )])
+    .x(NumericValues::new("x", [0.75]))?
+    .y(NumericValues::new("y", [0.5]))?
+    .source_rows(SourceRows::new([432])?)?;
+    let target = RectRef::plot_area(PanelPath::root());
+    let veil = Element::path(Path2D::rect(-2., -3., 10., 10.)?)
+        .fill_paint(Color::rgb(255, 0, 0))
+        .no_stroke();
+    let plan = CompositionPlan::new(
+        &base,
+        [
+            Placement::boxed(primary, target.clone())?.projection_from(PanelPath::root()),
+            Placement::boxed(rows, target.clone())?.projection_from(PanelPath::root()),
+        ],
+    )?
+    .then([
+        Placement::boxed(Element::group([veil.clone(), veil]).opacity(0.5)?, target)?
+            .fit(ObjectFit::Fill),
+    ])?;
+    let frame = plan.render_for_picking()?;
+    for (x, row, index) in [(0.25, 29, 0), (0.75, 432, 1)] {
+        let hits = frame.hit_test(frame.project((x, 0.5))?.unwrap())?;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].placement_index(), Some(2));
+        assert!(hits[0].source_rows().is_none());
+        assert_eq!(hits[1].placement_index(), Some(index));
+        assert_eq!(hits[1].source_rows().unwrap().as_slice(), [row]);
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        frame.output().encode(Format::svg())?,
+        plan.compose()?.output().encode(Format::svg())?
+    );
+    Ok(())
+}

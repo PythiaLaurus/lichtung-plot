@@ -644,7 +644,7 @@ impl AxisSource {
                 minor_scaled: source.minor_scaled.as_deref(),
                 nonlinear: source.nonlinear,
                 side,
-                capture_picking: false,
+                capture_picking: operation.pick_collector.is_some(),
             },
             theme,
         )?;
@@ -1543,7 +1543,7 @@ impl AxisPanelPlan {
         self.axis.draw(&self.reference, backend)
     }
 
-    /// Only the final Canvas assignment has a canonical anchor and emits tick pick owners.
+    /// Emit tick owners only at the accepted panel or standalone assignment.
     pub(crate) fn draw_panel(
         &self,
         backend: &mut dyn Backend,

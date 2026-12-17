@@ -273,6 +273,7 @@ impl Placement {
             Some(base),
             constraint,
             Some(theme),
+            None,
         )? {
             StandaloneOutput::Mounted(frame) => Ok(Some(frame)),
             StandaloneOutput::Empty => Ok(None),

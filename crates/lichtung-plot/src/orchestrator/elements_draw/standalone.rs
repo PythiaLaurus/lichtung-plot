@@ -14,6 +14,7 @@ pub(super) fn prepare_single_axis(
     borrowed: AxisSide,
     theme: &ResolvedTheme,
     installation: Option<super::placement::Installation<'_>>,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<super::StandaloneOutput> {
     let provider = &captured.projection.0;
     let (side, axis, name) = match borrowed {
@@ -113,5 +114,6 @@ pub(super) fn prepare_single_axis(
         &selected,
         theme,
         installation,
+        picks,
     )
 }

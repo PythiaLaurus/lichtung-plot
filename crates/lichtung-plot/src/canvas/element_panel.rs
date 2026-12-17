@@ -1684,6 +1684,8 @@ impl ElementPanelIntrinsics {
         {
             return Ok(logical_size);
         }
+        let path = PanelPath::root();
+        let picking = operation.pick_collector.is_some();
         emit_responsive_panel_plan(
             source,
             panel,
@@ -1695,8 +1697,8 @@ impl ElementPanelIntrinsics {
             request,
             operation,
             scope,
-            None,
-            false,
+            picking.then(|| ElementScope::standalone(&source.layer, &path)),
+            picking,
             ops,
         )?;
         let has_drawable = ops.iter().any(|op| {

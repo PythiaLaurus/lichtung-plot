@@ -499,11 +499,22 @@ impl FragmentInk {
 /// Replay captured operations in a transparent viewport, shifting its
 /// top-down CSS origin to (0, 0).
 pub(crate) fn render_ops_to_output(
-    ops: Vec<DrawOp>,
+    mut ops: Vec<DrawOp>,
     bounds: OpBounds,
     source_root_height: f64,
     fonts: Option<&Arc<FrozenFontRegistry>>,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<Output> {
+    if let Some(picks) = picks {
+        picks.set_scene(pick_ops(
+            &ops,
+            bounds.rect,
+            source_root_height,
+            fonts,
+            None,
+        )?);
+        ops.retain(|op| !matches!(op, DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner));
+    }
     render_ops_in_view(ops, bounds, source_root_height, fonts, None)
 }
 
@@ -530,52 +541,7 @@ fn render_ops_in_view(
     if let Some(view) = view {
         backend.begin_native_view(view)?;
     }
-    let y_shift = h - source_root_height;
-    let mut vector_only = true;
-    for op in ops.as_ref() {
-        crate::operation::check()?;
-        match op {
-            DrawOp::BeginRectClip(r) => {
-                // `SvgBackend::begin_clip` converts y-up `r` via `top = self.height - r.y1`.
-                // Adjusting by `h - source_root_height` yields the exact original CSS top/bottom
-                // inside the outer `<g transform="translate(-ox -oy)">` frame.
-                let adjusted = PixelRect::new(r.x0, r.x1, r.y0 + y_shift, r.y1 + y_shift);
-                backend.begin_clip(adjusted)?;
-            }
-            DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                backend.begin_path_clip(svg_d, *fill_rule)?;
-            }
-            DrawOp::EndClip => backend.end_clip()?,
-            DrawOp::BeginGroup {
-                opacity,
-                blend,
-                isolation,
-            } => backend.begin_composite_group(*opacity, *blend, *isolation)?,
-            DrawOp::EndGroup => backend.end_composite_group()?,
-            DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner => {}
-            DrawOp::Path(vp) => backend.draw_vector_path(vp)?,
-            DrawOp::Image(img) => {
-                vector_only = false;
-                backend.draw_inline_image(img)?;
-            }
-            DrawOp::Frozen(placed) => backend.draw_fixed_content(placed)?,
-            DrawOp::Text {
-                placed,
-                fonts: op_fonts,
-                ..
-            } => {
-                vector_only = false;
-                let shifted = placed.shifted(0.0, y_shift);
-                let source_fonts = op_fonts.as_ref().or(fonts).ok_or_else(|| {
-                    Error::Render(
-                        "frozen text capture: frozen text fragment is missing its retained font registry"
-                            .into(),
-                    )
-                })?;
-                backend.draw_frozen_text(shifted.placement, &shifted.plan, source_fonts)?;
-            }
-        }
-    }
+    let vector_only = emit_fragment(&mut backend, ops.as_ref(), h, source_root_height, fonts)?;
     if view.is_some() {
         backend.end_layer()?;
     }
@@ -599,6 +565,92 @@ fn render_ops_in_view(
         });
     }
     Ok(Output::new(scene))
+}
+
+fn pick_ops(
+    ops: &[DrawOp],
+    bounds: Rect,
+    source_root_height: f64,
+    fonts: Option<&Arc<FrozenFontRegistry>>,
+    view: Option<crate::composition::NativeViewport>,
+) -> Result<crate::elements::picking_scene::PickScene> {
+    let (w, h) = (bounds.width(), bounds.height());
+    let mut backend = crate::elements::picking_scene::PickSceneBuilder::new(fonts.cloned());
+    backend.begin(w, h)?;
+    let object = Rect::new(0., 0., w, h)?;
+    backend.begin_native_view(crate::composition::NativeViewport {
+        local: bounds,
+        object,
+        frame: object,
+        layout_height: h,
+    })?;
+    if let Some(view) = view {
+        backend.begin_native_view(view)?;
+    }
+    emit_fragment(&mut backend, ops, h, source_root_height, fonts)?;
+    if view.is_some() {
+        backend.end_layer()?;
+    }
+    backend.end_layer()?;
+    backend.end()?;
+    backend.finish()
+}
+
+fn emit_fragment(
+    backend: &mut dyn Backend,
+    ops: &[DrawOp],
+    h: f64,
+    source_root_height: f64,
+    fonts: Option<&Arc<FrozenFontRegistry>>,
+) -> Result<bool> {
+    let y_shift = h - source_root_height;
+    let mut vector_only = true;
+    for op in ops {
+        crate::operation::check()?;
+        match op {
+            DrawOp::BeginRectClip(r) => {
+                // `SvgBackend::begin_clip` converts y-up `r` via `top = self.height - r.y1`.
+                // Adjusting by `h - source_root_height` yields the exact original CSS top/bottom
+                // inside the outer `<g transform="translate(-ox -oy)">` frame.
+                let adjusted = PixelRect::new(r.x0, r.x1, r.y0 + y_shift, r.y1 + y_shift);
+                backend.begin_clip(adjusted)?;
+            }
+            DrawOp::BeginPathClip { svg_d, fill_rule } => {
+                backend.begin_path_clip(svg_d, *fill_rule)?;
+            }
+            DrawOp::EndClip => backend.end_clip()?,
+            DrawOp::BeginGroup {
+                opacity,
+                blend,
+                isolation,
+            } => backend.begin_composite_group(*opacity, *blend, *isolation)?,
+            DrawOp::EndGroup => backend.end_composite_group()?,
+            DrawOp::BeginPickOwner(id) => backend.begin_pick_owner(*id),
+            DrawOp::EndPickOwner => backend.end_pick_owner(),
+            DrawOp::Path(vp) => backend.draw_vector_path(vp)?,
+            DrawOp::Image(img) => {
+                vector_only = false;
+                backend.draw_inline_image(img)?;
+            }
+            DrawOp::Frozen(placed) => backend.draw_fixed_content(placed)?,
+            DrawOp::Text {
+                placed,
+                fonts: op_fonts,
+                ..
+            } => {
+                vector_only = false;
+                let shifted = placed.shifted(0.0, y_shift);
+                let source_fonts = op_fonts.as_ref().or(fonts).ok_or_else(|| {
+                    Error::Render(
+                        "frozen text capture: frozen text fragment is missing its retained font registry"
+                            .into(),
+                    )
+                })?;
+                backend.draw_frozen_text(shifted.placement, &shifted.plan, source_fonts)?;
+            }
+        }
+    }
+    Ok(vector_only)
 }
 
 /// Captured frozen operation payload inside one [`DrawnEntry`].

@@ -866,7 +866,7 @@ impl CompositionSource {
                 FixedSource::from_drawn(&piece)
             }
             source @ (Source::Element(_) | Source::Panel(_) | Source::Local(_)) => {
-                Self::prepare_element(source, projection, base, constraint, parent_theme)
+                Self::prepare_element(source, projection, base, constraint, parent_theme, picks)
             }
             Source::Plot(plot) => {
                 let mut plot = *plot;
@@ -902,8 +902,10 @@ impl CompositionSource {
                     )?,
                 )))
             }
-            Source::Text(text) => super::text::prepare(text, constraint, parent_theme, builds)
-                .map(FixedSource::frozen),
+            Source::Text(text) => {
+                super::text::prepare(text, constraint, parent_theme, builds, picks)
+                    .map(FixedSource::frozen)
+            }
             Source::Guide(guide) => {
                 let guide = match guide {
                     super::guide::Source::Legend(legend)
@@ -919,7 +921,7 @@ impl CompositionSource {
                     }
                     other => other,
                 };
-                super::guide::prepare(guide, constraint, parent_theme, builds)
+                super::guide::prepare(guide, constraint, parent_theme, builds, picks)
                     .map(FixedSource::frozen)
             }
             Source::Axis(axis_source) => crate::canvas::standalone_axis::prepare_standalone_axis(
@@ -927,6 +929,7 @@ impl CompositionSource {
                 constraint,
                 parent_theme,
                 base,
+                picks,
             ),
         }
     }
@@ -937,6 +940,7 @@ impl CompositionSource {
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
     ) -> Result<crate::orchestrator::elements_draw::StandaloneOutput> {
         let supplier_base = projection
             .from
@@ -962,6 +966,7 @@ impl CompositionSource {
             content_base,
             constraint,
             parent_theme,
+            picks,
         )
     }
 
@@ -971,6 +976,7 @@ impl CompositionSource {
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
     ) -> Result<FixedSource> {
         use crate::elements::{ElementSnapshot, LayerDeclaration};
         use crate::orchestrator::elements_draw::{AuthoredElementsSnapshot, StandaloneInput};
@@ -986,6 +992,7 @@ impl CompositionSource {
                 base,
                 constraint,
                 parent_theme,
+                picks,
             );
         }
         let snapshot = source.into_snapshot()?;
@@ -998,6 +1005,7 @@ impl CompositionSource {
                     el,
                     constraint,
                     parent_theme,
+                    picks,
                 );
             }
             ElementSnapshot::Element(el) if el.has_component_layout_in_tree() => {
@@ -1024,6 +1032,7 @@ impl CompositionSource {
             base,
             constraint,
             parent_theme,
+            picks,
         )
     }
 
@@ -1033,9 +1042,10 @@ impl CompositionSource {
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
     ) -> Result<FixedSource> {
         use crate::orchestrator::elements_draw::StandaloneOutput;
-        match Self::prepare_content(input, projection, base, constraint, parent_theme)? {
+        match Self::prepare_content(input, projection, base, constraint, parent_theme, picks)? {
             StandaloneOutput::Frozen(source) => Ok(source),
             StandaloneOutput::Empty => Ok(FixedSource::Empty),
             StandaloneOutput::Mounted(_) => unreachable!("detached content"),

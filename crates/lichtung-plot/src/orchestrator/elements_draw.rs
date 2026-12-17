@@ -579,6 +579,7 @@ impl AuthoredElementsSnapshot {
     ///   (zero ink, no `1x1` placeholder, never expands `expand_canvas`).
     #[expect(
         clippy::too_many_lines,
+        clippy::too_many_arguments,
         reason = "handles explicit viewport, projection_from reuse, self-contained layers, and bare local CSS geometry in one path"
     )]
     pub(crate) fn prepare_standalone_snapshot(
@@ -589,6 +590,7 @@ impl AuthoredElementsSnapshot {
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<crate::layout::RootRequest>,
         parent_theme: Option<&crate::Theme>,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
     ) -> Result<StandaloneOutput> {
         use crate::composition::FixedSource;
         use crate::elements::{ElementSnapshot, LayerDeclaration};
@@ -640,6 +642,7 @@ impl AuthoredElementsSnapshot {
                     &selected,
                     parent_theme,
                     installation,
+                    picks,
                 );
             }
             let mut owned = match snapshot {
@@ -655,8 +658,10 @@ impl AuthoredElementsSnapshot {
             if let Some(capture) = installation.as_mut().and_then(|site| site.capture.as_mut()) {
                 return super::lifecycle::place_trained_panel(&owned, capture);
             }
-            let scene = crate::orchestrator::render_scene(
+            let scene = crate::orchestrator::render_scene_with_builds(
                 crate::orchestrator::root::RootSource::Plot(&owned),
+                &crate::decorations::legend::build::SharedLegendBuilds::default(),
+                picks,
             )?;
             return Ok(StandaloneOutput::Frozen(FixedSource::frozen(
                 crate::Output::new(scene),
@@ -722,8 +727,10 @@ impl AuthoredElementsSnapshot {
             if let Some(capture) = installation.as_mut().and_then(|site| site.capture.as_mut()) {
                 return super::lifecycle::place_trained_panel(&desc, capture);
             }
-            let scene = crate::orchestrator::render_scene(
+            let scene = crate::orchestrator::render_scene_with_builds(
                 crate::orchestrator::root::RootSource::Plot(&desc),
+                &crate::decorations::legend::build::SharedLegendBuilds::default(),
+                picks,
             )?;
             return Ok(StandaloneOutput::Frozen(FixedSource::frozen(
                 crate::Output::new(scene),
@@ -743,6 +750,7 @@ impl AuthoredElementsSnapshot {
                     borrowed,
                     &resolved_theme,
                     installation,
+                    picks,
                 );
             }
             let selected = captured.select_axes(axes.x.as_ref(), axes.y.as_ref())?;
@@ -753,6 +761,7 @@ impl AuthoredElementsSnapshot {
                 &selected,
                 &resolved_theme,
                 installation,
+                picks,
             );
         }
 
@@ -778,6 +787,7 @@ impl AuthoredElementsSnapshot {
             &resolved_theme,
             viewport,
             installation,
+            picks,
         )
     }
 
@@ -788,6 +798,7 @@ impl AuthoredElementsSnapshot {
         element: Element,
         constraint: Option<crate::layout::RootRequest>,
         parent_theme: Option<&crate::Theme>,
+        mut picks: Option<&mut crate::elements::picking::PickCollector>,
     ) -> Result<crate::composition::FixedSource> {
         use crate::composition::FixedSource;
         if !element_is_standalone_local(&element)? {
@@ -802,7 +813,12 @@ impl AuthoredElementsSnapshot {
             None => crate::Theme::publication().resolve()?,
         };
 
-        let prepared = prepare_local_element(&source, &resolved_theme)?;
+        let mut prepared = prepare_local_element(&source, &resolved_theme)?;
+        if picks.is_some() {
+            prepared.operation.pick_collector = Some(Arc::new(std::sync::Mutex::new(
+                crate::elements::picking::PickCollector::new(),
+            )));
+        }
         crate::operation::phase(crate::errors::OperationPhase::Layout)?;
         let request = TextRequestContext::new(&resolved_theme, &prepared.text);
         let intrinsic = crate::canvas::element_panel::ElementPanelIntrinsics::prepare(
@@ -831,11 +847,21 @@ impl AuthoredElementsSnapshot {
         if !(size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0) {
             return Ok(FixedSource::Empty);
         }
+        if let (Some(target), Some(local)) =
+            (picks.as_deref_mut(), &prepared.operation.pick_collector)
+        {
+            *target = std::mem::take(
+                &mut *local
+                    .lock()
+                    .map_err(|_| Error::Render("component pick collector lock poisoned".into()))?,
+            );
+        }
         let output = crate::elements::drawn::render_ops_to_output(
             ops,
             OpBounds::viewport(crate::layout::Rect::new(0., 0., size.0, size.1)?),
             size.1,
             sealed_fonts.as_ref(),
+            picks,
         )?;
         Ok(FixedSource::frozen_with_local_origin(output, local_origin))
     }
@@ -2430,6 +2456,7 @@ fn prepare_standalone_projected_layer(
     selected: &crate::elements::projection::SelectedPanelAxes<'_>,
     parent_theme: Option<&crate::Theme>,
     installation: Option<placement::Installation<'_>>,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<StandaloneOutput> {
     use crate::composition::FixedSource;
     let panel_box = captured.projection.0.panel_box();
@@ -2459,10 +2486,10 @@ fn prepare_standalone_projected_layer(
     }
     let mut capture = installation.and_then(|site| site.capture);
     let parent = capture.as_ref().map(|c| c.parent);
-    let (frozen, _, _) = crate::layout::kernel::plan_root_with_options(
+    let (frozen, collector, _) = crate::layout::kernel::plan_root_with_options(
         crate::layout::RootRequest::ExactSize(size),
         false,
-        false,
+        picks.is_some(),
         |prepared_stage| {
             let text = crate::text::TextService::default();
             let mut operation = prepared_stage.operation();
@@ -2540,7 +2567,7 @@ fn prepare_standalone_projected_layer(
                 StandaloneScientificPlan { draw },
             ))
         },
-        |prepared, size, plan, _final_stage| {
+        |prepared, size, plan, final_stage| {
             let _ = &prepared.census;
             let StandaloneScientificPlan { draw } = plan;
             let Some(draw) = draw else {
@@ -2562,24 +2589,43 @@ fn prepare_standalone_projected_layer(
                     |backend| draw.draw(backend, None),
                 );
             }
-            let fonts = Some(verifier.retain_fonts().map_err(Error::from)?);
-            let mut backend = crate::render::svg_backend::SvgBackend::in_memory_with_frozen_fonts(
-                width, height, fonts,
-            );
-            Backend::begin(&mut backend, width, height)?;
-            let draw_result = draw.draw(&mut backend, None);
-            let end_result = Backend::end(&mut backend);
-            crate::render::backend::finish_scope(
-                draw_result,
-                end_result,
-                "standalone scientific layer",
+            // Capture the selected scientific emission once. Replay only sealed
+            // calls, including the very same per-mark owners, to each backend.
+            let calls = crate::orchestrator::capture_calls(
+                size,
+                &verifier,
+                final_stage,
+                None,
+                crate::text::target::LayoutTexts::default(),
+                None,
+                |backend| {
+                    draw.draw(backend, None)?;
+                    Ok(None)
+                },
             )?;
+            crate::orchestrator::validate_text_replay_plan(
+                width,
+                height,
+                &calls,
+                "standalone scientific Null replay",
+            )?;
+            let mut backend = calls.take_svg_backend()?;
+            calls.replay(width, height, &mut backend, "standalone scientific layer")?;
             let scene = crate::scene::RenderedScene::new(size, backend.into_output())?;
+            if let Some(pick) = &prepared.operation.pick_collector {
+                let scene = calls.replay_picks(width, height, scene.native_frozen_fonts())?;
+                pick.lock()
+                    .map_err(|_| Error::Render("scientific pick collector lock poisoned".into()))?
+                    .set_scene(scene);
+            }
             Ok(StandaloneOutput::Frozen(FixedSource::frozen(
                 crate::Output::new(scene),
             )))
         },
     )?;
+    if let (Some(target), Some(local)) = (picks, collector) {
+        *target = local;
+    }
     Ok(frozen.plan().clone())
 }
 
@@ -2596,6 +2642,7 @@ fn prepare_standalone_authored_projected_layer(
     selected: &crate::elements::projection::SelectedPanelAxes<'_>,
     resolved_theme: &ResolvedTheme,
     installation: Option<placement::Installation<'_>>,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<StandaloneOutput> {
     use crate::elements::projection::CapturedSecondaryProjection;
     validate_authored_projected_content(layer, captured, selected)?;
@@ -2703,6 +2750,7 @@ fn prepare_standalone_authored_projected_layer(
         resolved_theme,
         StandaloneViewport::BorrowedPanel(panel_clip),
         installation,
+        picks,
     )
 }
 impl PreparedStandaloneContent {
@@ -2743,6 +2791,7 @@ fn prepare_standalone_authored_layer(
     resolved_theme: &ResolvedTheme,
     viewport: StandaloneViewport,
     installation: Option<placement::Installation<'_>>,
+    picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<StandaloneOutput> {
     use crate::composition::FixedSource;
     match viewport {
@@ -2791,10 +2840,10 @@ fn prepare_standalone_authored_layer(
             members = MemberOverrides::new(host, None);
         }
     }
-    let (frozen, _, _) = crate::layout::kernel::plan_root_with_options(
+    let (frozen, collector, _) = crate::layout::kernel::plan_root_with_options(
         request_size,
         false,
-        false,
+        picks.is_some(),
         |prepared_stage| {
             let text = crate::text::TextService::default();
             let mut operation = prepared_stage.operation();
@@ -2858,6 +2907,24 @@ fn prepare_standalone_authored_layer(
                 if group.is_some() {
                     ops.push(DrawOp::EndGroup);
                 }
+            } else if prepared.operation.pick_collector.is_some() {
+                let panel = crate::layout::PanelPath::root();
+                emit_authored_layer_captured(
+                    &ElementMount::Panel,
+                    layer,
+                    None,
+                    frame,
+                    panel_clip,
+                    frame.figure_height,
+                    resolved_theme,
+                    &request,
+                    &scope,
+                    None,
+                    Some(&prepared.operation),
+                    Some(ElementScope::standalone(layer, &panel)),
+                    true,
+                    &mut ops,
+                )?;
             } else {
                 emit_authored_layer(
                     layer,
@@ -2922,17 +2989,31 @@ fn prepare_standalone_authored_layer(
                     |backend| replay_draw_ops(&ops, backend),
                 );
             }
+            let mut pick = prepared
+                .operation
+                .pick_collector
+                .as_ref()
+                .map(|pick| {
+                    pick.lock().map_err(|_| {
+                        Error::Render("standalone pick collector lock poisoned".into())
+                    })
+                })
+                .transpose()?;
             let out = crate::elements::drawn::render_ops_to_output(
                 ops,
                 bounds,
                 frame.figure_height,
                 sealed_fonts.as_ref(),
+                pick.as_deref_mut(),
             )?;
             Ok(StandaloneOutput::Frozen(
                 FixedSource::frozen_with_local_origin(out, local_origin),
             ))
         },
     )?;
+    if let (Some(target), Some(local)) = (picks, collector) {
+        *target = local;
+    }
     Ok(frozen.plan().clone())
 }
 
