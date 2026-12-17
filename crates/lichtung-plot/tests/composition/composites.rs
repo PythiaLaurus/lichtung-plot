@@ -2146,3 +2146,29 @@ fn sealed_layers_only_occlude_where_their_alpha_survives() -> lichtung_plot::Res
     }
     Ok(())
 }
+
+#[test]
+fn stretched_path_hit_radius_uses_the_page_normal() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{composition::CompositionPlan, elements::Path2D, Color, Drawing, Element};
+    let triangle = Path2D::from_points([(0., 0.), (40., 0.), (40., 40.)], true)?;
+    let shape = Element::path(triangle)
+        .fill_paint(Color::rgb(20, 30, 40))
+        .no_stroke();
+    let pin = Placement::boxed(shape, (80., 80., 400., 40.))?.fit(ObjectFit::Fill);
+    for frame in [
+        Canvas::free()
+            .size(640, 300)
+            .panel_placement(pin.clone())?
+            .render_for_picking()?,
+        CompositionPlan::new(Drawing::new().size(640, 300), [pin])?.render_for_picking()?,
+    ] {
+        let b = frame.elements()[0].ink_bounds().unwrap();
+        let (x, y) = (b.left() + 200., b.top() + 20.);
+        // The diagonal's outward normal has a 1:10 component ratio after Fill.
+        let step = 9.98 / 101_f64.sqrt();
+        let point = (x - step, y + 10. * step);
+        assert!(frame.hit_test_with_radius(point, 9.96)?.is_empty());
+        assert_eq!(frame.hit_test_with_radius(point, 10.)?.len(), 1);
+    }
+    Ok(())
+}

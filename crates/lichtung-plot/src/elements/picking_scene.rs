@@ -11,8 +11,8 @@ use std::sync::{Arc, OnceLock};
 
 use base64::Engine as _;
 use kurbo::{
-    BezPath, ParamCurve, ParamCurveArclen, ParamCurveDeriv, ParamCurveNearest, PathEl, Point,
-    Rect as KRect, Shape,
+    Affine, BezPath, ParamCurve, ParamCurveArclen, ParamCurveDeriv, ParamCurveNearest, PathEl,
+    Point, Rect as KRect, Shape,
 };
 
 use crate::composition::{PlacedContent, PngSamples};
@@ -44,6 +44,8 @@ mod composition;
 
 const ALPHA_EPS: f64 = 1e-12;
 const ROUNDED_RECT_TOL: f64 = 1e-3;
+// Page-space inset for interior witnesses, independent of viewport scale.
+const WITNESS_INSET: f64 = 1e-9;
 
 #[derive(Debug, Clone)]
 pub(crate) struct PickScene {
@@ -442,39 +444,20 @@ impl ZeroCap {
         }
     }
 
-    fn distance(self, pt: Point) -> (f64, Point) {
+    fn distance(self, pt: Point, to_page: Affine) -> (f64, Point) {
         match self {
-            Self::Disk { cx, cy, r } => {
-                let dx = pt.x - cx;
-                let dy = pt.y - cy;
-                let d = dx.hypot(dy);
-                if d <= r {
-                    (0.0, pt)
-                } else {
-                    let s = (r - 1e-4).max(0.0) / d;
-                    (d - r, Point::new(cx + dx * s, cy + dy * s))
-                }
-            }
+            Self::Disk { cx, cy, r } => nearest_ring(pt, to_page, Point::new(cx, cy), 0., r),
             Self::OrientedSquare {
                 cx,
                 cy,
                 tx,
                 ty,
                 half,
-            } => {
-                let dx = pt.x - cx;
-                let dy = pt.y - cy;
-                let u = dx * tx + dy * ty;
-                let v = -dx * ty + dy * tx;
-                let cu = u.clamp(-half, half);
-                let cv = v.clamp(-half, half);
-                let dist = (u - cu).hypot(v - cv);
-                let inner = (half - 1e-4).max(0.0);
-                let wu = u.clamp(-inner, inner);
-                let wv = v.clamp(-inner, inner);
-                let witness = Point::new(cx + wu * tx - wv * ty, cy + wu * ty + wv * tx);
-                (dist, witness)
-            }
+            } => nearest_box(
+                pt,
+                KRect::new(-half, -half, half, half),
+                to_page * Affine::new([tx, ty, -ty, tx, cx, cy]),
+            ),
         }
     }
 }
@@ -1265,70 +1248,34 @@ impl PickLeafGeom {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "computes exact nearest distance and interior witness point for each leaf geometry variant"
-    )]
-    fn nearest_witness(&self, pt: Point) -> Option<(f64, Point)> {
+    // The disk is circular only in page space. Keep coverage and stroke
+    // expansion local, but minimize distances on the transformed boundaries.
+    fn nearest_witness(&self, pt: Point, to_page: Affine) -> Option<(f64, Point)> {
         match self {
             Self::Placed { local, transform } => {
-                let (distance, witness) = local.geom.nearest_witness(transform.inverse() * pt)?;
-                let [sx, _, _, sy, _, _] = transform.as_coeffs();
-                // A non-uniform fill stretches the witness and the search disk
-                // differently. Only reject on the lower distance bound.
-                Some((distance * sx.min(sy), *transform * witness))
+                local.geom.nearest_witness(pt, to_page * *transform)
             }
             Self::Circle { cx, cy, r, .. } => {
-                let dx = pt.x - cx;
-                let dy = pt.y - cy;
-                let d = dx.hypot(dy);
-                if d <= *r {
-                    Some((0.0, pt))
-                } else {
-                    let s = (*r - 1e-4).max(0.0) / d;
-                    Some((d - *r, Point::new(cx + dx * s, cy + dy * s)))
-                }
+                Some(nearest_ring(pt, to_page, Point::new(*cx, *cy), 0., *r))
             }
             Self::CircleStroke {
                 cx, cy, r, half_w, ..
-            } => {
-                let dx = pt.x - cx;
-                let dy = pt.y - cy;
-                let d = dx.hypot(dy);
-                let inner = (*r - *half_w).max(0.0);
-                let outer = *r + *half_w;
-                if d >= inner && d <= outer {
-                    Some((0.0, pt))
-                } else if d < 1e-12 {
-                    Some((inner, Point::new(cx + *r, *cy)))
-                } else {
-                    let target = if d < inner {
-                        (inner + 1e-4).min(*r)
-                    } else {
-                        (outer - 1e-4).max(*r)
-                    };
-                    let dist = if d < inner { inner - d } else { d - outer };
-                    Some((dist, Point::new(cx + dx / d * target, cy + dy / d * target)))
-                }
-            }
-            Self::RectFill { rect, .. } => {
-                let cx = pt.x.clamp(rect.x0, rect.x1);
-                let cy = pt.y.clamp(rect.y0, rect.y1);
-                let dist = (pt.x - cx).hypot(pt.y - cy);
-                let eps_x = (rect.width() * 0.25).min(1e-4);
-                let eps_y = (rect.height() * 0.25).min(1e-4);
-                let wx = pt.x.clamp(rect.x0 + eps_x, rect.x1 - eps_x);
-                let wy = pt.y.clamp(rect.y0 + eps_y, rect.y1 - eps_y);
-                Some((dist, Point::new(wx, wy)))
-            }
+            } => Some(nearest_ring(
+                pt,
+                to_page,
+                Point::new(*cx, *cy),
+                (*r - *half_w).max(0.),
+                *r + *half_w,
+            )),
+            Self::RectFill { rect, .. } => Some(nearest_box(pt, *rect, to_page)),
             Self::PathFill {
                 bez, closed, rule, ..
             } => {
                 let c = closed.get_or_init(|| close_for_fill(bez));
-                if geometry::contains(c, *rule, pt) {
-                    return Some((0.0, pt));
+                if geometry::contains(c, *rule, to_page.inverse() * pt) {
+                    return Some((0., pt));
                 }
-                nearest_point_on_filled(c, *rule, pt)
+                nearest_point_on_filled(c, *rule, pt, to_page)
             }
             Self::PathStroke {
                 bez,
@@ -1337,12 +1284,13 @@ impl PickLeafGeom {
                 ..
             } => {
                 let exp = expanded.get_or_init(|| ExpandedStroke::build(bez, stroke));
-                if exp.contains(pt) {
-                    return Some((0.0, pt));
+                if exp.contains(to_page.inverse() * pt) {
+                    return Some((0., pt));
                 }
-                let mut best = nearest_point_on_filled(&exp.outline, FillRule::NonZero, pt);
+                let mut best =
+                    nearest_point_on_filled(&exp.outline, FillRule::NonZero, pt, to_page);
                 for &cap in &exp.zero_caps {
-                    let cand = cap.distance(pt);
+                    let cand = cap.distance(pt, to_page);
                     if best.is_none_or(|b| cand.0 < b.0) {
                         best = Some(cand);
                     }
@@ -1357,40 +1305,109 @@ impl PickLeafGeom {
                 inv_transform,
                 ..
             } => {
-                if let Some(inv) = inv_transform {
-                    let (lx, ly) = inv.apply((pt.x, pt.y));
-                    if lx >= 0.0 && ly >= 0.0 && lx <= *w && ly <= *h {
-                        Some((0.0, pt))
-                    } else {
-                        let clx = lx.clamp(0.0, *w);
-                        let cly = ly.clamp(0.0, *h);
-                        let fwd = inv.inverse()?;
-                        let (wx, wy) = fwd.apply((clx, cly));
-                        let dist = (pt.x - wx).hypot(pt.y - wy);
-                        Some((dist, Point::new(wx, wy)))
-                    }
-                } else {
-                    let rect = KRect::new(*x, *y, *x + *w, *y + *h);
-                    let cx = pt.x.clamp(rect.x0, rect.x1);
-                    let cy = pt.y.clamp(rect.y0, rect.y1);
-                    Some(((pt.x - cx).hypot(pt.y - cy), Point::new(cx, cy)))
-                }
+                let local = match inv_transform {
+                    Some(inv) => Affine::new(inv.inverse()?.coeffs()),
+                    None => Affine::translate((*x, *y)),
+                };
+                Some(nearest_box(pt, KRect::new(0., 0., *w, *h), to_page * local))
             }
             Self::ForeignFixed { frame, object, .. } => {
-                let r = krect_intersect(*frame, *object)?;
-                let cx = pt.x.clamp(r.x0, r.x1);
-                let cy = pt.y.clamp(r.y0, r.y1);
-                Some(((pt.x - cx).hypot(pt.y - cy), Point::new(cx, cy)))
+                Some(nearest_box(pt, krect_intersect(*frame, *object)?, to_page))
             }
         }
     }
 }
 
-fn nearest_point_on_filled(closed: &BezPath, rule: FillRule, pt: Point) -> Option<(f64, Point)> {
+/// Viewports only scale and translate. A circle or circular stroke therefore
+/// has one or two axis-aligned elliptical boundaries in the page metric.
+fn nearest_ring(pt: Point, to_page: Affine, center: Point, inner: f64, outer: f64) -> (f64, Point) {
+    let [sx, _, _, sy, _, _] = to_page.as_coeffs();
+    let center = to_page * center;
+    let delta = pt - center;
+    let radius = (delta.x / sx).hypot(delta.y / sy);
+    if (inner..=outer).contains(&radius) {
+        return (0., pt);
+    }
+
+    let inside_hole = radius < inner;
+    let edge = if inside_hole { inner } else { outer };
+    let (a, b) = (edge * sx, edge * sy);
+    let offset = if a.to_bits() == b.to_bits() {
+        if radius == 0. {
+            kurbo::Vec2::new(a, 0.)
+        } else {
+            delta.normalize() * a
+        }
+    } else {
+        // Reflect to the first quadrant. For q=(a cos t, b sin t), the
+        // derivative of |q-p|² divided by 2 sin t cos t is monotone:
+        // a*x/cos t - b*y/sin t + b² - a². Bisect its sign without
+        // dividing, including minima on either axis and inside the hole.
+        let (x, y) = (delta.x.abs(), delta.y.abs());
+        // Use tan(t/2) in [0, 1] so both endpoints are exact.
+        let sin_cos = |half_tan: f64| {
+            let square = half_tan * half_tan;
+            (2. * half_tan / (1. + square), (1. - square) / (1. + square))
+        };
+        let (mut lo, mut hi) = (0_f64, 1_f64);
+        for _ in 0..f64::MANTISSA_DIGITS {
+            let mid = lo.midpoint(hi);
+            let (sin, cos) = sin_cos(mid);
+            if a * sin * (x - a * cos) < b * cos * (y - b * sin) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let (sin, cos) = sin_cos(lo.midpoint(hi));
+        kurbo::Vec2::new((a * cos).copysign(delta.x), (b * sin).copysign(delta.y))
+    };
+    // Move into the ink by at most a small CSS distance and never through
+    // the opposite boundary, even for an extremely thin outline.
+    let step = (WITNESS_INSET / offset.hypot()).min(0.5 * (outer - inner) / edge);
+    let witness = center + offset * if inside_hole { 1. + step } else { 1. - step };
+    (pt.distance(center + offset), witness)
+}
+
+/// A rotated square cap or image becomes a parallelogram after Fill.
+fn nearest_box(pt: Point, rect: KRect, to_page: Affine) -> (f64, Point) {
+    let [_, xy, yx, _, _, _] = to_page.as_coeffs();
+    let edge = if xy == 0. && yx == 0. {
+        let r = to_page.transform_rect_bbox(rect);
+        Point::new(pt.x.clamp(r.x0, r.x1), pt.y.clamp(r.y0, r.y1))
+    } else {
+        if rect_contains(rect, to_page.inverse() * pt) {
+            return (0., pt);
+        }
+        let mut closest = (f64::INFINITY, pt);
+        for seg in rect.path_segments(0.) {
+            let line = to_page * seg;
+            let near = line.nearest(pt, 0.);
+            if near.distance_sq < closest.0 {
+                closest = (near.distance_sq, line.eval(near.t));
+            }
+        }
+        closest.1
+    };
+    if edge == pt {
+        return (0., pt);
+    }
+    let center = to_page * rect.center();
+    let step = (WITNESS_INSET / edge.distance(center)).min(0.5);
+    (pt.distance(edge), edge.lerp(center, step))
+}
+
+fn nearest_point_on_filled(
+    closed: &BezPath,
+    rule: FillRule,
+    pt: Point,
+    to_page: Affine,
+) -> Option<(f64, Point)> {
     let mut best_sq = f64::INFINITY;
     let mut best_seg_pt: Option<(kurbo::PathSeg, f64, Point)> = None;
     for seg in closed.segments() {
-        let near = seg.nearest(pt, 1e-4);
+        let seg = to_page * seg;
+        let near = seg.nearest(pt, 1e-9);
         if near.distance_sq < best_sq {
             best_sq = near.distance_sq;
             best_seg_pt = Some((seg, near.t, seg.eval(near.t)));
@@ -1408,10 +1425,10 @@ fn nearest_point_on_filled(closed: &BezPath, rule: FillRule, pt: Point) -> Optio
     if nlen > 1e-12 {
         let nx = -d.y / nlen;
         let ny = d.x / nlen;
-        for step in [1e-4, 1e-3, 1e-2] {
+        for step in [WITNESS_INSET, 1e-4, 1e-3, 1e-2] {
             for sign in [1.0, -1.0] {
                 let cand = Point::new(on_edge.x + nx * sign * step, on_edge.y + ny * sign * step);
-                if geometry::contains(closed, rule, cand) {
+                if geometry::contains(closed, rule, to_page.inverse() * cand) {
                     return Some((dist, cand));
                 }
             }
@@ -1769,7 +1786,8 @@ impl PickScene {
                 {
                     continue;
                 }
-                let Some((dist, witness)) = cand.leaf.geom.nearest_witness(pt) else {
+                let Some((dist, witness)) = cand.leaf.geom.nearest_witness(pt, Affine::IDENTITY)
+                else {
                     continue;
                 };
                 if dist > radius + 1e-9 {
