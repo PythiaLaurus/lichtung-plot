@@ -123,7 +123,7 @@ image's internal axes or projections as layers of the enclosing Canvas. See
 `specs/05_LAYOUT_SYSTEM.md` for the shared nested Canvas contract and remaining
 unsupported boundaries.
 
-`plot.inset(child, *, rect)` snapshots another exact-family `Plot` into this plot's final scientific plotting area and returns the same parent `Plot`. A bare `(left, top, width, height)` tuple is a fraction of the parent's final plotting area; pass `layout.LayoutRect.pixels(...)` for fixed CSS pixels (or `LayoutRect.fraction(...)`). The inserted child address is `PanelPath.root().inset(index)` (with further `.inset(...)` steps in declaration order), and `PanelPath.inset(index)` accepts `SupportsIndex` using the same nonnegative protocol as other logical indices. Child text metrics/outlines, elements and edits, projections, picking, nested insets and repeated Canvas mounts resolve through that actual `PanelPath`. Attachment snapshots the child configuration and callback/projection roots without keeping the child Plot alive; later child edits, copies, GC and re-entrant input conversion stay isolated and atomic, original Python exceptions propagate, and frozen outputs keep only effective custom projection roots. Faceted, Matrix and Marginal parents or children and recipe export reject insets explicitly; source windows, connectors and facet/target inset options are not exposed.
+`plot.inset(child, *, rect, connectors=False, source_window=None)` snapshots another exact-family `Plot` into this plot's final scientific plotting area and returns the same parent `Plot`. A bare `(left, top, width, height)` tuple is a fraction of the parent's final plotting area; pass `layout.LayoutRect.pixels(...)` for fixed CSS pixels (or `LayoutRect.fraction(...)`). `connectors=True` joins the source frame to the inset; without `source_window`, the native foundation infers the parent frame from the child's actual final window only when both axes correspond. Pass `coordinates.AxisWindow2D(x=(lo, hi), y=(lo, hi))` as `source_window` to mark an explicit parent-data region without changing the child window; its typed numeric, date, instant and duration bounds, read-only `x`/`y` getters and validation reuse native axis-value parsing (preserving nanoseconds, timezone metadata and fold). The inserted child address is `PanelPath.root().inset(index)` (with further `.inset(...)` steps in declaration order), and `PanelPath.inset(index)` accepts `SupportsIndex` using the same nonnegative protocol as other logical indices. Child text metrics/outlines, elements and edits, projections, picking, nested insets and repeated Canvas mounts resolve through that actual `PanelPath`. Attachment snapshots the child configuration and callback/projection roots without keeping the child Plot alive; later child edits, copies, GC and re-entrant input conversion stay isolated and atomic, original Python exceptions propagate, and frozen outputs keep only effective custom projection roots. Faceted, Matrix and Marginal parents or children and recipe export reject insets explicitly; facet/target and portable recipe inset options are not exposed.
 
 `Element.group(children).layout(layout)` attaches a responsive component layout
 to a standalone local `Canvas` group (in a grid, split or free panel) or to a
@@ -165,11 +165,13 @@ Standalone `Axis` and `Ticks` values also enter `compose(base, ...)`, recipient
 `slot` targets. They retain structured exact labels, snapshot and pin callback
 roots during work, propagate original exceptions unchanged, and release
 locator/formatter roots after freezing so readback and exports do not rerun
-callbacks. Borrowed primary `Axis.from_panel(...)` and its `Ticks.major` /
-`Ticks.minor` copies also enter `compose` and re-measure against the first
-frozen base output without replaying supplier callbacks; `GridLines` and
-standalone axis placement recipes remain explicitly rejected in composition
-(see `specs/05_LAYOUT_SYSTEM.md`).
+callbacks. Borrowed `Axis.from_panel(...)` primary and
+`AxisRef.secondary(side, index)` copies and their `Ticks.major` / `Ticks.minor`
+bands also enter `compose` and re-measure against the first frozen base output
+without replaying supplier callbacks, preserving same-side slots, visibility,
+rich labels, explanations, direction, breaks, temporal nanoseconds, fit and
+scale reflow; `GridLines` and standalone axis placement recipes remain
+explicitly rejected in composition (see `specs/05_LAYOUT_SYSTEM.md`).
 `coordinates.GridLines.major(axis)` and `GridLines.minor(axis)` capture plot
 gridlines from independent or borrowed axes (`get_axis()` returns the original
 declaration with the same generic type and `is_minor` is read-only). Attach one

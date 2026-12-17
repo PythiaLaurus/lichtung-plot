@@ -238,3 +238,50 @@ fn original_data_roles_retain_adapter_lookup_and_own_values() {
     drop(frame);
     assert_eq!(layer.numeric(DataRole::Y).unwrap().get(1), Some(Some(4.)));
 }
+
+#[test]
+fn inset_with_preserves_chunked_column_lookup() {
+    use crate::{data::DataRole, layout::LayoutRect, plots::PlotKind, InsetOptions};
+    let mut quality = Series::new("quality".into(), [0.25, 0.5]);
+    quality
+        .append(&Series::new("quality".into(), [0.75]))
+        .unwrap();
+    let frame = DataFrame::new_infer_height(vec![
+        Series::new("x".into(), [0., 1., 2.]).into_column(),
+        Series::new("y".into(), [1., 2., 1.]).into_column(),
+        quality.into_column(),
+    ])
+    .unwrap();
+    assert_eq!(
+        frame
+            .column("quality")
+            .unwrap()
+            .as_materialized_series()
+            .n_chunks(),
+        2
+    );
+    let parent = crate::Scatter::from_data(&frame, "x", "y").unwrap();
+    let child = crate::Line::new(frame.column("x").unwrap(), frame.column("y").unwrap()).unwrap();
+    let adapted = parent
+        .inset_with(
+            &child,
+            LayoutRect::fraction(0.55, 0.1, 0.35, 0.35).unwrap(),
+            InsetOptions::default().connectors(true),
+        )
+        .unwrap()
+        .point_alpha("quality")
+        .unwrap();
+    assert_eq!(adapted.kind(), PlotKind::Scatter);
+    let alpha = adapted
+        .get_point_alpha()
+        .get_observations()
+        .unwrap()
+        .get_numeric_source()
+        .unwrap();
+    assert_eq!(
+        alpha.iter().collect::<Vec<_>>(),
+        [Some(0.25), Some(0.5), Some(0.75)]
+    );
+    let y = adapted.data(DataRole::Y).unwrap().numeric().unwrap();
+    assert_eq!(y.iter().collect::<Vec<_>>(), [Some(1.), Some(2.), Some(1.)]);
+}

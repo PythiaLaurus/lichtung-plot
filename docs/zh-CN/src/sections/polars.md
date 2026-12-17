@@ -102,7 +102,10 @@ Raincloud 的 `geometry` 绑定摘要（category／q1／median／q3）、
 原生 Canvas 组合先显式标准转换为精确原生 Plot。解析到同一个兼容核心包时，本适配器和
 ndarray 适配器的原生类型完全相同，两个适配器互不依赖。绑定错误使用 `AdapterError`，
 输出保留原生 `Error`／`Result`，组合工作流可通过无损转换使用 `?`，无需公开转换函数
-目录或额外适配器结果别名。
+目录或额外适配器结果别名。`PlotAdapter::inset` 与
+`PlotAdapter::inset_with(child, rect, InsetOptions)` 可快照拥有或借用的同精确族子图，
+同时保留父适配器的图族、DataFrame 查找与绑定元数据；核心 `InsetOptions` 在适配器根导出，
+`coordinates::AxisWindow2D` 提供有类型源窗口。
 
 运行 `cargo run --locked --offline -p lichtung-plot-polars --example grouped_observations`。
 无需输出参数；可用一个目录重定向 SVG，目录不存在时由示例创建。适配器不启用

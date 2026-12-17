@@ -1,7 +1,7 @@
 """Layout values and borrowed facet references."""
 
 from enum import Enum as _Enum
-from typing import Protocol as _Protocol
+from typing import Literal as _Literal, NamedTuple as _NamedTuple, Protocol as _Protocol
 
 from ._native import (
     BadgeLayout,
@@ -80,6 +80,14 @@ class GridCellState(_Enum):
     VACANT = "vacant"
     COVERED = "covered"
 
+class AlignmentGroup(_NamedTuple):
+    """Immutable declared Canvas plot-area alignment group."""
+
+    axis: _Literal["x", "y"]
+    panels: tuple[PanelPath, ...]
+    box: _Literal["plot_area"]
+    edges: _Literal["both", "start", "end", "center"]
+
 class PaintRole(_Enum):
     ROOT_SURFACE = "root_surface"
     PANEL_SURFACE = "panel_surface"
@@ -127,6 +135,7 @@ __all__ = [
     "Constraints",
     "Requirements",
     "TextPanel",
+    "AlignmentGroup",
     "PanelPath",
     "PanelSlot",
     "LayoutRect",

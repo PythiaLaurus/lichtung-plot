@@ -11,7 +11,7 @@ use lichtung_plot::{
         ReservedSlot,
     },
     scales::{RangeShare, ScaleShare},
-    Canvas, Text,
+    AlignmentEdges, AlignmentOptions, Canvas, Text,
 };
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -429,11 +429,16 @@ fn alignment_box(value: &str) -> PyResult<()> {
     }
 }
 
-fn alignment_edges(value: &str) -> PyResult<()> {
+type AlignmentReadback = (&'static str, Vec<PyPanelPath>, &'static str, &'static str);
+
+fn alignment_edges(value: &str) -> PyResult<AlignmentEdges> {
     match value {
-        "both" => Ok(()),
+        "both" => Ok(AlignmentEdges::Both),
+        "start" => Ok(AlignmentEdges::Start),
+        "end" => Ok(AlignmentEdges::End),
+        "center" => Ok(AlignmentEdges::Center),
         other => Err(PyValueError::new_err(format!(
-            "align edges must be 'both'; got {other:?}"
+            "align edges must be 'both', 'start', 'end' or 'center'; got {other:?}"
         ))),
     }
 }
@@ -2424,12 +2429,14 @@ impl PyCanvasOwner {
     ) -> PyResult<()> {
         let axis = crate::values::numeric::coords::extract_axis_ref(axis)?;
         alignment_box(r#box)?;
-        alignment_edges(edges)?;
+        let options = AlignmentOptions::edges(alignment_edges(edges)?);
         let panels = alignment_panels(panels)?;
-        Self::edit_in_place(slf, |canvas| canvas.place_alignment(axis, panels))
+        Self::edit_in_place(slf, |canvas| {
+            canvas.place_alignment_with(axis, panels, options)
+        })
     }
 
-    fn alignments(&self) -> PyResult<Vec<(&'static str, Vec<PyPanelPath>)>> {
+    fn alignments(&self) -> PyResult<Vec<AlignmentReadback>> {
         let native = native_snapshot(self.native.as_ref())?;
         let groups = native.alignments();
         let mut result = Vec::new();
@@ -2446,6 +2453,12 @@ impl PyCanvasOwner {
                     ));
                 }
             };
+            let edges = match group.edges() {
+                AlignmentEdges::Both => "both",
+                AlignmentEdges::Start => "start",
+                AlignmentEdges::End => "end",
+                AlignmentEdges::Center => "center",
+            };
             let mut panels = Vec::new();
             panels
                 .try_reserve(group.panels().len())
@@ -2455,7 +2468,7 @@ impl PyCanvasOwner {
                     native: panel.clone(),
                 });
             }
-            result.push((axis, panels));
+            result.push((axis, panels, "plot_area", edges));
         }
         Ok(result)
     }

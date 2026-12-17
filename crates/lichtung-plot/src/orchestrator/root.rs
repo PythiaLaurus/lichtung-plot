@@ -105,8 +105,8 @@ pub(crate) struct PreparedCanvasTopology {
     pub(crate) headers: Vec<CanvasHeaderSource>,
     pub(crate) range_groups: Vec<Vec<PlotOccurrenceId>>,
     pub(crate) y_range_groups: Vec<Vec<PlotOccurrenceId>>,
-    /// Merged direct-panel alignment equivalence classes, indexed by primary axis (X, Y).
-    pub(crate) alignment_groups: [Vec<Vec<usize>>; 2],
+    /// Prepared direct-panel alignment constraints, indexed by primary axis (X, Y).
+    pub(crate) alignment_groups: crate::canvas::PreparedAlignment,
     pub(crate) tick_groups:
         Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
     /// Per-level shared range-group indices keyed by actual plot slot.

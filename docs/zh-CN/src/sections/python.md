@@ -96,7 +96,7 @@ Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与�
 自身画框，不把旧图内部轴或投影变成外层 Canvas 的图层。共享嵌套 Canvas
 契约与其余明确拒绝项见 `specs/05_LAYOUT_SYSTEM.md`。
 
-`plot.inset(child, *, rect)` 将另一张同精确族 `Plot` 快照到本图最终科学绘图区内，并返回原父 `Plot`。裸 `(left, top, width, height)` 四元组为父绘图区比例；固定 CSS 像素须传 `layout.LayoutRect.pixels(...)`（也可用 `LayoutRect.fraction(...)`）。子图地址为 `PanelPath.root().inset(index)`（递归嵌套按声明顺序追加 `.inset(...)`），`PanelPath.inset(index)` 按现有非负整数协议接受 `SupportsIndex`。子图文字度量／轮廓、元素发现／读回／编辑、投影、拾取、嵌套与重复挂载均通过该真实 `PanelPath` 解析。插入时快照子图配置及回调／投影根，不保留外部子 `Plot` 对象；之后修改子图、复制、GC 与可重入输入转换保持隔离和原子性，原 Python 异常原样传播，冻结输出只保留生效自定义投影根。facet、Matrix、Marginal 父子图及配方导出明确拒绝插图；source window、connectors 与 facet/target 插图选项暂不暴露。
+`plot.inset(child, *, rect, connectors=False, source_window=None)` 将另一张同精确族 `Plot` 快照到本图最终科学绘图区内，并返回原父 `Plot`。裸 `(left, top, width, height)` 四元组为父绘图区比例；固定 CSS 像素须传 `layout.LayoutRect.pixels(...)`（也可用 `LayoutRect.fraction(...)`）。`connectors=True` 将源区域边框连到插图；省略 `source_window` 时，仅在父子两轴确实对应的情况下由原生基础从子图当次实际窗推断父图标框。传入 `coordinates.AxisWindow2D(x=(lo, hi), y=(lo, hi))` 作为 `source_window`，在父图数据坐标中标出明确区域且不改子图窗口；其数值／日期／时刻／时长端点的有类型解析、只读 `x`/`y` 回读与校验复用原生轴值逻辑（保留纳秒、时区元数据与 fold）。子图地址为 `PanelPath.root().inset(index)`（递归嵌套按声明顺序追加 `.inset(...)`），`PanelPath.inset(index)` 按现有非负整数协议接受 `SupportsIndex`。子图文字度量／轮廓、元素发现／读回／编辑、投影、拾取、嵌套与重复挂载均通过该真实 `PanelPath` 解析。插入时快照子图配置及回调／投影根，不保留外部子 `Plot` 对象；之后修改子图、复制、GC 与可重入输入转换保持隔离和原子性，原 Python 异常原样传播，冻结输出只保留生效自定义投影根。facet、Matrix、Marginal 父子图及配方导出明确拒绝插图；facet/target 与便携配方插图选项暂不暴露。
 
 `Element.group(children).layout(layout)` 可为 Canvas 网格、分割或自由板中的独立局部组合，也可为作为 Plot 组件边轨附加的根 `Element.group` 附加响应组件布局：既可使用内置 `layout.BadgeLayout()`，也可传入任意满足 `layout.ComponentLayout` 类型 `Protocol` 的用户自定义实现。`intrinsic(ctx)` 通过 `ctx.child(i)` 读取子项并返回 `layout.Requirements(hard, preferred, width_dependent)`；`measure(ctx, constraints)` 接收 `layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`，通过 `ctx.child(i)`、`measure_child(i, constraints)`、`place(i, (x, y))`、`finish(size, placements)` 或 `miss`／`miss_child` 返回原生 `layout.ComponentPlan`（保留 `size`、`baseline`、`ink`、`clips`）或带真实地址的 `layout.ComponentFitMiss`。`ctx.check_size(size)` 可在消费放置项前检查尺寸约束。
 上下文仅在当前同步调用与所属线程有效；过期上下文、跨宿主或跨轮次的计划与 placement 会明确拒绝，原始 Python 异常原样传播，复制与替换各自释放回调根，冻结后的 `Output`／`PickFrame` 不保活也不重跑布局。非组元素、嵌套响应组、`PathText`、嵌套文字、Plot 图层／叠加、`LegendSymbol.build` 与配方均显式拒绝响应组。
@@ -115,10 +115,11 @@ Canvas 每次布局重新解析，供方回调仍只由原锚保活，已冻结�
 独立 `Axis` 与 `Ticks` 也可直接传入 `compose(base, ...)`、接收者 `compose(...)`
 与 `Placement`，支持 `at`、`box` 和预留 `slot` 目标。它们保留结构化精确文字，
 捕获时快照并在工作中保活回调根，原异常原样传播；冻结后释放定位器／格式器根，
-读回和导出不会重跑回调。冻结基图中的借用主 `Axis.from_panel(...)` 及
-`Ticks.major`／`Ticks.minor` 副本也可传入 `compose`，对首张冻结基图重新测量
-且不重跑供方回调；`GridLines` 与独立轴放置配方仍明确拒绝（共享契约见
-`specs/05_LAYOUT_SYSTEM.md`）。
+读回和导出不会重跑回调。冻结基图中的借用 `Axis.from_panel(...)` 主轴及
+`AxisRef.secondary(side, index)` 次轴与 `Ticks.major`／`Ticks.minor` 副本也可
+传入 `compose`，对首张冻结基图重新测量且不重跑供方回调，保留同侧槽位、
+可见性、富标签、解释、方向、断隙、时间纳秒、`fit` 与缩放重排；`GridLines`
+与独立轴放置配方仍明确拒绝（共享契约见 `specs/05_LAYOUT_SYSTEM.md`）。
 `coordinates.GridLines.major(axis)` 与 `GridLines.minor(axis)` 从独立轴或借用轴捕获
 Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 只读）。用
 `plot.component(component)` 附加（返回同一 Plot），再通过 `plot.get_grid_lines()`

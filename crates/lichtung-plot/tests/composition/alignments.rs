@@ -1,7 +1,7 @@
 use lichtung_plot::{
     coordinates::{Aspect, AxisRef, AxisSide},
     layout::{LayoutRect, PanelOrder, PanelPath, RectRef},
-    Canvas, NumericValues, Plot,
+    AlignmentEdges, AlignmentOptions, Canvas, NumericValues, Plot,
 };
 
 const QUANTUM: f64 = 1.0 / 1024.0;
@@ -173,6 +173,18 @@ fn alignment_tracks_canonical_free_panel_identity_and_edits() -> lichtung_plot::
     let second = grid_report.rect(&RectRef::plot_area((1, 0)))?;
     approx(first.left(), second.left());
     approx(first.left() + first.width(), second.left() + second.width());
+    let readback = free.clone().clear_alignments().align_with(
+        AxisRef::X,
+        ["b", "a"],
+        AlignmentOptions::center(),
+    )?;
+    assert_eq!(readback.alignments().len(), 1);
+    assert_eq!(readback.alignments()[0].axis(), &AxisRef::X);
+    assert_eq!(
+        readback.alignments()[0].options(),
+        AlignmentOptions::center()
+    );
+    assert_eq!(readback.alignments()[0].edges(), AlignmentEdges::Center);
     Ok(())
 }
 
@@ -211,5 +223,48 @@ fn infeasible_alignment_reports_members_and_clears_to_default_layout() -> lichtu
     let recovered = infeasible.clear_alignments().render()?;
     let fresh_output = fresh.render()?;
     assert_eq!(recovered.layout_report()?, fresh_output.layout_report()?);
+    Ok(())
+}
+
+#[test]
+fn coupled_centers_sharing_one_left_edge_solve_jointly() -> lichtung_plot::Result<()> {
+    let base = Canvas::free()
+        .size(1400, 1230)
+        .panel_at(
+            scatter([0.0, 1.0], [0.0, 1.0]),
+            ("a", LayoutRect::pixels(10.0, 10.0, 960.0, 270.0)?),
+        )?
+        .panel_at(
+            scatter([0.0, 1.0], [0.0, 1.0]),
+            ("b", LayoutRect::pixels(595.0, 304.0, 665.0, 270.0)?),
+        )?
+        .panel_at(
+            scatter([0.0, 1.0], [0.0, 1.0]),
+            ("c", LayoutRect::pixels(23.0, 603.0, 1080.0, 270.0)?),
+        )?
+        .panel_at(
+            scatter([0.0, 1.0], [0.0, 1.0]),
+            ("d", LayoutRect::pixels(615.0, 890.0, 715.0, 270.0)?),
+        )?;
+    for reverse in [false, true] {
+        let layout = if reverse {
+            base.clone()
+                .align_with(AxisRef::X, ["d", "c"], AlignmentOptions::center())?
+                .align_with(AxisRef::X, ["b", "a"], AlignmentOptions::center())?
+                .align_with(AxisRef::X, ["c", "a"], AlignmentOptions::start())?
+        } else {
+            base.clone()
+                .align_with(AxisRef::X, ["a", "c"], AlignmentOptions::start())?
+                .align_with(AxisRef::X, ["a", "b"], AlignmentOptions::center())?
+                .align_with(AxisRef::X, ["c", "d"], AlignmentOptions::center())?
+        };
+        let report = layout.layout_report()?;
+        let rect = |name: &str| report.rect(&RectRef::plot_area(name));
+        let (a, b, c, d) = (rect("a")?, rect("b")?, rect("c")?, rect("d")?);
+        let center = |r: &lichtung_plot::layout::Rect| r.left() + r.width() / 2.0;
+        approx(a.left(), c.left());
+        approx(center(&a), center(&b));
+        approx(center(&c), center(&d));
+    }
     Ok(())
 }

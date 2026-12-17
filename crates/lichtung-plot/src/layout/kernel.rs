@@ -751,8 +751,8 @@ pub(crate) use feedback::{
 };
 pub(crate) use feedback::{TrialCheckpoint, TrialOutcome};
 pub(crate) use tracks::{
-    allocate_grid_axis, allocate_tracks, normalize_local_tracks, GridRequirement, LocalTrackCursor,
-    TrackSizing, TrackSpec,
+    allocate_grid_axis, allocate_tracks, grid_hard_minima, normalize_local_tracks, GridRequirement,
+    LocalTrackCursor, TrackSizing, TrackSpec,
 };
 
 pub(crate) fn required_length(value: f64) -> Result<f64, Error> {

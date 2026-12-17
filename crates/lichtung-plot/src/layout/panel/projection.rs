@@ -1207,6 +1207,140 @@ impl Projection {
 
     /// Predict the plot-area box after additional side insets shrink or expand
     /// its base body, retaining non-cartesian conservative linear handling.
+    /// Solve the minimal additional low-side/high-side inset pixels that place
+    /// the actual plot-area edges at the requested physical coordinates.
+    ///
+    /// The returned pair is ordered as (low-coordinate side, high-coordinate
+    /// side): CSS left/right for horizontal and CSS bottom/top for vertical.
+    /// A centered aspect-constrained plot only shifts by half of a one-sided
+    /// inset until its adjusted body becomes the limiting dimension; solving
+    /// that piecewise mapping here avoids feedback-round convergence loops.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one closed-form piecewise inverse covers linear, centered aspect and both-edge targets"
+    )]
+    pub(crate) fn alignment_insets_pixels(
+        &self,
+        pending: [f64; 4],
+        horizontal: bool,
+        target_low: Option<f64>,
+        target_high: Option<f64>,
+    ) -> (f64, f64) {
+        if target_low.is_none() && target_high.is_none() {
+            return (0.0, 0.0);
+        }
+        let linear = || {
+            let current = self.pixel_box_after_inset_deltas(pending);
+            let (low, high) = if horizontal {
+                (current.x0, current.x1)
+            } else {
+                (current.y0, current.y1)
+            };
+            let low_delta = target_low.map_or(0.0, |target| (target - low).max(0.0));
+            let high_delta = target_high.map_or(0.0, |target| (high - target).max(0.0));
+            (low_delta, high_delta)
+        };
+        let Some(transforms) = self
+            .transforms
+            .as_deref()
+            .filter(|transforms| transforms.coordinates.is_none())
+        else {
+            return linear();
+        };
+        let Some(ratio) = transforms.aspect.numeric_ratio() else {
+            return linear();
+        };
+        let dx = transforms.x_scaled_range.1 - transforms.x_scaled_range.0;
+        let dy = transforms.y_scaled_range.1 - transforms.y_scaled_range.0;
+        if !dx.is_finite()
+            || !dy.is_finite()
+            || dx <= 0.0
+            || dy <= 0.0
+            || !ratio.is_finite()
+            || ratio <= 0.0
+        {
+            return linear();
+        }
+        let desired = ratio * (dy / dx);
+        if !desired.is_finite() || desired <= 0.0 {
+            return linear();
+        }
+        let base = transforms.base_pixel_box;
+        let (base_low, base_high, dimension, limit) = if horizontal {
+            let low = base.0 + pending[0];
+            let high = base.1 - pending[1];
+            let other = (base.3 - pending[3]) - (base.2 + pending[2]);
+            (low, high, high - low, other / desired)
+        } else {
+            let low = base.2 + pending[2];
+            let high = base.3 - pending[3];
+            let other = (base.1 - pending[1]) - (base.0 + pending[0]);
+            (low, high, high - low, other * desired)
+        };
+        if !base_low.is_finite()
+            || !base_high.is_finite()
+            || !dimension.is_finite()
+            || !limit.is_finite()
+            || dimension <= 0.0
+            || limit <= 0.0
+        {
+            return linear();
+        }
+        let current = self.pixel_box_after_inset_deltas(pending);
+        let (current_low, current_high) = if horizontal {
+            (current.x0, current.x1)
+        } else {
+            (current.y0, current.y1)
+        };
+        match (target_low, target_high) {
+            (Some(target), None) => {
+                if target <= current_low + 1e-9 {
+                    return (0.0, 0.0);
+                }
+                let delta = if dimension <= limit + 1e-9 {
+                    target - base_low
+                } else {
+                    let slack = dimension - limit;
+                    let breakpoint = base_low + slack;
+                    if target <= breakpoint + 1e-9 {
+                        2.0 * (target - current_low)
+                    } else {
+                        target - base_low
+                    }
+                };
+                (delta.max(0.0), 0.0)
+            }
+            (None, Some(target)) => {
+                if target >= current_high - 1e-9 {
+                    return (0.0, 0.0);
+                }
+                let delta = if dimension <= limit + 1e-9 {
+                    base_high - target
+                } else {
+                    let slack = dimension - limit;
+                    let breakpoint = base_high - slack;
+                    if target >= breakpoint - 1e-9 {
+                        2.0 * (current_high - target)
+                    } else {
+                        base_high - target
+                    }
+                };
+                (0.0, delta.max(0.0))
+            }
+            (Some(low_target), Some(high_target)) => {
+                if (low_target - current_low).abs() <= 1e-9
+                    && (high_target - current_high).abs() <= 1e-9
+                {
+                    return (0.0, 0.0);
+                }
+                let low_delta = (low_target - base_low).max(0.0);
+                let high_delta = (base_high - high_target).max(0.0);
+                (low_delta, high_delta)
+            }
+            (None, None) => (0.0, 0.0),
+        }
+    }
+
     pub(crate) fn pixel_box_after_inset_deltas(&self, deltas: [f64; 4]) -> PixelRect {
         let [left, right, bottom, top] = deltas;
         if let Some(transforms) = self.transforms.as_deref() {

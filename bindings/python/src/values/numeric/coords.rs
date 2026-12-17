@@ -462,6 +462,50 @@ impl PySecondaryAxis {
     }
 }
 
+/// Validated two-dimensional typed scientific source window.
+#[pyclass(
+    name = "AxisWindow2D",
+    module = "lichtung_plot.coordinates",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyAxisWindow2D {
+    pub(crate) native: core::coordinates::AxisWindow2D,
+}
+
+#[pymethods]
+impl PyAxisWindow2D {
+    #[new]
+    #[pyo3(signature = (x, y))]
+    fn new(x: &Bound<'_, PyTuple>, y: &Bound<'_, PyTuple>) -> PyResult<Self> {
+        let (x_lower, x_upper) = crate::values::data::capture_axis_window(x)?;
+        let x = core::coordinates::AxisWindow::from_bounds(x_lower.into(), x_upper.into())
+            .map_err(native_error)?;
+        let (y_lower, y_upper) = crate::values::data::capture_axis_window(y)?;
+        let y = core::coordinates::AxisWindow::from_bounds(y_lower.into(), y_upper.into())
+            .map_err(native_error)?;
+        Ok(Self {
+            native: core::coordinates::AxisWindow2D::from_windows(x, y),
+        })
+    }
+
+    #[getter]
+    fn x<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let lower = crate::values::data::axis_value_object(py, self.native.get_x().lower())?;
+        let upper = crate::values::data::axis_value_object(py, self.native.get_x().upper())?;
+        PyTuple::new(py, [lower, upper])
+    }
+
+    #[getter]
+    fn y<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let lower = crate::values::data::axis_value_object(py, self.native.get_y().lower())?;
+        let upper = crate::values::data::axis_value_object(py, self.native.get_y().upper())?;
+        PyTuple::new(py, [lower, upper])
+    }
+}
+
 /// 2D source domain (`rect`, `polygon`, `branches`).
 #[pyclass(name = "Domain2D", module = "lichtung_plot.coordinates", frozen)]
 pub(crate) struct PyDomain2D {
@@ -1112,6 +1156,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyAxisRef>()?;
     module.add_class::<PyUnitTransform>()?;
     module.add_class::<PySecondaryAxis>()?;
+    module.add_class::<PyAxisWindow2D>()?;
     module.add_class::<PyDomain2D>()?;
     module.add_class::<PyInverse2D>()?;
     module.add_class::<PyCoordinates>()?;

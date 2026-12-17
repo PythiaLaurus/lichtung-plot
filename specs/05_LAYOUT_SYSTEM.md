@@ -227,6 +227,76 @@ Canvas, while `get_row_track/get_column_track` return an immutable native TrackS
 None. Python declarations retain native values across snapshots and copies and
 follow the same numeric, index and error contracts.
 
+`TrackSize::aspect(opposite_index, width_per_height)` is an exact Rust-only
+layout ratio independent of `Plot.aspect` and data units. It forms a column
+track whose width is the settled actual height of row track `opposite_index`
+multiplied by `width_per_height`, or a row track whose height is the settled
+actual width of column track `opposite_index` divided by `width_per_height`.
+Only that opposite single-track size participates; gaps and gutters are excluded.
+The ratio must be finite and positive, and the opposite index must lie in the
+opposite axis. Fixed declarations and equal-bounded `minmax(h,h)` declarations determine
+columns/rows before the normal columns-first allocation, including chains of
+aspect declarations that close on them, so a column aspect can resolve against
+a fixed row even for a natural root. Row aspects resolve after columns settle,
+using actual natural, weighted, minmax, legacy, aspect, or split-cut column
+track sizes. Aspect tracks are exact like fixed tracks: they neither grow with
+soft content preferences nor absorb surplus. Content hard minima must fit the
+derived track.
+
+For a Grid with row aspects and freely allocated columns, solve the two
+**hard track covers together**. Variables are integer column widths and the
+independent row heights. Each aspect row contributes the nearest-even height
+from the actual binary64 division by its own ratio. Rows sharing a column
+therefore all move with that one variable, rounding separately. A horizontal
+or vertical span bounds the sum of its tracks from below after crediting its
+internal gaps and gutters once. Both totals use the assigned inner extents
+after subtracting gaps and external bands, including measured headers and row
+titles. If a width-dependent header makes the selected cover too tall, retain
+the larger measured reserve and solve with the strictly smaller row budget
+before measuring cell content. This is local to the current assignment. A
+natural axis has no assigned surplus. A split column axis supplies the actual
+cut widths directly; the joint allocator never moves a cut.
+
+Retain ordinary equal capped hard raising whenever feasible after propagation
+of necessary bounds. If it misses, use a minimum-width joint hard cover.
+Apply ordinary preferences, shrink and weighted surplus to that cover. If
+the resulting height would overflow, redistribute to preserve the greatest
+feasible occupied width, requiring full width on an undeclared axis. Natural
+and minmax tracks stay capped by their content allocation. At that occupancy
+prefer retaining the hard vector and the largest common fraction of the
+ordinary rounded grants above it, before shared height limits clip individual
+shares (componentwise floors, in steps of one quantum of the largest grant).
+A hard split can itself move if keeping it prevents coverage.
+Each proposal is checked against the actual rounded rows. Ordinary row
+allocation uses those exact aspect heights; if equal raising overspends on
+overlapping row spans, seed it with the minimum interval cover instead.
+
+For independent tracks, processing intervals by increasing end and granting
+rightmost headroom first gives a minimum total: moving a grant right within
+the current interval cannot hurt a later interval using that grant. Project
+aspect bounds in both directions by monotone evaluation, including grouped
+single-provider spans. Additional necessary interval and total bounds use
+outward fixed-point envelopes for the reciprocal and rounding error. At
+renderable sizes division errs by less than 2^-10 quantum before nearest-even;
+where the exact quotient lattice separates non-ties from half steps, use its
+tighter error and the parity of attainable ties. These bounds never decide
+acceptance. Resolve remaining disagreement by partitioning only provider
+intervals with varying heights. Once all heights are fixed the independent
+interval covers are exact. The search is finite but can be exponential for
+coupled discrete constraints. It uses fallible linear storage for tracks,
+spans, links and a stack of individual decisions, with cancellation checks;
+there is no dense tableau, depth/iteration budget or root-width search.
+
+Residual hard requirements that cannot fit a fixed or capped aspect column
+are fit misses. Cycles, aspect columns whose
+opposite row is not determined before columns (including reverse dependencies
+through non-fixed or split rows), and out-of-range or invalid declarations are
+rejected without guessing. Early dependency resolution uses an explicit
+iterative path with per-node state so each sparse aspect declaration is visited
+once with logarithmic lookups; no repeated full scans, recursive layout
+rounds, or arbitrary nesting depth are introduced. Python and recipe round
+trips do not yet expose aspect tracks.
+
 Grid edges cumulatively add insets/tracks/gaps. Spans include internal gaps.
 Declared Canvas/facet tracks have hard 1 quantum and preferred one
 owner-local font-size em: Canvas `composition_header`, Plot `facet_header`;
@@ -2745,57 +2815,98 @@ excluded until filled.
 
 ##### Canvas align
 
-`Canvas::align(AxisRef, panels)` aligns both edges of the actual scientific
-plot areas of direct sibling Plots on one Canvas level. Only primary
-`AxisRef::X` and `AxisRef::Y` are accepted; secondary or floating axes,
-non-Plot members, covered or vacant cells, non-direct paths, and Matrix or
-Marginal Plots reject statically. Direct anchors resolve by coordinate,
-canonical path or unique name; duplicate addresses or aliases to one panel
-reject, and at least two members are required. Members are retained by
-canonical level-local direct address (grid cell or stable free-panel identity):
-reordering free panels preserves alignment identity, while removing or
-replacing an aligned free or grid member rejects before commit like
-`range_group` dependencies; editing independent non-members remains allowed.
-`alignments()` borrows the declared `AlignmentGroup` values (`axis()` and
-canonical direct `panels()`) in declaration order; `clear_alignments()` clears
-all declarations and `clear_alignment(axis)` clears the matching primary axis,
-returning an error for secondary or floating axes.
-Alignment changes geometry only: members retain their complete scientific domains, ticks,
-directions, transforms and labels. X aligns both left and right actual
-plot-area edges; Y aligns both top and bottom edges. Grid cells, spanning
-owners and free panels participate; each nested Canvas level resolves its own
-local declarations, and repeated mounts or equal local names remain isolated.
+`Canvas::align(AxisRef, panels)` is the default both-edge plot-area alignment:
+for X it aligns the CSS left and right actual scientific plot-area edges, and
+for Y it aligns the CSS top and bottom edges, of direct sibling Plots on one
+Canvas level. `Canvas::align_with(AxisRef, panels, AlignmentOptions)` accepts
+the exact implemented layout options `AlignmentEdges::Both`, `Start`, `End`
+and `Center`. `Start` means the physical CSS left edge for X or CSS top edge
+for Y; `End` means the physical CSS right edge for X or the CSS bottom edge
+for Y; `Center` aligns the physical midpoint of the actual plot area. These
+CSS directions never follow `x_reversed` or `y_reversed` scientific axis
+direction. `AlignmentOptions::both/start/end/center/edges` construct options;
+`get_edges()` and `AlignmentGroup::options()`/`edges()` read them back.
+Allocation-box alignment and text-baseline alignment are future work and are
+not exposed as placeholder options.
 
-Overlapping declarations on one axis merge into deterministic equivalence
-classes before layout. A class computes the intersection of its members'
-actual plot-area intervals adjusted by current-round pending axis-gutter and
-owned-ink feedback, so class results are independent of declaration order.
-Members receive only nonnegative alignment reserves through
-`SharedAlignment` feedback at their direct plot owner; X and Y declarations
-compose and existing `range_group` scientific domain and gutter behavior is
-unchanged. If the intersection is empty or narrower than a member's hard body
-requirement after its actual body-to-area slack, layout returns a `Render`
-failure naming the participating panels and axis; hard minima are never
-compressed and root widths are never searched. Plot-area border equality is
-checked in canonical 1/1024 CSS-pixel layout quanta, and aspect-constrained
-plot areas retain their exact `Aspect::Equal`/`Aspect::Ratio` scaling inside
-aligned bodies; component rails keep their hard edge-track allocation outside
-the aligned plot area within the panel's real allocated span. Alignment uses the existing
-feedback rounds without adding a convergence loop, rerendering trial widths or
-invoking extra callbacks, and absent alignments leave default geometry
-unchanged. `Full` and `Layout` recipe capture explicitly reject nonempty
-alignment declarations instead of dropping them.
+Only primary `AxisRef::X` and `AxisRef::Y` are accepted; secondary or
+floating axes, non-Plot members, covered or vacant cells, non-direct paths, and
+Matrix or Marginal Plots reject statically. `place_alignment` and
+`place_alignment_with` append declarations in place with validation and
+fallible COW preparation before mutation; consuming `align`/`align_with`
+return the updated Canvas. Direct anchors resolve by coordinate, canonical path
+or unique name; duplicate addresses or aliases to one panel reject, and at
+least two members are required. Members are retained by canonical level-local
+direct address (grid cell or stable free-panel identity): reordering free
+panels preserves alignment identity and options, while removing or replacing
+an aligned free or grid member rejects before commit like `range_group`
+dependencies; editing independent non-members remains allowed. `alignments()`
+borrows the declared `AlignmentGroup` values (`axis()`,
+`options()`/`edges()`, and canonical direct `panels()`) in declaration
+order, retaining repeated declarations and member input order.
+`clear_alignments()`/`clear_alignments_in_place()` clear all declarations;
+`clear_alignment(axis)`/`clear_alignment_in_place(axis)` return an error for
+secondary or floating axes without changing the Canvas and clear the matching
+primary axis while preserving other declarations. Alignment changes geometry
+only: members retain their complete scientific domains, ticks, directions,
+transforms and labels. Grid cells, spanning owners and free panels participate;
+each nested Canvas level resolves its own local declarations, and repeated
+mounts or equal local names remain isolated.
+
+Overlapping declarations on one axis apply simultaneously during preparation.
+Same physical edge constraints merge transitively into deterministic left/low
+and right/high equivalence classes; center constraints form midpoint classes.
+Center classes sharing an edge class-pair merge transitively, while distinct
+center classes sharing edge classes are grouped into one local solve component
+rather than pinning shared edge classes to starting bounds; jointly feasible
+non-redundant overlaps solve all center equalities together (isolated center
+components retain the closed-form midpoint target; coupled components solve all
+equalities simultaneously with a deterministic two-phase feasibility/minimax
+solve minimizing the maximum participating panel inset reserve). Mixed
+declarations on shared members
+compose their physical edge and center constraints together: a single-edge
+declaration never silently forces the opposite edge, while a both-edge
+declaration plus a center or single-edge overlap enforces every declared
+relation. Each class uses members' actual plot-area intervals adjusted by
+current-round pending axis-gutter and owned-ink feedback, so results are
+independent of declaration order. Prepared graph components, class bounds and
+reserve vectors are built with fallible exact reservations and cancellation
+checks; solving and feedback allocate only linear local scratch or reuse
+per-axis scratch, never scan all panels per center class. Members receive only
+nonnegative additional alignment reserves through `SharedAlignment` feedback
+at their direct plot owner; X and Y declarations compose and existing
+`range_group` scientific domain and gutter behavior is unchanged. Center
+alignment chooses a deterministic target within its feasible common range and
+does not share scientific spans. Aspect-constrained plot areas
+retain their exact `Aspect::Equal`/`Aspect::Ratio` scaling; the piecewise
+centered/width-limited inset mapping is solved directly so equality is reached
+within existing feedback rounds without convergence loops or extra root-width
+search. Hard body minima are checked against actual additional insets and are
+never compressed. If no feasible common range or hard-minimum width exists,
+layout returns a `Render` failure naming the actual participating members of
+the conflicting alignment constraint and its physical CSS direction
+(left/right/top/bottom/center/both) plus axis. Plot-area border equality is
+checked in canonical 1/1024 CSS-pixel layout quanta; component rails keep their
+hard edge-track allocation outside the aligned plot area within the panel's
+real allocated span. Alignment uses the existing feedback rounds without
+rerendering trial widths or invoking extra callbacks, and absent alignments
+leave default geometry unchanged. `Full` and `Layout` recipe capture explicitly
+reject nonempty alignment declarations instead of dropping them.
 
 Python exposes `Canvas.align(axis, panels, *, box="plot_area", edges="both")`,
 `alignments()`, `clear_alignments()` and `clear_alignment(axis)`. `axis` accepts
 `"x"`/`"y"` or primary `AxisRef`; `panels` accepts an iterable of panel names,
-`(row, column)` anchors and canonical `PanelPath` selectors. `box` and `edges`
-admit only the currently native `"plot_area"` and `"both"` values. Calls return
-the same `Canvas` on success, reject invalid options or selections without
-changing it, and `alignments()` returns `(axis, tuple[PanelPath, ...])` pairs in
-declaration order. Python performs all selector conversion before borrowing the
-native owner, preserving re-entrant edits and committing no failed batch; it does
-not reserve storage from untrusted length hints.
+`(row, column)` anchors and canonical `PanelPath` selectors. `box` admits only
+`"plot_area"`; `edges` accepts `"both"`, `"start"`, `"end"` and `"center"`,
+mapping to the same physical CSS directions as Rust and read from the native
+`AlignmentOptions`. Calls return the same `Canvas` on success and reject invalid
+options or selections without changing it. `alignments()` returns one
+representation: an immutable `layout.AlignmentGroup` `typing.NamedTuple` tuple in
+declaration order, with fields `axis` (`"x"`/`"y"`), `panels` (tuple of canonical
+`PanelPath`), `box` (`"plot_area"`) and native-read `edges`. Python performs all
+selector conversion before borrowing the native owner, preserving re-entrant
+edits and committing no failed batch; it does not reserve storage from untrusted
+length hints.
 
 A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
@@ -3309,7 +3420,7 @@ identity and declaring panel across Plot and multi-level Canvas mounts; repeated
 child snapshot and native authored path-text declarations remain isolated, while stale,
 replaced-ancestor and foreign-root references reject explicitly. Inset structure editing, facet/target options and portable recipe options remain future work.
 
-Python and the ndarray and Polars adapters expose the basic inset declaration. `Plot.inset(child, *, rect)` snapshots a child Plot into the parent and returns the same parent object; a bare four-tuple `(left, top, width, height)` is a fraction of the parent's final plotting area while `LayoutRect.pixels(...)` is explicit CSS pixels. `PanelPath.inset(index)` accepts `SupportsIndex` under the existing nonnegative logical-index protocol. The actual prefixed `PanelPath` threads child text metrics/outlines, element discovery/readback/edits/replacement/removal, projection (`PickFrame` and frozen `Output` retention), picking, nested insets and repeated Canvas mounts. Attachment isolates child configuration and callback/projection roots by selected plot and snapshot across copies, GC, and mutable child edits; user input conversion may re-enter without retaining native borrows, stale commits fail atomically, original Python exceptions propagate, and faceted, Matrix, Marginal, recipe and facet/target boundaries match the native foundation. Source-window and connector options currently require the Rust core.
+Python and the ndarray and Polars adapters expose the inset declaration and the same source-window/connector options. `Plot.inset(child, *, rect, connectors=False, source_window=None)` snapshots a child Plot into the parent and returns the same parent object; a bare four-tuple `(left, top, width, height)` is a fraction of the parent's final plotting area while `LayoutRect.pixels(...)` is explicit CSS pixels. `source_window` is a read-only `coordinates.AxisWindow2D(x=(lo, hi), y=(lo, hi))` value reusing the native typed numeric/date/instant/duration axis-value parsing and preserving nanoseconds, timezone metadata and fold without changing the child window; `connectors` requests connectors (and native automatic parent-frame inference when no explicit window is supplied). Both Rust adapters export core `InsetOptions` and forward `.inset_with(child, rect, options)` to the same native snapshot while retaining their exact family, lookup and binding metadata. `PanelPath.inset(index)` accepts `SupportsIndex` under the existing nonnegative logical-index protocol. The actual prefixed `PanelPath` threads child text metrics/outlines, element discovery/readback/edits/replacement/removal, projection (`PickFrame` and frozen `Output` retention), picking, nested insets and repeated Canvas mounts. Attachment isolates child configuration and callback/projection roots by selected plot and snapshot across copies, GC, and mutable child edits; user input conversion may re-enter without retaining native borrows, stale commits fail atomically, original Python exceptions propagate, and faceted, Matrix, Marginal, recipe and facet/target boundaries match the native foundation. Facet/target inset options and portable recipe options remain unsupported.
 
 #### Independent numeric, temporal and categorical axes (Canvas)
 
@@ -3535,11 +3646,18 @@ pick indexing, every captured winning ordinary coordinate panel retains compact
 frozen primary-axis state for later finalized composition (title, selected
 major/minor ticks and rich labels, source kind, explanation and temporal
 context text, category count and label eligibility, frozen mapping and
-pre-evaluated scaled tick coordinates for nonlinear scales). That frozen
-primary snapshot retains no supplier `AxisScale` or other callbacks, picking
-slots or source tables, and capturing it adds no supplier callback execution;
-alongside it the projection metadata retains only the compact prepared
-temporal bounds and ordered category/series metadata needed by typed
+pre-evaluated scaled tick coordinates for nonlinear scales). The existing
+secondary-axis capture also retains one compact frozen secondary-axis snapshot
+per declared secondary axis at render time (same-side declaration index,
+visibility, title, measured major/minor ticks with rich labels, numeric
+explanations, mapping and pre-evaluated scaled coordinates, and temporal
+context). Panels without secondary declarations add no secondary copy, and
+repeated borrowed copies reuse that snapshot instead of recapturing or
+re-running supplier transform, formatter or locator callbacks. These frozen
+snapshots retain no supplier `AxisScale`, formatter, locator or other callbacks,
+picking slots or source tables, and capturing them adds no supplier callback
+execution; alongside them the projection metadata retains only the compact
+prepared temporal bounds and ordered category/series metadata needed by typed
 `PlacePoint::project` resolution.
 
 ##### Plot gridlines (Rust)
@@ -3893,7 +4011,11 @@ shared borrowed-panel contract above with no separate Python path: supplier
 callbacks are kept alive only by the original Plot anchor, rejected panel
 placement leaves the previous owner and its callbacks intact, replacing the
 supplier panel re-resolves the borrowed axis on the next render, and previously
-frozen `Output` values remain unchanged.
+frozen `Output` values remain unchanged. Python finalized `compose` forwards
+these `Axis.from_panel` primary and secondary declarations and their
+`Ticks.major`/`Ticks.minor` copies through the same native composition snapshot
+and frozen panel metadata, reusing the existing frozen axis capture without
+re-running or retaining supplier callbacks.
 
 Python `SecondaryAxis.independent(side, *, limits=...)` accepts matching
 `datetime.date`, `Timestamp`/timezone-aware `datetime` (preserving exact
@@ -4385,20 +4507,27 @@ operations pin that snapshot, original exceptions propagate unchanged, and
 frozen outputs release locator/formatter roots and replay readback and exports
 without re-running callbacks.
 
-Finalized `compose` / `Placement` accepts
-borrowed primary `Axis::from_panel(path, AxisRef::X | AxisRef::Y)` and
-`Ticks::major`/`Ticks::minor` copies resolved against the first frozen base
-Output's canonical `LayoutReport` and captured winning panel; the original
-supplier output and its own axis remain unchanged. Copies re-project and
-re-measure on the destination span from the captured frozen ticks, rich labels,
-title, category/temporal identity, direction, breaks, nonlinear pre-evaluated
-coordinates, explanations and temporal context without re-running supplier
-callbacks, and preserve the title override, independent part switches and band
-presentation rules (including hidden minor validation and omitted label/
-explanation/context semantics) on finalized outputs and repeated compositions.
-Secondary, floating and `projection_from`-qualified standalone axis placements,
-flat image bases, unknown/covered/non-Plot/non-ordinary/faceted/non-Cartesian
-sources and specialized grids are rejected with explicit errors, and portable
+Finalized `compose` / `Placement` accepts borrowed
+`Axis::from_panel(path, AxisRef::X | AxisRef::Y | AxisRef::secondary(side,
+index))` and `Ticks::major`/`Ticks::minor` copies resolved against the first
+frozen base Output's canonical `LayoutReport` and captured winning panel; the
+original supplier output and its own axis remain unchanged. Copies re-project
+and re-measure on the destination span from the captured frozen ticks, rich
+labels, title, category/temporal identity, direction, breaks, pre-evaluated
+scaled coordinates, explanations and temporal context without re-running
+supplier callbacks, and preserve the title override, independent part switches
+and band presentation rules (including hidden minor validation and omitted
+label/explanation/context semantics) on finalized outputs and repeated
+compositions. Borrowed secondary copies preserve side-relative multi-axis slots
+(including hidden declarations and source visibility), converted and
+independent direction, exact temporal nanosecond identity, open breaks,
+specified/fit reflow, natural and minimum label widths including frozen minor
+scaled coordinates, and major/minor label-overlap rejection without retaining
+supplier callbacks. Missing and non-projectable primary or secondary sources
+report addressed diagnostics naming the `Axis::from_panel` path and reference.
+Floating and `projection_from`-qualified standalone axis placements, flat image
+bases, unknown/covered/non-Plot/non-ordinary/faceted/non-Cartesian sources and
+specialized grids are rejected with explicit errors, and portable
 independent-axis placement recipes explicitly reject pending the unified 36a
 declaration codec. `GridLines` remains a Plot component.
 

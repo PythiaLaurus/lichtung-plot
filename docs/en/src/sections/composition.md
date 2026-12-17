@@ -55,15 +55,17 @@ styles fail rather than being merged heuristically. See [themes](#themes).
 Use `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")` in
 Python, or `Canvas::align(AxisRef::X, ["upper", "lower"])?` in Rust, to align
 both edges of the direct sibling Plots' actual scientific plot areas on one
-Canvas level. Panel selectors accept names, `(row, column)` anchors or
-`PanelPath`; `alignments()` reads `(axis, tuple[PanelPath, ...])` groups in
-declaration order, while `clear_alignments()` and `clear_alignment(axis)` return
-the same `Canvas`. Alignment changes geometry only, so each member keeps its own
-scientific domain, ticks, transform and labels, and `range_group`/
-`scale_group` retain their scientific checks. Only the default `plot_area` and
-`both` option values are exposed currently; invalid selectors, duplicate
-addresses, fewer than two members and non-Plot or cross-level targets reject
-without changing the configuration.
+Canvas level. Python `edges` also accepts `"start"`, `"end"` and `"center"`;
+start/end use physical CSS left/right or top/bottom and never follow a reversed
+scientific axis. Panel selectors accept names, `(row, column)` anchors or
+`PanelPath`; `alignments()` reads immutable `layout.AlignmentGroup` values
+(`axis`, canonical `panels`, `box`, `edges`) in declaration order, while
+`clear_alignments()` and `clear_alignment(axis)` return the same `Canvas`.
+Alignment changes geometry only, so each member keeps its own scientific domain,
+ticks, transform and labels, and `range_group`/`scale_group` retain their
+scientific checks. `box` currently admits only `"plot_area"`; invalid selectors,
+duplicate addresses, fewer than two members and non-Plot or cross-level targets
+reject without changing the configuration.
 
 Configure exact children before insertion. Canvas clones share immutable placements
 until an edit separates them; unchanged native Plot payloads remain shared, without
@@ -271,10 +273,16 @@ exact tick labels retain structured `Text` (including math and `alt`). `at`,
 snapshots the declaration and its callback roots: callbacks stay pinned during
 working operations, original exceptions propagate unchanged, and frozen
 compositions release locator/formatter roots and replay exports and readback
-without re-running callbacks. Borrowed primary `Axis.from_panel(...)` and its
-`Ticks.major`/`Ticks.minor` copies from a frozen base are also accepted by
-`compose` and re-measure on the destination span without replaying supplier
-callbacks; `GridLines` and standalone axis placement recipes remain rejected.
+without re-running callbacks. Borrowed `Axis.from_panel(...)` primary and
+`AxisRef.secondary(side, index)` copies and their `Ticks.major`/`Ticks.minor`
+bands from a frozen base are also accepted by `compose` and re-measure on the
+destination span from the frozen ticks, labels, explanations, mappings and
+scaled minor coordinates without replaying supplier callbacks. Same-side slots
+(including hidden declarations), source visibility, converted/independent
+direction and breaks, exact temporal values, natural/minimum widths, fit
+scaling and label-overlap rejection are preserved; missing or non-projectable
+sources report addressed diagnostics. `GridLines`, floating axes and standalone
+axis placement recipes remain rejected.
 
 ```python
 from lichtung_plot.coordinates import Axis, Ticks

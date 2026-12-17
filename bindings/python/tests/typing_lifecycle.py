@@ -8,8 +8,8 @@ from io import BytesIO
 from lichtung_plot import Canvas, Color, Element, Output, Text, Theme, compose, scatter
 from lichtung_plot.composition import Composite, CompositionPlan, ImageAsset, Placement
 from lichtung_plot.coordinates import (
-    Axis, AxisOptions, AxisRef, AxisSide, CategoryLabelSelection, DataCoordinate, DataPosition,
-    GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks,
+    Axis, AxisOptions, AxisRef, AxisSide, AxisWindow2D, CategoryLabelSelection, DataCoordinate,
+    DataPosition, GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks,
 )
 from lichtung_plot.data import Duration, LocalTimestamp, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
@@ -28,7 +28,7 @@ from lichtung_plot.text import (
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import TextPanel
-from lichtung_plot.layout import FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, TrackSize
+from lichtung_plot.layout import AlignmentGroup, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, TrackSize
 
 
 def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
@@ -190,6 +190,13 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
     assert_type(sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5)), Scatter)
     assert_type(sc.inset(rain, rect=LayoutRect.pixels(0.0, 0.0, 80.0, 60.0)), Scatter)
+    source_window = AxisWindow2D(x=(0.0, 1.0), y=(0.0, 1.0))
+    assert_type(
+        sc.inset(
+            line, rect=(0.0, 0.0, 0.5, 0.5), connectors=True, source_window=source_window,
+        ),
+        Scatter,
+    )
     assert_type(PanelPath.root().inset(0), PanelPath)
     sc.inset("child", rect=(0.0, 0.0, 0.5, 0.5))  # type: ignore[arg-type]
     sc.get_line_width_label()  # type: ignore[attr-defined]
@@ -521,13 +528,17 @@ def owner_contract(destination: str) -> None:
     assert_type(canvas.align("x", ["overview", (0, 1)]), Canvas)
     assert_type(canvas.align("x", ["overview", (PanelIndex(), PanelIndex())]), Canvas)
     assert_type(
-        canvas.align(AxisRef.x(), ["overview", (0, 1)], box="plot_area", edges="both"),
+        canvas.align(AxisRef.x(), ["overview", (0, 1)], box="plot_area", edges="end"),
         Canvas,
     )
-    assert_type(
-        canvas.alignments(),
-        tuple[tuple[Literal["x", "y"], tuple[PanelPath, ...]], ...],
-    )
+    groups = canvas.alignments()
+    assert_type(groups, tuple[AlignmentGroup, ...])
+    if groups:
+        group = groups[0]
+        assert_type(group.axis, Literal["x", "y"])
+        assert_type(group.panels, tuple[PanelPath, ...])
+        assert_type(group.box, Literal["plot_area"])
+        assert_type(group.edges, Literal["both", "start", "end", "center"])
     assert_type(canvas.clear_alignment("x"), Canvas)
     assert_type(canvas.clear_alignment(AxisRef.y()), Canvas)
     assert_type(canvas.clear_alignments(), Canvas)

@@ -897,7 +897,6 @@ pub(crate) struct PlotRenderResult {
     /// Pre-evaluated nonlinear primary tick coordinates retained for frozen
     /// finalized borrowing even when no live Canvas axis referenced this panel.
     pub(crate) frozen_primary_scaled: [Option<crate::layout::panel::CapturedAxisScaled>; 2],
-    pub(crate) borrowed_secondary: Option<Vec<crate::layout::panel::BorrowedSecondaryAxis>>,
     pub(crate) secondary_axes:
         Option<std::sync::Arc<Vec<crate::elements::projection::CapturedSecondaryAxis>>>,
 }
@@ -1017,7 +1016,6 @@ impl PlotRenderResult {
             primary_context: None,
             borrowed_axes: None,
             frozen_primary_scaled: [None, None],
-            borrowed_secondary: None,
             secondary_axes: None,
         }
     }

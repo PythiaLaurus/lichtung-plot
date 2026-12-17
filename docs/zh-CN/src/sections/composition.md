@@ -44,12 +44,14 @@ Shared 图例保留原始身份／画笔兼容要求，使用 Canvas 的组合�
 
 Python 用 `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")`，
 Rust 用 `Canvas::align(AxisRef::X, ["upper", "lower"])?`，对齐同一 Canvas 层级上直接
-兄弟 Plot 实际科学绘图区的两端。面板选择器接受名称、`(row, column)` 锚点或
-`PanelPath`；`alignments()` 按声明顺序读回 `(axis, tuple[PanelPath, ...])` 分组，
+兄弟 Plot 实际科学绘图区的两端。Python 的 `edges` 还接受 `"start"`、`"end"`、`"center"`；
+起边／末边采用物理 CSS 左／右或上／下，不随科学轴反向改变。面板选择器接受名称、
+`(row, column)` 锚点或 `PanelPath`；`alignments()` 按声明顺序读回不可变
+`layout.AlignmentGroup` 值（`axis`、规范 `panels`、`box`、`edges`），
 `clear_alignments()` 与 `clear_alignment(axis)` 返回同一 `Canvas`。对齐只改变几何，
 各成员保留自己的科学域、刻度、变换与标签，`range_group`／`scale_group` 仍执行各自
-的科学检查。目前仅暴露默认的 `plot_area`／`both` 选项值；非法选择器、重复地址、
-少于两个成员以及非 Plot 或跨层级目标都会失败且不改原配置。
+的科学检查。`box` 目前仅接受 `"plot_area"`；非法选择器、重复地址、少于两个成员以及
+非 Plot 或跨层级目标都会失败且不改原配置。
 
 应在插入前配置精确类型的子图。Canvas 克隆共享不可变放置数据，编辑时分离；未改变的
 原生 Plot 载荷仍共享，但不会与外部子图形成实时别名。需要借用式、失败安全编辑时，使用
@@ -220,9 +222,13 @@ Composite 不钉住未用外部根。固定图片、文字、Plot、Canvas 和�
 原生轴测量、刻度与文字规划、独立布局反馈以及冻结后的文字／度量读回；精确刻度
 标签保留结构化 `Text`（含数学与 `alt`）。`at`、`box` 与预留 `slot` 放置支持
 显式尺寸和 `fit`。捕获时快照声明及回调根：工作中保活回调，原异常原样传播；
-冻结后的合成释放定位器／格式器根，导出与读回不会重跑回调。冻结基图中的借用主
-`Axis.from_panel(...)` 与 `Ticks.major`／`Ticks.minor` 副本也可进入 `compose`，
-在目标跨度上重新测量且不重跑供方回调；`GridLines` 与独立轴放置配方仍明确拒绝。
+冻结后的合成释放定位器／格式器根，导出与读回不会重跑回调。冻结基图中的借用
+`Axis.from_panel(...)` 主轴及 `AxisRef.secondary(side, index)` 次轴与
+`Ticks.major`／`Ticks.minor` 副本也可进入 `compose`，按冻结刻度、标签、解释、
+映射与次刻度缩放坐标在目标跨度上重新测量，不重跑供方回调。同侧槽位（含隐藏
+声明）、来源可见性、转换／独立轴方向与断隙、精确时间值、自然／最小宽度、
+`fit` 缩放及标签重叠拒绝均保留；缺失或不可投影来源报告带地址的诊断。
+`GridLines`、浮动轴与独立轴放置配方仍明确拒绝。
 
 ```python
 from lichtung_plot.coordinates import Axis, Ticks

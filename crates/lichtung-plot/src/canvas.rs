@@ -48,7 +48,8 @@ pub(crate) mod guide_panel;
 mod placement;
 pub(crate) mod plot_rail;
 pub(crate) mod standalone_axis;
-pub use alignment::AlignmentGroup;
+pub(crate) use alignment::PreparedAlignment;
+pub use alignment::{AlignmentEdges, AlignmentGroup, AlignmentOptions};
 pub(crate) use placement::Placements;
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
@@ -1831,6 +1832,17 @@ impl Canvas {
                 .into(),
             ));
         }
+        if let crate::layout::TrackSizeKind::Aspect { opposite_index, .. } = size.kind() {
+            if opposite_index >= self.rows {
+                return Err(Error::Data(
+                    format!(
+                        "Canvas column_track {index} aspect opposite row_track {opposite_index} out of bounds (canvas has {} rows)",
+                        self.rows
+                    )
+                    .into(),
+                ));
+            }
+        }
         self.column_tracks
             .declare(index, size, "Canvas column track declarations")?;
         Ok(self)
@@ -1863,6 +1875,17 @@ impl Canvas {
                 )
                 .into(),
             ));
+        }
+        if let crate::layout::TrackSizeKind::Aspect { opposite_index, .. } = size.kind() {
+            if opposite_index >= self.columns {
+                return Err(Error::Data(
+                    format!(
+                        "Canvas row_track {index} aspect opposite column_track {opposite_index} out of bounds (canvas has {} columns)",
+                        self.columns
+                    )
+                    .into(),
+                ));
+            }
         }
         self.row_tracks
             .declare(index, size, "Canvas row track declarations")?;
@@ -3106,8 +3129,8 @@ impl Canvas {
         self
     }
 
-    /// Couple the automatic continuous or temporal range of declared panels on `axis`
-    /// with default [`crate::scales::RangeShare::Domain`].
+    /// Share the scientific domain of direct panels on `axis`.
+    /// A consistent explicit window takes precedence over automatic ranges.
     pub fn range_group<P: Into<PanelPath>>(
         self,
         axis: AxisRef,
@@ -3116,8 +3139,8 @@ impl Canvas {
         self.range_group_with(axis, crate::scales::RangeShare::Domain, panels)
     }
 
-    /// Couple axis domains (`Domain`) or both domains and generated ticks (`Ticks`)
-    /// across declared panels on `AxisRef::X`, `AxisRef::Y`, or `AxisRef::Secondary`.
+    /// Share domains (`Domain`) or domains and tick policies (`Ticks`) across
+    /// direct panels on X, Y, or a compatible secondary axis.
     pub fn range_group_with<P: Into<PanelPath>>(
         mut self,
         axis: AxisRef,
@@ -4567,7 +4590,7 @@ impl Canvas {
             producers,
             range_groups: Vec::new(),
             y_range_groups: Vec::new(),
-            alignment_groups: Default::default(),
+            alignment_groups: PreparedAlignment::default(),
             tick_groups: Vec::new(),
             x_group_index_by_slot: std::collections::HashMap::new(),
             y_group_index_by_slot: std::collections::HashMap::new(),
@@ -7303,12 +7326,7 @@ impl Canvas {
             }
         }
 
-        if root
-            .canvas_topology()
-            .alignment_groups
-            .iter()
-            .any(|groups| !groups.is_empty())
-        {
+        if !root.canvas_topology().alignment_groups.is_empty() {
             let mut plans: Vec<Option<&crate::decorations::plan::MeasuredPlotPlan>> = Vec::new();
             fit::reserve(
                 &mut plans,

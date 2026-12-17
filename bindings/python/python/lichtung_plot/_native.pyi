@@ -216,6 +216,7 @@ __all__: list[str] = [
     "AxisScale",
     "AxisInterval",
     "AxisRef",
+    "AxisWindow2D",
     "UnitTransform",
     "SecondaryAxis",
     "Domain2D",
@@ -7456,6 +7457,8 @@ class _PlotOwner:
         child: _PlotOwner,
         *,
         rect: LayoutRect | tuple[float, float, float, float],
+        connectors: bool = False,
+        source_window: AxisWindow2D | None = None,
     ) -> None: ...
     def source_rows(self, values: object) -> None: ...
     def source_rows_cells(self, values: object) -> None: ...
@@ -8207,9 +8210,16 @@ class _CanvasOwner:
         self, axis: Literal["x", "y"] | AxisRef,
         panels: Iterable[tuple[SupportsIndex, SupportsIndex] | str | PanelPath],
         *, box: Literal["plot_area"] = "plot_area",
-        edges: Literal["both"] = "both",
+        edges: Literal["both", "start", "end", "center"] = "both",
     ) -> None: ...
-    def alignments(self) -> list[tuple[Literal["x", "y"], list[PanelPath]]]: ...
+    def alignments(
+        self,
+    ) -> list[tuple[
+        Literal["x", "y"],
+        list[PanelPath],
+        Literal["plot_area"],
+        Literal["both", "start", "end", "center"],
+    ]]: ...
     def clear_alignments(self) -> None: ...
     def clear_alignment(self, axis: Literal["x", "y"] | AxisRef) -> None: ...
     def range_group(
@@ -8577,6 +8587,18 @@ class AxisScale:
     def linear_width(self) -> float | None: ...
     def __eq__(self, other: object) -> bool: ...
     def __repr__(self) -> str: ...
+
+_AxisWindowInput: TypeAlias = tuple[float, float] | _TimeWindow
+_AxisWindow: TypeAlias = tuple[float, float] | _TimeDomain
+
+@final
+class AxisWindow2D:
+    def __new__(cls, x: _AxisWindowInput, y: _AxisWindowInput) -> AxisWindow2D: ...
+    @property
+    def x(self) -> _AxisWindow: ...
+    @property
+    def y(self) -> _AxisWindow: ...
+    def __eq__(self, other: object) -> bool: ...
 
 @final
 class AxisInterval:

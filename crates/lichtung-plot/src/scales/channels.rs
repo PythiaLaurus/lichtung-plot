@@ -13,7 +13,8 @@ pub enum RangeShare {
     /// remain valid for every member scale.
     #[default]
     Domain,
-    /// Share both the domain and the generated tick positions (requires compatible scale/breaks/zone).
+    /// Share the domain, tick positions and formatting. Explicit policies take
+    /// precedence over automatic ones and must agree across members.
     Ticks,
 }
 

@@ -25,7 +25,7 @@ from . import _native
 from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           Composite, Placement, compose as _compose,
                           _Slot, _Box, _Point, _AnchorInput)
-from .coordinates import AxisSide, DataClip, Transform2D
+from .coordinates import AxisSide, AxisWindow2D, DataClip, Transform2D
 from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
 from .elements import (
     DomainUseValue,
@@ -53,7 +53,7 @@ from .guides import (
     LegendRef,
     LegendSymbol,
 )
-from .layout import BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
+from .layout import AlignmentGroup, BoundaryRef, FacetCell, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
@@ -388,16 +388,23 @@ class Plot(_Handle):
         child: Plot,
         *,
         rect: LayoutRect | tuple[float, float, float, float],
+        connectors: bool = False,
+        source_window: AxisWindow2D | None = None,
     ) -> _P:
         """Place a snapshotted child Plot inside this plot's scientific plot area.
 
         A four-tuple is a fraction of this parent's final plotting area; use
-        ``LayoutRect.pixels(...)`` for fixed CSS pixels. The child configuration
-        and callback roots are captured at attach time. Returns this parent.
+        ``LayoutRect.pixels(...)`` for fixed CSS pixels. `source_window` marks a
+        typed parent-data region without changing the child window; `connectors`
+        joins its frame to the inset when coordinates correspond or a source
+        window is supplied. The child configuration and callback roots are
+        captured at attach time. Returns this parent.
         """
         if not isinstance(child, Plot):
             raise TypeError("inset() expects a Plot instance")
-        self._owner.inset(child._owner, rect=rect)
+        self._owner.inset(
+            child._owner, rect=rect, connectors=connectors, source_window=source_window,
+        )
         return self
 
     @overload
@@ -4414,15 +4421,18 @@ class Canvas:
         panels: Iterable[tuple[SupportsIndex, SupportsIndex] | str | PanelPath],
         *,
         box: Literal["plot_area"] = "plot_area",
-        edges: Literal["both"] = "both",
+        edges: Literal["both", "start", "end", "center"] = "both",
     ) -> Canvas:
-        """Align both actual plot-area edges of direct sibling Plots on this level."""
+        """Align selected physical plot-area edges or centers of direct sibling Plots."""
         self._owner.align(axis, panels, box=box, edges=edges)
         return self
 
-    def alignments(self) -> tuple[tuple[Literal["x", "y"], tuple[PanelPath, ...]], ...]:
+    def alignments(self) -> tuple[AlignmentGroup, ...]:
         """Read declared plot-area alignment groups in declaration order."""
-        return tuple((axis, tuple(panels)) for axis, panels in self._owner.alignments())
+        return tuple(
+            AlignmentGroup(axis, tuple(panels), box, edges)
+            for axis, panels, box, edges in self._owner.alignments()
+        )
 
     def clear_alignments(self) -> Canvas:
         """Remove all declared plot-area alignment groups."""
@@ -4441,7 +4451,11 @@ class Canvas:
         *,
         mode: Literal["domain", "ticks"] = "domain",
     ) -> Canvas:
-        """Share the automatic axis domain (or domain and ticks) across direct grid anchors."""
+        """Share an axis domain across direct panels of this canvas.
+
+        A consistent explicit window takes precedence over automatic ranges.
+        With ``mode="ticks"``, panels also share tick positions and formatting.
+        """
         self._owner.range_group(axis, panels, mode=mode)
         return self
 

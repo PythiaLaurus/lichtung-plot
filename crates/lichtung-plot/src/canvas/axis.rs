@@ -283,7 +283,7 @@ impl AxisSource {
         &self,
         cell: &ComponentAddress,
         theme: &TextRequestContext<'_, '_>,
-        source: &crate::layout::panel::FrozenPrimaryAxis,
+        source: &crate::layout::panel::FrozenAxis,
         requirements: &mut Vec<PreparedTextRequirement>,
         stage: &mut PreparedStage<'_>,
     ) -> Result<()> {
@@ -324,7 +324,7 @@ impl AxisSource {
     pub(super) fn frozen_borrowed_intrinsics(
         &self,
         theme: &TextRequestContext<'_, '_>,
-        source: &crate::layout::panel::FrozenPrimaryAxis,
+        source: &crate::layout::panel::FrozenAxis,
         root_request: crate::layout::RootRequest,
     ) -> Result<AxisIntrinsics> {
         let mut hard = MINIMUM_PANEL_SPAN;
@@ -676,10 +676,11 @@ impl AxisSource {
             hard = Axis::title_minimum(theme, title, vertical)?.max(hard);
         }
         let major_labels = self.major_labels(theme);
-        let exact_labels = Self::borrowed_secondary_labels(supplier.secondary_ticks(
+        let ticks = supplier.secondary_ticks(
             &self.borrowed_ref().expect("borrowed secondary").axis,
             options,
-        ))?;
+        );
+        let exact_labels = Self::borrowed_secondary_labels(ticks)?;
         let has_exact = exact_labels.is_some();
         if major_labels && has_exact {
             hard = hard.max(Axis::exact_minimum(
@@ -732,7 +733,7 @@ impl AxisSource {
                     explanation: None,
                     title,
                     fixed_labels: has_exact,
-                    has_minor_format: options.minor_ticks.get_format().is_some(),
+                    has_minor_format: ticks.minor_ticks.get_format().is_some(),
                 },
             )?;
         } else {

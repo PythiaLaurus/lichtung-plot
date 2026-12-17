@@ -1325,7 +1325,8 @@ fn canvas_grid_lines_borrow_reprojects_and_clips() -> Result<()> {
 #[test]
 fn borrowed_converted_secondary_keeps_quantity_slots_and_callbacks() -> Result<()> {
     use lichtung_plot::{
-        coordinates::{AxisSide, AxisValue, SecondaryAxis, TickPositions, UnitTransform},
+        composition::{ImageAsset, Placement},
+        coordinates::{AxisSide, AxisValue, SecondaryAxis, TickPositions, Ticks, UnitTransform},
         layout::PositionComponent as P,
         NumericValues as N, Plot,
     };
@@ -1333,74 +1334,106 @@ fn borrowed_converted_secondary_keeps_quantity_slots_and_callbacks() -> Result<(
         atomic::{AtomicUsize, Ordering::Relaxed},
         Arc,
     };
-    let calls = Arc::new([0; 3].map(|_| AtomicUsize::new(0)));
-    let (fwd, inv, loc) = (calls.clone(), calls.clone(), calls.clone());
+    let calls = Arc::new([0; 4].map(|_| AtomicUsize::new(0)));
+    let [f, i, l, m] = std::array::from_fn(|_| calls.clone());
     let top = AxisRef::secondary(AxisSide::Top, 0);
+    let transform = UnitTransform::function(
+        move |x| {
+            f[0].fetch_add(1, Relaxed);
+            Ok(20. - 2. * x)
+        },
+        move |s| {
+            i[1].fetch_add(1, Relaxed);
+            Ok((20. - s) / 2.)
+        },
+    );
+    let secondary = SecondaryAxis::converted(AxisSide::Top, transform)?
+        .label("converted-copy")
+        .generation(TickGeneration::function(move |_| {
+            l[2].fetch_add(1, Relaxed);
+            Ok(TickPositions::Data(vec![24., 4., 12.]))
+        }))
+        .format(Some(
+            lichtung_plot::NumericFormat::default().value_function(move |ctx| {
+                m[3].fetch_add(1, Relaxed);
+                Ok(format!("copy-{}", ctx.index()))
+            }),
+        ));
+    let hidden_slot = SecondaryAxis::independent(AxisSide::Top)
+        .limits(0., 1.)?
+        .visible(false);
     let source = Plot::scatter(N::new("x", [0., 10.]), N::new("y", [0., 1.]))
         .x_limits(0., 10.)
         .y_limits(0., 1.)
-        .secondary_axis(
-            SecondaryAxis::converted(
-                AxisSide::Top,
-                UnitTransform::function(
-                    move |x| {
-                        fwd[0].fetch_add(1, Relaxed);
-                        Ok(20. - 2. * x)
-                    },
-                    move |s| {
-                        inv[1].fetch_add(1, Relaxed);
-                        Ok((20. - s) / 2.)
-                    },
-                ),
-            )?
-            .generation(TickGeneration::function(move |_| {
-                loc[2].fetch_add(1, Relaxed);
-                Ok(TickPositions::Data(vec![24., 4., 12.]))
-            })),
-        )?;
+        .secondary_axis(secondary)?
+        .secondary_axis(hidden_slot)?;
     let (xc, yc) = ([P::fraction(0.5)?], [P::fraction(0.5)?]);
     let base = Canvas::split(xc, yc)?
         .size(900, 600)
         .panel_span(0, 0, 1, 2, &source)?
+        .name_panel(0, 0, "src")?
         .render()?;
-    base.layout_report()?;
+    let base_calls = calls.each_ref().map(|c| c.load(Relaxed));
+    assert!(base_calls.iter().all(|&n| n > 0));
+    let frozen = Axis::from_panel("src", top.clone());
+    let composed = base.compose([
+        Placement::boxed(&frozen, (10., 10., 650., 100.))?,
+        Placement::boxed(Ticks::major(&frozen), (10., 130., 650., 70.))?,
+    ])?;
+    let output = composed.output();
+    let svg = output.encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&svg).unwrap();
+    assert_eq!(svg.matches("converted-copy").count(), 2);
+    assert!(svg.contains("copy-"));
+    let hidden = Axis::from_panel("src", AxisRef::secondary(AxisSide::Top, 1));
+    let pin = Placement::boxed(&hidden, (10., 10., 200., 60.))?;
+    assert!(base.compose([pin]).is_ok());
+    for _ in 0..2 {
+        let missing = Axis::from_panel("src", AxisRef::secondary(AxisSide::Top, 2));
+        let pin = Placement::boxed(&missing, (10., 10., 200., 60.))?;
+        let message = base.compose([pin]).expect_err("missing slot").to_string();
+        assert!(message.contains("Axis::from_panel") && message.contains("index: 2"));
+    }
+    let flat = ImageAsset::from_svg_bytes(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#,
+    )?;
+    let pin = Placement::boxed(&frozen, (10., 10., 200., 60.))?;
+    let error = flat.compose([pin]).expect_err("non-projectable base");
+    assert!(error.to_string().contains("Axis::from_panel"));
+    assert_eq!(calls.each_ref().map(|c| c.load(Relaxed)), base_calls);
     let expected = calls.each_ref().map(|c| c.swap(0, Relaxed));
-    assert!(expected.iter().all(|&n| n > 0));
-    let borrowed = Axis::from_panel("src", top.clone());
     let frame = Canvas::split(xc, yc)?
         .size(900, 600)
         .panel_span(0, 0, 1, 2, &source)?
-        .panel(1, 0, &borrowed)?
+        .panel(1, 0, Axis::from_panel("src", top.clone()))?
         .name_panel(0, 0, "src")?
         .render_for_picking()?;
     assert_eq!(calls.each_ref().map(|c| c.load(Relaxed)), expected);
     let out = frame.output();
-    let panel = PanelPath::from((1, 0));
     let ink = out
-        .text_metrics_in(&panel, TextTarget::tick_label(top.clone(), 0))?
+        .text_metrics_in(
+            &PanelPath::from((1, 0)),
+            TextTarget::tick_label(top.clone(), 0),
+        )?
         .page_ink_bounds()
         .unwrap();
-    let hit = panel_tick_hit(
-        &frame,
-        (1, 0),
-        (
-            ink.left() + ink.width() * 0.5,
-            ink.top() + ink.height() * 0.5,
-        ),
-        4.0,
-    )?;
+    let center = (ink.left() + ink.width() / 2., ink.top() + ink.height() / 2.);
+    let hit = panel_tick_hit(&frame, (1, 0), center, 4.0)?;
     assert_eq!(hit.axis(), &top);
     assert_eq!(hit.value(), Some(&AxisValue::Numeric(4.0)));
     assert_eq!(hit.source_index(), 1);
     Ok(())
 }
-
 #[test]
 fn borrowed_independent_secondary_projects_true_nonlinear_scale() -> Result<()> {
     use lichtung_plot::{
-        coordinates::{AxisScale, AxisSide, SecondaryAxis, TickPositions},
+        composition::{ObjectFit, Placement},
+        coordinates::{
+            AxisInterval, AxisScale, AxisSide, MinorTicks, SecondaryAxis, TickGeneration,
+            TickPositions, Ticks,
+        },
         layout::{PositionComponent as P, RectRef},
-        NumericValues as N, Plot,
+        NumericFormat, NumericValues as N, Plot,
     };
     let top = AxisRef::secondary(AxisSide::Top, 0);
     let source = Plot::scatter(N::new("x", [0., 1.]), N::new("y", [0., 1.]))
@@ -1430,13 +1463,103 @@ fn borrowed_independent_secondary_projects_true_nonlinear_scale() -> Result<()> 
     let center = ink.left() + ink.width() * 0.5;
     assert!(center > area.left() + area.width() * 0.34);
     assert!(center < area.left() + area.width() * 0.46);
+
+    let frozen_top = AxisRef::secondary(AxisSide::Top, 0);
+    let broken = Plot::scatter(N::new("x", [0., 1.]), N::new("y", [0., 1.]))
+        .x_limits(0., 1.)
+        .y_limits(0., 1.)
+        .secondary_axis(
+            SecondaryAxis::independent(AxisSide::Top)
+                .limits(1., 100.)?
+                .scale(AxisScale::function(|x| Ok(x.sqrt()), |s| Ok(s * s)))?
+                .reversed(true)?
+                .breaks([AxisInterval::open(20., 50.)?])?
+                .generation(TickGeneration::function(|_| {
+                    Ok(TickPositions::Data(vec![1., 16., 64., 100.]))
+                }))
+                .minor_ticks(
+                    MinorTicks::positions([4., 9., 81.])?
+                        .show_labels(true)
+                        .format(Some(NumericFormat::default().value_function(|ctx| {
+                            Ok(["minor-a", "minor-b", "minor-c"][ctx.index()].to_owned())
+                        }))),
+                ),
+        )?;
+    let base = Canvas::grid(1, 1)?
+        .size(900, 500)
+        .panel(0, 0, &broken)?
+        .name_panel(0, 0, "src")?
+        .render()?;
+    let frozen = Axis::from_panel("src", frozen_top);
+    let minor_band = Ticks::minor(&frozen).show_labels(true);
+    let composed = base.compose([
+        Placement::boxed(&frozen, (10., 10., 700., 110.))?,
+        Placement::at(&minor_band, (10., 150.))?,
+    ])?;
+    let svg = composed
+        .output()
+        .encode(Format::svg().preserve_text(true))?;
+    let svg = std::str::from_utf8(&svg).unwrap();
+    for key in ["minor-a", "minor-b", "minor-c"] {
+        assert!(svg.matches(key).count() >= 2, "{key}");
+    }
+    assert!(base
+        .compose([Placement::boxed(&frozen, (10., 10., 40., 70.))?])
+        .is_err());
+    let fitted =
+        base.compose([Placement::boxed(&frozen, (10., 10., 40., 70.))?.fit(ObjectFit::Contain)])?;
+    assert!(!fitted.pixels()?.as_bytes().is_empty());
+    Ok(())
+}
+
+#[test]
+fn frozen_secondary_band_reuses_minor_labels_inherited_from_a_range_peer() -> Result<()> {
+    use lichtung_plot::{
+        composition::Placement,
+        coordinates::{AxisSide, MinorTicks, SecondaryAxis, Ticks},
+        scales::RangeShare,
+        NumericFormat, NumericValues, Plot,
+    };
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    );
+    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let peer = SecondaryAxis::independent(AxisSide::Top);
+    let minor = MinorTicks::positions([25.])?.show_labels(true).format(Some(
+        NumericFormat::default().value_function(|_| Ok("shared-minor".into())),
+    ));
+    let authored = peer
+        .clone()
+        .limits(0., 100.)?
+        .generation(TickGeneration::function(|_| Ok(vec![10., 90.].into())))
+        .minor_ticks(minor);
+    let base = Canvas::grid(1, 2)?
+        .size(1000, 400)
+        .panel(0, 0, plot.clone().secondary_axis(peer)?)?
+        .panel(0, 1, plot.secondary_axis(authored)?)?
+        .range_group_with(top.clone(), RangeShare::Ticks, [(0, 0), (0, 1)])?
+        .render()?;
+    let copy = Ticks::minor(&Axis::from_panel((0, 0), top)).show_labels(true);
+    let composed = base.compose([Placement::at(&copy, (10., 100.))?])?;
+    let svg = composed
+        .output()
+        .encode(Format::svg().preserve_text(true))?;
+    assert_eq!(
+        std::str::from_utf8(&svg)
+            .unwrap()
+            .matches("shared-minor")
+            .count(),
+        3
+    );
     Ok(())
 }
 
 #[test]
 fn borrowed_temporal_secondary_keeps_rich_exact_slots_and_dst_fold() -> Result<()> {
     use lichtung_plot::{
-        coordinates::{AxisSide, AxisValue},
+        composition::Placement,
+        coordinates::{AxisSide, AxisValue, Ticks},
         data::{Date, LocalTimestamp, TimeValues, TimeZone},
         elements::Overlay,
         NumericValues as N, Plot,
@@ -1468,6 +1591,21 @@ fn borrowed_temporal_secondary_keeps_rich_exact_slots_and_dst_fold() -> Result<(
         ]);
     let src = Plot::scatter(N::new("x", [0., 10.]), N::new("y", [0., 1.]))
         .overlay_with(temporal, Overlay::default().x_axis(top.clone()))?;
+    let base = Canvas::grid(1, 1)?
+        .size(900, 460)
+        .panel(0, 0, &src)?
+        .name_panel(0, 0, "src")?
+        .render()?;
+    let frozen = Axis::from_panel("src", top.clone());
+    let frozen_major = Ticks::major(&frozen);
+    let copied = base.compose([
+        Placement::boxed(&frozen, (10., 10., 700., 90.))?,
+        Placement::boxed(&frozen_major, (10., 120., 700., 70.))?,
+    ])?;
+    let copied_svg = copied.output().encode(Format::svg().preserve_text(true))?;
+    let copied_svg = std::str::from_utf8(&copied_svg).unwrap();
+    assert_eq!(copied_svg.matches("aria-label=\"fold0\"").count(), 3);
+    assert_eq!(copied_svg.matches(">fold1</text>").count(), 3);
     let frame = Canvas::grid(2, 1)?
         .size(900, 460)
         .panel(0, 0, &src)?

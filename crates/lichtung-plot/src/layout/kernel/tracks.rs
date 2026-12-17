@@ -75,6 +75,8 @@ pub(crate) struct GridRequirement<'a> {
     pub address: &'a ComponentAddress,
 }
 
+type HardTracks = (Vec<TrackSpec>, Vec<usize>);
+
 struct TrackShare {
     index: usize,
     cap: i64,
@@ -565,27 +567,30 @@ impl<'a> LocalTrackCursor<'a> {
     }
 }
 
-/// One Grid dimension. Call columns before rows after measuring the children at
-/// their assigned column widths. Span order is length, then canonical address.
-/// `local_tracks` lists half-open track ranges occupied by standalone local
-/// elements; only those tracks omit the declared em preference floor.
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "canonical topology admission, hard/preferred spans, allocation, and hard recheck form one Grid axis"
-)]
-pub(crate) fn allocate_grid_axis(
+pub(crate) fn grid_hard_minima(
     base: &[TrackSpec],
     children: &[GridRequirement<'_>],
-    total: impl Into<Option<i64>>,
-    insets: [i64; 2],
     gap: i64,
     declared_em: Option<i64>,
     local_tracks: &[(usize, usize)],
-    require_full: bool,
-
     scope: &FitScope,
-) -> Result<FitOutcome<TrackAllocation>, Error> {
+) -> Result<FitOutcome<Vec<TrackSpec>>, Error> {
+    Ok(
+        match prepare_hard_tracks(base, children, gap, declared_em, local_tracks, scope)? {
+            FitOutcome::Measured((tracks, _)) => FitOutcome::Measured(tracks),
+            FitOutcome::Miss(failure) => FitOutcome::Miss(failure),
+        },
+    )
+}
+
+fn prepare_hard_tracks(
+    base: &[TrackSpec],
+    children: &[GridRequirement<'_>],
+    gap: i64,
+    declared_em: Option<i64>,
+    local_tracks: &[(usize, usize)],
+    scope: &FitScope,
+) -> Result<FitOutcome<HardTracks>, Error> {
     if base.is_empty() || gap < 0 || declared_em.is_some_and(|em| em < 0) {
         return Err(Error::Render(
             "Grid axis has invalid topology or spacing".into(),
@@ -685,6 +690,30 @@ pub(crate) fn allocate_grid_axis(
             track.preferred = track.preferred.min(max);
         }
     }
+    Ok(FitOutcome::Measured((tracks, order)))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "canonical topology admission, hard/preferred spans, allocation, and hard recheck form one Grid axis"
+)]
+pub(crate) fn allocate_grid_axis(
+    base: &[TrackSpec],
+    children: &[GridRequirement<'_>],
+    total: impl Into<Option<i64>>,
+    insets: [i64; 2],
+    gap: i64,
+    declared_em: Option<i64>,
+    local_tracks: &[(usize, usize)],
+    require_full: bool,
+
+    scope: &FitScope,
+) -> Result<FitOutcome<TrackAllocation>, Error> {
+    let (mut tracks, order) =
+        match prepare_hard_tracks(base, children, gap, declared_em, local_tracks, scope)? {
+            FitOutcome::Measured(value) => value,
+            FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+        };
     for &index in &order {
         let child = &children[index];
         if child.span == 1 {
