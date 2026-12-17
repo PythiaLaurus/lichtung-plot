@@ -491,6 +491,11 @@ impl super::PlotRegistration<'_> {
         &self,
         side: usize,
     ) -> (std::borrow::Cow<'_, AuthoredAxisSpec>, bool) {
+        if side == 0 {
+            if let Some(local) = &self.policy.linked_x_override {
+                return (std::borrow::Cow::Borrowed(&local.0), local.1);
+            }
+        }
         if let Some(member) = self
             .axes
             .coordinate()

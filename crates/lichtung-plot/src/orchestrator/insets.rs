@@ -377,7 +377,7 @@ fn prepare_child_registration<'src>(
         resources,
     )?;
     if let ChildArea::MarginalTop { parent } = pending.area {
-        linked::inherit_x(registry, parent, id.slot);
+        linked::inherit_x(registry, parent, id.slot)?;
     }
     let panel = &mut registry.panels[id.slot];
     panel.scope.panel_prefix = occurrence.declaring_panel.clone();

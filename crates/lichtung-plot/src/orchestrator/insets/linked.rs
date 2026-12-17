@@ -8,23 +8,60 @@ use crate::{
     Error, Result,
 };
 
-pub(super) fn inherit_x(registry: &mut PlotRegistryBuilder<'_>, parent: usize, child: usize) {
+pub(super) fn inherit_x(
+    registry: &mut PlotRegistryBuilder<'_>,
+    parent: usize,
+    child: usize,
+) -> Result<()> {
     let (parents, children) = registry.panels.split_at_mut(child);
     let top = &mut children[0];
     let joint = &parents[parent];
+    let (central, ..) =
+        joint
+            .source
+            .effective_primary_axis_spec(0, None, &joint.scope.local_panel_path());
+    let path = top.scope.local_panel_path();
+    let (mut spec, _, visible, edited) = top.source.effective_primary_axis_spec(0, None, &path);
+    if !joint.source.coordinates_spec().is_cartesian()
+        || !top.source.coordinates_spec().is_cartesian()
+        || [&central, &spec]
+            .iter()
+            .any(|axis| !axis.scale.is_linear() || !axis.breaks.is_empty())
+    {
+        return Err(Error::Data(
+            "Top and Joint require unbroken linear Cartesian x axes".into(),
+        ));
+    }
+    // Joint owns the direction; resolve it per occurrence, without changing
+    // the retained factory output or invoking the factory on an axis edit.
+    let inherited = central.reversed != spec.reversed;
+    let direction_edited = || {
+        top.source
+            .local_axis_overrides_spec()
+            .iter()
+            .any(|(target, axis, edit)| {
+                *axis == crate::coordinates::AxisRef::X
+                    && edit.patch.reversed
+                    && target.matches_panel(None, &path)
+            })
+    };
+    if inherited && (spec.reversed || direction_edited()) {
+        return Err(Error::Data("x direction conflicts with Joint".into()));
+    }
+    spec.reversed = central.reversed;
     top.policy.linked_x_owner = Some(joint.scope.address.clone());
     let x = &joint.axes.as_ref().expect("prepared Joint axes").sources()[0];
     if let Some(member) = &x.canvas {
-        let (spec, _, visible, edited) =
-            top.source
-                .effective_primary_axis_spec(0, None, &top.scope.local_panel_path());
         top.canvas_axes[0] = Some(crate::orchestrator::registration::CanvasAxisMember {
             ordinal: member.ordinal,
             window: member.window,
-            local: edited.then(|| Box::new((spec, visible))),
+            local: (edited || inherited).then(|| Box::new((spec, visible))),
             ticks: None,
         });
+    } else if inherited {
+        top.policy.linked_x_override = Some(Box::new((spec, visible)));
     }
+    Ok(())
 }
 
 /// Both producers have already trained their scientific ranges. Reconcile
@@ -44,10 +81,6 @@ pub(super) fn link_top(
         child_x.witness.space,
         AxisSpace::Continuous(AxisScale::Linear)
     ) || child_x.temporal.is_some()
-        || !top.source.coordinates_spec().is_cartesian()
-        || !matches!(spec.scale, AxisScale::Linear)
-        || spec.reversed
-        || !spec.breaks.is_empty()
     {
         return Err(Error::Data(
             "marginal.top: x must align with Joint's linear numeric measurement axis".into(),
@@ -221,7 +254,7 @@ pub(super) fn align(
             "Marginal Top measurement span differs from Joint".into(),
         ));
     }
-    if area.x_range() != joint.x_range() {
+    if area.x_range() != joint.x_range() || area.x_reversed() != joint.x_reversed() {
         return Err(Error::Render(
             "Marginal Top and Joint received different measurement windows".into(),
         ));

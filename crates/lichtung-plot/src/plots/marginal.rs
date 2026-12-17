@@ -382,9 +382,25 @@ fn measure_linked_panel(
             )
             .into());
     }
+    // Strip amplitudes have their own direction. Only measurement axes
+    // inherit Joint's physical mapping, including its rounding of positions.
+    let x_reversed =
+        role != layout::AddressRole::MarginalRight && context.registered.local_ticks(0).0.reversed;
+    let y_reversed =
+        role != layout::AddressRole::MarginalTop && context.registered.local_ticks(1).0.reversed;
+    let projection = layout::Projection::new(ranges[0], ranges[1], panel.as_tuple())
+        .with_axis_transforms(
+            crate::coordinates::AxisScale::Linear,
+            crate::coordinates::AxisScale::Linear,
+            x_reversed,
+            y_reversed,
+            Vec::new(),
+            Vec::new(),
+            crate::coordinates::Aspect::Auto,
+        )?;
     Ok(MarginalRegionProjection {
         address,
-        projection: layout::Projection::new(ranges[0], ranges[1], panel.as_tuple()),
+        projection,
     })
 }
 
@@ -787,17 +803,13 @@ pub(crate) fn measure(
     let labels = [axes.copy_label(0)?, axes.copy_label(1)?];
     let specs = [chart.x_axis_spec(), chart.y_axis_spec()];
     let numeric = registered.axis_numeric_binding(context.operation)?;
-    // The old temporary specs had these already selected limits. Keep the
-    // original two range-helper calls, without cloning an authored axis owner.
-    let central_ranges = [
-        layout::continuous_auto_range((x_low, x_high), Some((x_low, x_high)))?,
-        layout::continuous_auto_range((y_low, y_high), Some((y_low, y_high)))?,
-    ];
-    let projection = layout::Projection::new(
-        central_ranges[0],
-        central_ranges[1],
-        (central_x0, central_x1, central_y0, central_y1),
-    );
+    let joint = measure_linked_panel(
+        central_panel,
+        ranges,
+        layout::AddressRole::MarginalCentral,
+        context,
+    )?;
+    let projection = joint.projection.clone();
     let assigned = context
         .axis_pair(crate::orchestrator::assignment::AxisPairScope::MarginalCentral)?
         .axes;
@@ -911,12 +923,6 @@ pub(crate) fn measure(
             .into());
     }
 
-    let joint = measure_linked_panel(
-        central_panel,
-        ranges,
-        layout::AddressRole::MarginalCentral,
-        context,
-    )?;
     let top = native_top
         .then(|| {
             measure_linked_panel(

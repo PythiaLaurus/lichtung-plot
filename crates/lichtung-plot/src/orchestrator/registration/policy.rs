@@ -3,6 +3,8 @@
 pub(crate) struct PlotScopePolicy {
     /// A mounted measurement axis publishes clearance to its actual owner.
     pub(crate) linked_x_owner: Option<crate::layout::ComponentAddress>,
+    /// Local direction override for a linked track outside a Canvas range group.
+    pub(crate) linked_x_override: Option<Box<(crate::layout::AuthoredAxisSpec, bool)>>,
     pub(crate) labels: crate::formatting::Labels,
     pub(crate) significance_indices: Vec<usize>,
     pub(crate) tick_marks: [bool; 2],
@@ -67,6 +69,7 @@ impl PlotScopePolicy {
         };
         Self {
             linked_x_owner: None,
+            linked_x_override: None,
             labels: source.get_labels().clone(),
             significance_indices: source
                 .significance_annotations()
