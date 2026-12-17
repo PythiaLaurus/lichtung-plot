@@ -227,6 +227,7 @@ fn attach<K: MarginalFamily + Send>(
         (draw, holder.into_iter().collect())
     };
     callbacks::draw_batch(py, pins, move || match side {
+        MarginalRegion::Joint => plot.joint(draw),
         MarginalRegion::Top => plot.top(draw),
         MarginalRegion::Right => plot.right(draw),
         _ => unreachable!("validated side"),
@@ -239,9 +240,10 @@ pub(super) fn mount(
     request: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
     let side = match side {
+        "joint" => MarginalRegion::Joint,
         "top" => MarginalRegion::Top,
         "right" => MarginalRegion::Right,
-        _ => return Err(PyTypeError::new_err("expected top or right")),
+        _ => return Err(PyTypeError::new_err("expected joint, top or right")),
     };
     edit(slf, |native, staged| match native {
         NativePlot::Marginal(c) => attach(slf.py(), staged, c.native.clone(), side, request),

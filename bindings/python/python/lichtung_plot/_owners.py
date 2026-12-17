@@ -3222,6 +3222,10 @@ class Marginal(
             self._owner.marginal_draw(side, lambda: _draw_parts(cast("_Draw", draw), options))
         return self
 
+    def joint(self, draw: _Draw | Plot, *, draw_options: Mapping[str, object] | None = None) -> Marginal:
+        """Use the paired x and y observations in the central scientific region."""
+        return self._region("joint", draw, draw_options)
+
     def top(self, draw: _Draw | Plot, *, draw_options: Mapping[str, object] | None = None) -> Marginal:
         """Use a child drawing of the paired x values above the joint plot."""
         return self._region("top", draw, draw_options)
@@ -3893,11 +3897,14 @@ def regression(
 def marginal(
     data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
-    top: _Draw | Plot | None = None, right: _Draw | Plot | None = None,
+    joint: _Draw | Plot | None = None, top: _Draw | Plot | None = None,
+    right: _Draw | Plot | None = None,
 ) -> Marginal:
     plot = Marginal._from_owner(_native._PlotOwner.marginal(
         data, x=x, y=y, hue=hue, group=group,
     ))
+    if joint is not None:
+        plot.joint(joint)
     if top is not None:
         plot.top(top)
     if right is not None:

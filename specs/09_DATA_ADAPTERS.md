@@ -536,6 +536,23 @@ replaces the whole previous selection with native Fixed defaults. Capabilities
 and data-dependent native restrictions remain unchanged; Matrix/Marginal have no
 generic faceting.
 
+### Python Marginal Drawings
+
+`marginal(data, x="t", y="v", joint=line_path, top=histogram, right=histogram)`
+binds three drawings to the same paired rows. Each of `joint`, `top` and
+`right` also accepts a drawing as a later edit, with `draw_options` for a
+native constructor. The central drawing receives X and Y. The two distributions
+receive Value from X and Y respectively; a native histogram uses this as
+its samples. Declare other fields on the draw. An existing Plot retains its
+own observations. Changing parent IDs, hue or group rebinds the dependent
+drawings as one edit and preserves independently supplied drawings.
+
+Use `get_panel(PanelPath.root().marginal(MarginalRegion.RIGHT))` for a
+detached snapshot after an explicit binding. Its physical X axis is the
+statistic. Axis callbacks and live overlay callbacks follow the child, even
+when regeneration changes its own layer count. The snapshot does not keep
+the parent factory or its source table alive.
+
 ### Panel Draw Attached Fields
 
 For an existing wide row split, Python `plot.map_facets(draw)` and later
