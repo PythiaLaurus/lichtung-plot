@@ -74,3 +74,141 @@ pub(super) fn link_top(
     }
     Ok(())
 }
+
+use super::{
+    FeedbackRound, FitKind, MeasuredPlotPlan, PixelRect, PlotRegistration, Root,
+    RootTitleBlockIntrinsics, RootTitleBlockPlan, TextRequestContext,
+};
+use crate::{
+    layout::{
+        interior::{sizing, MarkPayload},
+        kernel::FeedbackKind,
+    },
+    orchestrator::{
+        assignment::{AxisDomainAssignments, PlotMeasureAssignment},
+        registration::PreparedFamily,
+    },
+};
+
+pub(super) fn prepare_minimum(
+    parent: &PlotRegistration<'_>,
+    top: &PlotRegistration<'_>,
+    intrinsic: &crate::orchestrator::root::PlotIntrinsics,
+    title: RootTitleBlockIntrinsics,
+    request: &TextRequestContext<'_, '_>,
+    operation: &crate::font::canonical::OperationContext,
+) -> Result<()> {
+    let PreparedFamily::Marginal(marks) = &parent.family else {
+        return Err(Error::Render("Top has no Marginal owner".into()));
+    };
+    let body = sizing::combined_body_minimum(top, intrinsic, operation, request, None)?;
+    let bottom = sizing::bottom_gutter_preference(top, request)?;
+    let edge = crate::theme::composition::hard(&request.panel_edge_lengths()?.top)?;
+    let height = body.1 + bottom + edge;
+    let minimum = RootTitleBlockPlan::minimum_height(request, top.source.prose(), height)?;
+    let padded = crate::theme::composition::hard(
+        &request
+            .root_padding_lengths()?
+            .vertical()
+            .add_pixels(height)?,
+    )?;
+    marks
+        .top_minimum
+        .set((body.0.max(title.widths().0), minimum.max(padded)))
+        .map_err(|_| Error::Render("duplicate Marginal Top intrinsic".into()))
+}
+
+/// The parent assigns a *plot area* span. Extend it by the child's own
+/// measured horizontal decoration bands, never by an assumed label width.
+pub(super) fn outer(
+    top: &PlotRegistration<'_>,
+    parent: &MeasuredPlotPlan,
+    round: &FeedbackRound,
+) -> Result<PixelRect> {
+    let Some(MarkPayload::Marginal(marks)) = parent.result.marks.as_ref().map(|m| &m.payload)
+    else {
+        return Err(Error::Render("missing Marginal Top allocation".into()));
+    };
+    let track = marks.top_track;
+    let [left, right, ..] = round.insets(&top.scope.address, FeedbackKind::LinkedFrame);
+    Ok(PixelRect::new(
+        track.x0 - left,
+        track.x1 + right,
+        track.y0,
+        track.y1,
+    ))
+}
+
+pub(super) fn assign_x(parent: &MeasuredPlotPlan, child: &mut PlotMeasureAssignment) -> Result<()> {
+    let (AxisDomainAssignments::Marginal { central, .. }, AxisDomainAssignments::Pair(pair)) =
+        (&parent.selected.domains, &mut child.domains)
+    else {
+        return Err(Error::Render("missing linked measurement axes".into()));
+    };
+    pair[0].clone_from(&central[0]);
+    Ok(())
+}
+
+pub(super) fn align(
+    root: &Root<'_>,
+    parent: &MeasuredPlotPlan,
+    top: &PlotRegistration<'_>,
+    child: &MeasuredPlotPlan,
+    outer: PixelRect,
+    round: &mut FeedbackRound,
+) -> Result<()> {
+    let host = &root.plot(&parent.plot_id)?.scope.address;
+    let address = &top.scope.address;
+    let area = &child.result.layout.projection;
+    let joint = &parent.result.layout.projection;
+    let body = area.panel_box();
+    let left = body.x0 - outer.x0;
+    let right = outer.x1 - body.x1;
+    let frame = round.request_insets(
+        address,
+        address,
+        FeedbackKind::LinkedFrame,
+        [left, right, 0., 0.],
+    )?;
+    // If the statistical axis needs more room than the parent has to its
+    // left, reserve only the shortfall. Reuse the Joint's existing gutter.
+    let current = round.insets(host, FeedbackKind::SharedAlignment);
+    let cell = parent.selected.cell;
+    let joint_box = joint.panel_box();
+    let reserves = [
+        (current[0] + cell.x0 + left - joint_box.x0).max(0.),
+        (current[1] + joint_box.x1 + right - cell.x1).max(0.),
+        0.,
+        0.,
+    ];
+    let reserve = round.request_insets(address, host, FeedbackKind::SharedAlignment, reserves)?;
+    if frame.is_some() || reserve.is_some() {
+        round.miss(
+            address,
+            FitKind::TrackOrResidual,
+            &[frame, reserve],
+            "Marginal Top needs horizontal decoration space",
+        )?;
+    } else if body.x0 != joint_box.x0 || body.x1 != joint_box.x1 {
+        return Err(Error::Render(
+            "Marginal Top measurement span differs from Joint".into(),
+        ));
+    }
+    if area.x_range() != joint.x_range() {
+        let (a, b) = area.x_range();
+        let (c, d) = joint.x_range();
+        let change = round.request_domain(
+            address,
+            host,
+            FeedbackKind::AutomaticDomainX,
+            (a.min(c), b.max(d)),
+        )?;
+        round.miss(
+            address,
+            FitKind::TrackOrResidual,
+            &[change],
+            "Marginal Top requires common measurement clearance",
+        )?;
+    }
+    Ok(())
+}

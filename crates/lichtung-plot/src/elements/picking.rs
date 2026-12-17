@@ -538,7 +538,20 @@ impl PickCollector {
         {
             if let Some(registry) = output.scene().drawn_registry() {
                 for captured in registry.panels() {
-                    if let Some(projection) = self
+                    // Native Marginal strips paint under a composite owner.
+                    // Their actual winning projections are retained per region.
+                    if matches!(
+                        captured.panel.steps().last(),
+                        Some(crate::layout::PanelStep::Marginal(_))
+                    ) {
+                        let bucket = self.panels.entry(captured.panel.clone()).or_default();
+                        bucket.projection = Some(PanelProjectionRecord {
+                            panel: captured.panel.clone(),
+                            projection: captured.projection.0.clone(),
+                            root_height: captured.root_size.1,
+                            metadata: Arc::clone(&captured.metadata),
+                        });
+                    } else if let Some(projection) = self
                         .panels
                         .get_mut(&captured.panel)
                         .and_then(|bucket| bucket.projection.as_mut())

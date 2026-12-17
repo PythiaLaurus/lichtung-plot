@@ -124,6 +124,7 @@ impl PreparedInsets {
 
 /// One measured inset child root retained in the frozen root plan arena.
 pub(crate) struct MeasuredInsetPlan {
+    linked: bool,
     pub(crate) outer: PixelRect,
     pub(crate) plot: Arc<crate::decorations::plan::MeasuredPlotPlan>,
     pub(crate) borrowed_rails: Box<[crate::canvas::plot_rail::PlotRailPlan]>,
@@ -625,7 +626,9 @@ pub(crate) fn append_text_requirements(
 pub(crate) fn prepare_root_text_intrinsics(
     insets: &mut PreparedInsets,
     plots: &[PlotRegistration<'_>],
+    plot_intrinsics: &[(PlotOccurrenceId, crate::orchestrator::root::PlotIntrinsics)],
     text: &TextService,
+    operation: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
     for level in &mut insets.levels {
         let slot = level.plot_id.slot;
@@ -639,6 +642,16 @@ pub(crate) fn prepare_root_text_intrinsics(
             registered.source.prose(),
             registered.scope.render_name.as_deref(),
         )?;
+        if let ChildArea::MarginalTop { parent } = level.area {
+            linked::prepare_minimum(
+                &plots[parent],
+                registered,
+                &plot_intrinsics[slot].1,
+                level.root_text,
+                &request,
+                operation,
+            )?;
+        }
     }
     Ok(())
 }
@@ -793,9 +806,13 @@ pub(crate) fn render_parent_insets(
     for &index in roots.iter().rev() {
         crate::operation::check()?;
         let node = plan.inset_plan(index);
-        let clip = clip_for_inset(node.outer, parent_plot_area).ok_or_else(|| {
-            Error::Render("measured inset clip lies outside its parent plotting area".into())
-        })?;
+        let clip = if node.linked {
+            node.outer
+        } else {
+            clip_for_inset(node.outer, parent_plot_area).ok_or_else(|| {
+                Error::Render("measured inset clip lies outside its parent plotting area".into())
+            })?
+        };
         stack.push(InsetRenderWork {
             index,
             clip,
@@ -862,20 +879,25 @@ pub(crate) fn render_parent_insets(
     clippy::too_many_lines,
     reason = "one inset root measurement preserves the full single-plot frame, guide and legend lifecycle"
 )]
-fn measure_inset_node(
+fn measure_child(
     root: &Root<'_>,
-    plot_id: &PlotOccurrenceId,
-    rect: LayoutRect,
-    root_text: RootTitleBlockIntrinsics,
-    parent_area: PixelRect,
+    prepared: &PreparedInsetLevel,
+    parent: &MeasuredPlotPlan,
     full_root_size: RootSize,
     round: &mut FeedbackRound,
 ) -> Result<MeasuredInsetPlan, Error> {
     crate::operation::checkpoint()?;
+    let plot_id = &prepared.plot_id;
+    let root_text = prepared.root_text;
     let registered = root.plot(plot_id)?;
     let source = registered.source;
     let kind = source.kind();
-    let outer = inset_target_outer(parent_area, rect)?;
+    let outer = match prepared.area {
+        ChildArea::Inset { rect, .. } => {
+            inset_target_outer(parent.result.layout.projection.panel_box(), rect)?
+        }
+        ChildArea::MarginalTop { .. } => linked::outer(registered, parent, round)?,
+    };
     let target_size = RootSize::new(outer.width(), outer.height());
     target_size.dimensions()?;
     let intrinsic = root.plot_intrinsic(plot_id)?;
@@ -937,7 +959,7 @@ fn measure_inset_node(
         canvas: full_root_size,
         output_override: Some(full_root_size),
     };
-    let entry = factory.assign(
+    let mut entry = factory.assign(
         PlotAllocationInputs {
             dimensions,
             cell,
@@ -957,6 +979,10 @@ fn measure_inset_node(
         round,
         None,
     )?;
+    let linked = matches!(prepared.area, ChildArea::MarginalTop { .. });
+    if linked {
+        linked::assign_x(parent, &mut entry)?;
+    }
     crate::orchestrator::validate_interior_preparation(registered)?;
     let discrete_guide = if registered.policy.discrete_guide_use
         != crate::decorations::legend::discrete::scoped::GuideUse::Local
@@ -1028,7 +1054,11 @@ fn measure_inset_node(
             Ok::<_, Error>((layer, draw))
         })
         .transpose()?;
+    if linked {
+        linked::align(root, parent, registered, &panel_plan, outer, round)?;
+    }
     Ok(MeasuredInsetPlan {
+        linked,
         outer,
         plot: panel_plan,
         borrowed_rails: Box::default(),
@@ -1065,35 +1095,21 @@ fn measure_inset_forest(
     while let Some(work) = stack.pop() {
         crate::operation::check()?;
         let prepared = root.inset_level(work.index);
-        let ChildArea::Inset { rect, .. } = prepared.area else {
-            return Err(Error::Render(
-                "Marginal Top requires its assigned linked track".into(),
-            ));
-        };
-        let root_text = prepared.root_text;
-        let plot_id = prepared.plot_id.clone();
         let parent_plot = match work.parent_measured {
             Some(index) => levels[index].plot.as_ref(),
             None => parent,
         };
-        let mut node_plan = measure_inset_node(
-            root,
-            &plot_id,
-            rect,
-            root_text,
-            parent_plot.result.layout.projection.panel_box(),
-            full_root_size,
-            round,
-        )?;
-        node_plan.source_mark = source::measure_source_mark(
-            root,
-            parent_plot,
-            prepared.source_window.as_ref(),
-            prepared.connectors,
-            node_plan.plot.as_ref(),
-            node_plan.outer,
-        )?;
-        let mut node = node_plan;
+        let mut node = measure_child(root, prepared, parent_plot, full_root_size, round)?;
+        if !node.linked {
+            node.source_mark = source::measure_source_mark(
+                root,
+                parent_plot,
+                prepared.source_window.as_ref(),
+                prepared.connectors,
+                node.plot.as_ref(),
+                node.outer,
+            )?;
+        }
         if !prepared.children.is_empty() {
             crate::data::source::reserve_source(&mut node.children, prepared.children.len())?;
         }

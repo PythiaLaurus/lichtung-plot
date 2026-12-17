@@ -226,3 +226,49 @@ fn top_trains_a_real_statistical_axis_while_only_right_fits_kde() -> crate::Resu
     )?;
     Ok(())
 }
+
+#[test]
+fn histogram_top_draws_and_picks_in_its_shared_window() -> crate::Result<()> {
+    use crate::{
+        data::{PanelDraw, SourceRows},
+        plots::HistogramInput,
+        spec::HistogramBins,
+        NumericValues,
+    };
+    let mut chart = Plot::marginal(
+        NumericValues::new("time", [0., 1., 2., 3., 4.]),
+        NumericValues::new("v", [2., 1., f64::NAN, 5., 3.]),
+    )
+    .source_rows(SourceRows::new([10, 11, 12, 13, 14])?)
+    .x_limits(0., 4.)
+    .into_description();
+    let draw = PanelDraw::function(|s| {
+        Ok(Plot::histogram(HistogramInput::samples(s.value()?)).bins(HistogramBins::Count(2)))
+    });
+    chart.payload_mut().marginal_top = Some(TopPanel::bind(&chart, draw)?);
+    let plot: Plot = Plot::from_recipe_description(chart);
+    let top = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
+    let joint = layout::PanelPath::root().marginal(layout::MarginalRegion::Joint);
+    let frame = plot.render_for_picking()?;
+    for x in [0., 4.] {
+        assert_eq!(
+            frame.project_in(&top, (x, 1.))?.unwrap().0,
+            frame.project_in(&joint, (x, 2.))?.unwrap().0
+        );
+    }
+    let point = frame.project_in(&top, (1., 1.))?.unwrap();
+    let hits = frame.hit_test(point)?;
+    assert!(
+        hits.iter()
+            .any(|h| h.panel() == &top
+                && h.layer_slot() == Some(crate::elements::LayerSlot::Primary)),
+        "{hits:?}"
+    );
+    let report = frame.output().layout_report()?;
+    let area = |panel| report.rect(&layout::RectRef::plot_area(panel));
+    let top_box = area(top)?;
+    let joint_box = area(joint)?;
+    assert_eq!(top_box.width(), joint_box.width());
+    assert!(top_box.top() + top_box.height() < joint_box.top());
+    Ok(())
+}

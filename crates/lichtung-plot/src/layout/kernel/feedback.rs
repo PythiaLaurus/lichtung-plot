@@ -11,6 +11,7 @@ pub(crate) enum FeedbackKind {
     AxisGutter,
     AxisHorizontalEnvelope,
     SharedAlignment,
+    LinkedFrame,
     SharedTickSpan(usize),
     OwnedInk,
     // The cell width and content height are one quantized, replaceable parent
@@ -860,6 +861,7 @@ impl FeedbackRound {
                 | FeedbackKind::AxisHorizontalEnvelope
                 | FeedbackKind::SharedAlignment
                 | FeedbackKind::OwnedInk
+                | FeedbackKind::LinkedFrame
                 | FeedbackKind::FacetBands
                 | FeedbackKind::ContentHeight
         ) {

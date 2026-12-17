@@ -834,7 +834,13 @@ pub(super) fn complete_plot_root<'src>(
         source.prose(),
         None,
     )?;
-    super::insets::prepare_root_text_intrinsics(&mut insets, &plots, &text)?;
+    super::insets::prepare_root_text_intrinsics(
+        &mut insets,
+        &plots,
+        &plot_intrinsics,
+        &text,
+        &prepared_stage.operation(),
+    )?;
     // Resolve the root frame independently of the registered plot's
     // appearance, which still owns natural preferences and child styles.
     if let PreparedComposition::Single { plot_id } = &composition {

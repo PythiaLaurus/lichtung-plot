@@ -672,18 +672,6 @@ pub(crate) fn plot_size(
         plot.intrinsic_body_minimum(registered, intrinsic, operation, theme, None)?;
     let rails = crate::layout::rail::envelope(intrinsic.rail_set())?;
     let preference = body_preference(plot, registered, intrinsic, operation, theme, content_hard)?;
-    let (title_size, title_extent) = axis_title_preference(registered, theme, 0)?;
-    let lengths = theme
-        .axes
-        .get_spacing()
-        .lengths(theme.typography.axes.tick_label.get_font_size(), title_size)?;
-    let common_chrome = if plot.kind() == PlotKind::Matrix {
-        theme.axes.cell_axis_chrome()
-    } else {
-        theme.axes.coordinate_chrome()
-    };
-    let panel_edge = theme.panel_edge_lengths()?;
-    let bottom_outward = common_chrome.outward(crate::layout::AxisSide::Bottom, true)?;
     let (initial_left, initial_right) =
         horizontal_gutter_preference(plot, registered, operation, theme)?;
     let guide = guided_preference(plot, registered)?;
@@ -819,24 +807,7 @@ pub(crate) fn plot_size(
     let bottom = if viewport || gutters[2] > 0.0 {
         gutters[2]
     } else {
-        let exact =
-            crate::layout::Axis::exact_gutter(theme, occurrence, crate::layout::AxisSide::Bottom)?;
-        let gap = match exact {
-            Some(span) => crate::theme::spacing::ExactLength::pixels(span)?,
-            None => lengths
-                .x_tick_label_gap
-                .add_pixels(theme.typography.axes.tick_label.line_pitch_pixels())?,
-        };
-        crate::theme::AxisLengths::hard(
-            &gap.add_length(if exact == Some(0.) {
-                &lengths.x_title_without_tick_labels_gap
-            } else {
-                &lengths.x_title_tick_label_gap
-            })
-            .add_pixels(title_extent)?
-            .add_length(&bottom_outward)
-            .add_length(&panel_edge.bottom),
-        )?
+        bottom_gutter_preference(occurrence, theme)?
     };
     let content_height = body_height.max(guide_height) + bottom + gutters[3] + ink[2] + ink[3];
     let total_height =
@@ -921,4 +892,42 @@ impl PlotDescription {
                 + crate::numeric::values::natural_height(self, registered, theme, width)?,
         )
     }
+}
+
+pub(crate) fn bottom_gutter_preference(
+    occurrence: &crate::orchestrator::registration::PlotRegistration<'_>,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<f64, Error> {
+    let registered = Some(occurrence);
+    let plot = occurrence.source;
+    let (title_size, title_extent) = axis_title_preference(registered, theme, 0)?;
+    let lengths = theme
+        .axes
+        .get_spacing()
+        .lengths(theme.typography.axes.tick_label.get_font_size(), title_size)?;
+    let common_chrome = if plot.kind() == PlotKind::Matrix {
+        theme.axes.cell_axis_chrome()
+    } else {
+        theme.axes.coordinate_chrome()
+    };
+    let panel_edge = theme.panel_edge_lengths()?;
+    let bottom_outward = common_chrome.outward(crate::layout::AxisSide::Bottom, true)?;
+    let exact =
+        crate::layout::Axis::exact_gutter(theme, occurrence, crate::layout::AxisSide::Bottom)?;
+    let gap = match exact {
+        Some(span) => crate::theme::spacing::ExactLength::pixels(span)?,
+        None => lengths
+            .x_tick_label_gap
+            .add_pixels(theme.typography.axes.tick_label.line_pitch_pixels())?,
+    };
+    Ok(crate::theme::AxisLengths::hard(
+        &gap.add_length(if exact == Some(0.) {
+            &lengths.x_title_without_tick_labels_gap
+        } else {
+            &lengths.x_title_tick_label_gap
+        })
+        .add_pixels(title_extent)?
+        .add_length(&bottom_outward)
+        .add_length(&panel_edge.bottom),
+    )?)
 }
