@@ -912,6 +912,7 @@ pub(crate) struct CapturedCanvasFreeNode {
     pub(crate) owner: PanelPath,
     pub(crate) role: LayoutRole,
     pub(crate) frame: Rect,
+    pub(crate) guide: Option<LayoutNode>,
 }
 
 /// Frozen canonical topology of one Canvas level for path resolution.

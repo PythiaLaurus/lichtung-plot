@@ -343,6 +343,28 @@ fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, V
             crate::operation::checkpoint()?;
         }
         match call {
+            PlannedCall::Guide(calls) => {
+                let Some(PlannedCall::BeginGuideView(view)) = calls.first() else {
+                    return Err(Error::Render("missing guide viewport".into()));
+                };
+                if let Some(local) = stack
+                    .last()
+                    .and_then(|(clip, _)| *clip)
+                    .map(|clip| view.local_clip(clip))
+                    .transpose()?
+                    .flatten()
+                {
+                    let (extent, inner) = batch_geometry(calls, local)?;
+                    ink = ink.union(match extent {
+                        InkExtent::Bounds(rect) => InkExtent::Bounds(view.page(rect)?),
+                        other => other,
+                    });
+                    crate::data::source::reserve_source(&mut clips, inner.len())?;
+                    for rect in inner {
+                        clips.push(view.page(rect)?);
+                    }
+                }
+            }
             PlannedCall::BeginClip(clip) => {
                 let rect = Rect::from_canonical(*clip)?;
                 crate::data::source::reserve_source(&mut clips, 1)?;

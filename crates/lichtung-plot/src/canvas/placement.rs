@@ -823,6 +823,20 @@ impl Placements {
         &self.free_owners
     }
 
+    pub(super) fn legend_route(&self, index: usize) -> Option<&crate::guides::Legend> {
+        match self.payload(index) {
+            Some(Payload::Legend(legend)) => Some(legend),
+            None => self.placement_route(index),
+            _ => None,
+        }
+    }
+
+    pub(super) fn placement_route(&self, index: usize) -> Option<&crate::guides::Legend> {
+        self.free_owners[self.free_order(index)?]
+            .placement()?
+            .legend_route()
+    }
+
     pub(super) fn free_placements(
         &self,
     ) -> impl Iterator<Item = (usize, &FreeOwner, &crate::composition::Placement)> + '_ {

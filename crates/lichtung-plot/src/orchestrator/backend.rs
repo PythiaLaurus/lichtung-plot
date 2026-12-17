@@ -19,6 +19,7 @@ use crate::render::primitives::{
     CanonicalPlannedText, CanonicalScatter, PathKind,
 };
 
+mod guide;
 mod paint;
 
 pub(crate) struct TextReplayPlan {
@@ -68,6 +69,7 @@ impl TextReplayPlan {
     ) -> Vec<(CanonicalPlannedText, &crate::layout::text::FrozenText)> {
         self.calls
             .iter()
+            .flat_map(PlannedCall::expanded)
             .filter_map(|call| match call {
                 PlannedCall::PlannedText(text) => {
                     Some((text.canonical.clone(), &text.canonical.0.text))
@@ -91,7 +93,11 @@ impl TextReplayPlan {
     }
 
     pub(crate) fn replay_open(&self, backend: &mut dyn Backend) -> Result<(), Error> {
-        for (index, call) in self.calls.iter().enumerate() {
+        Self::replay_calls(&self.calls, backend)
+    }
+
+    fn replay_calls(calls: &[PlannedCall], backend: &mut dyn Backend) -> Result<(), Error> {
+        for (index, call) in calls.iter().enumerate() {
             let result = (|| {
                 if index % 128 == 0 {
                     crate::operation::checkpoint()?;
@@ -100,7 +106,7 @@ impl TextReplayPlan {
                 Self::replay_call(call, backend)
             })();
             if let Err(error) = result {
-                let cleanup = self.cleanup_open_scopes(index, backend);
+                let cleanup = Self::cleanup_open_scopes(&calls[..index], backend);
                 return backend::finish_scope(Err(error), cleanup, "prepared scene scopes");
             }
         }
@@ -140,8 +146,10 @@ impl TextReplayPlan {
                 backend.draw_canonical_bracket(&call.canonical)?;
             }
             PlannedCall::Fixed(content) => backend.draw_fixed_content(content)?,
+            PlannedCall::BeginGuideView(view) => backend.begin_guide_view(*view)?,
+            PlannedCall::Guide(calls) => Self::replay_calls(calls, backend)?,
             PlannedCall::Noop => {}
-            PlannedCall::DeferredFixed => unreachable!("deferred call in frozen plan"),
+            PlannedCall::DeferredPlacement => unreachable!("deferred call in frozen plan"),
             PlannedCall::BeginCompositeGroup {
                 opacity,
                 blend,
@@ -157,20 +165,18 @@ impl TextReplayPlan {
         Ok(())
     }
 
-    fn cleanup_open_scopes(
-        &self,
-        failed_index: usize,
-        backend: &mut dyn Backend,
-    ) -> Result<(), Error> {
+    fn cleanup_open_scopes(calls: &[PlannedCall], backend: &mut dyn Backend) -> Result<(), Error> {
         let mut closed_depth = 0_usize;
-        for call in self.calls[..failed_index].iter().rev() {
+        for call in calls.iter().rev() {
             match call {
                 PlannedCall::EndLayer | PlannedCall::EndClip | PlannedCall::EndCompositeGroup => {
                     closed_depth = closed_depth.checked_add(1).ok_or_else(|| {
                         Error::Render("prepared scene cleanup depth overflowed".into())
                     })?;
                 }
-                PlannedCall::BeginLayer(_) | PlannedCall::BeginLayerWithRole(_, _) => {
+                PlannedCall::BeginLayer(_)
+                | PlannedCall::BeginLayerWithRole(_, _)
+                | PlannedCall::BeginGuideView(_) => {
                     if closed_depth == 0 {
                         backend.end_layer()?;
                     } else {
@@ -231,7 +237,9 @@ enum PlannedCall {
     RoundedRect(CanonicalRoundedBox),
     PlannedBracket(PlannedBracketCall),
     Fixed(crate::composition::PlacedContent),
-    DeferredFixed,
+    DeferredPlacement,
+    Guide(Vec<PlannedCall>),
+    BeginGuideView(crate::composition::GuideViewport),
     Noop,
     BeginCompositeGroup {
         opacity: f64,
@@ -277,7 +285,7 @@ impl PlannedCall {
                 serializer.draw_canonical_scatter(scatter)?;
             }
             Self::BeginPickOwner(_) | Self::EndPickOwner | Self::Noop => {}
-            Self::DeferredFixed => unreachable!("deferred call in frozen plan"),
+            Self::DeferredPlacement => unreachable!("deferred call in frozen plan"),
             Self::Line { points, style } => serializer.draw_canonical_line(points, style)?,
             Self::Polygon { points, style } => serializer.draw_canonical_polygon(points, style)?,
             Self::LinearGradient(gradient) => serializer.draw_canonical_gradient(gradient)?,
@@ -287,6 +295,13 @@ impl PlannedCall {
             Self::RoundedRect(rounded) => serializer.draw_canonical_rounded_rect(*rounded)?,
             Self::PlannedBracket(call) => serializer.draw_canonical_bracket(&call.canonical)?,
             Self::Fixed(content) => serializer.draw_fixed_content(content)?,
+            Self::BeginGuideView(view) => serializer.begin_guide_view(*view)?,
+            Self::Guide(calls) => {
+                for call in calls {
+                    crate::operation::check()?;
+                    call.emit_svg(serializer)?;
+                }
+            }
             Self::BeginCompositeGroup {
                 opacity,
                 blend,
@@ -345,6 +360,7 @@ fn layout_scope_kind(calls: &[PlannedCall], scope: &OpenLayoutScope) -> Result<S
 pub(super) struct TextPlanningBackend<'v, 'env, 'a, 'b> {
     height: f64,
     verifier: &'v SealedTextVerifier<'env>,
+    guide_fonts: Option<std::sync::Arc<crate::font::canonical::FrozenFontRegistry>>,
     calls: Vec<PlannedCall>,
     layout_texts: LayoutTexts,
     layout_scopes: Vec<ScopeNode>,
@@ -364,6 +380,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         Self {
             height,
             verifier,
+            guide_fonts: None,
             calls: Vec::new(),
             layout_texts: LayoutTexts::default(),
             layout_scopes: Vec::new(),
@@ -456,8 +473,13 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             .validate_measured(plan)
             .map_err(|error| Error::from(error).with_prefix("frozen text capture"))?;
         self.reserve_call()?;
-        let canonical =
-            CanonicalPlannedText::new(placement, plan, self.height, Some(self.final_stage))?;
+        let canonical = CanonicalPlannedText::new_with_fonts(
+            placement,
+            plan,
+            self.height,
+            Some(self.final_stage),
+            self.guide_fonts.clone(),
+        )?;
         self.calls.push(PlannedCall::PlannedText(PlannedTextCall {
             canonical: canonical.clone(),
         }));
@@ -481,12 +503,13 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         let mut depth = 0_usize;
         let mut scopes = 0_usize;
         let mut text_scopes = 0_usize;
-        for call in &calls {
+        for call in calls.iter().flat_map(PlannedCall::expanded) {
             match call {
-                PlannedCall::DeferredFixed => {
-                    return Err(Error::Render("unresolved deferred fixed content".into()))
+                PlannedCall::DeferredPlacement => {
+                    return Err(Error::Render("unresolved deferred placement".into()))
                 }
                 PlannedCall::BeginLayer(_)
+                | PlannedCall::BeginGuideView(_)
                 | PlannedCall::BeginLayerWithRole(_, _)
                 | PlannedCall::BeginCompositeGroup { .. }
                 | PlannedCall::BeginClip(_)
@@ -578,8 +601,8 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
     fn deferred_call(&mut self, token: usize) -> Result<&mut PlannedCall, Error> {
         self.calls
             .get_mut(token)
-            .filter(|call| matches!(call, PlannedCall::DeferredFixed))
-            .ok_or_else(|| Error::Render("invalid deferred fixed content token".into()))
+            .filter(|call| matches!(call, PlannedCall::DeferredPlacement))
+            .ok_or_else(|| Error::Render("invalid deferred placement token".into()))
     }
 
     fn reserve_call(&mut self) -> Result<(), Error> {
@@ -629,11 +652,11 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         let content = content.shifted_y(self.height)?;
         self.draw_fixed_content(&content)
     }
-    fn defer_fixed_content(&mut self) -> Result<usize, Error> {
+    fn defer_placement(&mut self) -> Result<usize, Error> {
         self.reserve_call()?;
         // Calls are append-only: the token stays valid while later owners draw.
         let token = self.calls.len();
-        self.calls.push(PlannedCall::DeferredFixed);
+        self.calls.push(PlannedCall::DeferredPlacement);
         Ok(token)
     }
     fn complete_fixed_content(
@@ -645,7 +668,17 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         *self.deferred_call(token)? = PlannedCall::Fixed(content.clone());
         Ok(())
     }
-    fn cancel_fixed_content(&mut self, token: usize) -> Result<(), Error> {
+    fn complete_guide(
+        &mut self,
+        token: usize,
+        view: crate::composition::GuideViewport,
+        verifier: &SealedTextVerifier<'_>,
+        paint: &mut dyn FnMut(&mut dyn Backend) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.capture_guide(token, view, verifier, paint)
+    }
+
+    fn cancel_placement(&mut self, token: usize) -> Result<(), Error> {
         *self.deferred_call(token)? = PlannedCall::Noop;
         Ok(())
     }

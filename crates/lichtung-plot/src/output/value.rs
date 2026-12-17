@@ -157,9 +157,13 @@ impl Output {
         let (scene, occurrence, origin) = self.scene.resolve_text(target, panel)?;
         match occurrence.selected {
             SelectedText::Hidden(size) => crate::TextMetrics::hidden(size),
-            SelectedText::Placed(command) => {
-                crate::TextMetrics::from_command(&command, scene, origin, &occurrence.scopes)
-            }
+            SelectedText::Placed(command) => crate::TextMetrics::from_command(
+                &command,
+                scene,
+                origin,
+                &occurrence.scopes,
+                occurrence.guide,
+            ),
         }
     }
 
@@ -263,6 +267,7 @@ impl Output {
                     scene,
                     origin,
                     &occurrence.scopes,
+                    occurrence.guide,
                     space,
                 )
             }
