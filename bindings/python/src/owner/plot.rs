@@ -1,6 +1,6 @@
 //! Mutable Python Plot handles over one exact-family native configuration.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -183,42 +183,103 @@ fn inset_facet_panels(native: &NativePlot) -> PyResult<Option<Vec<core::layout::
     )
 }
 
+fn unique_panel_paths(
+    paths: &[core::layout::PanelPath],
+    keep: impl Fn(&core::layout::PanelPath) -> bool,
+) -> PyResult<Vec<core::layout::PanelPath>> {
+    let mut seen = HashSet::new();
+    seen.try_reserve(paths.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    let mut selected = Vec::new();
+    selected
+        .try_reserve(paths.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for path in paths {
+        if keep(path) && seen.insert(path) {
+            selected.push(path.clone());
+        }
+    }
+    Ok(selected)
+}
+
+fn inset_options(
+    connectors: bool,
+    source_window: Option<core::coordinates::AxisWindow2D>,
+    facet_present: bool,
+    view_target: Option<core::elements::ViewTarget>,
+) -> core::InsetOptions {
+    let mut options = core::InsetOptions::default().connectors(connectors);
+    if let Some(window) = source_window {
+        options = options.source_window(window);
+    }
+    match (facet_present, view_target) {
+        (true, Some(core::elements::ViewTarget::Facet(cell))) => options.facet(cell),
+        (_, Some(target)) => options.target(target),
+        (_, None) => options,
+    }
+}
+
+fn inset_occurrence_selection(
+    native: &NativePlot,
+    target: Option<&core::elements::ViewTarget>,
+) -> PyResult<(Vec<core::layout::PanelPath>, bool)> {
+    match target {
+        None => Ok((vec![core::layout::PanelPath::root()], false)),
+        Some(core::elements::ViewTarget::Facet(cell)) => Ok((
+            vec![core::layout::PanelPath::root().facet(cell.clone())],
+            true,
+        )),
+        Some(core::elements::ViewTarget::Members(paths)) => {
+            if !paths.is_empty() && paths.iter().all(core::layout::PanelPath::is_root) {
+                Ok((vec![core::layout::PanelPath::root()], false))
+            } else {
+                Ok((unique_panel_paths(paths, |_| true)?, true))
+            }
+        }
+        Some(core::elements::ViewTarget::Each) => match inset_facet_panels(native)? {
+            Some(panels) => Ok((panels, true)),
+            None => Ok((vec![core::layout::PanelPath::root()], false)),
+        },
+        _ => Ok((Vec::new(), false)),
+    }
+}
+
 fn inset_selected_panels(
     occupied: Option<&[core::layout::PanelPath]>,
+    occupied_index: Option<&HashSet<&core::layout::PanelPath>>,
     target: Option<&core::elements::ViewTarget>,
-) -> Vec<core::layout::PanelPath> {
-    match (occupied, target) {
-        (None, None | Some(core::elements::ViewTarget::Each)) => {
-            vec![core::layout::PanelPath::root()]
+) -> PyResult<Vec<core::layout::PanelPath>> {
+    match (occupied, occupied_index, target) {
+        (None, _, None | Some(core::elements::ViewTarget::Each)) => {
+            Ok(vec![core::layout::PanelPath::root()])
         }
-        (Some(occupied), Some(core::elements::ViewTarget::Each)) => occupied.to_vec(),
-        (Some(occupied), Some(core::elements::ViewTarget::Facet(cell))) => {
+        (Some(occupied), _, Some(core::elements::ViewTarget::Each)) => {
+            let mut selected = Vec::new();
+            selected
+                .try_reserve(occupied.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            selected.extend_from_slice(occupied);
+            Ok(selected)
+        }
+        (Some(_), Some(index), Some(core::elements::ViewTarget::Facet(cell))) => {
             let path = core::layout::PanelPath::root().facet(cell.clone());
-            if occupied.iter().any(|panel| panel == &path) {
+            Ok(if index.contains(&path) {
                 vec![path]
             } else {
                 Vec::new()
-            }
+            })
         }
-        (Some(occupied), Some(core::elements::ViewTarget::Members(paths))) => {
-            let mut selected = Vec::new();
-            for path in paths {
-                if occupied.iter().any(|panel| panel == path)
-                    && !selected.iter().any(|panel| panel == path)
-                {
-                    selected.push(path.clone());
-                }
-            }
-            selected
+        (Some(_), Some(index), Some(core::elements::ViewTarget::Members(paths))) => {
+            unique_panel_paths(paths, |path| index.contains(path))
         }
-        (None, Some(core::elements::ViewTarget::Members(paths))) => {
+        (None, _, Some(core::elements::ViewTarget::Members(paths))) => {
             if paths.iter().any(core::layout::PanelPath::is_root) {
-                vec![core::layout::PanelPath::root()]
+                Ok(vec![core::layout::PanelPath::root()])
             } else {
-                Vec::new()
+                Ok(Vec::new())
             }
         }
-        _ => Vec::new(),
+        _ => Ok(Vec::new()),
     }
 }
 
@@ -762,10 +823,23 @@ impl PyPlotOwner {
         let updated = (|| -> PyResult<Option<PlotRoots>> {
             let owner = slf.try_borrow()?;
             let current = native_snapshot(owner.native.as_ref())?;
-            if Arc::ptr_eq(&current, &expected) && owner.roots.inset_count() > 0 {
+            if Arc::ptr_eq(&current, &expected) && owner.roots.has_rebuildable_inset_roots() {
                 let occupied = inset_facet_panels(incoming.as_ref())?;
+                let occupied_index = match &occupied {
+                    Some(panels) => {
+                        let mut index = HashSet::new();
+                        index
+                            .try_reserve(panels.len())
+                            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                        for panel in panels {
+                            index.insert(panel);
+                        }
+                        Some(index)
+                    }
+                    None => None,
+                };
                 let roots = owner.roots.reconcile_facet_roots(py, |_, target| {
-                    Ok(inset_selected_panels(occupied.as_deref(), target))
+                    inset_selected_panels(occupied.as_deref(), occupied_index.as_ref(), target)
                 })?;
                 Ok(Some(roots))
             } else {
@@ -1195,17 +1269,13 @@ impl PyPlotOwner {
         Ok((native_snapshot(self.native.as_ref())?, capture))
     }
 
-    pub(super) fn snapshot_inset(
+    pub(super) fn snapshot_inset_forest(
         &self,
         py: Python<'_>,
-        occurrence_prefixes: &[core::layout::PanelPath],
-        retain_template: bool,
-    ) -> PyResult<(Arc<NativePlot>, PlotRoots, Option<Box<super::PlotForest>>)> {
+    ) -> PyResult<(Arc<NativePlot>, super::PlotForest)> {
         let native = native_snapshot(self.native.as_ref())?;
-        let (roots, template) =
-            self.roots
-                .snapshot_inset(py, occurrence_prefixes, retain_template)?;
-        Ok((native, roots, template))
+        let forest = super::PlotForest::from_roots(py, &self.roots)?;
+        Ok((native, forest))
     }
 
     pub(super) fn projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
@@ -2156,26 +2226,10 @@ owner_api! {
                     config.native.select_panels(selection).map_err(crate::native_error))
             },
         )?;
-        let mut options = core::InsetOptions::default().connectors(connectors);
-        if let Some(window) = source_window {
-            options = options.source_window(window);
-        }
-        options = match (facet.is_some(), view_target) {
-            (true, Some(core::elements::ViewTarget::Facet(cell))) => options.facet(cell),
-            (_, Some(target)) => options.target(target),
-            (_, None) => options,
-        };
-        let target_for_roots = options.get_target().cloned();
-        let facet_panels = inset_facet_panels(expected.as_ref())?;
-        let selected = inset_selected_panels(facet_panels.as_deref(), target_for_roots.as_ref());
-        let occurrence_prefixes: Vec<_> = selected
-            .into_iter()
-            .map(|panel| panel.inset(slot))
-            .collect();
-        let parent_has_facets = facet_panels.is_some();
-        let (child_native, child_roots, child_template) = {
+        let options = inset_options(connectors, source_window, facet.is_some(), view_target);
+        let (child_native, child_forest) = {
             let child = child.try_borrow()?;
-            child.snapshot_inset(py, &occurrence_prefixes, parent_has_facets)?
+            child.snapshot_inset_forest(py)?
         };
         let child_plot = all_families!(
             call_configs,
@@ -2196,11 +2250,30 @@ owner_api! {
             };
         }
         let incoming = Arc::new(all_families!(inset_all, expected.as_ref().clone())?);
+        let (child_roots, declaration) = if child_forest.entry_count()? == 0 {
+            (
+                PlotRoots::default(),
+                super::PlotInsetDeclaration {
+                    target: None,
+                    template: None,
+                },
+            )
+        } else {
+            let target_for_roots = options.get_target().cloned();
+            let (selected, parent_has_facets) =
+                inset_occurrence_selection(expected.as_ref(), target_for_roots.as_ref())?;
+            let (roots, template) =
+                child_forest.into_occurrence_roots(py, &selected, slot, parent_has_facets)?;
+            (
+                roots,
+                super::PlotInsetDeclaration {
+                    target: target_for_roots,
+                    template,
+                },
+            )
+        };
         let mut incoming_roots = Some(child_roots);
-        let mut declaration = Some(super::PlotInsetDeclaration {
-            target: target_for_roots,
-            template: child_template,
-        });
+        let mut declaration = Some(declaration);
         let mut retired = None;
         let result = (|| {
             let mut owner = slf.try_borrow_mut()?;

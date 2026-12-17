@@ -344,7 +344,8 @@ impl<'a> Iterator for ComponentRootsIter<'a> {
 }
 
 struct InsetRouteNode {
-    segment: Arc<PanelPath>,
+    slot: usize,
+    facet: Option<Arc<PanelPath>>,
     rest: Option<Arc<InsetRouteNode>>,
 }
 
@@ -352,14 +353,9 @@ impl Drop for InsetRouteNode {
     fn drop(&mut self) {
         let mut next = self.rest.take();
         while let Some(node) = next {
-            match Arc::try_unwrap(node) {
-                Ok(mut inner) => {
-                    next = inner.rest.take();
-                }
-                Err(shared) => {
-                    drop(shared);
-                    break;
-                }
+            match Arc::into_inner(node) {
+                Some(mut inner) => next = inner.rest.take(),
+                None => break,
             }
         }
     }
@@ -375,53 +371,56 @@ enum InsetRootKey {
 }
 
 impl InsetRootKey {
-    fn materialize(&self) -> PanelPath {
-        fn materialize_prefix(prefix: Option<&InsetRouteNode>) -> PanelPath {
-            let mut path = PanelPath::root();
-            let mut node = prefix;
-            while let Some(current) = node {
-                path = path.prefixed(current.segment.as_ref());
-                node = current.rest.as_deref();
+    fn occurrence_facet(panel: &PanelPath) -> Option<Arc<PanelPath>> {
+        (!panel.is_root()).then(|| Arc::new(panel.clone()))
+    }
+
+    fn materialize_route(route: &InsetRouteNode) -> PanelPath {
+        let mut path = route
+            .facet
+            .as_ref()
+            .map_or_else(PanelPath::root, |facet| facet.as_ref().clone());
+        let mut node = route;
+        loop {
+            path = path.inset(node.slot);
+            match node.rest.as_deref() {
+                Some(rest) => node = rest,
+                None => break,
             }
-            path
         }
+        path
+    }
+
+    fn materialize(&self) -> PanelPath {
         match self {
             Self::Path { prefix: None, base } => base.as_ref().clone(),
             Self::Path {
                 prefix: Some(prefix),
                 base,
-            } => materialize_prefix(Some(prefix.as_ref())).prefixed(base.as_ref()),
-            Self::Route(route) => {
-                let mut path = PanelPath::root();
-                let mut node = route.as_ref();
-                loop {
-                    path = path.prefixed(node.segment.as_ref());
-                    match node.rest.as_deref() {
-                        Some(rest) => node = rest,
-                        None => break,
-                    }
-                }
-                path
-            }
+            } => Self::materialize_route(prefix).prefixed(base.as_ref()),
+            Self::Route(route) => Self::materialize_route(route),
         }
     }
 
-    fn from_occurrence(prefix: Arc<PanelPath>) -> Self {
+    fn from_occurrence(facet: Option<Arc<PanelPath>>, slot: usize) -> Self {
         Self::Route(Arc::new(InsetRouteNode {
-            segment: prefix,
+            slot,
+            facet,
             rest: None,
         }))
     }
 
-    fn prefixed_with_path(&self, path_prefix: Arc<PanelPath>) -> Self {
+    fn prefixed_with_occurrence(&self, facet: Option<Arc<PanelPath>>, slot: usize) -> Self {
         match self {
             Self::Route(route) => Self::Route(Arc::new(InsetRouteNode {
-                segment: path_prefix,
+                slot,
+                facet,
                 rest: Some(Arc::clone(route)),
             })),
             Self::Path { prefix, base } => Self::Path {
                 prefix: Some(Arc::new(InsetRouteNode {
-                    segment: path_prefix,
+                    slot,
+                    facet,
                     rest: prefix.clone(),
                 })),
                 base: Arc::clone(base),
@@ -429,21 +428,30 @@ impl InsetRootKey {
         }
     }
 
-    fn strip_occurrence_prefix(&self, occurrence: &PanelPath) -> Option<StrippedInsetKey> {
+    fn leading_unfaceted_slot(&self) -> Option<usize> {
         match self {
-            Self::Route(node) if node.segment.as_ref() == occurrence => match &node.rest {
+            Self::Route(node)
+            | Self::Path {
+                prefix: Some(node), ..
+            } if node.facet.is_none() => Some(node.slot),
+            _ => None,
+        }
+    }
+
+    fn strip_prefixed_slot(&self, slot: usize) -> Option<StrippedInsetKey> {
+        match self {
+            Self::Route(node) if node.facet.is_none() && node.slot == slot => match &node.rest {
                 Some(rest) => Some(StrippedInsetKey::Inset(Self::Route(Arc::clone(rest)))),
                 None => Some(StrippedInsetKey::Root),
             },
             Self::Path {
                 prefix: Some(node),
                 base,
-            } if node.segment.as_ref() == occurrence => Some(StrippedInsetKey::Inset(Self::Path {
-                prefix: node.rest.clone(),
-                base: Arc::clone(base),
-            })),
-            Self::Path { prefix: None, base } if base.as_ref() == occurrence => {
-                Some(StrippedInsetKey::Root)
+            } if node.facet.is_none() && node.slot == slot => {
+                Some(StrippedInsetKey::Inset(Self::Path {
+                    prefix: node.rest.clone(),
+                    base: Arc::clone(base),
+                }))
             }
             _ => None,
         }
@@ -475,7 +483,6 @@ struct PlotForest {
 struct PlotRoots {
     root: PlotScopeRoots,
     insets: Vec<PlotInsetRoots>,
-    root_insets: usize,
     lookup: OnceLock<HashMap<PanelPath, usize>>,
     declarations: Vec<PlotInsetDeclaration>,
 }
@@ -507,71 +514,61 @@ impl PlotForest {
         Ok(count)
     }
 
-    fn clone_into(&self, py: Python<'_>, target: &mut Self) -> PyResult<()> {
-        self.root.clone_into(py, &mut target.root)?;
-        let count = self
-            .insets
+    fn snapshot_parts(
+        py: Python<'_>,
+        root: &PlotScopeRoots,
+        insets: &[PlotInsetRoots],
+    ) -> PyResult<Self> {
+        let mut forest = Self::default();
+        root.clone_into(py, &mut forest.root)?;
+        let count = insets
             .iter()
             .filter(|entry| !entry.roots.is_empty())
             .count();
-        target
+        forest
             .insets
             .try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for entry in &self.insets {
+        for entry in insets {
             if entry.roots.is_empty() {
                 continue;
             }
             let mut roots = PlotScopeRoots::default();
             entry.roots.clone_into(py, &mut roots)?;
-            target.insets.push(PlotInsetRoots {
+            forest.insets.push(PlotInsetRoots {
                 key: entry.key.clone(),
                 roots,
             });
         }
+        Ok(forest)
+    }
+
+    fn clone_into(&self, py: Python<'_>, target: &mut Self) -> PyResult<()> {
+        *target = Self::snapshot_parts(py, &self.root, &self.insets)?;
         Ok(())
     }
 
-    fn snapshot_from_roots(py: Python<'_>, roots: &PlotRoots, target: &mut Self) -> PyResult<()> {
-        roots.root.clone_into(py, &mut target.root)?;
-        let count = roots
-            .insets
-            .iter()
-            .filter(|entry| !entry.roots.is_empty())
-            .count();
-        target
-            .insets
-            .try_reserve(count)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for entry in &roots.insets {
-            if entry.roots.is_empty() {
-                continue;
-            }
-            let mut copied = PlotScopeRoots::default();
-            entry.roots.clone_into(py, &mut copied)?;
-            target.insets.push(PlotInsetRoots {
-                key: entry.key.clone(),
-                roots: copied,
-            });
-        }
-        Ok(())
+    fn from_roots(py: Python<'_>, roots: &PlotRoots) -> PyResult<Self> {
+        Self::snapshot_parts(py, &roots.root, &roots.insets)
     }
 
     fn clone_prefixed_into(
         &self,
         py: Python<'_>,
-        prefix: &Arc<PanelPath>,
+        parent: &PanelPath,
+        slot: usize,
         target: &mut Vec<PlotInsetRoots>,
     ) -> PyResult<()> {
         let count = self.entry_count()?;
         target
             .try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        let facet = InsetRootKey::occurrence_facet(parent);
         if !self.root.is_empty() {
             let mut roots = PlotScopeRoots::default();
             self.root.clone_into(py, &mut roots)?;
             target.push(PlotInsetRoots {
-                key: InsetRootKey::from_occurrence(Arc::clone(prefix)),
+                key: InsetRootKey::from_occurrence(facet.clone(), slot),
                 roots,
             });
         }
@@ -582,23 +579,28 @@ impl PlotForest {
             let mut roots = PlotScopeRoots::default();
             entry.roots.clone_into(py, &mut roots)?;
             target.push(PlotInsetRoots {
-                key: entry.key.prefixed_with_path(Arc::clone(prefix)),
+                key: entry.key.prefixed_with_occurrence(facet.clone(), slot),
                 roots,
             });
         }
         Ok(())
     }
 
-    fn into_prefixed(self, prefix: &PanelPath, target: &mut Vec<PlotInsetRoots>) -> PyResult<()> {
+    fn into_prefixed(
+        self,
+        parent: &PanelPath,
+        slot: usize,
+        target: &mut Vec<PlotInsetRoots>,
+    ) -> PyResult<()> {
         let count = self.entry_count()?;
         target
             .try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        let prefix = Arc::new(prefix.clone());
+        let facet = InsetRootKey::occurrence_facet(parent);
         let Self { root, insets } = self;
         if !root.is_empty() {
             target.push(PlotInsetRoots {
-                key: InsetRootKey::from_occurrence(Arc::clone(&prefix)),
+                key: InsetRootKey::from_occurrence(facet.clone(), slot),
                 roots: root,
             });
         }
@@ -607,11 +609,44 @@ impl PlotForest {
                 continue;
             }
             target.push(PlotInsetRoots {
-                key: entry.key.prefixed_with_path(Arc::clone(&prefix)),
+                key: entry.key.prefixed_with_occurrence(facet.clone(), slot),
                 roots: entry.roots,
             });
         }
         Ok(())
+    }
+
+    fn into_occurrence_roots(
+        self,
+        py: Python<'_>,
+        parent_panels: &[PanelPath],
+        slot: usize,
+        retain_template: bool,
+    ) -> PyResult<(PlotRoots, Option<Box<Self>>)> {
+        let per = self.entry_count()?;
+        let mut roots = PlotRoots::default();
+        if per == 0 {
+            return Ok((roots, None));
+        }
+        if retain_template {
+            let total = per
+                .checked_mul(parent_panels.len())
+                .ok_or_else(|| PyMemoryError::new_err("inset root count overflows storage"))?;
+            roots
+                .insets
+                .try_reserve(total)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            for panel in parent_panels {
+                self.clone_prefixed_into(py, panel, slot, &mut roots.insets)?;
+            }
+            Ok((roots, Some(Box::new(self))))
+        } else {
+            debug_assert!(parent_panels.len() <= 1);
+            if let Some(panel) = parent_panels.first() {
+                self.into_prefixed(panel, slot, &mut roots.insets)?;
+            }
+            Ok((roots, None))
+        }
     }
 
     fn all_count(&self) -> PyResult<usize> {
@@ -675,7 +710,6 @@ impl PlotRoots {
                 roots,
             });
         }
-        target.root_insets = self.root_insets;
         target.lookup = OnceLock::new();
         target
             .declarations
@@ -698,50 +732,72 @@ impl PlotRoots {
         Ok(())
     }
 
-    fn snapshot_forest(&self, py: Python<'_>) -> PyResult<PlotForest> {
-        let mut forest = PlotForest::default();
-        PlotForest::snapshot_from_roots(py, self, &mut forest)?;
-        Ok(forest)
-    }
-
-    /// Snapshot this owner's callback scopes at the actual occurrence paths of
-    /// one new inset declaration. Deep chains share persistent route nodes.
-    fn snapshot_inset(
-        &self,
-        py: Python<'_>,
-        occurrence_prefixes: &[PanelPath],
-        retain_template: bool,
-    ) -> PyResult<(Self, Option<Box<PlotForest>>)> {
-        let forest = self.snapshot_forest(py)?;
-        let mut target = Self::default();
-        let template = if retain_template {
-            let per = forest.entry_count()?;
-            let total = per
-                .checked_mul(occurrence_prefixes.len())
-                .ok_or_else(|| PyMemoryError::new_err("inset root count overflows storage"))?;
-            target
-                .insets
-                .try_reserve(total)
-                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            for panel in occurrence_prefixes {
-                let occurrence = Arc::new(panel.clone());
-                forest.clone_prefixed_into(py, &occurrence, &mut target.insets)?;
+    fn reconcile_templates(&self, py: Python<'_>) -> PyResult<Vec<PlotForest>> {
+        let count = self.declarations.len();
+        let mut templates = Vec::new();
+        templates
+            .try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        let mut unfaceted_roots = HashMap::new();
+        for (slot, declaration) in self.declarations.iter().enumerate() {
+            let mut template = PlotForest::default();
+            if let Some(source) = &declaration.template {
+                source.as_ref().clone_into(py, &mut template)?;
+            } else {
+                unfaceted_roots
+                    .try_reserve(1)
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                unfaceted_roots.insert(PanelPath::root().inset(slot), slot);
             }
-            Some(Box::new(forest))
-        } else {
-            if let Some((first, rest)) = occurrence_prefixes.split_first() {
-                if rest.is_empty() {
-                    forest.into_prefixed(first, &mut target.insets)?;
+            templates.push(template);
+        }
+        for entry in &self.insets {
+            if entry.roots.is_empty() {
+                continue;
+            }
+            let extracted = if let Some(slot) = entry.key.leading_unfaceted_slot() {
+                if self
+                    .declarations
+                    .get(slot)
+                    .is_some_and(|declaration| declaration.template.is_none())
+                {
+                    entry
+                        .key
+                        .strip_prefixed_slot(slot)
+                        .map(|stripped| (slot, stripped))
                 } else {
-                    for panel in occurrence_prefixes {
-                        let occurrence = Arc::new(panel.clone());
-                        forest.clone_prefixed_into(py, &occurrence, &mut target.insets)?;
-                    }
+                    None
+                }
+            } else if !unfaceted_roots.is_empty() {
+                if let InsetRootKey::Path { prefix: None, base } = &entry.key {
+                    unfaceted_roots
+                        .get(base.as_ref())
+                        .copied()
+                        .map(|slot| (slot, StrippedInsetKey::Root))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let Some((slot, stripped)) = extracted else {
+                continue;
+            };
+            let mut roots = PlotScopeRoots::default();
+            entry.roots.clone_into(py, &mut roots)?;
+            let template = &mut templates[slot];
+            match stripped {
+                StrippedInsetKey::Root => template.root = roots,
+                StrippedInsetKey::Inset(key) => {
+                    template
+                        .insets
+                        .try_reserve(1)
+                        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                    template.insets.push(PlotInsetRoots { key, roots });
                 }
             }
-            None
-        };
-        Ok((target, template))
+        }
+        Ok(templates)
     }
 
     fn reconcile_facet_roots(
@@ -749,79 +805,64 @@ impl PlotRoots {
         py: Python<'_>,
         mut select: impl FnMut(usize, Option<&ViewTarget>) -> PyResult<Vec<PanelPath>>,
     ) -> PyResult<Self> {
+        let count = self.declarations.len();
+        let templates = self.reconcile_templates(py)?;
+        let mut template_counts = Vec::new();
+        template_counts
+            .try_reserve(count)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for template in &templates {
+            template_counts.push(template.entry_count()?);
+        }
         let mut selected = Vec::new();
         selected
-            .try_reserve(self.declarations.len())
+            .try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        let mut templates = Vec::new();
-        templates
-            .try_reserve(self.declarations.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for (slot, declaration) in self.declarations.iter().enumerate() {
-            selected.push(select(slot, declaration.target.as_ref())?);
-            let mut template = PlotForest::default();
-            if let Some(source) = &declaration.template {
-                source.as_ref().clone_into(py, &mut template)?;
+        for (slot, (declaration, entries)) in
+            self.declarations.iter().zip(&template_counts).enumerate()
+        {
+            if *entries == 0 || declaration.target.is_none() {
+                selected.push(Vec::new());
             } else {
-                let occurrence = PanelPath::root().inset(slot);
-                for entry in &self.insets {
-                    if entry.roots.is_empty() {
-                        continue;
-                    }
-                    let Some(stripped) = entry.key.strip_occurrence_prefix(&occurrence) else {
-                        continue;
-                    };
-                    let mut roots = PlotScopeRoots::default();
-                    entry.roots.clone_into(py, &mut roots)?;
-                    match stripped {
-                        StrippedInsetKey::Root => template.root = roots,
-                        StrippedInsetKey::Inset(key) => {
-                            template
-                                .insets
-                                .try_reserve(1)
-                                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                            template.insets.push(PlotInsetRoots { key, roots });
-                        }
-                    }
-                }
+                selected.push(select(slot, declaration.target.as_ref())?);
             }
-            templates.push(template);
         }
         let mut target = Self::default();
         self.root.clone_into(py, &mut target.root)?;
-        target.root_insets = self.root_insets;
         target
             .declarations
-            .try_reserve(self.declarations.len())
+            .try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         let mut total = 0usize;
-        for (template, panels) in templates.iter().zip(&selected) {
-            let entries = template
-                .entry_count()?
+        for (entries, panels) in template_counts.iter().zip(&selected) {
+            let added = entries
                 .checked_mul(panels.len())
                 .ok_or_else(|| PyMemoryError::new_err("inset root count overflows storage"))?;
             total = total
-                .checked_add(entries)
+                .checked_add(added)
                 .ok_or_else(|| PyMemoryError::new_err("inset root count overflows storage"))?;
         }
         target
             .insets
             .try_reserve(total)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for (slot, ((declaration, panels), template)) in self
+        for (slot, (((declaration, panels), template), entries)) in self
             .declarations
             .iter()
             .zip(&selected)
             .zip(templates)
+            .zip(&template_counts)
             .enumerate()
         {
-            for panel in panels {
-                let occurrence = Arc::new(panel.clone().inset(slot));
-                template.clone_prefixed_into(py, &occurrence, &mut target.insets)?;
+            let retain = declaration.target.is_some() && *entries > 0;
+            if retain {
+                for panel in panels {
+                    template.clone_prefixed_into(py, panel, slot, &mut target.insets)?;
+                }
             }
             target.declarations.push(PlotInsetDeclaration {
                 target: declaration.target.clone(),
-                template: Some(Box::new(template)),
+                template: retain.then(|| Box::new(template)),
             });
         }
         Ok(target)
@@ -834,11 +875,12 @@ impl PlotRoots {
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         }
         self.declarations
-            .try_reserve(1)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        self.root_insets
+            .len()
             .checked_add(1)
             .ok_or_else(|| PyMemoryError::new_err("inset declaration count overflows storage"))?;
+        self.declarations
+            .try_reserve(1)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         if let Some(lookup) = self.lookup.get_mut() {
             lookup
                 .try_reserve(incoming.insets.len())
@@ -854,7 +896,6 @@ impl PlotRoots {
     }
 
     fn push_inset(&mut self, mut incoming: Self, declaration: PlotInsetDeclaration) {
-        self.root_insets += 1;
         self.insets.append(&mut incoming.insets);
         self.declarations.push(declaration);
     }
@@ -988,7 +1029,11 @@ impl PlotRoots {
     }
 
     fn inset_count(&self) -> usize {
-        self.root_insets
+        self.declarations.len()
+    }
+
+    fn has_rebuildable_inset_roots(&self) -> bool {
+        !self.insets.is_empty() || self.declarations.iter().any(|d| d.template.is_some())
     }
 
     fn build_lookup(&self) -> PyResult<HashMap<PanelPath, usize>> {

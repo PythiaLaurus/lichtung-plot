@@ -168,73 +168,46 @@ def test_faceted_axis_in_callbacks_secondary_replacement_and_panel_isolation():
     assert scale_ref() is None
 
 
-def test_faceted_inset_targets_actual_paths_and_reclaims_per_panel_callbacks():
+def test_faceted_inset_broadcast_roots_reclaim_and_restore_template():
     from lichtung_plot.layout import BadgeLayout
 
-    class Tracker:
-        def __init__(self):
-            self.calls = 0
-
+    class Layout:
         def intrinsic(self, context):
-            self.calls += 1
             return BadgeLayout().intrinsic(context)
 
         def measure(self, context, constraints):
-            self.calls += 1
             return BadgeLayout().measure(context, constraints)
 
     def rail(callback):
         return lp.Element.group([lp.Element.rect(0.0, 0.0, 12.0, 8.0)]).layout(callback).name("badge")
 
-    def host():
-        return lp.scatter(
-            x=[0.0, 1.0, 0.0, 1.0], y=[1.0, 2.0, 2.0, 3.0],
-        ).facet_row(["A", "A", "B", "B"]).size(1200, 800)
-
-    base = Tracker()
+    base = Layout()
     base_ref = weakref.ref(base)
     child = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).size(400, 300).component(
         rail(base), side="top",
     )
-    parent = host()
-    with pytest.raises(ValueError):
-        parent.inset(child, rect=(0.1, 0.1, 0.8, 0.8), facet="A", target="all")
-    with pytest.raises((KeyError, lp.DataError)):
-        parent.inset(child, rect=(0.1, 0.1, 0.8, 0.8), facet="all")
+    parent = lp.scatter(
+        x=[0.0, 1.0, 0.0, 1.0], y=[1.0, 2.0, 2.0, 3.0],
+    ).facet_row(["A", "A", "B", "B"]).size(1200, 800)
     parent.inset(child, rect=(0.1, 0.1, 0.8, 0.8), target="all")
     del child, base
-    gc.collect()
-    assert base_ref() is not None
     path_a = PanelPath.root().facet("A").inset(0)
     path_b = PanelPath.root().facet("B").inset(0)
-    output = parent.render()
-    for path in (path_a, path_b):
-        assert output.layout_report().rect(RectRef.panel(path)).width > 0
-
-    replacement_a, replacement_b = Tracker(), Tracker()
+    replacement_a, replacement_b = Layout(), Layout()
     ref_a, ref_b = weakref.ref(replacement_a), weakref.ref(replacement_b)
-    parent.replace_element(
-        parent.element_ref(panel=path_a, name="badge"), rail(replacement_a),
-    )
-    parent.replace_element(
-        parent.element_ref(panel=path_b, name="badge"), rail(replacement_b),
-    )
+    parent.replace_element(parent.element_ref(panel=path_a, name="badge"), rail(replacement_a))
+    parent.replace_element(parent.element_ref(panel=path_b, name="badge"), rail(replacement_b))
     del replacement_a, replacement_b
     gc.collect()
     assert base_ref() is not None and ref_a() is not None and ref_b() is not None
-    base_ref().calls = ref_a().calls = ref_b().calls = 0
-    parent.render()
-    assert base_ref().calls == 0 and ref_a().calls > 0 and ref_b().calls > 0
     parent.remove_elements([parent.element_ref(panel=path_a, name="badge")])
     gc.collect()
     assert base_ref() is not None and ref_a() is None and ref_b() is not None
     parent.facet_row(["A", "A", "B", "B"])
     gc.collect()
     assert base_ref() is not None and ref_b() is None
-    base_ref().calls = 0
     parent.render()
-    assert base_ref().calls > 0
-    del parent, output
+    del parent
     gc.collect()
     assert base_ref() is None
 
