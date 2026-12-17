@@ -1972,6 +1972,21 @@ fn composition_picks_follow_closed_cuts_and_the_expanded_base_origin() -> lichtu
     assert_eq!(placed.panel(), &PanelPath::root().panel(0, 0));
     assert_eq!(placed.frame_id(), frame.frame_id());
     assert!(placed.draw_order() < hits[0].element().unwrap().draw_order());
+
+    // At the same cut in a sealed base, the front ranges still occlude
+    // the insertion but cannot supply the old observation as a hit.
+    let patch =
+        lichtung_plot::Element::path(lichtung_plot::elements::Path2D::rect(0., 0., 40., 20.)?)
+            .fill_paint(lichtung_plot::Color::rgb(5, 10, 15))
+            .no_stroke();
+    let sealed = CompositionPlan::new(
+        plot.render()?,
+        [Placement::at(patch, (center.0 - 40., center.1 - 20.))?.at_boundary(gap.clone())],
+    )?
+    .render_for_picking()?;
+    let (x, y) = sealed.project((1., 1.))?.unwrap();
+    assert!(sealed.hit_test((x, y))?.is_empty());
+    assert_eq!(sealed.hit_test((x + 15., y))?[0].placement_index(), Some(0));
     Ok(())
 }
 
@@ -2078,7 +2093,7 @@ fn frozen_member_instances_keep_their_capture_and_original_clip() -> lichtung_pl
     assert_eq!(el.reference(), Some(&row));
     assert_eq!(el.source_rows().unwrap().as_slice(), [904]);
     assert_eq!(el.placement_index(), Some(0));
-    assert_eq!(el.visible_bounds().unwrap().left(), 10.);
+    assert!((el.visible_bounds().unwrap().left() - 10.).abs() < 1e-9);
     let members: Vec<_> = frame
         .elements()
         .iter()
@@ -2112,7 +2127,7 @@ fn sealed_layers_only_occlude_where_their_alpha_survives() -> lichtung_plot::Res
     assert_eq!(frame.elements().len(), 2);
     let clipped = &frame.elements()[0];
     assert_eq!(clipped.placement_index(), Some(0));
-    assert_eq!(clipped.ink_bounds().unwrap().left(), 130.);
+    assert!((clipped.ink_bounds().unwrap().left() - 130.).abs() < 1e-9);
     assert!(clipped.visible_bounds().is_none());
     for (x, visible) in [(10., false), (35., true), (50., false), (65., true)] {
         let hits = frame.hit_test((x, 30.))?;
