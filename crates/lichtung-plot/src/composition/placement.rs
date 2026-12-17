@@ -381,6 +381,16 @@ pub(crate) struct PlotFloatingOccurrence<'a> {
 }
 
 impl<'a> PlotFloatingOccurrence<'a> {
+    // A cell, free panel or inset addresses suppliers relative to its
+    // immediate parent, both during staged edits and at render time.
+    fn prefix(host: &crate::layout::PanelPath) -> crate::layout::PanelPath {
+        host.steps()
+            .split_last()
+            .map_or_else(crate::layout::PanelPath::root, |(_, parent)| {
+                crate::layout::PanelPath::from_steps(parent)
+            })
+    }
+
     pub(crate) fn resolve(
         context: &'a crate::canvas::CanvasPlacementContext<'_>,
         plot_panel: &crate::layout::PanelPath,
@@ -389,14 +399,7 @@ impl<'a> PlotFloatingOccurrence<'a> {
             .report
             .ok_or_else(|| Error::Render("missing layout for floating Plot component".into()))?;
         let host_panel = report.canonical_panel(plot_panel)?;
-        // The owner of a cell, free panel or inset is its immediate parent.
-        // The same Plot declaration can occur under several such parents.
-        let scope_prefix = host_panel
-            .steps()
-            .split_last()
-            .map_or_else(crate::layout::PanelPath::root, |(_, parent)| {
-                crate::layout::PanelPath::from_steps(parent)
-            });
+        let scope_prefix = Self::prefix(&host_panel);
         let projections = context.projections.ok_or_else(|| {
             Error::Render(
                 "prepared plot occurrence has no projection index for its floating components"

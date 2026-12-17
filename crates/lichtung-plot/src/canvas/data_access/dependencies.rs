@@ -5,6 +5,20 @@ use super::{Canvas, ElementRef, Error, ResolvedPanel, Result};
 use crate::elements::ops;
 
 impl Canvas {
+    pub(super) fn validate_edited_floats<'a>(
+        &self,
+        refs: impl IntoIterator<Item = &'a ElementRef>,
+    ) -> Result<()> {
+        crate::composition::PlotFloatingOccurrence::validate_edited(refs, |path| {
+            match self.resolve_panel_path(path)? {
+                ResolvedPanel::Plot(plot) if plot.layout_panel => Ok(Some(plot.plot)),
+                _ => Err(Error::Data(
+                    format!("invalid Plot component provider: {path:?}").into(),
+                )),
+            }
+        })
+    }
+
     /// Validate the whole staged batch. Resolve an implicit supplier at most
     /// once per Canvas level, without enrolling any deferred training host.
     fn validate_scientific_placements(&self, depth: usize, changed: &[&Vec<usize>]) -> Result<()> {
@@ -55,6 +69,23 @@ impl Canvas {
         Ok(())
     }
 
+    fn check_target_frames(
+        &self,
+        after: &Self,
+        placement: &crate::composition::Placement,
+    ) -> Result<()> {
+        crate::operation::check()?;
+        let mut check = Ok(());
+        placement.visit_target_rect_refs(&mut |target| {
+            if let Some(path) = target.panel_path() {
+                if check.is_ok() {
+                    check = self.check_nested_frame(after, path);
+                }
+            }
+        });
+        check
+    }
+
     fn check_nested_frame(&self, after: &Self, path: &crate::layout::PanelPath) -> Result<()> {
         if path.steps().len() < 2 {
             return Ok(());
@@ -84,8 +115,9 @@ impl Canvas {
             ResolvedPanel::Element(tree, _) => return tree.resolve(reference).map(|_| ()),
             ResolvedPanel::Empty => return Err(ops::stale_ref_error(reference)),
         };
+        let (host, _) = ops::read_host(resolved.plot, reference);
         if let Some(tree) = ops::local::LocalTree::component(
-            resolved.plot,
+            host,
             &self.placements.root_id,
             &resolved.ancestors,
             &resolved.placement,
@@ -95,14 +127,14 @@ impl Canvas {
             return tree.resolve(reference).map(|_| ());
         }
         let (target, _) = ops::resolve_ref(
-            resolved.plot,
+            host,
             &self.placements.root_id,
             &resolved.ancestors,
             &resolved.placement,
             &resolved.declaring_panel,
             reference,
         )?;
-        ops::validate_selection(resolved.plot, &resolved.placement, &target, reference)
+        ops::validate_selection(host, &resolved.placement, &target, reference)
     }
 
     /// Paths are sorted physical owner indices, used only to prune unaffected
@@ -118,20 +150,25 @@ impl Canvas {
             crate::operation::check()?;
             after.validate_alignments()?;
             after.validate_scientific_placements(depth, changed)?;
+            // Direct Plot floats can target a nested Canvas frame at this
+            // level. Insets resolve within their parent Plot instead.
+            if changed.iter().any(|path| path.len() > depth + 1) {
+                for index in 0..after.placements.len() {
+                    crate::operation::check()?;
+                    let Some(plot) = after.placements.plot(index) else {
+                        continue;
+                    };
+                    for float in plot.floating_components_spec() {
+                        before.check_target_frames(after, float)?;
+                    }
+                }
+            }
             for (_, owner, placement) in after.placements.free_placements() {
                 crate::operation::check()?;
                 if placement.empty_scientific_panel() {
                     continue;
                 }
-                let mut check = Ok(());
-                placement.visit_target_rect_refs(&mut |target| {
-                    if let Some(path) = target.panel_path() {
-                        if check.is_ok() {
-                            check = before.check_nested_frame(after, path);
-                        }
-                    }
-                });
-                check?;
+                before.check_target_frames(after, placement)?;
                 let Some(reference) = placement.live_element_ref() else {
                     continue;
                 };

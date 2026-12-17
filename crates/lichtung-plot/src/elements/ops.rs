@@ -1704,9 +1704,9 @@ pub(crate) fn resolve_ref(
     }
 }
 
-// Resolve the training host only for reads. A write must never interpret a
-// component's internal added slot in its enclosing Plot's scientific domain.
-fn read_host<'a>(
+// Resolve reads and dependency checks by installation. Writes go through
+// the Placement, never through an added slot on the enclosing Plot.
+pub(crate) fn read_host<'a>(
     desc: &'a PlotDescription,
     reference: &ElementRef,
 ) -> (&'a PlotDescription, Option<usize>) {
@@ -3298,11 +3298,7 @@ pub(crate) fn element_info(
         group_keys,
         group_dimensions: group_dims,
         member_kinds,
-        editable_fields: if component_order.is_some() {
-            Vec::new()
-        } else {
-            props.supported
-        },
+        editable_fields: props.supported,
         data_roles,
     })
 }
@@ -5901,12 +5897,15 @@ pub(crate) fn edit_elements(
     let mut resolved: Vec<(ResolvedTarget, Vec<InstanceId>, &ElementRef)> =
         Vec::with_capacity(refs.len());
 
+    let scope = path_text::Scope {
+        root,
+        ancestors,
+        placement,
+        declaring_panel,
+    };
     let mut components = local::component::Batch::default();
     for r in refs {
-        if let Some(tree) =
-            local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, r)?
-        {
-            components.push(tree.order, tree.target(r, edits)?)?;
+        if components.collect(desc, scope, r, Some(edits))? {
             continue;
         }
         let (target, _) = resolve_ref(&staged, root, ancestors, placement, declaring_panel, r)?;
@@ -5914,7 +5913,7 @@ pub(crate) fn edit_elements(
         let anc = ancestry_ids(&staged, placement, &target);
         resolved.push((target, anc, r));
     }
-    components.edit(&mut staged, edits)?;
+    components.edit(&mut staged, scope, edits)?;
     if resolved.is_empty() {
         *desc = staged;
         return Ok(());
@@ -6389,6 +6388,51 @@ fn selections_overlap(
     }
 }
 
+/// Only the real root's attachment name follows a placement. The new
+/// declaration supplies its own binding domain and gets a fresh subtree.
+pub(crate) fn replace_placement_root(
+    host: &mut PlotDescription,
+    scope: path_text::Scope<'_>,
+    reference: &ElementRef,
+    replacement: ElementSnapshot,
+    layout_panel: bool,
+) -> Result<()> {
+    let path_text::Scope {
+        root,
+        ancestors,
+        placement,
+        declaring_panel,
+    } = scope;
+    let (target, _) = resolve_ref(host, root, ancestors, placement, declaring_panel, reference)?;
+    if reference.selection().is_some()
+        || reference.is_occurrence_restricted()
+        || reference.parent_id().is_some()
+    {
+        return Err(Error::Data(
+            "replace_element requires a declaration root, not a member or occurrence".into(),
+        ));
+    }
+    let name = match (target, &replacement) {
+        (
+            ResolvedTarget::AuthoredRoot { vec_index, .. }
+            | ResolvedTarget::ScientificRoot { vec_index, .. },
+            ElementSnapshot::Layer(_),
+        ) => host.added_layers_spec()[vec_index].name(),
+        (ResolvedTarget::AuthoredElement { vec_index, .. }, ElementSnapshot::Element(_)) => host
+            .added_layers_spec()[vec_index]
+            .as_authored()
+            .and_then(|layer| layer.elements.first())
+            .and_then(Element::get_name),
+        _ => {
+            return Err(Error::Data(
+                "replace a placed declaration with a root of the same type".into(),
+            ))
+        }
+    };
+    *host = crate::canvas::panel_host_named(replacement, name.map(str::to_owned), layout_panel)?;
+    Ok(())
+}
+
 /// Atomically replace one declaration root (`Layer` for `Layer`) or child element (`Element` for `Element`),
 /// keeping the outer `LayerSlot` and exact sibling draw order while minting fresh identities so old
 /// references and descendants become stale immediately (`02`).
@@ -6408,6 +6452,26 @@ pub(crate) fn replace_element(
         ));
     }
     let mut staged = desc.clone();
+    let scope = path_text::Scope {
+        root,
+        ancestors,
+        placement,
+        declaring_panel,
+    };
+    if let Some((order, _)) = reference
+        .component_root()
+        .and_then(|id| desc.scientific_component(id))
+    {
+        let fresh = local::component::replace_scientific(
+            &mut staged,
+            scope,
+            order,
+            reference,
+            replacement,
+        )?;
+        *desc = staged;
+        return Ok(fresh);
+    }
     if let Some(tree) =
         local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
     {
@@ -6425,12 +6489,6 @@ pub(crate) fn replace_element(
     )?;
     let mut dead_ids: HashSet<InstanceId> = HashSet::new();
 
-    let scope = path_text::Scope {
-        root,
-        ancestors,
-        placement,
-        declaring_panel,
-    };
     path_text::bind_snapshot(desc, scope, &mut replacement)?;
     let new_ref = match target {
         ResolvedTarget::PrimaryRoot => {
@@ -6819,6 +6877,12 @@ pub(crate) fn validate_move_anchor(
     declaring_panel: &PanelPath,
     anchor: &ElementRef,
 ) -> Result<()> {
+    if anchor.selection().is_some() || anchor.is_occurrence_restricted() {
+        return Err(Error::Data(
+            "move_elements() anchor must be a declaration-level reference".into(),
+        ));
+    }
+    let (desc, _) = read_host(desc, anchor);
     if let Some(tree) =
         local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, anchor)?
     {
@@ -6851,10 +6915,14 @@ pub(crate) fn move_elements(
         return Ok(());
     }
     let mut staged = desc.clone();
-    if let Some(tree) =
-        local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, &refs[0])?
-    {
-        local::component::move_elements(&mut staged, &tree, refs, order)?;
+    if refs[0].component_root().is_some() && desc.component_birth().is_none() {
+        let scope = path_text::Scope {
+            root,
+            ancestors,
+            placement,
+            declaring_panel,
+        };
+        local::component::move_elements(&mut staged, scope, refs, order)?;
         *desc = staged;
         return Ok(());
     }
@@ -7054,12 +7122,15 @@ pub(crate) fn remove_elements(
     let mut staged = desc.clone();
     let mut seen_ids: HashSet<InstanceId> = HashSet::new();
     let mut resolved = Vec::with_capacity(refs.len());
+    let scope = path_text::Scope {
+        root,
+        ancestors,
+        placement,
+        declaring_panel,
+    };
     let mut components = local::component::Batch::default();
     for r in refs {
-        if let Some(tree) =
-            local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, r)?
-        {
-            components.push(tree.order, tree.declaration(r)?)?;
+        if components.collect(desc, scope, r, None)? {
             continue;
         }
         if r.selection().is_some() || r.is_occurrence_restricted() {
@@ -7086,7 +7157,7 @@ pub(crate) fn remove_elements(
             }
         }
     }
-    components.remove(&mut staged)?;
+    components.remove(&mut staged, scope)?;
     if resolved.is_empty() {
         *desc = staged;
         return Ok(());
@@ -7232,12 +7303,6 @@ pub(crate) fn remove_elements(
         .payload_mut()
         .element_overrides
         .retain(|k, _| !dead_ids.contains(&k.instance));
-    let scope = path_text::Scope {
-        root,
-        ancestors,
-        placement,
-        declaring_panel,
-    };
     path_text::prune_delegated_edits(desc, &mut staged);
     path_text::validate_change(desc, &staged, scope, &dead_ids)?;
     crate::scales::resolve::refresh_plot_scale_groups(&mut staged)?;

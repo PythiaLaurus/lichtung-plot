@@ -4189,10 +4189,10 @@ Plot occurrence has two distinct root sibling lists:
 
 - Element rails move with their side and gap among Element rail positions
   across sides of the Plot.
-- Floating Elements move with their entire `Placement`, including target,
-  anchor and fit, among local Element positions in the Plot's floating
-  paint order. Bare text, legends and other non-Element placements keep
-  their slots. Picking follows the resulting paint order.
+- Local Elements, scientific Layers and closed Elements share one floating
+  order. Their entire `Placement` moves, including target, anchor, fit and
+  projection choices. Bare text, legends and other placements without a
+  declaration root keep their slots. Picking follows the resulting paint order.
 
 `Before` and `After` require a live sibling in the same list; `Below` and
 `Above` refer to its beginning and end. Selected roots retain their relative
@@ -4300,16 +4300,26 @@ A role query for `Layer` includes floating layers; a `LayerSlot` query
 selects only the Plot's own layers. `data_roles_at` and `read_element`
 address the installed inputs, including their original row identities.
 The Plot's `data_roles` and `data_roles_in` exclude component inputs.
-Reattaching an installed placement renews the entire tree's identities
-and preserves its projection policy. Mounting it as Canvas panel content
-instead gives it a `Panel` attachment.
+Reattaching an installed placement renews the entire tree's identities,
+remaps member overrides to those identities and preserves the edited
+declaration, original rows and projection policy. Mounting it as Canvas
+panel content instead gives it a `Panel` attachment.
 
 The component root birth and Plot occurrence locate the installation.
-Child lookups share its immutable parent index. References to a different
-mount cannot select a namesake, even with identical input rows. Scientific
-floating declarations support property and snapshot reads; their
-`ElementInfo` advertises no editable fields. Native element mutations on
-these declarations return a data error.
+References to a different mount cannot select a namesake, even with
+identical input rows. `ElementInfo` exposes the same editable fields as
+the corresponding scientific placement. Native edits, including original
+row overrides and authored child changes, use the same atomic transaction
+as other components. Fixed family children retain their structural roles.
+Replace like roots only, retaining the installed name (including anonymity)
+and placement options. Removing a root deletes the entire placement from
+the mixed component list, leaving no empty panel or layer slot.
+
+Recompute the training policy from the edited declaration and validate
+its axes against the actual supplier for that occurrence. Refresh parent
+indices, bindings and row delegates without changing surviving identities.
+A surviving floating target protects its referenced frame, including a
+frame inside a nested Canvas. Removing both in one transaction is valid.
 
 Scientific floats use the same provider, single-axis and independent
 training rules as Canvas placements. The same render operation captures
