@@ -9,7 +9,7 @@ use super::{
 use crate::callbacks::CallbackHolder;
 use lichtung_plot::{
     self as core,
-    data::{PanelData, PanelDraw, PanelInputs},
+    data::{PanelData, PanelDraw, PanelInputs, PanelRole},
     layout::{FacetMapMode, FacetMarginMode, FacetSpec, FacetVars},
     CategoryValues,
 };
@@ -242,12 +242,67 @@ fn install(
     Ok(())
 }
 
-fn declaration(draw: &Bound<'_, PyAny>, overlay: bool) -> PyResult<(PanelDraw, Option<Holder>)> {
-    if let Ok(recipe) = draw.cast::<crate::recipe::PyPanelRecipe>() {
-        return Ok((recipe.get().draw.clone(), None));
+// Defer option binding until the receiving owner's snapshot is fixed.
+// The resolver runs once per edit, never once per group or during rendering.
+struct Declaration<'py> {
+    callable: Bound<'py, PyAny>,
+    fields: Bound<'py, PyAny>,
+    recipe: Option<PanelDraw>,
+    constructor: bool,
+}
+
+impl<'py> Declaration<'py> {
+    fn resolve(request: &Bound<'py, PyAny>) -> PyResult<Self> {
+        let (callable, fields, constructor) =
+            request
+                .call0()?
+                .extract::<(Bound<'py, PyAny>, Bound<'py, PyAny>, bool)>()?;
+        let recipe = callable
+            .cast::<crate::recipe::PyPanelRecipe>()
+            .ok()
+            .map(|recipe| recipe.get().draw.clone());
+        Ok(Self {
+            callable,
+            fields,
+            recipe,
+            constructor,
+        })
     }
-    let (draw, holder) = callbacks::panel_function(draw, overlay)?;
-    Ok((draw, Some(holder)))
+
+    fn bind(self, inputs: PanelInputs, overlay: bool) -> PyResult<(PanelDraw, Option<Holder>)> {
+        let (draw, pin) = if let Some(recipe) = self.recipe {
+            (recipe, None)
+        } else if self.constructor {
+            (constructor_draw(&self.callable, &inputs)?, None)
+        } else {
+            let (draw, pin) = callbacks::panel_function(&self.callable, overlay)?;
+            (draw, Some(pin))
+        };
+        Ok((inputs.attach_to(draw).map_err(crate::native_error)?, pin))
+    }
+}
+
+// Bind the actual native signature against the full captured fields once.
+// Its recipe runs with each panel's real projection and owns no Python code.
+fn constructor_draw(f: &Bound<'_, PyAny>, inputs: &PanelInputs) -> PyResult<PanelDraw> {
+    let py = f.py();
+    let data = values::data::PyPanelData {
+        native: inputs.constructor_data().map_err(crate::native_error)?,
+    };
+    let value = f.call1((Py::new(py, data)?,))?;
+    let owner = value.getattr("_owner")?.cast_into::<super::PyPlotOwner>()?;
+    let (native, _pins) = owner.try_borrow()?.snapshot(py)?;
+    // A derived panel inherits the root's actual theme. Only a Plot
+    // returned by a user factory has its own construction context.
+    let plot = all_families!(erase_panel_plot, native.as_ref()).default_theme(None);
+    let recipe = plot.get_recipe().map_err(crate::native_error)?;
+    let mut draw = PanelDraw::recipe(&recipe);
+    for binding in recipe.bindings() {
+        draw = draw
+            .bind(binding.name(), PanelRole::Data)
+            .map_err(crate::native_error)?;
+    }
+    Ok(draw)
 }
 
 fn build(
@@ -283,20 +338,19 @@ pub(super) fn create(
     data: &Bound<'_, PyAny>,
     rows: &Bound<'_, PyTuple>,
     columns: &Bound<'_, PyTuple>,
-    draw: &Bound<'_, PyAny>,
-    fields: &Bound<'_, PyAny>,
+    request: &Bound<'_, PyAny>,
 ) -> PyResult<PyFacetedOwner> {
     let py = data.py();
     let theme = PyTheme::capture_default(py)?;
-    let (mut draw, default) = declaration(draw, false)?;
+    let mut decl = Declaration::resolve(request)?;
     let input::panel::Captured {
         roots,
         len,
         rows,
         columns,
         inputs,
-    } = input::panel::capture(data, rows, columns, fields, &mut draw)?;
-    let draw = inputs.attach_to(draw).map_err(crate::native_error)?;
+    } = input::panel::capture(data, rows, columns, &decl.fields, decl.recipe.as_mut())?;
+    let (draw, default) = decl.bind(inputs, false)?;
     let (native, events) = callbacks::draw_batch(
         py,
         default.iter().map(|pin| pin.clone_ref(py)).collect(),
@@ -358,22 +412,21 @@ pub(super) fn source_rows(
 
 fn prepare_draw(
     mapping: &mut Roots,
-    draw: &Bound<'_, PyAny>,
-    fields: &Bound<'_, PyAny>,
+    request: &Bound<'_, PyAny>,
     overlay: bool,
 ) -> PyResult<(PanelDraw, Option<Holder>)> {
-    let (mut draw, holder) = declaration(draw, overlay)?;
-    let (roots, inputs) = input::panel::fields(&mapping.inputs, fields, &mut draw)?;
+    let mut decl = Declaration::resolve(request)?;
+    let (roots, inputs) =
+        input::panel::fields(&mapping.inputs, &decl.fields, decl.recipe.as_mut())?;
     mapping.inputs = roots;
-    Ok((inputs.attach_to(draw).map_err(crate::native_error)?, holder))
+    decl.bind(inputs, overlay)
 }
 
 pub(super) fn margins(
     slf: &Bound<'_, PyFacetedOwner>,
     over: &Bound<'_, PyAny>,
     mode: &str,
-    draw: Option<&Bound<'_, PyAny>>,
-    fields: &Bound<'_, PyAny>,
+    request: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<()> {
     edit(slf, false, |native, mapping| {
         let mode = match mode {
@@ -389,8 +442,8 @@ pub(super) fn margins(
             .try_iter()?
             .map(|key| values::data::capture_key(&key?))
             .collect::<PyResult<Vec<_>>>()?;
-        if let Some(draw) = draw {
-            let (draw, pin) = prepare_draw(mapping, draw, fields, false)?;
+        if let Some(request) = request {
+            let (draw, pin) = prepare_draw(mapping, request, false)?;
             callbacks::draw_batch(slf.py(), pin.into_iter().collect(), move || {
                 native.facet_margins_draw(keys, mode, draw)
             })
@@ -410,8 +463,7 @@ pub(super) fn margins(
 
 pub(super) fn map(
     slf: &Bound<'_, PyFacetedOwner>,
-    draw: &Bound<'_, PyAny>,
-    fields: &Bound<'_, PyAny>,
+    request: &Bound<'_, PyAny>,
     facet: Option<&Bound<'_, PyAny>>,
     target: Option<&Bound<'_, PyAny>>,
     mode: &str,
@@ -431,7 +483,7 @@ pub(super) fn map(
                 native.select_panels(selection).map_err(crate::native_error)
             })?
             .ok_or_else(|| crate::data_error("map_facets requires facet= or target="))?;
-        let (draw, pin) = prepare_draw(mapping, draw, fields, mode == FacetMapMode::Overlay)?;
+        let (draw, pin) = prepare_draw(mapping, request, mode == FacetMapMode::Overlay)?;
         let paths = if pin.is_none() && mode == FacetMapMode::Replace {
             super::selected_panel_paths(&native, &target)?
         } else {

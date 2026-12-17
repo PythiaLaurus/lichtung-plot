@@ -153,3 +153,39 @@ def test_recipe_overlay_does_not_steal_python_factory_on_row_rebind(tmp_path):
     root.map_facets(draw, target=a)
     gc.collect()
     assert ref() is None
+
+
+def test_constructor_draw_reprojects_bootstrap_units_on_full_rebuild():
+    from lichtung_plot.stats import Bootstrap, ConfidenceInterval
+
+    table = pd.DataFrame(dict(g=["A", "B", "A"], v=[2., 3., 5.], rid=[10, 11, 12]))
+    interval = ConfidenceInterval(bootstrap=Bootstrap(units=["u", "v", "u"]))
+    root = lp.facet_map(table, row="g", draw=lp.bar, draw_options={
+        "category": "g", "samples": "v", "error_bar": interval,
+    }).source_rows("rid")
+    recipe = root.get_recipe()
+    changed = table.assign(g=["A", "A", "B"])
+    inputs = {}
+    for binding in recipe.bindings():
+        is_table = any(r.role == "faceted.map.rows[0].field" for r in binding.requirements)
+        inputs[binding.name] = changed if is_table else ["x", "z", "z"]
+    rebuilt = recipe.build(inputs)
+    a = PanelPath.root().facet("A")
+    units = rebuilt.get_panel(a).data(DataRole.SAMPLING_UNITS)
+    assert tuple(units) == ("x", "z") and units.source_rows == (10, 11)
+    assert tuple(root.get_panel(a).data(DataRole.SAMPLING_UNITS)) == ("u", "u")
+
+
+def test_draw_options_conversion_cannot_overwrite_a_nested_edit():
+    table = pd.DataFrame(dict(g=["a", "a"], t=[1., 2.], v=[3., 4.]))
+    root = lp.facet_map(table, row="g", draw=lp.line, draw_options={"x": "t", "y": "v"})
+
+    class Options(dict):
+        def items(self):
+            root.theme(lp.Theme.science())
+            return super().items()
+
+    with pytest.raises(RuntimeError, match="stale"):
+        root.map_facets(lp.scatter, target="all", draw_options=Options(x="t", y="v"))
+    assert root.get_theme() == lp.Theme.science()
+    assert isinstance(root.get_panel(PanelPath.root().facet("a")), Line)

@@ -1036,37 +1036,34 @@ impl PyFacetedOwner {
         data: &Bound<'_, PyAny>,
         rows: &Bound<'_, PyTuple>,
         columns: &Bound<'_, PyTuple>,
-        draw: &Bound<'_, PyAny>,
-        fields: &Bound<'_, PyAny>,
+        request: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
-        mapping::create(data, rows, columns, draw, fields)
+        mapping::create(data, rows, columns, request)
     }
 
     fn source_rows(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
         mapping::source_rows(slf, value)
     }
 
-    #[pyo3(signature = (over, mode, fields, draw=None))]
+    #[pyo3(signature = (over, mode, request=None))]
     fn facet_margins(
         slf: &Bound<'_, Self>,
         over: &Bound<'_, PyAny>,
         mode: &str,
-        fields: &Bound<'_, PyAny>,
-        draw: Option<&Bound<'_, PyAny>>,
+        request: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        mapping::margins(slf, over, mode, draw, fields)
+        mapping::margins(slf, over, mode, request)
     }
 
-    #[pyo3(signature = (draw, fields, mode, *, facet=None, target=None))]
+    #[pyo3(signature = (request, mode, *, facet=None, target=None))]
     fn map_facets(
         slf: &Bound<'_, Self>,
-        draw: &Bound<'_, PyAny>,
-        fields: &Bound<'_, PyAny>,
+        request: &Bound<'_, PyAny>,
         mode: &str,
         facet: Option<&Bound<'_, PyAny>>,
         target: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        mapping::map(slf, draw, fields, facet, target, mode)
+        mapping::map(slf, request, facet, target, mode)
     }
 
     fn facet_shrink(slf: &Bound<'_, Self>, shrink: &Bound<'_, PyAny>) -> PyResult<()> {

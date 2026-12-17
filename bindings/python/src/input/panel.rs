@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use lichtung_plot::{
     data::{
-        CapturedValue, DataSourceInfo, DataSourceRef, ExactInteger, IntegerValues, KeyValues,
-        PanelDraw, PanelInputs, RawKey, RawKeyValues, SourceRows,
+        AxisValues, CapturedValue, DataSourceInfo, DataSourceRef, ExactInteger, IntegerValues,
+        KeyValues, PanelDraw, PanelInputs, RawKey, RawKeyValues, SourceRows,
     },
     BooleanValues, CategoryValues, NumericValues,
 };
@@ -34,7 +34,7 @@ pub(crate) fn capture(
     rows: &Bound<'_, PyTuple>,
     columns: &Bound<'_, PyTuple>,
     fields: &Bound<'_, PyAny>,
-    draw: &mut PanelDraw,
+    draw: Option<&mut PanelDraw>,
 ) -> PyResult<Captured> {
     let source = Source::new(data)?;
     source.verify()?;
@@ -64,7 +64,7 @@ pub(crate) fn capture(
 pub(crate) fn fields(
     base: &InputRoots,
     fields: &Bound<'_, PyAny>,
-    draw: &mut PanelDraw,
+    draw: Option<&mut PanelDraw>,
 ) -> PyResult<(InputRoots, PanelInputs)> {
     let py = fields.py();
     let mut staged = base.stage(py)?;
@@ -189,14 +189,14 @@ fn capture_axis(
 fn capture_fields(
     source: Option<&Source<'_>>,
     fields: &Bound<'_, PyAny>,
-    draw: &mut PanelDraw,
+    draw: Option<&mut PanelDraw>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<PanelInputs> {
     let entries = fields.cast::<PyTuple>().map_err(|_| {
         PyTypeError::new_err("fields must be a tuple of (kind, alias, selector) entries")
     })?;
-    if draw.get_recipe().is_some() {
+    if let Some(draw) = draw {
         if !entries.is_empty() {
             return Err(PyTypeError::new_err(
                 "recipe fields come from its binding requirements",
@@ -249,6 +249,15 @@ fn capture_fields(
         }
         let role = format!("panel field {alias:?}");
         inputs = match kind.as_str() {
+            "axis" => match super::columns::axis(source, &selector, "x", roots, aliases)? {
+                AxisValues::Numeric(v) => inputs.numeric(alias.as_str(), v),
+                AxisValues::Category(v) => inputs.category(alias.as_str(), v),
+                _ => {
+                    return Err(PyTypeError::new_err(format!(
+                        "{role} requires a numeric or categorical axis"
+                    )))
+                }
+            },
             "numeric" => inputs.numeric(
                 alias.as_str(),
                 capture_numeric(source, &selector, &alias, &role, roots, aliases)?,

@@ -381,6 +381,12 @@ impl Bootstrap {
         self
     }
 
+    /// Borrow the aligned sampling-unit column, when explicitly bound.
+    #[must_use]
+    pub const fn get_units(&self) -> Option<&CategoryValues> {
+        self.units.as_ref()
+    }
+
     /// Set aligned sampling-unit identities for multilevel bootstrap resampling.
     #[must_use]
     pub fn units(mut self, units: CategoryValues) -> Self {

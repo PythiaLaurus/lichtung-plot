@@ -183,7 +183,14 @@ only the named fields; the default `"nested"` also pools their inner fields.
 `facet_shrink(False)` includes corresponding raw measurements in position
 training. Function draws stay in the current process.
 
-To save the drawing rule, pass a Full Plot recipe to `PanelDraw.recipe`.
+For a native constructor, put its arguments in `draw_options`. For example,
+`lp.facet_map(table, row="site", draw=lp.scatter, draw_options={"x": "time", "y": "mass"})`
+selects just the two point coordinates for each group. The same syntax
+works for `map_facets` and `facet_margins`. The constructor gets the panel
+fields automatically; omit `data`. These draws can be saved in a Full
+recipe. A Python function instead declares its fields in `PanelDraw.function`.
+
+To reuse a Full Plot recipe, pass it to `PanelDraw.recipe`.
 For example, if `pair.toml` selects `time` and `mass` from a binding called
 `data`, use `draw=PanelDraw.recipe(Recipe.read("pair.toml"),
 bind={"data": PanelRole.DATA})`. Import `Recipe` from `lichtung_plot.recipe`

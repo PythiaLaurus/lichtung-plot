@@ -70,6 +70,7 @@ from .style import (
     PointShape,
     Stroke,
 )
+from ._panel_options import prepare as _prepare_panel_options
 from .scales import Alpha, AlphaValues, ColorChannel, ScaleChannel
 from ._native import (
     AxisInterval,
@@ -4848,15 +4849,21 @@ class Canvas(_Elements):
         )
 
 
-_Draw: TypeAlias = PanelDraw | Callable[[PanelData], Plot]
+_Draw: TypeAlias = PanelDraw | Callable[..., Plot]
 
 
-def _draw_parts(draw: _Draw) -> tuple[
-    Callable[[PanelData], Plot] | _native._PanelRecipe, tuple[tuple[str, str, object], ...]
-]:
+def _draw_parts(
+    draw: _Draw, options: Mapping[str, object] | None,
+) -> tuple[Callable[[PanelData], Plot] | _native._PanelRecipe,
+           tuple[tuple[str, str, object], ...], bool]:
     if type(draw) is PanelDraw:
-        return draw._draw, draw._fields
-    return cast(Callable[[PanelData], Plot], draw), ()
+        if options is not None:
+            raise TypeError("draw_options requires a direct native constructor")
+        return draw._draw, draw._fields, False
+    prepared = _prepare_panel_options(draw, options)
+    if prepared is not None:
+        return prepared[0], prepared[1], True
+    return cast(Callable[[PanelData], Plot], draw), (), False
 
 
 class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
@@ -4946,19 +4953,26 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
         self, *, over: Iterable[RawKey],
         mode: Literal["nested", "independent"] = "nested",
         draw: _Draw | None = None,
+        draw_options: Mapping[str, object] | None = None,
     ) -> Faceted:
         """Pool original observations into new subtotal panels."""
-        f, fields = (None, ()) if draw is None else _draw_parts(draw)
-        self._owner.facet_margins(over, mode, fields, f)
+        if draw is None:
+            if draw_options is not None:
+                raise TypeError("draw_options requires draw=...")
+            self._owner.facet_margins(over, mode)
+        else:
+            self._owner.facet_margins(over, mode, lambda: _draw_parts(draw, draw_options))
         return self
 
     def map_facets(
-        self, draw: _Draw, *, facet: _FacetAddress | None = None,
-        target: _PanelTarget = None, mode: Literal["replace", "overlay"] = "replace",
+        self, draw: _Draw, *, draw_options: Mapping[str, object] | None = None,
+        facet: _FacetAddress | None = None, target: _PanelTarget = None,
+        mode: Literal["replace", "overlay"] = "replace",
     ) -> Faceted:
         """Replace selected children or append layers from their actual rows."""
-        f, fields = _draw_parts(draw)
-        self._owner.map_facets(f, fields, mode, facet=facet, target=target)
+        self._owner.map_facets(
+            lambda: _draw_parts(draw, draw_options), mode, facet=facet, target=target,
+        )
         return self
 
     def facet_axes(
@@ -5163,6 +5177,7 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
 def facet_map(
     data: _DataSource, *, row: _CategoryInput | FacetVars | None = None,
     column: _CategoryInput | FacetVars | None = None, draw: _Draw,
+    draw_options: Mapping[str, object] | None = None,
 ) -> Faceted:
     """Draw a recipe or function once per occupied combination of grouping fields."""
     def axis(value: object) -> tuple[object, ...]:
@@ -5170,9 +5185,8 @@ def facet_map(
             return ()
         return value.fields if type(value) is FacetVars else (value,)
 
-    f, fields = _draw_parts(draw)
     return Faceted._from_owner(_native._FacetedOwner.facet_map(
-        data, axis(row), axis(column), f, fields,
+        data, axis(row), axis(column), lambda: _draw_parts(draw, draw_options),
     ))
 
 

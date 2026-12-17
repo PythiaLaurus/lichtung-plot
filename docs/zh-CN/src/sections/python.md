@@ -145,7 +145,13 @@ page.source_rows("id").facet_margins(over=["site"])
 只合并点名的维度，默认 `"nested"` 同时合并其内层维度。`facet_shrink(False)` 将相同科学量
 的原始测量值纳入位置域训练。函数画法仅在当前进程内使用。
 
-要保存画法，可将完整 Plot 配方交给 `PanelDraw.recipe`。例如 `pair.toml`
+直接用原生构造函数时，把子图参数放进 `draw_options`。例如
+`lp.facet_map(table, row="site", draw=lp.scatter, draw_options={"x": "time", "y": "mass"})`
+为各组散点只取这两列坐标。`map_facets` 和 `facet_margins` 同样适用。面板自动提供
+所选字段，省略 `data`。这种画法能保存进完整配方。Python 函数则通过
+`PanelDraw.function` 声明所需字段。
+
+要复用完整 Plot 配方，可将它交给 `PanelDraw.recipe`。例如 `pair.toml`
 从名为 `data` 的绑定中选择 `time` 和 `mass`，可写作
 `draw=PanelDraw.recipe(Recipe.read("pair.toml"), bind={"data": PanelRole.DATA})`。
 从 `lichtung_plot.recipe` 导入 `Recipe`，从 `lichtung_plot.data` 导入 `PanelRole`。

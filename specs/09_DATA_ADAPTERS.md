@@ -553,6 +553,15 @@ selection, invokes the callable on each actual member once in display
 order, and commits only if every result succeeds and the receiver is still
 current. A Python failure propagates the original exception object.
 
+For a direct native constructor, `draw_options` binds its actual keyword
+arguments. A second primary `data` is invalid. Resolve table selectors and
+direct observation vectors once, including the sampling units of an explicit
+bootstrap policy. Capture the constructor as a Full Plot with positional
+references to these attached fields. The panel and any subtotal run that
+declaration on their own members. The same protocol applies to
+`map_facets` and `facet_margins`; take the receiver snapshot before
+reading options. Function and recipe declarations take no extra options.
+
 Python `data.PanelDraw.recipe(recipe, bind={"data": data.PanelRole.DATA})`
 snapshots a Full Plot. Resolve the effective binding chain against the
 supplied table, capturing only the selected vectors. Rebase positional

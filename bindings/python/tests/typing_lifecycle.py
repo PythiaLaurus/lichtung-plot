@@ -994,7 +994,7 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     from lichtung_plot.stats import RenderWithResults
 
     import pandas as pd
-    from lichtung_plot import facet_map
+    from lichtung_plot import bar as bar_ctor, facet_map, scatter as scatter_ctor
     from lichtung_plot.data import PanelDraw, PanelRole
     from lichtung_plot.layout import FacetVars
 
@@ -1012,6 +1012,11 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(mapped.source_rows("id").facet_margins(over=["site"]), Faceted)
     assert_type(mapped.map_facets(draw, target="all", mode="overlay"), Faceted)
     mapped.map_facets(draw, target="all", mode="extra")  # type: ignore[arg-type]
+    direct = facet_map(pd.DataFrame(), row=fields, draw=scatter_ctor,
+                       draw_options={"x": "t", "y": "v"})
+    assert_type(direct, Faceted)
+    assert_type(direct.facet_margins(over=["site"], draw=bar_ctor,
+                                    draw_options={"category": "site", "samples": "v"}), Faceted)
     assert_type(FacetLayout.row(), FacetLayout)
     assert_type(FacetLayout.column(), FacetLayout)
     assert_type(FacetLayout.grid(), FacetLayout)

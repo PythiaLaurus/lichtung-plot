@@ -122,6 +122,14 @@ impl PyBootstrap {
         self.native.get_seed()
     }
 
+    #[getter]
+    fn _sampling_units(&self) -> Option<super::data::PyCategoryValues> {
+        self.native
+            .get_units()
+            .cloned()
+            .map(|native| super::data::PyCategoryValues { native })
+    }
+
     #[pyo3(signature = (*, resamples = omitted(), seed = omitted(), units = omitted(), data = None),
         text_signature = "($self, *, resamples=..., seed=..., units=..., data=None)")]
     fn copy_with(

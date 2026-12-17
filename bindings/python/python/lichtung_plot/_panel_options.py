@@ -1,0 +1,174 @@
+"""Direct native plot constructor options projected through panel fields."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+import inspect
+from typing import TYPE_CHECKING, Literal, cast
+
+from ._native import Color, ConfidenceInterval
+
+if TYPE_CHECKING:
+    from ._owners import Plot
+    from .data import PanelData
+
+_Kind = Literal["numeric", "category", "axis"]
+_Callback = Callable[["PanelData"], "Plot"]
+_Fields = tuple[tuple[str, str, object], ...]
+
+_FIELDS: dict[str, dict[str, _Kind]] = {
+    "scatter": {"x": "numeric", "y": "numeric", "hue": "category"},
+    "line": {"x": "numeric", "y": "numeric", "hue": "category", "group": "category"},
+    "density": {"value": "numeric", "hue": "category", "group": "category"},
+    "qq": {"value": "numeric"},
+    "point_interval": {
+        "category": "category", "estimate": "numeric", "lower": "numeric", "upper": "numeric",
+    },
+    "trajectory": {"x": "axis", "y": "numeric", "group": "category", "hue": "category"},
+    "line_path": {
+        "x": "numeric", "y": "numeric", "group": "category", "hue": "category",
+    },
+    "interaction": {
+        "condition": "category", "estimate": "numeric", "group": "category",
+        "lower": "numeric", "upper": "numeric", "hue": "category",
+    },
+    "coefficient": {
+        "term": "category", "estimate": "numeric", "lower": "numeric", "upper": "numeric",
+    },
+    "forest": {
+        "term": "category", "estimate": "numeric", "lower": "numeric", "upper": "numeric",
+    },
+    "dumbbell": {
+        "category": "category", "left": "numeric", "right": "numeric", "group": "category",
+    },
+    "heatmap": {"x": "category", "y": "category", "fill": "numeric"},
+    "bar": {
+        "category": "category", "samples": "numeric", "estimate": "numeric",
+        "lower": "numeric", "upper": "numeric", "series": "category",
+    },
+    "horizontal_bar": {
+        "category": "category", "samples": "numeric", "estimate": "numeric",
+        "lower": "numeric", "upper": "numeric", "series": "category",
+    },
+    "histogram": {
+        "samples": "numeric", "bin_lower": "numeric", "bin_upper": "numeric",
+        "bin_height": "numeric", "kde_x": "numeric", "kde_y": "numeric",
+        "rug_x": "numeric", "rug_baseline": "numeric", "rug_top": "numeric",
+    },
+    "stacked_bar": {"category": "category", "value": "numeric", "series": "category"},
+    "stacked_horizontal_bar": {
+        "category": "category", "value": "numeric", "series": "category",
+    },
+    "boxplot": {"category": "category", "value": "numeric", "series": "category"},
+    "violin": {"category": "category", "value": "numeric", "series": "category"},
+    "raincloud": {
+        "category": "category", "value": "numeric", "series": "category",
+        "q1": "numeric", "median": "numeric", "q3": "numeric",
+        "density_category": "category", "density_y": "numeric",
+        "normalized_width": "numeric", "point_category": "category",
+        "point_y": "numeric", "normalized_strip": "numeric",
+        "hue": "category", "density_hue": "category", "point_hue": "category",
+    },
+    "regression": {"x": "numeric", "y": "numeric"},
+    "beeswarm": {"category": "category", "value": "numeric", "color": "numeric"},
+    "waterfall": {"category": "category", "delta": "numeric"},
+}
+
+_WIDE_OPTIONS = ("by_row_position", "by_column_name", "numeric_only")
+_UNSUPPORTED_OPTIONS: dict[str, tuple[str, ...]] = {
+    "scatter": ("points", "unpack"),
+    "heatmap": ("grid",),
+    "histogram": ("geometry", "kde_data", "rug_data"),
+    "raincloud": ("geometry", "density_data", "point_data"),
+}
+
+
+def _fail(name: str, message: str) -> TypeError:
+    return TypeError(f"draw_options for {name}(): {message}")
+
+
+def _read_field(panel: "PanelData", kind: _Kind, alias: str) -> object:
+    if kind == "numeric":
+        return panel.numeric(alias)
+    if kind == "category":
+        return panel.category(alias)
+    return panel.data[alias]
+
+
+def prepare(
+    draw: object, draw_options: object | None,
+) -> tuple[_Callback, _Fields] | None:
+    from . import _owners
+
+    name = next((key for key in (*_FIELDS, "matrix", "marginal")
+                 if draw is getattr(_owners, key)), None)
+    if name is None:
+        if draw_options is not None:
+            raise TypeError("draw_options requires a direct native constructor")
+        return None
+    if name not in _FIELDS:
+        raise _fail(name, "a projected panel requires one scientific region")
+    construct = cast("Callable[..., Plot]", draw)
+    if draw_options is None:
+        options: dict[str, object] = {}
+    elif isinstance(draw_options, Mapping):
+        options = {}
+        for key, value in draw_options.items():
+            if not isinstance(key, str):
+                raise _fail(name, f"field names must be str, got {type(key).__name__}")
+            options[key] = value
+    else:
+        raise _fail(name, f"expected a mapping or None, got {type(draw_options).__name__}")
+    if "data" in options:
+        raise _fail(name, "'data' is not accepted; each panel supplies its own projected fields")
+    for key in _WIDE_OPTIONS:
+        if key in options and options[key]:
+            raise _fail(
+                name,
+                f"wide-table option {key!r} is not supported by direct panel projection; "
+                "provide explicit field roles",
+            )
+    for key in _UNSUPPORTED_OPTIONS.get(name, ()):
+        if options.get(key) is not None:
+            raise _fail(
+                name,
+                f"option {key!r} is not supported by direct panel projection; "
+                "provide projected field roles",
+            )
+    signature = inspect.signature(construct)
+    roles = _FIELDS[name]
+    fields: list[tuple[str, str, object]] = []
+    runtime_fields: list[tuple[_Kind, str]] = []
+    literals: list[tuple[str, object]] = []
+    for key, value in options.items():
+        kind = roles.get(key)
+        literal_color = name == "beeswarm" and key == "color" and isinstance(value, Color)
+        if kind is not None and value is not None and not literal_color:
+            fields.append((kind, key, value))
+            runtime_fields.append((kind, key))
+        else:
+            literals.append((key, value))
+    try:
+        signature.bind(**options)
+    except TypeError as error:
+        parameters = ", ".join(signature.parameters)
+        raise _fail(name, f"{error}; actual parameters: {parameters}") from None
+    # Bootstrap units are an existing independent observation column, even
+    # when their binding is nested in a confidence-interval policy.
+    policy = options.get("error_bar")
+    interval = policy if isinstance(policy, ConfidenceInterval) else None
+    bootstrap = interval.bootstrap if interval is not None else None
+    units = bootstrap._sampling_units if bootstrap is not None else None
+    if units is not None:
+        fields.append(("category", "error_bar.units", units))
+
+    def projected(panel: "PanelData") -> "Plot":
+        kwargs = dict(literals)
+        for kind, alias in runtime_fields:
+            kwargs[alias] = _read_field(panel, kind, alias)
+        if units is not None and interval is not None and bootstrap is not None:
+            bound = bootstrap.copy_with(units=panel.category("error_bar.units"))
+            kwargs["error_bar"] = interval.copy_with(bootstrap=bound)
+        return construct(**kwargs)
+
+    return projected, tuple(fields)

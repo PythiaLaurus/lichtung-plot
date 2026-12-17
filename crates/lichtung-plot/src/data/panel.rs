@@ -420,9 +420,51 @@ impl PanelInputs {
                 ids: base.ids.as_ref().map(|ids| ids.select(slots)).transpose()?,
             })?,
         };
+        self.assemble(path, rows.clone(), |_, column| column.project(slots, &rows))
+    }
+
+    /// Full-length fields for capturing a native constructor's declaration.
+    /// The original fields stay on the draw. The inner recipe addresses this
+    /// suffix of the panel table, regardless of the number of parent roles.
+    #[doc(hidden)]
+    pub fn constructor_data(&self) -> Result<PanelData> {
+        let width = self.columns.len();
+        let length = self.len();
+        let rows = source_arc(PanelRows {
+            alignment: self.alignment.clone(),
+            slots: collect_source((0..length).map(Ok))?.into(),
+            ids: None,
+        })?;
+        let table = DataSourceRef::capture();
+        self.assemble(PanelPath::root(), rows, |index, column| {
+            let offset = isize::try_from(width - index)
+                .map_err(|_| Error::Data("panel field offset overflow".into()))?;
+            let source = super::DataSourceInfo::selected(
+                table.clone(),
+                super::BindingSelector::index(-offset),
+                None,
+                vec![index],
+                vec![length, width],
+                vec![length],
+            );
+            Ok(match column {
+                Column::Numeric(v) => Column::Numeric(v.clone().with_source(source)?),
+                Column::Category(v) => Column::Category(v.clone().with_source(source)?),
+                Column::Boolean(v) => Column::Boolean(v.clone().with_source(source)?),
+                Column::Id(v) => Column::Id(v.clone().with_source(source)?),
+            })
+        })
+    }
+
+    fn assemble(
+        &self,
+        path: PanelPath,
+        rows: Arc<PanelRows>,
+        mut project: impl FnMut(usize, &Column) -> Result<Column>,
+    ) -> Result<PanelData> {
         let domain = DataDomainRef::panel(&path);
-        let columns = collect_source(self.columns.iter().map(|b| {
-            let column = b.column.project(slots, &rows)?;
+        let columns = collect_source(self.columns.iter().enumerate().map(|(index, b)| {
+            let column = project(index, &b.column)?;
             let payload = match &column {
                 Column::Numeric(v) => DataPayload::Numeric(v.clone()),
                 Column::Category(v) => match v.key_values() {
@@ -447,11 +489,11 @@ impl PanelInputs {
                 &InstanceId::new(),
                 None,
                 payload,
-                Some(vec![slots.len()]),
+                Some(vec![rows.slots.len()]),
                 name.as_deref(),
                 vec![DataDomainInfo::bound(
                     domain.clone(),
-                    slots.len(),
+                    rows.slots.len(),
                     rows.ids.as_ref(),
                     vec![component],
                 )],
