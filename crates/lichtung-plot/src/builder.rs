@@ -549,7 +549,7 @@ impl Plot<crate::kind::Any> {
                 format!("expected {} plot, got {}", K::KIND.name(), actual.name()).into(),
             ));
         }
-        if self.description.payload.marginal_top.is_some() != K::MAPPED {
+        if self.description.payload.has_mounted_strips() != K::MAPPED {
             let expected = if K::MAPPED {
                 "Marginal"
             } else {
@@ -1169,20 +1169,18 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut options: crate::elements::Overlay,
     ) -> crate::Result<Self> {
         let mut source = other.into_description();
-        if let Some(top) = &source.payload.marginal_top {
-            if options
-                .source_region
-                .as_ref()
-                .is_some_and(crate::plots::marginal::TopPanel::is_top)
-            {
-                source = top.child.clone();
-                options.source_region = None;
-            }
+        if let Some(panel) = options
+            .source_region
+            .as_ref()
+            .and_then(|path| source.mounted_strip(path))
+        {
+            source = panel.child.clone();
+            options.source_region = None;
         }
-        if let Some(top) = self.description.targeted_top_mut(options.target.as_ref()) {
+        if let Some(panel) = self.description.targeted_strip_mut(options.target.as_ref()) {
             options.validate()?;
             options.target = None;
-            top.overlay(source, options)?;
+            panel.overlay(source, options)?;
         } else {
             self.description.apply_plot_overlay(&source, &options)?;
         }
@@ -1199,15 +1197,16 @@ impl<K: crate::kind::Marker> Plot<K> {
         axis: crate::coordinates::AxisRef,
         edit: crate::coordinates::AxisOptions,
     ) -> crate::Result<Self> {
-        if let Some(top) = self.description.targeted_top_mut(Some(&target)) {
+        if let Some(panel) = self.description.targeted_strip_mut(Some(&target)) {
             let local = crate::elements::ViewTarget::Each;
-            validate_axis_in_entry(&top.child, &local, &axis, &edit)
-                .map_err(|e| e.with_prefix("marginal.top"))?;
-            top.child
+            validate_axis_in_entry(&panel.child, &local, &axis, &edit)
+                .map_err(|e| e.with_prefix(panel.strip.name()))?;
+            panel
+                .child
                 .payload_mut()
                 .local_axis_overrides
                 .push((local, axis, edit));
-            top.axis_edits += 1;
+            panel.axis_edits += 1;
             return Ok(self);
         }
         validate_axis_in_entry(&self.description, &target, &axis, &edit)?;

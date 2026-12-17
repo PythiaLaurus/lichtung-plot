@@ -468,7 +468,7 @@ fn pending_children<'src>(
         occurrence = occurrence.facet_parent(key, parent.source)?;
     }
     let mut stack = Vec::new();
-    if let Some(top) = &parent.source.payload.marginal_top {
+    if let Some(top) = &parent.source.payload.strips[0] {
         crate::layout::fit::reserve_growth(&mut stack, 1, "Marginal Top")?;
         stack.push(PendingInset {
             area: ChildArea::MarginalTop {
@@ -477,7 +477,7 @@ fn pending_children<'src>(
             source: &top.child,
             source_window: None,
             connectors: false,
-            occurrence: occurrence.marginal_top(&top.identity)?,
+            occurrence: occurrence.marginal_strip(top)?,
             parent_address: parent.scope.address.clone(),
             parent_appearance: parent.appearance.clone(),
             parent_render_name: parent.scope.render_name.clone(),

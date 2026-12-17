@@ -944,8 +944,8 @@ fn extract_marginal_source(
             .into(),
         ));
     };
-    if let (MarginalRegion::Top, Some(top)) = (part, &other.payload.marginal_top) {
-        return Ok(top.child.clone());
+    if let Some(panel) = other.mounted_strip(region) {
+        return Ok(panel.child.clone());
     }
     let mut extracted = other.clone();
     let (new_kind, new_input) = match part {
@@ -961,7 +961,7 @@ fn extract_marginal_source(
     };
     extracted.kind = new_kind;
     let p = extracted.payload_mut();
-    p.marginal_top = None;
+    p.strips = [None, None];
     p.input = std::sync::Arc::new(new_input);
     p.default_theme = None;
     p.added_layers.clear();

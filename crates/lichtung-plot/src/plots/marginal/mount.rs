@@ -12,8 +12,56 @@ use crate::{
     Error, Result,
 };
 
+/// The side indexes both the paired measurement and the physical axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum MarginalStrip {
+    Top,
+    Right,
+}
+
+impl MarginalStrip {
+    pub(crate) const ALL: [Self; 2] = [Self::Top, Self::Right];
+
+    pub(crate) const fn side(self) -> usize {
+        match self {
+            Self::Top => 0,
+            Self::Right => 1,
+        }
+    }
+
+    pub(crate) const fn region(self) -> MarginalRegion {
+        match self {
+            Self::Top => MarginalRegion::Top,
+            Self::Right => MarginalRegion::Right,
+        }
+    }
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Top => "marginal.top",
+            Self::Right => "marginal.right",
+        }
+    }
+
+    pub(crate) fn from_region(region: MarginalRegion) -> Option<Self> {
+        match region {
+            MarginalRegion::Top => Some(Self::Top),
+            MarginalRegion::Right => Some(Self::Right),
+            MarginalRegion::Joint => None,
+        }
+    }
+
+    pub(crate) fn from_path(path: &PanelPath) -> Option<Self> {
+        match path.steps() {
+            [crate::layout::PanelStep::Marginal(region)] => Self::from_region(*region),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone)]
-pub(crate) struct TopPanel {
+pub(crate) struct StripPanel {
+    pub(crate) strip: MarginalStrip,
     pub(crate) draw: PanelDraw,
     pub(crate) child: PlotDescription,
     pub(crate) identity: InstanceId,
@@ -31,7 +79,7 @@ struct MountedOverlay {
     slots: Vec<usize>,
 }
 
-impl TopPanel {
+impl StripPanel {
     pub(crate) fn take_recursive_contents(
         self,
         pending: &mut Vec<crate::composition::release::Pending>,
@@ -43,18 +91,11 @@ impl TopPanel {
         }
     }
 
-    pub(crate) fn is_top(path: &PanelPath) -> bool {
-        matches!(
-            path.steps(),
-            [crate::layout::PanelStep::Marginal(MarginalRegion::Top)]
-        )
-    }
-
     pub(crate) fn overlay(&mut self, source: PlotDescription, options: Overlay) -> Result<()> {
         let slots = self
             .child
             .apply_plot_overlay(&source, &options)
-            .map_err(|e| e.with_prefix("marginal.top"))?;
+            .map_err(|e| e.with_prefix(self.strip.name()))?;
         crate::data::source::reserve_source(&mut self.overlays, 1)?;
         self.overlays.push(MountedOverlay {
             source,
@@ -64,10 +105,14 @@ impl TopPanel {
         Ok(())
     }
 
-    pub(crate) fn bind(chart: &PlotDescription, draw: PanelDraw) -> Result<Box<Self>> {
-        let path = PanelPath::root().marginal(MarginalRegion::Top);
-        let panel = Self::project(chart, &draw, &path).map_err(|error| {
-            let mut error = error.with_prefix("marginal.top");
+    pub(crate) fn bind(
+        chart: &PlotDescription,
+        strip: MarginalStrip,
+        draw: PanelDraw,
+    ) -> Result<Box<Self>> {
+        let path = PanelPath::root().marginal(strip.region());
+        let panel = Self::project(chart, strip, &draw, &path).map_err(|error| {
+            let mut error = error.with_prefix(strip.name());
             if let Error::Data(d) = &mut error {
                 *d = d.clone().with_context(d.context().clone().with_panel(path));
             }
@@ -76,16 +121,16 @@ impl TopPanel {
         let mut child = draw.generate(&panel)?.into_description();
         if !child.is_single_scientific_area() {
             return Err(Error::Data(
-                "marginal.top requires a child with one measurement x axis".into(),
+                format!("{} requires a child with one scientific area", strip.name()).into(),
             ));
         }
         child
             .validate_value_alignment()
-            .map_err(|e| e.with_prefix("marginal.top"))?;
+            .map_err(|e| e.with_prefix(strip.name()))?;
         let mut overlays = Vec::new();
         let mut axis_edits = 0;
         let mut theme_edited = false;
-        if let Some(previous) = &chart.payload.marginal_top {
+        if let Some(previous) = &chart.payload.strips[strip.side()] {
             theme_edited = previous.theme_edited;
             if theme_edited {
                 child
@@ -98,7 +143,7 @@ impl TopPanel {
             let axes = previous.child.local_axis_overrides_spec();
             for (target, axis, options) in &axes[axes.len() - axis_edits..] {
                 crate::builder::validate_axis_in_entry(&child, target, axis, options)
-                    .map_err(|e| e.with_prefix("marginal.top"))?;
+                    .map_err(|e| e.with_prefix(strip.name()))?;
                 child.payload_mut().local_axis_overrides.push((
                     target.clone(),
                     axis.clone(),
@@ -107,6 +152,7 @@ impl TopPanel {
             }
         }
         Ok(Box::new(Self {
+            strip,
             overlays,
             axis_edits,
             theme_edited,
@@ -131,12 +177,12 @@ impl TopPanel {
             }
             let slots = child
                 .apply_plot_overlay(&overlay.source, &overlay.options)
-                .map_err(|e| e.with_prefix("marginal.top"))?;
+                .map_err(|e| e.with_prefix(self.strip.name()))?;
             // A new child can start numbering at a different slot. Preserve
             // deletions by the source layer's ordinal in this overlay.
             if slots.len() != overlay.slots.len() {
                 return Err(Error::Data(
-                    "marginal.top overlay changed its layer count".into(),
+                    format!("{} overlay changed its layer count", self.strip.name()).into(),
                 ));
             }
             if !overlay.slots.iter().all(live) {
@@ -155,7 +201,12 @@ impl TopPanel {
         Ok(retained)
     }
 
-    fn project(chart: &PlotDescription, draw: &PanelDraw, path: &PanelPath) -> Result<PanelData> {
+    fn project(
+        chart: &PlotDescription,
+        strip: MarginalStrip,
+        draw: &PanelDraw,
+        path: &PanelPath,
+    ) -> Result<PanelData> {
         chart.validate_value_alignment()?;
         let PlotInput::Marginal { x, y } = chart.payload.input.as_ref() else {
             return Err(Error::Data("expected a Marginal parent".into()));
@@ -176,7 +227,11 @@ impl TopPanel {
         if slots.is_empty() {
             return Err(Error::Data("no paired observations".into()));
         }
-        let mut base = PanelInputs::new().numeric(DataRole::Value, x.clone())?;
+        let (value, other_role, other) = match strip {
+            MarginalStrip::Top => (x, DataRole::Y, y),
+            MarginalStrip::Right => (y, DataRole::X, x),
+        };
+        let mut base = PanelInputs::new().numeric(DataRole::Value, value.clone())?;
         for (role, column) in [
             (DataRole::Hue, chart.payload.hue.as_ref()),
             (DataRole::Group, chart.payload.group.as_ref()),
@@ -188,25 +243,31 @@ impl TopPanel {
         if let Some(ids) = &chart.payload.source_rows {
             base = base.source_rows(ids.clone())?;
         }
-        // Y participates in the proof of shared membership, but is not a
+        // The other coordinate participates in the proof of shared membership, but is not a
         // declared field of the univariate projection.
         let fields = draw.bind_inputs(&base)?;
-        let aligned = base.numeric(DataRole::Y, y.clone())?;
+        let aligned = base.numeric(other_role, other.clone())?;
         fields.project_on(&aligned, path.clone(), &slots)
     }
 }
 
 impl PlotDescription {
-    pub(crate) fn targeted_top_mut(
+    pub(crate) fn mounted_strip(&self, path: &PanelPath) -> Option<&StripPanel> {
+        self.payload.strips[MarginalStrip::from_path(path)?.side()].as_deref()
+    }
+
+    pub(crate) fn targeted_strip_mut(
         &mut self,
         target: Option<&ViewTarget>,
-    ) -> Option<&mut TopPanel> {
-        if matches!(target, Some(ViewTarget::Members(paths))
-            if !paths.is_empty() && paths.iter().all(TopPanel::is_top))
-        {
-            self.payload_mut().marginal_top.as_deref_mut()
-        } else {
-            None
+    ) -> Option<&mut StripPanel> {
+        let ViewTarget::Members(paths) = target? else {
+            return None;
+        };
+        let first = paths.first()?;
+        let strip = MarginalStrip::from_path(first)?;
+        if !paths.iter().all(|p| p == first) || self.payload.strips[strip.side()].is_none() {
+            return None;
         }
+        self.payload_mut().strips[strip.side()].as_deref_mut()
     }
 }

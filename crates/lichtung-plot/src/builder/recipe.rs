@@ -1488,14 +1488,14 @@ impl PlotDescription {
         path: &str,
         key_from_overlay: bool,
     ) -> Result<Value> {
-        if let Some(top) = &self.payload.marginal_top {
-            let reason = if top.draw.get_recipe().is_some() {
+        if let Some(panel) = self.payload.strips.iter().flatten().next() {
+            let reason = if panel.draw.get_recipe().is_some() {
                 "regional recipe bindings cannot be exported"
             } else {
                 "a process-local function cannot be exported"
             };
             return Err(Error::Data(
-                format!("{path}.marginal.top.draw: {reason}").into(),
+                format!("{path}.{}.draw: {reason}", panel.strip.name()).into(),
             ));
         }
         if !self.insets_spec().is_empty() {

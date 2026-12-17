@@ -690,12 +690,7 @@ pub(super) fn reconcile_ranges(
             let mut contributors = Cow::Borrowed(group.members.as_slice());
             if group.axis == AxisRef::X {
                 for id in &group.members {
-                    if registry.panels[id.slot]
-                        .source
-                        .payload
-                        .marginal_top
-                        .is_some()
-                    {
+                    if registry.panels[id.slot].source.payload.strips[0].is_some() {
                         crate::orchestrator::insets::prepare_children(
                             id.slot, registry, operation, insets,
                         )?;
@@ -810,7 +805,7 @@ impl NumericWindow {
             }
         }
         if side == 0 {
-            if let Some(top) = &source.payload.marginal_top {
+            if let Some(top) = &source.payload.strips[0] {
                 let (x, ..) = top
                     .child
                     .effective_primary_axis_spec(0, None, &PanelPath::root());

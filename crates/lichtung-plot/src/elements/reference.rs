@@ -79,12 +79,13 @@ impl OccurrenceIdentity {
         }
     }
 
-    pub(crate) fn marginal_top(&self, mount: &InstanceId) -> Result<Self> {
+    pub(crate) fn marginal_strip(
+        &self,
+        panel: &crate::plots::marginal::StripPanel,
+    ) -> Result<Self> {
         self.child(
-            self.declaring_panel
-                .clone()
-                .marginal(crate::layout::MarginalRegion::Top),
-            mount,
+            self.declaring_panel.clone().marginal(panel.strip.region()),
+            &panel.identity,
         )
     }
 

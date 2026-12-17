@@ -23,7 +23,7 @@ use DataRole as Role;
 /// Only the first inset step can follow a facet. Never compact its slot.
 #[derive(Default, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct InsetPath {
-    pub(crate) marginal_top: bool,
+    pub(crate) strip: Option<crate::plots::marginal::MarginalStrip>,
     pub(crate) facet: Option<crate::layout::FacetCell>,
     pub(crate) slots: Vec<usize>,
 }
@@ -165,14 +165,16 @@ impl PlotDescription {
         base: &OccurrenceIdentity,
         steps: &[PanelStep],
     ) -> Result<ResolvedInsetPath<'a>> {
-        if let ([PanelStep::Marginal(crate::layout::MarginalRegion::Top), rest @ ..], Some(top)) =
-            (steps, self.payload.marginal_top.as_ref())
-        {
-            let mut resolved = top
-                .child
-                .resolve_inset_path(&base.marginal_top(&top.identity)?, rest)?;
-            resolved.inset_slots.marginal_top = true;
-            return Ok(resolved);
+        if let [PanelStep::Marginal(region), rest @ ..] = steps {
+            if let Some(panel) = crate::plots::marginal::MarginalStrip::from_region(*region)
+                .and_then(|strip| self.payload.strips[strip.side()].as_deref())
+            {
+                let mut resolved = panel
+                    .child
+                    .resolve_local_insets(&base.marginal_strip(panel)?, rest)?;
+                resolved.inset_slots.strip = Some(panel.strip);
+                return Ok(resolved);
+            }
         }
         self.resolve_local_insets(base, steps)
     }
@@ -274,7 +276,7 @@ impl PlotDescription {
             },
             canonical_panel,
             inset_slots: InsetPath {
-                marginal_top: false,
+                strip: None,
                 facet: facet.cloned(),
                 slots: inset_slots,
             },
@@ -305,12 +307,10 @@ impl PlotDescription {
         &'a mut self,
         inset_slots: &InsetPath,
     ) -> Result<&'a mut PlotDescription> {
-        let mut current = if inset_slots.marginal_top {
-            &mut self
-                .payload_mut()
-                .marginal_top
+        let mut current = if let Some(strip) = inset_slots.strip {
+            &mut self.payload_mut().strips[strip.side()]
                 .as_mut()
-                .ok_or_else(|| Error::Data("no mounted Marginal Top child".into()))?
+                .ok_or_else(|| Error::Data("no mounted Marginal child".into()))?
                 .child
         } else {
             self

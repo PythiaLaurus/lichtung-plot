@@ -32,8 +32,8 @@ use crate::decorations::legend::GuideSourceKey;
 use crate::layout::fit::PlanError;
 use crate::layout::{self, AuthoredAxisSpec, PixelRect};
 use crate::orchestrator::registration::{
-    AxisSlot, AxisSourceWitness, AxisSpace, DisplayExtent, MarginalStrip, PlotOccurrenceId,
-    PreparedAxesOwner, PreparedAxisSource,
+    AxisSlot, AxisSourceWitness, AxisSpace, DisplayExtent, PlotOccurrenceId, PreparedAxesOwner,
+    PreparedAxisSource,
 };
 use crate::render::backend::{with_clip, Backend, FillStyle, Point2D};
 use crate::spec::{PlotMeasureContext, PlotRenderResult};
@@ -44,7 +44,7 @@ use crate::Error;
 use crate::Plot;
 
 mod mount;
-pub(crate) use mount::TopPanel;
+pub(crate) use mount::{MarginalStrip, StripPanel};
 pub(crate) mod result;
 
 const MARGINAL_KDE_CUT: f64 = 3.0;
@@ -793,7 +793,7 @@ pub(crate) fn measure(
     // source. Regenerating endpoints on each expanded boundary would recreate
     // the same clipped outline and could never discharge that feedback.
     let curves = &prepared.curves;
-    let native_top = chart.payload.marginal_top.is_none();
+    let native_top = chart.payload.strips[0].is_none();
 
     // --- Build Layout for the central scatter ---
     let axes = registered
@@ -1197,7 +1197,7 @@ pub(crate) fn prepare(
     data: crate::data::PlotData<'_, '_>,
     plot_id: &PlotOccurrenceId,
 ) -> Result<(PreparedMarginal, PreparedAxesOwner, Vec<String>), Error> {
-    let native_top = chart.payload.marginal_top.is_none();
+    let native_top = chart.payload.strips[0].is_none();
     let (mut groups, hues) = build_groups(chart, data, [native_top, true])?;
     let fill_alpha = chart.prepare_collective_alpha(
         AlphaTarget::Fill,

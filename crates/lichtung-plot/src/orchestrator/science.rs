@@ -66,9 +66,7 @@ pub(crate) fn collect(
                 .into_iter()
                 .enumerate()
                 {
-                    if region == crate::layout::MarginalRegion::Top
-                        && registered.source.payload.marginal_top.is_some()
-                    {
+                    if registered.source.payload.strips[side].is_some() {
                         // A mounted plot contributes its own primary results below.
                         continue;
                     }

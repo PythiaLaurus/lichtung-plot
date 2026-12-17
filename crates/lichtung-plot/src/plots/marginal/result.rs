@@ -144,9 +144,13 @@ impl<K: crate::kind::MarginalFamily> crate::Plot<K> {
     ) -> Result<DensityResult> {
         let side = region(panel)?;
         let chart = self.description();
-        if side == 0 && chart.payload.marginal_top.is_some() {
+        if let Some(mounted) = &chart.payload.strips[side] {
             return Err(crate::Error::Data(
-                "marginal.top uses its own scientific results; select the mounted plot".into(),
+                format!(
+                    "{} uses its own scientific results; select the mounted plot",
+                    mounted.strip.name()
+                )
+                .into(),
             ));
         }
         crate::orchestrator::science::with_scope(chart, panel, options, |data, owner| {

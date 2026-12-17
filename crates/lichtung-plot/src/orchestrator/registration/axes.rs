@@ -26,11 +26,7 @@ pub(crate) enum AxisSlot {
     MarginalStripDensity(MarginalStrip),
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum MarginalStrip {
-    Top,
-    Right,
-}
+pub(crate) use crate::plots::marginal::MarginalStrip;
 
 #[derive(Debug)]
 #[expect(

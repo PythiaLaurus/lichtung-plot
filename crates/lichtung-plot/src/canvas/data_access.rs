@@ -313,8 +313,8 @@ impl Canvas {
             declaring_panel: PanelPath::from_steps_owned(declaring_steps),
         };
         let mut steps = Vec::new();
-        if inset_slots.marginal_top {
-            steps.push(PanelStep::Marginal(crate::layout::MarginalRegion::Top));
+        if let Some(strip) = inset_slots.strip {
+            steps.push(PanelStep::Marginal(strip.region()));
         }
         if let Some(cell) = &inset_slots.facet {
             steps.push(PanelStep::Facet(cell.clone()));
@@ -492,9 +492,9 @@ impl Canvas {
                 )?;
                 reserve_growth(&mut out, found.len(), "Canvas element query output")?;
                 out.extend(found);
-                if let Some(top) = &desc.payload.marginal_top {
-                    reserve_growth(&mut stack, 1, "Marginal Top element traversal")?;
-                    stack.push((&top.child, occurrence.marginal_top(&top.identity)?));
+                for panel in desc.payload.strips.iter().rev().flatten() {
+                    reserve_growth(&mut stack, 1, "Marginal strip element traversal")?;
+                    stack.push((&panel.child, occurrence.marginal_strip(panel)?));
                 }
                 desc.visit_insets_rev(|cell, slot, identity, source| {
                     let parent = match cell {
