@@ -25,6 +25,20 @@ pub trait ExactFamily: Marker {
     const KIND: crate::plots::PlotKind;
 }
 
+/// A scientific owner whose exact configuration state can be recovered
+/// after erasure. Mapped owners have fallible member edits and cannot be
+/// converted into a Drawing with infallible row and grouping setters.
+pub trait RecoverableFamily: Marker {
+    /// Semantic family of the stored configuration.
+    const FAMILY: crate::plots::PlotKind;
+    #[doc(hidden)]
+    const MAPPED: bool = false;
+}
+
+impl<K: ExactFamily> RecoverableFamily for K {
+    const FAMILY: crate::plots::PlotKind = K::KIND;
+}
+
 /// The erased plot-family marker used by heterogeneous storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Any;
@@ -229,3 +243,35 @@ significance_capability!(Attached, admits_attached_significance => [Bar, Horizon
 significance_capability!(Pairwise, admits_pairwise_significance => [
     Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud
 ]);
+
+/// Marginal with at least one projection-dependent scientific drawing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MappedMarginal;
+
+impl sealed::Sealed for MappedMarginal {
+    fn into_erased(plot: crate::Plot<Self>) -> crate::Plot<Any> {
+        plot.erase()
+    }
+}
+impl Marker for MappedMarginal {}
+impl RecoverableFamily for MappedMarginal {
+    const FAMILY: crate::plots::PlotKind = crate::plots::PlotKind::Marginal;
+    const MAPPED: bool = true;
+}
+
+/// Marginal plots with either native or explicitly mounted distributions.
+pub trait MarginalFamily: RecoverableFamily {}
+impl MarginalFamily for Marginal {}
+impl MarginalFamily for MappedMarginal {}
+
+impl NumericX for MappedMarginal {}
+impl NumericY for MappedMarginal {}
+impl XAxisText for MappedMarginal {}
+impl YAxisText for MappedMarginal {}
+impl Guides for MappedMarginal {}
+impl CategoricalScale for MappedMarginal {}
+impl TextAnnotation for MappedMarginal {}
+impl PointOutline for MappedMarginal {}
+impl Legend for MappedMarginal {}
+impl PointAlpha for MappedMarginal {}
+impl FillAlpha for MappedMarginal {}

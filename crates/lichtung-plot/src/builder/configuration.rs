@@ -225,13 +225,12 @@ impl<K: crate::kind::Marker> Plot<K> {
     {
         self.with_numeric_format(NumericTarget::FILL_ALPHA_LABEL, format.into())
     }
+}
 
+impl<K: crate::kind::SourceRows> Plot<K> {
     /// Set original source-row identities aligned one-to-one with the chart data.
     #[must_use]
-    pub fn source_rows(mut self, source_rows: SourceRows) -> Self
-    where
-        K: crate::kind::SourceRows,
-    {
+    pub fn source_rows(mut self, source_rows: SourceRows) -> Self {
         self.description
             .prune_source_row_overrides(Some(&source_rows));
         let payload = self.description.payload_mut();
@@ -242,33 +241,33 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.renew_domain(DomainSlot::Observations);
         self
     }
+}
 
+impl<K: crate::kind::Hue> Plot<K> {
     /// Set categorical color identity independently of graphical grouping.
     #[must_use]
-    pub fn hue(mut self, values: CategoryValues) -> Self
-    where
-        K: crate::kind::Hue,
-    {
+    pub fn hue(mut self, values: CategoryValues) -> Self {
         let previous = self.description.line_group_domain();
         self.description.payload_mut().hue = Some(values);
         self.description.prune_group_overrides(previous.as_deref());
         self.description.renew_role(DataRole::Hue);
         self
     }
+}
 
+impl<K: crate::kind::Group> Plot<K> {
     /// Set the graphical-group column used to partition collective marks.
     #[must_use]
-    pub fn group(mut self, values: CategoryValues) -> Self
-    where
-        K: crate::kind::Group,
-    {
+    pub fn group(mut self, values: CategoryValues) -> Self {
         let previous = self.description.line_group_domain();
         self.description.payload_mut().group = Some(values);
         self.description.prune_group_overrides(previous.as_deref());
         self.description.renew_role(DataRole::Group);
         self
     }
+}
 
+impl<K: crate::kind::Marker> Plot<K> {
     /// Set one positioned categorical series that owns dodge, color, legend,
     /// and significance identity where supported.
     #[must_use]

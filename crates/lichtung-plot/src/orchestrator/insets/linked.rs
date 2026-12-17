@@ -189,7 +189,7 @@ pub(super) fn align(
             &[frame, reserve],
             "Marginal Top needs horizontal decoration space",
         )?;
-    } else if body.x0 != joint_box.x0 || body.x1 != joint_box.x1 {
+    } else if (body.x0, body.x1) != (joint_box.x0, joint_box.x1) {
         return Err(Error::Render(
             "Marginal Top measurement span differs from Joint".into(),
         ));

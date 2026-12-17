@@ -328,7 +328,7 @@ ordinary numeric-style contract. Non-portable callbacks fail Recipe extraction.
 | HorizontalBar, StackedHorizontalBar | Numeric / Category | None |
 | Heatmap | Category / Category | Continuous color labels, optional cell Values |
 | Matrix | Its own numeric cell axes, automatic or per-variable format | No public NumericX/Y/ContinuousColor or global format |
-| Marginal | Central Numeric / Numeric | Strips copy central positions without labels; no strip format |
+| Marginal | Central Numeric / Numeric | Native KDE strips copy central positions without labels; a mounted Top formats its own axes |
 | Beeswarm | Numeric / Category | Independent continuous color labels |
 | Waterfall | Numeric / ordered steps | Eligible base/terminal totals |
 | TextPanel | No scientific axes | Literal title/body only |
@@ -819,7 +819,7 @@ and consumed span bits. Repeated queries reuse the owned result independently of
 optional layout caches and unrelated orthogonal geometry. Intrinsic numeric probes
 never invoke this locator. Both tables seal before capture. Formatting receives the
 retained in-domain operand occurrences and original indices, including duplicates.
-Exact ticks suppress both function roles regardless of setter order. Marginal strip
+Exact ticks suppress both function roles regardless of setter order. Native Marginal strip
 copies reuse central axes rather than invoking independent strip locators.
 
 ### Anchored Multiplicative Lattices

@@ -2787,6 +2787,27 @@ height preference is max(hard,ceil(central natural height/4)); right width simil
 central natural width/4. Derive once, no alternating subpanel search. Domain changes
 may rebuild render grids from retained samples, not recompute statistics.
 
+Rust `Plot::marginal(x, y).top(draw)?` replaces the Top KDE with a scientific
+child at `PanelPath::root().marginal(MarginalRegion::Top)`. The same
+`IntoPanelDraw` declaration used by `facet_map` receives the Joint's paired
+slots in input order, x as `Value`, the parent's bound IDs, Hue and Group,
+and the explicitly attached fields. Y participates in the selection but is
+not a univariate input. Bind and check the full-length fields before calling
+the function. Acquisition, including the returned configuration, completes
+at attachment; `get_panel` snapshots that child. Preflight, display edits,
+feedback, Canvas placement and publication never call the function again.
+Full recipe capture diagnoses the process-local `marginal.top.draw`.
+
+The child needs one plotting area and a linear numeric x mapping compatible
+with Joint. Reconcile automatic x extents by union, prefer a common explicit
+window, and diagnose unequal explicit windows. Allocate the child's own
+measured title, axes, guide and decoration bands around its plotting area.
+The winning x span and window equal Joint's; the statistic axis belongs to
+the child. Retain the actual occurrence, including Canvas prefixes, in
+scientific results, clipping, layout reports and picking. Right retains the
+native y-linked KDE. Only native density strips train bandwidths or copy
+the central tick positions.
+
 Beeswarm visits categories semantically and points by original source order. Use
 radius containing full stroked glyph. Try zero, then same-category prior-point
 tangent offsets `yj +/- ceil_sqrt((ri+rj)^2-(xi-xj)^2)` where x distance<radius sum.

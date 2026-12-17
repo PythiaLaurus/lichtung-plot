@@ -1708,8 +1708,13 @@ the marginal closing seam and shared display divisor, and from Matrix's
 common-normalization group weight and weighted density. The independent
 scientific operation selects the actual density region and group; it does not
 require fonts or numeric label formatting.
-Marginal prepares the selected region's actual Scott bandwidths and retains
-its common display divisor across groups. Matrix evaluates only the selected
+Marginal prepares each selected native density region's actual Scott
+bandwidths and retains its common display divisor across groups. A mounted
+Top instead contributes its own scientific results; density queries on the
+parent do not reconstruct the replaced KDE. Sample-histogram picking uses
+the bin key and, when IDs were bound, the reducer's actual contributing
+source rows, including on a gathered projection. A bin ordinal never
+identifies a sample row. Matrix evaluates only the selected
 diagonal group after determining that variable's common support and total
 count. Both evaluate distinct representable coordinates of their nominal grids.
 

@@ -106,7 +106,7 @@ pub(crate) fn region(panel: &PanelPath) -> Result<usize> {
     }
 }
 
-impl crate::Plot<crate::kind::Marginal> {
+impl<K: crate::kind::MarginalFamily> crate::Plot<K> {
     /// Prepare one group's density in an actual marginal region without drawing.
     pub fn stat_result_in(&self, panel: &PanelPath) -> Result<DensityResult> {
         self.stat_result_in_with_operation(panel, &OperationOptions::default())
@@ -144,6 +144,11 @@ impl crate::Plot<crate::kind::Marginal> {
     ) -> Result<DensityResult> {
         let side = region(panel)?;
         let chart = self.description();
+        if side == 0 && chart.payload.marginal_top.is_some() {
+            return Err(crate::Error::Data(
+                "marginal.top uses its own scientific results; select the mounted plot".into(),
+            ));
+        }
         crate::orchestrator::science::with_scope(chart, panel, options, |data, owner| {
             DensityResult::select(prepare_result(chart, data, owner, side, group)?, group)
         })

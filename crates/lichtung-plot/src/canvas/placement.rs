@@ -7,7 +7,7 @@ use crate::elements::{ElementSnapshot, PanelRoot};
 use crate::{
     data::RawKey,
     errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
-    kind::ExactFamily,
+    kind::RecoverableFamily,
     layout::{
         AddressRole, ComponentAddress, FreePanel, LayoutRect, PanelPath, PanelStep, TextPanel,
     },
@@ -69,13 +69,13 @@ impl TryFrom<&crate::coordinates::Ticks> for PanelContent {
     }
 }
 
-impl<K: ExactFamily> From<Plot<K>> for PanelContent {
+impl<K: RecoverableFamily> From<Plot<K>> for PanelContent {
     fn from(plot: Plot<K>) -> Self {
         Self(Payload::Plot(plot.into_description()))
     }
 }
 
-impl<K: ExactFamily> From<&Plot<K>> for PanelContent {
+impl<K: RecoverableFamily> From<&Plot<K>> for PanelContent {
     fn from(plot: &Plot<K>) -> Self {
         Self(Payload::Plot(plot.description().clone()))
     }

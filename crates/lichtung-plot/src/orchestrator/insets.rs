@@ -434,14 +434,11 @@ struct PendingInset<'a> {
     parent_level: Option<usize>,
 }
 
-pub(crate) fn prepare_children(
+fn pending_children<'src>(
     parent_slot: usize,
-    registry: &mut PlotRegistryBuilder<'_>,
-    resources: &crate::font::canonical::OperationContext,
-    insets: &mut PreparedInsets,
-) -> Result<(), Error> {
+    registry: &PlotRegistryBuilder<'src>,
+) -> Result<Vec<PendingInset<'src>>, Error> {
     let parent = &registry.panels[parent_slot];
-    let parent_id = parent.scope.id.clone();
     let mut occurrence = parent.scope.occurrence.clone();
     let cell = parent
         .scope
@@ -490,6 +487,18 @@ pub(crate) fn prepare_children(
             parent_level: None,
         });
     }
+    Ok(stack)
+}
+
+pub(crate) fn prepare_children(
+    parent_slot: usize,
+    registry: &mut PlotRegistryBuilder<'_>,
+    resources: &crate::font::canonical::OperationContext,
+    insets: &mut PreparedInsets,
+) -> Result<(), Error> {
+    let parent = &registry.panels[parent_slot];
+    let parent_id = parent.scope.id.clone();
+    let mut stack = pending_children(parent_slot, registry)?;
     let mut roots = Vec::new();
     crate::data::source::reserve_source(&mut roots, stack.len())?;
     while let Some(pending) = stack.pop() {

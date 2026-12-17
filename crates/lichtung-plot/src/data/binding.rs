@@ -759,6 +759,15 @@ impl VectorSource {
         })
     }
 
+    pub(crate) fn same_binding(&self, other: &Self) -> bool {
+        self.info == other.info
+            && match (&self.projection, &other.projection) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
+
     pub(crate) fn info(&self) -> &DataSourceInfo {
         &self.info
     }

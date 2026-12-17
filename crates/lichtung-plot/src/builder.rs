@@ -15,6 +15,7 @@ mod configuration;
 mod facets;
 mod inset;
 mod layout;
+mod marginal;
 mod panel_selection;
 mod panel_themes;
 mod text_clear;
@@ -539,12 +540,15 @@ impl Plot<crate::kind::Any> {
     /// converting a scientific plot with [`Plot::into_drawing`] enables
     /// editing but does not change its scientific family. The original
     /// inputs, bindings, element identities and configuration move together.
-    pub fn try_into_family<K: crate::kind::ExactFamily>(self) -> crate::Result<Plot<K>> {
+    pub fn try_into_family<K: crate::kind::RecoverableFamily>(self) -> crate::Result<Plot<K>> {
         let actual = self.kind();
-        if actual != K::KIND {
+        if actual != K::FAMILY {
             return Err(crate::Error::Data(
-                format!("expected {} plot, got {}", K::KIND.name(), actual.name()).into(),
+                format!("expected {} plot, got {}", K::FAMILY.name(), actual.name()).into(),
             ));
+        }
+        if self.description.payload.marginal_top.is_some() != K::MAPPED {
+            return Err(crate::Error::Data("request kind::MappedMarginal for a mounted Marginal or kind::Marginal for native strips".into()));
         }
         Ok(Plot {
             description: self.description,
@@ -888,7 +892,7 @@ impl Default for Plot<crate::kind::Drawing> {
     }
 }
 
-impl<K: crate::kind::ExactFamily> From<Plot<K>> for Plot<crate::kind::Any> {
+impl<K: crate::kind::RecoverableFamily> From<Plot<K>> for Plot<crate::kind::Any> {
     fn from(plot: Plot<K>) -> Self {
         plot.erase()
     }
@@ -903,7 +907,7 @@ impl<K: crate::kind::Marker> From<&Plot<K>> for Plot<crate::kind::Any> {
     }
 }
 
-impl<K: crate::kind::ExactFamily> Plot<K> {
+impl<K: crate::kind::RecoverableFamily> Plot<K> {
     /// Consume this plot and erase its compile-time family marker.
     ///
     /// Every owned input and configuration field is moved unchanged.
@@ -925,7 +929,9 @@ impl<K: crate::kind::ExactFamily> Plot<K> {
             marker: PhantomData,
         }
     }
+}
 
+impl<K: crate::kind::ExactFamily> Plot<K> {
     /// Convert this exact-family plot into a [`crate::Drawing`] while retaining its
     /// actual primary scientific layer and all configuration (`01`).
     #[must_use]

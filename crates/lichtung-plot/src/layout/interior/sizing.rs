@@ -920,7 +920,7 @@ pub(crate) fn bottom_gutter_preference(
             .x_tick_label_gap
             .add_pixels(theme.typography.axes.tick_label.line_pitch_pixels())?,
     };
-    Ok(crate::theme::AxisLengths::hard(
+    crate::theme::AxisLengths::hard(
         &gap.add_length(if exact == Some(0.) {
             &lengths.x_title_without_tick_labels_gap
         } else {
@@ -929,5 +929,5 @@ pub(crate) fn bottom_gutter_preference(
         .add_pixels(title_extent)?
         .add_length(&bottom_outward)
         .add_length(&panel_edge.bottom),
-    )?)
+    )
 }

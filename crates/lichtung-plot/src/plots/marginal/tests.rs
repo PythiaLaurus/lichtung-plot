@@ -167,15 +167,13 @@ fn top_binds_paired_slots_and_only_its_declared_fields() -> crate::Result<()> {
     let invalid = draw
         .clone()
         .numeric("w", NumericValues::new("mass", [1.; 3]));
-    assert!(TopPanel::bind(chart.description(), invalid).is_err());
+    let error = chart.clone().top(invalid).err().unwrap();
+    assert_eq!(error.diagnostic().unwrap().context().panel(), Some(&path));
     let draw = draw.numeric(
         "w",
         NumericValues::nullable("mass", [Some(3.), None, Some(1.), None]),
     );
-    let top = TopPanel::bind(chart.description(), draw)?;
-    let mut desc = chart.into_description();
-    desc.payload_mut().marginal_top = Some(top);
-    let chart: Plot = Plot::from_recipe_description(desc);
+    let chart = chart.top(draw)?;
     let layer = chart.element_ref(ElementQuery::root().slot(LayerSlot::Primary).panel(path))?;
     let samples = chart.read_element(&layer)?.values(DataRole::Samples)?;
     assert_eq!(samples.source_rows().unwrap().as_slice(), &[10, 12, 13]);
@@ -191,39 +189,42 @@ fn top_binds_paired_slots_and_only_its_declared_fields() -> crate::Result<()> {
 
 #[test]
 fn top_trains_a_real_statistical_axis_while_only_right_fits_kde() -> crate::Result<()> {
-    use crate::orchestrator::{
-        registration::PreparedFamily,
-        root::{Root, RootSource},
-    };
-    use crate::{data::PanelDraw, plots::HistogramInput, spec::HistogramBins, NumericValues};
-    let mut chart = Plot::marginal(
+    use crate::{data::PanelData, plots::HistogramInput, spec::HistogramBins, NumericValues};
+    let chart = Plot::marginal(
         NumericValues::new("constant", [2.; 4]),
         NumericValues::new("v", [2., 1., 5., 3.]),
     )
-    .x_limits(0., 4.)
-    .into_description();
-    let draw = PanelDraw::function(|s| {
+    .top(|s: &PanelData| {
         Ok(Plot::histogram(HistogramInput::samples(s.value()?)).bins(HistogramBins::Count(2)))
-    });
-    chart.payload_mut().marginal_top = Some(TopPanel::bind(&chart, draw)?);
-    layout::plan_root(
-        layout::RootRequest::size(800., 600.),
-        |stage| Root::prepare(RootSource::Plot(&chart), stage),
-        |root, assigned, _| {
-            let [joint, top] = &root.plots[..] else {
-                panic!("expected independent Top registration")
-            };
-            assert!(matches!(top.family, PreparedFamily::Histogram(_)));
-            assert_eq!(
-                top.scope.panel_path(),
-                layout::PanelPath::root().marginal(layout::MarginalRegion::Top)
-            );
-            assert_eq!(joint.axes.ranges()[0], top.axes.ranges()[0]);
-            assert!(top.axes.ranges()[1].1 >= 4.);
-            Ok(layout::MeasuredLayout::new(assigned.assigned_size()?, ()))
-        },
-        |_, _, (), _| Ok(()),
-    )?;
+    })?;
+    let right = layout::PanelPath::root().marginal(layout::MarginalRegion::Right);
+    let top = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
+    assert!(chart.stat_result_in(&right)?.bandwidth().is_some());
+    assert!(chart.stat_result_in(&top).is_err());
+    let child = chart
+        .get_panel(&top)?
+        .try_into_family::<crate::kind::Histogram>()?;
+    assert_eq!(
+        child
+            .stat_result()?
+            .bins()
+            .get_members(crate::stats::BinField::Count)?
+            .len(),
+        2
+    );
+    let canvas = crate::Canvas::grid(1, 1)?
+        .size(800, 600)
+        .panel(0, 0, chart)?;
+    let frame = canvas.render_for_picking()?;
+    let path = layout::PanelPath::root().panel(0, 0);
+    let joint = path.clone().marginal(layout::MarginalRegion::Joint);
+    let top = path.marginal(layout::MarginalRegion::Top);
+    let point = frame.project_in(&top, (2., 3.))?.unwrap();
+    assert_eq!(
+        point.0.to_bits(),
+        frame.project_in(&joint, (2., 2.))?.unwrap().0.to_bits()
+    );
+    assert!(frame.hit_test(point)?.iter().any(|hit| hit.panel() == &top));
     Ok(())
 }
 
@@ -235,25 +236,23 @@ fn histogram_top_draws_and_picks_in_its_shared_window() -> crate::Result<()> {
         spec::HistogramBins,
         NumericValues,
     };
-    let mut chart = Plot::marginal(
+    let chart = Plot::marginal(
         NumericValues::new("time", [0., 1., 2., 3., 4.]),
         NumericValues::new("v", [2., 1., f64::NAN, 5., 3.]),
     )
     .source_rows(SourceRows::new([10, 11, 12, 13, 14])?)
-    .x_limits(0., 4.)
-    .into_description();
+    .x_limits(0., 4.);
     let draw = PanelDraw::function(|s| {
         Ok(Plot::histogram(HistogramInput::samples(s.value()?)).bins(HistogramBins::Count(2)))
     });
-    chart.payload_mut().marginal_top = Some(TopPanel::bind(&chart, draw)?);
-    let plot: Plot = Plot::from_recipe_description(chart);
+    let plot = chart.top(draw)?;
     let top = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
     let joint = layout::PanelPath::root().marginal(layout::MarginalRegion::Joint);
     let frame = plot.render_for_picking()?;
     for x in [0., 4.] {
         assert_eq!(
-            frame.project_in(&top, (x, 1.))?.unwrap().0,
-            frame.project_in(&joint, (x, 2.))?.unwrap().0
+            frame.project_in(&top, (x, 1.))?.unwrap().0.to_bits(),
+            frame.project_in(&joint, (x, 2.))?.unwrap().0.to_bits()
         );
     }
     let point = frame.project_in(&top, (1., 1.))?.unwrap();
@@ -288,7 +287,71 @@ fn histogram_top_draws_and_picks_in_its_shared_window() -> crate::Result<()> {
     let area = |panel| report.rect(&layout::RectRef::plot_area(panel));
     let top_box = area(top)?;
     let joint_box = area(joint)?;
-    assert_eq!(top_box.width(), joint_box.width());
+    assert_eq!(top_box.width().to_bits(), joint_box.width().to_bits());
     assert!(top_box.top() + top_box.height() < joint_box.top());
+    Ok(())
+}
+
+#[test]
+fn top_rebinds_now_and_never_during_publication() -> crate::Result<()> {
+    use crate::{
+        data::{DataRole, PanelData, SourceRows},
+        kind, CategoryValues, NumericValues,
+    };
+    use std::sync::{Arc, Mutex};
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    let base = Plot::marginal(
+        NumericValues::new("x", [1., 2., 3., 4.]),
+        NumericValues::new("y", [4., 3., 2., 1.]),
+    );
+    let plot = base.top(move |s: &PanelData| {
+        let first = s.source_rows().and_then(|r| r.get(0));
+        let name = |role| s.category(role).ok().map(|c| c.name().to_owned());
+        observed
+            .lock()
+            .unwrap()
+            .push((first, name(DataRole::Hue), name(DataRole::Group)));
+        if first == Some(99) {
+            return Err(Error::Data("bad replacement".into()));
+        }
+        Ok(Plot::scatter(s.value()?, s.value()?))
+    })?;
+    let ids = SourceRows::new([70, 71, 72, 73])?;
+    let plot = plot
+        .source_rows(ids.clone())?
+        .source_rows(ids)?
+        .hue(CategoryValues::new("arm", ["A"; 4])?)?
+        .group(CategoryValues::new("site", ["B"; 4])?)?;
+    assert_eq!(
+        calls.lock().unwrap().as_slice(),
+        &[
+            (None, None, None),
+            (Some(70), None, None),
+            (Some(70), Some("arm".into()), None),
+            (Some(70), Some("arm".into()), Some("site".into())),
+        ]
+    );
+    let erased = plot.erase();
+    assert!(erased.clone().try_into_family::<kind::Marginal>().is_err());
+    let plot = erased
+        .try_into_family::<kind::MappedMarginal>()?
+        .x_limits(0., 5.);
+    let err = plot
+        .clone()
+        .source_rows(SourceRows::new([99, 1, 2, 3])?)
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("bad replacement"));
+    assert_eq!(calls.lock().unwrap().len(), 5);
+    plot.preflight()?;
+    let old = plot.render_for_picking()?;
+    let top = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
+    let point = old.project_in(&top, (1., 1.))?.unwrap();
+    assert!(old.hit_test(point)?.iter().any(|hit| hit.panel() == &top
+        && hit
+            .source_rows()
+            .is_some_and(|rows| rows.as_slice() == [70])));
+    assert_eq!(calls.lock().unwrap().len(), 5);
     Ok(())
 }

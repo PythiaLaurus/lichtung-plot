@@ -159,7 +159,7 @@ impl PlotDescription {
             .insert(slot, InstanceId::new());
     }
 
-    /// Resolve leading `PanelStep::Inset` selectors from a base plot occurrence.
+    /// Resolve mounted child selectors from a base plot occurrence.
     pub(crate) fn resolve_inset_path<'a>(
         &'a self,
         base: &OccurrenceIdentity,
@@ -174,6 +174,14 @@ impl PlotDescription {
             resolved.inset_slots.marginal_top = true;
             return Ok(resolved);
         }
+        self.resolve_local_insets(base, steps)
+    }
+
+    fn resolve_local_insets<'a>(
+        &'a self,
+        base: &OccurrenceIdentity,
+        steps: &[PanelStep],
+    ) -> Result<ResolvedInsetPath<'a>> {
         let mut plot = self;
         let (mut remaining, facet) = match steps {
             [PanelStep::Facet(cell), PanelStep::Inset(_), ..] => {
