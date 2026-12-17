@@ -2455,6 +2455,18 @@ impl Canvas {
         )
     }
 
+    /// Borrow the current declaration of a direct placement free item, by
+    /// name or canonical path. Other targets have no placement.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn free_panel_placement(
+        &self,
+        path: impl Into<PanelPath>,
+    ) -> Option<&crate::composition::Placement> {
+        let order = self.placements.resolve_free_order(&path.into()).ok()?;
+        self.placements.free_owners()[order].placement()
+    }
+
     /// Replace the declared [`crate::layout::LayoutRect`] of an existing LayoutRect
     /// free panel without changing its content, identity, or current paint order.
     /// Placement free items have no declared rectangle and reject.
@@ -2528,17 +2540,29 @@ impl Canvas {
         Ok(self)
     }
 
+    /// Replace only a direct placement free item's native source, retaining
+    /// its target and options. A LayoutRect free panel is not a placement.
+    #[doc(hidden)]
+    pub fn replace_free_placement_source(
+        self,
+        path: impl Into<PanelPath>,
+        source: crate::composition::CompositionSource,
+    ) -> Result<Self, Error> {
+        self.replace_free_panel(path, source)
+    }
+
     /// Replace one same-level free panel in place while preserving its canonical
     /// path, name, declaration order, and untouched siblings.
     ///
     /// A LayoutRect free panel accepts replacement content through the same
     /// conversions as other panel entries and keeps its declared rectangle. A
     /// placement free panel accepts either a replacement complete [`Placement`]
-    /// declaration (or named [`PanelPlacement`]) or replacement content that
-    /// keeps its existing target and options. Every replacement receives a new
-    /// mount identity, so references to the old content do not follow the new
-    /// declaration. Replacing a panel that still backs an explicit Canvas
-    /// dependency is rejected before commit.
+    /// declaration (or named [`PanelPlacement`]) or a native composition source
+    /// that keeps its existing target and options. Pass the original declaration,
+    /// not an already hosted [`PanelContent`], for a placement. A new mount
+    /// identity prevents old content references from following the replacement.
+    /// Incompatible retained options and existing dependencies on the panel
+    /// are rejected before commit.
     ///
     /// [`Placement`]: crate::composition::Placement
     /// [`PanelPlacement`]: crate::layout::PanelPlacement
@@ -2549,30 +2573,14 @@ impl Canvas {
     ) -> Result<Self, Error> {
         let path = path.into();
         let order = self.placements.resolve_free_order(&path)?;
-        let replacement = item.into_free_panel_replacement()?;
-        let existing_layout = self.placements.free_owners()[order].is_layout();
-        match replacement {
+        let current = self.placements.free_owners()[order].placement();
+        match item.into_free_panel_replacement(current)? {
             placement::FreePanelReplacement::Content(content) => {
                 if let placement::Payload::Axis(axis) = &content.0 {
                     axis.category_ticks(self.labels.as_ref())?;
                 }
-                if existing_layout {
-                    self.validate_free_panel_dependents(&[order])?;
-                    let placements = Arc::make_mut(&mut self.placements);
-                    placements.replace_free_order(order, (*content).0)?;
-                } else {
-                    let source = (*content).into_composition_source()?;
-                    let old = self.placements.free_owners()[order]
-                        .placement()
-                        .cloned()
-                        .ok_or_else(|| {
-                            Error::Data("Canvas has no such placement free panel".into())
-                        })?;
-                    let next = old.replaced_source(source)?;
-                    self.validate_free_panel_dependents(&[order])?;
-                    let placements = Arc::make_mut(&mut self.placements);
-                    placements.replace_placement_free_order(order, next)?;
-                }
+                self.validate_free_panel_dependents(&[order])?;
+                Arc::make_mut(&mut self.placements).replace_free_order(order, (*content).0)?;
             }
             placement::FreePanelReplacement::Placement(panel_placement) => {
                 let (name, placement) = (*panel_placement).into_parts();

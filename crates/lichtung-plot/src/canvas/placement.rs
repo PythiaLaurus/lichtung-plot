@@ -2,6 +2,7 @@
 
 use super::{Canvas, PanelProse};
 use crate::builder::PlotDescription;
+use crate::composition::{CompositionSource, Placement};
 use crate::{
     data::RawKey,
     errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
@@ -347,83 +348,118 @@ geometry_content!(
     crate::elements::Geometry2D,
 );
 
-impl PanelContent {
-    pub(crate) fn into_composition_source(
-        self,
-    ) -> crate::Result<crate::composition::CompositionSource> {
-        use crate::composition::DeclaredContent;
-        let source = match self.0 {
-            Payload::Plot(plot) => DeclaredContent::Plot(Box::new(plot)),
-            Payload::Axis(axis) => DeclaredContent::Axis(axis),
-            Payload::Text(text) => DeclaredContent::Text(text),
-            Payload::Legend(legend) => {
-                return crate::composition::CompositionSource::try_from(legend)
-            }
-            Payload::Symbol(symbol) => {
-                return crate::composition::CompositionSource::try_from((*symbol).clone())
-            }
-            Payload::Fixed(fixed) => DeclaredContent::Fixed(fixed.into_source()),
-            Payload::Canvas(canvas) => DeclaredContent::Canvas(Box::new((*canvas).clone())),
-            Payload::Element(panel) => {
-                let panel = *panel;
-                let snapshot = if let [element] = panel.layer.elements.as_slice() {
-                    crate::elements::ElementSnapshot::Element(element.clone())
-                } else {
-                    crate::elements::ElementSnapshot::Layer(crate::elements::Layer::from_authored(
-                        panel.layer,
-                    ))
-                };
-                DeclaredContent::Element(Box::new(snapshot))
-            }
-            Payload::Reserved(_) | Payload::Vacant => {
-                return Err(Error::Data(
-                    "a placement free panel requires actual content".into(),
-                ))
-            }
-        };
-        Ok(crate::composition::CompositionSource(source, None))
-    }
-}
-
 /// Value accepted by [`Canvas::replace_free_panel`].
 #[doc(hidden)]
 pub enum FreePanelReplacement {
-    /// Replacement content for a LayoutRect free panel or a placement's source.
+    /// Replacement content for a LayoutRect free panel.
     Content(Box<PanelContent>),
-    /// Replacement complete placement declaration.
+    /// A complete placement, including any options retained from the old one.
     Placement(Box<crate::layout::PanelPlacement>),
+}
+
+impl FreePanelReplacement {
+    fn placement(value: impl Into<crate::layout::PanelPlacement>) -> Self {
+        Self::Placement(Box::new(value.into()))
+    }
 }
 
 /// Conversion into a free-panel replacement declaration.
 #[doc(hidden)]
 pub trait IntoFreePanelReplacement {
-    /// Convert this replacement value.
+    /// Convert only after resolving the destination. Hosting a layer in a
+    /// LayoutRect may turn it into a Drawing, which loses its native bindings.
     #[doc(hidden)]
-    fn into_free_panel_replacement(self) -> crate::Result<FreePanelReplacement>;
+    fn into_free_panel_replacement(
+        self,
+        current: Option<&Placement>,
+    ) -> crate::Result<FreePanelReplacement>;
 }
 
 impl<T> IntoFreePanelReplacement for T
 where
-    T: TryInto<PanelContent, Error: Into<Error>>,
+    T: TryInto<PanelContent, Error: Into<Error>> + TryInto<CompositionSource, Error: Into<Error>>,
 {
-    fn into_free_panel_replacement(self) -> crate::Result<FreePanelReplacement> {
-        self.try_into()
-            .map(|content| FreePanelReplacement::Content(Box::new(content)))
-            .map_err(Into::into)
+    fn into_free_panel_replacement(
+        self,
+        current: Option<&Placement>,
+    ) -> crate::Result<FreePanelReplacement> {
+        match current {
+            Some(old) => Ok(FreePanelReplacement::placement(
+                old.with_source(self.try_into().map_err(Into::into)?),
+            )),
+            None => Ok(FreePanelReplacement::Content(Box::new(
+                self.try_into().map_err(Into::into)?,
+            ))),
+        }
     }
 }
 
-impl IntoFreePanelReplacement for crate::composition::Placement {
-    fn into_free_panel_replacement(self) -> crate::Result<FreePanelReplacement> {
-        Ok(FreePanelReplacement::Placement(Box::new(
-            crate::layout::PanelPlacement::from(self),
-        )))
+impl IntoFreePanelReplacement for PanelContent {
+    fn into_free_panel_replacement(
+        self,
+        current: Option<&Placement>,
+    ) -> crate::Result<FreePanelReplacement> {
+        if current.is_some() {
+            return Err(Error::Data(
+                "a placement requires a native composition source, not hosted PanelContent".into(),
+            ));
+        }
+        Ok(FreePanelReplacement::Content(Box::new(self)))
+    }
+}
+
+impl IntoFreePanelReplacement for crate::composition::PanelImage {
+    fn into_free_panel_replacement(
+        self,
+        current: Option<&Placement>,
+    ) -> crate::Result<FreePanelReplacement> {
+        match current {
+            Some(old) => Ok(FreePanelReplacement::placement(
+                old.with_source(self.into_placement_source()?),
+            )),
+            None => Ok(FreePanelReplacement::Content(Box::new(self.try_into()?))),
+        }
+    }
+}
+
+// These sources have no corresponding LayoutRect declaration.
+macro_rules! placement_source_replacement {
+    ($($ty:ty),+ $(,)?) => { $(
+        impl IntoFreePanelReplacement for $ty {
+            fn into_free_panel_replacement(
+                self,
+                current: Option<&Placement>,
+            ) -> crate::Result<FreePanelReplacement> {
+                let old = current.ok_or_else(|| {
+                    Error::Data("cannot replace the placement source of a LayoutRect free panel".into())
+                })?;
+                Ok(FreePanelReplacement::placement(old.with_source(self.into())))
+            }
+        }
+    )+ };
+}
+
+placement_source_replacement!(
+    CompositionSource,
+    crate::elements::ElementRef,
+    &crate::elements::ElementRef,
+);
+
+impl IntoFreePanelReplacement for Placement {
+    fn into_free_panel_replacement(
+        self,
+        _: Option<&Placement>,
+    ) -> crate::Result<FreePanelReplacement> {
+        Ok(FreePanelReplacement::placement(self))
     }
 }
 
 impl IntoFreePanelReplacement for crate::layout::PanelPlacement {
-    fn into_free_panel_replacement(self) -> crate::Result<FreePanelReplacement> {
-        Ok(FreePanelReplacement::Placement(Box::new(self)))
+    fn into_free_panel_replacement(
+        self,
+        _: Option<&Placement>,
+    ) -> crate::Result<FreePanelReplacement> {
+        Ok(FreePanelReplacement::placement(self))
     }
 }
 

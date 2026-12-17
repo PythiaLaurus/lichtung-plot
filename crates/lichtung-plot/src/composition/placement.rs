@@ -566,10 +566,35 @@ macro_rules! local_source {
 local_source!(&str, String, &Path, PathBuf, &PathBuf);
 
 impl CompositionSource {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one source prepare keeps the complete native/fixed branch table explicit"
-    )]
+    // Check source/option compatibility at admission, before preparation
+    // would resolve a supplier or run any user callbacks.
+    fn validate_projection(&self, projection: &ProjectionFrom) -> Result<()> {
+        let message = match &self.0 {
+            Source::Element(_) if self.is_responsive_element() => {
+                "projection_from cannot be applied to a responsive Element group layout"
+            }
+            Source::Element(_) => return Ok(()),
+            Source::DrawnRef(_) if !projection.is_external() => return Ok(()),
+            Source::DrawnRef(_) => {
+                "external projection_from cannot be applied to a frozen ElementRef shorthand"
+            }
+            Source::Drawn(_) => {
+                "projection_from cannot be applied to an already frozen DrawnElement"
+            }
+            Source::Axis(_) => {
+                "projection_from cannot be applied to a standalone axis or tick band"
+            }
+            Source::Fixed(_)
+            | Source::Plot(_)
+            | Source::Canvas(_)
+            | Source::Text(_)
+            | Source::Guide(_) => {
+                "projection_from applies only to native Element/Layer declarations or ElementRef"
+            }
+        };
+        Err(Error::Data(message.into()))
+    }
+
     pub(super) fn prepare(
         self,
         constraint: Option<RootRequest>,
@@ -594,33 +619,12 @@ impl CompositionSource {
                 .transpose()
         };
         match self.0 {
-            Source::Fixed(source) => {
-                if projection_from.is_some() {
-                    return Err(Error::Data(
-                        "projection_from applies only to native Element/Layer declarations or ElementRef, not fixed image/output sources".into(),
-                    ));
-                }
-                Ok(source)
-            }
-            Source::Drawn(piece) => {
-                if projection_from.is_some() {
-                    return Err(Error::Data(
-                        "projection_from cannot be applied to an already frozen DrawnElement"
-                            .into(),
-                    ));
-                }
-                Ok(match piece.to_output()? {
-                    Some(out) => FixedSource::frozen(out),
-                    None => FixedSource::Empty,
-                })
-            }
+            Source::Fixed(source) => Ok(source),
+            Source::Drawn(piece) => Ok(match piece.to_output()? {
+                Some(out) => FixedSource::frozen(out),
+                None => FixedSource::Empty,
+            }),
             Source::DrawnRef(reference) => {
-                if projection_from.is_some_and(ProjectionFrom::is_external) {
-                    return Err(Error::Data(
-                        "external projection_from cannot be applied to a frozen ElementRef shorthand"
-                            .into(),
-                    ));
-                }
                 let base = base.ok_or_else(|| {
                     Error::Data(
                         "composing an ElementRef shorthand requires a native Output base with drawn captures"
@@ -643,11 +647,6 @@ impl CompositionSource {
                 parent_theme,
             ),
             Source::Plot(plot) => {
-                if projection_from.is_some() {
-                    return Err(Error::Data(
-                        "projection_from applies only to native Element/Layer declarations or ElementRef, not Plot sources".into(),
-                    ));
-                }
                 let mut plot = *plot;
                 if let Some(request) = constraint {
                     plot.set_sizing_request(request);
@@ -660,11 +659,6 @@ impl CompositionSource {
                 )))
             }
             Source::Canvas(canvas) => {
-                if projection_from.is_some() {
-                    return Err(Error::Data(
-                        "projection_from applies only to native Element/Layer declarations or ElementRef, not Canvas sources".into(),
-                    ));
-                }
                 let mut canvas = *canvas;
                 if let Some(request) = constraint {
                     canvas.set_sizing_request(request);
@@ -681,21 +675,9 @@ impl CompositionSource {
                     )?,
                 )))
             }
-            Source::Text(text) => {
-                if projection_from.is_some() {
-                    return Err(Error::Data(
-                        "projection_from applies only to native Element/Layer declarations or ElementRef, not Text/TextPanel sources".into(),
-                    ));
-                }
-                super::text::prepare(text, constraint, parent_theme, builds)
-                    .map(FixedSource::frozen)
-            }
+            Source::Text(text) => super::text::prepare(text, constraint, parent_theme, builds)
+                .map(FixedSource::frozen),
             Source::Guide(guide) => {
-                if projection_from.is_some() {
-                    return Err(Error::Data(
-                        "projection_from applies only to native Element/Layer declarations or ElementRef, not Legend/LegendGroup/LegendEntry/LegendSymbol sources".into(),
-                    ));
-                }
                 let guide = match guide {
                     super::guide::Source::Legend(legend)
                         if !matches!(legend.source(), crate::guides::LegendSource::Groups(_)) =>
@@ -713,34 +695,13 @@ impl CompositionSource {
                 super::guide::prepare(guide, constraint, parent_theme, builds)
                     .map(FixedSource::frozen)
             }
-            Source::Axis(axis_source) => Self::prepare_axis(
+            Source::Axis(axis_source) => crate::canvas::standalone_axis::prepare_standalone_axis(
                 axis_source.as_ref(),
-                projection_from,
                 constraint,
                 parent_theme,
                 base,
             ),
         }
-    }
-
-    fn prepare_axis(
-        axis: &crate::coordinates::AxisSource,
-        projection_from: Option<&ProjectionFrom>,
-        constraint: Option<RootRequest>,
-        parent_theme: Option<&crate::Theme>,
-        base: Option<&dyn crate::elements::drawn::PlacementBase>,
-    ) -> Result<FixedSource> {
-        if projection_from.is_some() {
-            return Err(Error::Data(
-                "projection_from cannot be applied to a standalone axis or tick band".into(),
-            ));
-        }
-        crate::canvas::standalone_axis::prepare_standalone_axis(
-            axis,
-            constraint,
-            parent_theme,
-            base,
-        )
     }
 
     fn prepare_authored_snapshot(
@@ -785,12 +746,6 @@ impl CompositionSource {
     ) -> Result<FixedSource> {
         match snapshot {
             crate::elements::ElementSnapshot::Element(el) if el.has_component_layout() => {
-                if projection_from.is_some() {
-                    return Err(Error::Data(
-                        "projection_from cannot be applied to a responsive Element group layout"
-                            .into(),
-                    ));
-                }
                 crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_responsive_element(
                     el,
                     constraint,
@@ -1098,10 +1053,19 @@ impl Placement {
         !matches!(&self.source.0, Source::Fixed(FixedSource::Image(_)))
     }
 
-    pub(crate) fn replaced_source(mut self, source: CompositionSource) -> Result<Self> {
-        self.source = source;
-        self.editable_target_borrow()?;
-        Ok(self)
+    pub(crate) fn with_source(&self, source: CompositionSource) -> Self {
+        Self {
+            source,
+            target: self.target.clone(),
+            fit: self.fit,
+            position: self.position,
+            anchor: self.anchor,
+            requested: self.requested,
+            rendering: self.rendering,
+            boundary: self.boundary.clone(),
+            projection_from: self.projection_from.clone(),
+            content_axes: self.content_axes.clone(),
+        }
     }
 
     /// Select the actual horizontal scientific axis of the frozen content provider.
@@ -1342,15 +1306,8 @@ impl Placement {
                 "image_rendering requires an image source".into(),
             ));
         }
-        if self.projection_from.is_some() && self.source.is_responsive_element() {
-            return Err(Error::Data(
-                "projection_from cannot be applied to a responsive Element group layout".into(),
-            ));
-        }
-        if self.projection_from.is_some() && self.source.is_standalone_axis() {
-            return Err(Error::Data(
-                "projection_from cannot be applied to a standalone axis or tick band".into(),
-            ));
+        if let Some(projection) = &self.projection_from {
+            self.source.validate_projection(projection)?;
         }
         if !self.content_axes.is_empty() {
             if self.source.is_responsive_element() {

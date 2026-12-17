@@ -2956,9 +2956,16 @@ Result<Self>` replaces one direct free item in place while preserving its
 canonical path, name, current order, untouched siblings, and declared LayoutRect
 when the item is a LayoutRect panel; a placement free item accepts a replacement
 `Placement` / `PanelPlacement` declaration or replacement content that preserves
-its existing target and options, assigning a new mount identity so old content
-references fail while frozen outputs remain unchanged. Removing or replacing a
-free item that still backs an explicit borrowed axis or `GridLines` source,
+its existing target and options. Content replacement resolves the destination
+before conversion: a LayoutRect hosts `PanelContent`, while at/box/slot items
+take a native `CompositionSource`. In particular, scientific `Element`, `Layer`
+and `ElementSnapshot` declarations retain their kind, external projection
+supplier and selected axes without being hosted in an intermediate Drawing.
+Incompatible retained options (such as `projection_from` on a fixed image)
+reject before commit without executing callbacks. Each replacement assigns a
+new mount identity so old content references fail while frozen outputs remain
+unchanged. Removing or replacing a free item that still backs an explicit
+borrowed axis or `GridLines` source,
 routed or shared legend reference, range group, plot-area alignment group, scale
 group, or another remaining free item's target or content rejects before commit
 without redrawing or invoking user callbacks. Target and content dependencies are
