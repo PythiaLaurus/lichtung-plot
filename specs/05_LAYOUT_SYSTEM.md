@@ -3425,7 +3425,11 @@ exclusive targets; `at`/`box` are the short form of `Placement(item, …)` and
 reuse the same real placement options, `box` accepts CSS-pixel rectangles,
 `RectRef` and `BoxTarget`, and a complete `Placement` with `name=` registers its
 own declaration name. Duplicate targets and conflicting options reject even
-when explicitly supplied with their default values.
+when explicitly supplied with their default values. Python snapshots the
+Canvas version before constructing the shorthand `Placement` or converting
+panel target/options, so a reentrant conversion preserves inner edits, rejects
+the stale outer attachment, propagates its original exception unchanged, and
+releases retired callbacks after the mutable owner borrow ends.
 Move/remove targets accept one `str`/`PanelPath` or an ordered iterable; free
 edit selectors accept only `str`/`PanelPath`, and `before`/`after` name a free
 panel while `to` is `"above"` or `"below"`. Replacement accepts the same content
@@ -4683,7 +4687,11 @@ image_rendering=...)` or `plot.component(Placement(...))`.
 The `at`/`box` form constructs one real `composition.Placement` and calls
 the native `Plot::component(Placement(...))` path; `at` and `box` are
 mutually exclusive with each other and with `side`/`gap`, while a complete
-`Placement` accepts no extra placement options. Native placement validation
+`Placement` accepts no extra placement options. Python snapshots the Plot
+version before constructing the shorthand `Placement` or converting rail gap
+and component options, so a reentrant conversion preserves inner edits, rejects
+the stale outer attachment, propagates its original exception unchanged, and
+releases retired callbacks after the mutable owner borrow ends. Native placement validation
 rejects reserved-slot targets, non-empty boundaries, `ElementRef` shorthand,
 faceted, Matrix or Marginal hosts and unsupported declarations with its existing
 errors; the binding performs no Python projection, measurement or callback
