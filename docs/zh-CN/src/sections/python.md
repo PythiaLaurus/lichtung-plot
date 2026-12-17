@@ -155,10 +155,10 @@ Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 
 `view.side`／`view.gap` 分开。裸的非轴边轨必须明给 `side`（`"bottom"`、
 `"left"`、`"top"` 或 `"right"`），可选 `gap` 为有限非负 CSS 像素净空（默认 0）；
 显式选项沿用原生 `ComponentOptions` 语义，GridLines 拒绝 `side`／`gap`，不支持的元素、
-目标、路由图例或固定媒体校验报告原生错误。Python 也可通过
+目标、路由图例边轨或固定媒体校验报告原生错误。Python 也可通过
 `plot.component(item, *, at=... | box=..., anchor=..., width=..., height=...,
 fit=..., position=..., projection_from=..., x_axis=..., y_axis=...,
-image_rendering=..., boundary=...)` 或 `plot.component(Placement(...))`
+image_rendering=...)` 或 `plot.component(Placement(...))`
 浮放组件。`at`／`box` 构造一条真实 `composition.Placement` 并进入原生放置通路；
 `at`／`box` 彼此及与 `side`／`gap` 互斥，完整 `Placement` 不再接受其他放置参数。
 原生校验拒绝保留槽目标、非空边界、`ElementRef` 简写、分面／Matrix／Marginal 宿主与
@@ -233,13 +233,23 @@ symbol=None)` 与 `.replace(target, item)` 沿用同一原生声明与验证，�
 沿原生单条目／无标签符号指南面板放置，不构造伪组或隐式标签，并拒绝图片选项。
 `composition.Placement` 与 `compose` 同样直接接受 `Legend`、
 `LegendGroup`（含色条）、`LegendEntry` 与 `LegendSymbol`，独立手写组支持
-Canvas 预留槽放置。自动路由（`Legend.shared()` 与
-`Legend.from_panel(path)`）通过 `Placement`、`compose`、`Output.compose`
+Canvas 预留槽放置。可编辑 Canvas 上的自动路由（`Legend.shared()` 与
+`Legend.from_panel(path)`）通过 `Canvas.panel(Placement(...))`（含 `at`、`box`
+与预留 `slot`）及 `at=`／`box=` 简写移动整份有效实时图例，释放原自动位置并
+保留真实主题、文字角色、科学域与回调根；重复声明在科学准备前失败。对于
+PerPlot `Legend.from_panel(path)` 路由，在同一仍可解析的锚点用
+`panel(name, replacement, overwrite=True)` 替换网格供方会把路由重绑到新
+Plot，并只呈现其新指南一次；通过 `replace_free_panel`／`remove_free_panels`
+替换或移除路由依赖的 Free 供方会原子拒绝，同时移除路由与供方则成功。
+`Legend.shared()` 属于 Canvas 层级而非绑定单个供方，因此替换参与贡献的网格
+面板会重新计算 Shared 图例。替换或移除目标会恢复自动放置。`Legend.source`
+返回该 Legend 声明自身的原始选择器（含名字，不一定是规范路径）；`free_panels()`
+只暴露 `FreePanel(name, path, rect)`，浮放项的 `rect` 为 `None`，不能读回路由
+或 `Placement` 声明。冻结基图上的 `Placement`、`compose`、`Output.compose`
 与 `Composite.compose` 按原生规范拥有者、根 Shared 限定、Marginal／插图、
 重排与回调释放规则复制基图冻结后的有效图例；链式复制按有效图例累积（如
-2→3→4），且不重跑回调。扁平 `ImageAsset` 基图与可编辑
-`Canvas.panel(Placement(...))`／`panel_placement` 仍拒绝自动路由；配方
-拒绝手写或路由指南放置。
+2→3→4），且不重跑回调。扁平 `ImageAsset` 基图仍拒绝自动路由；配方拒绝手写
+或路由图例放置。
 `guides.LegendSymbol.image(asset, *, fit="contain", position="center",
 key_size="native")` 直接接收 `composition.ImageAsset`，不构造中间图也不隐式读取路径。
 `fit` 与 `position` 沿用固定图片的 `ObjectFit`／`PositionInput` 规则；`key_size`

@@ -319,12 +319,20 @@ plate = out.compose([
 拥有者路径解析嵌套 Canvas 网格与自由板，涵盖向下跨层路由源、重复挂载、
 静态插图子面板以及实际 Marginal 区域（选中其所属 Plot 的图例），并拒绝
 非 Plot 拥有者、伪造子路径以及缺失或隐藏的图例。新放置复用原生指南测量与
-`fit` 重排，在硬性适配失败时报错。可编辑 Canvas 的 `panel_placement` 仍
-拒绝这些路由（请改用 Canvas 面板路由）；配方拒绝手写指南放置。Python 最终
-合成也通过 `Placement`、`compose`、`Output.compose` 与
-`Composite.compose` 提供同样的冻结复制，包括链式合成累积有效图例（如
-2→3→4）且不重跑格式器或构建回调；扁平 `ImageAsset` 基图与可编辑
-`Canvas.panel(Placement(...))` 预留槽入口仍拒绝自动路由。
+`fit` 重排，在硬性适配失败时报错。
+
+在可编辑 Canvas 上，用 Rust `panel_at`、`panel_placement` 或 Python
+`Canvas.panel(Placement(...))`（`at`、`box`、预留 `slot`）及 `at=`／`box=`
+简写移动整份图例。移动会释放原自动位置，保留源主题、文字角色、回调和科学域。
+单图可用 `plot.component(Placement::at(Legend::from_panel(PanelPath::root()), (12., 8.))?)?`
+或 Python `plot.component(Legend.from_panel(PanelPath.root()), at=(12., 8.))`
+移动自己的图例。每份有效图例只能指定一个可编辑位置。
+
+按原路径替换网格图会重绑 PerPlot 路由。自由板供方可随路由一起移除；
+单独替换或移除仍被依赖的供方会原子失败。Shared 路由属于本级 Canvas。
+Python `free_panels()` 提供 `name`、`path` 和 `rect`（浮放项为 `None`）。
+在冻结基图上，链式调用 `compose` 每次都复制一份图例，不重跑格式器或构建回调。
+扁平 `ImageAsset` 基图拒绝自动路由；配方拒绝手写或路由图例放置。
 
 ```python
 from lichtung_plot import Color

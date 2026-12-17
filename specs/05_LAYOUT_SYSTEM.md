@@ -2560,7 +2560,16 @@ native content, including spans, named fills and replacements. Reject
 image options even at their defaults. A multi-group panel prepares its
 sections in declaration order and keeps each section's callback roots at
 its anchor until replacement. Use `out.text_metrics(target, panel=path)`
-for a frozen panel query.
+for a frozen panel query. Editable Canvas placement free items also accept
+these routes through `Canvas.panel(Placement(...))` (including `at`, `box` and
+reserved `slot`) and the `at=`/`box=` shorthands; `Legend.shared()` and
+`Legend.from_panel(path)` move the live whole effective guide by the native
+placement rules below rather than copying it, while authored groups retain
+their standalone behavior. For PerPlot routes, replacing a still-resolving grid
+provider rebinds the route to the replacement; replacing or removing a dependent
+Free provider through `replace_free_panel`/`remove_free_panels` rejects
+atomically (removing route and provider together is atomic), while a Shared
+route belongs to the Canvas-level Shared legend rather than one provider.
 
 Rust also accepts an owned or borrowed
 [`guides::Legend::shared()`](08_GUIDE_SYSTEM.md#placing-the-shared-legend)
@@ -4349,7 +4358,7 @@ and add no recipes.
 Python also floats placement components through
 `plot.component(item, *, at=... | box=..., anchor=..., width=..., height=...,
 fit=..., position=..., projection_from=..., x_axis=..., y_axis=...,
-image_rendering=..., boundary=...)` or `plot.component(Placement(...))`.
+image_rendering=...)` or `plot.component(Placement(...))`.
 The `at`/`box` form constructs one real `composition.Placement` and calls
 the native `Plot::component(Placement(...))` path; `at` and `box` are
 mutually exclusive with each other and with `side`/`gap`, while a complete
@@ -4620,12 +4629,14 @@ bases without an effective root Shared legend fail explicitly. The copied
 legend uses native `GuidePanel` measurement, text census, box/fit reflow and
 frozen drawing without changing the base output. Editable Rust `Canvas::panel_at`,
 `Canvas::panel_placement` and floating `Plot::component` placements instead
-[move the live guide](08_GUIDE_SYSTEM.md#placing-a-perplot-legend).
-Portable recipes explicitly reject authored guide placements. Python final
+[move the live guide](08_GUIDE_SYSTEM.md#placing-a-perplot-legend). Python
+`Canvas.panel(Placement(...))` (`at`, `box`, reserved `slot`) and `at=`/`box=`
+on `Canvas.panel` and `Plot.component` follow the same rule.
+Portable recipes explicitly reject authored and routed guide placements. Python final
 composition mirrors this frozen-Output copy through `Placement`, `compose`,
 `Output.compose` and `Composite.compose`, including chained copies that
 accumulate effective occurrences without rerunning callbacks; flat image bases
-and Python editable Canvas reserved-slot placements still reject automatic routes.
+still reject automatic routes.
 
 `CompositionSource`, `Placement`, `compose` and receiver compose also accept
 owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`,

@@ -397,16 +397,24 @@ route sources, repeated mounts, static inset children and actual Marginal
 regions selecting their owning Plot's legend, and rejects non-Plot owners,
 forged subpaths, and absent or hidden legends. The new
 placement reflows through native guide measurement/fit and fails on hard fit
-misses. On an editable Rust Canvas or Plot, the same placement **moves** the
-guide and releases its automatic position. For example, a Plot can pin its own
-guide with `plot.component(Placement::at(Legend::from_panel(PanelPath::root()),
-(12., 8.))?)?`. Only one editable destination can claim a guide. Recipes reject
-authored guide placements. Python final
-composition mirrors this copy through `Placement`, `compose`,
-`Output.compose` and `Composite.compose`, including chained copies that
-accumulate effective occurrences (for example 2→3→4) without rerunning
-formatters or build callbacks; flat `ImageAsset` bases and editable
-`Canvas.panel(Placement(...))` reserved slots still reject automatic routes.
+misses.
+
+On an editable Canvas, move the whole guide with Rust `panel_at` or
+`panel_placement`, or Python `Canvas.panel(Placement(...))` (`at`, `box`,
+reserved `slot`) and the `at=`/`box=` shorthands. This releases the automatic
+position and keeps the source theme, text roles, callbacks and domains.
+A Plot can move its own guide with
+`plot.component(Placement::at(Legend::from_panel(PanelPath::root()), (12., 8.))?)?`
+or `plot.component(Legend.from_panel(PanelPath.root()), at=(12., 8.))` in
+Python. Only one editable destination can claim each effective guide.
+
+Replacing a grid Plot at the same path rebinds its PerPlot route. Remove a
+Free source together with its route; replacing or removing the source alone
+fails atomically. Shared routes belong to one Canvas level. Python
+`free_panels()` exposes `name`, `path` and `rect` (`None` for floating items).
+On a frozen base, chained `compose` calls copy the guide each time without
+rerunning formatters or build callbacks. Flat `ImageAsset` bases reject
+automatic routes; recipes reject authored and routed guide placements.
 
 ```python
 from lichtung_plot import Color

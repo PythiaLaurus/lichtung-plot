@@ -94,6 +94,28 @@ captures only the selector. The source retains its callbacks through the
 ordinary Canvas placement and operation snapshot, including during
 reentrant edits. Replacing a destination does not retire the source.
 
+Editable Python Canvas placements also move these live guides: pass the route
+to `Canvas.panel(Placement(...))` (including `at`, `box` and reserved `slot`
+targets), or use the `Canvas.panel(route, at=... | box=..., name=...)`
+shorthand. The declaration has one destination; `at` uses the natural or
+configured dimensions and anchor, while `box` and borrowed slots reflow the
+guide unless `fit` is explicit. The source's automatic slot is released before
+sizing, one effective guide is measured and painted using the source's theme,
+text roles and domains, and the source keeps its callbacks. Duplicate claims
+fail before scientific preparation. For PerPlot `Legend.from_panel(path)`
+routes, replacing a grid provider at the same still-resolving anchor (for
+example `panel(name, replacement, overwrite=True)`) rebinds the route to the
+replacement and renders its new guide once; replacing or removing a dependent
+Free provider through `replace_free_panel`/`remove_free_panels` rejects
+atomically while a route depends on it, and removing route and provider together
+succeeds atomically. `Legend.shared()` is a Canvas-level route, not tied to one
+provider, so replacing a contributing grid panel recomputes the Shared guide.
+Replacing or removing the destination restores automatic placement.
+`Legend.source` returns that Legend declaration's own original selector
+(including names, not necessarily canonical); `free_panels()` exposes only
+`FreePanel` fields `name`, `path` and `rect` (`None` for floating
+placements) and cannot read back the route or `Placement` declaration.
+
 `Legend.groups(groups)` accepts a nonempty ordered sequence of
 `LegendGroup` values and uses the native multi-group rules below. The
 read-only `Legend.source` property mirrors `Legend::source` without
@@ -171,10 +193,15 @@ space: a valid Plot with no effective legend leaves the destination empty.
 Under Canvas Hidden or Shared, a `from_panel` Canvas panel is dormant:
 do not resolve its path or claim a contribution. Shared still enforces its
 own compatibility and placement rules; only `Legend::shared()` can move it.
-Switching back to PerPlot resolves current paths again. Replacing a source
-rebinds its route if the path still resolves. Replacing the destination
-releases the source to its own placement. Failed operations can be retried
-after repairing the grid; previously frozen outputs retain their own routes.
+Switching back to PerPlot resolves current paths again. Replacing a grid
+source (for example grid-panel replacement) rebinds its route if the path still
+resolves, and the next operation prepares the replacement's effective guide
+once. Replacing or removing a Free source through `replace_free_panel` /
+`remove_free_panels` rejects atomically while a route depends on it; removing
+the route and Free source together succeeds atomically. Replacing the
+destination releases the source to its own placement. Failed operations can be
+retried after repairing the grid; previously frozen outputs retain their own
+routes.
 Inside nested Canvas levels, a single-step path is strictly level-local: names,
 cells and canonical Free paths address only that level's direct panels.
 A multi-step `PanelPath` drills downward through nested Canvas owners to a
@@ -218,10 +245,11 @@ independent `LegendGroup` may occupy a different panel on the same page.
 
 Under Shared, two claims fail before scientific preparation, identifying
 both anchors and their names if present. Replace either claim and retry.
-Replacing the sole destination restores automatic Shared placement.
-For a Canvas panel destination with no effective guide, the declared panel has
-no guide content. Switching to PerPlot or Hidden leaves the panel dormant,
-without guide size demand, text or paint. PerPlot uses each Plot's own settings again; Hidden suppresses
+Replacing the sole destination restores automatic Shared placement. Replacing
+a contributing grid Plot recomputes the Shared guide of its Canvas level.
+A Canvas panel destination remains empty if there is no effective guide.
+Switching to PerPlot or Hidden leaves the panel dormant, without guide size
+demand, text or paint. PerPlot uses each Plot's own settings again; Hidden suppresses
 the scientific guide. Switching back to Shared resolves the current sources
 and destination anew. See [Canvas placement](05_LAYOUT_SYSTEM.md) for
 the physical owners and frozen queries.
@@ -454,12 +482,15 @@ child paths and actual Marginal subregions) as callback-free frozen legends
 with normal native guide measurement and fit reflow; original outputs remain
 unchanged and callbacks do not rerun. Non-Plot owners, forged or missing
 subregions, absent or hidden legends and missing root Shared guides fail
-explicitly. Editable Rust Canvas placements move the guide instead of copying
-it. Recipes reject authored guide placements. Python final composition mirrors
-this copy through `Placement`, `compose`, `Output.compose` and
-`Composite.compose`, including chained effective copies without callback
-reruns; flat image bases and Python editable Canvas reserved-slot placement still
-reject automatic routes.
+explicitly. Editable Rust and Python Canvas placements move the live guide
+instead of copying it, including Python `at`, `box` and reserved `slot`
+targets; PerPlot grid-provider replacement rebinds to the still-resolving
+provider, while dependent Free-provider replacement/removal rejects atomically,
+and Shared routes belong to the Canvas-level Shared legend rather than one
+provider. Recipes reject authored and routed guide placements. Python final
+composition mirrors this copy through `Placement`, `compose`,
+`Output.compose` and `Composite.compose`, including chained effective copies
+without callback reruns; flat image bases still reject automatic routes.
 
 Python `Canvas.panel` accepts the same `guides.LegendEntry` and bare
 `guides.LegendSymbol` values directly in positional, `plot=`, named, spanned,
