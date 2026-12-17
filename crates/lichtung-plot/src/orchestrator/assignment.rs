@@ -25,7 +25,8 @@ pub(crate) struct AxisDomainAssignment {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SharedSecondaryRange {
-    pub(crate) range: (f64, f64),
+    /// A converted axis shares its policy but always follows the current projection.
+    pub(crate) independent: Option<(f64, f64)>,
     pub(crate) tick_span: Option<f64>,
     pub(crate) tick_group:
         Option<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
@@ -847,7 +848,7 @@ fn copy_shared_secondary_ranges(
         out.insert(
             axis.clone(),
             SharedSecondaryRange {
-                range: range.range,
+                independent: range.independent,
                 tick_span: range.tick_span,
                 tick_group: range.tick_group.clone(),
             },

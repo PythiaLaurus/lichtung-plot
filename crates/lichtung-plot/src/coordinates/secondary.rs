@@ -271,6 +271,13 @@ impl UnitTransform {
         matches!(self, Self::Function(_))
     }
 
+    /// Ordered secondary endpoints of a primary display window.
+    pub(crate) fn converted_range(&self, primary: (f64, f64)) -> Result<(f64, f64)> {
+        let a = self.forward(primary.0)?;
+        let b = self.forward(primary.1)?;
+        Ok((a.min(b), a.max(b)))
+    }
+
     /// Verify that this transform is finite, strictly monotonic (one-to-one), and has
     /// consistent finite inverse across the closed primary display domain `[lo, hi]` and
     /// any additional evaluated primary points.

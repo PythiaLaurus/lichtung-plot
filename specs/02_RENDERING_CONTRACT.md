@@ -369,9 +369,10 @@ empty/trailing cells and spans, and does not compact scientific absence.
 
 Canvas `range_group(axis, panels)` (Python `range_group(axis, panels)`)
 shares the scientific domain and drawing-area gutters of configured direct
-anchors on that Canvas level for primary X/Y and actual independent secondary
-axes. Select declared anchors by coordinate, name or `PanelPath`; they resolve
-to one level-local identity, so mixed aliases cannot duplicate a member.
+anchors on that Canvas level for primary X/Y, independent secondary axes and
+compatible converted axes. Select declared anchors by coordinate, name or
+`PanelPath`; they resolve to one level-local identity, so mixed aliases cannot
+duplicate a member.
 Covered cells and unknown names reject. Coordinate declarations may precede
 placement; final members must be anchors. Fully automatic continuous or
 temporal members union their scale-aware automatic domains in raw scientific
@@ -394,6 +395,14 @@ exact integer instants rather than formatted labels. Install the resolved
 domain before child measurement and align member gutters. Each member keeps its
 own formatting and tick instructions where the selected share mode does not
 merge them.
+
+A converted secondary axis has no independent window. Members must use the
+same conversion and have a guaranteed common numeric primary window: identical
+effective explicit limits or one shared primary range group. Matching local
+automatic estimates are insufficient. Reject incompatible windows before
+locators or formatters run; never change primary limits to satisfy a converted
+group. `Ticks` also requires compatible effective primary scales, directions
+and breaks.
 
 Geometric plot-area alignment (`Canvas::align`) constrains only sibling plot
 geometry and never shares scientific domains, ticks, directions, transforms or

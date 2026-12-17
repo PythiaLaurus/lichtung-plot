@@ -192,7 +192,11 @@ impl AuthoredElementsSnapshot {
                     let range = host_context
                         .and_then(|ctx| ctx.registered.secondary_temporal.get(axis))
                         .and_then(|t| t.display_extent().ok())
-                        .or_else(|| shared_secondary.get(axis).map(|entry| entry.range))
+                        .or_else(|| {
+                            shared_secondary
+                                .get(axis)
+                                .and_then(|entry| entry.independent)
+                        })
                         .or(opts.window)
                         .or_else(|| {
                             host_context

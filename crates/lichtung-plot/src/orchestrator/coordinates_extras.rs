@@ -2312,7 +2312,7 @@ fn emit_secondary_axis(
         .contains(&(sec.side(), axis_index))
         && binding.operation.pick_collector.is_some();
     let shared_entry = shared_secondary.get(&sec_axis_ref);
-    let shared_sec = shared_entry.map(|entry| (entry.range, entry.tick_span));
+    let shared_sec = shared_entry.and_then(|entry| entry.independent);
     let shared_group = shared_entry.and_then(|entry| entry.tick_group.as_ref());
     let tick_opts = shared_group.map_or(opts, |group| group.policy.secondary());
 
@@ -2321,13 +2321,12 @@ fn emit_secondary_axis(
     let (sec_range, scale_used, provenance) = match sec.kind() {
         SecondaryAxisKind::Converted(transform) => {
             transform.validate_domain(base_range, &[])?;
-            let (pair, prov) = if let Some((sr, _)) = shared_sec {
-                (sr, RangeProvenance::Shared)
+            // Feedback can move the common primary window between layout attempts.
+            let pair = transform.converted_range(base_range)?;
+            let prov = if shared_entry.is_some() {
+                RangeProvenance::Shared
             } else {
-                let a = transform.forward(base_range.0)?;
-                let b = transform.forward(base_range.1)?;
-                let p = if a <= b { (a, b) } else { (b, a) };
-                (p, RangeProvenance::Automatic)
+                RangeProvenance::Automatic
             };
             // On a nonlinear primary axis (e.g. Log10), derive tick spacing from the primary
             // scale when the converted range lies cleanly inside its valid domain.
@@ -2355,7 +2354,7 @@ fn emit_secondary_axis(
                 };
                 (ext, AxisScale::Linear, prov)
             } else {
-                let (r, prov) = if let Some((sr, _)) = shared_sec {
+                let (r, prov) = if let Some(sr) = shared_sec {
                     (sr, RangeProvenance::Shared)
                 } else if let Some(w) = opts.window {
                     (w, RangeProvenance::Configured)
@@ -2580,13 +2579,15 @@ fn emit_secondary_axis(
         snap.unclipped_lines.push((seg, spine_style.clone()));
     }
 
-    let eff_span = shared_sec.and_then(|(_, span)| span).unwrap_or_else(|| {
-        if horiz {
-            (x1 - x0).abs()
-        } else {
-            (y1 - y0).abs()
-        }
-    });
+    let eff_span = shared_entry
+        .and_then(|entry| entry.tick_span)
+        .unwrap_or_else(|| {
+            if horiz {
+                (x1 - x0).abs()
+            } else {
+                (y1 - y0).abs()
+            }
+        });
     let shared_view = shared_group.map(|_| {
         SharedTickView::new(
             crate::orchestrator::registration::DisplayExtent {

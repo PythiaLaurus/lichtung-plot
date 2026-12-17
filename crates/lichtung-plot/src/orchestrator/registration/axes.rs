@@ -263,6 +263,8 @@ pub(crate) struct PreparedAxisSource {
 /// display seed is in exponents. Only a matching axis_in edit needs storage.
 #[derive(Debug, Default)]
 pub(crate) struct CanvasAxisMember {
+    /// Local to this Canvas and primary side; identifies one feedback domain.
+    pub(crate) ordinal: usize,
     pub(crate) window: Option<crate::layout::RawWindow>,
     pub(crate) ticks:
         Option<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,

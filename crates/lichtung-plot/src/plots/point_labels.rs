@@ -69,7 +69,7 @@ pub(crate) fn label_windows(
                     *window = host
                         .shared_secondary_ranges
                         .get(axis)
-                        .map(|entry| entry.range)
+                        .and_then(|entry| entry.independent)
                         .or(options.window);
                     breaks.clone_from(&options.breaks);
                 }

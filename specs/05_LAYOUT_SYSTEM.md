@@ -2791,7 +2791,7 @@ Missing/TextPanel peers or unequal vertical footprints refuse before fonts; equa
 visible names cannot replace full raw/order/policy identity. Coordinate range groups
 name anchors only. `range_group(axis, panels)` shares the scientific domain
 and aligned gutters of actual current-level scientific members on primary X/Y
-and actual independent secondary axes. Fully automatic members union their
+and independent secondary axes. Fully automatic members union their
 automatic expansions in raw scientific units; consistent explicit numeric or
 temporal windows take priority over automatic members, while conflicting
 explicit windows reject with a clear diagnostic before callbacks. Exact numeric or
@@ -2812,9 +2812,20 @@ effective view with a shared NumericOwner at the tightest actual plot-area span
 and consumed by each member's own layout. Categorical members share matching
 original ordered raw keys and order (and matching categorical ticks for
 `Ticks`) rather than display text; temporal members share exact integer windows
-and instants rather than display strings. Non-scientific or incompatible
-converted-secondary mappings remain inadmissible. Declared vacant slots are
-excluded until filled.
+and instants rather than display strings. Non-scientific members are
+inadmissible. Declared vacant slots are excluded until filled.
+
+A converted secondary group follows the actual numeric primary projection
+(X for top/bottom, Y for left/right). Require the same conversion and either
+identical explicit primary windows after panel overrides and inheritance, or
+membership in one primary range group on this level. Resolve primary groups
+first regardless of declaration order. Separate automatic windows can diverge
+under mark feedback even when their initial bounds match: reject before any
+locator or formatter runs and suggest sharing the primary axis or specifying
+equal limits. Never union converted windows or implicitly group the primaries.
+Derive converted endpoints again from each layout attempt's primary window.
+`Domain` permits different primary mappings; `Ticks` also requires matching
+effective primary scales, directions and breaks.
 
 ##### Canvas align
 

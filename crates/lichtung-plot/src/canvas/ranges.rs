@@ -3,22 +3,44 @@
 
 use super::{Canvas, CanvasAnchor, PlotOccurrenceId, ReconciledCanvasRanges};
 use crate::coordinates::{AxisRef, SecondaryAxisKind};
-use crate::layout::{fit, Axis, RangeProvenance};
+use crate::layout::{fit, AuthoredAxisSpec, Axis, RangeProvenance};
 use crate::orchestrator::registration::{CanvasAxisMember, DisplayExtent, PlotRegistrationBuild};
 use crate::orchestrator::shared_ticks::{CanvasSharedTickGroup, SharedTickPolicy};
 use crate::scales::RangeShare;
 use crate::{Error, Result};
+use std::borrow::Cow;
 use std::sync::Arc;
 
 /// Resolve every declaration at this mount before preparing any marks or
 /// invoking scale functions. Automatic seeds are only available afterwards.
 pub(super) struct RangeGroup<'src> {
-    secondary: Vec<std::borrow::Cow<'src, crate::coordinates::SecondaryAxis>>,
+    secondary: Vec<Cow<'src, crate::coordinates::SecondaryAxis>>,
     members: Vec<PlotOccurrenceId>,
     axis: AxisRef,
     share: RangeShare,
     ordinal: usize,
     explicit: Option<(f64, f64)>,
+}
+
+/// Do not copy an axis's tick text or breaks for unrelated panel edits.
+fn primary_override(
+    panel: &PlotRegistrationBuild<'_>,
+    side: usize,
+) -> Option<(AuthoredAxisSpec, bool)> {
+    let edits = panel.source.local_axis_overrides_spec();
+    if edits.is_empty() {
+        return None;
+    }
+    let path = panel.scope.panel_path();
+    let axis = [AxisRef::X, AxisRef::Y][side].clone();
+    if !edits
+        .iter()
+        .any(|(target, edited, _)| *edited == axis && target.matches_panel(None, &path))
+    {
+        return None;
+    }
+    let (spec, _, visible, _) = panel.source.effective_primary_axis_spec(side, None, &path);
+    Some((spec, visible))
 }
 
 impl Canvas {
@@ -61,22 +83,12 @@ impl Canvas {
                 match &axis {
                     AxisRef::X | AxisRef::Y => {
                         let side = usize::from(axis == AxisRef::Y);
-                        let member = panel.canvas_axes[side].insert(CanvasAxisMember::default());
-                        if source
-                            .local_axis_overrides_spec()
-                            .iter()
-                            .any(|(target, edited, _)| {
-                                *edited == axis
-                                    && target.matches_panel(None, &panel.scope.panel_path())
-                            })
-                        {
-                            let (spec, _, visible, touched) = source.effective_primary_axis_spec(
-                                side,
-                                None,
-                                &panel.scope.panel_path(),
-                            );
-                            member.local = touched.then(|| Box::new((spec, visible)));
-                        }
+                        let local = primary_override(panel, side).map(Box::new);
+                        let member = panel.canvas_axes[side].insert(CanvasAxisMember {
+                            ordinal,
+                            local,
+                            ..Default::default()
+                        });
                         let spec = member.local.as_deref().map_or(
                             [source.x_axis_spec(), source.y_axis_spec()][side],
                             |local| &local.0,
@@ -103,7 +115,7 @@ impl Canvas {
                 for id in &members {
                     let panel = &mut panels[id.slot];
                     if matches!(axis, AxisRef::Secondary { .. }) {
-                        install_secondary(panel, &axis, range)?;
+                        install_secondary(panel, &axis, Some(range))?;
                     } else {
                         let side = usize::from(axis == AxisRef::Y);
                         panel.canvas_axes[side]
@@ -186,7 +198,7 @@ fn effective_secondary<'a>(
     panel: &PlotRegistrationBuild<'a>,
     axis: &AxisRef,
     index: usize,
-) -> Result<std::borrow::Cow<'a, crate::coordinates::SecondaryAxis>> {
+) -> Result<Cow<'a, crate::coordinates::SecondaryAxis>> {
     let source = panel.source;
     let base = source.get_secondary_axis_spec(axis).ok_or_else(|| {
         Error::Data(
@@ -203,14 +215,14 @@ fn effective_secondary<'a>(
 fn install_secondary(
     panel: &mut PlotRegistrationBuild<'_>,
     axis: &AxisRef,
-    range: (f64, f64),
+    independent: Option<(f64, f64)>,
 ) -> Result<()> {
     let entries = &mut panel.shared_secondary_ranges;
     super::reserve_canvas_range_map(entries, 1, "Canvas secondary range entries")?;
     entries.insert(
         axis.clone(),
         crate::orchestrator::assignment::SharedSecondaryRange {
-            range,
+            independent,
             tick_span: None,
             tick_group: None,
         },
@@ -395,7 +407,7 @@ fn primary_policy(
     panels: &[PlotRegistrationBuild<'_>],
     members: &[PlotOccurrenceId],
     side: usize,
-    specs: &[&crate::layout::AuthoredAxisSpec],
+    specs: &[&AuthoredAxisSpec],
     context: &str,
 ) -> Result<SharedTickPolicy> {
     let policy = SharedTickPolicy::resolve_primary(context, specs)?;
@@ -420,6 +432,90 @@ fn primary_policy(
         )?;
     }
     Ok(policy)
+}
+
+/// Equal automatic seeds alone are insufficient: independent feedback can
+/// separate them on the next pass. Only a shared primary group ties them.
+struct ConvertedPrimary<'a> {
+    spec: Cow<'a, AuthoredAxisSpec>,
+    range: (f64, f64),
+    fixed: bool,
+    group: Option<usize>,
+    exponent: bool,
+}
+
+fn converted_primary<'a>(
+    panel: &'a PlotRegistrationBuild<'_>,
+    side: usize,
+    context: &str,
+) -> Result<ConvertedPrimary<'a>> {
+    let axes = panel.axes.as_ref().expect("prepared axes");
+    let base = axes.axis(panel.source, side);
+    if base.source.temporal.is_some() || base.source.categories.is_some() {
+        return Err(Error::Data(
+            format!("{context}: converted sharing requires a numeric primary axis").into(),
+        ));
+    }
+    let member = base.source.canvas.as_ref();
+    let spec = match member {
+        None => primary_override(panel, side).map(|(spec, _)| Cow::Owned(spec)),
+        Some(_) => None,
+    }
+    .unwrap_or_else(|| Cow::Borrowed(base.authored().expect("primary axis")));
+    let window = member.map_or(spec.window, |m| m.window);
+    let exponent = side == 0 && axes.logarithmic();
+    let range = match window {
+        Some(raw) if exponent => (
+            crate::numeric::log10(raw.lower)?,
+            crate::numeric::log10(raw.upper)?,
+        ),
+        Some(raw) => raw.pair(),
+        None => axes.ranges()[side],
+    };
+    Ok(ConvertedPrimary {
+        spec,
+        range,
+        fixed: window.is_some(),
+        group: member.map(|m| m.ordinal),
+        exponent,
+    })
+}
+
+fn converted_primary_range(
+    panels: &[PlotRegistrationBuild<'_>],
+    members: &[PlotOccurrenceId],
+    side: usize,
+    share: RangeShare,
+    context: &str,
+) -> Result<(f64, f64)> {
+    let first = converted_primary(&panels[members[0].slot], side, context)?;
+    let label = ["x", "y"][side];
+    for id in &members[1..] {
+        crate::operation::check()?;
+        let other = converted_primary(&panels[id.slot], side, context)?;
+        let common_group = first.group.is_some() && first.group == other.group;
+        if first.range != other.range || !(common_group || first.fixed && other.fixed) {
+            return Err(Error::Data(format!(
+                "{context}: converted axes require the same primary {label} window; share the primary {label} axis first or set identical explicit windows"
+            ).into()));
+        }
+        if share == RangeShare::Ticks {
+            if first.exponent != other.exponent {
+                return Err(Error::Data(
+                    format!("{context}: converted ticks require the same primary coordinate space")
+                        .into(),
+                ));
+            }
+            crate::scales::resolve::validate_primary_ticks_compatible(
+                label,
+                &first.spec,
+                &other.spec,
+                None,
+                None,
+            )?;
+        }
+    }
+    Ok(first.range)
 }
 
 fn reconcile_secondary(
@@ -452,9 +548,23 @@ fn reconcile_secondary(
             sec,
             share == RangeShare::Ticks,
         )?;
-        window.include_secondary(&panels[id.slot], axis, primary, sec, &context)?;
+        if !sec.is_converted() {
+            window.include_independent(&panels[id.slot], axis, primary, sec, &context)?;
+        }
     }
-    let range = window.secondary_range(&declarations, &context)?;
+    let range = if let Some(transform) = first.transform() {
+        let base = converted_primary_range(panels, &members, primary, share, &context)?;
+        transform.validate_domain(base, &[])?;
+        // Only for initial exact-tick validation. Never install this as an
+        // independent range: the projected endpoints can change with feedback.
+        transform.converted_range(base)?
+    } else {
+        window
+            .explicit
+            .or(window.automatic)
+            .expect("nonempty independent group")
+    };
+    validate_secondary_range(range, &declarations, &context)?;
     let policy = if share == RangeShare::Ticks {
         let policy = SharedTickPolicy::resolve_secondary(
             &context,
@@ -492,7 +602,11 @@ fn reconcile_secondary(
     }
     if explicit.is_none() {
         for id in &members {
-            install_secondary(&mut panels[id.slot], axis, range)?;
+            install_secondary(
+                &mut panels[id.slot],
+                axis,
+                (!first.is_converted()).then_some(range),
+            )?;
         }
     }
     if let Some(policy) = policy {
@@ -508,34 +622,30 @@ fn reconcile_secondary(
     Ok(())
 }
 
-impl NumericWindow {
-    fn secondary_range(
-        &self,
-        declarations: &[std::borrow::Cow<'_, crate::coordinates::SecondaryAxis>],
-        context: &str,
-    ) -> Result<(f64, f64)> {
-        // An untyped first member cannot bridge two incompatible units.
-        let mut units = declarations
-            .iter()
-            .filter_map(|sec| sec.get_options().result_unit.as_deref());
-        if let Some(first) = units.next() {
-            if units.any(|other| other != first) {
-                return Err(Error::Data(format!("{context}: conflicting units").into()));
-            }
+fn validate_secondary_range(
+    range: (f64, f64),
+    declarations: &[Cow<'_, crate::coordinates::SecondaryAxis>],
+    context: &str,
+) -> Result<()> {
+    // An untyped first member cannot bridge two incompatible units.
+    let mut units = declarations
+        .iter()
+        .filter_map(|sec| sec.get_options().result_unit.as_deref());
+    if let Some(first) = units.next() {
+        if units.any(|other| other != first) {
+            return Err(Error::Data(format!("{context}: conflicting units").into()));
         }
-        let range = self
-            .explicit
-            .or(self.automatic)
-            .expect("nonempty secondary group");
-        if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
-            return Err(Error::Data(
-                format!("{context}: domain must be finite and strictly ascending").into(),
-            ));
-        }
-        Ok(range)
     }
+    if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
+        return Err(Error::Data(
+            format!("{context}: domain must be finite and strictly ascending").into(),
+        ));
+    }
+    Ok(())
+}
 
-    fn include_secondary(
+impl NumericWindow {
+    fn include_independent(
         &mut self,
         panel: &PlotRegistrationBuild<'_>,
         axis: &AxisRef,
@@ -559,20 +669,13 @@ impl NumericWindow {
             }
             self.include(temporal.display_extent()?);
         } else if self.explicit.is_none() {
-            match sec.kind() {
-                SecondaryAxisKind::Independent => self.include(
-                    panel
-                        .secondary_auto_ranges
-                        .get(axis)
-                        .copied()
-                        .unwrap_or(fallback),
-                ),
-                SecondaryAxisKind::Converted(transform) => {
-                    let a = transform.forward(fallback.0)?;
-                    let b = transform.forward(fallback.1)?;
-                    self.include((a.min(b), a.max(b)));
-                }
-            }
+            self.include(
+                panel
+                    .secondary_auto_ranges
+                    .get(axis)
+                    .copied()
+                    .unwrap_or(fallback),
+            );
         }
         Ok(())
     }
