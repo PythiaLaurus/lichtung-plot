@@ -989,9 +989,7 @@ impl Layer {
     ) -> Result<crate::builder::AddedLayerContent> {
         match self.declaration {
             LayerDeclaration::Primary(desc) => {
-                let mut sci = crate::builder::ScientificLayer::from_description(desc, color_offset);
-                sci.from_read_element = true;
-                sci.strip_attachment_metadata();
+                let sci = crate::builder::ScientificLayer::from_snapshot(desc, color_offset);
                 Ok(crate::builder::AddedLayerContent::Scientific(Box::new(sci)))
             }
             other => {

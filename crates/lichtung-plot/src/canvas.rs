@@ -50,7 +50,7 @@ pub(crate) mod plot_rail;
 pub(crate) mod standalone_axis;
 pub(crate) use alignment::PreparedAlignment;
 pub use alignment::{AlignmentBox, AlignmentEdges, AlignmentGroup, AlignmentOptions};
-pub(crate) use placement::Placements;
+pub(crate) use placement::{panel_host, Placements};
 #[doc(hidden)]
 pub use placement::{FreePanelReplacement, IntoFreePanelReplacement};
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};

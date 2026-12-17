@@ -4911,6 +4911,21 @@ fixed-source fitting. Existing frozen outputs and images use object-fit and
 object-position. Exact fractional assignments retain their CSS dimensions
 while inward layout allowances use the ordinary quantum.
 
+Reading a primary layer closes over its native inputs, statistics, mark
+declarations, original row identities and edits, explicit styling and required
+coordinate transforms. The snapshot does not own the source Plot's size,
+titles, axes for display, legends, components, insets or sibling layers.
+Reading, mounting and preparing it neither retains nor runs callbacks belonging
+only to those other owners. Reattaching it installs one declaration with fresh
+identities. An unresolved dependency (for example an external path carrier)
+is still an error; selection never expands to include other declarations.
+
+As a `Composite` base, or on a flat image without a projection request, the
+primary trains in the same single-declaration host as a direct Canvas panel.
+Its own windows, scales, direction, breaks and coordinate system apply to
+the assigned viewport. Natural layout and explicit object-fit follow the
+same rules as other fresh bound layers.
+
 A frozen native scientific primary layer placed through `projection_from` or
 implicit unique-panel borrowing reuses its donor panel's captured winning
 projection and original plot-area logical viewport, re-origined to that panel
