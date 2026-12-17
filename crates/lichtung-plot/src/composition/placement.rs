@@ -1523,12 +1523,21 @@ impl Placement {
     pub(crate) fn install_local(self) -> Result<Self> {
         let mut placement =
             self.install_with(crate::canvas::element_panel::ElementPanelSource::new)?;
-        placement.source.install_scientific()?;
+        placement.source.install_scientific(false)?;
         Ok(placement)
     }
 
     pub(crate) fn install_component(self) -> Result<Self> {
-        self.install_with(crate::canvas::element_panel::ElementPanelSource::floating)
+        let mut placement =
+            self.install_with(crate::canvas::element_panel::ElementPanelSource::floating)?;
+        placement.source.install_scientific(true)?;
+        Ok(placement)
+    }
+
+    pub(crate) fn component_birth(&self) -> Option<&crate::data::InstanceId> {
+        self.local_source()
+            .map(|source| &source.root().id)
+            .or_else(|| self.scientific_host()?.component_birth())
     }
 
     fn install_with(

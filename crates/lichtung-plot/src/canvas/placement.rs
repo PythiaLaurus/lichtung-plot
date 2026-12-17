@@ -292,12 +292,11 @@ pub(super) fn panel_host_named(
                 ));
             }
             layer.validate_alignment()?;
-            match root {
-                PanelRoot::Layer => layer.name = name,
-                PanelRoot::Element => {
-                    layer.name = None;
-                    layer.elements[0].name = name;
-                }
+            if matches!(root, PanelRoot::Element) {
+                layer.name = None;
+                layer.elements[0].name = name;
+            } else {
+                layer.name = name;
             }
             // A Placement chooses local defaults at preparation time. Baking
             // them in here would override a subsequent scientific child edit.

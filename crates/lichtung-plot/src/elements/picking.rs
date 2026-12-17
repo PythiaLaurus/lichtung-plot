@@ -438,10 +438,13 @@ impl PickCollector {
 
     // A floating source uses a private local projection. Its marked owners
     // participate in page picking, but it cannot supply another placement.
-    pub(crate) fn finish_placement(&mut self, panel: &PanelPath) {
-        if let Some(bucket) = self.panels.get_mut(panel) {
-            bucket.projection = None;
+    pub(crate) fn finish_placement(&mut self, panel: &PanelPath, saved: Option<PanelPickBucket>) {
+        let mut host = saved.unwrap_or_default();
+        if let Some(mut bucket) = self.panels.remove(panel) {
+            host.authored_owners.append(&mut bucket.primary_owners);
+            host.authored_owners.append(&mut bucket.authored_owners);
         }
+        self.panels.insert(panel.clone(), host);
     }
 
     pub(crate) fn reset_panel_authored(&mut self, panel: &PanelPath) {

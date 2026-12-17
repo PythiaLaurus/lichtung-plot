@@ -1390,9 +1390,11 @@ pub(crate) fn resolve_ref(
 
     // Only the training host routes a panel reference to an internal entry.
     // Never interpret a public LayerSlot as a layout address (or vice versa).
-    let slot = match (desc.panel_root, reference.attachment()) {
+    let slot = match (&desc.panel_root, reference.attachment()) {
         (None, super::ElementAttachment::Scientific) => reference.scientific_slot()?,
-        (Some(_), super::ElementAttachment::Panel) => {
+        (Some(_), super::ElementAttachment::Panel | super::ElementAttachment::Component)
+            if desc.component_birth() == reference.component_root() =>
+        {
             let entry = desc
                 .payload
                 .added_layers
@@ -1567,8 +1569,16 @@ pub(crate) fn resolve_ref(
                             return Err(stale_ref_error(reference));
                         }
                         let mut path = Vec::new();
-                        if find_element_path_by_id(&layer.elements, reference.instance(), &mut path)
-                        {
+                        if let Some(super::PanelRoot::Component(root)) = &desc.panel_root {
+                            path = root.index.layer_path(layer, reference)?;
+                        } else {
+                            find_element_path_by_id(
+                                &layer.elements,
+                                reference.instance(),
+                                &mut path,
+                            );
+                        }
+                        if !path.is_empty() {
                             let expected_parent = if path.len() == 1 {
                                 &layer.id
                             } else {
@@ -1694,6 +1704,21 @@ pub(crate) fn resolve_ref(
     }
 }
 
+// Resolve the training host only for reads. A write must never interpret a
+// component's internal added slot in its enclosing Plot's scientific domain.
+fn read_host<'a>(
+    desc: &'a PlotDescription,
+    reference: &ElementRef,
+) -> (&'a PlotDescription, Option<usize>) {
+    match reference
+        .component_root()
+        .and_then(|id| desc.scientific_component(id))
+    {
+        Some((order, host)) => (host, Some(order)),
+        None => (desc, None),
+    }
+}
+
 /// Query declarations within one `PlotDescription` (roots or direct children of `query.parent`).
 pub(crate) fn query_elements(
     desc: &PlotDescription,
@@ -1711,6 +1736,7 @@ pub(crate) fn query_elements(
                     .into(),
             ));
         }
+        let (desc, _) = read_host(desc, parent);
         if let Some(tree) =
             local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, parent)?
         {
@@ -1855,11 +1881,7 @@ pub(crate) fn query_elements(
 
     candidates.retain(|(r, name)| query.matches(r, name.as_deref()));
     let mut out = candidates.into_iter().map(|(r, _)| r).collect::<Vec<_>>();
-    if query.parent.is_none()
-        && query.slot.is_none()
-        && query.role != Some(ElementRole::Layer)
-        && panel == declaring_panel
-    {
+    if query.parent.is_none() && query.slot.is_none() && panel == declaring_panel {
         let scope = crate::elements::ElementScope {
             root,
             ancestors,
@@ -1869,6 +1891,23 @@ pub(crate) fn query_elements(
         };
         for &entry in desc.component_order_spec() {
             crate::operation::check()?;
+            if let crate::builder::description::ComponentOrder::Placement(index) = entry {
+                if let Some(host) = desc.floating_components_spec()[index].scientific_host() {
+                    for (reference, name) in
+                        root_layer_refs(host, root, ancestors, placement, declaring_panel, panel)
+                    {
+                        if query.matches(&reference, name.as_deref()) {
+                            crate::layout::fit::reserve_growth(
+                                &mut out,
+                                1,
+                                "Plot scientific component roots",
+                            )?;
+                            out.push(reference);
+                        }
+                    }
+                    continue;
+                }
+            }
             let Some(source) = desc.component_source(entry) else {
                 continue;
             };
@@ -1956,6 +1995,7 @@ fn overlay_element_direct_fields(rec: &mut LocalEditRecord, el: &Element) {
 
 fn authored_element_record(
     layer: &AuthoredLayer,
+    component: Option<&super::reference::ComponentRoot>,
     el: &Element,
     override_rec: Option<&LocalEditRecord>,
 ) -> LocalEditRecord {
@@ -1963,7 +2003,8 @@ fn authored_element_record(
     overlay_element_direct_fields(&mut rec, el);
     match &el.kind {
         ElementKind::Point { .. } => {
-            if is_unique_authored_point_owner(layer, el) {
+            let unique = || is_unique_authored_point_owner(layer, el);
+            if component.map_or_else(unique, |c| *c.unique_point.get_or_init(unique)) {
                 rec.point_color = layer.point_color.clone().or_else(|| match &el.fill {
                     StyleOverride::Set(Paint::Solid(c)) => Some(ColorChannel::Fixed(*c)),
                     _ => None,
@@ -1993,7 +2034,8 @@ fn authored_element_record(
             rec.point_size_mapped = None;
         }
         ElementKind::Line { .. } => {
-            if is_unique_authored_line_owner(layer, el) {
+            let unique = || is_unique_authored_line_owner(layer, el);
+            if component.map_or_else(unique, |c| *c.unique_line.get_or_init(unique)) {
                 if let Some((vals, sc)) = &layer.line_width {
                     rec.line_width = None;
                     rec.line_width_mapped = Some((vals.clone(), sc.clone()));
@@ -2018,16 +2060,21 @@ fn authored_fields(el: &Element) -> Vec<ElementEditField> {
 }
 
 fn authored_element_properties(
+    desc: &PlotDescription,
     layer: &AuthoredLayer,
     el: &Element,
     override_rec: Option<&LocalEditRecord>,
 ) -> ElementProperties {
     let role = el.role();
+    let component = match &desc.panel_root {
+        Some(super::PanelRoot::Component(root)) => Some(root.as_ref()),
+        _ => None,
+    };
     ElementProperties {
         label: format!("element role '{}'", role.as_str()),
         supported: authored_fields(el),
         ambiguous: HashMap::new(),
-        record: authored_element_record(layer, el, override_rec),
+        record: authored_element_record(layer, component, el, override_rec),
     }
 }
 
@@ -2566,7 +2613,7 @@ fn authored_root_properties(
                 selection: None,
             })
         });
-        let child_rec = authored_element_record(layer, el, child_ov);
+        let child_rec = authored_element_record(layer, None, el, child_ov);
         if field == ElementEditField::PointColor && child_rec.point_color.is_none() {
             continue;
         }
@@ -2842,6 +2889,7 @@ pub(crate) fn element_info(
     declaring_panel: &PanelPath,
     reference: &ElementRef,
 ) -> Result<ElementInfo> {
+    let (desc, component_order) = read_host(desc, reference);
     if let Some(tree) =
         local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
     {
@@ -3229,6 +3277,11 @@ pub(crate) fn element_info(
         }
     };
 
+    let order = if parent.is_none() {
+        component_order.unwrap_or(order)
+    } else {
+        order
+    };
     Ok(ElementInfo {
         reference: reference.clone(),
         parent,
@@ -3245,7 +3298,11 @@ pub(crate) fn element_info(
         group_keys,
         group_dimensions: group_dims,
         member_kinds,
-        editable_fields: props.supported,
+        editable_fields: if component_order.is_some() {
+            Vec::new()
+        } else {
+            props.supported
+        },
         data_roles,
     })
 }
@@ -3465,7 +3522,7 @@ fn element_properties_resolved(
                 occurrence: None,
                 selection: None,
             });
-            authored_element_properties(layer, el, ov)
+            authored_element_properties(desc, layer, el, ov)
         }
         ResolvedTarget::ScientificRoot { vec_index, .. } => {
             let sci = desc.payload.added_layers[*vec_index]
@@ -3507,6 +3564,7 @@ pub(crate) fn element_properties(
     declaring_panel: &PanelPath,
     reference: &ElementRef,
 ) -> Result<ElementProperties> {
+    let (desc, _) = read_host(desc, reference);
     if let Some(tree) =
         local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
     {
@@ -3984,6 +4042,7 @@ pub(crate) fn read_element(
                 .into(),
         ));
     }
+    let (desc, _) = read_host(desc, reference);
     if let Some(tree) =
         local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
     {
@@ -4302,13 +4361,25 @@ pub(crate) fn read_element(
             .authored_owner(desc, LayerSlot::Added(slot), layer);
             let data_values = authored_layer_data(layer, &owner);
             let props = element_properties_resolved(desc, placement, &target, &canonical);
-            let mut closed_layer = layer.clone();
-            closed_layer.elements.clear();
-            closed_layer.name = None;
-            closed_layer.facet_target = None;
-            closed_layer.split = None;
-            closed_layer.split_col = None;
-            closed_layer.from_read_element = true;
+            let bindings = || AuthoredLayer {
+                elements: Vec::new(),
+                name: None,
+                facet_target: None,
+                split: None,
+                split_col: None,
+                from_read_element: true,
+                ..layer.clone()
+            };
+            // Reading a succession of leaves must not clone all their siblings
+            // for every closed environment.
+            let closed_layer = match &desc.panel_root {
+                Some(super::PanelRoot::Component(root)) => root
+                    .bindings
+                    .get_or_init(|| Box::new(bindings()))
+                    .as_ref()
+                    .clone(),
+                _ => bindings(),
+            };
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,
                 properties: props,

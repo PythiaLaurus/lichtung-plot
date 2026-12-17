@@ -209,13 +209,17 @@ pub(crate) enum AddedLayerContent {
 
 impl AddedLayerContent {
     pub(crate) fn with_fresh_identity(mut self) -> Self {
-        match &mut self {
+        self.refresh_identity();
+        self
+    }
+
+    pub(crate) fn refresh_identity(&mut self) {
+        match self {
             Self::Authored(a) => a.refresh_identity(|_, _| {}),
             Self::Scientific(s) => {
                 s.source.refresh_scientific_identity();
             }
         }
-        self
     }
 
     pub(crate) fn id(&self) -> &crate::data::InstanceId {
@@ -1307,12 +1311,12 @@ pub(crate) struct PlotGuideComponent {
 }
 
 impl SharedPayload {
-    pub(super) fn index_component(&mut self, root: &crate::Element) -> crate::Result<()> {
+    pub(super) fn index_component(&mut self, root: &crate::data::InstanceId) -> crate::Result<()> {
         self.element_component_orders.try_reserve(1).map_err(|e| {
             crate::Error::Render(format!("Plot Element component index allocation: {e}").into())
         })?;
         self.element_component_orders
-            .insert(root.id.clone(), self.component_order.len());
+            .insert(root.clone(), self.component_order.len());
         Ok(())
     }
 
@@ -1492,7 +1496,7 @@ pub(crate) struct SharedPayload {
     pub(super) floating_axes: Vec<crate::coordinates::FloatingAxis>,
     pub(crate) grid_lines: Option<Box<PlotGridLines>>,
     pub(crate) element_components: Vec<PlotElementComponent>,
-    /// Installed Element birth -> position in the complete component order.
+    /// Installed Element or Layer root birth -> position in the complete component order.
     pub(crate) element_component_orders: std::collections::HashMap<crate::data::InstanceId, usize>,
     pub(crate) fixed_components: Vec<PlotFixedComponent>,
     pub(crate) floating_components: Vec<crate::composition::Placement>,
@@ -2649,6 +2653,21 @@ impl PlotDescription {
         let &order = self.payload.element_component_orders.get(root)?;
         let source = self.component_source(*self.component_order_spec().get(order)?)?;
         (&source.root().id == root).then_some((order, source))
+    }
+
+    pub(crate) fn scientific_component(
+        &self,
+        root: &crate::data::InstanceId,
+    ) -> Option<(usize, &Self)> {
+        let &order = self.payload.element_component_orders.get(root)?;
+        let ComponentOrder::Placement(index) = *self.component_order_spec().get(order)? else {
+            return None;
+        };
+        let host = self
+            .floating_components_spec()
+            .get(index)?
+            .scientific_host()?;
+        (host.component_birth()? == root).then_some((order, host))
     }
 
     pub(crate) fn floating_components_spec(&self) -> &[crate::composition::Placement] {
