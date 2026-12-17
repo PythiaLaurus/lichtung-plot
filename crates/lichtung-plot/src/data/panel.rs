@@ -303,6 +303,21 @@ impl VectorSource {
                 _ => None,
             })
             .cloned()
+            .or_else(|| {
+                // A single anonymous array column has a positional key. Its
+                // display name and signed lookup are not field identities.
+                let info = self.info();
+                match (
+                    info.selector(),
+                    info.selected_indices(),
+                    info.selected_shape(),
+                ) {
+                    (Some(super::BindingSelector::Index(_)), Some([index]), [_]) => {
+                        Some((*index).into())
+                    }
+                    _ => None,
+                }
+            })
             .unwrap_or_else(|| name.into())
     }
 }
