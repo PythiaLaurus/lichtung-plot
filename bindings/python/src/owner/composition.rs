@@ -6,8 +6,10 @@ use std::path::PathBuf;
 
 use lichtung_plot::{
     composition::{ComposeOptions, Composite, CompositionPlan, CompositionSource, Placement},
+    elements::PickFrame,
     errors::ErrorContext,
     layout::{PanelPath, RectRef},
+    operation::OperationOptions,
     output::{Format, PngSizing},
 };
 use pyo3::{
@@ -25,6 +27,7 @@ use crate::{
     values::{
         composition::{load_image_asset, position as parse_position, PyImageAsset},
         layout_report::{PyBoundaryRef, PyLayoutReport, PyRectRef},
+        object_model::PyPickFrame,
         placement::{box_target, parse_anchor, point},
     },
 };
@@ -624,6 +627,29 @@ pub(crate) struct PyCompositionPlan {
     projection_roots: CallbackRoots,
 }
 impl PyCompositionPlan {
+    // All sources stay alive for preparation. Only transformations used by the
+    // winning base projection may outlive it, with or without a pick index.
+    fn prepare<T: Send>(
+        slf: &Bound<'_, Self>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+        run: fn(&CompositionPlan, &OperationOptions) -> lichtung_plot::Result<T>,
+        output: fn(&T) -> &lichtung_plot::Output,
+    ) -> PyResult<(T, CallbackRoots)> {
+        let py = slf.py();
+        let (native, mut pins, proj) = slf.try_borrow()?.snapshot_split(py)?;
+        append_roots(&mut pins, clone_roots(py, &proj)?)?;
+        let context = ErrorContext::new().with_panel(PanelPath::root());
+        let result = callbacks::with_operation(
+            py,
+            pins,
+            Some((slf.as_ptr() as usize, context)),
+            operation::options(cancel),
+            move |operation| run(&native, operation),
+        )?;
+        let roots = callbacks::retain_frozen_projection_roots(py, proj, output(&result))?;
+        Ok((result, roots))
+    }
+
     pub(crate) fn from_recipe(
         native: CompositionPlan,
         roots: CallbackRoots,
@@ -729,45 +755,27 @@ impl PyCompositionPlan {
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyComposite> {
-        let py = slf.py();
-        let (native, mut pins, proj) = slf.try_borrow()?.snapshot_split(py)?;
-        let out_roots = callbacks::clone_roots(py, &proj)?;
-        append_roots(&mut pins, proj)?;
-        let context = ErrorContext::new().with_panel(PanelPath::root());
-        let native = callbacks::with_operation(
-            py,
-            pins,
-            Some((slf.as_ptr() as usize, context)),
-            operation::options(cancel),
-            move |operation| native.compose_with_operation(operation),
+        let (composite, roots) = Self::prepare(
+            slf,
+            cancel,
+            CompositionPlan::compose_with_operation,
+            Composite::output,
         )?;
-        let out_roots = callbacks::retain_frozen_projection_roots(py, out_roots, native.output())?;
-        Ok(PyComposite::with_roots(native, out_roots))
+        Ok(PyComposite::with_roots(composite, roots))
     }
 
     #[pyo3(signature=(*,cancel=None))]
     fn render_for_picking(
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-    ) -> PyResult<crate::values::object_model::PyPickFrame> {
-        let py = slf.py();
-        let (native, mut pins, proj) = slf.try_borrow()?.snapshot_split(py)?;
-        let frame_roots = callbacks::clone_roots(py, &proj)?;
-        append_roots(&mut pins, proj)?;
-        let context = ErrorContext::new().with_panel(PanelPath::root());
-        let frame = callbacks::with_operation(
-            py,
-            pins,
-            Some((slf.as_ptr() as usize, context)),
-            operation::options(cancel),
-            move |operation| native.render_for_picking_with_operation(operation),
+    ) -> PyResult<PyPickFrame> {
+        let (frame, roots) = Self::prepare(
+            slf,
+            cancel,
+            CompositionPlan::render_for_picking_with_operation,
+            PickFrame::output,
         )?;
-        let frame_roots =
-            callbacks::retain_frozen_projection_roots(py, frame_roots, frame.output())?;
-        Ok(crate::values::object_model::PyPickFrame::with_roots(
-            frame,
-            frame_roots,
-        ))
+        Ok(PyPickFrame::with_roots(frame, roots))
     }
 
     #[pyo3(signature=(*,cancel=None))]
