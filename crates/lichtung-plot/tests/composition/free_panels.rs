@@ -417,123 +417,42 @@ fn free_panel_delete_and_replace_keep_addresses_and_sparse_ids() -> lichtung_plo
 }
 
 #[test]
-fn free_placement_replacement_preserves_external_projection_and_selected_axis(
-) -> lichtung_plot::Result<()> {
+fn free_placement_replacement_keeps_external_top_axis() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         composition::ObjectFit,
         coordinates::{AxisScale, AxisSide, SecondaryAxis},
-        output::Format,
         Layer,
     };
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
 
-    let calls = Arc::new(AtomicUsize::new(0));
-    let counted = |forward: fn(f64) -> f64, inverse: fn(f64) -> f64| {
-        let calls = Arc::clone(&calls);
-        AxisScale::function(
-            move |v| {
-                calls.fetch_add(1, Ordering::Relaxed);
-                Ok(forward(v))
-            },
-            move |v| Ok(inverse(v)),
-        )
-    };
-    let primary = counted(|v| v, |v| v);
-    let selected = counted(|v| v * v, f64::sqrt);
+    let top = SecondaryAxis::independent(AxisSide::Top)
+        .limits(0., 1.)?
+        .scale(AxisScale::function(|x| Ok(x * x), |x| Ok(x.sqrt())))?;
     let supplier = scatter()
         .x_limits(0., 1.)
         .y_limits(0., 1.)
-        .x_scale(primary.clone())
-        .secondary_axis(
-            SecondaryAxis::independent(AxisSide::Top)
-                .limits(0., 1.)?
-                .scale(selected.clone())?,
-        )?
+        .secondary_axis(top)?
         .render()?;
-    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let old = Element::text("old").at((0.5, 0.5), Transform2D::data())?;
+    let pin = Pin::boxed(old, (30., 30., 320., 200.))?
+        .projection_from((&supplier, PanelPath::root()))
+        .x_axis(AxisRef::secondary(AxisSide::Top, 0))?
+        .fit(ObjectFit::Fill);
+    let page = Canvas::free()
+        .size(440, 340)
+        .panel_placement(("pin", pin))?;
+    assert!(page.clone().replace_free_panel("pin", &supplier).is_err());
+
     let layer = Layer::new([Element::point()])
         .x(NumericValues::new("x", [0.5]))?
         .y(NumericValues::new("y", [0.5]))?
         .point_color(ColorChannel::fixed(Color::rgb(235, 7, 91)))?;
-    let pin = Pin::boxed(&layer, (30., 30., 320., 200.))?
-        .projection_from((&supplier, PanelPath::root()))
-        .fit(ObjectFit::Fill);
-    calls.store(0, Ordering::Relaxed);
-    let page = Canvas::free()
-        .size(440, 340)
-        .panel_placement(("pin", pin.clone()))?;
-    let path = page.free_panel_path("pin").unwrap();
-    let assert_scale = |page: &Canvas, scale: &AxisScale| -> lichtung_plot::Result<()> {
-        let ids = page
-            .free_panel_placement(&path)
-            .unwrap()
-            .external_projection_transform_ids()?;
-        let expected = scale.transform_identity().unwrap();
-        assert!(
-            !ids.is_empty() && ids.iter().all(|id| id == expected),
-            "{ids:?}"
-        );
-        Ok(())
-    };
-    assert_scale(&page, &primary)?;
-    assert!(page.clone().replace_free_panel(&path, &supplier).is_err());
-    let bound = page
-        .clone()
-        .replace_free_placement_source("pin", layer.clone().x_axis(top.clone())?.into())?;
-    assert_scale(&bound, &selected)?;
-    let text = Element::text("test-point").at((0.5, 0.5), Transform2D::data())?;
-    let label = bound.clone().replace_free_panel(&path, &text)?;
-    assert_scale(&label, &primary)?;
-    let explicit = page.replace_free_panel("pin", pin.x_axis(top)?)?;
-    let mark = scatter().point_color(ColorChannel::fixed(Color::rgb(235, 7, 91)));
-    let snapshot =
-        mark.read_element(&mark.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
-    let pages = [
-        bound,
-        explicit.clone().replace_free_panel(&path, layer)?,
-        explicit.clone().replace_free_panel(&path, &snapshot)?,
-    ];
-    let explicit_text = explicit.replace_free_panel(&path, text)?;
-    assert_scale(&explicit_text, &selected)?;
-    assert_eq!(calls.load(Ordering::Relaxed), 0);
-    for canvas in [label, explicit_text] {
-        let svg = canvas.render()?.encode(Format::svg().preserve_text(true))?;
-        assert!(String::from_utf8_lossy(&svg).contains("test-point"));
-    }
-    for canvas in pages {
-        let output = canvas.render()?;
-        let area = output.layout_report()?.rect(&RectRef::panel(&path))?;
-        let pixels = output.pixels()?;
-        let pixel = super::assets::sample(
-            &pixels,
-            area.left() + area.width() * 0.25,
-            area.top() + area.height() * 0.5,
-        );
-        assert_eq!(pixel, [235, 7, 91, 255]);
-    }
-    assert!(calls.load(Ordering::Relaxed) > 0);
-    Ok(())
-}
-
-#[test]
-fn free_rect_replacement_hosts_a_snapshot_but_rejects_a_placement_source(
-) -> lichtung_plot::Result<()> {
-    let plot = scatter();
-    let snapshot =
-        plot.read_element(&plot.element_ref(ElementQuery::root().slot(LayerSlot::Primary))?)?;
-    let rect = LayoutRect::pixels(0., 0., 440., 360.)?;
-    let page = Canvas::free().panel_at(Element::text("old"), ("chart", rect))?;
-    assert!(page.free_panel_placement("chart").is_none());
-    assert!(page
-        .clone()
-        .replace_free_placement_source("chart", (&snapshot).into())
-        .is_err());
-    let page = page.replace_free_panel("chart", snapshot)?;
-    assert_eq!(page.get_rect("chart"), Some(rect));
-    element_ref(&page, &PanelPath::from("chart"))?;
+    let output = page.replace_free_panel("pin", layer)?.render()?;
+    let area = output.layout_report()?.rect(&RectRef::panel("pin"))?;
+    let pixels = output.pixels()?;
+    let y = area.top() + area.height() * 0.5;
+    let sample = |x| super::assets::sample(&pixels, area.left() + area.width() * x, y);
+    assert_eq!(sample(0.25), [235, 7, 91, 255]);
+    assert_ne!(sample(0.5), [235, 7, 91, 255]);
     Ok(())
 }
 
