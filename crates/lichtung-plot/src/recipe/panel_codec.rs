@@ -6,7 +6,10 @@ use serde_json::json;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
 
 use crate::{
-    data::{DataRole, DataSelector, PanelColumn, PanelDraw, PanelInputs, PanelRole, RawKey},
+    data::{
+        original_role_accepts, DataRole, DataSelector, PanelColumn, PanelColumnKind, PanelDraw,
+        PanelInputs, PanelRole, RawKey, ORIGINAL_PANEL_ROLES,
+    },
     Result,
 };
 
@@ -272,12 +275,21 @@ const FIELD: &[grammar::Field] = &[
 ];
 
 impl Kind {
-    fn roles(self) -> &'static [DataRole] {
+    const fn column_kind(self) -> PanelColumnKind {
         match self {
-            Self::Numeric => &[DataRole::X, DataRole::Y, DataRole::Value],
-            Self::Category => &[DataRole::Group, DataRole::Hue, DataRole::SamplingUnits],
-            Self::Boolean | Self::Id => &[],
+            Self::Numeric => PanelColumnKind::Numeric,
+            Self::Category => PanelColumnKind::Category,
+            Self::Boolean => PanelColumnKind::Boolean,
+            Self::Id => PanelColumnKind::Id,
         }
+    }
+
+    fn roles(self) -> Vec<DataRole> {
+        let kind = self.column_kind();
+        ORIGINAL_PANEL_ROLES
+            .iter()
+            .filter_map(|(role, kinds)| kinds.contains(&kind).then_some(*role))
+            .collect()
     }
 
     fn role_schema(self) -> serde_json::Value {
@@ -294,11 +306,13 @@ fn fields_schema(ctx: &mut Schema, attached: bool) -> serde_json::Value {
     let target = if attached {
         named
     } else {
-        grammar::one_of([
-            named,
-            Kind::Numeric.role_schema(),
-            Kind::Category.role_schema(),
-        ])
+        let mut alternatives = vec![named];
+        for kind in [Kind::Numeric, Kind::Category, Kind::Boolean, Kind::Id] {
+            if !kind.roles().is_empty() {
+                alternatives.push(kind.role_schema());
+            }
+        }
+        grammar::one_of(alternatives)
     };
     grammar::array(grammar::with(grammar::group(ctx, FIELD), target))
 }
@@ -354,7 +368,7 @@ fn read_fields(
         }
         let selector = if is_role {
             let role = DataRole::from_name(name)
-                .filter(|role| kind.roles().contains(role))
+                .filter(|role| original_role_accepts(*role, kind.column_kind()))
                 .ok_or_else(|| invalid(format!("{path}: invalid role {name:?} for field type")))?;
             DataSelector::Role(role)
         } else {

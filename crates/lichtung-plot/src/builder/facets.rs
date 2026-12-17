@@ -1,11 +1,12 @@
 use super::{ComposedInputs, Plot, PlotDescription};
 use crate::data::category::CategoryOrderRef;
-use crate::data::{FACET_COLUMN, FACET_ROW, FACET_WRAP};
+use crate::data::{IntoPanelDraw, FACET_COLUMN, FACET_ROW, FACET_WRAP};
 use crate::decorations::legend::discrete::scoped::ScopedGuideInputs;
 use crate::decorations::plan::children::MeasurementPhase;
 use crate::layout::kernel::{FeedbackKind, FeedbackRound};
 use crate::layout::RangeProvenance;
 use crate::spec::{AxisScale, FacetScales, FacetSpec, PlotKind, PlotMeasureContext};
+use crate::{Error, Faceted};
 
 #[cfg(test)]
 mod generation_tests;
@@ -58,6 +59,26 @@ impl<K: crate::kind::Marker> Plot<K> {
             self.description.renew_role(role);
         }
         self
+    }
+
+    /// Convert this row-faceted configuration into data facets using the
+    /// original grouping, roles, source slots and observation identities.
+    ///
+    /// The source plot is only borrowed. Independent added layers and
+    /// independent geometry domains are not mixed into panel inputs.
+    pub fn map_facets(&self, draw: impl IntoPanelDraw) -> crate::Result<Faceted> {
+        let spec = self
+            .description
+            .facet_spec()
+            .cloned()
+            .ok_or_else(|| Error::Data("map_facets requires an existing facet spec".into()))?;
+        let inputs = self.description.primary_panel_inputs()?;
+        let shrink = self.description.facet_shrink;
+        let mut mapped = Plot::facet_map(spec, inputs, draw)?;
+        if let Some(shrink) = shrink {
+            mapped = mapped.facet_shrink(shrink)?;
+        }
+        Ok(mapped)
     }
 }
 

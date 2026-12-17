@@ -1617,7 +1617,14 @@ impl Column {
         match self {
             Self::Category(values) => match values.key_values() {
                 crate::data::KeyValues::Strings(values) => Ok(values.with_field_name(name)),
-                crate::data::KeyValues::Raw(values) => projection.categories(&values, name),
+                crate::data::KeyValues::Raw(raw) => {
+                    let labels: std::collections::HashMap<_, _> = values
+                        .level_keys()?
+                        .into_iter()
+                        .zip(values.levels().iter().cloned())
+                        .collect();
+                    projection.categories_with_labels(&raw, name, Some(&labels))
+                }
             },
             Self::Text { values, .. } => Ok(values.clone().with_field_name(name)),
             Self::Keys {

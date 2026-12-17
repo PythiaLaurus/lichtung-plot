@@ -52,7 +52,8 @@ scientific preparation.
 
 `crates/lichtung-plot/src/data/panel.rs` owns the native `PanelInputs`
 alignment and immutable `PanelData` subprojection. A declaration binds only
-named columns or explicit positional and grouping roles. A string is always
+named columns or explicit original plot roles admitted by the shared role and
+type table (positional, grouping and observation channels). A string is always
 an alias: `"x"` does not select `DataRole::X`. Aliases do not replace original
 field keys, source selectors or category dictionaries. `IntegerValues` fields
 retain exact integers and do not implicitly bind diagnostic IDs. Only a

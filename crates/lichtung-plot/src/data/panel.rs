@@ -70,6 +70,72 @@ pub(crate) enum Column {
     Id(IntegerValues),
 }
 
+/// Native scalar projection kinds supported by panel inputs and recipes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PanelColumnKind {
+    Numeric,
+    Category,
+    Boolean,
+    Id,
+}
+
+/// Unique admission list for original plot roles projected into a panel.
+/// Roles outside this table (facet keys, independent geometry, statuses and
+/// unrelated plot configuration) are not panel observation columns.
+pub(crate) const ORIGINAL_PANEL_ROLES: &[(DataRole, &[PanelColumnKind])] = &[
+    (
+        DataRole::X,
+        &[PanelColumnKind::Numeric, PanelColumnKind::Category],
+    ),
+    (
+        DataRole::Y,
+        &[PanelColumnKind::Numeric, PanelColumnKind::Category],
+    ),
+    (DataRole::Value, &[PanelColumnKind::Numeric]),
+    (DataRole::Samples, &[PanelColumnKind::Numeric]),
+    (DataRole::Estimate, &[PanelColumnKind::Numeric]),
+    (DataRole::Lower, &[PanelColumnKind::Numeric]),
+    (DataRole::Upper, &[PanelColumnKind::Numeric]),
+    (DataRole::Left, &[PanelColumnKind::Numeric]),
+    (DataRole::Right, &[PanelColumnKind::Numeric]),
+    (DataRole::Delta, &[PanelColumnKind::Numeric]),
+    (DataRole::Fill, &[PanelColumnKind::Numeric]),
+    (DataRole::Color, &[PanelColumnKind::Numeric]),
+    (DataRole::PointSize, &[PanelColumnKind::Numeric]),
+    (DataRole::LineWidth, &[PanelColumnKind::Numeric]),
+    (DataRole::Category, &[PanelColumnKind::Category]),
+    (DataRole::Condition, &[PanelColumnKind::Category]),
+    (DataRole::Term, &[PanelColumnKind::Category]),
+    (DataRole::Group, &[PanelColumnKind::Category]),
+    (DataRole::Hue, &[PanelColumnKind::Category]),
+    (DataRole::Series, &[PanelColumnKind::Category]),
+    (DataRole::SamplingUnits, &[PanelColumnKind::Category]),
+    (DataRole::Labels, &[PanelColumnKind::Category]),
+    (DataRole::HighlightCells, &[PanelColumnKind::Boolean]),
+    (
+        DataRole::PointColor,
+        &[PanelColumnKind::Numeric, PanelColumnKind::Category],
+    ),
+    (
+        DataRole::PointAlpha,
+        &[PanelColumnKind::Numeric, PanelColumnKind::Category],
+    ),
+    (
+        DataRole::LineAlpha,
+        &[PanelColumnKind::Numeric, PanelColumnKind::Category],
+    ),
+    (
+        DataRole::FillAlpha,
+        &[PanelColumnKind::Numeric, PanelColumnKind::Category],
+    ),
+];
+
+pub(crate) fn original_role_accepts(role: DataRole, kind: PanelColumnKind) -> bool {
+    ORIGINAL_PANEL_ROLES
+        .iter()
+        .any(|(original, kinds)| *original == role && kinds.contains(&kind))
+}
+
 /// One independent named field declared by a draw attachment.
 #[derive(Debug, Clone)]
 pub(crate) struct PanelField {
@@ -123,6 +189,15 @@ impl Column {
             Self::Category(v) => v.len(),
             Self::Boolean(v) => v.len(),
             Self::Id(v) => v.len(),
+        }
+    }
+
+    pub(crate) const fn kind(&self) -> PanelColumnKind {
+        match self {
+            Self::Numeric(_) => PanelColumnKind::Numeric,
+            Self::Category(_) => PanelColumnKind::Category,
+            Self::Boolean(_) => PanelColumnKind::Boolean,
+            Self::Id(_) => PanelColumnKind::Id,
         }
     }
 
@@ -229,12 +304,12 @@ impl PanelInputs {
         Ok(())
     }
 
-    /// Bind a numeric alias or a positional X, Y or Value role.
+    /// Bind a numeric alias or an original numeric plot role.
     pub fn numeric(self, key: impl Into<DataSelector>, values: NumericValues) -> Result<Self> {
         self.bind(key.into(), Column::Numeric(values))
     }
 
-    /// Bind a categorical alias, Hue, Group or SamplingUnits.
+    /// Bind a categorical alias or an original categorical plot role.
     pub fn category(self, key: impl Into<DataSelector>, values: CategoryValues) -> Result<Self> {
         self.bind(key.into(), Column::Category(values))
     }
@@ -280,18 +355,7 @@ impl PanelInputs {
     pub(crate) fn bind(mut self, key: DataSelector, column: Column) -> Result<Self> {
         let (role, alias) = match key {
             DataSelector::Named(name) if !name.trim().is_empty() => (None, Some(name)),
-            DataSelector::Role(role)
-                if matches!(
-                    (&column, role),
-                    (
-                        Column::Numeric(_),
-                        DataRole::X | DataRole::Y | DataRole::Value
-                    ) | (
-                        Column::Category(_),
-                        DataRole::Group | DataRole::Hue | DataRole::SamplingUnits
-                    )
-                ) =>
-            {
+            DataSelector::Role(role) if original_role_accepts(role, column.kind()) => {
                 (Some(role), None)
             }
             _ => {

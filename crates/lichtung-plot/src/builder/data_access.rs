@@ -6,7 +6,7 @@ use crate::{
     data::{
         self, AxisValues, ComponentPathPart, DataComponentInfo, DataDomainInfo, DataDomainRef,
         DataPayload, DataRole, DataRoleInfo, DataSelector, DataValue, DomainSlot, InstanceId,
-        KeyValues, BAR_UNITS,
+        KeyValues, PanelColumn, PanelInputs, BAR_UNITS,
     },
     elements::{
         ElementQuery, ElementRef, ElementRole, ElementSnapshot, LayerSlot, OccurrenceIdentity,
@@ -343,6 +343,30 @@ impl PlotDescription {
         roles.primary();
         roles.values
     }
+
+    /// Preserve the primary declaration's real observation columns, roles,
+    /// slots and identities as an immutable panel input domain.
+    pub(crate) fn primary_panel_inputs(&self) -> Result<PanelInputs> {
+        let base = OccurrenceIdentity::root_plot(self);
+        let owner = crate::elements::ops::root_layer_refs(
+            self,
+            &base.root,
+            &base.ancestors,
+            &base.placement,
+            &base.declaring_panel,
+            &base.declaring_panel,
+        )
+        .into_iter()
+        .find_map(|(owner, _)| (owner.layer_slot() == Some(LayerSlot::Primary)).then_some(owner))
+        .ok_or_else(|| Error::Data("map_facets requires a primary plot layer".into()))?;
+        let mut roles = RoleInventory::new(self, &owner);
+        roles.primary();
+        let mut inputs = roles.panel_inputs()?;
+        if let Some(rows) = self.configured_source_rows()? {
+            inputs = inputs.source_rows(rows.clone())?;
+        }
+        Ok(inputs)
+    }
 }
 
 pub(crate) fn point_layer_data(
@@ -471,6 +495,27 @@ pub(crate) fn authored_layer_data(
     roles.values
 }
 
+fn category_from_raw_keys(keys: &data::RawKeyValues) -> Result<CategoryValues> {
+    let mut labels = std::collections::HashMap::new();
+    let mut used = std::collections::HashSet::new();
+    for (slot, key) in keys.levels().iter().enumerate() {
+        crate::operation::check()?;
+        let base = crate::labels::format_raw_key_display(key);
+        let mut label = base.clone();
+        let mut suffix = slot + 1;
+        while !used.insert(label.clone()) {
+            label = format!("{base} #{suffix}");
+            suffix += 1;
+        }
+        labels.insert(key.clone(), label);
+    }
+    let projected = crate::data::source::collect_source(
+        keys.iter()
+            .map(|key| Ok(key.map(|key| labels[key].clone()))),
+    )?;
+    CategoryValues::nullable(keys.name(), projected)?.with_raw_key_values(keys.clone())
+}
+
 struct RoleInventory<'a> {
     description: Option<&'a PlotDescription>,
     authored_revisions: Option<&'a std::collections::HashMap<DataRole, InstanceId>>,
@@ -478,6 +523,7 @@ struct RoleInventory<'a> {
     length: usize,
     explicit_rows: Option<crate::data::SourceRows>,
     values: Vec<DataValue>,
+    categories: Vec<Option<CategoryValues>>,
 }
 
 impl<'a> RoleInventory<'a> {
@@ -489,6 +535,7 @@ impl<'a> RoleInventory<'a> {
             length: description.row_count(),
             explicit_rows: None,
             values: Vec::new(),
+            categories: Vec::new(),
         }
     }
 
@@ -500,6 +547,7 @@ impl<'a> RoleInventory<'a> {
             length,
             explicit_rows: None,
             values: Vec::new(),
+            categories: Vec::new(),
         }
     }
 
@@ -561,6 +609,7 @@ impl<'a> RoleInventory<'a> {
             name,
             domains,
         ));
+        self.categories.push(None);
     }
 
     fn simple(
@@ -653,6 +702,9 @@ impl<'a> RoleInventory<'a> {
             DataComponentInfo::category(vec![], values),
             values.len(),
         );
+        if let Some(category) = self.categories.last_mut() {
+            *category = Some(values.clone());
+        }
     }
 
     fn boolean(&mut self, role: Role, values: &BooleanValues) {
@@ -901,6 +953,10 @@ impl<'a> RoleInventory<'a> {
 
     fn primary(&mut self) {
         self.primary_input();
+        self.primary_auxiliary();
+    }
+
+    fn primary_auxiliary(&mut self) {
         let plot = self.description.expect("actual primary declaration");
         if let Some(labels) = &plot.payload.point_labels {
             self.labels(&labels.original);
@@ -967,6 +1023,82 @@ impl<'a> RoleInventory<'a> {
         if let Some((lw, _)) = plot.line_width_spec() {
             self.numeric(Role::LineWidth, lw);
         }
+    }
+
+    fn panel_inputs(&self) -> Result<PanelInputs> {
+        let observation = self
+            .domain(DomainSlot::Observations, self.length, Vec::new())
+            .reference()
+            .clone();
+        let mut inputs = PanelInputs::observations(self.length);
+        for (index, value) in self.values.iter().enumerate() {
+            crate::operation::check()?;
+            let role = value.info().role().ok_or_else(|| {
+                Error::Render("primary panel input has no original data role".into())
+            })?;
+            if matches!(role, Role::FacetRow | Role::FacetColumn | Role::FacetWrap) {
+                continue;
+            }
+            // Independent geometry, KDE, keyed alpha and other separately
+            // owned domains are not observation columns for the panel.
+            if value.info().domain() != Some(&observation) {
+                continue;
+            }
+            if value.info().shape() != Some(&[self.length]) {
+                return Err(Error::Data(
+                    format!(
+                        "map_facets requires {role:?} aligned to {} primary observations",
+                        self.length
+                    )
+                    .into(),
+                ));
+            }
+            let column = if let Some(category) = self.categories[index].as_ref() {
+                PanelColumn::Category(category.clone())
+            } else {
+                match value.value() {
+                    DataPayload::Numeric(values)
+                    | DataPayload::Axis(AxisValues::Numeric(values)) => {
+                        PanelColumn::Numeric(values.clone())
+                    }
+                    DataPayload::Category(values)
+                    | DataPayload::Axis(AxisValues::Category(values)) => {
+                        PanelColumn::Category(values.clone())
+                    }
+                    DataPayload::Boolean(values) => PanelColumn::Boolean(values.clone()),
+                    DataPayload::Integer(values) => PanelColumn::Id(values.clone()),
+                    DataPayload::RawKeys(values) | DataPayload::Axis(AxisValues::Keys(values)) => {
+                        PanelColumn::Category(category_from_raw_keys(values)?)
+                    }
+                    DataPayload::AlphaEncoding(_) => {
+                        if let Ok(values) = value.numeric() {
+                            PanelColumn::Numeric(values)
+                        } else if let Ok(values) = value.category() {
+                            PanelColumn::Category(values)
+                        } else {
+                            return Err(Error::Data(
+                                format!(
+                                    "map_facets cannot project original {role:?} values of type {}",
+                                    value.info().value_type().as_str()
+                                )
+                                .into(),
+                            ));
+                        }
+                    }
+                    _ => {
+                        return Err(Error::Data(
+                            format!(
+                                "map_facets cannot project original {role:?} values of type {}",
+                                value.info().value_type().as_str()
+                            )
+                            .into(),
+                        ));
+                    }
+                }
+            };
+            inputs = inputs.bind(DataSelector::Role(role), column)?;
+        }
+        Ok(inputs)
     }
 
     fn histogram(&mut self, geometry: &HistogramGeometry) {

@@ -14206,7 +14206,22 @@
                         "enum": [
                           "x",
                           "y",
-                          "value"
+                          "value",
+                          "samples",
+                          "estimate",
+                          "lower",
+                          "upper",
+                          "left",
+                          "right",
+                          "delta",
+                          "fill",
+                          "color",
+                          "point_size",
+                          "line_width",
+                          "point_color",
+                          "point_alpha",
+                          "line_alpha",
+                          "fill_alpha"
                         ]
                       }
                     },
@@ -14226,9 +14241,40 @@
                       },
                       "role": {
                         "enum": [
+                          "x",
+                          "y",
+                          "category",
+                          "condition",
+                          "term",
                           "group",
                           "hue",
-                          "sampling_units"
+                          "series",
+                          "sampling_units",
+                          "labels",
+                          "point_color",
+                          "point_alpha",
+                          "line_alpha",
+                          "fill_alpha"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "alias"
+                      ]
+                    },
+                    "properties": {
+                      "kind": {
+                        "const": "boolean"
+                      },
+                      "role": {
+                        "enum": [
+                          "highlight_cells"
                         ]
                       }
                     },

@@ -303,3 +303,73 @@ source_rows="rid"
     assert_eq!(flags.source_rows().unwrap().as_slice(), [21, usize::MAX]);
     Ok(())
 }
+
+#[test]
+fn row_faceted_plot_maps_original_roles_slots_ids_and_controls() -> Result<()> {
+    use lichtung_plot::{
+        data::{DataSourceInfo, Date, DateValues},
+        layout::FacetScales,
+    };
+
+    let x = NumericValues::new("day", [1., 2., 3.])
+        .with_source_slots(DataSourceInfo::direct(vec![3]), vec![2, 0, 1])?;
+    let plot = Plot::line(x, NumericValues::new("reading", [10., 20., 30.]))
+        .hue(CategoryValues::new("arm", ["a", "b", "a"])?)
+        .group(CategoryValues::new("batch", ["first", "first", "second"])?)
+        .facet(
+            FacetSpec::row(CategoryValues::new("site", ["N", "S", "N"])?)
+                .row_order(["S", "N"])?
+                .scales(FacetScales::FreeX),
+        )
+        .source_rows(SourceRows::new([10, 11, 12])?)
+        .facet_shrink(false);
+    let mapped = plot.map_facets(|s: &PanelData| {
+        Ok(Plot::line(s.x()?, s.y()?)
+            .hue(s.category(DataRole::Hue)?)
+            .group(s.category(DataRole::Group)?))
+    })?;
+
+    assert_eq!(mapped.get_facet_shrink(), Some(false));
+    let north = mapped.get_panel(&PanelPath::root().facet("N"))?;
+    let x = north.data(DataRole::X)?.numeric()?;
+    assert_eq!(x.iter().collect::<Vec<_>>(), [Some(1.), Some(3.)]);
+    assert_eq!((x.row_slot(0), x.row_slot(1)), (Some(0), Some(2)));
+    assert_eq!((x.source_slot(0), x.source_slot(1)), (Some(2), Some(1)));
+    assert_eq!(
+        north
+            .data(DataRole::X)?
+            .source_rows()
+            .map(SourceRows::as_slice),
+        Some(&[10, 12][..])
+    );
+    assert_eq!(
+        north
+            .data(DataRole::Group)?
+            .category()?
+            .iter()
+            .collect::<Vec<_>>(),
+        [Some("first"), Some("second")]
+    );
+    let south = mapped.get_panel(&PanelPath::root().facet("S"))?;
+    assert_eq!(
+        south
+            .data(DataRole::Hue)?
+            .category()?
+            .iter()
+            .collect::<Vec<_>>(),
+        [Some("b")]
+    );
+
+    let unfaceted = Plot::line(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [2., 3.]),
+    )
+    .map_facets(|s: &PanelData| Ok(Plot::scatter(s.x()?, s.y()?)));
+    assert!(matches!(unfaceted, Err(lichtung_plot::Error::Data(_))));
+    let dates = DateValues::new("day", [Date::new(2024, 1, 1)?, Date::new(2024, 1, 2)?])?;
+    let temporal = Plot::scatter(dates, NumericValues::new("reading", [1., 2.]))
+        .facet(FacetSpec::row(CategoryValues::new("site", ["N", "S"])?))
+        .map_facets(|s: &PanelData| Ok(Plot::scatter(s.x()?, s.y()?)));
+    assert!(matches!(temporal, Err(lichtung_plot::Error::Data(_))));
+    Ok(())
+}
