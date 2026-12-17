@@ -10,52 +10,69 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 impl SharedPayload {
-    fn rail_index(&self, order: usize) -> Result<usize> {
-        match self.component_order[order] {
-            ComponentOrder::Element(index) => Ok(index),
-            _ => Err(Error::Data(
-                "expected a local Element rail on this Plot".into(),
-            )),
-        }
-    }
-
     fn component_source_mut(&mut self, order: usize) -> Result<&mut ElementPanelSource> {
-        let index = self.rail_index(order)?;
-        Ok(Arc::make_mut(&mut self.element_components[index].source))
+        match self.component_order[order] {
+            ComponentOrder::Element(index) => {
+                Some(Arc::make_mut(&mut self.element_components[index].source))
+            }
+            ComponentOrder::Placement(index) => self.floating_components[index].local_source_mut(),
+            _ => None,
+        }
+        .ok_or_else(|| Error::Data("expected a local Element component on this Plot".into()))
     }
 
-    // The dense rail vector stays in query order. Other component kinds keep
-    // their own indices, even when earlier Element entries have disappeared.
-    fn reindex_rails(&mut self) -> Result<()> {
-        let mut next = 0;
+    // Both dense vectors follow their corresponding entries in the mixed
+    // view. Every placement advances the float ordinal, even a bare legend.
+    fn reindex_components(&mut self) -> Result<()> {
+        let (mut rails, mut floats) = (0, 0);
         for (order, entry) in self.component_order.iter_mut().enumerate() {
             crate::operation::check()?;
-            if let ComponentOrder::Element(index) = entry {
-                *index = next;
-                let root = self.element_components[next].declaration();
-                *self
-                    .element_component_orders
-                    .get_mut(&root.id)
-                    .expect("installed rail") = order;
-                next += 1;
-            }
+            let root = match entry {
+                ComponentOrder::Element(index) => {
+                    *index = rails;
+                    rails += 1;
+                    self.element_components[*index].declaration()
+                }
+                ComponentOrder::Placement(index) => {
+                    *index = floats;
+                    floats += 1;
+                    let Some(source) = self.floating_components[*index].local_source() else {
+                        continue;
+                    };
+                    source.root()
+                }
+                _ => continue,
+            };
+            *self
+                .element_component_orders
+                .get_mut(&root.id)
+                .expect("installed component") = order;
         }
-        debug_assert_eq!(next, self.element_components.len());
+        debug_assert_eq!(rails, self.element_components.len());
+        debug_assert_eq!(floats, self.floating_components.len());
         Ok(())
     }
 
-    fn remove_rails(&mut self, removed: &HashSet<usize>) -> Result<()> {
-        for &index in removed {
-            let root = self.element_components[index].declaration();
-            self.element_component_orders.remove(&root.id);
-        }
+    fn remove_components(&mut self, removed: &HashSet<usize>) -> Result<()> {
+        self.element_component_orders
+            .retain(|_, order| !removed.contains(order));
         self.element_components.retain(|rail| {
             self.element_component_orders
                 .contains_key(&rail.declaration().id)
         });
-        self.component_order
-            .retain(|entry| !matches!(entry, ComponentOrder::Element(i) if removed.contains(i)));
-        self.reindex_rails()
+        self.floating_components.retain(|float| {
+            float.local_source().is_none_or(|source| {
+                self.element_component_orders
+                    .contains_key(&source.root().id)
+            })
+        });
+        let mut order = 0;
+        self.component_order.retain(|_| {
+            let keep = !removed.contains(&order);
+            order += 1;
+            keep
+        });
+        self.reindex_components()
     }
 }
 
@@ -86,8 +103,8 @@ impl Batch {
                 super::edits::check_targets(&mut targets)?;
                 removed
                     .try_reserve(1)
-                    .map_err(|e| Error::Render(format!("Plot rail removal: {e}").into()))?;
-                removed.insert(desc.payload.rail_index(order)?);
+                    .map_err(|e| Error::Render(format!("Plot component removal: {e}").into()))?;
+                removed.insert(order);
             } else {
                 let source = desc.payload_mut().component_source_mut(order)?;
                 super::remove(&mut source.layer.elements[0], &mut targets)?;
@@ -95,7 +112,7 @@ impl Batch {
             }
         }
         if !removed.is_empty() {
-            desc.payload_mut().remove_rails(&removed)?;
+            desc.payload_mut().remove_components(&removed)?;
         }
         Ok(())
     }
@@ -109,13 +126,17 @@ pub(crate) fn replace(
 ) -> Result<ElementRef> {
     let target = tree.declaration(reference)?;
     let payload = desc.payload_mut();
+    let rail = matches!(
+        payload.component_order[tree.order],
+        ComponentOrder::Element(_)
+    );
     let source = payload.component_source_mut(tree.order)?;
     source.replace(&target, replacement)?;
     let element = ops::descendant_mut(&mut source.layer.elements[0], &target.path)
         .expect("replaced declaration");
-    // Only the inserted branch needs the rail-specific kind check. The
-    // enclosing responsive layout was checked by the shared source edit.
-    crate::canvas::element_panel::validate_rail_kinds(element)?;
+    if rail {
+        crate::canvas::element_panel::validate_rail_kinds(element)?;
+    }
     let fresh = tree
         .scope()
         .element(source.mount.clone(), reference.parent_id(), element);
@@ -143,9 +164,29 @@ pub(crate) fn move_elements(
         return Ok(());
     }
 
-    // Move whole attachments (including side and gap) among Element rail
-    // positions only. No scientific slot or other component is an anchor.
     tree.declaration(&refs[0])?;
+    // Rail storage is already dense. For floats, leave every non-Element
+    // placement in its physical paint slot and swap whole placements.
+    let first = desc.payload.component_order[tree.order];
+    let mut slots = Vec::new();
+    if matches!(first, ComponentOrder::Placement(_)) {
+        for (i, float) in desc.floating_components_spec().iter().enumerate() {
+            crate::operation::check()?;
+            if float.local_source().is_some() {
+                crate::layout::fit::reserve_growth(&mut slots, 1, "floating Element slots")?;
+                slots.push(i);
+            }
+        }
+    }
+    let rank = |entry| match (first, entry) {
+        (ComponentOrder::Element(_), ComponentOrder::Element(i)) => Ok(i),
+        (ComponentOrder::Placement(_), ComponentOrder::Placement(i)) => {
+            Ok(slots.binary_search(&i).expect("installed local float"))
+        }
+        _ => Err(Error::Data(
+            "Element rails and floating placements have separate sibling orders".into(),
+        )),
+    };
     let owner = &tree.owner;
     let sibling = |reference: &ElementRef| {
         let sibling = LocalTree::component(
@@ -162,17 +203,17 @@ pub(crate) fn move_elements(
                 "a component root cannot move with a group child".into(),
             ));
         }
-        desc.payload.rail_index(sibling.order)
+        rank(desc.payload.component_order[sibling.order])
     };
-    let siblings = Siblings::new(
-        desc.payload.rail_index(tree.order)?,
-        &refs[1..],
-        order,
-        sibling,
-    )?;
+    let siblings = Siblings::new(rank(first)?, &refs[1..], order, sibling)?;
     let payload = desc.payload_mut();
-    if siblings.apply(&mut payload.element_components) {
-        payload.reindex_rails()?;
+    let moved = match first {
+        ComponentOrder::Element(_) => siblings.apply(&mut payload.element_components),
+        ComponentOrder::Placement(_) => siblings.apply_at(&mut payload.floating_components, &slots),
+        _ => unreachable!("resolved Element component"),
+    };
+    if moved {
+        payload.reindex_components()?;
     }
     Ok(())
 }

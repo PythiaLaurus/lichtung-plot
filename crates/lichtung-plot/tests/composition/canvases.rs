@@ -1967,6 +1967,65 @@ fn direct_root_replacement_keeps_the_mount_name_not_the_donor_name() -> lichtung
 }
 
 #[test]
+fn floating_elements_move_with_their_targets_between_fixed_slots() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::Placement,
+        elements::{ElementQuery as Q, LayerOrder},
+        Color,
+    };
+    let patch = Element::rect(0., 0., 24., 16.)?
+        .fill_paint(Color::rgb(10, 90, 120))
+        .no_stroke();
+    let side = ComponentOptions::side(AxisSide::Right);
+    let plot = rail_plot()
+        .component_with(Element::text("left"), side)?
+        .component(Placement::at(&patch, (20., 20.))?)?
+        .component(Placement::at(Text::new("fixed"), (90., 90.))?)?
+        .component(Placement::boxed(&patch, (28., 20., 24., 16.))?)?
+        .component_with(Element::text("right"), side)?;
+    let roots = plot.elements(Q::root())?;
+    let [_, rail, a, b, last] = roots.as_slice() else {
+        panic!()
+    };
+    assert!(plot
+        .clone()
+        .move_elements([a.clone()], LayerOrder::after(rail))
+        .is_err());
+    assert!(plot
+        .clone()
+        .move_elements([rail.clone(), b.clone()], LayerOrder::Above)
+        .is_err());
+    let old = plot.render_for_picking()?;
+    let moved = plot.move_elements([a.clone()], LayerOrder::Above)?;
+    assert_eq!(moved.element_info(b)?.order(), 1);
+    assert_eq!(moved.element_info(a)?.order(), 3);
+    let new = moved.render_for_picking()?;
+    for (frame, top) in [(&old, b), (&new, a)] {
+        let area = frame
+            .output()
+            .layout_report()?
+            .rect(&RectRef::plot_area(PanelPath::root()))?;
+        let hit = frame.hit_test((area.left() + 32., area.top() + 26.))?;
+        assert_eq!(hit[0].element().unwrap().reference(), Some(top));
+        let ink = frame.output().drawn_element(a)?.ink_bounds().unwrap();
+        assert_px(ink.left(), area.left() + 20.);
+    }
+    let short = moved.remove_elements([rail.clone()])?;
+    assert_eq!(short.element_info(a)?.order(), 2);
+    let short = short.remove_elements([b.clone()])?;
+    assert_eq!(short.element_info(last)?.order(), 2);
+    let frozen = Element::frozen(old.output().drawn_element(b)?);
+    assert!(short.clone().replace_element(last, frozen.clone()).is_err());
+    let edited = short.replace_element(a, frozen)?;
+    let fresh = edited.elements(Q::root())?[1].clone();
+    assert_eq!(edited.element_info(&fresh)?.order(), 1);
+    assert!(edited.element_info(a).is_err() && old.output().drawn_element(&fresh).is_err());
+    let out = edited.render()?;
+    assert!(!out.drawn_element(&fresh)?.is_empty() && out.drawn_element(b).is_err());
+    Ok(())
+}
+
+#[test]
 fn element_rail_roots_move_with_their_options_and_compact_without_rebinding(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::elements::{ElementQuery as Q, LayerOrder, LayerSlot};
@@ -2050,7 +2109,7 @@ fn element_rail_roots_move_with_their_options_and_compact_without_rebinding(
 }
 
 #[test]
-fn element_rail_inset_edits_share_the_scientific_transaction() -> lichtung_plot::Result<()> {
+fn element_component_inset_edits_share_the_scientific_transaction() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         elements::{ElementEdit as Edit, ElementQuery as Q, LayerOrder, LayerSlot},
         layout::{BadgeLayout, LayoutRect},
@@ -2065,12 +2124,17 @@ fn element_rail_inset_edits_share_the_scientific_transaction() -> lichtung_plot:
     .name("badge")?;
     let inset = rail_plot()
         .add(Layer::new([Element::rect(101., 2., 1., 1.)?]))?
-        .component_with(&badge, ComponentOptions::side(AxisSide::Right))?;
+        .component_with(&badge, ComponentOptions::side(AxisSide::Right))?
+        .component(lichtung_plot::composition::Placement::at(
+            Element::text("note").name("note")?,
+            (30., 40.),
+        )?)?;
     let plot = rail_plot()
         .size(900, 600)
         .inset(inset, LayoutRect::fraction(0.1, 0.1, 0.8, 0.8)?)?;
     let query = Q::root().panel(PanelPath::root().inset(0));
     let layer = plot.element_ref(query.clone().slot(LayerSlot::Added(0)))?;
+    let note = plot.element_ref(query.clone().name("note"))?;
     let badge = plot.element_ref(query.name("badge"))?;
     let kids = plot.elements(Q::children(&badge))?;
     let [line, text] = kids.as_slice() else {
@@ -2078,7 +2142,10 @@ fn element_rail_inset_edits_share_the_scientific_transaction() -> lichtung_plot:
     };
     assert!(plot
         .clone()
-        .edit_elements([text.clone(), layer.clone()], Edit::text("invalid"))
+        .edit_elements(
+            [text.clone(), note.clone(), layer.clone()],
+            Edit::text("invalid")
+        )
         .is_err());
     assert!(plot
         .clone()
@@ -2086,13 +2153,15 @@ fn element_rail_inset_edits_share_the_scientific_transaction() -> lichtung_plot:
         .is_err());
     assert!(plot
         .clone()
-        .remove_elements([layer.clone(), line.row_slot(0)])
+        .remove_elements([note.clone(), layer.clone(), line.row_slot(0)])
         .is_err());
-    let hidden = plot
-        .clone()
-        .edit_elements([layer.clone(), line.row_slot(0)], Edit::visible(false))?;
+    let hidden = plot.clone().edit_elements(
+        [note.clone(), layer.clone(), line.row_slot(0)],
+        Edit::visible(false),
+    )?;
     assert!(
-        !hidden.element_info(&layer)?.visible()
+        !hidden.element_info(&note)?.visible()
+            && !hidden.element_info(&layer)?.visible()
             && !hidden.element_info(&line.row_slot(0))?.visible()
     );
     assert!(
@@ -2105,9 +2174,9 @@ fn element_rail_inset_edits_share_the_scientific_transaction() -> lichtung_plot:
     assert_eq!(edited.element_info(text)?.order(), 0);
     let bytes = edited.render()?.encode(Format::svg().preserve_text(true))?;
     assert!(String::from_utf8_lossy(&bytes).contains(">after</text>"));
-    let short = edited.remove_elements([line.clone(), layer.clone()])?;
+    let short = edited.remove_elements([line.clone(), layer.clone(), note.clone()])?;
     assert_eq!(short.element_ref(Q::children(&badge))?, *text);
-    assert!(short.read_element(&layer).is_err());
+    assert!(short.read_element(&layer).is_err() && short.read_element(&note).is_err());
     let replaced = short.replace_element(text, Element::text("new"))?;
     assert!(replaced.element_info(text).is_err());
     let fresh = replaced.element_ref(Q::children(&badge).name("label"))?;

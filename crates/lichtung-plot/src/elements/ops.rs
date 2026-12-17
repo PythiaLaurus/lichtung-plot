@@ -6707,9 +6707,20 @@ fn reorder_siblings<T>(
     selected: &HashSet<usize>,
     position: ReorderTarget,
 ) -> bool {
+    reorder_siblings_with(siblings.len(), selected, position, |a, b| {
+        siblings.swap(a, b);
+    })
+}
+
+fn reorder_siblings_with(
+    len: usize,
+    selected: &HashSet<usize>,
+    position: ReorderTarget,
+    mut swap: impl FnMut(usize, usize),
+) -> bool {
     // perm[destination] is the original source. Follow its cycles in place:
     // even a wide group only needs scratch indices, not another Element list.
-    let mut perm = reorder_indices(siblings.len(), selected, position);
+    let mut perm = reorder_indices(len, selected, position);
     let mut changed = false;
     for start in 0..perm.len() {
         let mut dst = start;
@@ -6718,7 +6729,7 @@ fn reorder_siblings<T>(
             if src == start {
                 break;
             }
-            siblings.swap(dst, src);
+            swap(dst, src);
             changed = true;
             dst = src;
         }
