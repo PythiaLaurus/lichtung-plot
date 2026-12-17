@@ -1,27 +1,22 @@
 //! Prepared direct-panel alignment constraint graph construction.
 
 use super::{
-    alignment_count_add_left, alignment_filled, alignment_sequence, alignment_vec,
+    alignment_count_add_left, alignment_filled, alignment_sequence, alignment_vec, AlignmentBox,
     AlignmentClassCollection, AlignmentEdges, DeclaredAlignmentBinding,
     PreparedAlignmentConstraints, PreparedAlignmentPanel, PreparedCenterGroup,
     PreparedCenterSolveComponent, PreparedCenterSubcomponent,
 };
 use crate::Error;
 
-pub(super) fn prepare_alignment_axis(
-    groups: &[DeclaredAlignmentBinding],
-    horizontal: bool,
-) -> Result<PreparedAlignmentConstraints, Error> {
-    prepare_constrained_alignment_axis(groups, horizontal)
-}
-
 #[expect(
     clippy::too_many_lines,
     reason = "one deterministic pass builds left, right and center constraint classes with exact fallible reservations"
 )]
-fn prepare_constrained_alignment_axis(
+pub(super) fn prepare_alignment_axis(
     groups: &[DeclaredAlignmentBinding],
     horizontal: bool,
+    target: AlignmentBox,
+    placements: &super::super::placement::Placements,
 ) -> Result<PreparedAlignmentConstraints, Error> {
     let mut total = 0usize;
     for group in groups {
@@ -42,7 +37,8 @@ fn prepare_constrained_alignment_axis(
             unique.push(index);
         }
     }
-    unique.sort_unstable();
+    let key = |&index: &usize| super::member_key(placements, index);
+    unique.sort_unstable_by_key(key);
     unique.dedup();
     let count = unique.len();
     let mut left_parent = alignment_vec(count, "Canvas alignment left classes")?;
@@ -60,12 +56,12 @@ fn prepare_constrained_alignment_axis(
         crate::operation::check()?;
         let first = group.indices[0];
         let first_position = unique
-            .binary_search(&first)
+            .binary_search_by_key(&key(&first), key)
             .map_err(|_| Error::Render("Canvas alignment member disappeared".into()))?;
         for &member in &group.indices {
             crate::operation::check()?;
             let member_position = unique
-                .binary_search(&member)
+                .binary_search_by_key(&key(&member), key)
                 .map_err(|_| Error::Render("Canvas alignment member disappeared".into()))?;
             let align_low = match group.edges {
                 AlignmentEdges::Both => true,
@@ -119,6 +115,8 @@ fn prepare_constrained_alignment_axis(
     let (center_groups, center_components) =
         prepare_center_groups(&mut panels, left_count, right_count, center_input.members)?;
     Ok(PreparedAlignmentConstraints {
+        target,
+        horizontal,
         panels,
         left_classes: left_classes.members,
         right_classes: right_classes.members,

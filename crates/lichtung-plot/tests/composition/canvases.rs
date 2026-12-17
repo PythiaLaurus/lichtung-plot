@@ -394,6 +394,132 @@ fn responsive_badge_wraps_and_reports_real_hard_minimum() -> lichtung_plot::Resu
     Ok(())
 }
 
+#[test]
+fn allocated_center_keeps_a_flow_wrapped_at_the_aligned_width() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        layout::{BadgeLayout, LayoutRect, RectRef, TrackSize},
+        AlignmentEdges, AlignmentOptions,
+    };
+    let flow = Element::group([red(0., 0.)?, Element::rect(0., 0., 28., 8.)?.no_stroke()])
+        .layout(BadgeLayout)?;
+    let key = Element::rect(0., 0., 5., 4.)?.no_stroke();
+    let nested =
+        Canvas::free().panel_at(&flow, ("badges", LayoutRect::fraction(0., 0., 1., 1.)?))?;
+    let rows = Canvas::grid(2, 1)?
+        .panel(0, 0, &nested)?
+        .panel(1, 0, red(0., 0.)?)?;
+    let grid = Canvas::grid(1, 1)?;
+    for (page, needed, top) in [
+        (grid.clone().panel(0, 0, flow)?, 20., 86.),
+        (grid.clone().panel(0, 0, nested)?, 20., 86.),
+        (grid.panel(0, 0, rows)?, 28., 84.),
+    ] {
+        let page = page
+            .theme(flat_theme()?)
+            .size(180, 200)
+            .row_track(0, TrackSize::fixed(100.)?)?
+            .name_panel(0, 0, "flow")?
+            .panel_at(&key, ("column", LayoutRect::pixels(10., 120., 28., 40.)?))?
+            .panel_at(&key, ("key", LayoutRect::pixels(90., top, 24., 104.)?))?
+            .align_with(
+                AxisRef::X,
+                ["flow", "column"],
+                AlignmentOptions::allocated(AlignmentEdges::Both),
+            )?
+            .align_with(
+                AxisRef::Y,
+                ["flow", "key"],
+                AlignmentOptions::allocated(AlignmentEdges::Center),
+            )?;
+        let report = page.layout_report()?;
+        let flow = report.rect(&RectRef::panel("flow"))?;
+        let key = report.rect(&RectRef::panel("key"))?;
+        assert_px(flow.width(), 28.);
+        assert_px(flow.height(), needed);
+        assert_px(
+            flow.top() + flow.height() / 2.,
+            key.top() + key.height() / 2.,
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn allocated_center_retains_a_measured_plan_but_can_adapt_to_less() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        layout::{LayoutRect, RectRef, TrackSize},
+        AlignmentEdges, AlignmentOptions,
+    };
+
+    struct Elastic(Arc<Mutex<Vec<Option<f64>>>>);
+    impl ComponentLayout for Elastic {
+        fn intrinsic(
+            &self,
+            _: &mut ComponentIntrinsicContext<'_>,
+        ) -> lichtung_plot::Result<Requirements> {
+            Requirements::new((12., 8.), (80., 50.), true)
+        }
+
+        fn measure(
+            &self,
+            ctx: &mut ComponentMeasureContext<'_>,
+            limits: Constraints,
+        ) -> lichtung_plot::Result<ComponentOutcome> {
+            self.0.lock().unwrap().push(limits.max_height);
+            assert_eq!(limits.max_width, Some(40.));
+            if let ComponentOutcome::Miss(miss) = ctx.measure_child(0, limits)? {
+                return Ok(ComponentOutcome::Miss(miss));
+            }
+            let height = limits.max_height.unwrap_or(20.).min(20.);
+            let child = ctx.place(0, (0., height - 8.))?;
+            ctx.finish((40., height), [child])
+        }
+    }
+
+    for (fixed, top, height, expected) in [
+        (false, 84., 20., vec![None]),
+        (false, 92., 8., vec![None, Some(8.)]),
+        (true, 92., 8., vec![Some(8.)]),
+    ] {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let flow = Element::group([red(0., 0.)?]).layout(Elastic(calls.clone()))?;
+        let page = Canvas::grid(1, 1)?
+            .theme(flat_theme()?)
+            .row_track(0, TrackSize::fixed(100.)?)?
+            .panel(0, 0, flow)?
+            .name_panel(0, 0, "flow")?
+            .panel_at(
+                red(0., 0.)?,
+                ("key", LayoutRect::pixels(0., top, 24., 120.)?),
+            )?
+            .panel_at(
+                red(0., 0.)?,
+                ("row", LayoutRect::pixels(0., 0., 24., 100.)?),
+            )?
+            .align_with(
+                AxisRef::Y,
+                ["flow", "row"],
+                AlignmentOptions::allocated(AlignmentEdges::End),
+            )?
+            .align_with(
+                AxisRef::Y,
+                ["flow", "key"],
+                AlignmentOptions::allocated(AlignmentEdges::Center),
+            )?;
+        let page = if fixed {
+            page.size(40, 220)
+        } else {
+            page.width(40)
+        };
+        let report = page.layout_report()?;
+        assert_px(report.rect(&RectRef::panel("flow"))?.height(), height);
+        assert_eq!(*calls.lock().unwrap(), expected);
+    }
+    Ok(())
+}
+
 type PlanSlot = Arc<Mutex<Option<ComponentPlan>>>;
 #[derive(Default)]
 struct ProbeLayout {

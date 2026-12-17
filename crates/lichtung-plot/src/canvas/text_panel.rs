@@ -413,28 +413,53 @@ pub(crate) fn natural_height(
     width: f64,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<f64, Error> {
+    measured_height(source, width, theme, false)
+}
+
+pub(super) fn hard_height(
+    source: PanelProseRef<'_>,
+    width: f64,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<f64, Error> {
+    measured_height(source, width, theme, true)
+}
+
+fn measured_height(
+    source: PanelProseRef<'_>,
+    width: f64,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    hard: bool,
+) -> Result<f64, Error> {
     let (title, body) = source.rows(theme, None)?;
     let lengths = theme.text_panel_lengths(
         title.as_ref().map(|row| row.style.theme.get_font_size()),
         body.style.theme.get_font_size(),
     )?;
     let available = crate::theme::composition::capacity(width, &lengths.padding.horizontal())?;
-    let title = title
+    let title_plan = title
+        .as_ref()
         .map(|row| row.measure(available))
         .transpose()
         .map_err(fit::PlanError::into_error)?;
-    let body = body
+    let body_plan = body
         .measure(available)
         .map_err(fit::PlanError::into_error)?;
     let lengths = theme.text_panel_lengths(
-        title.as_ref().map(|plan| plan.style.font_size),
-        body.style.font_size,
+        title_plan.as_ref().map(|plan| plan.style.font_size),
+        body_plan.style.font_size,
     )?;
     let mut height = lengths.padding.vertical().add_length(&lengths.gap);
-    if let Some(title) = title {
-        height = height.add_pixels(title.occupied_size().1)?;
+    let row_height = |row: &PanelRow<'_, '_>, plan: &ResolvedTextPlan| -> Result<f64, Error> {
+        if hard {
+            Ok(pixels(row.track(plan, available, 0)?.1.hard))
+        } else {
+            Ok(plan.occupied_size().1)
+        }
+    };
+    if let Some((row, plan)) = title.as_ref().zip(title_plan.as_ref()) {
+        height = height.add_pixels(row_height(row, plan)?)?;
     }
-    crate::theme::composition::hard(&height.add_pixels(body.occupied_size().1)?)
+    crate::theme::composition::hard(&height.add_pixels(row_height(&body, &body_plan)?)?)
 }
 
 pub(crate) fn standalone_measure(

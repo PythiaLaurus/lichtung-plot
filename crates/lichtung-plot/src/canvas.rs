@@ -49,7 +49,7 @@ mod placement;
 pub(crate) mod plot_rail;
 pub(crate) mod standalone_axis;
 pub(crate) use alignment::PreparedAlignment;
-pub use alignment::{AlignmentEdges, AlignmentGroup, AlignmentOptions};
+pub use alignment::{AlignmentBox, AlignmentEdges, AlignmentGroup, AlignmentOptions};
 pub(crate) use placement::Placements;
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
@@ -573,6 +573,7 @@ impl PreparedCanvasLevel<'_> {
 pub(crate) struct CanvasScope<'a, 'src> {
     pub(crate) root: &'a Root<'src>,
     pub(crate) level: Option<&'a PreparedCanvasLevel<'src>>,
+    inside_aligned_height: bool,
 }
 
 impl<'src> std::ops::Deref for CanvasScope<'_, 'src> {
@@ -584,7 +585,11 @@ impl<'src> std::ops::Deref for CanvasScope<'_, 'src> {
 
 impl<'a, 'src> CanvasScope<'a, 'src> {
     pub(crate) fn root(root: &'a Root<'src>) -> Self {
-        Self { root, level: None }
+        Self {
+            root,
+            level: None,
+            inside_aligned_height: false,
+        }
     }
 
     pub(crate) fn is_root_level(self) -> bool {
@@ -749,10 +754,17 @@ impl<'a, 'src> CanvasScope<'a, 'src> {
         }
     }
 
+    fn constrains_height(self, index: usize) -> bool {
+        self.canvas_topology()
+            .alignment_groups
+            .constrains_height(&self.canvas().placements, index)
+    }
+
     pub(crate) fn child_scope(self, index: usize) -> Option<CanvasScope<'a, 'src>> {
         self.child_level(index).map(|level| CanvasScope {
             root: self.root,
             level: Some(level),
+            inside_aligned_height: self.inside_aligned_height || self.constrains_height(index),
         })
     }
 
@@ -6700,6 +6712,7 @@ impl Canvas {
                     crate::layout::kernel::nearest_spatial_quanta(full_outer.x0)?,
                     crate::layout::kernel::nearest_spatial_quanta(canvas_layout.insets.top)?,
                 ),
+                &[],
                 root,
                 round,
                 request,
@@ -7337,7 +7350,7 @@ impl Canvas {
             }
         }
 
-        if !root.canvas_topology().alignment_groups.is_empty() {
+        if root.canvas_topology().alignment_groups.has_plot_areas() {
             let mut plans: Vec<Option<&crate::decorations::plan::MeasuredPlotPlan>> = Vec::new();
             fit::reserve(
                 &mut plans,
@@ -7528,7 +7541,13 @@ impl Canvas {
                 &scope,
                 &owner_address,
                 round,
-                self.root_size.automatic_height(),
+                // Keep the original automatic-height constraints only
+                // when that exact cached plan fits an aligned allocation.
+                self.root_size.automatic_height()
+                    && ((!root.inside_aligned_height && !root.constrains_height(index))
+                        || intrinsic
+                            .cached_natural_height(cell.width())?
+                            .is_some_and(|height| height <= cell.height())),
             )? {
                 FitOutcome::Measured(mut plan) => {
                     if !root.is_root_level() {

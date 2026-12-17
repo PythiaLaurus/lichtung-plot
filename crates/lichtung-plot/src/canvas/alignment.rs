@@ -9,7 +9,26 @@ mod lp;
 mod prepare;
 mod solve;
 
-/// Which physical edges or midpoint of the actual plot area take part in an alignment.
+/// Geometry constrained by a direct sibling alignment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AlignmentBox {
+    /// The scientific plot area after panel layout.
+    #[default]
+    PlotArea,
+    /// The box assigned to the panel's content, inside its grid span or free rectangle.
+    Allocated,
+}
+
+impl AlignmentBox {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::PlotArea => "plot-area",
+            Self::Allocated => "allocated-box",
+        }
+    }
+}
+
+/// Physical edges or midpoint of the selected alignment box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AlignmentEdges {
     /// Align both the CSS left/right edges for X or the CSS top/bottom edges for Y.
@@ -19,7 +38,7 @@ pub enum AlignmentEdges {
     Start,
     /// Align the CSS right edge for X or the CSS bottom edge for Y, independent of reversed axes.
     End,
-    /// Align the physical midpoint of the actual plot area.
+    /// Align the physical midpoint of the selected box.
     Center,
 }
 
@@ -58,12 +77,10 @@ impl AlignmentEdges {
     }
 }
 
-/// Options for one explicit Canvas plot-area alignment declaration.
-///
-/// The actual plot area is the only alignment target currently exposed;
-/// allocation boxes and text baselines are not implied by these options.
+/// Options for one explicit Canvas alignment. Defaults to both plot-area edges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct AlignmentOptions {
+    target: AlignmentBox,
     edges: AlignmentEdges,
 }
 
@@ -71,15 +88,31 @@ impl AlignmentOptions {
     /// Default both-edge plot-area alignment.
     #[must_use]
     pub const fn new() -> Self {
-        Self {
-            edges: AlignmentEdges::Both,
-        }
+        Self::both()
     }
 
     /// Select the participating physical plot-area edges or center.
     #[must_use]
     pub const fn edges(edges: AlignmentEdges) -> Self {
-        Self { edges }
+        Self {
+            target: AlignmentBox::PlotArea,
+            edges,
+        }
+    }
+
+    /// Constrain the actual allocation of filled direct panels before measuring content.
+    #[must_use]
+    pub const fn allocated(edges: AlignmentEdges) -> Self {
+        Self {
+            target: AlignmentBox::Allocated,
+            edges,
+        }
+    }
+
+    /// The geometry selected by this declaration.
+    #[must_use]
+    pub const fn get_box(&self) -> AlignmentBox {
+        self.target
     }
 
     /// Align both edges of each actual plot area.
@@ -124,7 +157,7 @@ pub struct AlignmentGroup {
 }
 
 impl AlignmentGroup {
-    /// The primary scientific axis whose plot-area geometry is aligned.
+    /// The primary axis along which geometry is aligned.
     #[must_use]
     pub const fn axis(&self) -> &AxisRef {
         &self.axis
@@ -134,6 +167,12 @@ impl AlignmentGroup {
     #[must_use]
     pub const fn options(&self) -> AlignmentOptions {
         self.options
+    }
+
+    /// The geometry selected by this declaration.
+    #[must_use]
+    pub const fn get_box(&self) -> AlignmentBox {
+        self.options.get_box()
     }
 
     /// The readback physical edges or center of this alignment declaration.
@@ -151,17 +190,45 @@ impl AlignmentGroup {
 
 #[derive(Default)]
 pub(crate) struct PreparedAlignment {
-    axes: [PreparedAlignmentConstraints; 2],
+    plot_areas: Vec<PreparedAlignmentConstraints>,
+    allocated: Vec<PreparedAlignmentConstraints>,
+}
+
+// Coupled tie breaks and membership use declaration identity, independent
+// of a free panel's current paint order.
+fn member_key(placements: &super::placement::Placements, index: usize) -> (bool, usize) {
+    placements
+        .free_order(index)
+        .map_or((false, index), |order| {
+            (true, placements.free_owners()[order].decl_id)
+        })
 }
 
 impl PreparedAlignment {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.axes.iter().all(|axis| axis.panels.is_empty())
+    pub(super) fn constrains_height(
+        &self,
+        placements: &super::placement::Placements,
+        index: usize,
+    ) -> bool {
+        self.allocated.iter().any(|axis| {
+            !axis.horizontal
+                && axis
+                    .panels
+                    .binary_search_by_key(&member_key(placements, index), |panel| {
+                        member_key(placements, panel.index)
+                    })
+                    .is_ok()
+        })
+    }
+
+    pub(crate) fn has_plot_areas(&self) -> bool {
+        !self.plot_areas.is_empty()
     }
 }
 
-#[derive(Default)]
 struct PreparedAlignmentConstraints {
+    target: AlignmentBox,
+    horizontal: bool,
     panels: Vec<PreparedAlignmentPanel>,
     left_classes: Vec<Vec<usize>>,
     right_classes: Vec<Vec<usize>>,
@@ -205,11 +272,18 @@ struct AlignmentClassCollection {
     of_position: Vec<Option<usize>>,
 }
 
+pub(super) struct AlignedSpan {
+    pub(super) index: usize,
+    pub(super) low: i64,
+    pub(super) high: i64,
+}
+
 #[derive(Clone, Copy)]
 struct AlignmentMemberMetrics {
     low: i64,
     high: i64,
     required: i64,
+    measured: i64,
     body_after: i64,
     minimum: i64,
 }
@@ -230,7 +304,21 @@ impl Canvas {
         self.placements.resolve_step(step)
     }
 
-    fn validate_alignment_plot(&self, index: usize) -> Result<(), Error> {
+    fn validate_alignment_member(&self, index: usize, target: AlignmentBox) -> Result<(), Error> {
+        if target == AlignmentBox::Allocated {
+            if self.placements.free_order(index).is_some()
+                || self
+                    .placements
+                    .slot(index)
+                    .is_some_and(|slot| slot.is_filled())
+            {
+                return Ok(());
+            }
+            let label = self.placements.owner_label(index);
+            return Err(Error::Data(
+                format!("Canvas allocated-box alignment requires a filled panel: {label}").into(),
+            ));
+        }
         let Some(plot) = self.placements.plot(index) else {
             let label = self
                 .placements
@@ -264,7 +352,7 @@ impl Canvas {
         let indices = crate::data::source::collect_source(panels.into_iter().map(|panel| {
             let panel = panel.into();
             let index = self.resolve_alignment_panel(&panel)?;
-            self.validate_alignment_plot(index)?;
+            self.validate_alignment_member(index, options.get_box())?;
             Ok(index)
         }))?;
         if indices.len() < 2 {
@@ -314,7 +402,8 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Align the selected physical plot-area edges or center of direct sibling Plots.
+    /// Align edges or centers of direct siblings. Use [`AlignmentOptions::allocated`]
+    /// for the actual panel boxes, including text and nested Canvases.
     ///
     /// Only primary `AxisRef::X` and `AxisRef::Y` are supported. `Start`
     /// means the CSS left edge for X and the CSS top edge for Y; `End` means
@@ -460,14 +549,14 @@ impl Canvas {
             for panel in group.panels() {
                 crate::operation::check()?;
                 let index = self.resolve_alignment_panel(panel)?;
-                self.validate_alignment_plot(index)?;
+                self.validate_alignment_member(index, group.get_box())?;
             }
         }
         Ok(())
     }
 
     /// Reject a grid overwrite before commit when it would remove or replace an
-    /// aligned direct plot member.
+    /// aligned direct member.
     pub(crate) fn reject_grid_overwrite_affecting_alignments(
         &self,
         row: usize,
@@ -527,47 +616,66 @@ impl Canvas {
         if !self.has_alignments() {
             return Ok(PreparedAlignment::default());
         }
-        let mut group_counts = [0usize; 2];
-        for group in self.alignments() {
-            crate::operation::check()?;
-            let axis = alignment_axis_index(&group.axis)?;
-            group_counts[axis] = group_counts[axis]
-                .checked_add(1)
-                .ok_or_else(|| Error::Render("Canvas alignment group count overflowed".into()))?;
-        }
-        let mut raw: [Vec<DeclaredAlignmentBinding>; 2] = Default::default();
-        crate::layout::fit::reserve(&mut raw[0], group_counts[0], "Canvas x alignment groups")?;
-        crate::layout::fit::reserve(&mut raw[1], group_counts[1], "Canvas y alignment groups")?;
-        for group in self.alignments() {
-            let axis = alignment_axis_index(&group.axis)?;
-            let mut indices = alignment_vec(group.panels.len(), "Canvas alignment group")?;
-            for panel in group.panels() {
-                crate::operation::check()?;
-                let index = self.resolve_alignment_panel(panel)?;
-                if !matches!(
-                    slots.get(index).and_then(Option::as_ref),
-                    Some(crate::orchestrator::root::CanvasAnchor::Plot(_))
-                ) {
-                    let label = self
-                        .placements
-                        .owner_label_prefixed(&PanelPath::root(), index);
-                    return Err(Error::Data(
-                        format!("Canvas alignment panel {label} is not an actual Plot").into(),
-                    ));
-                }
-                indices.push(index);
-            }
-            raw[axis].push(DeclaredAlignmentBinding {
-                edges: group.options.edges,
-                indices,
-            });
-        }
         let mut prepared = PreparedAlignment::default();
-        for (axis, groups) in raw.iter().enumerate() {
-            if groups.is_empty() {
-                continue;
+        for (target, axes) in [
+            (AlignmentBox::PlotArea, &mut prepared.plot_areas),
+            (AlignmentBox::Allocated, &mut prepared.allocated),
+        ] {
+            let groups = || {
+                self.alignments()
+                    .iter()
+                    .filter(|group| group.get_box() == target)
+            };
+            let mut counts = [0usize; 2];
+            for group in groups() {
+                crate::operation::check()?;
+                counts[alignment_axis_index(&group.axis)?] += 1;
             }
-            prepared.axes[axis] = prepare::prepare_alignment_axis(groups, axis == 0)?;
+            crate::layout::fit::reserve(
+                axes,
+                counts.iter().filter(|&&n| n != 0).count(),
+                "Canvas alignment axes",
+            )?;
+            let mut raw = [
+                alignment_vec(counts[0], "Canvas x alignment groups")?,
+                alignment_vec(counts[1], "Canvas y alignment groups")?,
+            ];
+            for group in groups() {
+                let axis = alignment_axis_index(&group.axis)?;
+                let mut indices = alignment_vec(group.panels.len(), "Canvas alignment group")?;
+                for panel in group.panels() {
+                    crate::operation::check()?;
+                    let index = self.resolve_alignment_panel(panel)?;
+                    if target == AlignmentBox::PlotArea
+                        && !matches!(
+                            slots.get(index).and_then(Option::as_ref),
+                            Some(crate::orchestrator::root::CanvasAnchor::Plot(_))
+                        )
+                    {
+                        let label = self
+                            .placements
+                            .owner_label_prefixed(&PanelPath::root(), index);
+                        return Err(Error::Data(
+                            format!("Canvas alignment panel {label} is not an actual Plot").into(),
+                        ));
+                    }
+                    indices.push(index);
+                }
+                raw[axis].push(DeclaredAlignmentBinding {
+                    edges: group.edges(),
+                    indices,
+                });
+            }
+            for (axis, groups) in raw.iter().enumerate() {
+                if !groups.is_empty() {
+                    axes.push(prepare::prepare_alignment_axis(
+                        groups,
+                        axis == 0,
+                        target,
+                        &self.placements,
+                    )?);
+                }
+            }
         }
         Ok(prepared)
     }
