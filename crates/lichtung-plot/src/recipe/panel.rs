@@ -1,6 +1,9 @@
 //! Explicit substitutions into a Full Plot's existing binding graph.
 use crate::{
-    data::{DataRole, PanelColumn, PanelData, PanelInputs, PanelRole, RawKey, VectorSource},
+    data::{
+        AxisValueType, DataRole, PanelColumn, PanelData, PanelInputs, PanelRole, RawKey,
+        VectorSource,
+    },
     plots::PlotKind,
     Plot, Result,
 };
@@ -143,7 +146,22 @@ impl PanelRecipe {
                 for selector in requirement.selectors() {
                     object = object.select(selector)?.value;
                 }
-                match (object.column()?, requirement.value_type()) {
+                let column = object.column()?;
+                if let Some(expected) = requirement.temporal_type() {
+                    // Explicit Data selections can also supply exact raw
+                    // keys, checked individually by the Plot's key decoder.
+                    return match (column, expected, role) {
+                        (Column::Date(_), AxisValueType::Date, _)
+                        | (Column::Instant(_), AxisValueType::Instant, _)
+                        | (Column::Duration(_), AxisValueType::Duration, _)
+                        | (Column::Category(_), _, PanelRole::Data) => Ok(()),
+                        _ => Err(invalid(format!(
+                            "panel field {:?} cannot supply {expected:?}",
+                            column.name()
+                        ))),
+                    };
+                }
+                match (column, requirement.value_type()) {
                     (Column::Numeric(_), Type::Numeric)
                     | (Column::Category(_), Type::Category | Type::EstimateStatus)
                     | (Column::Boolean(_), Type::Boolean)
@@ -165,7 +183,7 @@ impl PanelRecipe {
         inputs.panel_only = true;
         for (name, role) in &self.bindings {
             inputs = if let Some(position) = role.positional() {
-                inputs.bind(name.as_str(), panel.numeric(position)?)?
+                inputs.bind(name.as_str(), panel.column(position.into())?.0)?
             } else {
                 inputs.bind(name.as_str(), PanelTable(panel))?
             };
@@ -208,6 +226,12 @@ fn check_selection(role: PanelRole, requirement: &BindingRequirement) -> Result<
     Ok(())
 }
 
+impl BindingInput for &PanelColumn {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::panel_column(self))
+    }
+}
+
 struct PanelTable<'a>(&'a PanelData);
 
 impl BindingInput for PanelTable<'_> {
@@ -239,6 +263,9 @@ impl Column {
     pub(super) fn panel_source(&self) -> Result<(&VectorSource, RawKey)> {
         let (source, field) = match self {
             Self::Numeric(v) => (v.vector_source(), v.field_key()),
+            Self::Date(v) => (v.vector_source(), v.field_key()),
+            Self::Instant(v) => (v.vector_source(), v.field_key()),
+            Self::Duration(v) => (v.vector_source(), v.field_key()),
             Self::Category(v) => (v.vector_source(), v.field_key()),
             Self::Boolean(v) => (v.vector_source(), v.field_key()),
             Self::Integer(v) => (v.vector_source(), v.field_key()),

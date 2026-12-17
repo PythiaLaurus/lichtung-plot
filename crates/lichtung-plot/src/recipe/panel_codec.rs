@@ -8,9 +8,9 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
 use crate::{
     builder::recipe::Blueprint as PlotBlueprint,
     data::{
-        original_role_accepts, DataRole, DataSelector, GeneratedColumns, IntoPanelDraw,
-        PanelColumn, PanelColumnKind as Kind, PanelDraw, PanelInputs, PanelRole, RawKey,
-        ORIGINAL_PANEL_ROLES,
+        original_role_accepts, AxisValues, DataRole, DataSelector, DurationUnit, GeneratedColumns,
+        IntoPanelDraw, PanelColumn, PanelColumnKind as Kind, PanelDraw, PanelInputs, PanelRole,
+        RawKey, ORIGINAL_PANEL_ROLES,
     },
     NumericValues, Result,
 };
@@ -21,6 +21,7 @@ use super::{
     collection::CategoryRequest,
     declaration::{Group, Inputs},
     keys::{selector_shape, SELECTOR_FIELDS},
+    plot_input::{read_duration_unit, resolve_axis, DURATION_UNITS},
     resolve::{DataReference, Resolver},
     schema::{self as grammar, Schema},
     source::{item_value, BINDING_REFERENCE_FIELDS},
@@ -387,12 +388,16 @@ fn check_assets(plot: &Item) -> Result<()> {
     Ok(())
 }
 
-choice!(Kind {Numeric=>"numeric", Category=>"category", Boolean=>"boolean", Id=>"id"});
+choice!(Kind {
+    Numeric=>"numeric", Category=>"category", Boolean=>"boolean", Id=>"id",
+    Date=>"date", Instant=>"instant", Duration=>"duration"
+});
 
 const WIDE_ROLES: [DataRole; 2] = [DataRole::Y, DataRole::Value];
 
 const FIELD: &[grammar::Field] = &[
     grammar::mandatory::<Kind>("kind"),
+    grammar::custom("duration_unit", false, |_| grammar::choices(DURATION_UNITS)),
     grammar::custom("alias", false, |_| json!({"type":"string","pattern":r"\S"})),
     grammar::optional::<String>("role"),
     grammar::mandatory::<RawKey>("key"),
@@ -423,7 +428,15 @@ fn fields_schema(ctx: &mut Schema, attached: bool) -> serde_json::Value {
         named
     } else {
         let mut alternatives = vec![named];
-        for kind in [Kind::Numeric, Kind::Category, Kind::Boolean, Kind::Id] {
+        for kind in [
+            Kind::Numeric,
+            Kind::Category,
+            Kind::Boolean,
+            Kind::Id,
+            Kind::Date,
+            Kind::Instant,
+            Kind::Duration,
+        ] {
             if !kind.roles().is_empty() {
                 alternatives.push(kind.role_schema());
             }
@@ -431,6 +444,13 @@ fn fields_schema(ctx: &mut Schema, attached: bool) -> serde_json::Value {
         grammar::one_of(alternatives)
     };
     let mut record = grammar::with(grammar::group(ctx, FIELD), target);
+    record = grammar::with(
+        record,
+        json!({
+            "if":{"required":["duration_unit"]},
+            "then":{"properties":{"kind":{"const":"duration"}}}
+        }),
+    );
     if attached {
         record = grammar::with(record, grammar::forbidden(&["column_identity"]));
     } else {
@@ -488,6 +508,7 @@ enum Supply {
     Wide(Box<BindingRequirement>, GeneratedColumns),
     Positions,
     Numeric(Box<BindingRequirement>),
+    Temporal(Box<BindingRequirement>, String, DurationUnit),
     Category(CategoryRequest),
     Boolean(Box<BindingRequirement>),
     Id(Box<BindingRequirement>),
@@ -558,6 +579,12 @@ fn read_fields(
 
 impl Supply {
     fn read(group: &mut Group<'_, '_>, kind: Kind, selector: &DataSelector) -> Result<Self> {
+        let name = group
+            .fields
+            .get("kind")
+            .and_then(Item::as_str)
+            .expect("validated scalar kind");
+        let unit = read_duration_unit(group.fields, "duration_unit", name)?;
         if let Some(identity) = group.fields.get("column_identity") {
             if kind != Kind::Numeric
                 || !matches!(selector, DataSelector::Role(role) if WIDE_ROLES.contains(role))
@@ -587,6 +614,11 @@ impl Supply {
             Kind::Numeric => Self::Numeric(Box::new(
                 group.required("values", BindingValueType::Numeric)?,
             )),
+            Kind::Date | Kind::Instant | Kind::Duration => Self::Temporal(
+                Box::new(group.panel_field("values", BindingValueType::Key)?),
+                name.to_owned(),
+                unit,
+            ),
             Kind::Boolean => Self::Boolean(Box::new(
                 group.panel_field("values", BindingValueType::Boolean)?,
             )),
@@ -618,6 +650,14 @@ impl Scalar {
                 let v = request.panel_values(resolver)?;
                 let name = v.original_name().to_owned();
                 PanelColumn::Category(v.with_field_key(key, name))
+            }
+            Supply::Temporal(binding, kind, unit) => {
+                match resolve_axis(binding, kind, *unit, resolver)? {
+                    AxisValues::Date(v) => PanelColumn::Date(v.with_field_key(key)),
+                    AxisValues::Instant(v) => PanelColumn::Instant(v.with_field_key(key)),
+                    AxisValues::Duration(v) => PanelColumn::Duration(v.with_field_key(key)),
+                    _ => unreachable!("temporal declaration"),
+                }
             }
             Supply::Boolean(binding) => {
                 let v = binding.boolean(resolver)?;
@@ -679,6 +719,22 @@ fn capture_fields<'a>(
                 ctx.category(v, role, &path)?,
             ),
             PanelColumn::Boolean(v) => (Kind::Boolean, v.name(), ctx.boolean(v, role, &path)?),
+            PanelColumn::Date(v) => (Kind::Date, v.name(), ctx.temporal_dates(v, role, &path)?),
+            PanelColumn::Instant(v) => (
+                Kind::Instant,
+                v.name(),
+                ctx.temporal_instants(v, role, &path)?,
+            ),
+            PanelColumn::Duration(v) => {
+                if v.unit() != DurationUnit::Nanosecond {
+                    field.insert("duration_unit", v.unit().as_str().into());
+                }
+                (
+                    Kind::Duration,
+                    v.name(),
+                    ctx.temporal_durations(v, role, &path)?,
+                )
+            }
             PanelColumn::Id(v) => (Kind::Id, v.name(), ctx.integer(v, role, &path)?),
         };
         field.insert("kind", kind.encode());

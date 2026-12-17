@@ -1111,31 +1111,9 @@ impl AxisValues {
                 }
                 Self::Keys(super::RawKeyValues::nullable(values.name(), out)?)
             }
-            Self::Date(values) => {
-                let mut out = Vec::with_capacity(values.len().saturating_mul(copies));
-                for value in values.iter() {
-                    out.extend(std::iter::repeat_n(value, copies));
-                }
-                Self::Date(super::DateValues::nullable(values.name(), out)?)
-            }
-            Self::Instant(values) => {
-                let mut out = Vec::with_capacity(values.len().saturating_mul(copies));
-                for value in values.iter() {
-                    out.extend(std::iter::repeat_n(value.cloned(), copies));
-                }
-                Self::Instant(super::TimeValues::nullable(values.name(), out)?)
-            }
-            Self::Duration(values) => {
-                let mut out = Vec::with_capacity(values.len().saturating_mul(copies));
-                for value in values.iter() {
-                    out.extend(std::iter::repeat_n(value, copies));
-                }
-                Self::Duration(super::DurationValues::nullable(
-                    values.name(),
-                    values.unit(),
-                    out,
-                )?)
-            }
+            Self::Date(values) => Self::Date(values.repeat_rows(copies)?),
+            Self::Instant(values) => Self::Instant(values.repeat_rows(copies)?),
+            Self::Duration(values) => Self::Duration(values.repeat_rows(copies)?),
         })
     }
 }
@@ -1150,21 +1128,9 @@ impl CapturedValue for AxisValues {
             Self::Numeric(values) => Self::Numeric(values.row_scoped()),
             Self::Category(values) => Self::Category(values.row_scoped()),
             Self::Keys(values) => Self::Keys(values.row_scoped()),
-            Self::Date(values) => {
-                let mut source = values.vector_source().clone();
-                source.mark_rows();
-                Self::Date(values.with_source(source))
-            }
-            Self::Instant(values) => {
-                let mut source = values.vector_source().clone();
-                source.mark_rows();
-                Self::Instant(values.with_source(source))
-            }
-            Self::Duration(values) => {
-                let mut source = values.vector_source().clone();
-                source.mark_rows();
-                Self::Duration(values.with_source(source))
-            }
+            Self::Date(values) => Self::Date(values.row_scoped()),
+            Self::Instant(values) => Self::Instant(values.row_scoped()),
+            Self::Duration(values) => Self::Duration(values.row_scoped()),
         }
     }
 
@@ -1178,33 +1144,9 @@ impl CapturedValue for AxisValues {
             Self::Numeric(values) => Self::Numeric(values.retain(source, copies, field)?),
             Self::Category(values) => Self::Category(values.retain(source, copies, field)?),
             Self::Keys(values) => Self::Keys(values.retain(source, copies, field)?),
-            Self::Date(values) => {
-                let len = values.len();
-                let vs = VectorSource::repeated(source, copies, len)?.with_original_validity(
-                    len,
-                    values.has_nulls(),
-                    |slot| values.is_valid(slot) == Some(true),
-                )?;
-                Self::Date(values.with_source(vs))
-            }
-            Self::Instant(values) => {
-                let len = values.len();
-                let vs = VectorSource::repeated(source, copies, len)?.with_original_validity(
-                    len,
-                    values.has_nulls(),
-                    |slot| values.is_valid(slot) == Some(true),
-                )?;
-                Self::Instant(values.with_source(vs))
-            }
-            Self::Duration(values) => {
-                let len = values.len();
-                let vs = VectorSource::repeated(source, copies, len)?.with_original_validity(
-                    len,
-                    values.has_nulls(),
-                    |slot| values.is_valid(slot) == Some(true),
-                )?;
-                Self::Duration(values.with_source(vs))
-            }
+            Self::Date(values) => Self::Date(values.retain(source, copies, field)?),
+            Self::Instant(values) => Self::Instant(values.retain(source, copies, field)?),
+            Self::Duration(values) => Self::Duration(values.retain(source, copies, field)?),
         })
     }
 }

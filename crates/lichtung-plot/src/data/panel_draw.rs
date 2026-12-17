@@ -34,9 +34,9 @@ impl<I: IntoIterator<Item = NumericValues>> IntoPanelInputs for I {
 /// Explicit source for one named binding of a panel recipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelRole {
-    /// The panel's numeric horizontal variable.
+    /// The panel's numeric or temporal horizontal variable.
     X,
-    /// The panel's numeric vertical variable.
+    /// The panel's numeric or temporal vertical variable.
     Y,
     /// The panel's numeric univariate variable.
     Value,

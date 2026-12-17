@@ -962,8 +962,8 @@ Unused registry values need not be converted.
 
 For an inner Full Plot, `PanelDraw::recipe(&recipe).bind("data", PanelRole::Data)?`
 snapshots the declaration and maps that logical binding to the immutable
-panel projection. `X`, `Y` and `Value` supply the corresponding explicit
-numeric roles as vectors. `Data` selects declared fields by original key
+panel projection. `X` and `Y` supply the corresponding numeric or exact
+temporal axis vectors; `Value` supplies a numeric vector. `Data` selects declared fields by original key
 or position in the ordered projection, never by a local alias or display
 label. Only explicit selections ending in a vector are admitted; there is
 no dynamic discovery or access to the parent table. Reference chains may
@@ -1646,10 +1646,13 @@ crossings and original-key edits. Never serialize generated child data.
 `inputs` declares the common observation projection. It may be empty;
 the dimensions determine its length. `source_rows` binds exact observation
 identities. Its `fields` and the separate `draw.fields` arrays bind each
-`numeric`, `category`, `boolean` or `id` column by `values`, with a stable
+`numeric`, `category`, `boolean`, `id`, `date`, `instant` or `duration` column by `values`, with a stable
 original `key` and a local `alias`. The common inputs also accept a compatible
 `role` instead of an alias. For example `faceted.map.draw.fields[0].values`
 may select a replacement measurement without changing its inner Plot key.
+Temporal fields accept original roles `x` and `y` and use the same exact
+keys as the corresponding Plot axes. Only `kind="duration"` accepts
+`duration_unit` (default `ns`), using the Plot elapsed-unit vocabulary.
 
 When converting a wide row split, the primary numeric `y` or `value` entry
 in `inputs.fields` carries the original `column_identity` policy and an

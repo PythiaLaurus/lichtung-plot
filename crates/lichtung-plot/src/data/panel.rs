@@ -6,9 +6,10 @@ use super::{
     binding::distinct_slots,
     select_value,
     source::{collect_source, source_arc},
-    DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload, DataRole, DataRoleInfo,
-    DataSelector, DataSourceRef, DataValue, DataValueType, InstanceId, IntegerValues, KeyValues,
-    RawKey, SourceRows, VectorSource,
+    AxisValues, CapturedValue, DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload,
+    DataRole, DataRoleInfo, DataSelector, DataSourceRef, DataValue, DataValueType, DateValues,
+    DurationValues, InstanceId, IntegerValues, KeyValues, RawKey, SourceRows, TimeValues,
+    VectorSource,
 };
 use crate::{
     errors::{Diagnostic, DiagnosticKind, OperationPhase},
@@ -65,6 +66,9 @@ impl PanelRows {
 #[derive(Debug, Clone)]
 pub(crate) enum Column {
     Numeric(NumericValues),
+    Date(DateValues),
+    Instant(TimeValues),
+    Duration(DurationValues),
     Category(CategoryValues),
     Boolean(BooleanValues),
     Id(IntegerValues),
@@ -74,23 +78,28 @@ pub(crate) enum Column {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PanelColumnKind {
     Numeric,
+    Date,
+    Instant,
+    Duration,
     Category,
     Boolean,
     Id,
 }
 
+const AXIS_KINDS: &[PanelColumnKind] = &[
+    PanelColumnKind::Numeric,
+    PanelColumnKind::Category,
+    PanelColumnKind::Date,
+    PanelColumnKind::Instant,
+    PanelColumnKind::Duration,
+];
+
 /// Unique admission list for original plot roles projected into a panel.
 /// Roles outside this table (facet keys, independent geometry, statuses and
 /// unrelated plot configuration) are not panel observation columns.
 pub(crate) const ORIGINAL_PANEL_ROLES: &[(DataRole, &[PanelColumnKind])] = &[
-    (
-        DataRole::X,
-        &[PanelColumnKind::Numeric, PanelColumnKind::Category],
-    ),
-    (
-        DataRole::Y,
-        &[PanelColumnKind::Numeric, PanelColumnKind::Category],
-    ),
+    (DataRole::X, AXIS_KINDS),
+    (DataRole::Y, AXIS_KINDS),
     (DataRole::Value, &[PanelColumnKind::Numeric]),
     (DataRole::Samples, &[PanelColumnKind::Numeric]),
     (DataRole::Estimate, &[PanelColumnKind::Numeric]),
@@ -174,9 +183,27 @@ impl PanelField {
 }
 
 impl Column {
+    pub(crate) fn axis(values: AxisValues) -> Result<Self> {
+        Ok(match values {
+            AxisValues::Numeric(v) => Self::Numeric(v),
+            AxisValues::Category(v) => Self::Category(v),
+            AxisValues::Date(v) => Self::Date(v),
+            AxisValues::Instant(v) => Self::Instant(v),
+            AxisValues::Duration(v) => Self::Duration(v),
+            AxisValues::Keys(_) => {
+                return Err(Error::Data(
+                    "panel axis requires numeric, categorical or temporal values".into(),
+                ))
+            }
+        })
+    }
+
     fn source(&self) -> &VectorSource {
         match self {
             Self::Numeric(v) => v.vector_source(),
+            Self::Date(v) => v.vector_source(),
+            Self::Instant(v) => v.vector_source(),
+            Self::Duration(v) => v.vector_source(),
             Self::Category(v) => v.vector_source(),
             Self::Boolean(v) => v.vector_source(),
             Self::Id(v) => v.vector_source(),
@@ -186,6 +213,9 @@ impl Column {
     fn len(&self) -> usize {
         match self {
             Self::Numeric(v) => v.len(),
+            Self::Date(v) => v.len(),
+            Self::Instant(v) => v.len(),
+            Self::Duration(v) => v.len(),
             Self::Category(v) => v.len(),
             Self::Boolean(v) => v.len(),
             Self::Id(v) => v.len(),
@@ -195,6 +225,9 @@ impl Column {
     pub(crate) const fn kind(&self) -> PanelColumnKind {
         match self {
             Self::Numeric(_) => PanelColumnKind::Numeric,
+            Self::Date(_) => PanelColumnKind::Date,
+            Self::Instant(_) => PanelColumnKind::Instant,
+            Self::Duration(_) => PanelColumnKind::Duration,
             Self::Category(_) => PanelColumnKind::Category,
             Self::Boolean(_) => PanelColumnKind::Boolean,
             Self::Id(_) => PanelColumnKind::Id,
@@ -204,6 +237,9 @@ impl Column {
     pub(crate) fn key(&self) -> RawKey {
         let (field, name) = match self {
             Self::Numeric(v) => (v.field_key(), v.name()),
+            Self::Date(v) => (v.field_key(), v.name()),
+            Self::Instant(v) => (v.field_key(), v.name()),
+            Self::Duration(v) => (v.field_key(), v.name()),
             Self::Category(v) => (v.field_key(), v.original_name()),
             Self::Boolean(v) => (v.field_key(), v.name()),
             Self::Id(v) => (v.field_key(), v.name()),
@@ -228,6 +264,9 @@ impl Column {
                 selected.bind_panel(rows);
                 Self::Boolean(selected)
             }
+            Self::Date(v) => Self::Date(v.project(indices, rows)?),
+            Self::Instant(v) => Self::Instant(v.project(indices, rows)?),
+            Self::Duration(v) => Self::Duration(v.project(indices, rows)?),
             Self::Id(v) => Self::Id(v.project(indices, rows)?),
         })
     }
@@ -317,6 +356,12 @@ impl PanelInputs {
     /// Bind a numeric alias or an original numeric plot role.
     pub fn numeric(self, key: impl Into<DataSelector>, values: NumericValues) -> Result<Self> {
         self.bind(key.into(), Column::Numeric(values))
+    }
+
+    /// Adopt a native axis field selected by a panel constructor.
+    #[doc(hidden)]
+    pub fn axis(self, key: impl Into<DataSelector>, values: AxisValues) -> Result<Self> {
+        self.bind(key.into(), Column::axis(values)?)
     }
 
     /// Bind a categorical alias or an original categorical plot role.
@@ -449,12 +494,7 @@ impl PanelInputs {
             let alias = binding
                 .alias
                 .ok_or_else(|| Error::Data("draw field requires a name".into()))?;
-            draw = match binding.column {
-                Column::Numeric(v) => draw.numeric(alias, v),
-                Column::Category(v) => draw.category(alias, v),
-                Column::Boolean(v) => draw.boolean(alias, v),
-                Column::Id(v) => draw.id(alias, v),
-            };
+            draw.attach(DataSelector::Named(alias), binding.column);
         }
         Ok(draw)
     }
@@ -515,6 +555,7 @@ impl PanelInputs {
         self.columns().map(|(_, column)| {
             let kind = match column {
                 Column::Numeric(_) => Type::Numeric,
+                Column::Date(_) | Column::Instant(_) | Column::Duration(_) => Type::Key,
                 Column::Category(_) => Type::Category,
                 Column::Boolean(_) => Type::Boolean,
                 Column::Id(_) => Type::RecordId,
@@ -560,6 +601,9 @@ impl PanelInputs {
             );
             Ok(match column {
                 Column::Numeric(v) => Column::Numeric(v.clone().with_source(source)?),
+                Column::Date(v) => Column::Date(v.clone().retain(source, 1, None)?),
+                Column::Instant(v) => Column::Instant(v.clone().retain(source, 1, None)?),
+                Column::Duration(v) => Column::Duration(v.clone().retain(source, 1, None)?),
                 Column::Category(v) => Column::Category(v.clone().with_source(source)?),
                 Column::Boolean(v) => Column::Boolean(v.clone().with_source(source)?),
                 Column::Id(v) => Column::Id(v.clone().with_source(source)?),
@@ -578,6 +622,9 @@ impl PanelInputs {
             let column = project(index, &b.column)?;
             let payload = match &column {
                 Column::Numeric(v) => DataPayload::Numeric(v.clone()),
+                Column::Date(v) => DataPayload::Date(v.clone()),
+                Column::Instant(v) => DataPayload::Instant(v.clone()),
+                Column::Duration(v) => DataPayload::Duration(v.clone()),
                 Column::Category(v) => match v.key_values() {
                     KeyValues::Strings(values) => DataPayload::Category(values),
                     KeyValues::Raw(values) => DataPayload::RawKeys(values),
@@ -697,7 +744,7 @@ impl PanelData {
         select_value(&self.values, selector.into()).map_err(|e| at_panel(e, &self.path))
     }
 
-    fn column(&self, selector: DataSelector) -> Result<(&Column, &DataValue)> {
+    pub(crate) fn column(&self, selector: DataSelector) -> Result<(&Column, &DataValue)> {
         let value = self.values(selector)?;
         let index = self
             .values
@@ -747,11 +794,11 @@ impl PanelData {
         }
     }
 
-    /// Read the bound horizontal variable.
+    /// Read a numeric horizontal variable. For temporal axes use `values(DataRole::X)?.axis()?`.
     pub fn x(&self) -> Result<NumericValues> {
         self.numeric(DataRole::X)
     }
-    /// Read the bound vertical variable.
+    /// Read a numeric vertical variable. For temporal axes use `values(DataRole::Y)?.axis()?`.
     pub fn y(&self) -> Result<NumericValues> {
         self.numeric(DataRole::Y)
     }

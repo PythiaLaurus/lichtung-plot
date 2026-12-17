@@ -653,6 +653,7 @@ macro_rules! temporal_column {
             name: std::sync::Arc<str>,
             values: std::sync::Arc<[Option<$element>]>,
             source: super::binding::VectorSource,
+            field: Option<std::sync::Arc<super::RawKey>>,
             $($extra: $extra_type,)*
         }
 
@@ -675,7 +676,10 @@ macro_rules! temporal_column {
                 let values = super::source::collect_source(values.into_iter().map(Ok))?;
                 Ok(Self {
                     name: std::sync::Arc::from(name.into()),
-                    source: super::binding::VectorSource::direct(values.len()),
+                    source: super::binding::VectorSource::direct_nullable(
+                        values.len(), values.iter().any(Option::is_none),
+                    ),
+                    field: None,
                     values: values.into(),
                     $($extra,)*
                 })
@@ -709,8 +713,38 @@ macro_rules! temporal_column {
                 self.values.get(index).map(Option::is_some)
             }
 
-            pub(crate) fn with_source(mut self, source: super::binding::VectorSource) -> Self {
-                self.source = source;
+            /// Original aligned observation slot for a projected panel member.
+            pub fn row_slot(&self, index: usize) -> Option<usize> {
+                self.source.panel()?.slots.get(index).copied()
+            }
+
+            /// Original column slot before row expansion and panel selection.
+            #[doc(hidden)]
+            pub fn source_slot(&self, index: usize) -> Option<usize> {
+                (index < self.len()).then(|| self.source.slot(index))
+            }
+
+            pub(super) fn project(&self, indices: &[usize], rows: &std::sync::Arc<super::PanelRows>) -> Result<Self> {
+                let values = super::source::collect_source(
+                    indices.iter().map(|&i| Ok(self.values[i].clone())),
+                )?;
+                let mut source = self.source.select(indices)?;
+                source.bind_panel(rows);
+                Ok(Self { values: values.into(), source, ..self.clone() })
+            }
+
+            pub(crate) fn field_key(&self) -> Option<&super::RawKey> {
+                self.field.as_deref()
+            }
+
+            pub(crate) fn with_field_key(mut self, key: super::RawKey) -> Self {
+                self.field = Some(std::sync::Arc::new(key));
+                self
+            }
+
+            pub(crate) fn with_key_source(mut self, keys: &crate::CategoryValues) -> Self {
+                self.source = keys.vector_source().clone();
+                self.field = keys.field_key().cloned().map(std::sync::Arc::new);
                 self
             }
 
@@ -720,6 +754,35 @@ macro_rules! temporal_column {
 
             pub(crate) fn has_nulls(&self) -> bool {
                 self.values.iter().any(Option::is_none)
+            }
+        }
+
+        impl super::CapturedValue for $name {
+            fn len(&self) -> usize { self.len() }
+
+            fn row_scoped(mut self) -> Self {
+                self.source.mark_rows();
+                self
+            }
+
+            fn retain(
+                mut self, source: super::DataSourceInfo, copies: usize,
+                field: Option<(super::RawKey, String)>,
+            ) -> Result<Self> {
+                self.source = super::VectorSource::repeated(source, copies, self.len())?
+                    .with_original_validity(self.len(), self.has_nulls(), |slot| self.values[slot].is_some())?;
+                if let Some((key, name)) = field {
+                    self.field = Some(std::sync::Arc::new(key));
+                    self.name = name.into();
+                }
+                Ok(self)
+            }
+
+            fn repeat_rows(mut self, copies: usize) -> Result<Self> {
+                if copies == 1 { return Ok(self.row_scoped()); }
+                let source = self.get_source().clone();
+                self.values = super::binding::repeat_source_values(&self.values, copies)?;
+                self.retain(source, copies, None)
             }
         }
         impl PartialEq for $name {

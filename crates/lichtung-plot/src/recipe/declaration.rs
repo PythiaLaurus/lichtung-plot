@@ -2,7 +2,10 @@
 
 use toml_edit::{Item, TableLike};
 
-use crate::{data::BindingSelector, Result};
+use crate::{
+    data::{AxisValueType, BindingSelector},
+    Result,
+};
 
 use super::{
     codec::{invalid, table},
@@ -98,6 +101,7 @@ pub struct BindingRequirement {
     pub(crate) role: String,
     pub(crate) reference: DataReference,
     pub(crate) value_type: BindingValueType,
+    temporal_type: Option<AxisValueType>,
     pub(crate) shape: Vec<String>,
     pub(super) upstream: Vec<(String, BindingSelector)>,
 }
@@ -134,6 +138,12 @@ impl BindingRequirement {
     pub const fn value_type(&self) -> BindingValueType {
         self.value_type
     }
+    /// The declared temporal interpretation of a key vector, including
+    /// when the panel has no present observations to inspect.
+    #[doc(hidden)]
+    pub const fn temporal_type(&self) -> Option<AxisValueType> {
+        self.temporal_type
+    }
     /// Named, shared dimensions, without old observation counts.
     pub fn shape(&self) -> &[String] {
         &self.shape
@@ -164,6 +174,7 @@ impl BindingRequirement {
             role,
             reference,
             value_type,
+            temporal_type: None,
             shape: Vec::new(),
             upstream: Vec::new(),
         })
@@ -194,6 +205,7 @@ impl BindingRequirement {
             role,
             reference,
             value_type: BindingValueType::Rgba8,
+            temporal_type: None,
             shape: vec![
                 format!("{owner}.rows"),
                 format!("{owner}.columns"),
@@ -395,6 +407,30 @@ impl<'a, 'r> Group<'a, 'r> {
             .ok_or_else(|| invalid(format!("{}.{} is required", self.path, key)))
     }
 
+    // Key bindings also serve IDs, splits and selectors. Only the explicit
+    // axis declaration or panel field kind supplies a temporal interpretation.
+    fn temporal_type(
+        &self,
+        key: &str,
+        value_type: BindingValueType,
+        panel: bool,
+    ) -> Option<AxisValueType> {
+        if value_type != BindingValueType::Key {
+            return None;
+        }
+        let kind = if panel {
+            self.fields.get("kind")
+        } else {
+            self.fields.get(&format!("{key}_type"))
+        };
+        match kind?.as_str()? {
+            "date" => Some(AxisValueType::Date),
+            "instant" => Some(AxisValueType::Instant),
+            "duration" => Some(AxisValueType::Duration),
+            _ => None,
+        }
+    }
+
     fn optional_scoped(
         &mut self,
         key: &str,
@@ -479,6 +515,7 @@ impl<'a, 'r> Group<'a, 'r> {
             role,
             reference,
             value_type,
+            temporal_type: self.temporal_type(key, value_type, panel),
             shape,
             upstream: Vec::new(),
         };

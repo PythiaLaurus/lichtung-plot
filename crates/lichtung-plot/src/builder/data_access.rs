@@ -111,7 +111,9 @@ impl PlotDescription {
             DataColumn::Numeric(v) => v.vector_source().panel(),
             DataColumn::Category(v) => v.vector_source().panel(),
             DataColumn::Boolean(v) => v.vector_source().panel(),
-            DataColumn::Date(_) | DataColumn::Instant(_) | DataColumn::Duration(_) => None,
+            DataColumn::Date(v) => v.vector_source().panel(),
+            DataColumn::Instant(v) => v.vector_source().panel(),
+            DataColumn::Duration(v) => v.vector_source().panel(),
         });
         let statuses = self
             .payload
@@ -1102,6 +1104,9 @@ impl<'a> RoleInventory<'a> {
             };
             let column = match value.value() {
                 DataPayload::Numeric(v) => PanelColumn::Numeric(v.clone()),
+                DataPayload::Date(v) => PanelColumn::Date(v.clone()),
+                DataPayload::Instant(v) => PanelColumn::Instant(v.clone()),
+                DataPayload::Duration(v) => PanelColumn::Duration(v.clone()),
                 DataPayload::Category(v) => PanelColumn::Category(v.clone()),
                 DataPayload::Boolean(v) => PanelColumn::Boolean(v.clone()),
                 DataPayload::RawKeys(v) => PanelColumn::Category(category_from_raw_keys(v)?),

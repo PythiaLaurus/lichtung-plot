@@ -1157,9 +1157,7 @@ pub(crate) fn resolve_axis(
                 }
             }
             let values = crate::data::DateValues::nullable(name, out)?;
-            Ok(AxisValues::Date(
-                values.with_source(category.vector_source().clone()),
-            ))
+            Ok(AxisValues::Date(values.with_key_source(&category)))
         }
         "instant" => {
             let category = role.key_category(resolver)?;
@@ -1173,9 +1171,7 @@ pub(crate) fn resolve_axis(
                 }
             }
             let values = crate::data::TimeValues::nullable(name, out)?;
-            Ok(AxisValues::Instant(
-                values.with_source(category.vector_source().clone()),
-            ))
+            Ok(AxisValues::Instant(values.with_key_source(&category)))
         }
         "duration" => {
             let category = role.key_category(resolver)?;
@@ -1189,9 +1185,7 @@ pub(crate) fn resolve_axis(
                 }
             }
             let values = crate::data::DurationValues::nullable(name, duration_unit, out)?;
-            Ok(AxisValues::Duration(
-                values.with_source(category.vector_source().clone()),
-            ))
+            Ok(AxisValues::Duration(values.with_key_source(&category)))
         }
         other => Err(invalid(format!("unsupported axis type {other:?}"))),
     }

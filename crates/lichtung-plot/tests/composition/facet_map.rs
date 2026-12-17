@@ -380,10 +380,7 @@ source_rows="rid"
 
 #[test]
 fn row_faceted_plot_maps_original_roles_slots_ids_and_controls() -> Result<()> {
-    use lichtung_plot::{
-        data::{DataSourceInfo, Date, DateValues},
-        layout::FacetScales,
-    };
+    use lichtung_plot::{data::DataSourceInfo, layout::FacetScales};
 
     let x = NumericValues::new("day", [1., 2., 3.])
         .with_source_slots(DataSourceInfo::direct(vec![3]), vec![2, 0, 1])?;
@@ -440,10 +437,109 @@ fn row_faceted_plot_maps_original_roles_slots_ids_and_controls() -> Result<()> {
     )
     .map_facets(|s: &PanelData| Ok(Plot::scatter(s.x()?, s.y()?)));
     assert!(matches!(unfaceted, Err(lichtung_plot::Error::Data(_))));
-    let dates = DateValues::new("day", [Date::new(2024, 1, 1)?, Date::new(2024, 1, 2)?])?;
-    let temporal = Plot::scatter(dates, NumericValues::new("reading", [1., 2.]))
+    Ok(())
+}
+
+#[test]
+fn mapped_dates_keep_missing_slots_and_pick_the_original_record() -> Result<()> {
+    use lichtung_plot::data::{Date, DateValues};
+
+    let day = Date::new(2024, 2, 29)?;
+    let dates = DateValues::nullable("day", [None, Some(day), Some(day)])?;
+    let mapped = Plot::line(dates, NumericValues::new("reading", [1., 2., 3.]))
+        .facet(FacetSpec::row(CategoryValues::new(
+            "site",
+            ["N", "S", "N"],
+        )?))
+        .source_rows(SourceRows::new([10, 11, 42])?)
+        .map_facets(|s: &PanelData| {
+            assert!(s.x().is_err());
+            Ok(Plot::scatter(s.values(DataRole::X)?.axis()?, s.y()?))
+        })?;
+    let child = mapped.get_panel(&PanelPath::root().facet("N"))?;
+    let axis = child.data(DataRole::X)?.axis()?;
+    let x = axis.get_date().unwrap();
+    assert_eq!(x.iter().collect::<Vec<_>>(), [None, Some(day)]);
+    assert_eq!((x.row_slot(1), x.source_slot(1)), (Some(2), Some(2)));
+    let frame = child.render_for_picking()?;
+    let point = frame
+        .elements()
+        .iter()
+        .find(|e| e.role() == ElementRole::Point)
+        .unwrap();
+    assert_eq!(point.source_rows().unwrap().as_slice(), [42]);
+    Ok(())
+}
+
+#[test]
+fn temporal_draw_rebinds_exact_instants_and_durations_by_role_and_field() -> Result<()> {
+    use lichtung_plot::{
+        data::{
+            Date, Duration, DurationUnit, DurationValues, LocalTimestamp, TimeValues, TimeZone,
+        },
+        recipe::{Bindings, RecipeFigure},
+    };
+
+    let t = TimeValues::unix_ns("observed", [Some(1), Some(2)])?;
+    let d = DurationValues::from_units("lag", [Some(1), Some(2)], DurationUnit::Minute)?;
+    let child = Plot::line(t.clone(), d.clone()).get_recipe()?;
+    let parent = Plot::scatter(t, d)
         .facet(FacetSpec::row(CategoryValues::new("site", ["N", "S"])?))
-        .map_facets(|s: &PanelData| Ok(Plot::scatter(s.x()?, s.y()?)));
-    assert!(matches!(temporal, Err(lichtung_plot::Error::Data(_))));
+        .source_rows(SourceRows::new([10, 11])?);
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("mapped.toml");
+    std::fs::write(
+        &file,
+        r#"
+recipe_version="0.5.0"
+[bindings.data]
+[plot]
+kind="line"
+input.xy={binding="data",x="observed",x_type="instant",y="lag",y_type="duration",y_duration_unit="min"}
+"#,
+    )?;
+    let by_key = PanelDraw::recipe(&Recipe::read(&file)?).bind("data", PanelRole::Data)?;
+    let by_role = PanelDraw::recipe(&child)
+        .bind("x", PanelRole::X)?
+        .bind("y", PanelRole::Y)?;
+    let zone = TimeZone::iana("America/New_York")?;
+    let local = LocalTimestamp::new(Date::new(2024, 11, 3)?, 1, 30, 0, 1)?;
+    let late = zone.resolve_local(local, Some(1))?;
+    let early = zone.resolve_local(local, Some(0))?;
+    let lag = Duration::from_nanos(-9_007_199_254_740_993);
+    let changed = Bindings::new()
+        .bind(
+            "facet_rows_0",
+            CategoryValues::new("site", ["N", "S", "N"])?,
+        )?
+        .bind(
+            "x",
+            TimeValues::new("other", [early.clone(), early.clone(), late.clone()])?,
+        )?
+        .bind(
+            "y",
+            DurationValues::new("elapsed", DurationUnit::Nanosecond, [lag; 3])?,
+        )?
+        .bind("source_rows", SourceRows::new([41, 42, 43])?)?;
+    for draw in [by_key, by_role] {
+        parent.map_facets(draw)?.recipe(&file)?;
+        let RecipeFigure::Faceted(root) = Recipe::read(&file)?.build_with(&changed)? else {
+            panic!("expected data facets")
+        };
+        let panel = root.get_panel(&PanelPath::root().facet("N"))?;
+        let x = panel.data(DataRole::X)?;
+        let axis = x.axis()?;
+        let times = axis.get_instant().unwrap();
+        assert_eq!(
+            times.iter().collect::<Vec<_>>(),
+            [Some(&early), Some(&late)]
+        );
+        assert_eq!(times.row_slot(1), Some(2));
+        assert_eq!(x.source_rows().unwrap().as_slice(), [41, 43]);
+        let y = panel.data(DataRole::Y)?.axis()?;
+        let elapsed = y.get_duration().unwrap();
+        assert_eq!(elapsed.unit(), DurationUnit::Minute);
+        assert_eq!(elapsed.get(1), Some(Some(lag)));
+    }
     Ok(())
 }

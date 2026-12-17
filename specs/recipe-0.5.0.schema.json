@@ -14021,7 +14021,10 @@
         "numeric",
         "category",
         "boolean",
-        "id"
+        "id",
+        "date",
+        "instant",
+        "duration"
       ]
     },
     "PanelDraw": {
@@ -14053,6 +14056,20 @@
                     ]
                   },
                   {
+                    "if": {
+                      "required": [
+                        "duration_unit"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "kind": {
+                          "const": "duration"
+                        }
+                      }
+                    }
+                  },
+                  {
                     "propertyNames": {
                       "not": {
                         "enum": [
@@ -14075,6 +14092,18 @@
                   },
                   "column_identity": {
                     "$ref": "#/$defs/GeneratedColumns"
+                  },
+                  "duration_unit": {
+                    "enum": [
+                      "ns",
+                      "us",
+                      "ms",
+                      "s",
+                      "min",
+                      "h",
+                      "d",
+                      "w"
+                    ]
                   },
                   "key": {
                     "$ref": "#/$defs/RawKey"
@@ -14459,8 +14488,85 @@
                     "required": [
                       "role"
                     ]
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "alias"
+                      ]
+                    },
+                    "properties": {
+                      "kind": {
+                        "const": "date"
+                      },
+                      "role": {
+                        "enum": [
+                          "x",
+                          "y"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "alias"
+                      ]
+                    },
+                    "properties": {
+                      "kind": {
+                        "const": "instant"
+                      },
+                      "role": {
+                        "enum": [
+                          "x",
+                          "y"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "alias"
+                      ]
+                    },
+                    "properties": {
+                      "kind": {
+                        "const": "duration"
+                      },
+                      "role": {
+                        "enum": [
+                          "x",
+                          "y"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ]
                   }
                 ]
+              },
+              {
+                "if": {
+                  "required": [
+                    "duration_unit"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "kind": {
+                      "const": "duration"
+                    }
+                  }
+                }
               },
               {
                 "if": {
@@ -14502,6 +14608,18 @@
               },
               "column_identity": {
                 "$ref": "#/$defs/GeneratedColumns"
+              },
+              "duration_unit": {
+                "enum": [
+                  "ns",
+                  "us",
+                  "ms",
+                  "s",
+                  "min",
+                  "h",
+                  "d",
+                  "w"
+                ]
               },
               "key": {
                 "$ref": "#/$defs/RawKey"

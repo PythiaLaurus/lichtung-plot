@@ -301,6 +301,9 @@ pub(super) enum Column {
     Boolean(BooleanValues),
     Rows(SourceRows),
     Integer(crate::data::IntegerValues),
+    Date(crate::data::DateValues),
+    Instant(crate::data::TimeValues),
+    Duration(crate::data::DurationValues),
     SignificanceTargets(std::sync::Arc<[crate::elements::SignificanceTarget]>),
     SignificanceMarks(std::sync::Arc<[crate::elements::SignificanceMark]>),
     FacetCells(std::sync::Arc<[crate::layout::FacetCell]>),
@@ -475,65 +478,62 @@ impl BindingInput for &crate::data::IntegerValues {
     }
 }
 
-fn date_binding<'a>(values: &crate::data::DateValues) -> Result<BindingObject<'a>> {
-    let raw = RawKeyValues::nullable(
+fn date_keys(values: &crate::data::DateValues) -> Result<RawKeyValues> {
+    RawKeyValues::nullable(
         values.name(),
         values.iter().map(|value| value.map(RawKey::Date)),
-    )?;
-    Ok(BindingObject::keys(raw, false))
+    )
 }
 
-fn time_binding<'a>(values: &crate::data::TimeValues) -> Result<BindingObject<'a>> {
-    let raw = RawKeyValues::nullable(
+fn time_keys(values: &crate::data::TimeValues) -> Result<RawKeyValues> {
+    RawKeyValues::nullable(
         values.name(),
         values
             .iter()
             .map(|value| value.cloned().map(RawKey::Instant)),
-    )?;
-    Ok(BindingObject::keys(raw, false))
+    )
 }
 
-fn duration_binding<'a>(values: &crate::data::DurationValues) -> Result<BindingObject<'a>> {
-    let raw = RawKeyValues::nullable(
+fn duration_keys(values: &crate::data::DurationValues) -> Result<RawKeyValues> {
+    RawKeyValues::nullable(
         values.name(),
         values.iter().map(|value| value.map(RawKey::Duration)),
-    )?;
-    Ok(BindingObject::keys(raw, false))
+    )
 }
 
 impl BindingInput for &crate::data::DateValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        date_binding(self)
+        Ok(BindingObject::keys(date_keys(self)?, false))
     }
 }
 
 impl BindingInput for crate::data::DateValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        date_binding(self)
+        Ok(BindingObject::keys(date_keys(self)?, false))
     }
 }
 
 impl BindingInput for &crate::data::TimeValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        time_binding(self)
+        Ok(BindingObject::keys(time_keys(self)?, false))
     }
 }
 
 impl BindingInput for crate::data::TimeValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        time_binding(self)
+        Ok(BindingObject::keys(time_keys(self)?, false))
     }
 }
 
 impl BindingInput for &crate::data::DurationValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        duration_binding(self)
+        Ok(BindingObject::keys(duration_keys(self)?, false))
     }
 }
 
 impl BindingInput for crate::data::DurationValues {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        duration_binding(self)
+        Ok(BindingObject::keys(duration_keys(self)?, false))
     }
 }
 
@@ -817,6 +817,9 @@ impl<'a> BindingObject<'a> {
     pub(super) fn panel_column(column: &crate::data::PanelColumn) -> Self {
         use crate::data::PanelColumn;
         match column {
+            PanelColumn::Date(v) => Self(Rc::new(Object::Column(Column::Date(v.clone())))),
+            PanelColumn::Instant(v) => Self(Rc::new(Object::Column(Column::Instant(v.clone())))),
+            PanelColumn::Duration(v) => Self(Rc::new(Object::Column(Column::Duration(v.clone())))),
             PanelColumn::Numeric(v) => Self::numeric(v.clone()),
             PanelColumn::Category(v) => Self::category(v.clone()),
             PanelColumn::Boolean(v) => Self::boolean(v.clone()),
@@ -1535,6 +1538,9 @@ impl Column {
     pub(super) fn len(&self) -> usize {
         match self {
             Self::Integer(values) => values.len(),
+            Self::Date(values) => values.len(),
+            Self::Instant(values) => values.len(),
+            Self::Duration(values) => values.len(),
             Self::Numeric(values) => values.len(),
             Self::TextValues(values) => values.len(),
             Self::Category(values) | Self::Text { values, .. } => values.len(),
@@ -1549,6 +1555,9 @@ impl Column {
 
     pub(super) fn name(&self) -> &str {
         match self {
+            Self::Date(values) => values.name(),
+            Self::Instant(values) => values.name(),
+            Self::Duration(values) => values.name(),
             Self::Numeric(values) => values.name(),
             Self::TextValues(values) => values.name(),
             Self::Category(values) | Self::Text { values, .. } => values.original_name(),
@@ -1678,6 +1687,9 @@ impl Column {
                 RawKeyValues::nullable(name, keys)?
             }
             Self::Category(_) | Self::Text { .. } => return self.category_values(name, projection),
+            Self::Date(v) => date_keys(v)?,
+            Self::Instant(v) => time_keys(v)?,
+            Self::Duration(v) => duration_keys(v)?,
             Self::Keys { values, .. } => values.clone(),
             Self::Numeric(values) => {
                 RawKeyValues::nullable(name, values.iter().map(|value| value.map(RawKey::Float)))?
