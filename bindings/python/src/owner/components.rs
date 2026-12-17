@@ -30,7 +30,7 @@ pub(super) trait Owner {
         &self,
         panel: &PanelPath,
         order: usize,
-    ) -> lichtung_plot::Result<Option<Placement>>;
+    ) -> lichtung_plot::Result<Option<&Placement>>;
 
     /// Local layouts pin their own weak cells, so reading a leaf needs
     /// neither the whole component's pins nor its ancestors' snapshots.
@@ -82,8 +82,8 @@ impl Owner for NativePlot {
         &self,
         panel: &PanelPath,
         order: usize,
-    ) -> lichtung_plot::Result<Option<Placement>> {
-        all_families!(call_configs, self, config => config.native.component_placement(panel, order).map(Option::<&Placement>::cloned))
+    ) -> lichtung_plot::Result<Option<&Placement>> {
+        all_families!(call_configs, self, config => config.native.component_placement(panel, order))
     }
 }
 
@@ -104,8 +104,8 @@ impl Owner for Canvas {
         &self,
         panel: &PanelPath,
         order: usize,
-    ) -> lichtung_plot::Result<Option<Placement>> {
-        Ok(self.component_placement(panel, order)?.cloned())
+    ) -> lichtung_plot::Result<Option<&Placement>> {
+        self.component_placement(panel, order)
     }
 }
 
@@ -126,13 +126,8 @@ impl Owner for Faceted {
         &self,
         panel: &PanelPath,
         order: usize,
-    ) -> lichtung_plot::Result<Option<Placement>> {
-        let Ok(plot) = self.get_panel(panel) else {
-            return Ok(None);
-        };
-        Ok(plot
-            .component_placement(&PanelPath::root(), order)?
-            .cloned())
+    ) -> lichtung_plot::Result<Option<&Placement>> {
+        self.component_placement(panel, order)
     }
 }
 
@@ -332,7 +327,7 @@ impl Changes {
         {
             scope
                 .suppliers
-                .insert(order, supplier_pins(py, &placement, retained.supplier)?);
+                .insert(order, supplier_pins(py, placement, retained.supplier)?);
         }
         let incoming = match edit {
             Edit::Remove => &[][..],

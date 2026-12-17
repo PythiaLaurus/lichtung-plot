@@ -40,6 +40,7 @@ use crate::{
     },
 };
 
+#[derive(Default)]
 struct FacetedPanelRoots {
     roots: PlotRoots,
     inputs: input::InputRoots,
@@ -89,7 +90,6 @@ struct FacetedAxisRootUpdate {
 pub(crate) struct PyFacetedOwner {
     native: Option<Arc<Faceted>>,
     panels: HashMap<PanelPath, FacetedPanelRoots>,
-    fallback_roots: PlotRoots,
     axis_overrides: HashMap<PanelPath, FacetedPanelAxisRoots>,
 }
 
@@ -99,7 +99,7 @@ struct FacetedRootsStore<'a> {
 
 impl components::Store for FacetedRootsStore<'_> {
     fn retained(&self, panel: &PanelPath, order: usize) -> PyResult<components::Retained<'_>> {
-        components::retained_in(self.owner.scope_ref(panel), order)
+        components::retained_in(self.owner.scope_ref(panel)?, order)
     }
 }
 
@@ -109,7 +109,7 @@ struct FacetedRootsAccess<'a> {
 
 impl components::RootAccess for FacetedRootsAccess<'_> {
     fn scope(&self, panel: &PanelPath) -> PyResult<Option<&PlotScopeRoots>> {
-        Ok(self.owner.scope_ref(panel))
+        self.owner.scope_ref(panel)
     }
 
     fn scope_mut(&mut self, panel: &PanelPath) -> PyResult<Option<&mut PlotScopeRoots>> {
@@ -238,30 +238,9 @@ fn prepare_panel<'py>(
     Ok((cell, erased))
 }
 
-fn append_faceted_guide(native: Faceted, guide: GuideSpec) -> PyResult<Faceted> {
-    let Some(target) = guide.get_target() else {
-        return Err(crate::data_error(
-            "faceted annotation requires a facet or explicit target",
-        ));
-    };
-    match target {
-        ViewTarget::Each => {}
-        ViewTarget::Facet(cell) => {
-            native
-                .get_panel(&PanelPath::root().facet(cell.clone()))
-                .map_err(crate::native_error)?;
-        }
-        ViewTarget::Members(paths) => {
-            if paths.is_empty() {
-                return Err(crate::data_error("empty facet target"));
-            }
-            for path in paths {
-                native.get_panel(path).map_err(crate::native_error)?;
-            }
-        }
-        _ => return Err(crate::data_error("unsupported faceted guide target")),
-    }
-    Ok(native.guide(guide))
+fn append_faceted_guide(mut native: Faceted, guide: GuideSpec) -> PyResult<Faceted> {
+    native.install_guide(guide).map_err(crate::native_error)?;
+    Ok(native)
 }
 
 fn selected_panel_paths(native: &Faceted, target: &ViewTarget) -> PyResult<Vec<PanelPath>> {
@@ -305,7 +284,6 @@ impl PyFacetedOwner {
         let owner = Self {
             native: Some(Arc::new(native)),
             panels: HashMap::new(),
-            fallback_roots: PlotRoots::default(),
             axis_overrides: HashMap::new(),
         };
         Ok(py
@@ -319,52 +297,44 @@ impl PyFacetedOwner {
         native_snapshot(self.native.as_ref())
     }
 
-    fn scope_ref(&self, panel: &PanelPath) -> Option<&PlotScopeRoots> {
-        if let Some(entry) = self.panels.get(panel) {
-            return Some(&entry.roots.root);
-        }
-        for (prefix, entry) in &self.panels {
-            if let Some(scope) = entry.roots.scope_at_prefixed(prefix, panel) {
-                return Some(scope);
-            }
-        }
-        self.fallback_roots.roots_at(panel).ok().flatten()
+    fn scope_ref(&self, panel: &PanelPath) -> PyResult<Option<&PlotScopeRoots>> {
+        let Some((prefix, relative)) = panel.split_facet() else {
+            return Ok(None);
+        };
+        let Some(entry) = self.panels.get(&prefix) else {
+            return Ok(None);
+        };
+        entry.roots.roots_at(&relative)
     }
 
     fn scope_mut_optional(&mut self, panel: &PanelPath) -> PyResult<Option<&mut PlotScopeRoots>> {
-        if self.panels.contains_key(panel) {
-            return Ok(Some(
-                &mut self
-                    .panels
-                    .get_mut(panel)
-                    .expect("checked panel root")
-                    .roots
-                    .root,
-            ));
-        }
-        for (prefix, entry) in &mut self.panels {
-            if let Some(scope) = entry.roots.scope_at_prefixed_mut(prefix, panel) {
-                return Ok(Some(scope));
-            }
-        }
-        self.fallback_roots.roots_at_mut(panel)
+        let Some((prefix, relative)) = panel.split_facet() else {
+            return Ok(None);
+        };
+        let Some(entry) = self.panels.get_mut(&prefix) else {
+            return Ok(None);
+        };
+        entry.roots.roots_at_mut(&relative)
     }
 
     fn scope_mut_or_insert(&mut self, panel: &PanelPath) -> PyResult<&mut PlotScopeRoots> {
-        if self.panels.contains_key(panel) {
-            return Ok(&mut self
-                .panels
-                .get_mut(panel)
-                .expect("checked panel root")
-                .roots
-                .root);
+        let Some((prefix, relative)) = panel.split_facet() else {
+            return Err(crate::data_error(
+                "faceted callback roots require a panel path inside a facet",
+            ));
+        };
+        if !self.panels.contains_key(&prefix) {
+            self.panels
+                .try_reserve(1)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            self.panels
+                .insert(prefix.clone(), FacetedPanelRoots::default());
         }
-        for (prefix, entry) in &mut self.panels {
-            if let Some(scope) = entry.roots.scope_at_prefixed_mut(prefix, panel) {
-                return Ok(scope);
-            }
-        }
-        self.fallback_roots.roots_at_mut_or_insert(panel)
+        self.panels
+            .get_mut(&prefix)
+            .expect("prepared facet panel roots")
+            .roots
+            .roots_at_mut_or_insert(&relative)
     }
 
     fn update(
@@ -397,7 +367,6 @@ impl PyFacetedOwner {
         for entry in self.panels.values() {
             pins.extend(entry.roots.pins(py)?);
         }
-        pins.extend(self.fallback_roots.pins(py)?);
         for entry in self.axis_overrides.values() {
             if !entry.extra.is_empty() {
                 pins.extend(callbacks::clone_roots(py, &entry.extra)?);
@@ -416,7 +385,6 @@ impl PyFacetedOwner {
         for entry in self.panels.values() {
             pins.extend(entry.roots.projection_pins(py)?);
         }
-        pins.extend(self.fallback_roots.projection_pins(py)?);
         for entry in self.axis_overrides.values() {
             for roots in entry.projection.values() {
                 if !roots.is_empty() {
@@ -446,12 +414,6 @@ impl PyFacetedOwner {
                     .push((panel.prefixed(&relative), slot, roots));
             }
         }
-        let fallback = self.fallback_roots.capture_for_canvas(py)?;
-        capture
-            .scoped
-            .try_reserve(fallback.scoped.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        capture.scoped.extend(fallback.scoped);
         for entry in self.axis_overrides.values() {
             if !entry.extra.is_empty() {
                 capture
@@ -488,16 +450,6 @@ impl PyFacetedOwner {
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             projection.extend(pins);
         }
-        let pins = self.fallback_roots.non_projection_pins(py)?;
-        non_projection
-            .try_reserve(pins.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        non_projection.extend(pins);
-        let pins = self.fallback_roots.projection_pins(py)?;
-        projection
-            .try_reserve(pins.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        projection.extend(pins);
         for entry in self.axis_overrides.values() {
             if !entry.extra.is_empty() {
                 non_projection
@@ -535,7 +487,7 @@ impl PyFacetedOwner {
 
     fn copy_impl(slf: &Bound<'_, Self>) -> PyResult<Self> {
         let py = slf.py();
-        let (native, panels, fallback_roots, axis_overrides) = {
+        let (native, panels, axis_overrides) = {
             let owner = slf.try_borrow()?;
             let native = owner.current_native()?;
             let mut panels = HashMap::new();
@@ -560,14 +512,11 @@ impl PyFacetedOwner {
             for (path, entry) in &owner.axis_overrides {
                 axis_overrides.insert(path.clone(), entry.clone_refs(py)?);
             }
-            let mut fallback_roots = PlotRoots::default();
-            owner.fallback_roots.clone_into(py, &mut fallback_roots)?;
-            (native, panels, fallback_roots, axis_overrides)
+            (native, panels, axis_overrides)
         };
         Ok(Self {
             native: Some(native),
             panels,
-            fallback_roots,
             axis_overrides,
         })
     }
@@ -682,7 +631,9 @@ impl PyFacetedOwner {
                 continue;
             };
             let panel = reference.panel().clone();
-            let is_panel_root = slf.try_borrow()?.panels.contains_key(&panel);
+            let is_panel_root = panel
+                .split_facet()
+                .is_some_and(|(_, relative)| relative.is_root());
             if is_panel_root {
                 if let std::collections::hash_map::Entry::Vacant(entry) = root_layers.entry(panel) {
                     let active = candidate
@@ -1059,7 +1010,6 @@ impl PyFacetedOwner {
         Ok(Self {
             native: Some(Arc::new(native)),
             panels: roots,
-            fallback_roots: PlotRoots::default(),
             axis_overrides: HashMap::new(),
         })
     }
@@ -1138,8 +1088,8 @@ impl PyFacetedOwner {
         let kept = callbacks::ElementCallbacks::properties(py, &props, || {
             let component = native.component_order(&reference.native)?;
             let declaration = reference.native.declaration();
-            Ok(self
-                .scope_ref(declaration.panel())
+            let scope = self.scope_ref(declaration.panel())?;
+            Ok(scope
                 .into_iter()
                 .flat_map(move |scope| scope.declaration_groups(&reference.native, component))
                 .flatten())
@@ -1151,8 +1101,8 @@ impl PyFacetedOwner {
         let native = self.current_native()?;
         native.read_declaration(py, &reference.native, |component| {
             let declaration = reference.native.declaration();
-            Ok(self
-                .scope_ref(declaration.panel())
+            let scope = self.scope_ref(declaration.panel())?;
+            Ok(scope
                 .into_iter()
                 .flat_map(move |scope| scope.declaration_groups(&reference.native, component))
                 .flatten())
@@ -2112,7 +2062,6 @@ impl PyFacetedOwner {
             entry.roots.traverse(&visit)?;
             entry.inputs.traverse(&visit)?;
         }
-        self.fallback_roots.traverse(&visit)?;
         for entry in self.axis_overrides.values() {
             entry.traverse(&visit)?;
         }
@@ -2125,7 +2074,6 @@ impl PyFacetedOwner {
             (
                 owner.native.take(),
                 std::mem::take(&mut owner.panels),
-                std::mem::take(&mut owner.fallback_roots),
                 std::mem::take(&mut owner.axis_overrides),
             )
         };
