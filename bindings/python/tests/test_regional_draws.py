@@ -3,6 +3,8 @@
 import gc
 import weakref
 
+import pytest
+
 import lichtung_plot as lp
 from lichtung_plot.data import DataRole
 from lichtung_plot.layout import MarginalRegion, PanelPath
@@ -33,3 +35,53 @@ def test_detached_right_keeps_parent_axis_callback_but_releases_factory():
     del child
     gc.collect()
     assert formatter() is None
+
+
+def test_matrix_empty_rule_outlives_retired_cell_and_runs_again():
+    frame = pytest.importorskip("pandas").DataFrame({7: [0., 2., 1.], "7": [2., 1., 4.]})
+    ticks = []
+
+    def draw(s):
+        def tick(ctx):
+            return ctx.format_builtin()
+        ticks.append(weakref.ref(tick))
+        return lp.scatter(x=s.x, y=s.y).x_tick_format(lp.NumericFormat.value_function(tick))
+
+    factory = weakref.ref(draw)
+    chart = lp.matrix(frame, variables=lp.cols[7, "7"], upper=draw, corner=True)
+    del draw
+    assert not ticks
+    chart.corner(False).corner(True)
+    gc.collect()
+    assert factory() is not None and ticks[0]() is None
+    chart.corner(False).pair_mark("7", 7, "blank")
+    gc.collect()
+    assert factory() is not None and ticks[1]() is None
+    chart.clear_pair_mark("7", 7)
+    assert len(ticks) == 3 and ticks[2]() is not None
+    chart.upper("blank")
+    gc.collect()
+    assert factory() is None and ticks[2]() is None
+
+
+def test_matrix_shadowed_plot_has_a_prototype_independent_of_the_last_cell():
+    frame = pytest.importorskip("pandas").DataFrame({"a": [0., 2., 1.], "b": [2., 1., 4.]})
+    calls = []
+
+    def tick(ctx):
+        calls.append(1)
+        return ctx.format_builtin()
+
+    pin = weakref.ref(tick)
+    original = lp.scatter(x=[1., 2.], y=[3., 4.]).x_tick_format(lp.NumericFormat.value_function(tick))
+    chart = lp.matrix(frame, variables=lp.cols["a", "b"], upper=original)
+    chart.pair_mark("b", "a", "blank")
+    del original, tick
+    chart.clear_pair_mark("b", "a").corner(True).source_rows([11, 12, 13])
+    child = chart.copy().corner(False).get_panel(PanelPath.root().matrix("b", "a"))
+    chart.upper("blank")
+    child.encode("svg")
+    assert calls and child.data(DataRole.X).source_rows is None
+    del child
+    gc.collect()
+    assert pin() is None

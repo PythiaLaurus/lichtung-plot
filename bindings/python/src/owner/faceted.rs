@@ -2143,6 +2143,15 @@ pub(super) fn restore_panel(
                 NativePlot::MappedMarginal(input::Config::restored(family)?),
             )
         }
+        core::plots::PlotKind::Matrix if plot.requires_mapped_family() => {
+            let family = plot
+                .try_into_family::<core::kind::MappedMatrix>()
+                .map_err(crate::native_error)?;
+            (
+                "Matrix",
+                NativePlot::MappedMatrix(input::Config::restored(family)?),
+            )
+        }
         _ => ordinary_families!(restore_panel_plot, plot),
     };
     let owner = PyPlotOwner::from_faceted_panel(native, roots, inputs);

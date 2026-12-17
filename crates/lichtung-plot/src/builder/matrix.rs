@@ -12,14 +12,6 @@ use crate::{
 };
 use std::marker::PhantomData;
 
-impl Plot {
-    /// Recover the member-edit contract of an erased Matrix snapshot.
-    #[doc(hidden)]
-    pub fn has_matrix_regions(&self) -> bool {
-        self.description.payload.matrix_regions.is_some()
-    }
-}
-
 impl<K: MatrixFamily> Plot<K> {
     fn map_matrix(
         mut self,

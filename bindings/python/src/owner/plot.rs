@@ -44,6 +44,8 @@ use crate::values::{
     TextIntent,
 };
 
+mod matrix;
+pub(super) use matrix::MatrixRoots;
 mod regions;
 pub(super) use regions::RegionBinding;
 
@@ -293,7 +295,7 @@ macro_rules! prepare_all {
         match $native {
             $(NativePlot::$kind($config) =>
                 $body.map(|prepared| PreparedPlot::new(prepared, NativePlot::$kind))),+,
-            NativePlot::MappedMarginal(_) => Err(PyTypeError::new_err("expected a column collection")),
+            NativePlot::MappedMarginal(_) | NativePlot::MappedMatrix(_) => Err(PyTypeError::new_err("expected a column collection")),
         }
     };
 }
@@ -313,6 +315,13 @@ macro_rules! prepare_kinds {
 macro_rules! prepare_capability {
     (All, $native:expr, $config:ident => $body:expr) => {
         ordinary_families!(prepare_all, $native, $config => $body)
+    };
+    (ColumnLabels, $native:expr, $config:ident => $body:expr) => {
+        match $native {
+            NativePlot::MappedMatrix($config) =>
+                $body.map(|prepared| PreparedPlot::new(prepared, NativePlot::MappedMatrix)),
+            _ => ordinary_families!(prepare_all, $native, $config => $body),
+        }
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Density, Line, Trajectory, LinePath,
@@ -343,7 +352,7 @@ macro_rules! prepare_capability {
     (PointAlpha, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Qq, PointInterval, Line, Trajectory, LinePath,
             Interaction, Coefficient, Forest, Dumbbell, Boxplot, Violin, Raincloud,
-            Regression, Marginal, MappedMarginal, Matrix, Beeswarm], $config => $body)
+            Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm], $config => $body)
     };
     (LineAlpha, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Histogram, Density, Qq, PointInterval, Line, Trajectory,
@@ -353,7 +362,7 @@ macro_rules! prepare_capability {
     (FillAlpha, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Histogram, Density, Line, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
-            Marginal, MappedMarginal, Matrix, Waterfall], $config => $body)
+            Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall], $config => $body)
     };
     ($kind:ident, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [$kind], $config => $body)
@@ -1002,8 +1011,7 @@ impl PyPlotOwner {
         let (extra, projection) = roots.into_split_roots();
         let incoming = Arc::new(edit(expected.as_ref().clone())?);
         if let core::elements::ViewTarget::Members(paths) = &target {
-            if matches!(incoming.as_ref(), NativePlot::MappedMarginal(_))
-                && (!extra.is_empty() || scale_present)
+            if (!extra.is_empty() || scale_present)
                 && paths
                     .first()
                     .is_some_and(|p| regions::is_mounted(&incoming, p))
@@ -1467,7 +1475,7 @@ owner_api! {
         fn series_cells(values: &Bound<'_, PyAny>): Series => input::series_cells(config, roots, values);
         fn series_columns(): Series => input::series_columns(config, roots, slf.py());
         fn source_rows_cells(values: &Bound<'_, PyAny>): All => input::source_rows_cells(config, roots, values);
-        fn column_labels(labels: &Bound<'_, PyAny>): All => input::column_labels(config, roots, labels);
+        fn column_labels(labels: &Bound<'_, PyAny>): ColumnLabels => input::column_labels(config, roots, labels);
         fn estimate_status(values: &Bound<'_, PyAny>): EstimateStatus => input::estimate_status(config, roots, values);
         fn estimate_status_boolean(values: &Bound<'_, PyAny>): EstimateStatus => input::estimate_status_boolean(config, roots, values);
         fn estimate_status_categorical(values: &Bound<'_, PyAny>, mapping: &Bound<'_, PyAny>): EstimateStatus =>
@@ -2114,8 +2122,8 @@ owner_api! {
         facet_column_text_layout: Facet;
         estimate_detail_text_layout: EstimateDetailText;
         significance_text_layout: SignificanceStyle;
-        matrix_row_text_layout: Matrix;
-        matrix_column_text_layout: Matrix;
+        matrix_row_text_layout: MatrixFamily;
+        matrix_column_text_layout: MatrixFamily;
         value_text_layout: Heatmap;
         null_row_text_layout: Heatmap;
         total_text_layout: Waterfall;
@@ -2218,6 +2226,9 @@ owner_api! {
             ([$($kind:ident),+]) => {
                 match (*native_arc).clone() {
                     $(NativePlot::$kind(config) => config.native.into_drawing(),)+
+                    NativePlot::MappedMatrix(_) => return Err(PyTypeError::new_err(
+                        "a Matrix with mounted scientific drawings cannot become a Drawing",
+                    )),
                     NativePlot::MappedMarginal(_) => return Err(PyTypeError::new_err(
                         "a Marginal with mounted scientific drawings cannot become a Drawing",
                     )),
@@ -3471,6 +3482,14 @@ owner_api! {
         regions::mount(slf, side, request)
     }
 
+    fn matrix_draws(slf: &Bound<'_, Self>, requests: &Bound<'_, PyTuple>) -> PyResult<()> {
+        matrix::mount(slf, requests)
+    }
+
+    fn clear_pair_mark(slf: &Bound<'_, Self>, x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>) -> PyResult<()> {
+        matrix::clear(slf, x, y)
+    }
+
     fn get_panel(slf: &Bound<'_, Self>, path: &values::data::access::PyPanelPath) -> PyResult<Py<PyAny>> {
         regions::get(slf, &path.native)
     }
@@ -3589,6 +3608,9 @@ owner_api! {
     }
 
     fn corner(slf: &Bound<'_, Self>, enabled: bool) -> PyResult<()> {
+        if regions::mapped(slf)? {
+            return matrix::corner(slf, enabled);
+        }
         Self::update(slf, |native| {
             map_capability!(Matrix, native, plot => plot.corner(enabled))
         })
@@ -4973,6 +4995,10 @@ owner_api! {
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Density),
                 NativePlot::Matrix(config) => match group {
+                    Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
+                    None => config.native.stat_result_in_with_operation(&panel, options),
+                }.map(ScientificResult::Density),
+                NativePlot::MappedMatrix(config) => match group {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
                     None => config.native.stat_result_in_with_operation(&panel, options),
                 }.map(ScientificResult::Density),

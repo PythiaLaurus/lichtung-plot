@@ -31,7 +31,7 @@ macro_rules! ordinary_families {
 
 macro_rules! all_families {
     ($consumer:ident, $($args:tt)*) => {
-        all_families! { @with [MappedMarginal] $consumer, $($args)* }
+        all_families! { @with [MappedMarginal, MappedMatrix] $consumer, $($args)* }
     };
     (@with [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
         $consumer! {
@@ -492,6 +492,7 @@ struct PlotForest {
 #[derive(Default)]
 struct PlotRoots {
     regions: HashMap<PanelPath, plot::RegionBinding>,
+    matrix_draws: plot::MatrixRoots,
     root: PlotScopeRoots,
     insets: Vec<PlotInsetRoots>,
     lookup: OnceLock<HashMap<PanelPath, usize>>,
@@ -760,6 +761,7 @@ impl PlotRoots {
     /// Write into an outer temporary so a partial failed copy is dropped only
     /// after the caller has released its PyO3 borrow.
     fn clone_into(&self, py: Python<'_>, target: &mut Self) -> PyResult<()> {
+        target.matrix_draws = self.matrix_draws.copy(py)?;
         target
             .regions
             .try_reserve(self.regions.len())
@@ -1257,6 +1259,7 @@ impl PlotRoots {
     }
 
     fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.matrix_draws.traverse(visit)?;
         for declaration in self.regions.values() {
             declaration.traverse(visit)?;
         }

@@ -167,15 +167,18 @@ macro_rules! map_capability {
     (Markers, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Line, LinePath, Interaction], $plot => $body)
     };
+    (MatrixFamily, $native:expr, $plot:ident => $body:expr) => {
+        map_kinds!($native, [Matrix, MappedMatrix], $plot => $body)
+    };
     (PointOutline, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Scatter, Density, Qq, PointInterval, Line, Trajectory,
             LinePath, Interaction, Coefficient, Forest, Dumbbell, Boxplot, Violin,
-            Raincloud, Regression, Marginal, MappedMarginal, Matrix, Beeswarm, Drawing], $plot => $body)
+            Raincloud, Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm, Drawing], $plot => $body)
     };
     (CategoricalScale, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Scatter, Line, Trajectory, LinePath, Density, Bar,
             HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Interaction,
-            Violin, Raincloud, Marginal, MappedMarginal, Matrix, Drawing], $plot => $body)
+            Violin, Raincloud, Marginal, MappedMarginal, Matrix, MappedMatrix, Drawing], $plot => $body)
     };
     (RawOverlay, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Boxplot, Violin], $plot => $body)
@@ -186,7 +189,7 @@ macro_rules! map_capability {
     (PointAlpha, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Scatter, Qq, PointInterval, Line, Trajectory, LinePath,
             Interaction, Coefficient, Forest, Dumbbell, Boxplot, Violin, Raincloud,
-            Regression, Marginal, MappedMarginal, Matrix, Beeswarm, Drawing], $plot => $body)
+            Regression, Marginal, MappedMarginal, Matrix, MappedMatrix, Beeswarm, Drawing], $plot => $body)
     };
     (LineAlpha, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Histogram, Density, Qq, PointInterval, Line, Trajectory,
@@ -196,7 +199,7 @@ macro_rules! map_capability {
     (FillAlpha, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Histogram, Density, Line, Heatmap, Bar, HorizontalBar,
             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
-            Marginal, MappedMarginal, Matrix, Waterfall, Drawing], $plot => $body)
+            Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Drawing], $plot => $body)
     };
     (Legend, $native:expr, $plot:ident => $body:expr) => {
         // Every exact family currently implements kind::Legend; unlike map_kinds

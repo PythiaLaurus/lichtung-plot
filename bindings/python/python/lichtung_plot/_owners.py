@@ -3234,9 +3234,62 @@ class Marginal(
         return self._owner.get_panel(path)
 
 
+_Draw: TypeAlias = PanelDraw | Plot | Callable[..., Plot]
+_DrawMode: TypeAlias = Literal["function", "constructor", "plot"]
+_MatrixMark: TypeAlias = _Draw | Literal["blank"]
+_MatrixDiagonal: TypeAlias = _MatrixMark | Literal["pair"]
+
+
+def _matrix_request(
+    draw: _MatrixDiagonal, options: Mapping[str, object] | None = None,
+) -> _native._DrawRequest | str:
+    if issubclass(type(draw), str):
+        if options is not None:
+            raise TypeError("draw_options requires a direct native constructor")
+        return cast(str, draw)
+    return lambda: _draw_parts(cast(_Draw, draw), options)
+
+
 class Matrix(_RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _PointAlpha, _FillAlpha, Plot):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
+
+    def diagonal(self, draw: _MatrixDiagonal, *, draw_options: Mapping[str, object] | None = None) -> Matrix:
+        """Draw equal original keys, or select the general pair rule with 'pair'."""
+        self._owner.matrix_draws((("diagonal", _matrix_request(draw, draw_options)),))
+        return self
+
+    def lower(self, draw: _MatrixMark, *, draw_options: Mapping[str, object] | None = None) -> Matrix:
+        """Draw unequal keys below the positional diagonal."""
+        self._owner.matrix_draws((("lower", _matrix_request(draw, draw_options)),))
+        return self
+
+    def upper(self, draw: _MatrixMark, *, draw_options: Mapping[str, object] | None = None) -> Matrix:
+        """Draw unequal keys above the positional diagonal."""
+        self._owner.matrix_draws((("upper", _matrix_request(draw, draw_options)),))
+        return self
+
+    def off_diagonal(self, draw: _MatrixMark, *, draw_options: Mapping[str, object] | None = None) -> Matrix:
+        """Set the general bivariate drawing."""
+        self._owner.matrix_draws((("off_diagonal", _matrix_request(draw, draw_options)),))
+        return self
+
+    def pair_mark(
+        self, x: RawKey, y: RawKey, draw: _MatrixMark, *,
+        draw_options: Mapping[str, object] | None = None,
+    ) -> Matrix:
+        """Override an occupied pair addressed by its original column and row keys."""
+        self._owner.matrix_draws((((x, y), _matrix_request(draw, draw_options)),))
+        return self
+
+    def clear_pair_mark(self, x: RawKey, y: RawKey) -> Matrix:
+        """Resume the regional drawing at an occupied pair."""
+        self._owner.clear_pair_mark(x, y)
+        return self
+
+    def get_panel(self, path: PanelPath) -> Plot:
+        """Return an independent snapshot of a mounted child, including local edits."""
+        return self._owner.get_panel(path)
 
     def corner(self, enabled: bool) -> Matrix:
         """Remove cells above the positional diagonal, or restore the full grid."""
@@ -3920,6 +3973,8 @@ def matrix(
     data: _DataSource | None = None, *, variables: _NumericRectangle,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     numeric_only: Literal[False] = False, corner: bool = False,
+    diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
+    upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
 ) -> Matrix: ...
 
 
@@ -3927,6 +3982,8 @@ def matrix(
 def matrix(
     data: _DataSource, *, numeric_only: Literal[True], corner: bool = False,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
+    diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
+    upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
 ) -> Matrix: ...
 
 
@@ -3935,6 +3992,8 @@ def matrix(
     data: _DataSource, *, x_vars: ColumnsSelector, y_vars: ColumnsSelector,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
     corner: bool = False,
+    diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
+    upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
 ) -> Matrix: ...
 
 
@@ -3945,12 +4004,23 @@ def matrix(
     numeric_only: bool = False, corner: bool = False,
     x_vars: ColumnsSelector = cast("ColumnsSelector", _UNSET),
     y_vars: ColumnsSelector = cast("ColumnsSelector", _UNSET),
+    diagonal: _MatrixDiagonal | None = None, lower: _MatrixMark | None = None,
+    upper: _MatrixMark | None = None, off_diagonal: _MatrixMark | None = None,
 ) -> Matrix:
     """Select one square directory or two ordered column selectors for a rectangular grid."""
-    return Matrix._from_owner(_native._PlotOwner.matrix(
+    plot = Matrix._from_owner(_native._PlotOwner.matrix(
         data, variables=variables, hue=hue, group=group,
         numeric_only=numeric_only, x_vars=x_vars, y_vars=y_vars, corner=corner, unset=_UNSET,
     ))
+    requests = tuple(
+        (name, _matrix_request(draw))
+        for name, draw in (("diagonal", diagonal), ("lower", lower),
+                           ("upper", upper), ("off_diagonal", off_diagonal))
+        if draw is not None
+    )
+    if requests:
+        plot._owner.matrix_draws(requests)
+    return plot
 
 
 def beeswarm(
@@ -4908,10 +4978,6 @@ class Canvas(_Elements):
         return self._owner.png_preview(
             path, region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
-
-
-_Draw: TypeAlias = PanelDraw | Plot | Callable[..., Plot]
-_DrawMode: TypeAlias = Literal["function", "constructor", "plot"]
 
 
 def _draw_parts(

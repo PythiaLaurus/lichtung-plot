@@ -1113,6 +1113,19 @@ this unique order. `is_corner` reports the snapshot's mask. `corner(False)`
 on the plot restores the full rectangle, including any newly active density
 requirements. A square selection accepts the same mask.
 
+Python `matrix` accepts `diagonal`, `lower`, `upper` and `off_diagonal` together.
+The core resolves the whole set before invoking any factory, using the
+original-key and positional rules of `02`. The same-named methods and
+`pair_mark(x, y, draw)` accept a Plot snapshot, a panel function, a
+`PanelDraw`, a direct constructor (with optional `draw_options` on methods),
+or `"blank"`. Only `diagonal` also accepts `"pair"`. `clear_pair_mark(x, y)`
+resumes the regional rule. `get_panel(path)` returns a detached mounted Plot.
+
+Factories and independent Plot prototypes belong to the declarations, even
+when masked or shadowed. Each occupied child keeps its own callback roots.
+A retired occurrence releases those roots; later expansion uses the current
+declaration and parent bindings, never the retired child's local edits.
+
 Full Matrix recipes use exactly one of two input modes. In
 `plot.input.columns`, `variables` selects at least two ordered variables for
 both axes. In `plot.input.pairs`, the required `x_vars` (columns) and `y_vars`

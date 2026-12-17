@@ -18,7 +18,7 @@ use super::{native_snapshot, NativePlot, PlotRoots, PyPlotOwner};
 use crate::{
     callbacks::{self, CallbackHolder, CallbackRoots},
     input::{self, Config, InputRoots},
-    owner::{faceted, CallbackSlot, DrawnPanel},
+    owner::{faceted, CallbackSlot, DrawnPanel, PlotScopeRoots},
 };
 
 pub(in crate::owner) struct RegionBinding {
@@ -69,7 +69,34 @@ impl PlotRoots {
         Ok(())
     }
 
-    fn replace_region(
+    // Clear changed subtrees in one pass, retaining only the host controls
+    // that the native mount replays. A retired path keeps no scopes.
+    pub(super) fn retire_regions(
+        &mut self,
+        keep: impl Fn(&PanelPath) -> bool,
+        replace: impl Fn(&PanelPath) -> bool,
+    ) {
+        self.regions.retain(|path, _| keep(path));
+        self.insets.retain_mut(|entry| {
+            let Some((root, local)) = entry.key.materialize().split_region() else {
+                return true;
+            };
+            if keep(&root) {
+                return true;
+            }
+            if local.is_root() && replace(&root) && entry.roots.host_axes.is_some() {
+                entry.roots = PlotScopeRoots {
+                    host_axes: entry.roots.host_axes.take(),
+                    ..PlotScopeRoots::default()
+                };
+                return true;
+            }
+            false
+        });
+        self.lookup = OnceLock::new();
+    }
+
+    pub(super) fn replace_region(
         &mut self,
         path: PanelPath,
         mut child: Self,
@@ -79,14 +106,9 @@ impl PlotRoots {
         if let Some(old) = self.roots_at_mut(&path)? {
             child.root.host_axes = old.host_axes.take();
         }
-        self.insets.retain(|entry| {
-            !entry
-                .key
-                .materialize()
-                .split_region()
-                .is_some_and(|(root, _)| root == path)
-        });
-        self.lookup = OnceLock::new();
+        if self.regions.contains_key(&path) {
+            self.retire_regions(|p| *p != path, |_| false);
+        }
         if path == PanelPath::root().marginal(MarginalRegion::Right) {
             use CallbackSlot as C;
             for (x, y) in [
@@ -123,8 +145,17 @@ impl PlotRoots {
             inputs = binding.inputs.clone_ref(py);
             roots.declarations = crate::owner::clone_inset_declarations(py, &binding.declarations)?;
         }
-        for entry in &self.insets {
-            if let Some((root, local)) = entry.key.materialize().split_region() {
+        // Reading every cell in a Matrix should not scan every other
+        // cell's callbacks. Only inset-bearing children need the subtree.
+        if roots.declarations.is_empty() {
+            if let Some(scope) = self.roots_at(path)? {
+                scope.clone_into(py, &mut roots.root)?;
+            }
+        } else {
+            for entry in &self.insets {
+                let Some((root, local)) = entry.key.materialize().split_region() else {
+                    continue;
+                };
                 if &root == path {
                     entry
                         .roots
@@ -153,7 +184,7 @@ impl PlotRoots {
 pub(super) fn mapped(slf: &Bound<'_, PyPlotOwner>) -> PyResult<bool> {
     Ok(matches!(
         slf.try_borrow()?.native.as_deref(),
-        Some(NativePlot::MappedMarginal(_))
+        Some(NativePlot::MappedMarginal(_) | NativePlot::MappedMatrix(_))
     ))
 }
 
@@ -173,14 +204,23 @@ fn edit(
     }
     let config = input::defaults(Config::restored(plot)?, &staged.inputs, vec![]);
     staged.native = Some(Arc::new(NativePlot::MappedMarginal(config)));
-    slf.try_borrow()?.check_structure_version(&baseline)?;
-    replay_overlays(slf, &baseline, &mut staged)?;
-    commit(slf, &baseline, staged)
+    commit_draw(slf, &baseline, staged)
+}
+
+pub(super) fn commit_draw(
+    slf: &Bound<'_, PyPlotOwner>,
+    baseline: &Arc<NativePlot>,
+    mut staged: PyPlotOwner,
+) -> PyResult<()> {
+    slf.try_borrow()?.check_structure_version(baseline)?;
+    replay_overlays(slf, baseline, &mut staged)?;
+    commit(slf, baseline, staged)
 }
 
 pub(super) fn is_mounted(native: &NativePlot, path: &PanelPath) -> bool {
     match native {
         NativePlot::MappedMarginal(c) => c.native.get_panel(path).is_ok(),
+        NativePlot::MappedMatrix(c) => c.native.get_panel(path).is_ok(),
         _ => false,
     }
 }
@@ -251,40 +291,64 @@ pub(super) enum Channel {
     Group,
 }
 
-pub(super) fn rebind(
-    slf: &Bound<'_, PyPlotOwner>,
-    value: &Bound<'_, PyAny>,
-    role: Channel,
-) -> PyResult<()> {
-    edit(slf, |native, staged| {
-        let NativePlot::MappedMarginal(config) = native else {
-            return Err(PyTypeError::new_err("expected a mapped Marginal"));
-        };
-        let plot = config.native.clone();
-        let py = slf.py();
-        match role {
-            Channel::SourceRows => {
+pub(super) enum Binding {
+    SourceRows(lichtung_plot::data::SourceRows),
+    Hue(lichtung_plot::CategoryValues),
+    Group(lichtung_plot::CategoryValues),
+}
+
+impl Channel {
+    pub(super) fn capture(
+        self,
+        staged: &mut PyPlotOwner,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<Binding> {
+        match self {
+            Self::SourceRows => {
                 let (inputs, ids) = input::panel::source_rows(&staged.inputs, value, None)?;
                 staged.inputs = inputs;
-                callbacks::draw_batch(py, vec![], move || plot.source_rows(ids))
+                Ok(Binding::SourceRows(ids))
             }
-            Channel::Hue | Channel::Group => {
-                let hue = matches!(role, Channel::Hue);
+            Self::Hue | Self::Group => {
+                let hue = matches!(self, Self::Hue);
                 let (inputs, values) = input::panel::regional_channel(
                     &staged.inputs,
                     value,
                     if hue { "hue" } else { "group" },
                 )?;
                 staged.inputs = inputs;
-                callbacks::draw_batch(py, vec![], move || {
-                    if hue {
-                        plot.hue(values)
-                    } else {
-                        plot.group(values)
-                    }
+                Ok(if hue {
+                    Binding::Hue(values)
+                } else {
+                    Binding::Group(values)
                 })
             }
         }
+    }
+}
+
+pub(super) fn rebind(
+    slf: &Bound<'_, PyPlotOwner>,
+    value: &Bound<'_, PyAny>,
+    role: Channel,
+) -> PyResult<()> {
+    if matches!(
+        slf.try_borrow()?.native.as_deref(),
+        Some(NativePlot::MappedMatrix(_))
+    ) {
+        return super::matrix::rebind(slf, value, role);
+    }
+    edit(slf, |native, staged| {
+        let NativePlot::MappedMarginal(config) = native else {
+            return Err(PyTypeError::new_err("expected a mapped Marginal"));
+        };
+        let plot = config.native.clone();
+        let channel = role.capture(staged, value)?;
+        callbacks::draw_batch(slf.py(), vec![], move || match channel {
+            Binding::SourceRows(ids) => plot.source_rows(ids),
+            Binding::Hue(values) => plot.hue(values),
+            Binding::Group(values) => plot.group(values),
+        })
     })
 }
 
@@ -293,12 +357,16 @@ pub(super) fn get(slf: &Bound<'_, PyPlotOwner>, path: &PanelPath) -> PyResult<Py
     let (plot, roots, inputs) = {
         let owner = slf.try_borrow()?;
         let native = native_snapshot(owner.native.as_ref())?;
-        let NativePlot::MappedMarginal(c) = native.as_ref() else {
-            return Err(crate::data_error(
-                "expected an explicitly mounted scientific child",
-            ));
-        };
-        let plot = c.native.get_panel(path).map_err(crate::native_error)?;
+        let plot = match native.as_ref() {
+            NativePlot::MappedMarginal(c) => c.native.get_panel(path),
+            NativePlot::MappedMatrix(c) => c.native.get_panel(path),
+            _ => {
+                return Err(crate::data_error(
+                    "expected an explicitly mounted scientific child",
+                ))
+            }
+        }
+        .map_err(crate::native_error)?;
         let (roots, inputs) = owner.roots.region_snapshot(py, path)?;
         (plot, roots, inputs)
     };
