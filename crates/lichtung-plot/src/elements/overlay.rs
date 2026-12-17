@@ -965,7 +965,11 @@ pub(crate) fn extract_composite_source_view(
                     .into(),
                 ));
             };
+            if let (MarginalRegion::Top, Some(top)) = (part, &other.payload.marginal_top) {
+                return Ok(top.child.clone());
+            }
             let mut extracted = other.clone();
+            extracted.payload_mut().marginal_top = None;
             let (new_kind, new_input) = match part {
                 MarginalRegion::Joint => (
                     PlotKind::Scatter,

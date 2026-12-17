@@ -5,6 +5,7 @@ use crate::{
     data::{
         source::RowSourceContext, DataRole, InstanceId, PanelData, PanelDraw, PanelInputs, PlotData,
     },
+    elements::{Overlay, ViewTarget},
     input::PlotInput,
     layout::{ComponentAddress, MarginalRegion, PanelPath},
     orchestrator::registration::{RowSelection, Scope},
@@ -20,6 +21,14 @@ pub(crate) struct TopPanel {
     // supplies its own axes, layers and theme afresh on every binding.
     pub(crate) axis_edits: usize,
     pub(crate) theme_edited: bool,
+    overlays: Vec<MountedOverlay>,
+}
+
+#[derive(Clone)]
+struct MountedOverlay {
+    source: PlotDescription,
+    options: Overlay,
+    slots: Vec<usize>,
 }
 
 impl TopPanel {
@@ -30,9 +39,18 @@ impl TopPanel {
         )
     }
 
-    pub(crate) fn targeted(target: &crate::elements::ViewTarget) -> bool {
-        matches!(target, crate::elements::ViewTarget::Members(paths)
-            if !paths.is_empty() && paths.iter().all(Self::is_top))
+    pub(crate) fn overlay(&mut self, source: PlotDescription, options: Overlay) -> Result<()> {
+        let slots = self
+            .child
+            .apply_plot_overlay(&source, &options)
+            .map_err(|e| e.with_prefix("marginal.top"))?;
+        crate::data::source::reserve_source(&mut self.overlays, 1)?;
+        self.overlays.push(MountedOverlay {
+            source,
+            options,
+            slots,
+        });
+        Ok(())
     }
 
     pub(crate) fn bind(chart: &PlotDescription, draw: PanelDraw) -> Result<Box<Self>> {
@@ -53,6 +71,7 @@ impl TopPanel {
         child
             .validate_value_alignment()
             .map_err(|e| e.with_prefix("marginal.top"))?;
+        let mut overlays = Vec::new();
         let mut axis_edits = 0;
         let mut theme_edited = false;
         if let Some(previous) = &chart.payload.marginal_top {
@@ -63,6 +82,7 @@ impl TopPanel {
                     .theme
                     .clone_from(&previous.child.payload.theme);
             }
+            overlays = previous.reattach_overlays(&mut child)?;
             axis_edits = previous.axis_edits;
             let axes = previous.child.local_axis_overrides_spec();
             for (target, axis, options) in &axes[axes.len() - axis_edits..] {
@@ -76,12 +96,52 @@ impl TopPanel {
             }
         }
         Ok(Box::new(Self {
+            overlays,
             axis_edits,
             theme_edited,
             draw,
             child,
             identity: InstanceId::new(),
         }))
+    }
+
+    fn reattach_overlays(&self, child: &mut PlotDescription) -> Result<Vec<MountedOverlay>> {
+        let mut retained = Vec::new();
+        crate::data::source::reserve_source(&mut retained, self.overlays.len())?;
+        for overlay in &self.overlays {
+            let live = |slot: &usize| {
+                self.child
+                    .added_layers_spec()
+                    .iter()
+                    .any(|e| e.slot == *slot)
+            };
+            if !overlay.slots.iter().any(live) {
+                continue;
+            }
+            let slots = child
+                .apply_plot_overlay(&overlay.source, &overlay.options)
+                .map_err(|e| e.with_prefix("marginal.top"))?;
+            // A new child can start numbering at a different slot. Preserve
+            // deletions by the source layer's ordinal in this overlay.
+            if slots.len() != overlay.slots.len() {
+                return Err(Error::Data(
+                    "marginal.top overlay changed its layer count".into(),
+                ));
+            }
+            if !overlay.slots.iter().all(live) {
+                crate::builder::strip_layers(child, |slot| {
+                    slots
+                        .binary_search(&slot)
+                        .is_ok_and(|i| !live(&overlay.slots[i]))
+                });
+            }
+            retained.push(MountedOverlay {
+                source: overlay.source.clone(),
+                options: overlay.options.clone(),
+                slots,
+            });
+        }
+        Ok(retained)
     }
 
     fn project(chart: &PlotDescription, draw: &PanelDraw, path: &PanelPath) -> Result<PanelData> {
@@ -122,5 +182,20 @@ impl TopPanel {
         let fields = draw.bind_inputs(&base)?;
         let aligned = base.numeric(DataRole::Y, y.clone())?;
         fields.project_on(&aligned, path.clone(), &slots)
+    }
+}
+
+impl PlotDescription {
+    pub(crate) fn targeted_top_mut(
+        &mut self,
+        target: Option<&ViewTarget>,
+    ) -> Option<&mut TopPanel> {
+        if matches!(target, Some(ViewTarget::Members(paths))
+            if !paths.is_empty() && paths.iter().all(TopPanel::is_top))
+        {
+            self.payload_mut().marginal_top.as_deref_mut()
+        } else {
+            None
+        }
     }
 }

@@ -13,13 +13,14 @@ use super::{
     placement::{Footprint, Placements},
     Canvas, PanelContent,
 };
+use crate::builder::strip_layers;
 use crate::{
     builder::PlotDescription,
     coordinates::{AxisOptions, AxisRef},
     data::{source::collect_source, DataRoleInfo, DataSelector, DataValue},
     elements::{
         ElementEdit, ElementInfo, ElementProperties, ElementQuery, ElementRef, ElementSnapshot,
-        GuideSpec, LayerOrder, LayerSlot, PickFrame, PlotTextAnnotation, ViewTarget,
+        GuideSpec, LayerOrder, PickFrame, PlotTextAnnotation, ViewTarget,
     },
     guides::{CanvasLegendPolicy, LegendComposition},
     kind::Marker,
@@ -242,26 +243,6 @@ impl PanelEdits {
         }
         Ok(())
     }
-}
-
-/// Drop a set of contributed layers together with their ordering entries
-/// and descendant edits, leaving the host's own declarations in place.
-fn strip_layers(plot: &mut PlotDescription, owns: impl Fn(usize) -> bool) {
-    let payload = plot.payload_mut();
-    let mut removed = std::collections::HashSet::new();
-    payload.added_layers.retain(|entry| {
-        if !owns(entry.slot) {
-            return true;
-        }
-        crate::elements::ops::collect_added_content_subtree_ids(&entry.content, &mut removed);
-        false
-    });
-    payload
-        .element_overrides
-        .retain(|key, _| !removed.contains(&key.instance));
-    payload
-        .layer_draw_order
-        .retain(|slot| !matches!(slot, LayerSlot::Added(i) if owns(*i)));
 }
 
 fn dimension_index(indices: &mut HashMap<FacetKey, usize>, key: &FacetKey) -> Result<usize> {

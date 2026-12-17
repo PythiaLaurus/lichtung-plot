@@ -1141,51 +1141,29 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// an independent secondary axis inheriting the overlaid plot's axis options and title
     /// (including temporal specifications). Assigning an existing *converted* secondary axis
     /// fails atomically without modifying `self`.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "public consuming Plot::overlay_with signature takes Plot<L> and Overlay by value"
-    )]
-    pub fn overlay_with<L: crate::kind::ExactFamily>(
+    pub fn overlay_with<L: crate::kind::RecoverableFamily>(
         mut self,
         other: Plot<L>,
-        options: crate::elements::Overlay,
+        mut options: crate::elements::Overlay,
     ) -> crate::Result<Self> {
-        let ordinal = self.description.added_layers_spec().len();
-        let other_desc = other.description();
-        let entries = crate::elements::overlay::build_overlay_entries(
-            &self.description,
-            other_desc,
-            &options,
-            ordinal,
-        )?;
-        let inherited_x = if matches!(
-            options.x_axis,
-            Some(crate::coordinates::AxisRef::Secondary { .. })
-        ) {
-            Some(crate::coordinates::AxisOptions::from_authored_spec(
-                other_desc.x_axis_spec(),
-                other_desc.x_label_text_provided().cloned(),
-            )?)
+        let mut source = other.into_description();
+        if let Some(top) = &source.payload.marginal_top {
+            if options
+                .source_region
+                .as_ref()
+                .is_some_and(crate::plots::marginal::TopPanel::is_top)
+            {
+                source = top.child.clone();
+                options.source_region = None;
+            }
+        }
+        if let Some(top) = self.description.targeted_top_mut(options.target.as_ref()) {
+            options.validate()?;
+            options.target = None;
+            top.overlay(source, options)?;
         } else {
-            None
-        };
-        let inherited_y = if matches!(
-            options.y_axis,
-            Some(crate::coordinates::AxisRef::Secondary { .. })
-        ) {
-            Some(crate::coordinates::AxisOptions::from_authored_spec(
-                other_desc.y_axis_spec(),
-                other_desc.y_label_text_provided().cloned(),
-            )?)
-        } else {
-            None
-        };
-        self.description.apply_overlay_and_push_contents(
-            entries,
-            &options,
-            inherited_x.as_ref(),
-            inherited_y.as_ref(),
-        )?;
+            self.description.apply_plot_overlay(&source, &options)?;
+        }
         Ok(self)
     }
 
@@ -1199,15 +1177,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         axis: crate::coordinates::AxisRef,
         edit: crate::coordinates::AxisOptions,
     ) -> crate::Result<Self> {
-        if self.description.payload.marginal_top.is_some()
-            && crate::plots::marginal::TopPanel::targeted(&target)
-        {
-            let top = self
-                .description
-                .payload_mut()
-                .marginal_top
-                .as_mut()
-                .expect("mounted Top");
+        if let Some(top) = self.description.targeted_top_mut(Some(&target)) {
             let local = crate::elements::ViewTarget::Each;
             validate_axis_in_entry(&top.child, &local, &axis, &edit)
                 .map_err(|e| e.with_prefix("marginal.top"))?;
@@ -1732,4 +1702,64 @@ pub(crate) fn merge_axis_options(
         dst.result_unit.clone_from(&src.result_unit);
         dst.patch.result_unit_clear = false;
     }
+}
+
+impl PlotDescription {
+    pub(crate) fn apply_plot_overlay(
+        &mut self,
+        other_desc: &PlotDescription,
+        options: &crate::elements::Overlay,
+    ) -> crate::Result<Vec<usize>> {
+        let ordinal = self.added_layers_spec().len();
+        let entries =
+            crate::elements::overlay::build_overlay_entries(self, other_desc, options, ordinal)?;
+        let inherited_x = if matches!(
+            options.x_axis,
+            Some(crate::coordinates::AxisRef::Secondary { .. })
+        ) {
+            Some(crate::coordinates::AxisOptions::from_authored_spec(
+                other_desc.x_axis_spec(),
+                other_desc.x_label_text_provided().cloned(),
+            )?)
+        } else {
+            None
+        };
+        let inherited_y = if matches!(
+            options.y_axis,
+            Some(crate::coordinates::AxisRef::Secondary { .. })
+        ) {
+            Some(crate::coordinates::AxisOptions::from_authored_spec(
+                other_desc.y_axis_spec(),
+                other_desc.y_label_text_provided().cloned(),
+            )?)
+        } else {
+            None
+        };
+        self.apply_overlay_and_push_contents(
+            entries,
+            options,
+            inherited_x.as_ref(),
+            inherited_y.as_ref(),
+        )
+    }
+}
+
+/// Drop a set of contributed layers together with their ordering entries
+/// and descendant edits, leaving the host's own declarations in place.
+pub(crate) fn strip_layers(plot: &mut PlotDescription, owns: impl Fn(usize) -> bool) {
+    let payload = plot.payload_mut();
+    let mut removed = std::collections::HashSet::new();
+    payload.added_layers.retain(|entry| {
+        if !owns(entry.slot) {
+            return true;
+        }
+        crate::elements::ops::collect_added_content_subtree_ids(&entry.content, &mut removed);
+        false
+    });
+    payload
+        .element_overrides
+        .retain(|key, _| !removed.contains(&key.instance));
+    payload
+        .layer_draw_order
+        .retain(|slot| !matches!(slot, crate::elements::LayerSlot::Added(i) if owns(*i)));
 }

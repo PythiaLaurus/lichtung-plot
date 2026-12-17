@@ -62,15 +62,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         theme: impl Into<Option<Theme>>,
     ) -> Result<Self> {
         let target = target.into();
-        if self.description.payload.marginal_top.is_some()
-            && crate::plots::marginal::TopPanel::targeted(&target)
-        {
-            let top = self
-                .description
-                .payload_mut()
-                .marginal_top
-                .as_mut()
-                .expect("mounted Top");
+        if let Some(top) = self.description.targeted_top_mut(Some(&target)) {
             top.child.payload_mut().theme = theme.into().map(Arc::new);
             top.theme_edited = true;
             return Ok(self);

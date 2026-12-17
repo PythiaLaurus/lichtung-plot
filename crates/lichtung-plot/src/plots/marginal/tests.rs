@@ -407,3 +407,49 @@ fn top_axis_edits_follow_the_child_and_share_only_measurement_x() -> crate::Resu
     assert!(err.to_string().contains("marginal.top"), "{err}");
     Ok(())
 }
+
+#[test]
+fn top_overlay_retains_its_own_rows_and_layer_after_rebinding() -> crate::Result<()> {
+    use crate::{
+        data::{PanelData, SourceRows},
+        elements::{LayerSlot, Overlay, ViewTarget},
+        plots::HistogramInput,
+        stats::HistogramBins,
+        NumericValues,
+    };
+    let top = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
+    let reference = Plot::scatter(
+        NumericValues::new("time", [1., 3.]),
+        NumericValues::new("count", [3., 3.]),
+    )
+    .source_rows(SourceRows::new([90, 91])?);
+    let plot = Plot::marginal(
+        NumericValues::new("x", [0., 1., 3., 4.]),
+        NumericValues::new("y", [10., 20., 20., 40.]),
+    )
+    .top(|s: &PanelData| {
+        Ok(Plot::histogram(HistogramInput::samples(s.value()?)).bins(HistogramBins::Count(2)))
+    })?
+    .overlay_with(reference, Overlay::target(ViewTarget::panel(top.clone())))?
+    .source_rows(SourceRows::new([10, 11, 12, 13])?)?;
+    let frame = plot.render_for_picking()?;
+    let point = frame.project_in(&top, (3., 3.))?.unwrap();
+    let hits = frame.hit_test(point)?;
+    assert!(
+        hits.iter().any(|hit| hit.panel() == &top
+            && hit.layer_slot() == Some(LayerSlot::Added(0))
+            && hit.source_rows().is_some_and(|ids| ids.as_slice() == [91])),
+        "{hits:?}"
+    );
+    let added = || {
+        crate::elements::ElementQuery::root()
+            .panel(top.clone())
+            .slot(LayerSlot::Added(0))
+    };
+    let layer = plot.element_ref(added())?;
+    let removed = plot
+        .remove_elements([layer])?
+        .source_rows(SourceRows::new([40, 41, 42, 43])?)?;
+    assert!(removed.element_ref(added()).is_err());
+    Ok(())
+}
