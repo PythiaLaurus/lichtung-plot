@@ -25,7 +25,7 @@ from . import _native
 from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           Composite, Placement, compose as _compose,
                           _Slot, _Box, _Point, _AnchorInput)
-from .coordinates import AxisSide, AxisWindow2D, DataClip, Transform2D
+from .coordinates import Axis, AxisSide, AxisWindow2D, DataClip, Ticks, Transform2D
 from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
 from .elements import (
     DomainUseValue,
@@ -811,15 +811,15 @@ class Plot(_Handle):
     def component(
         self: _P,
         item: (
-            GridLines | Element | Text | TextPanel | Legend | LegendGroup | LegendEntry
-            | LegendSymbol | Path2D | Polygon | MultiPolygon | Geometry2D
+            GridLines | Axis | Ticks | Element | Text | TextPanel | Legend | LegendGroup
+            | LegendEntry | LegendSymbol | Path2D | Polygon | MultiPolygon | Geometry2D
             | ImageAsset | Output | Composite | DrawnElement | PlotComponent
         ),
         *,
         side: AxisSide | None = None,
         gap: float | None = None,
     ) -> _P:
-        """Attach GridLines, Element, geometry, fixed media, Text, TextPanel or authored Legend rail components and return the same plot."""
+        """Attach GridLines, independent Axis or Ticks, Element, geometry, fixed media, Text, TextPanel or authored Legend rail components and return the same plot."""
         self._owner.component(item, side=side, gap=gap)
         return self
 

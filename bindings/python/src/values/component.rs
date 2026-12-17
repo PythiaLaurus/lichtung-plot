@@ -2,7 +2,7 @@
 
 use lichtung_plot as core;
 use lichtung_plot::composition::{Composite, ImageAsset};
-use lichtung_plot::coordinates::{AxisSide, GridLines};
+use lichtung_plot::coordinates::{Axis, AxisSide, GridLines, Ticks};
 use lichtung_plot::elements::DrawnElement;
 use lichtung_plot::guides::{Legend, LegendEntry, LegendGroup, LegendSymbol};
 use lichtung_plot::layout::{ComponentOptions, PlotComponent, PlotComponentRef, TextPanel};
@@ -13,7 +13,7 @@ use pyo3::{PyTraverseError, PyVisit};
 
 use super::composition::PyImageAsset;
 use super::elements::PyElement;
-use super::numeric::{AxisRoots, PyGridLines};
+use super::numeric::{AxisRoots, PyAxis, PyGridLines, PyTicks};
 use super::object_model::PyDrawnElement;
 use super::text_owners::PyTextPanel;
 use super::{PyLegend, PyLegendEntry, PyLegendGroup, PyLegendSymbol, PyText};
@@ -41,6 +41,16 @@ pub(crate) enum ComponentSnapshot {
     GridLines {
         native: GridLines,
         roots: AxisRoots,
+    },
+    Axis {
+        native: Axis,
+        roots: AxisRoots,
+        options: Option<ComponentOptions>,
+    },
+    Ticks {
+        native: Ticks,
+        roots: AxisRoots,
+        options: Option<ComponentOptions>,
     },
     Element {
         native: Box<Element>,
@@ -197,6 +207,10 @@ fn cleared() -> PyErr {
 }
 
 impl ComponentSnapshot {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "maps every retained component root kind to its matching native declaration snapshot"
+    )]
     pub(crate) fn from_view(
         py: Python<'_>,
         view: PlotComponentRef<'_>,
@@ -210,6 +224,26 @@ impl ComponentSnapshot {
                 Ok(Self::GridLines {
                     native: native.clone(),
                     roots: roots.snapshot(py)?,
+                })
+            }
+            ComponentRoots::Axis(roots) => {
+                let Some(native) = view.get_axis() else {
+                    return Err(component_mismatch());
+                };
+                Ok(Self::Axis {
+                    native: native.clone(),
+                    roots: roots.snapshot(py)?,
+                    options: Some(view_options(view)?),
+                })
+            }
+            ComponentRoots::Ticks(roots) => {
+                let Some(native) = view.get_ticks() else {
+                    return Err(component_mismatch());
+                };
+                Ok(Self::Ticks {
+                    native: native.clone(),
+                    roots: roots.snapshot(py)?,
+                    options: Some(view_options(view)?),
                 })
             }
             ComponentRoots::Element(roots) => {
@@ -319,6 +353,16 @@ impl ComponentSnapshot {
                     options,
                 })
             }
+            Self::Axis {
+                native,
+                roots,
+                options,
+            } => rail_attachment(native, ComponentRoots::Axis(roots), options, rail),
+            Self::Ticks {
+                native,
+                roots,
+                options,
+            } => rail_attachment(native, ComponentRoots::Ticks(roots), options, rail),
             Self::Element {
                 native,
                 roots,
@@ -373,6 +417,24 @@ impl PyPlotComponent {
             ComponentSnapshot::GridLines { native, roots } => Ok(ComponentSnapshot::GridLines {
                 native: native.clone(),
                 roots: roots.snapshot(py)?,
+            }),
+            ComponentSnapshot::Axis {
+                native,
+                roots,
+                options,
+            } => Ok(ComponentSnapshot::Axis {
+                native: native.clone(),
+                roots: roots.snapshot(py)?,
+                options: *options,
+            }),
+            ComponentSnapshot::Ticks {
+                native,
+                roots,
+                options,
+            } => Ok(ComponentSnapshot::Ticks {
+                native: native.clone(),
+                roots: roots.snapshot(py)?,
+                options: *options,
             }),
             ComponentSnapshot::Element {
                 native,
@@ -447,7 +509,9 @@ impl PyPlotComponent {
     fn side(&self) -> PyResult<Option<&'static str>> {
         match self.kind()? {
             ComponentSnapshot::GridLines { .. } => Ok(None),
-            ComponentSnapshot::Element { options, .. }
+            ComponentSnapshot::Axis { options, .. }
+            | ComponentSnapshot::Ticks { options, .. }
+            | ComponentSnapshot::Element { options, .. }
             | ComponentSnapshot::Fixed { options, .. }
             | ComponentSnapshot::Text { options, .. }
             | ComponentSnapshot::TextPanel { options, .. }
@@ -465,7 +529,9 @@ impl PyPlotComponent {
     fn gap(&self) -> PyResult<f64> {
         match self.kind()? {
             ComponentSnapshot::GridLines { .. } => Ok(0.0),
-            ComponentSnapshot::Element { options, .. }
+            ComponentSnapshot::Axis { options, .. }
+            | ComponentSnapshot::Ticks { options, .. }
+            | ComponentSnapshot::Element { options, .. }
             | ComponentSnapshot::Fixed { options, .. }
             | ComponentSnapshot::Text { options, .. }
             | ComponentSnapshot::TextPanel { options, .. }
@@ -541,6 +607,28 @@ impl PyPlotComponent {
             } => Ok(Some(PyDrawnElement {
                 native: native.clone(),
             })),
+            _ => Ok(None),
+        }
+    }
+
+    /// Borrowed independent axis declaration snapshot, or None for other components.
+    fn get_axis(&self, py: Python<'_>) -> PyResult<Option<PyAxis>> {
+        match self.kind()? {
+            ComponentSnapshot::Axis { native, roots, .. } => Ok(Some(PyAxis::from_parts(
+                native.clone(),
+                roots.snapshot(py)?,
+            ))),
+            _ => Ok(None),
+        }
+    }
+
+    /// Borrowed tick-band declaration snapshot, or None for other components.
+    fn get_ticks(&self, py: Python<'_>) -> PyResult<Option<PyTicks>> {
+        match self.kind()? {
+            ComponentSnapshot::Ticks { native, roots, .. } => Ok(Some(PyTicks::from_parts(
+                native.clone(),
+                roots.snapshot(py)?,
+            ))),
             _ => Ok(None),
         }
     }
@@ -621,7 +709,11 @@ impl PyPlotComponent {
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         match self.kind.as_ref() {
-            Some(ComponentSnapshot::GridLines { roots, .. }) => {
+            Some(
+                ComponentSnapshot::GridLines { roots, .. }
+                | ComponentSnapshot::Axis { roots, .. }
+                | ComponentSnapshot::Ticks { roots, .. },
+            ) => {
                 for group in roots.groups() {
                     for root in group {
                         visit.call(root)?;

@@ -175,6 +175,8 @@ struct AxisProjectionOverrideRoot {
 
 pub(crate) enum ComponentRoots {
     GridLines(AxisRoots),
+    Axis(AxisRoots),
+    Ticks(AxisRoots),
     Element(CallbackRoots),
     Fixed(CallbackRoots),
     Text,
@@ -195,7 +197,9 @@ impl ComponentRoots {
 
     fn root_groups(&self) -> ComponentRootsIter<'_> {
         match self {
-            Self::GridLines(roots) => ComponentRootsIter::GridLines(roots.groups().into_iter()),
+            Self::GridLines(roots) | Self::Axis(roots) | Self::Ticks(roots) => {
+                ComponentRootsIter::GridLines(roots.groups().into_iter())
+            }
             Self::Element(roots)
             | Self::Fixed(roots)
             | Self::LegendGroup(roots)
@@ -223,6 +227,8 @@ impl ComponentRoots {
     fn clone_refs(&self, py: Python<'_>) -> PyResult<Self> {
         match self {
             Self::GridLines(roots) => Ok(Self::GridLines(roots.clone_refs(py)?)),
+            Self::Axis(roots) => Ok(Self::Axis(roots.clone_refs(py)?)),
+            Self::Ticks(roots) => Ok(Self::Ticks(roots.clone_refs(py)?)),
             Self::Element(roots) => Ok(Self::Element(clone_roots(py, roots)?)),
             Self::Fixed(roots) => Ok(Self::Fixed(clone_roots(py, roots)?)),
             Self::Text => Ok(Self::Text),

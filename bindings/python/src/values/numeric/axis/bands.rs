@@ -17,7 +17,14 @@ pub(crate) struct PyTicks {
 }
 
 impl PyTicks {
-    fn snapshot(&self, py: Python<'_>) -> PyResult<(Ticks, AxisRoots)> {
+    pub(crate) fn from_parts(native: Ticks, roots: AxisRoots) -> Self {
+        Self {
+            native: Some(native),
+            roots,
+        }
+    }
+
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(Ticks, AxisRoots)> {
         let native = self
             .native
             .as_ref()
