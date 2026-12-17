@@ -179,7 +179,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
     let mut shared_axis_members = [Vec::new(), Vec::new()];
     let mut shared_titles_from = None;
     for (slot, (grid_slot, cell, rows)) in panels.into_iter().enumerate() {
-        let render_name = data::render_scope(source, &cell)?;
+        let render_name = data::render_scope(source, &rows)?;
         let scope = super::registration::Scope::new(
             source,
             operation,
@@ -792,27 +792,14 @@ impl OwnedFacetPlan {
                 for (index, ((slot, _, _), child)) in panels.iter().zip(&children).enumerate() {
                     let panel = &child.plot;
                     let registered = &root.plots[child.plot.plot_id.slot];
-                    let scope = data::render_scope(
-                        registered.source,
-                        registered
-                            .scope
-                            .numeric_owner
-                            .facet
-                            .as_ref()
-                            .expect("prepared facet occurrence"),
-                    )?;
-                    let mut layers = [String::new()];
-                    for (layer, suffix) in layers.iter_mut().zip(["legend"]) {
-                        let length = scope
-                            .len()
-                            .checked_add(suffix.len() + 1)
-                            .ok_or_else(|| Error::Render("facet layer length overflow".into()))?;
-                        crate::data::source::reserve_source_string(layer, length)?;
-                        layer.push_str(&scope);
-                        layer.push('-');
-                        layer.push_str(suffix);
-                    }
-                    let [legend_layer] = layers;
+                    let scope = registered
+                        .scope
+                        .render_name
+                        .as_deref()
+                        .expect("facet scope");
+                    let mut legend_layer = crate::data::source::copy_source_string(scope)?;
+                    crate::data::source::reserve_source_string(&mut legend_layer, "-legend".len())?;
+                    legend_layer.push_str("-legend");
                     let legend = if index == 0 {
                         outside_legend.as_ref().or(panel.legend.as_ref())
                     } else {

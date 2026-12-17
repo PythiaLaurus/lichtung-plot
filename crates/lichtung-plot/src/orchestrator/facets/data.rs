@@ -35,12 +35,35 @@ pub(super) fn fields<'a>(
         .collect()
 }
 
-pub(super) fn render_scope(source: &PlotDescription, cell: &FacetCell) -> Result<String, Error> {
-    let mut scope = String::new();
-    crate::data::source::reserve_source_string(&mut scope, 32)?;
-    scope.push_str("facet ");
-    for (index, (_, values, level)) in fields(source, cell).into_iter().enumerate() {
-        let variable = values.name();
+// Renderer tokens are private to one binding operation. Name every batch
+// from the original fields and keys of this nonempty row partition instead.
+pub(super) fn render_scope(source: &PlotDescription, rows: &RowSelection) -> Result<String, Error> {
+    fn describe(key: crate::data::RawKey) -> String {
+        match key {
+            crate::data::RawKey::String(value)
+                if !value.starts_with('#')
+                    && !value.contains([',', '=', '"'])
+                    && !value.contains(char::is_control) =>
+            {
+                value
+            }
+            key => format!("#{}", crate::labels::format_raw_key_identity(&key)),
+        }
+    }
+
+    let slot = rows
+        .selected()
+        .and_then(|(slots, _)| slots.first())
+        .ok_or_else(|| Error::Render("facet scope requires an observed input slot".into()))?;
+    let spec = source.facet_spec().expect("faceted source");
+    let mut scope = String::from("facet ");
+    for (index, values) in spec.values().enumerate() {
+        let variable = describe(values.original_field());
+        let level = describe(
+            values
+                .key_at(*slot)
+                .ok_or_else(|| Error::Render("facet scope has no original level".into()))?,
+        );
         let length = variable
             .len()
             .checked_add(level.len())
@@ -50,9 +73,9 @@ pub(super) fn render_scope(source: &PlotDescription, cell: &FacetCell) -> Result
         if index != 0 {
             scope.push_str(", ");
         }
-        scope.push_str(variable);
+        scope.push_str(&variable);
         scope.push('=');
-        scope.push_str(level);
+        scope.push_str(&level);
     }
     Ok(scope)
 }
@@ -431,7 +454,7 @@ mod tests {
         assert_eq!(panels[0].2.selected(), Some((&[0, 2][..], &[91, 9001][..])));
         assert_eq!(panels[1].2.selected(), Some((&[1, 3][..], &[700, 32][..])));
         assert_eq!(
-            render_scope(source.description(), &panels[0].1).unwrap(),
+            render_scope(source.description(), &panels[0].2).unwrap(),
             "facet row=B, column=C"
         );
     }
