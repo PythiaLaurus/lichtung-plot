@@ -1,7 +1,7 @@
 //! Validation and rendering for supplemental numeric geometry, infinite reference lines and shaded bands.
 
 use crate::builder::PlotDescription;
-use crate::coordinates::scale::{split_segment_by_breaks, SegmentPiece};
+use crate::coordinates::scale::{split_segment_by_breaks, PiecewiseBreakMap, SegmentPiece};
 use crate::coordinates::AxisScale;
 use crate::elements::{GuideGeometry, GuideSpec, InfiniteLineSpec, LineSpace};
 use crate::layout::{FacetCell, Projection};
@@ -90,9 +90,9 @@ impl PlotDescription {
 }
 
 /// Projected pieces of one reference declaration, in bottom-up panel coordinates.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct GuideSnapshot {
-    pub(crate) pieces: Vec<Vec<Point2D>>,
+    pub(crate) pieces: Vec<GuidePiece>,
 }
 
 pub(crate) fn guide_matches_facet(guide: &GuideSpec, facet: Option<&FacetCell>) -> bool {
@@ -128,12 +128,12 @@ impl GuideSnapshot {
         if guide.is_band() {
             let style = resolved_band_style(guide, theme);
             for piece in &self.pieces {
-                geometry.polygon(piece, &style, clip)?;
+                geometry.polygon(&piece.points, &style, clip)?;
             }
         } else {
             let style = resolved_line_style(guide, theme);
             for piece in &self.pieces {
-                geometry.line(piece, &style, clip)?;
+                geometry.line(&piece.points, &style, clip)?;
             }
         }
         Ok(())
@@ -152,6 +152,15 @@ impl GuideSnapshot {
 }
 
 type Segment = [(f64, f64); 2];
+pub(crate) type GuidePiece = SegmentPiece<Vec<Point2D>>;
+
+fn whole(points: Vec<Point2D>) -> GuidePiece {
+    GuidePiece {
+        points,
+        from_start: true,
+        to_end: true,
+    }
+}
 
 /// Validate before viewport clipping, against the actual receiving scales.
 /// A frozen panel has no PlotDescription, and selected axes may differ from
@@ -202,12 +211,16 @@ impl GuideSpec {
     pub(crate) fn paints(
         &self,
         theme: &crate::Theme,
+        edge_requested: bool,
     ) -> (Option<Color>, Option<crate::style::Stroke>) {
         use crate::style::{LineCap, LineJoin, Stroke};
         if self.is_band() {
             let band = resolved_band_style(self, theme);
-            let edge = (band.stroke_width > 0.).then(|| {
-                Stroke::new(band.stroke, f64::from(band.stroke_width))
+            // A sparse edge request creates an outline even on a fill-only
+            // band. Its missing color comes from this host's band paint.
+            let edge = (band.stroke_width > 0. || edge_requested).then(|| {
+                let width = self.get_width().map_or(1., f64::from);
+                Stroke::new(band.stroke, width)
                     .expect("validated band width")
                     .cap(LineCap::Butt)
                     .join(LineJoin::Miter)
@@ -270,10 +283,13 @@ fn emit_data_segment(
     seg: Segment,
     projection: &Projection,
     nonlinear: bool,
-    polylines: &mut Vec<Vec<Point2D>>,
+    polylines: &mut Vec<GuidePiece>,
 ) -> Result<(), Error> {
-    for SegmentPiece { points: piece, .. } in
-        split_segment_by_breaks(seg[0], seg[1], projection.x_breaks(), projection.y_breaks())?
+    for SegmentPiece {
+        points: piece,
+        from_start,
+        to_end,
+    } in split_segment_by_breaks(seg[0], seg[1], projection.x_breaks(), projection.y_breaks())?
     {
         if nonlinear {
             let (x0, y0) = piece[0];
@@ -296,7 +312,11 @@ fn emit_data_segment(
             );
             for pts in chunks {
                 if pts.len() >= 2 {
-                    polylines.push(pts);
+                    polylines.push(GuidePiece {
+                        points: pts,
+                        from_start,
+                        to_end,
+                    });
                 }
             }
         } else {
@@ -312,10 +332,11 @@ fn emit_data_segment(
             if same_coordinate(start.0, end.0) && same_coordinate(start.1, end.1) {
                 continue;
             }
-            polylines.push(vec![
-                Point2D::new(start.0, start.1),
-                Point2D::new(end.0, end.1),
-            ]);
+            polylines.push(GuidePiece {
+                points: vec![Point2D::new(start.0, start.1), Point2D::new(end.0, end.1)],
+                from_start,
+                to_end,
+            });
         }
     }
     Ok(())
@@ -323,48 +344,36 @@ fn emit_data_segment(
 
 /// A panel span is already measured. Do not re-evaluate a perpendicular
 /// scale (which can be categorical, temporal, or a user callback).
-fn rule_pieces(
+fn rule(
     projection: &Projection,
     vertical: bool,
     value: f64,
-    pieces: &mut Vec<Vec<Point2D>>,
+    pieces: &mut Vec<GuidePiece>,
 ) -> Result<(), Error> {
     use crate::layout::AxisSide;
     let panel = projection.panel_box();
-    let (side, start, end, reversed, gaps) = if vertical {
+    // Paint a single path through the span. Its visible branches are clips,
+    // not new stroke endpoints or dash origins.
+    let (start, end, reversed) = if vertical {
+        let x = projection.try_project_axis(AxisSide::Bottom, value)?;
         (
-            AxisSide::Bottom,
-            panel.y0,
-            panel.y1,
+            Point2D::new(x, panel.y0),
+            Point2D::new(x, panel.y1),
             projection.y_reversed(),
-            projection.y_gap_fractions(),
         )
     } else {
+        let y = projection.try_project_axis(AxisSide::Left, value)?;
         (
-            AxisSide::Left,
-            panel.x0,
-            panel.x1,
+            Point2D::new(panel.x0, y),
+            Point2D::new(panel.x1, y),
             projection.x_reversed(),
-            projection.x_gap_fractions(),
         )
     };
-    let fixed = projection.try_project_axis(side, value)?;
-    let point = |fraction| {
-        let fraction = if reversed { 1. - fraction } else { fraction };
-        let along = start + fraction * (end - start);
-        if vertical {
-            Point2D::new(fixed, along)
-        } else {
-            Point2D::new(along, fixed)
-        }
-    };
-    let mut from = 0.;
-    for &(lo, hi) in gaps.iter().chain([&(1., 1.)]) {
-        if lo > from {
-            pieces.push(vec![point(from), point(lo)]);
-        }
-        from = hi;
-    }
+    pieces.push(whole(if reversed {
+        vec![end, start]
+    } else {
+        vec![start, end]
+    }));
     Ok(())
 }
 
@@ -376,7 +385,7 @@ fn project_guide(
     forest_log: bool,
     guide: &GuideSpec,
     projection: &Projection,
-    polylines: &mut Vec<Vec<Point2D>>,
+    polylines: &mut Vec<GuidePiece>,
 ) -> Result<(), Error> {
     let project_x = |x: f64| {
         if forest_log {
@@ -400,7 +409,7 @@ fn project_guide(
                 return Ok(());
             }
             if !projection.has_custom_coordinates() {
-                return rule_pieces(projection, false, y, polylines);
+                return rule(projection, false, y, polylines);
             }
             emit_data_segment(
                 [(x_range.0, y), (x_range.1, y)],
@@ -418,7 +427,7 @@ fn project_guide(
                 return Ok(());
             }
             if !projection.has_custom_coordinates() {
-                return rule_pieces(projection, true, x, polylines);
+                return rule(projection, true, x, polylines);
             }
             emit_data_segment(
                 [(x, y_range.0), (x, y_range.1)],
@@ -470,11 +479,12 @@ fn project_guide(
                 return Ok(());
             }
             let panel = projection.panel_box();
-            for SegmentPiece {
-                points: [(a, _), (b, _)],
-                ..
-            } in split_segment_by_breaks((lo, 0.), (hi, 0.), breaks, &[])?
-            {
+            // The closed perimeter is the band's, not one new outline
+            // on each side of a cut. Trim endpoints that fall inside breaks.
+            let spans = split_segment_by_breaks((lo, 0.), (hi, 0.), breaks, &[])?;
+            if let (Some(first), Some(last)) = (spans.first(), spans.last()) {
+                let a = first.points[0].0;
+                let b = last.points[1].0;
                 let ((x0, y0), (x1, y1)) = if projection.has_custom_coordinates() {
                     if vertical {
                         (
@@ -502,12 +512,33 @@ fn project_guide(
                     && right > left
                     && top > bot
                 {
-                    polylines.push(vec![
+                    let mut points = vec![
                         Point2D::new(left, bot),
                         Point2D::new(right, bot),
                         Point2D::new(right, top),
                         Point2D::new(left, top),
-                    ]);
+                    ];
+                    // For a trimmed band put the lower limit on the
+                    // closing edge and the upper limit opposite it.
+                    if !first.from_start || !last.to_end {
+                        let lower_edge = if vertical {
+                            if x0 < x1 {
+                                3
+                            } else {
+                                1
+                            }
+                        } else if y0 < y1 {
+                            0
+                        } else {
+                            2
+                        };
+                        points.rotate_left((lower_edge + 1) % 4);
+                    }
+                    polylines.push(GuidePiece {
+                        points,
+                        from_start: first.from_start,
+                        to_end: last.to_end,
+                    });
                 }
             }
         }
@@ -555,6 +586,7 @@ fn project_guide(
                     emit_data_segment(clipped, projection, nonlinear_any, polylines)?;
                 }
                 LineSpace::Projected => {
+                    use crate::layout::AxisSide::{Bottom, Left};
                     let ax = if forest_prelogged {
                         project_x(anchor.0)?
                     } else {
@@ -590,14 +622,19 @@ fn project_guide(
                             projection.project_plane_point(clipped_p[1].0, clipped_p[1].1),
                         ) {
                             if !(same_coordinate(p0.0, p1.0) && same_coordinate(p0.1, p1.1)) {
-                                polylines
-                                    .push(vec![Point2D::new(p0.0, p0.1), Point2D::new(p1.0, p1.1)]);
+                                polylines.push(whole(vec![
+                                    Point2D::new(p0.0, p0.1),
+                                    Point2D::new(p1.0, p1.1),
+                                ]));
                             }
                         }
                         return Ok(());
                     }
-                    let x_scaled_range = (x_scale.forward(x_range.0)?, x_scale.forward(x_range.1)?);
-                    let y_scaled_range = (y_scale.forward(y_range.0)?, y_scale.forward(y_range.1)?);
+                    let visible_range = |side| {
+                        let axis = projection.axis_mapping(side);
+                        axis.map
+                            .map_or(axis.scaled_range, PiecewiseBreakMap::retained_range)
+                    };
                     let proj_def = match definition {
                         InfiniteLineSpec::Through(other) => {
                             let bx = if forest_prelogged {
@@ -611,48 +648,48 @@ fn project_guide(
                         InfiniteLineSpec::Slope(m) => InfiniteLineSpec::Slope(m),
                         InfiniteLineSpec::Direction(d) => InfiniteLineSpec::Direction(d),
                     };
-                    let Some(clipped_s) =
-                        clip_infinite_line((ax, ay), proj_def, [x_scaled_range, y_scaled_range])?
+                    let Some(clipped_s) = clip_infinite_line(
+                        (ax, ay),
+                        proj_def,
+                        [visible_range(Bottom), visible_range(Left)],
+                    )?
                     else {
                         return Ok(());
                     };
-                    // Convert scale-space breaks so straight projected segments split cleanly at exact gap bounds.
-                    let x_scaled_breaks = projection
-                        .x_breaks()
-                        .iter()
-                        .filter_map(|b| {
-                            let lo = x_scale.forward(b.lower()).ok()?;
-                            let hi = x_scale.forward(b.upper()).ok()?;
-                            crate::coordinates::AxisInterval::open(lo, hi).ok()
-                        })
-                        .collect::<Vec<_>>();
-                    let y_scaled_breaks = projection
-                        .y_breaks()
-                        .iter()
-                        .filter_map(|b| {
-                            let lo = y_scale.forward(b.lower()).ok()?;
-                            let hi = y_scale.forward(b.upper()).ok()?;
-                            crate::coordinates::AxisInterval::open(lo, hi).ok()
-                        })
-                        .collect::<Vec<_>>();
-                    for SegmentPiece { points: piece, .. } in split_segment_by_breaks(
+                    // Use the selected mapping directly. Inverting gap
+                    // edges and rescaling can place them inside an open cut.
+                    let gaps = |side| {
+                        projection
+                            .axis_scaled_gaps(side)
+                            .map(|(lo, hi)| crate::coordinates::AxisInterval::open(lo, hi))
+                            .collect::<crate::Result<Vec<_>>>()
+                    };
+                    let x_scaled_breaks = gaps(Bottom)?;
+                    let y_scaled_breaks = gaps(Left)?;
+                    let project = |(x, y)| -> crate::Result<Point2D> {
+                        Ok(Point2D::new(
+                            projection.try_project_scaled_axis(Bottom, x)?,
+                            projection.try_project_scaled_axis(Left, y)?,
+                        ))
+                    };
+                    for SegmentPiece {
+                        points: piece,
+                        from_start,
+                        to_end,
+                    } in split_segment_by_breaks(
                         clipped_s[0],
                         clipped_s[1],
                         &x_scaled_breaks,
                         &y_scaled_breaks,
                     )? {
-                        let d0 = (x_scale.inverse(piece[0].0)?, y_scale.inverse(piece[0].1)?);
-                        let d1 = (x_scale.inverse(piece[1].0)?, y_scale.inverse(piece[1].1)?);
-                        let p0 = projection.project(d0.0, d0.1);
-                        let p1 = projection.project(d1.0, d1.1);
-                        if p0.0.is_finite()
-                            && p0.1.is_finite()
-                            && p1.0.is_finite()
-                            && p1.1.is_finite()
-                            && !(same_coordinate(p0.0, p1.0) && same_coordinate(p0.1, p1.1))
-                        {
-                            polylines
-                                .push(vec![Point2D::new(p0.0, p0.1), Point2D::new(p1.0, p1.1)]);
+                        let start = project(piece[0])?;
+                        let end = project(piece[1])?;
+                        if !(same_coordinate(start.x, end.x) && same_coordinate(start.y, end.y)) {
+                            polylines.push(GuidePiece {
+                                points: vec![start, end],
+                                from_start,
+                                to_end,
+                            });
                         }
                     }
                 }

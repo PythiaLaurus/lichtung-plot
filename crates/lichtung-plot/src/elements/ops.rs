@@ -2736,7 +2736,8 @@ fn authored_root_properties(
                 selection: None,
             })
         });
-        let child_rec = authored_element_record(layer, None, el, child_ov);
+        let child_rec =
+            authored_element_record(layer, None, el, child_ov.or_else(|| el.local_record()));
         if field == ElementEditField::PointColor && child_rec.point_color.is_none() {
             continue;
         }
@@ -3701,12 +3702,6 @@ fn apply_local_record_to_snapshot_element(
     rec: &LocalEditRecord,
     default_theme: Option<&crate::theme::ResolvedTheme>,
 ) {
-    if el.get_guide().is_some() {
-        if let Some(theme) = default_theme {
-            crate::orchestrator::elements_draw::apply_authored_record(el, rec, theme);
-            return;
-        }
-    }
     if let Some(v) = rec.visible {
         el.visible = Some(v);
     }
@@ -3839,7 +3834,32 @@ fn apply_snapshot_element_overrides(
             occurrence: None,
             selection: None,
         }) {
-            apply_local_record_to_snapshot_element(el, rec, default_theme);
+            if el.get_guide().is_some() {
+                el.snapshot_guide_record(rec);
+            } else {
+                apply_local_record_to_snapshot_element(el, rec, default_theme);
+            }
+        }
+        Ok(())
+    })
+}
+
+/// After assigning fresh identities, return detached guide requests to
+/// the same map used for host edits, clears and portable recipe addresses.
+pub(crate) fn install_guide_edits(
+    elements: &mut [Element],
+    overrides: &mut HashMap<OverrideKey, LocalEditRecord>,
+) -> Result<()> {
+    visit_authored_mut(elements, |el| {
+        if let Some(record) = el.take_guide_record() {
+            overrides.insert(
+                OverrideKey {
+                    instance: el.id.clone(),
+                    occurrence: None,
+                    selection: None,
+                },
+                record,
+            );
         }
         Ok(())
     })
@@ -6681,7 +6701,8 @@ pub(crate) fn replace_element(
                     "replacing a layer declaration requires a Layer value".into(),
                 ));
             };
-            let fresh = new_layer.into_added_content(0)?.with_fresh_identity();
+            let mut fresh = new_layer.into_added_content(0)?.with_fresh_identity();
+            staged.payload_mut().install_guide_edits(&mut fresh)?;
             if let crate::builder::AddedLayerContent::Scientific(ref sci) = fresh {
                 crate::elements::overlay::validate_scientific_overlay_compatibility(
                     &staged,
@@ -6747,7 +6768,8 @@ pub(crate) fn replace_element(
                 )
                 .with_domain_revision(Some(new_id))
             } else {
-                let fresh = new_layer.into_added_content(0)?.with_fresh_identity();
+                let mut fresh = new_layer.into_added_content(0)?.with_fresh_identity();
+                staged.payload_mut().install_guide_edits(&mut fresh)?;
                 if let crate::builder::AddedLayerContent::Scientific(ref sci) = fresh {
                     crate::elements::overlay::validate_scientific_overlay_compatibility(
                         &staged,
@@ -6818,6 +6840,7 @@ pub(crate) fn replace_element(
                 ));
             };
             let mut fresh = new_layer.into_added_content(0)?.with_fresh_identity();
+            staged.payload_mut().install_guide_edits(&mut fresh)?;
             // Replacing an authored declaration retains the destination attachment
             // unless the replacement explicitly supplies a different directive.
             if let (Some(old), crate::builder::AddedLayerContent::Authored(new)) = (
@@ -6900,6 +6923,10 @@ pub(crate) fn replace_element(
             }
             let mut fresh = new_el.with_fresh_identity();
             fresh.closed_env = None;
+            install_guide_edits(
+                std::slice::from_mut(&mut fresh),
+                &mut staged.payload_mut().element_overrides,
+            )?;
             let layer_ref = staged.payload.added_layers[vec_index]
                 .as_authored()
                 .expect("authored layer entry");
