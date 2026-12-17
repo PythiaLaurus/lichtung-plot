@@ -69,14 +69,38 @@ fn bound_labels_use_line_positions_and_only_their_own_visible_slots() -> Result<
 
 #[test]
 fn overlaid_line_keeps_supplemental_labels_in_the_shared_frame_and_frozen_layer() -> Result<()> {
-    use crate::{coordinates::AxisRef, layout::PanelPath, Canvas};
-    let source = line().x_limits(0., 4.).point_layer(layer().labels_at(
-        [None, None, Some(Text::math("x_2").alt_text("supplemental"))],
-        PointLabels::default(),
-    )?);
+    use crate::{
+        coordinates::AxisRef,
+        elements::{ElementEdit, LayerOrder},
+        layout::PanelPath,
+        Canvas,
+    };
+    let source = line()
+        .x_limits(0., 4.)
+        .point_layer(layer())
+        .point_layer(layer().labels_at([None, None, Some("original")], PointLabels::default())?);
+    let first = reference(&source)?;
+    let labeled = source.element_ref(LayerSlot::Added(1))?;
+    let source = source
+        .remove_elements([first])?
+        .move_elements([labeled.clone()], LayerOrder::Below)?
+        .edit_elements(
+            [labeled.row_slot(2)],
+            [ElementEdit::text(
+                Text::math("x_2").alt_text("supplemental"),
+            )],
+        )?;
+    let host = line().overlay(source)?;
+    let overlay = host.description().added_layers_spec()[0]
+        .as_scientific()
+        .unwrap();
+    assert_eq!(
+        overlay.source.layer_draw_order_spec(),
+        [LayerSlot::Added(1), LayerSlot::Primary]
+    );
     let canvas = Canvas::grid(1, 2)?
         .size(1000, 400)
-        .panel(0, 0, line().overlay(source)?)?
+        .panel(0, 0, host)?
         .panel(0, 1, line())?
         .range_group(AxisRef::X, [(0, 0), (0, 1)])?;
     let overlay = canvas.element_ref(
