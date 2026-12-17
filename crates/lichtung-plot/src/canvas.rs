@@ -5431,7 +5431,7 @@ impl Canvas {
                 source,
                 std::slice::from_mut(registered),
                 resources,
-                false,
+                None,
                 Some((&self.placements, index)),
             )?;
             if self.legend_policy == CanvasLegendPolicy::Shared {
@@ -6446,7 +6446,7 @@ impl Canvas {
             )?;
             let guide = crate::orchestrator::prepare_discrete_guide(
                 source,
-                source.kind(),
+                &appearance,
                 panels,
                 &operation,
             )?;
@@ -7044,7 +7044,7 @@ impl Canvas {
                 let start = topology.shared_titles_from.slot;
                 let producers = &plots[start..start + topology.producers.len()];
                 let theme =
-                    &crate::text::TextRequestContext::new(&producers[0].appearance, request.text);
+                    &crate::text::TextRequestContext::new(&topology.appearance, request.text);
                 crate::layout::PreparedTextRequirement::append_plot(
                     Some(producers),
                     topology.parent_guide.as_ref().map(|g| &g.descriptor),
@@ -9089,7 +9089,7 @@ impl Canvas {
             };
             crate::operation::checkpoint()?;
             let first = root.plot(&topology.shared_titles_from)?;
-            let theme = crate::text::TextRequestContext::new(&first.appearance, request.text);
+            let theme = crate::text::TextRequestContext::new(&topology.appearance, request.text);
             let outer = cells[slot].expect("assigned facet owner");
             let mut assignment = measurement.clone();
             assignment.measurement_size = dimensions.canvas_size();

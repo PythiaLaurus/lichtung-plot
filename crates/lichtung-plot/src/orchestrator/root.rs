@@ -170,6 +170,7 @@ pub(crate) struct PreparedCanvasTopology {
 pub(crate) type FacetProducer = (GridSlot, PlotOccurrenceId);
 
 pub(crate) struct PreparedFacetTopology {
+    pub(crate) appearance: Box<crate::theme::ResolvedTheme>,
     pub(crate) address: crate::layout::ComponentAddress,
     pub(crate) owner: crate::layout::PanelPath,
     pub(crate) rows: usize,

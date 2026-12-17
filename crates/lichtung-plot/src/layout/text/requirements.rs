@@ -855,7 +855,8 @@ impl PreparedTextRequirement {
             )?;
             let labels = labels.each_ref().map(Option::as_ref);
             let mut push_pair = |owner: &ComponentAddress,
-                                 labels: [Option<&crate::Text>; 2]|
+                                 labels: [Option<&crate::Text>; 2],
+                                 theme: &crate::theme::ResolvedTheme|
              -> Result<(), Error> {
                 for (role, title) in [AddressRole::AxisBottom, AddressRole::AxisLeft]
                     .into_iter()
@@ -876,7 +877,7 @@ impl PreparedTextRequirement {
                 Ok(())
             };
             if plot.has_facets() || plots.is_none() {
-                push_pair(base, labels)?;
+                push_pair(base, labels, theme)?;
             }
             if let Some(plots) = plots {
                 for registered in plots {
@@ -886,7 +887,11 @@ impl PreparedTextRequirement {
                     } else {
                         base
                     };
-                    push_pair(owner, [registered.axes.label(0), registered.axes.label(1)])?;
+                    push_pair(
+                        owner,
+                        [registered.axes.label(0), registered.axes.label(1)],
+                        &registered.appearance,
+                    )?;
                 }
             }
             push_plot_axis_ticks(
@@ -948,10 +953,32 @@ impl PreparedTextRequirement {
         }
 
         let significance = theme.effective_significance(plot.significance_mark_style_override())?;
+        let mut local = std::collections::HashMap::new();
+        if !plot.significance_annotations().is_empty()
+            && !plot.payload.panel_themes.entries().is_empty()
+        {
+            let panels = plots.unwrap_or_default();
+            local
+                .try_reserve(panels.len())
+                .map_err(|e| Error::Render(format!("facet label census: {e}").into()))?;
+            for panel in panels {
+                if let Some(cell) = &panel.scope.numeric_owner.original_facet {
+                    local.insert(cell, &panel.appearance);
+                }
+            }
+        }
         for (index, annotation) in plot.significance_annotations().iter().enumerate() {
             if kind == PlotKind::Coefficient {
                 continue;
             }
+            let override_style = annotation
+                .facet_cell()
+                .and_then(|key| local.get(key))
+                .map(|appearance| {
+                    appearance.effective_significance(plot.significance_mark_style_override())
+                })
+                .transpose()?;
+            let significance = override_style.as_ref().unwrap_or(&significance);
             let eligible = crate::data::source::collect_source(
                 plot.significance_annotations()
                     .iter()
@@ -1003,7 +1030,10 @@ impl PreparedTextRequirement {
                                 .child(AddressRole::OutsideGuideRight, 0)?;
                             guide.append_requirements(
                                 requirements,
-                                theme,
+                                &crate::text::TextRequestContext::new(
+                                    &panel.appearance,
+                                    theme.text,
+                                ),
                                 &owner,
                                 prepared_stage.as_deref_mut(),
                             )?;
@@ -1109,17 +1139,22 @@ fn push_deferred_plot_requirements(
     let mut body_index = 0_u32;
 
     if plot.has_facets() {
-        crate::orchestrator::facet_text_census_labels(plot, plots, |label| {
-            push_deferred_body(
-                requirements,
-                &body_address,
-                &mut body_index,
-                label,
-                &[],
-                &theme.typography.composition.facet_header,
-                prepared_stage.as_deref_mut(),
-            )
-        })?;
+        crate::orchestrator::facet_text_census_labels(
+            plot,
+            plots,
+            theme.theme,
+            |label, header| {
+                push_deferred_body(
+                    requirements,
+                    &body_address,
+                    &mut body_index,
+                    label,
+                    &[],
+                    header,
+                    prepared_stage.as_deref_mut(),
+                )
+            },
+        )?;
     }
     crate::orchestrator::elements_draw::collect_plot_authored_layer_text_requirements(
         plots,
@@ -1215,7 +1250,7 @@ fn push_deferred_plot_requirements(
                     &mut body_index,
                     text,
                     alphabet,
-                    &theme.typography.axes.tick_label,
+                    &registered.appearance.typography.axes.tick_label,
                     prepared_stage.as_deref_mut(),
                 )
             })?;
@@ -1263,6 +1298,7 @@ fn push_deferred_plot_requirements(
                 Error::Render("waterfall census requires root-prepared semantics".into())
             })?;
         for registered in waterfall {
+            let theme = &registered.appearance;
             let crate::orchestrator::registration::PreparedFamily::Waterfall(marks) =
                 &registered.family
             else {
@@ -1299,6 +1335,7 @@ fn push_deferred_plot_requirements(
                 Error::Render("heatmap census requires root-prepared semantics".into())
             })?;
         for registered in heatmap {
+            let theme = &registered.appearance;
             let crate::orchestrator::registration::PreparedFamily::Heatmap(marks) =
                 &registered.family
             else {
@@ -1363,6 +1400,7 @@ fn push_deferred_plot_requirements(
                 Error::Render("estimate detail census requires root-prepared semantics".into())
             })?;
         for registered in estimates {
+            let theme = &registered.appearance;
             let crate::orchestrator::registration::PreparedFamily::Estimate { marks, .. } =
                 &registered.family
             else {
@@ -1615,12 +1653,12 @@ fn push_plot_axis_ticks(
     base: &ComponentAddress,
     mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
 ) -> Result<(), Error> {
-    let appearance = |side| {
-        theme.tick_text_appearance(if side == 0 {
+    let axis_side = |side| {
+        if side == 0 {
             crate::layout::AxisSide::Bottom
         } else {
             crate::layout::AxisSide::Left
-        })
+        }
     };
     if let Some(plots) = plots {
         for (index, registered) in plots.iter().enumerate() {
@@ -1670,7 +1708,7 @@ fn push_plot_axis_ticks(
                     &address,
                     &spec,
                     categories,
-                    appearance(side),
+                    registered.appearance.tick_text_appearance(axis_side(side)),
                     prepared_stage.as_deref_mut(),
                 )?;
             }
@@ -1699,7 +1737,7 @@ fn push_plot_axis_ticks(
                 &address,
                 spec,
                 automatic_category_labels(plot, kind, side == 0)?,
-                appearance(side),
+                theme.tick_text_appearance(axis_side(side)),
                 prepared_stage.as_deref_mut(),
             )?;
         }

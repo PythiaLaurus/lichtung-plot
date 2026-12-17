@@ -206,3 +206,49 @@ fn reordering_bound_levels_keeps_panel_edits_and_references_on_original_rows() -
         .is_err());
     Ok(())
 }
+
+#[test]
+fn derived_theme_measures_only_its_strip_and_clears_to_the_mounted_parent() -> Result<()> {
+    use lichtung_plot::Theme;
+    let parent = Theme::publication();
+    let role = parent.typography().get_composition();
+    let large = role.get_facet_header().clone().font_size(34.)?;
+    let titles = role.clone().facet_header(large)?;
+    let typography = parent.typography().clone().composition(titles)?;
+    let custom = parent.customize().typography(typography).build()?;
+    let plot = Plot::scatter(N::new("x", [0., 1., 0., 1.]), N::new("y", [0., 1., 0., 1.]))
+        .facet(FacetSpec::column(C::new("site", ["all", "all", "B", "B"])?))
+        .default_theme(Theme::science());
+    let panel = PanelPath::root().facet("all");
+    let host = |plot: &Plot<lichtung_plot::kind::Scatter>| {
+        Canvas::grid(1, 1)?
+            .panel(0, 0, plot)?
+            .theme(parent.clone())
+            .size(1200, 560)
+            .render()
+    };
+    let height = |out: &lichtung_plot::Output, key: &str| -> Result<_> {
+        Ok(out
+            .text_metrics_in(
+                &PanelPath::from((0, 0)).facet(key),
+                TextTarget::facet_strip(0),
+            )?
+            .lines()[0]
+            .logical_bounds()
+            .height())
+    };
+    let before = host(&plot)?;
+    let edited = plot.theme_in(panel.clone(), custom)?;
+    let after = host(&edited)?;
+    assert!(height(&after, "all")? > height(&before, "all")?);
+    assert_eq!(
+        height(&after, "B")?.to_bits(),
+        height(&before, "B")?.to_bits()
+    );
+    let cleared = edited.theme_in(panel.clone(), None)?;
+    assert!(cleared.get_theme_in(&panel)?.is_none());
+    assert_eq!(cleared.get_default_theme(), Some(&Theme::science()));
+    let svg = Format::svg().preserve_text(true);
+    assert!(host(&cleared)?.encode(svg.clone())? == before.encode(svg)?);
+    Ok(())
+}

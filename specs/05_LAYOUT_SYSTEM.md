@@ -72,6 +72,16 @@ source slots and source facet. Reusing the declaration gives each mount an
 independent identity. All cells share the enclosing operation's font census,
 feedback and cancellation, and freeze with its winning scene.
 
+For a row partition, `Plot::theme_in` accepts a `ViewTarget` or a local
+`PanelPath`. `ViewTarget::each()` selects the current occupied cells. A panel
+override supplies the surface, scientific marks, local axes, annotations and
+strip, from font preparation through measurement and frozen rendering. The
+owning plot still supplies the frame, prose, gaps, shared titles and shared
+guide. A shared categorical mapping must give each original key the same
+color across panels, including when its legend is hidden. An explicit shared
+scale can make different theme palettes compatible. Reordering keeps slots
+on their original keys; a new split retires the prior panel themes.
+
 `Plot::facet_series(panels, layout)` acquires a nonempty ordered series of
 independent scientific declarations, by move or by `layout::FacetPlotSource`
 snapshot. `layout::FacetLayout::{row,column,wrap}` take single keys; `grid`

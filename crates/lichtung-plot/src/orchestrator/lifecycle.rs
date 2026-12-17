@@ -692,7 +692,7 @@ pub(super) fn complete_plot_root<'src>(
         .then(|| {
             super::prepare_discrete_guide(
                 source,
-                source.kind(),
+                &theme,
                 &mut registry.panels,
                 &prepared_stage.operation(),
             )
@@ -707,7 +707,7 @@ pub(super) fn complete_plot_root<'src>(
             source,
             &mut registry.panels,
             &prepared_stage.operation(),
-            false,
+            None,
             None,
         )?
     };

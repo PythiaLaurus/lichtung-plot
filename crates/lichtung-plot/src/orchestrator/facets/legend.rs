@@ -14,10 +14,11 @@ use crate::spec::{AxisDomain, PlotKind, PlotRenderResult};
 /// semantic boundary, before any font census or panel assignment.
 pub(super) fn prepare_discrete_guide(
     source: &PlotDescription,
-    kind: PlotKind,
+    appearance: &crate::theme::ResolvedTheme,
     inputs: &mut [crate::orchestrator::registration::PlotRegistrationBuild<'_>],
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<super::PreparedFacetGuide, Error> {
+    let kind = source.kind();
     let (groups, collectives, mut hues) = super::data::parent_orders(source, kind)?;
     let groups = groups.map(crate::data::source::source_arc).transpose()?;
     let collectives = collectives
@@ -101,10 +102,55 @@ pub(super) fn prepare_discrete_guide(
             );
         }
     }
+    validate_shared_colors(inputs, resources)?;
     let descriptor = crate::layout::interior::guide::prepare_discrete_guides(
-        source, inputs, resources, true, None,
+        source,
+        inputs,
+        resources,
+        Some(appearance),
+        None,
     )?;
     Ok(super::PreparedFacetGuide { descriptor })
+}
+
+// A shared categorical domain implies a single mapping even when its
+// legend is hidden. Compare resolved colors, not palette declarations:
+// an explicit scale can override both themes.
+fn validate_shared_colors(
+    panels: &[crate::orchestrator::registration::PlotRegistrationBuild<'_>],
+    resources: &crate::font::canonical::OperationContext,
+) -> Result<(), Error> {
+    let Some((first, rest)) = panels.split_first() else {
+        return Ok(());
+    };
+    if first.source.payload.panel_themes.entries().is_empty() {
+        return Ok(());
+    }
+    for panel in rest {
+        crate::operation::check()?;
+        let Some(binding) = panel
+            .categorical
+            .as_ref()
+            .filter(|binding| binding.parent.is_some())
+        else {
+            continue;
+        };
+        if first.appearance.color_scales().get_qualitative()
+            != panel.appearance.color_scales().get_qualitative()
+            && binding.resolve(binding.values(), &first.appearance, resources)?
+                != binding.resolve(binding.values(), &panel.appearance, resources)?
+        {
+            return Err(Error::Data(
+                format!(
+                    "theme_in: incompatible shared categorical colors at {:?} and {:?}",
+                    first.scope.panel_path(),
+                    panel.scope.panel_path()
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[expect(

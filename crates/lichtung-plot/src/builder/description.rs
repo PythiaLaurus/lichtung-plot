@@ -1572,6 +1572,7 @@ pub(crate) struct SharedPayload {
     pub(super) text_layouts: crate::text::roles::TextRoles,
     pub(crate) theme: Option<Arc<Theme>>,
     pub(crate) default_theme: Option<Arc<Theme>>,
+    pub(crate) panel_themes: super::panel_themes::PanelThemes,
     pub(crate) significance: Vec<crate::significance::SignificanceAnnotation>,
     pub(super) bar_spacing: BarSpacing,
     pub(super) histogram_bins: HistogramBins,
@@ -1731,6 +1732,7 @@ impl PlotDescription {
         dst.hue.clone_from(&src.hue);
         dst.group.clone_from(&src.group);
         dst.facet.clone_from(&src.facet);
+        dst.panel_themes.clone_from(&src.panel_themes);
         dst.category_orders.clone_from(&src.category_orders);
         dst.labels.clone_from(&src.labels);
         dst.theme.clone_from(&src.theme);
@@ -1889,6 +1891,7 @@ impl PlotDescription {
                 text_layouts: crate::text::roles::TextRoles::default(),
                 theme: None,
                 default_theme,
+                panel_themes: super::panel_themes::PanelThemes::default(),
                 significance: Vec::new(),
                 bar_spacing: BarSpacing::default(),
                 histogram_bins: HistogramBins::default(),

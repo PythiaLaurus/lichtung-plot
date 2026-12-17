@@ -101,7 +101,13 @@ retained before canonicalizing the resulting geometry.
 Each Plot and Canvas owns independent optional complete `theme` and
 `default_theme` values, shared immutably. Explicit local theme wins; otherwise
 a real parent's effective theme wins (including Publication); otherwise the
-local default wins; otherwise Publication. Facets have no additional scope.
+local default wins; otherwise Publication. A derived row facet can
+own one complete explicit theme, but has no separate construction default.
+`Plot::theme_in(target, theme)` resolves all requested original cells before
+setting their slots. A repeated path is one destination. `get_theme_in(&path)`
+reads that explicit value; `theme_in(target, None)` removes it. The effective
+Plot theme then applies again, including any current Canvas inheritance.
+An independent `Faceted` child is a real Plot with both slots.
 `theme(None)` clears only the explicit slot, and `default_theme(None)` clears
 only the local default. The paired getters inspect the stored slots, not an
 inherited effective value.

@@ -5,7 +5,10 @@
 
 用 `FacetSpec::row`、`column`、`grid` 或 `wrap` 按行拆分同一张图。
 `wrap` 的列数须为正。分面图可占用一个 Canvas 锚点；例如挂在第 0 行第 1 列时，
-`PanelPath::from((0, 1)).facet("B")` 选中该处原键为 `"B"` 的板。各板使用这张图的有效主题。
+`PanelPath::from((0, 1)).facet("B")` 选中该处原键为 `"B"` 的板。各板默认继承这张图的有效主题。
+用 `plot.theme_in(PanelPath::root().facet("B"), Theme::science())?`
+单独设置 B 板主题，传入 `None` 恢复继承。条带和绘图区使用单板主题，
+共享标题和板间距仍由父图决定。
 
 每一维默认按首次出现排列。两个站点中要把 B 排在前面，可用
 `FacetSpec::column(stations).column_order(["B", "A"])?`。每个原键须恰好出现一次。

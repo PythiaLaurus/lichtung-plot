@@ -403,7 +403,7 @@ fn prepare_inset_registration<'src>(
         source,
         &mut registry.panels[id.slot..=id.slot],
         resources,
-        false,
+        None,
         None,
     )?;
     Ok(id)

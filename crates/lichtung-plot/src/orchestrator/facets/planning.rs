@@ -268,6 +268,7 @@ pub(super) fn native_parent(
         )?;
         let [left, right, bottom, top] = round.assigned_axis_gutters(&address);
         let registered = root.plot(&panels[index].1)?;
+        let theme = &crate::text::TextRequestContext::new(&registered.appearance, theme.text);
         let measured = super::rendering::strip_requirement(
             probes[index]
                 .axes
@@ -332,6 +333,7 @@ pub(super) fn native_parent(
     for (index, (slot, id)) in panels.iter().enumerate() {
         let factory = root.plot_assignment_factory(measurement, id)?;
         let registered = root.plot(id)?;
+        let theme = &crate::text::TextRequestContext::new(&registered.appearance, theme.text);
         let domain_address = &registered.scope.address;
         let cell = grid.cells[slot.0];
         let assignment = factory.assign(
