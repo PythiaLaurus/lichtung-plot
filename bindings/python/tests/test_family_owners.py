@@ -103,6 +103,12 @@ def test_heatmap_values_and_continuous_color_keep_distinct_same_holder_edges(tmp
         .panel(0, 0, copied).panel(0, 1, copied)
     )
     assert _holder_ids(canvas._owner) == [holder] * 4
+    # Only the cell formatter belongs to the primary, even though the plot
+    # also uses this holder for its color legend.
+    primary = lp.elements.LayerSlot.PRIMARY
+    assert _holder_ids(plot.read_element(plot.element_ref(primary))) == [holder]
+    left = canvas.element_ref(primary, panel=lp.layout.PanelPath.root().panel(0, 0))
+    assert _holder_ids(canvas.read_element(left)) == [holder]
     fresh = lp.NumericFormat.set_function(labels)
     fresh_holder = _holder_ids(fresh)[0]
     plot.color_label_format(fresh)

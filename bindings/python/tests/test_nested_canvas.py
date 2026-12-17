@@ -135,38 +135,56 @@ def test_nested_mapped_edit_callback_root_and_overwrite_identity():
         parent.element_info(points[0])
 
 
-def test_canvas_primary_read_keeps_plot_callbacks_and_isolates_siblings():
+@pytest.mark.parametrize("nested", [False, True])
+def test_primary_read_keeps_only_its_own_projection_and_marks(nested):
     from lichtung_plot.composition import compose
     from lichtung_plot.coordinates import TickGeneration
 
+    calls = set()
+
     def plot():
         def forward(value: float) -> float:
+            calls.add("forward")
             return value * 2.0
 
+        def inverse(value: float) -> float:
+            calls.add("inverse")
+            return value / 2.0
+
+        def sibling(ctx):
+            calls.add("sibling")
+            return lp.Element.point(x=ctx.x[0], y=ctx.y[0])
+
         def locate(_context):
+            calls.add("locator")
             return [1.0, 2.0]
 
         item = (
             scatter(x=[1.0, 2.0], y=[2.0, 3.0])
-            .x_scale(AxisScale.function(forward, lambda value: value / 2.0))
+            .x_scale(AxisScale.function(forward, inverse))
             .x_tick_generation(TickGeneration.function(locate))
+            .add(lp.Layer([lp.Element.custom(per="row", build=sibling)], x=[1.5], y=[2.5]))
         )
-        return item, (weakref.ref(forward), weakref.ref(locate))
+        return item, tuple(map(weakref.ref, (forward, inverse, locate, sibling)))
 
     paper = ImageAsset.from_svg_bytes(
         b'<svg xmlns="http://www.w3.org/2000/svg" width="600" height="440"/>'
     )
-    left, (left_scale, left_tick) = plot()
-    right, (right_scale, right_tick) = plot()
+    left, (left_scale, left_inverse, left_tick, left_sibling) = plot()
+    right, (right_scale, _, right_tick, right_sibling) = plot()
     grid = Canvas.grid(1, 2).panel(0, 0, left).panel(0, 1, right)
     owner = Canvas.free().panel(grid, name="charts", rect=(0.0, 0.0, 1.0, 1.0))
     path = PanelPath.root().panel("charts").panel(0, 0)
-    layer = owner.read_element(owner.element_ref(LayerSlot.PRIMARY, panel=path))
+    if nested:
+        layer = owner.read_element(owner.element_ref(LayerSlot.PRIMARY, panel=path))
+    else:
+        layer = left.read_element(left.element_ref(LayerSlot.PRIMARY))
+    assert not calls
     base = compose(owner, []).output
     del left, right, grid, owner
     gc.collect()
-    assert left_scale() is not None and left_tick() is not None
-    assert right_tick() is None
+    assert left_scale() is not None and left_inverse() is not None
+    assert left_tick() is right_tick() is left_sibling() is right_sibling() is None
     target = PlacePoint.project((2.0, 2.0), panel=PanelPath.root().panel("charts").panel(0, 1))
     assert right_scale() is not None
     assert base.compose(paper, at=target)
@@ -174,11 +192,13 @@ def test_canvas_primary_read_keeps_plot_callbacks_and_isolates_siblings():
     del base
     gc.collect()
     assert right_scale() is None
-    assert left_scale() is not None and left_tick() is not None
+    assert left_scale() is not None and left_inverse() is not None
+    calls.clear()
     assert paper.compose(layer, box=(0.0, 0.0, 600.0, 440.0)).encode("png")
+    assert calls == {"forward", "inverse"}
     del layer
     gc.collect()
-    assert left_scale() is None and left_tick() is None
+    assert left_scale() is left_inverse() is None
 
 
 def test_inset_snapshots_child_roots_and_rejects_reentrant_rect_atomically():

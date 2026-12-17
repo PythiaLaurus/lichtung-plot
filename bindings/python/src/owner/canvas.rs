@@ -105,7 +105,7 @@ fn panel_roots_are_projection(panel: &PanelRoots) -> bool {
     panel
         .key
         .as_ref()
-        .is_some_and(|key| key.slot == ElementRootSlot::Projection)
+        .is_some_and(|key| key.slot.is_projection())
 }
 
 fn anchor_panel(anchor: &PanelAnchor) -> PanelPath {
@@ -2244,11 +2244,10 @@ impl PyCanvasOwner {
         }
         let declaration = reference.native.declaration();
         let panel = declaration.panel().clone();
-        let whole_plot =
-            reference.native.role() == ElementRole::Layer && slot == Some(LayerSlot::Primary);
+        let primary = slot == Some(LayerSlot::Primary) && matches!(snap, ElementSnapshot::Layer(_));
         let pins = matching_keyed_roots(py, &self.roots, |key| {
-            if whole_plot {
-                key.panel == panel
+            if primary {
+                key.panel == panel && key.slot.is_primary()
             } else {
                 layer_root_matches(key, &panel, slot)
             }

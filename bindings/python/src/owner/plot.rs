@@ -2462,6 +2462,8 @@ owner_api! {
         let declaration = reference.native.declaration();
         let panel = declaration.panel();
         let roots = match self.roots.roots_at(panel)? {
+            Some(scope) if declaration.layer_slot() == Some(core::elements::LayerSlot::Primary)
+                && matches!(snap, core::elements::ElementSnapshot::Layer(_)) => scope.primary_pins(py)?,
             Some(scope) => scope.own_pins(py)?,
             None => Vec::new(),
         };
