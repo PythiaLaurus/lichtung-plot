@@ -2624,22 +2624,35 @@ and block height, never tight ink, determine the panel box, preserving side
 bearings, leading, reliable baseline, actual ink, viewport/clip scopes and
 frozen text commands. Zero-ink local geometry without an explicit viewport
 produces an empty `Panel` with `InkExtent::Empty` and no fabricated `1×1` plot
-or pick hits. Hosted
-`read_element` snapshots, data-bound `Layer` declarations, explicit scientific
-or non-local host transforms, `Markers`, callbacks, scientific `PixelData`,
-default or host-bound `PathText`, and `Plot::drawing()` retain their existing
-scientific-domain semantics. Direct standalone local `Element` panels reject
-Full, Style and Layout recipe capture (while existing `native` binding
-round-trips remain valid in Full scope).
+or pick hits.
 
-In a grid or `LayoutRect` panel the local `Element` itself is the declaration
-root. `Canvas::elements` and `element_ref` select it at the canonical panel
-anchor or its name; `ElementQuery::children` returns only immediate group
-children, including hidden declarations. `ElementInfo` reports
+Grid anchors (including spans) and free `LayoutRect` panels retain the
+declaration type supplied to `Canvas::panel`, `panel_span` or `panel_at`.
+A direct `Layer` owns its actual child declarations; a direct `Element`
+is itself the root, even when a closed snapshot carries data bindings.
+Neither the presence of data nor the number of children determines the
+root type. A directly supplied `Plot` or `Drawing` keeps its scientific
+layer slots, including a Drawing with just one added layer.
+
+Data-bound and other hosted declarations use the same domain training,
+projection and member-edit machinery as scientific layers. The training
+host supplies no public declaration, parent, extra path index or layer
+slot. A primary layer snapshot contributes only that family's marks and
+projection dependencies, not sibling layers, insets or plot decorations.
+Data roles refer to the actual mounted root. Original source rows remain
+selectable for edits, picking, drawn fragments and text measurements.
+Replacing a direct root retires its entire binding domain and descendants.
+Full, Style and Layout recipes reject direct declarations without a
+portable representation; Full scope can retain an unchanged explicit
+`native` content binding.
+
+`Canvas::elements` and `element_ref` select the root at the canonical panel
+anchor or its name; `ElementQuery::children` returns only immediate layer or
+group children, including hidden declarations. `ElementInfo` reports
 `ElementAttachment::Panel` throughout this tree. The root has no parent and
 order zero. A scientific slot filter cannot select these nodes. Reading local
 properties or `read_element` does not run intrinsic, layout or paint callbacks.
-The snapshot is an `Element` with its own geometry, styles, viewport and
+A local snapshot is an `Element` with its own geometry, styles, viewport and
 responsive layout, independent of the containing panel. Mounting it again
 gives every node a fresh identity, including repeated copies of one child.
 Canvas clones preserve installed identities. Replacement retires the whole
@@ -3230,7 +3243,7 @@ Free-panel Plots and standalone authored legend panels retain their real
 free-panel owner paths and numeric origins for `LegendContent`, text queries
 and picking, never synthesizing a grid cell from declaration order; under
 Canvas `Shared` they participate after row-major grid slots in current
-free-item order. Free-panel Plots and standalone local `Element` panels retain
+free-item order. Free-panel Plots and direct `Layer` and `Element` panels retain
 canonical free `PanelPath` ownership for GridLines, borrowed axes, ink, paint
 batches, picking and fit misses; named GridLines sources, `Axis::from_panel`,
 and placement targets resolve free panel names or free paths without
@@ -3530,11 +3543,11 @@ readback, atomic editing, replacement, same-panel reordering, removal, and
 `data_roles`/`data` access support full prefixed `PanelPath` selectors across
 nested grid and free panels (rejecting covered cells, containers addressed as
 plots, and invalid paths). For both `elements` and `element_ref`, a parent
-reference supplies the path. Otherwise a single Plot or local Element panel
+reference supplies the path. Otherwise a single Plot, Layer or Element panel
 can be inferred, but multiple such panels require a `PanelPath` even when a
 filter would leave just one match. An explicit root or nested Canvas path
 addresses that layout level itself, never its descendants. A declared empty
-panel has no roots. Whole-tree `data_roles` still visits scientific panels
+panel has no roots. Whole-tree `data_roles` visits plots and directly bound declarations
 in grid row-major order followed by free panels recursively. Unqualified
 `data` still requires a unique scientific primary layer.
 Manual queries, `PickFrame`,

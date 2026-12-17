@@ -34,7 +34,7 @@ use crate::elements::model::{
 };
 use crate::elements::scene::{AuthoredLayer, ClosedElementEnv, Element, ElementKind};
 use crate::elements::{
-    AncestorChain, BarPointLayer, ElementQuery, ElementRef, ElementSnapshot, Layer,
+    AncestorChain, BarPointLayer, ElementQuery, ElementRef, ElementScope, ElementSnapshot, Layer,
     LayerDeclaration, LayerSlot, PointLayer,
 };
 use crate::errors::{
@@ -1202,7 +1202,34 @@ fn find_element_path_by_id(elements: &[Element], id: &InstanceId, prefix: &mut V
     false
 }
 
-/// Enumerate all root layer `ElementRef`s for `desc` in current draw order (`layer_draw_order`).
+impl ElementScope<'_> {
+    /// Binding roles belong to the real declaration, including when the
+    /// layer exists solely to prepare a single directly mounted Element.
+    fn authored_owner(
+        self,
+        desc: &PlotDescription,
+        slot: LayerSlot,
+        layer: &AuthoredLayer,
+    ) -> ElementRef {
+        let mount = desc.layer_mount(slot);
+        if desc.has_element_root() {
+            return self.authored_element(desc, mount, layer, &layer.id, &layer.elements[0]);
+        }
+        ElementRef::layer(
+            self.root,
+            self.ancestors,
+            self.placement,
+            &layer.id,
+            mount,
+            self.active_panel,
+            self.declaring_panel,
+        )
+        .with_domain_revision(Some(layer.id.clone()))
+        .with_authored_layer(desc, Some(layer))
+    }
+}
+
+/// Enumerate actual declaration roots in current draw order.
 pub(crate) fn root_layer_refs(
     desc: &PlotDescription,
     root: &InstanceId,
@@ -1258,30 +1285,39 @@ pub(crate) fn root_layer_refs(
                     out.push((r, None));
                 } else if let Some(i) = find_authored_layer_by_slot(desc, s) {
                     let entry = &desc.payload.added_layers[i];
-                    let id = entry.id();
-                    let rev = match &entry.content {
-                        crate::builder::AddedLayerContent::Authored(a) => a.id.clone(),
-                        crate::builder::AddedLayerContent::Scientific(sci) => {
-                            primary_obs_revision(&sci.source, &sci.source.identity)
-                        }
-                    };
-                    let r = ElementRef::layer(
+                    let scope = ElementScope {
                         root,
                         ancestors,
                         placement,
-                        id,
-                        slot,
-                        panel,
                         declaring_panel,
-                    )
-                    .with_domain_revision(Some(rev))
-                    .with_line_domain(
-                        entry
-                            .as_scientific()
-                            .and_then(|sci| sci.source.line_group_domain()),
-                    )
-                    .with_authored_layer(desc, entry.as_authored());
-                    out.push((r, entry.name().map(str::to_owned)));
+                        active_panel: panel,
+                    };
+                    let (reference, name) = match &entry.content {
+                        crate::builder::AddedLayerContent::Authored(layer) => {
+                            let name = if desc.has_element_root() {
+                                layer.elements[0].name.clone()
+                            } else {
+                                layer.name.clone()
+                            };
+                            (scope.authored_owner(desc, slot, layer), name)
+                        }
+                        crate::builder::AddedLayerContent::Scientific(sci) => {
+                            let id = &sci.source.identity;
+                            let reference = ElementRef::layer(
+                                root,
+                                ancestors,
+                                placement,
+                                id,
+                                desc.layer_mount(slot),
+                                panel,
+                                declaring_panel,
+                            )
+                            .with_domain_revision(Some(primary_obs_revision(&sci.source, id)))
+                            .with_line_domain(sci.source.line_group_domain());
+                            (reference, sci.name.clone())
+                        }
+                    };
+                    out.push((reference, name));
                 }
             }
             _ => {}
@@ -1338,7 +1374,20 @@ pub(crate) fn resolve_ref(
     desc.check_panel(rel_steps)
         .map_err(|_| stale_ref_error(reference))?;
 
-    let slot = reference.scientific_slot()?;
+    // Only the training host routes a panel reference to an internal entry.
+    // Never interpret a public LayerSlot as a layout address (or vice versa).
+    let slot = match (desc.panel_root, reference.attachment()) {
+        (None, super::ElementAttachment::Scientific) => reference.scientific_slot()?,
+        (Some(_), super::ElementAttachment::Panel) => {
+            let entry = desc
+                .payload
+                .added_layers
+                .first()
+                .ok_or_else(|| stale_ref_error(reference))?;
+            LayerSlot::Added(entry.slot)
+        }
+        _ => return Err(stale_ref_error(reference)),
+    };
     let obs_rev = Some(primary_obs_revision(desc, placement));
     match slot {
         LayerSlot::Primary => {
@@ -1472,7 +1521,7 @@ pub(crate) fn resolve_ref(
                 let entry = &desc.payload.added_layers[vec_index];
                 match &entry.content {
                     crate::builder::AddedLayerContent::Authored(layer) => {
-                        if reference.parent_id().is_none() {
+                        if !desc.has_element_root() && reference.parent_id().is_none() {
                             if reference.instance() == &layer.id
                                 && reference.role() == ElementRole::Layer
                             {
@@ -1481,7 +1530,7 @@ pub(crate) fn resolve_ref(
                                     ancestors,
                                     placement,
                                     &layer.id,
-                                    slot,
+                                    desc.layer_mount(slot),
                                     reference.panel(),
                                     declaring_panel,
                                 )
@@ -1514,25 +1563,22 @@ pub(crate) fn resolve_ref(
                                     .id
                             };
                             let el = element_at_path(layer, &path).expect("resolved element");
-                            if reference.parent_id() == Some(expected_parent)
-                                && reference.role() == el.role()
-                                && reference.side().is_none()
-                            {
+                            let scope = ElementScope {
+                                root,
+                                ancestors,
+                                placement,
+                                declaring_panel,
+                                active_panel: reference.panel(),
+                            };
+                            let canonical = scope.authored_element(
+                                desc,
+                                desc.layer_mount(slot),
+                                layer,
+                                expected_parent,
+                                el,
+                            );
+                            if reference.same_declaration(&canonical) {
                                 let order = *path.last().expect("non-empty path");
-                                let canonical = ElementRef::child(
-                                    root,
-                                    ancestors,
-                                    placement,
-                                    expected_parent,
-                                    &el.id,
-                                    slot,
-                                    el.role(),
-                                    None,
-                                    reference.panel(),
-                                    declaring_panel,
-                                    Some(layer.id.clone()),
-                                )
-                                .with_authored_leaf(desc, layer, el);
                                 if !reference.matches_group_domain(&canonical) {
                                     return Err(stale_ref_error(reference));
                                 }
@@ -1566,7 +1612,7 @@ pub(crate) fn resolve_ref(
                                     ancestors,
                                     placement,
                                     sid,
-                                    slot,
+                                    desc.layer_mount(slot),
                                     reference.panel(),
                                     declaring_panel,
                                 )
@@ -1604,7 +1650,7 @@ pub(crate) fn resolve_ref(
                                         placement,
                                         sid,
                                         id,
-                                        slot,
+                                        desc.layer_mount(slot),
                                         role,
                                         side,
                                         reference.panel(),
@@ -1653,6 +1699,13 @@ pub(crate) fn query_elements(
         }
         let (target, _) = resolve_ref(desc, root, ancestors, placement, declaring_panel, parent)?;
         let child_panel = parent.panel();
+        let scope = ElementScope {
+            root,
+            ancestors,
+            placement,
+            declaring_panel,
+            active_panel: child_panel,
+        };
         let obs_rev = Some(primary_obs_revision(desc, placement));
         match target {
             ResolvedTarget::PrimaryRoot => {
@@ -1695,20 +1748,13 @@ pub(crate) fn query_elements(
                     .iter()
                     .map(|el| {
                         (
-                            ElementRef::child(
-                                root,
-                                ancestors,
-                                placement,
+                            scope.authored_element(
+                                desc,
+                                desc.layer_mount(LayerSlot::Added(slot)),
+                                layer,
                                 &layer.id,
-                                &el.id,
-                                LayerSlot::Added(slot),
-                                el.role(),
-                                None,
-                                child_panel,
-                                declaring_panel,
-                                Some(layer.id.clone()),
-                            )
-                            .with_authored_leaf(desc, layer, el),
+                                el,
+                            ),
                             el.name.clone(),
                         )
                     })
@@ -1737,7 +1783,7 @@ pub(crate) fn query_elements(
                                 placement,
                                 sid,
                                 id,
-                                LayerSlot::Added(slot),
+                                desc.layer_mount(LayerSlot::Added(slot)),
                                 role,
                                 side,
                                 child_panel,
@@ -1765,20 +1811,13 @@ pub(crate) fn query_elements(
                         .iter()
                         .map(|c| {
                             (
-                                ElementRef::child(
-                                    root,
-                                    ancestors,
-                                    placement,
+                                scope.authored_element(
+                                    desc,
+                                    desc.layer_mount(LayerSlot::Added(slot)),
+                                    layer,
                                     &el.id,
-                                    &c.id,
-                                    LayerSlot::Added(slot),
-                                    c.role(),
-                                    None,
-                                    child_panel,
-                                    declaring_panel,
-                                    Some(layer.id.clone()),
-                                )
-                                .with_authored_leaf(desc, layer, c),
+                                    c,
+                                ),
                                 c.name.clone(),
                             )
                         })
@@ -3030,7 +3069,7 @@ pub(crate) fn element_info(
                 ancestors,
                 placement,
                 sid,
-                LayerSlot::Added(*slot),
+                desc.layer_mount(LayerSlot::Added(*slot)),
                 reference.panel(),
                 declaring_panel,
             )
@@ -3090,18 +3129,16 @@ pub(crate) fn element_info(
                 .as_authored()
                 .expect("authored layer entry");
             let el = element_at_path(layer, path).expect("resolved element");
+            let scope = ElementScope {
+                root,
+                ancestors,
+                placement,
+                declaring_panel,
+                active_panel: reference.panel(),
+            };
+            let slot = LayerSlot::Added(*slot);
             let parent_ref = if path.len() == 1 {
-                ElementRef::layer(
-                    root,
-                    ancestors,
-                    placement,
-                    &layer.id,
-                    LayerSlot::Added(*slot),
-                    reference.panel(),
-                    declaring_panel,
-                )
-                .with_domain_revision(Some(layer.id.clone()))
-                .with_authored_layer(desc, Some(layer))
+                (!desc.has_element_root()).then(|| scope.authored_owner(desc, slot, layer))
             } else {
                 let parent_el =
                     element_at_path(layer, &path[..path.len() - 1]).expect("parent element");
@@ -3112,40 +3149,21 @@ pub(crate) fn element_info(
                         .expect("grandparent")
                         .id
                 };
-                ElementRef::child(
-                    root,
-                    ancestors,
-                    placement,
-                    gp_id,
-                    &parent_el.id,
-                    LayerSlot::Added(*slot),
-                    parent_el.role(),
-                    None,
-                    reference.panel(),
-                    declaring_panel,
-                    Some(layer.id.clone()),
-                )
-                .with_authored_leaf(desc, layer, parent_el)
+                Some(scope.authored_element(desc, desc.layer_mount(slot), layer, gp_id, parent_el))
             };
             let (dims, keys, kinds) = authored_members(layer);
-            let layer_decl = ElementRef::layer(
-                root,
-                ancestors,
-                placement,
-                &layer.id,
-                LayerSlot::Added(*slot),
-                declaring_panel,
-                declaring_panel,
-            )
-            .with_domain_revision(Some(layer.id.clone()))
-            .with_authored_layer(desc, Some(layer));
+            let layer_decl = ElementScope {
+                active_panel: declaring_panel,
+                ..scope
+            }
+            .authored_owner(desc, slot, layer);
             let roles = authored_layer_data(layer, &layer_decl)
                 .into_iter()
                 .map(|v| v.info().clone())
                 .collect();
             let vis = el.visible.unwrap_or(layer.visible);
             (
-                Some(parent_ref),
+                parent_ref,
                 el.name.clone(),
                 *order,
                 geometry_kinds_for_role(el.role()),
@@ -4101,7 +4119,7 @@ pub(crate) fn read_element(
                 ancestors,
                 placement,
                 sid,
-                LayerSlot::Added(slot),
+                desc.layer_mount(LayerSlot::Added(slot)),
                 declaring_panel,
                 declaring_panel,
             )
@@ -4209,17 +4227,14 @@ pub(crate) fn read_element(
                 &desc.payload.element_overrides,
                 resolved_theme.as_ref(),
             );
-            let owner = ElementRef::layer(
+            let owner = ElementScope {
                 root,
                 ancestors,
                 placement,
-                &layer.id,
-                LayerSlot::Added(slot),
                 declaring_panel,
-                declaring_panel,
-            )
-            .with_domain_revision(Some(layer.id.clone()))
-            .with_authored_layer(desc, Some(layer));
+                active_panel: declaring_panel,
+            }
+            .authored_owner(desc, LayerSlot::Added(slot), layer);
             let data_values = authored_layer_data(layer, &owner);
             let props = element_properties_resolved(desc, placement, &target, &canonical);
             let mut closed_layer = layer.clone();
@@ -6522,7 +6537,7 @@ pub(crate) fn replace_element(
                 ancestors,
                 placement,
                 &new_id,
-                LayerSlot::Added(slot),
+                staged.layer_mount(LayerSlot::Added(slot)),
                 declaring_panel,
                 declaring_panel,
             )
@@ -6557,8 +6572,6 @@ pub(crate) fn replace_element(
             }
             let mut fresh = new_el.with_fresh_identity();
             fresh.closed_env = None;
-            let new_id = fresh.id.clone();
-            let new_role = fresh.role();
             let layer_ref = staged.payload.added_layers[vec_index]
                 .as_authored()
                 .expect("authored layer entry");
@@ -6584,22 +6597,18 @@ pub(crate) fn replace_element(
             let layer = staged.payload.added_layers[vec_index]
                 .as_authored()
                 .expect("authored layer");
-            ElementRef::child(
+            ElementScope {
                 root,
                 ancestors,
                 placement,
-                &parent_id,
-                &new_id,
-                LayerSlot::Added(slot),
-                new_role,
-                None,
                 declaring_panel,
-                declaring_panel,
-                Some(layer_id),
-            )
-            .with_authored_leaf(
+                active_panel: declaring_panel,
+            }
+            .authored_element(
                 &staged,
+                staged.layer_mount(LayerSlot::Added(slot)),
                 layer,
+                &parent_id,
                 element_at_path(layer, &path).expect("replacement"),
             )
         }
@@ -6713,6 +6722,11 @@ pub(crate) fn move_elements(
     }
 
     let first_parent = resolved[0].1.parent_id().cloned();
+    if first_parent.is_none() && staged.panel_root.is_some() {
+        return Err(Error::Data(
+            "a direct Canvas root has no sibling declaration order; move its panel instead".into(),
+        ));
+    }
     for (_, r) in &resolved[1..] {
         if r.parent_id() != first_parent.as_ref() {
             return Err(Error::Data(
@@ -6949,6 +6963,18 @@ pub(crate) fn remove_elements(
             | ResolvedTarget::ScientificRoot {
                 vec_index, slot, ..
             } => {
+                remove_slots.insert(*slot);
+                collect_added_content_subtree_ids(
+                    &staged.payload.added_layers[*vec_index].content,
+                    &mut dead_ids,
+                );
+            }
+            ResolvedTarget::AuthoredElement {
+                vec_index,
+                slot,
+                path,
+                ..
+            } if staged.has_element_root() && path.len() == 1 => {
                 remove_slots.insert(*slot);
                 collect_added_content_subtree_ids(
                     &staged.payload.added_layers[*vec_index].content,

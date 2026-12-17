@@ -355,7 +355,7 @@ fn finish_selected_interior(
         projection: result.layout.projection.clone(),
         pick_collector: context.operation.pick_collector.clone(),
         drawn_collector: context.operation.drawn_collector.clone(),
-        layer_slot: crate::elements::LayerSlot::Primary,
+        mount: crate::elements::LayerSlot::Primary.into(),
         layer_identity: ref_ctx.placement.clone(),
         layer_name: None,
         layer_axis: None,

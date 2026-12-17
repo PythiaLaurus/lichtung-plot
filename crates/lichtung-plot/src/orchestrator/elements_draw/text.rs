@@ -575,7 +575,7 @@ pub(super) fn hidden_layer(
     let mask = layer.row_mask(cell);
     let capture = HiddenCapture::new(
         layer,
-        ElementMount::Scientific(LayerSlot::Added(slot)),
+        scales.source.layer_mount(LayerSlot::Added(slot)),
         context,
         height,
         mask.as_deref(),
@@ -584,9 +584,14 @@ pub(super) fn hidden_layer(
     );
     let mut entries = Vec::new();
     for (i, element) in layer.elements.iter().enumerate() {
-        capture.record(element, &layer.id, &[i], &mut entries)?;
+        let path = if scales.source.has_element_root() {
+            &[][..]
+        } else {
+            std::slice::from_ref(&i)
+        };
+        capture.record(element, &layer.id, path, &mut entries)?;
     }
-    if !entries.is_empty() {
+    if !entries.is_empty() && !scales.source.has_element_root() {
         let ElementScope {
             root,
             ancestors,
@@ -599,7 +604,7 @@ pub(super) fn hidden_layer(
             ancestors,
             placement,
             &layer.id,
-            LayerSlot::Added(slot),
+            capture.mount,
             panel,
             declaring,
         )
