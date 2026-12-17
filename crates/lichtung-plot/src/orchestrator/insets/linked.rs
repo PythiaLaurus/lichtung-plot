@@ -227,7 +227,7 @@ pub(super) fn outer(
     else {
         return Err(Error::Render("missing Marginal strip allocation".into()));
     };
-    let track = marks.tracks[strip.side()];
+    let track = marks.mounted_track(strip)?;
     let [left, right, bottom, top] = round.insets(&child.scope.address, FeedbackKind::LinkedFrame);
     Ok(PixelRect::new(
         track.x0 - left,

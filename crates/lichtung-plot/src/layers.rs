@@ -196,6 +196,36 @@ pub struct GuideSpec {
 }
 
 impl GuideSpec {
+    pub(crate) fn transpose_axes(&mut self) {
+        use GuideGeometry as G;
+        let swap = |(x, y)| (y, x);
+        self.geometry = match self.geometry {
+            G::Horizontal { y } => G::Vertical { x: y },
+            G::Vertical { x } => G::Horizontal { y: x },
+            G::XBand { lower, upper } => G::YBand { lower, upper },
+            G::YBand { lower, upper } => G::XBand { lower, upper },
+            G::Segment { start, end } => G::Segment {
+                start: swap(start),
+                end: swap(end),
+            },
+            G::Infinite {
+                anchor,
+                definition,
+                space,
+            } => G::Infinite {
+                anchor: swap(anchor),
+                definition: match definition {
+                    InfiniteLineSpec::Through(point) => InfiniteLineSpec::Through(swap(point)),
+                    InfiniteLineSpec::Direction(vector) => {
+                        InfiniteLineSpec::Direction(swap(vector))
+                    }
+                    InfiniteLineSpec::Slope(slope) => InfiniteLineSpec::Direction((slope, 1.)),
+                },
+                space,
+            },
+        };
+    }
+
     pub(crate) fn is_band(&self) -> bool {
         matches!(
             self.geometry,

@@ -1646,6 +1646,7 @@ impl PlotInset {
     reason = "independent authored chart switches"
 )]
 pub(crate) struct SharedPayload {
+    pub(crate) axis_order: super::AxisOrder,
     pub(crate) input: Arc<PlotInput>,
     pub(super) binding_revisions:
         std::collections::HashMap<crate::data::DataRole, crate::data::InstanceId>,
@@ -1846,6 +1847,7 @@ impl PlotDescription {
         dst.source_rows.clone_from(&src.source_rows);
         dst.panel_rows.clone_from(&src.panel_rows);
         dst.strips.clone_from(&src.strips);
+        dst.axis_order = src.axis_order;
         dst.overlay_row_mask.clone_from(&src.overlay_row_mask);
         dst.series.clone_from(&src.series);
         dst.hue.clone_from(&src.hue);
@@ -1916,6 +1918,12 @@ impl PlotDescription {
             .significance
             .clone_from(&src.text_layouts.significance);
 
+        self.copy_primary_edits(dst, placement);
+        primary
+    }
+
+    fn copy_primary_edits(&self, dst: &mut SharedPayload, placement: &crate::data::InstanceId) {
+        let src = &self.payload;
         for (key, edit) in &src.element_overrides {
             let mut key = key.clone();
             if &key.instance == placement {
@@ -1930,7 +1938,6 @@ impl PlotDescription {
             }
             dst.element_overrides.insert(key, edit.clone());
         }
-        primary
     }
 
     /// Retain the standalone layer's projection without adopting the
@@ -2003,6 +2010,7 @@ impl PlotDescription {
                 panel_rows: None,
                 insets: Vec::new(),
                 strips: [None, None],
+                axis_order: super::AxisOrder::Direct,
                 overlay_row_mask: None,
                 series: None,
                 hue: None,

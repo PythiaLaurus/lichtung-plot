@@ -143,11 +143,18 @@ fn histogram_picks_paired_ids_even_when_x_cannot_fit_a_kde() -> crate::Result<()
 }
 
 #[test]
-fn top_window_reaches_automatic_canvas_peer_with_its_own_direction() -> crate::Result<()> {
+fn both_strip_windows_reach_the_same_canvas_peer_with_its_own_direction() -> crate::Result<()> {
     use crate::{coordinates::AxisRef, layout::RectRef, Canvas};
     let x = N::new("x", [0., 1., 3., 4.]);
     let plot = Plot::marginal(x.clone(), x)
         .top(|s: &PanelData| Ok(Plot::scatter(s.value()?, s.value()?).x_limits(-5., 12.)))?
+        .right(|s: &PanelData| {
+            Ok(
+                Plot::line_path(s.value()?, N::new("p", [0.25, 0.5, 0.75, 1.]))
+                    .x_limits(-2., 6.)
+                    .y_limits(0., 1.),
+            )
+        })?
         .x_reversed(true);
     let peer = Plot::scatter(N::new("x", [-50., 80.]), N::new("y", [0., 4.]));
     let left = PanelPath::root().panel(0, 0);
@@ -156,8 +163,27 @@ fn top_window_reaches_automatic_canvas_peer_with_its_own_direction() -> crate::R
         .size(2000, 1000)
         .panel(0, 0, plot)?
         .panel(0, 1, peer)?
+        .range_group(AxisRef::Y, [left.clone(), right.clone()])?
         .range_group(AxisRef::X, [left.clone(), right.clone()])?
         .render_for_picking()?;
+    let strip = left.clone().marginal(MarginalRegion::Right);
+    let point = frame.project_in(&strip, (0.75, 3.))?.unwrap();
+    assert!(frame
+        .hit_test(point)?
+        .iter()
+        .any(|hit| hit.panel() == &strip));
+    for path in [
+        strip,
+        left.clone().marginal(MarginalRegion::Joint),
+        right.clone(),
+    ] {
+        let rect = frame
+            .output()
+            .layout_report()?
+            .rect(&RectRef::plot_area(&path))?;
+        let y = frame.project_in(&path, (0.75, 3.))?.unwrap().1;
+        assert!((y - rect.top() - 3. / 8. * rect.height()).abs() < 0.001);
+    }
     for (path, endpoints) in [
         (left.clone().marginal(MarginalRegion::Top), [12., -5.]),
         (left.marginal(MarginalRegion::Joint), [12., -5.]),
@@ -219,5 +245,46 @@ fn rebinding_preserves_overlay_ids_and_respects_layer_removal() -> crate::Result
         .remove_elements([layer])?
         .source_rows(SourceRows::new([40, 41, 42, 43])?)?;
     assert!(removed.element_ref(added()).is_err());
+    Ok(())
+}
+
+#[test]
+fn right_bin_has_physical_count_x_and_joint_y_after_rebinding_both_strips() -> crate::Result<()> {
+    use crate::{data::PanelDraw, plots::HistogramInput, stats::HistogramBins};
+    use std::sync::{Arc, Mutex};
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let draw = PanelDraw::function(move |s: &PanelData| {
+        let value = s.value()?.get(0).flatten().unwrap();
+        log.lock()
+            .unwrap()
+            .push((s.source_rows().unwrap().as_slice()[0], value));
+        Ok(Plot::histogram(HistogramInput::samples(s.value()?)).bins(HistogramBins::Count(1)))
+    });
+    let mounted = Plot::marginal(
+        N::new("x", [10., f64::NAN, 12., 14.]),
+        N::new("y", [2., 99., 2., 2.]),
+    )
+    .source_rows(SourceRows::new([1, 2, 3, 4])?)
+    .right(draw.clone())?
+    .top(draw.clone())?
+    .right(draw)?;
+    let frame = mounted
+        .source_rows(SourceRows::new([5, 6, 7, 8])?)?
+        .y_limits(0., 6.)
+        .y_reversed(true)
+        .render_for_picking()?;
+    let right = PanelPath::root().marginal(MarginalRegion::Right);
+    let joint = PanelPath::root().marginal(MarginalRegion::Joint);
+    let q = frame.project_in(&right, (2.5, 2.))?.unwrap();
+    assert_eq!(q.1, frame.project_in(&joint, (12., 2.))?.unwrap().1);
+    assert!(q.1 < frame.project_in(&right, (2.5, 3.))?.unwrap().1);
+    assert!(frame.hit_test(q)?.iter().any(|hit| hit.panel() == &right
+        && hit
+            .source_rows()
+            .is_some_and(|ids| ids.as_slice() == [5, 7, 8])));
+    let mut calls = seen.lock().unwrap();
+    calls.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(*calls, [(1, 2.), (1, 10.), (5, 2.), (5, 10.)]);
     Ok(())
 }

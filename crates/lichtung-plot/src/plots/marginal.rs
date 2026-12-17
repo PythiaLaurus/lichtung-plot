@@ -31,6 +31,7 @@ use crate::decorations::legend::source::{FillRole, PointRole};
 use crate::decorations::legend::GuideSourceKey;
 use crate::layout::fit::PlanError;
 use crate::layout::{self, AuthoredAxisSpec, PixelRect};
+use crate::orchestrator::assignment::AxisPairScope;
 use crate::orchestrator::registration::{
     AxisSlot, AxisSourceWitness, AxisSpace, DisplayExtent, PlotOccurrenceId, PreparedAxesOwner,
     PreparedAxisSource,
@@ -415,10 +416,15 @@ fn measure_linked_panel(
 }
 
 #[derive(Debug)]
+enum StripTrack {
+    Density(MarginalRegionProjection),
+    Mounted(PixelRect),
+}
+
+#[derive(Debug)]
 pub(crate) struct MarginalPayload {
     joint: MarginalRegionProjection,
-    native: [Option<MarginalRegionProjection>; 2],
-    pub(crate) tracks: [PixelRect; 2],
+    tracks: [StripTrack; 2],
     ticks: Vec<[Point2D; 2]>,
     tick_style: Option<crate::render::backend::LineStyle>,
     groups: Vec<MarginalGroupPayload>,
@@ -426,15 +432,26 @@ pub(crate) struct MarginalPayload {
 }
 
 impl MarginalPayload {
+    pub(crate) fn mounted_track(&self, strip: MarginalStrip) -> Result<PixelRect, Error> {
+        match self.tracks[strip.side()] {
+            StripTrack::Mounted(track) => Ok(track),
+            StripTrack::Density(_) => Err(Error::Render(
+                "mounted strip has a native density track".into(),
+            )),
+        }
+    }
+
     fn native_panels(
         &self,
     ) -> impl Iterator<Item = (layout::MarginalRegion, &MarginalRegionProjection)> {
         use layout::MarginalRegion;
         std::iter::once((MarginalRegion::Joint, &self.joint)).chain(
-            self.native
-                .iter()
-                .enumerate()
-                .filter_map(|(side, p)| p.as_ref().map(|p| (MarginalStrip::ALL[side].region(), p))),
+            MarginalStrip::ALL.into_iter().zip(&self.tracks).filter_map(
+                |(strip, track)| match track {
+                    StripTrack::Density(panel) => Some((strip.region(), panel)),
+                    StripTrack::Mounted(_) => None,
+                },
+            ),
         )
     }
 
@@ -524,7 +541,7 @@ impl MarginalPayload {
                 },
             )?;
             for (side, path) in [&top, &right].into_iter().enumerate() {
-                let Some(panel) = &self.native[side] else {
+                let StripTrack::Density(panel) = &self.tracks[side] else {
                     continue;
                 };
                 with_paint(
@@ -934,7 +951,6 @@ pub(crate) fn measure(
                 )
                 .into());
         }
-        use crate::orchestrator::assignment::AxisPairScope;
         let (scope, role) = match strip {
             MarginalStrip::Top => (AxisPairScope::MarginalTop, layout::AddressRole::MarginalTop),
             MarginalStrip::Right => (
@@ -1128,8 +1144,10 @@ pub(crate) fn measure(
     }
     let payload = MarginalPayload {
         joint,
-        native: panels,
-        tracks,
+        tracks: std::array::from_fn(|side| match panels[side].take() {
+            Some(panel) => StripTrack::Density(panel),
+            None => StripTrack::Mounted(tracks[side]),
+        }),
         ticks,
         tick_style,
         groups: selected,

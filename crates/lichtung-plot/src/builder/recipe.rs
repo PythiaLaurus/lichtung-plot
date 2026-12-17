@@ -1488,6 +1488,11 @@ impl PlotDescription {
         path: &str,
         key_from_overlay: bool,
     ) -> Result<Value> {
+        if self.payload.axis_order == super::AxisOrder::Transposed {
+            return Err(Error::Data(
+                format!("{path}: transposed scientific axes cannot be exported").into(),
+            ));
+        }
         if let Some(panel) = self.payload.strips.iter().flatten().next() {
             let reason = if panel.draw.get_recipe().is_some() {
                 "regional recipe bindings cannot be exported"

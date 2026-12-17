@@ -28,6 +28,7 @@ struct LineGeometry {
 
 #[derive(Debug)]
 pub(crate) struct PreparedQq {
+    order: crate::builder::AxisOrder,
     theoretical: Vec<f64>,
     positions: Option<Vec<f64>>,
     observed: Vec<f64>,
@@ -136,7 +137,8 @@ impl PreparedQq {
 
     pub(crate) fn validate_ranges(&self, ranges: [(f64, f64); 2]) -> Result<(), Error> {
         if let Some(line) = self.line {
-            visible_line_segment(line, ranges[0], ranges[1])?;
+            let [a, b] = self.order.pair(ranges);
+            visible_line_segment(line, a, b)?;
         }
         Ok(())
     }
@@ -165,6 +167,7 @@ impl PreparedQq {
             chart.qq_line_spec(),
             data.source_resources().captures_results(),
         )?;
+        prepared.order = chart.payload.axis_order;
         prepared.line_alpha = line_alpha;
         for source in &mut prepared.alphas {
             *source = ObservationAlpha::resolve(data, &alpha, source.slot)?;
@@ -173,7 +176,9 @@ impl PreparedQq {
     }
 
     pub(crate) fn mark_ranges(&self) -> [(f64, f64); 2] {
-        [&self.theoretical, &self.observed].map(|values| (values[0], values[values.len() - 1]))
+        self.order
+            .pair([&self.theoretical, &self.observed])
+            .map(|values| (values[0], values[values.len() - 1]))
     }
 
     pub(crate) fn ranges(
@@ -252,7 +257,7 @@ pub(crate) fn measure_marks(
             .map(|((&x, &y), &alpha)| (x, y, alpha)),
     )? {
         let requests = crate::layout::interior::automatic_mark_ink_expansions(
-            ink.ranges,
+            prepared.order.pair(ink.ranges),
             &projection,
             ink.bounds,
             [raw_windows[0].is_none(), raw_windows[1].is_none()],
@@ -298,14 +303,15 @@ pub(crate) fn project(
         theme.marks.get_points().get_radii().get_qq(),
     );
 
+    let ranges = prepared
+        .order
+        .pair(context.assignment.local.ranges().expect("Qq assigned pair"));
     if let Some(line) = prepared.line {
-        if let Some(((line_x0, line_y0), (line_x1, line_y1))) = visible_line_segment(
-            line,
-            layout.projection.x_range(),
-            layout.projection.y_range(),
-        )? {
-            let (x0, y0) = layout.projection.project(line_x0, line_y0);
-            let (x1, y1) = layout.projection.project(line_x1, line_y1);
+        if let Some(((line_x0, line_y0), (line_x1, line_y1))) =
+            visible_line_segment(line, ranges[0], ranges[1])?
+        {
+            let (x0, y0) = prepared.order.project(&layout.projection, line_x0, line_y0);
+            let (x1, y1) = prepared.order.project(&layout.projection, line_x1, line_y1);
             payload.line = Some([Point2D::new(x0, y0), Point2D::new(x1, y1)]);
         }
     }
@@ -317,7 +323,6 @@ pub(crate) fn project(
         .zip(&prepared.observed)
         .zip(&prepared.alphas)
     {
-        let ranges = context.assignment.local.ranges().expect("Qq assigned pair");
         if *theoretical < ranges[0].0
             || *theoretical > ranges[0].1
             || *observed < ranges[1].0
@@ -325,7 +330,9 @@ pub(crate) fn project(
         {
             continue;
         }
-        let (x, y) = layout.projection.project(*theoretical, *observed);
+        let (x, y) = prepared
+            .order
+            .project(&layout.projection, *theoretical, *observed);
         if x.is_finite() && y.is_finite() {
             let prev = payload.point_batches.len();
             push_point(
@@ -563,6 +570,7 @@ fn prepare_qq(values: &[f64], line_mode: QqLine, capture: bool) -> Result<Prepar
         QqLine::Hidden => None,
     };
     Ok(PreparedQq {
+        order: crate::builder::AxisOrder::Direct,
         theoretical,
         positions,
         observed,

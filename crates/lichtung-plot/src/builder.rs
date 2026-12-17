@@ -10,6 +10,8 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 mod accessors;
+mod axis_order;
+pub(crate) use axis_order::AxisOrder;
 pub(crate) mod alpha;
 mod configuration;
 mod facets;

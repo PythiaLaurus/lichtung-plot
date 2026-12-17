@@ -197,7 +197,12 @@ impl PreparedScatter {
         let y_col = chart
             .y_col()
             .ok_or_else(|| Error::Data("scatter: y column not set".into()))?;
-        let rows = crate::data::aligned_finite_rows(data, x_col, y_col, "scatter")?;
+        let mut rows = crate::data::aligned_finite_rows(data, x_col, y_col, "scatter")?;
+        if chart.payload.axis_order == crate::builder::AxisOrder::Transposed {
+            for (_, x, y) in &mut rows {
+                std::mem::swap(x, y);
+            }
+        }
         if rows.is_empty() {
             return Err(Error::Data("scatter: no rows".into()));
         }

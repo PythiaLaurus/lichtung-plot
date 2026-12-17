@@ -1081,6 +1081,21 @@ impl PreparedLine {
                 ranges[1] = (ranges[1].0.min(y), ranges[1].1.max(y));
             }
         }
+        // Sort and connect in the logical predictor, then retain physical points
+        // for clipping, marker metadata and label anchors.
+        if chart.payload.axis_order == crate::builder::AxisOrder::Transposed {
+            ranges.swap(0, 1);
+            for group in &mut groups {
+                for point in &mut group.points {
+                    std::mem::swap(&mut point.x, &mut point.y);
+                }
+            }
+            for layer in &mut layers {
+                for (_, (x, y)) in &mut layer.points {
+                    std::mem::swap(x, y);
+                }
+            }
+        }
         let mark_ranges = ranges;
         ranges[0] = if let Some(levels) = &conditions {
             (0.0, categorical_index(levels.len())?)
@@ -1277,28 +1292,36 @@ fn project(
                 .checked_mul(2)
                 .ok_or_else(|| Error::Render("line ribbon point count overflow".into()))?;
             crate::data::source::reserve_source(&mut polygon, count)?;
+            let order = chart.payload.axis_order;
+            let predictor = |point: &LinePoint| order.pair([point.x, point.y])[0];
+            let edge = |point: &LinePoint, value| {
+                let [x, y] = order.pair([predictor(point), value]);
+                project(x, y)
+            };
             let mut has_area = false;
             for point in &group.points {
                 let (lower, upper) = point.interval.expect("complete ribbon");
                 has_area |= lower < upper;
-                polygon.push(project(point.x, upper));
+                polygon.push(edge(point, upper));
             }
             if let Some((first, last)) = group.points.first().zip(group.points.last()) {
+                let (axis, pixels) = order.span(0, &polygon[0], &polygon[polygon.len() - 1]);
                 layout.projection.validate_span(
-                    crate::layout::AxisSide::Bottom,
-                    (first.x, last.x),
-                    (polygon[0].x, polygon[polygon.len() - 1].x),
-                    has_area && first.x < last.x,
+                    axis,
+                    (predictor(first), predictor(last)),
+                    pixels,
+                    has_area && predictor(first) < predictor(last),
                     "line ribbon polygon width",
                 )?;
             }
             for (index, point) in group.points.iter().enumerate().rev() {
                 let (lower, upper) = point.interval.expect("complete ribbon");
-                let projected = project(point.x, lower);
+                let projected = edge(point, lower);
+                let (axis, pixels) = order.span(1, &projected, &polygon[index]);
                 layout.projection.validate_span(
-                    crate::layout::AxisSide::Left,
+                    axis,
                     (lower, upper),
-                    (projected.y, polygon[index].y),
+                    pixels,
                     lower < upper,
                     "line ribbon polygon",
                 )?;

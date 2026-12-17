@@ -291,20 +291,20 @@ impl PreparedRegression {
                 y_max = y_max.max(*upper);
             }
         }
-        let mark_ranges = [(x_min, x_max), (y_min, y_max)];
+        let mark_ranges = chart
+            .payload
+            .axis_order
+            .pair([(x_min, x_max), (y_min, y_max)]);
 
-        let x_range = crate::layout::continuous_auto_range(
-            (x_min, x_max),
-            data.primary_input(0)
-                .window
-                .map(crate::layout::RawWindow::pair),
-        )?;
-        let y_range = crate::layout::continuous_auto_range(
-            (y_min, y_max),
-            data.primary_input(1)
-                .window
-                .map(crate::layout::RawWindow::pair),
-        )?;
+        let display = |side: usize| {
+            crate::layout::continuous_auto_range(
+                mark_ranges[side],
+                data.primary_input(side)
+                    .window
+                    .map(crate::layout::RawWindow::pair),
+            )
+        };
+        let ranges = [display(0)?, display(1)?];
         Ok((
             Self {
                 mark_ranges,
@@ -320,7 +320,7 @@ impl PreparedRegression {
                 band_values,
                 capture: capture.then_some(FitCapture { fit, predicted }),
             },
-            [x_range, y_range],
+            ranges,
         ))
     }
 }
@@ -395,7 +395,7 @@ pub(crate) fn measure_marks(
             .map(|(&(x, y), &alpha)| (x, y, alpha)),
     )? {
         requests = crate::layout::interior::automatic_mark_ink_expansions(
-            ink.ranges,
+            chart.payload.axis_order.pair(ink.ranges),
             &projection,
             ink.bounds,
             automatic,
@@ -446,6 +446,8 @@ pub(crate) fn project(
 ) -> Result<MeasuredCoordinateMarks, Error> {
     let theme = request;
     let projection = &layout.projection;
+    let order = chart.payload.axis_order;
+    let project = |x, y| order.project(projection, x, y);
     let marks = theme.marks();
     let color = crate::theme::AccentColors::resolve(marks.get_accents(), 1)?.color(0)?;
     let point_radius = marks.get_points().get_radii().get_regression();
@@ -455,7 +457,7 @@ pub(crate) fn project(
     let mut point_metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> = Vec::new();
     let source_rows = chart.source_row_map();
     for ((x_value, y_value), alpha) in prepared.points.iter().zip(&prepared.alphas) {
-        let (x, y) = projection.project(*x_value, *y_value);
+        let (x, y) = project(*x_value, *y_value);
         let prev = point_batches.len();
         push_point(
             &mut point_batches,
@@ -483,8 +485,8 @@ pub(crate) fn project(
             .backend_style(),
     );
 
-    let (fit_x0, fit_y0) = projection.project(prepared.fit_line[0].0, prepared.fit_line[0].1);
-    let (fit_x1, fit_y1) = projection.project(prepared.fit_line[1].0, prepared.fit_line[1].1);
+    let (fit_x0, fit_y0) = project(prepared.fit_line[0].0, prepared.fit_line[0].1);
+    let (fit_x1, fit_y1) = project(prepared.fit_line[1].0, prepared.fit_line[1].1);
     let fit_line = [Point2D::new(fit_x0, fit_y0), Point2D::new(fit_x1, fit_y1)];
     let band_polygon = prepared
         .band_values
@@ -498,28 +500,31 @@ pub(crate) fn project(
             let mut has_area = false;
             for (x_value, lower_value, upper_value) in values {
                 has_area |= lower_value < upper_value;
-                let (upper_x, upper_y) = projection.project(*x_value, *upper_value);
-                let (lower_x, lower_y) = projection.project(*x_value, *lower_value);
+                let (upper_x, upper_y) = project(*x_value, *upper_value);
+                let (lower_x, lower_y) = project(*x_value, *lower_value);
+                let high = Point2D::new(upper_x, upper_y);
+                let low = Point2D::new(lower_x, lower_y);
+                let (axis, pixels) = order.span(1, &low, &high);
                 projection.validate_span(
-                    crate::layout::AxisSide::Left,
+                    axis,
                     (*lower_value, *upper_value),
-                    (lower_y, upper_y),
+                    pixels,
                     lower_value < upper_value,
                     "regression band polygon",
                 )?;
-                upper.push(Point2D::new(upper_x, upper_y));
-                lower.push(Point2D::new(lower_x, lower_y));
+                upper.push(high);
+                lower.push(low);
             }
             if let Some((first, last)) = values.first().zip(values.last()) {
+                let (axis, pixels) = order.span(0, &upper[0], &upper[upper.len() - 1]);
                 projection.validate_span(
-                    crate::layout::AxisSide::Bottom,
+                    axis,
                     (first.0, last.0),
-                    (upper[0].x, upper[upper.len() - 1].x),
+                    pixels,
                     has_area && first.0 < last.0,
                     "regression band polygon width",
                 )?;
             }
-
             lower.reverse();
 
             upper.extend(lower);

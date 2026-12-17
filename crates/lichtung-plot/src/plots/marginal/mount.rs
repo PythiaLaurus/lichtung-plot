@@ -127,6 +127,11 @@ impl StripPanel {
         child
             .validate_value_alignment()
             .map_err(|e| e.with_prefix(strip.name()))?;
+        if strip == MarginalStrip::Right {
+            child
+                .transpose_primary_axes()
+                .map_err(|e| e.with_prefix(strip.name()))?;
+        }
         let mut overlays = Vec::new();
         let mut axis_edits = 0;
         let mut theme_edited = false;

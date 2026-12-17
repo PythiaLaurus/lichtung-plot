@@ -223,7 +223,11 @@ fn prepare_category_pair(
     ranges: [Option<(f64, f64)>; 2],
     [x_categories, y_categories]: [Option<PreparedCategorySource>; 2],
 ) -> Result<PreparedAxesOwner, Error> {
-    let policies = crate::layout::range_policies(build.source.kind());
+    let policies = build
+        .source
+        .payload
+        .axis_order
+        .pair(crate::layout::range_policies(build.source.kind()));
     let [x, y] = ranges.map(|range| range.map(|(lower, upper)| DisplayExtent { lower, upper }));
     Ok(PreparedAxesOwner::Pair(PreparedAxes {
         sources: [
@@ -2012,7 +2016,10 @@ fn prepare(
             )?;
         }
     }
-    let policies = crate::layout::range_policies(chart.kind());
+    let policies = chart
+        .payload
+        .axis_order
+        .pair(crate::layout::range_policies(chart.kind()));
     let mut axes = prepared_axes.unwrap_or_else(|| {
         PreparedAxesOwner::Pair(PreparedAxes {
             sources: std::array::from_fn(|side| PreparedAxisSource {

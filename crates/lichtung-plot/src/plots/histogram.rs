@@ -300,21 +300,19 @@ impl HistogramSemantics {
             .chain(curve.iter().flatten().map(|p| p.y))
             .chain(rugs.iter().map(|r| r.top))
             .fold(0.0_f64, f64::max);
-        let ranges = [
-            data.primary_input(0)
+        let order = source.payload.axis_order;
+        let windows = order.pair([0, 1].map(|side| {
+            data.primary_input(side)
                 .window
-                .map_or(range, crate::layout::RawWindow::pair),
-            crate::layout::anchored_auto_range(
-                (0.0, maximum),
-                data.primary_input(1)
-                    .window
-                    .map(crate::layout::RawWindow::pair),
-                0.0,
-            )?,
-        ];
+                .map(crate::layout::RawWindow::pair)
+        }));
+        let ranges = order.pair([
+            windows[0].unwrap_or(range),
+            crate::layout::anchored_auto_range((0.0, maximum), windows[1], 0.0)?,
+        ]);
         Ok((
             Self {
-                source_ranges: [range, (0.0, maximum)],
+                source_ranges: order.pair([range, (0.0, maximum)]),
                 bins,
                 bin_alphas,
                 curve,
@@ -406,7 +404,12 @@ pub(crate) fn measure_marks(
     let theme = request;
 
     let projection = layout.projection.clone();
-    let mut result = project(prepared, layout, theme)?;
+    let mut result = project(
+        prepared,
+        layout,
+        theme,
+        context.registered.source.payload.axis_order,
+    )?;
     let crate::layout::interior::MarkPayload::Histogram(payload) = &result.marks.payload else {
         unreachable!("Histogram selected its own mark payload")
     };
@@ -435,13 +438,14 @@ pub(crate) fn measure_marks(
     Ok(result)
 }
 
-pub(crate) fn project(
+fn project(
     prepared: &HistogramSemantics,
     layout: &crate::layout::Layout,
     theme: &crate::text::TextRequestContext<'_, '_>,
+    order: crate::builder::AxisOrder,
 ) -> Result<MeasuredCoordinateMarks, Error> {
     let project = |x, y| {
-        let (x, y) = layout.projection.project(x, y);
+        let (x, y) = order.project(&layout.projection, x, y);
         Point2D::new(x, y)
     };
     let fill = theme
@@ -462,17 +466,19 @@ pub(crate) fn project(
                 .map(|(bin, &alpha)| {
                     let left = project(bin.lower, 0.0);
                     let right = project(bin.upper, bin.height);
+                    let (axis, pixels) = order.span(0, &left, &right);
                     layout.projection.validate_span(
-                        crate::layout::AxisSide::Bottom,
+                        axis,
                         (bin.lower, bin.upper),
-                        (left.x, right.x),
+                        pixels,
                         bin.lower < bin.upper,
                         "histogram polygon width",
                     )?;
+                    let (axis, pixels) = order.span(1, &left, &right);
                     layout.projection.validate_span(
-                        crate::layout::AxisSide::Left,
+                        axis,
                         (0.0, bin.height),
-                        (left.y, right.y),
+                        pixels,
                         bin.height != 0.0,
                         "histogram polygon height",
                     )?;
@@ -500,10 +506,11 @@ pub(crate) fn project(
             .transpose()?,
         rugs: crate::data::source::collect_source(prepared.rugs.iter().map(|r| {
             let points = [project(r.x, r.baseline), project(r.x, r.top)];
+            let (axis, pixels) = order.span(1, &points[0], &points[1]);
             layout.projection.validate_span(
-                crate::layout::AxisSide::Left,
+                axis,
                 (r.baseline, r.top),
-                (points[0].y, points[1].y),
+                pixels,
                 r.baseline < r.top,
                 "histogram rug interval",
             )?;

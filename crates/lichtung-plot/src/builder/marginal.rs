@@ -31,6 +31,15 @@ impl<K: MarginalFamily> Plot<K> {
         self.mount(MarginalStrip::Top, draw)
     }
 
+    /// Replace the right density with a scientific drawing of the paired y values.
+    ///
+    /// The factory receives y as `Value` and builds in (value, statistic) order.
+    /// The mounted child has physical (statistic, value) axes, including for
+    /// panel-local axis edits, overlays, projection and picking.
+    pub fn right(self, draw: impl IntoPanelDraw) -> Result<Plot<MappedMarginal>> {
+        self.mount(MarginalStrip::Right, draw)
+    }
+
     fn mount(
         mut self,
         strip: MarginalStrip,

@@ -47,6 +47,7 @@ struct DensityCapture {
 
 #[derive(Debug)]
 pub(crate) struct PreparedDensity {
+    order: crate::builder::AxisOrder,
     x_range: (f64, f64),
     maximum: f64,
     curves: Vec<DensityCurve>,
@@ -283,6 +284,7 @@ impl PreparedDensity {
             .x_col()
             .ok_or_else(|| Error::Data("density: value column not set".into()))?;
         let mut prepared = prepare_density_for_chart(chart, data, column, collectives, group)?;
+        prepared.order = chart.payload.axis_order;
         let alpha = chart.prepare_collective_alpha(
             AlphaTarget::Line,
             AlphaUnitKind::Series,
@@ -304,17 +306,18 @@ impl PreparedDensity {
     }
 
     pub(crate) fn mark_ranges(&self) -> [(f64, f64); 2] {
-        [self.x_range, (0.0, self.maximum)]
+        self.order.pair([self.x_range, (0.0, self.maximum)])
     }
 
     pub(crate) fn ranges(
         &self,
         windows: [Option<(f64, f64)>; 2],
     ) -> Result<[(f64, f64); 2], Error> {
-        Ok([
+        let windows = self.order.pair(windows);
+        Ok(self.order.pair([
             windows[0].unwrap_or(self.x_range),
             crate::layout::anchored_auto_range((0.0, self.maximum), windows[1], 0.0)?,
-        ])
+        ]))
     }
 }
 
@@ -405,7 +408,7 @@ pub(crate) fn measure_marks(
         .reduce(crate::render::geometry::GeometryBox::union)
     {
         let additional = crate::layout::interior::automatic_absolute_ink_expansions(
-            [prepared.x_range, (0.0, prepared.maximum)],
+            prepared.mark_ranges(),
             &projection,
             bounds,
             automatic,
@@ -449,9 +452,12 @@ pub(crate) fn project(
         data.source_resources(),
     )?;
 
+    let [value, density] = prepared
+        .order
+        .pair([layout.projection.x_range(), layout.projection.y_range()]);
     for &(_, index) in &order {
         let curve = &prepared.curves[index];
-        let visible = visible_curve(curve, layout.projection.x_range())?;
+        let visible = visible_curve(curve, value)?;
         if visible.len() < 2 {
             continue;
         }
@@ -461,7 +467,7 @@ pub(crate) fn project(
         fill.push((visible[0].0, 0.0));
         fill.extend(visible.iter().copied());
         fill.push((visible[visible.len() - 1].0, 0.0));
-        let fill = clip_polygon_y(fill, layout.projection.y_range())?;
+        let fill = clip_polygon_y(fill, density)?;
         let group_key = context.registered.source.resolve_mark_group_key(
             curve.identity.hue.as_deref(),
             curve.identity.group.as_deref(),
@@ -469,7 +475,7 @@ pub(crate) fn project(
         );
         let mut projected = DensityCurvePayload {
             fill: if fill.len() >= 3 {
-                project_points(&fill, layout, true)?
+                project_points(&fill, layout, prepared.order, true)?
             } else {
                 Vec::new()
             },
@@ -495,10 +501,10 @@ pub(crate) fn project(
         };
         crate::data::source::reserve_source(&mut projected.segments, visible.len() - 1)?;
         for pair in visible.windows(2) {
-            if let Some(segment) = clip_line_y(pair[0], pair[1], layout.projection.y_range()) {
+            if let Some(segment) = clip_line_y(pair[0], pair[1], density) {
                 projected
                     .segments
-                    .push(project_points(&segment, layout, false)?);
+                    .push(project_points(&segment, layout, prepared.order, false)?);
             }
         }
         payload.curves.push(projected);
@@ -716,6 +722,7 @@ fn prepare_density_ordered(
         ));
     }
     Ok(PreparedDensity {
+        order: crate::builder::AxisOrder::Direct,
         x_range: (support_low, support_high),
         maximum,
         curves,
@@ -836,30 +843,28 @@ fn clip_polygon_boundary(
 fn project_points(
     points: &[(f64, f64)],
     layout: &Layout,
-
+    order: crate::builder::AxisOrder,
     polygon: bool,
 ) -> Result<Vec<Point2D>, Error> {
     let mut source_extents = [(f64::INFINITY, f64::NEG_INFINITY); 2];
     let mut projected_extents = source_extents;
-    let points =
-        crate::data::source::collect_source(points.iter().map(|&(source_x, source_y)| {
-            let (x, y) = layout.projection.project(source_x, source_y);
-            for (index, (source, projected)) in
-                [(source_x, x), (source_y, y)].into_iter().enumerate()
-            {
-                source_extents[index].0 = source_extents[index].0.min(source);
-                source_extents[index].1 = source_extents[index].1.max(source);
-                projected_extents[index].0 = projected_extents[index].0.min(projected);
-                projected_extents[index].1 = projected_extents[index].1.max(projected);
-            }
-            if x.is_finite() && y.is_finite() {
-                Ok(Point2D::new(x, y))
-            } else {
-                Err(Error::Data(
-                    "density: visible curve cannot be projected at this numeric scale".into(),
-                ))
-            }
-        }))?;
+    let points = crate::data::source::collect_source(points.iter().map(|&(a, b)| {
+        let [source_x, source_y] = order.pair([a, b]);
+        let (x, y) = layout.projection.project(source_x, source_y);
+        for (index, (source, projected)) in [(source_x, x), (source_y, y)].into_iter().enumerate() {
+            source_extents[index].0 = source_extents[index].0.min(source);
+            source_extents[index].1 = source_extents[index].1.max(source);
+            projected_extents[index].0 = projected_extents[index].0.min(projected);
+            projected_extents[index].1 = projected_extents[index].1.max(projected);
+        }
+        if x.is_finite() && y.is_finite() {
+            Ok(Point2D::new(x, y))
+        } else {
+            Err(Error::Data(
+                "density: visible curve cannot be projected at this numeric scale".into(),
+            ))
+        }
+    }))?;
     // A filled density needs both extents. A line only requires distinct points,
     // not a positive extent on each axis (horizontal/vertical lines are valid).
     if polygon || points.first() == points.last() {

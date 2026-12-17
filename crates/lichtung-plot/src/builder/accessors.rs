@@ -1968,7 +1968,7 @@ impl PlotDescription {
             PlotKind::Matrix => None,
             _ => y_name,
         };
-        [x, y]
+        self.payload.axis_order.pair([x, y])
     }
 
     pub(crate) fn prepare_color_label(
