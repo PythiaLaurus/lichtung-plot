@@ -26,7 +26,7 @@ from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           Composite, Placement, compose as _compose,
                           _Slot, _Box, _Point, _AnchorInput)
 from .coordinates import Axis, AxisSide, AxisWindow2D, DataClip, Ticks, Transform2D
-from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
+from .data import DataRole, DataSelector, GroupKey, PanelData, PanelDraw, RawKey, Wide, _UNSET
 from .elements import (
     DomainUseValue,
     DrawnElement,
@@ -53,7 +53,7 @@ from .guides import (
     LegendRef,
     LegendSymbol,
 )
-from .layout import AlignmentGroup, BoundaryRef, FacetCell, FacetKey, FacetLayout, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
+from .layout import AlignmentGroup, BoundaryRef, FacetCell, FacetKey, FacetLayout, FacetVars, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
@@ -4848,8 +4848,17 @@ class Canvas(_Elements):
         )
 
 
+_Draw: TypeAlias = PanelDraw | Callable[[PanelData], Plot]
+
+
+def _draw_parts(draw: _Draw) -> tuple[Callable[[PanelData], Plot], tuple[tuple[str, str, object], ...]]:
+    if type(draw) is PanelDraw:
+        return draw._function, draw._fields
+    return cast(Callable[[PanelData], Plot], draw), ()
+
+
 class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
-    """An independent heterogeneous faceted root, not a Plot or Canvas."""
+    """Scientific panels generated from observations or supplied independently."""
 
     __module__ = "lichtung_plot"
 
@@ -4857,7 +4866,7 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
     _owner: _native._FacetedOwner
 
     def __init__(self, _unavailable: NoReturn, /) -> None:
-        raise TypeError("use facet_series(panels, layout=...)")
+        raise TypeError("use facet_map(data, ...) or facet_series(panels, layout=...)")
 
     @staticmethod
     def _from_owner(owner: _native._FacetedOwner) -> Faceted:
@@ -4918,6 +4927,37 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
 
     def get_facet_empty(self) -> Literal["drop", "keep"]:
         return self._owner.get_facet_empty()
+
+    def source_rows(self, values: object) -> Faceted:
+        """Rebind the parent observation identities and redraw affected panels."""
+        self._owner.source_rows(values)
+        return self
+
+    def facet_shrink(self, shrink: bool) -> Faceted:
+        self._owner.facet_shrink(shrink)
+        return self
+
+    def get_facet_shrink(self) -> bool | None:
+        return self._owner.get_facet_shrink()
+
+    def facet_margins(
+        self, *, over: Iterable[RawKey],
+        mode: Literal["nested", "independent"] = "nested",
+        draw: _Draw | None = None,
+    ) -> Faceted:
+        """Pool original observations into new subtotal panels."""
+        f, fields = (None, ()) if draw is None else _draw_parts(draw)
+        self._owner.facet_margins(over, mode, fields, f)
+        return self
+
+    def map_facets(
+        self, draw: _Draw, *, facet: _FacetAddress | None = None,
+        target: _PanelTarget = None, mode: Literal["replace", "overlay"] = "replace",
+    ) -> Faceted:
+        """Replace selected children or append layers from their actual rows."""
+        f, fields = _draw_parts(draw)
+        self._owner.map_facets(f, fields, mode, facet=facet, target=target)
+        return self
 
     def facet_axes(
         self,
@@ -5116,6 +5156,22 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
             path, region=region, pad=pad, transparent=transparent, matte=matte,
             cancel=cancel,
         )
+
+
+def facet_map(
+    data: _DataSource, *, row: _CategoryInput | FacetVars | None = None,
+    column: _CategoryInput | FacetVars | None = None, draw: _Draw,
+) -> Faceted:
+    """Run a drawing function once per occupied combination of grouping fields."""
+    def axis(value: object) -> tuple[object, ...]:
+        if value is None:
+            return ()
+        return value.fields if type(value) is FacetVars else (value,)
+
+    f, fields = _draw_parts(draw)
+    return Faceted._from_owner(_native._FacetedOwner.facet_map(
+        data, axis(row), axis(column), f, fields,
+    ))
 
 
 def facet_series(

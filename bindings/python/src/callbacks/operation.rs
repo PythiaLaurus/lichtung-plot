@@ -36,6 +36,7 @@ pub(super) enum CallbackKind {
     LegendBuild,
     Normalization,
     ComponentLayout,
+    PanelDraw,
 }
 
 pub(super) struct CallbackSite(String);
@@ -92,6 +93,10 @@ impl CallbackSite {
         Self(format!("custom normalization {direction}"))
     }
 
+    pub(super) fn panel(path: &core::layout::PanelPath) -> Self {
+        Self(format!("panel draw at {path:?}"))
+    }
+
     pub(super) fn component_layout(method: &'static str) -> Self {
         Self(format!("ComponentLayout.{method}"))
     }
@@ -131,6 +136,7 @@ pub(super) struct OperationFrame {
     owner: Option<usize>,
     phase: Mutex<OperationPhase>,
     failure: Mutex<Option<Failure>>,
+    pub(super) panels: Mutex<Vec<crate::owner::DrawnPanel>>,
 }
 
 impl OperationFrame {
@@ -297,6 +303,7 @@ pub(crate) fn with_operation<T: Send>(
         owner,
         phase: Mutex::new(OperationPhase::Check),
         failure: Mutex::new(None),
+        panels: Mutex::new(Vec::new()),
     });
     FRAMES.with(|frames| {
         let mut frames = frames.borrow_mut();

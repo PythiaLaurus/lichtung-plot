@@ -17,7 +17,10 @@ use pyo3::{
 };
 
 pub(crate) mod access;
+mod panel;
 pub(crate) mod source;
+
+pub(crate) use panel::PyPanelData;
 
 pub(super) fn index(value: &Bound<'_, PyAny>, length: usize) -> PyResult<usize> {
     if !value.is_instance_of::<PyInt>() || value.is_instance_of::<PyBool>() {
@@ -88,7 +91,15 @@ column_value!(
     "NumericValues",
     NumericValues,
     Option<f64>,
-    |_, value| Ok(value)
+    |_, value| Ok(value),
+    fn row_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.row_slot(at))
+    },
+    fn source_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.source_slot(at))
+    }
 );
 #[pyclass(
     name = "CategoryValues",
@@ -137,20 +148,50 @@ impl PyCategoryValues {
     fn levels<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.native.levels())
     }
+
+    fn row_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.row_slot(at))
+    }
+
+    fn source_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.source_slot(at))
+    }
+
+    fn key_values(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        key_values_object(py, &self.native.key_values())
+    }
 }
 column_value!(
     PyBooleanValues,
     "BooleanValues",
     BooleanValues,
     Option<bool>,
-    |_, value| Ok(value)
+    |_, value| Ok(value),
+    fn row_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.row_slot(at))
+    },
+    fn source_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.source_slot(at))
+    }
 );
 column_value!(
     PyIntegerValues,
     "IntegerValues",
     IntegerValues,
     Option<Py<PyAny>>,
-    |py, value: Option<&ExactInteger>| value.map(|value| integer_object(py, value)).transpose()
+    |py, value: Option<&ExactInteger>| value.map(|value| integer_object(py, value)).transpose(),
+    fn row_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.row_slot(at))
+    },
+    fn source_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.source_slot(at))
+    }
 );
 column_value!(
     PyRawKeyValues,
@@ -170,6 +211,14 @@ column_value!(
     #[getter]
     fn levels<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         key_tuple(py, self.native.levels())
+    },
+    fn source_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.source_slot(at))
+    },
+    fn row_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.row_slot(at))
     }
 );
 
@@ -1753,6 +1802,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyArrayValueType>()?;
     module.add_class::<PyNdArray>()?;
     module.add_class::<PyEstimateStatusBinding>()?;
+    module.add_class::<PyPanelData>()?;
     source::register(module)?;
     access::register(module)?;
     module.add_class::<PyNdArrayIter>()

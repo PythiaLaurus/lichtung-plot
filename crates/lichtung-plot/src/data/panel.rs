@@ -344,6 +344,29 @@ impl PanelInputs {
         self.len() == 0
     }
 
+    /// Move selected fields onto a single draw, leaving other draws unable
+    /// to read them. Bindings here must all be named, without their own IDs.
+    #[doc(hidden)]
+    pub fn attach_to(self, mut draw: super::PanelDraw) -> Result<super::PanelDraw> {
+        if self.ids.is_some() {
+            return Err(Error::Data(
+                "draw fields cannot replace the parent row IDs".into(),
+            ));
+        }
+        for binding in self.columns {
+            let alias = binding
+                .alias
+                .ok_or_else(|| Error::Data("draw field requires a name".into()))?;
+            draw = match binding.column {
+                Column::Numeric(v) => draw.numeric(alias, v),
+                Column::Category(v) => draw.category(alias, v),
+                Column::Boolean(v) => draw.boolean(alias, v),
+                Column::Id(v) => draw.id(alias, v),
+            };
+        }
+        Ok(draw)
+    }
+
     /// Gather the specified logical slots once each, in the supplied order.
     /// Already projected columns retain their shared original row relation.
     pub fn project(&self, path: PanelPath, slots: &[usize]) -> Result<PanelData> {
@@ -463,7 +486,7 @@ fn at_panel(error: Error, path: &PanelPath) -> Error {
 
 /// An immutable subprojection. Owned columns remain usable after the panel
 /// and its parent inputs have gone away. No lookup accesses an external table.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PanelData {
     path: PanelPath,
     rows: Arc<PanelRows>,

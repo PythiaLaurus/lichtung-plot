@@ -4,6 +4,7 @@ from typing import Literal
 from typing_extensions import assert_type
 from datetime import date, datetime, timedelta
 from io import BytesIO
+from collections.abc import Mapping
 from pathlib import Path
 
 from lichtung_plot import Canvas, Color, Element, Faceted, Layer, Output, Plot, Text, Theme, compose, facet_series, scatter
@@ -12,7 +13,7 @@ from lichtung_plot.coordinates import (
     Axis, AxisOptions, AxisRef, AxisSide, AxisWindow2D, CategoryLabelSelection, DataCoordinate,
     DataPosition, GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks,
 )
-from lichtung_plot.data import DataRole, DataRoleInfo, DataValue, Duration, LocalTimestamp, RawKey, RawKeyValues, TimeValues, Timestamp
+from lichtung_plot.data import BooleanValues, CategoryValues, DataRole, DataRoleInfo, DataValue, Duration, IntegerValues, LocalTimestamp, NativeDataValue, NumericValues, PanelData, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
 from lichtung_plot.elements import DrawnElement, ElementInfo, ElementProperties, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
@@ -40,6 +41,38 @@ def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
         assert_type(diagnostic.context.span, TextSpan | None)
         details.syntax = "other"  # type: ignore[misc]
 
+
+def panel_data_contract(data: PanelData) -> None:
+    assert_type(data.path, PanelPath)
+    assert_type(data.slots, tuple[int, ...])
+    assert_type(data.source_rows, tuple[int, ...] | None)
+    assert_type(data.x, NumericValues)
+    assert_type(data.y, NumericValues)
+    assert_type(data.value, NumericValues)
+    assert_type(data.data, Mapping[DataRole | str, NativeDataValue])
+    assert_type(data.values("w").info.role, DataRole | None)
+    assert_type(data.values("w").info.reference.role, DataRole | None)
+    assert_type(data.data["w"], NativeDataValue)
+    assert_type(data.data[DataRole.X], NativeDataValue)
+    assert_type(len(data), int)
+    assert_type(data.data_roles(), tuple[DataRoleInfo, ...])
+    assert_type(data.data_roles(role=DataRole.X), tuple[DataRoleInfo, ...])
+    data.data_roles(role="x")  # type: ignore[arg-type]
+    assert_type(data.values("w"), DataValue)
+    assert_type(data.values(DataRole.X), DataValue)
+    assert_type(data.numeric("w"), NumericValues)
+    assert_type(data.category("cat"), CategoryValues)
+    assert_type(data.boolean("flag"), BooleanValues)
+    assert_type(data.id("id"), IntegerValues)
+    assert_type(data.key("w"), RawKey)
+    for column in (data.x, data.category("cat"), data.boolean("flag"), data.id("id")):
+        assert_type(column.row_slot(0), int | None)
+        assert_type(column.source_slot(0), int | None)
+    raw = data.values("raw").value
+    if isinstance(raw, RawKeyValues):
+        assert_type(raw.row_slot(0), int | None)
+        assert_type(raw.source_slot(0), int | None)
+    PanelData()  # type: ignore[call-arg]
 
 def declaration_contract() -> None:
     formula = Text.math("x", display=True, math_breaks="relations", math_direction="right_to_left", alt="x")
@@ -960,6 +993,19 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     from lichtung_plot.recipe import Recipe
     from lichtung_plot.stats import RenderWithResults
 
+    import pandas as pd
+    from lichtung_plot import facet_map
+    from lichtung_plot.data import PanelDraw
+    from lichtung_plot.layout import FacetVars
+
+    fields = FacetVars.nested("region", "site")
+    draw = PanelDraw.function(lambda s: line, numeric={"m": "mass"})
+    mapped = facet_map(pd.DataFrame(), row=fields, column="season", draw=draw)
+    assert_type(mapped.facet_shrink(True), Faceted)
+    assert_type(mapped.get_facet_shrink(), bool | None)
+    assert_type(mapped.source_rows("id").facet_margins(over=["site"]), Faceted)
+    assert_type(mapped.map_facets(draw, target="all", mode="overlay"), Faceted)
+    mapped.map_facets(draw, target="all", mode="extra")  # type: ignore[arg-type]
     assert_type(FacetLayout.row(), FacetLayout)
     assert_type(FacetLayout.column(), FacetLayout)
     assert_type(FacetLayout.grid(), FacetLayout)
@@ -1075,7 +1121,7 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     facet_series([("A", line)], layout="row")  # type: ignore[arg-type]
     FacetLayout.wrap(columns="2")  # type: ignore[arg-type]
     faceted.facet_space("bad")  # type: ignore[arg-type]
-    faceted.facet_shrink(True)  # type: ignore[attr-defined]
+    faceted.facet_shrink(1)  # type: ignore[arg-type]
     faceted.facet_axes("bad")  # type: ignore[arg-type]
     facet_line.facet_space("bad")  # type: ignore[arg-type]
     facet_line.facet_shrink(1)  # type: ignore[arg-type]

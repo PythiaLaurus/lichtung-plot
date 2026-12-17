@@ -339,6 +339,13 @@ impl RawKeyValues {
         (index < self.len()).then(|| self.source.slot(index))
     }
 
+    /// Original aligned observation slot, independent of column expansion.
+    /// Returns None for an unprojected column or out-of-bounds index.
+    #[must_use]
+    pub fn row_slot(&self, index: usize) -> Option<usize> {
+        self.source.panel()?.slots.get(index).copied()
+    }
+
     pub(crate) fn select(&self, indices: &[usize]) -> Result<Self> {
         let mut selected = Self::nullable(
             self.name(),

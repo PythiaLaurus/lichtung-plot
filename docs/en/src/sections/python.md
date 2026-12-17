@@ -148,6 +148,41 @@ and explicit relative text but has no data axes. `"drop"` is the default;
 independent roots use `Faceted.facet_empty("drop" | "keep")` to return the same
 receiver.
 
+### Draw from panel observations
+
+`facet_map` builds a `Faceted` from a table or array. Declare the columns a
+function reads by mapping its local names to source selectors. For example,
+to plot mass against time for each site and add regional summaries:
+
+```python
+import pandas as pd
+import lichtung_plot as lp
+from lichtung_plot.data import PanelDraw
+from lichtung_plot.layout import FacetVars
+
+table = pd.DataFrame({"region": ["N", "N", "N"], "site": ["A", "B", "A"],
+                      "time": [1., 2., 3.], "mass": [3., 4., 5.], "id": [10, 11, 12]})
+points = PanelDraw.function(
+    lambda s: lp.scatter(x=s.numeric("t"), y=s.numeric("m")),
+    numeric={"t": "time", "m": "mass"},
+)
+page = lp.facet_map(table, row=FacetVars.nested("region", "site"), draw=points)
+page.source_rows("id").facet_margins(over=["site"])
+```
+
+Each occupied panel receives a read-only `data.PanelData`. `s.data` exposes
+only declared fields (`numeric`, `category`, `boolean`, `id`); `s.slots`
+gives parent observation positions, while `s.source_rows` gives their bound
+identities. Pass the native columns directly to keep that relationship.
+Rebinding IDs reruns the affected draws. Rendering and reordering do not.
+
+`page.map_facets(draw, target=selection, mode="overlay")` adds layers;
+`"replace"` replaces children. A failed batch leaves the previous children
+in place. `facet_margins(over=..., mode="independent", draw=...)` pools
+only the named fields; the default `"nested"` also pools their inner fields.
+`facet_shrink(False)` includes corresponding raw measurements in position
+training. Function draws stay in the current process.
+
 ### Independent heterogeneous faceted roots
 
 `facet_series(panels, *, layout=...)` accepts an ordered iterable of

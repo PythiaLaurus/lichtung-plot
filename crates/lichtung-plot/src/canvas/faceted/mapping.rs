@@ -194,6 +194,25 @@ impl Plot {
 }
 
 impl Faceted {
+    /// Active overlay contributions in declaration order, for language
+    /// bindings that keep per-layer callback roots outside native plots.
+    #[doc(hidden)]
+    pub fn mapped_overlay_slots(
+        &self,
+        path: &PanelPath,
+    ) -> Result<impl DoubleEndedIterator<Item = &[usize]>> {
+        let index = self.index(path)?;
+        let ordinal = self.positions().cells[index].ordinal;
+        let mapping = self
+            .mapping
+            .as_ref()
+            .ok_or_else(|| Error::Data("not a data facet".into()))?;
+        Ok(mapping.members[ordinal]
+            .overlays
+            .iter()
+            .map(|entry| entry.slots.as_slice()))
+    }
+
     fn take_mapping(&mut self, operation: &str) -> Result<Arc<Mapping>> {
         self.mapping.take().ok_or_else(|| {
             let message = format!(

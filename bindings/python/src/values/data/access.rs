@@ -1559,7 +1559,7 @@ impl PyDataRoleInfo {
     }
 }
 
-fn rows_tuple<'py>(
+pub(crate) fn rows_tuple<'py>(
     py: Python<'py>,
     rows: Option<&data::SourceRows>,
 ) -> PyResult<Option<Bound<'py, PyTuple>>> {

@@ -329,21 +329,39 @@ pub(super) struct Booleans {
 }
 
 impl Booleans {
-    #[allow(
-        clippy::too_many_lines,
-        reason = "Boolean scalar/grid admission preserves each four-route shape"
-    )]
     pub(super) fn prepare(
         roots: &mut InputRoots,
         value: &Bound<'_, PyAny>,
         scalar: bool,
         aliases: &mut Vec<(String, String)>,
     ) -> PyResult<Self> {
+        Self::prepare_for(
+            roots,
+            value,
+            scalar,
+            "Boolean input",
+            "estimate status",
+            aliases,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Boolean scalar/grid admission preserves each four-route shape"
+    )]
+    pub(super) fn prepare_for(
+        roots: &mut InputRoots,
+        value: &Bound<'_, PyAny>,
+        scalar: bool,
+        fallback: &str,
+        role: &str,
+        aliases: &mut Vec<(String, String)>,
+    ) -> PyResult<Self> {
         if let Some((source, selected)) = binding::fresh(roots, value)? {
             if scalar && selected.collection {
-                return Err(PyTypeError::new_err(
-                    "estimate status requires one Boolean variable",
-                ));
+                return Err(PyTypeError::new_err(format!(
+                    "{role} requires one Boolean variable"
+                )));
             }
             let mut columns = Vec::new();
             for index in &selected.indices {
@@ -355,7 +373,7 @@ impl Booleans {
             }
             let (names, origin) = source.capture_selection(&selected, roots, aliases)?;
             let name = if selected.collection {
-                "Boolean input".to_owned()
+                fallback.to_owned()
             } else {
                 names[0].clone()
             };
@@ -367,12 +385,12 @@ impl Booleans {
             );
         }
         if super::native_sequence(value) {
-            let entries = super::entries(value, "Boolean input")?;
+            let entries = super::entries(value, fallback)?;
             let matrix = entries.first().is_some_and(super::native_sequence);
             if scalar && matrix {
-                return Err(PyTypeError::new_err(
-                    "estimate status requires one Boolean variable",
-                ));
+                return Err(PyTypeError::new_err(format!(
+                    "{role} requires one Boolean variable"
+                )));
             }
             let rows = entries.len();
             let width = if matrix {
@@ -412,16 +430,16 @@ impl Booleans {
             return Ok(Self {
                 values: Scratch::Bool(values),
                 rank: if matrix { 2 } else { 1 },
-                name: "Boolean input".to_owned(),
+                name: fallback.to_owned(),
                 origin: core::data::DataSourceInfo::direct(shape),
             });
         }
         // A direct pandas rectangle must not run the numeric rectangle coercion.
         if super::instance(value, "pandas", "DataFrame")? {
             if scalar {
-                return Err(PyTypeError::new_err(
-                    "estimate status requires one Boolean variable",
-                ));
+                return Err(PyTypeError::new_err(format!(
+                    "{role} requires one Boolean variable"
+                )));
             }
             let source = binding::Source::new(value)?;
             let binding::Source::Pandas(table) = &source else {
@@ -442,13 +460,13 @@ impl Booleans {
             source.verify()?;
             let (rows, width) = table.shape;
             let origin = core::data::DataSourceInfo::direct_fields(vec![rows, width], Some(keys));
-            return Self::columns(columns, 2, "Boolean input".to_owned(), origin);
+            return Self::columns(columns, 2, fallback.to_owned(), origin);
         }
-        let mut direct = Direct::new(value, Role::Numeric, "Boolean input", roots, aliases)?;
+        let mut direct = Direct::new(value, Role::Numeric, fallback, roots, aliases)?;
         if scalar && direct.rank != 1 {
-            return Err(PyTypeError::new_err(
-                "estimate status requires one Boolean variable",
-            ));
+            return Err(PyTypeError::new_err(format!(
+                "{role} requires one Boolean variable"
+            )));
         }
         direct.bind_name(value.py(), roots, aliases)?;
         let origin = direct.origin(roots)?;
@@ -467,7 +485,7 @@ impl Booleans {
                 .names
                 .first()
                 .cloned()
-                .unwrap_or_else(|| "Boolean input".to_owned()),
+                .unwrap_or_else(|| fallback.to_owned()),
             origin,
         )
     }
@@ -520,7 +538,20 @@ impl Booleans {
         })
     }
 
-    fn native(&self) -> PyResult<core::BooleanValues> {
+    pub(super) fn unnamed_when_empty(mut self, fallback: &str) -> Self {
+        if self
+            .origin
+            .field(0)
+            .is_some_and(|(_, name)| name.is_empty())
+        {
+            let length = self.origin.selected_shape().first().copied().unwrap_or(0);
+            fallback.clone_into(&mut self.name);
+            self.origin = core::data::DataSourceInfo::direct(vec![length]);
+        }
+        self
+    }
+
+    pub(super) fn native(&self) -> PyResult<core::BooleanValues> {
         let mut values = core::BooleanValues::nullable(&self.name, self.bools().iter().copied())
             .with_source(self.origin.clone())
             .map_err(crate::native_error)?;

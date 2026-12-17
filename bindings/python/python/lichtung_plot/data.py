@@ -5,6 +5,7 @@ from __future__ import annotations as _annotations
 from dataclasses import dataclass as _dataclass
 from datetime import date as _date
 from enum import Enum as _Enum
+from collections.abc import Callable as _Callable, Mapping as _Mapping
 from typing import Union as _Union, TYPE_CHECKING as _TYPE_CHECKING, Generic as _Generic, Literal as _Literal, NoReturn as _NoReturn, TypeVar as _TypeVar, TypeAlias as _TypeAlias
 
 from ._native import (
@@ -18,6 +19,7 @@ from ._native import (
     DataDomainInfo,
     DataComponentInfo,
     DataValue,
+    PanelData,
     MemberAddress,
     ComponentPathPart,
     SourceMembers,
@@ -386,6 +388,7 @@ KeyValues: _TypeAlias = CategoryValues | RawKeyValues
 DataSelector: _TypeAlias = DataRole | DataRoleRef | str
 
 if _TYPE_CHECKING:
+    from ._owners import Plot as _Plot
     from .scales import Alpha
     from .plots import HistogramGeometry, HistogramKde, RaincloudGeometry
     from ._native import Color, Text
@@ -419,7 +422,35 @@ class Wide(_Generic[_V_co]):
         return Wide("columns", None)
 
 
+@_dataclass(frozen=True, slots=True, eq=False)
+class PanelDraw:
+    """A function and the only named input columns it may read in each panel."""
+
+    _function: _Callable[[PanelData], _Plot]
+    _fields: tuple[tuple[str, str, object], ...]
+
+    @staticmethod
+    def function(
+        f: _Callable[[PanelData], _Plot], *,
+        numeric: _Mapping[str, object] | None = None,
+        category: _Mapping[str, object] | None = None,
+        boolean: _Mapping[str, object] | None = None,
+        id: _Mapping[str, object] | None = None,
+    ) -> PanelDraw:
+        if not callable(f):
+            raise TypeError("panel draw must be callable")
+        fields = []
+        for kind, group in (("numeric", numeric), ("category", category),
+                            ("boolean", boolean), ("id", id)):
+            if group is not None:
+                if not isinstance(group, _Mapping):
+                    raise TypeError(f"{kind} must map aliases to input columns")
+                fields.extend((kind, key, value) for key, value in group.items())
+        return PanelDraw(f, tuple(fields))
+
+
 __all__ = [
+    "PanelDraw",
     "NumericValues",
     "DataRoleRef",
     "GroupKey",
@@ -431,6 +462,7 @@ __all__ = [
     "DataDomainInfo",
     "DataComponentInfo",
     "DataValue",
+    "PanelData",
     "MemberAddress",
     "ComponentPathPart",
     "SourceMembers",

@@ -24,9 +24,9 @@ enum Origin {
     NumericFormat,
     Projection(core::coordinates::ProjectionTransformId),
     Element(ElementCallback),
-    // A layout's native adapter can find this exact GC holder from its weak
+    // A layout or panel draw can recover this exact GC holder from its weak
     // cell, even after the declaration was cloned into another mount.
-    Layout(Py<PyWeakrefReference>),
+    Recoverable(Py<PyWeakrefReference>),
 }
 
 pub(super) struct CallbackCell {
@@ -117,7 +117,7 @@ impl CallbackHolder {
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         // No attach, Python calls, clone_ref, try_lock, or recursive traversal.
         // Native closures hold Weak only, so this is the callable's sole visitor.
-        if let Some(Origin::Layout(weak)) = self.cell.origin.get() {
+        if let Some(Origin::Recoverable(weak)) = self.cell.origin.get() {
             visit.call(weak)?;
         }
         visit.call(&*self.cell.lock())
@@ -152,7 +152,7 @@ fn object_holder(
     Ok((target, holder))
 }
 
-pub(super) fn layout_holder(
+pub(super) fn recoverable_holder(
     py: Python<'_>,
     object: &Bound<'_, PyAny>,
 ) -> PyResult<(Weak<CallbackCell>, Py<CallbackHolder>)> {
@@ -162,23 +162,22 @@ pub(super) fn layout_holder(
         .try_borrow(py)?
         .cell
         .origin
-        .set(Origin::Layout(weak.unbind()));
+        .set(Origin::Recoverable(weak.unbind()));
     Ok((target, holder))
 }
 
-pub(super) fn pin_layout(
+pub(super) fn pin_holder(
     py: Python<'_>,
     target: &Weak<CallbackCell>,
 ) -> PyResult<Py<CallbackHolder>> {
-    let cleared =
-        || PyRuntimeError::new_err("layout callback has been cleared by garbage collection");
+    let cleared = || PyRuntimeError::new_err("callback has been cleared by garbage collection");
     let cell = target.upgrade().ok_or_else(cleared)?;
     if cell.interpreter != interpreter::current(py)? {
         return Err(PyRuntimeError::new_err(
             "callback belongs to another Python interpreter",
         ));
     }
-    let Some(Origin::Layout(weak)) = cell.origin.get() else {
+    let Some(Origin::Recoverable(weak)) = cell.origin.get() else {
         return Err(cleared());
     };
     let holder = weak

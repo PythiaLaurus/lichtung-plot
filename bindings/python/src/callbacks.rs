@@ -15,6 +15,8 @@ mod element;
 mod gc;
 mod interpreter;
 mod operation;
+mod panel;
+pub(crate) use panel::{draw_batch, panel_function};
 mod scope;
 
 pub(crate) use component::attach_component_layout;

@@ -577,6 +577,16 @@ impl CategoryValues {
         Ok(self)
     }
 
+    /// Preserve the exact source relation of an original raw-key column while
+    /// materializing its display-label projection.
+    #[doc(hidden)]
+    pub fn with_raw_key_values(self, keys: crate::data::RawKeyValues) -> Result<Self, Error> {
+        let source = keys.vector_source().clone();
+        let mut values = self.with_key_values(crate::data::KeyValues::Raw(keys))?;
+        values.source = source;
+        Ok(values)
+    }
+
     /// Retain the original field key and its author-visible name when the
     /// adapter uses an internal matching identity.
     #[doc(hidden)]

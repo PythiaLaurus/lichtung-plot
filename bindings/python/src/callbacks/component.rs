@@ -637,7 +637,7 @@ pub(super) fn layout_root(
     element
         .get_layout()
         .and_then(|layout| (layout as &dyn std::any::Any).downcast_ref::<PyComponentLayout>())
-        .map(|layout| gc::pin_layout(py, &layout.target))
+        .map(|layout| gc::pin_holder(py, &layout.target))
         .transpose()
 }
 
@@ -654,7 +654,7 @@ pub(crate) fn attach_component_layout(
     }
     require_callable_method(layout, "intrinsic")?;
     require_callable_method(layout, "measure")?;
-    let (target, holder) = gc::layout_holder(py, layout)?;
+    let (target, holder) = gc::recoverable_holder(py, layout)?;
     let updated = element
         .layout(PyComponentLayout { target })
         .map_err(crate::native_error)?;

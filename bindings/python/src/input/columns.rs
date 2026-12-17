@@ -73,14 +73,7 @@ fn owned_scalar(
                 .and_then(|_| source.field(0));
             let values = CategoryValues::nullable(keys.name(), projection)
                 .map_err(crate::native_error)?
-                .with_source_slots(
-                    keys.get_source().clone(),
-                    (0..keys.len())
-                        .map(|slot| keys.source_slot(slot).expect("actual original slot"))
-                        .collect(),
-                )
-                .map_err(crate::native_error)?
-                .with_key_values(lichtung_plot::data::KeyValues::Raw(keys))
+                .with_raw_key_values(keys)
                 .map_err(crate::native_error)?;
             ScalarValues::Category(if let Some((key, name)) = field {
                 values.with_field_key(key, name)

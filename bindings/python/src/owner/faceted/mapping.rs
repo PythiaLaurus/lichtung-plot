@@ -1,0 +1,384 @@
+//! Bind a draw to one input snapshot. The native function retains a weak
+//! callable only; the editing owner keeps its table and factories separately
+//! from the callbacks actually used by the generated scientific declarations.
+
+use super::{
+    callbacks, input, values, Arc, CallbackRoots, CallbackSlot, Faceted, FacetedPanelRoots,
+    HashMap, NativePlot, PanelPath, Plot, PyFacetedOwner, PyRuntimeError, PyTheme, PyValueError,
+};
+use crate::callbacks::CallbackHolder;
+use lichtung_plot::{
+    self as core,
+    data::{PanelData, PanelDraw, PanelInputs},
+    layout::{FacetMapMode, FacetMarginMode, FacetSpec, FacetVars},
+    CategoryValues,
+};
+use pyo3::{exceptions::PyMemoryError, prelude::*, types::PyTuple, PyTraverseError, PyVisit};
+
+type Holder = Py<CallbackHolder>;
+
+pub(super) struct Roots {
+    inputs: input::InputRoots,
+    default: Holder,
+    pub(super) panels: HashMap<PanelPath, Member>,
+}
+
+#[derive(Default)]
+pub(super) struct Member {
+    primary: Option<Holder>,
+    overlays: Vec<(Vec<usize>, Holder)>,
+}
+
+impl Roots {
+    pub(super) fn copy(&self, py: Python<'_>) -> PyResult<Self> {
+        let mut panels = HashMap::new();
+        panels
+            .try_reserve(self.panels.len())
+            .map_err(|e| memory(&e))?;
+        for (path, member) in &self.panels {
+            panels.insert(
+                path.clone(),
+                Member {
+                    primary: member.primary.as_ref().map(|h| h.clone_ref(py)),
+                    overlays: member
+                        .overlays
+                        .iter()
+                        .map(|(s, h)| (s.clone(), h.clone_ref(py)))
+                        .collect(),
+                },
+            );
+        }
+        Ok(Self {
+            inputs: self.inputs.clone_ref(py),
+            default: self.default.clone_ref(py),
+            panels,
+        })
+    }
+
+    pub(super) fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.inputs.traverse(visit)?;
+        visit.call(&self.default)?;
+        for member in self.panels.values() {
+            visit.call(&member.primary)?;
+            for (_, holder) in &member.overlays {
+                visit.call(holder)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn retire(
+        &mut self,
+        path: &PanelPath,
+        active: &[usize],
+        retired: &mut Vec<CallbackRoots>,
+    ) {
+        if let Some(member) = self.panels.get_mut(path) {
+            for (_, h) in member
+                .overlays
+                .extract_if(.., |(slots, _)| !slots.iter().any(|s| active.contains(s)))
+            {
+                retired.push(vec![h]);
+            }
+        }
+    }
+}
+
+fn memory(error: &std::collections::TryReserveError) -> PyErr {
+    PyMemoryError::new_err(error.to_string())
+}
+
+pub(crate) struct DrawnPanel {
+    path: PanelPath,
+    snapshot: FacetedPanelRoots,
+    overlay: bool,
+    factory: Holder,
+}
+
+impl DrawnPanel {
+    pub(crate) fn call(
+        py: Python<'_>,
+        f: &Bound<'_, PyAny>,
+        panel: &PanelData,
+        overlay: bool,
+        factory: Holder,
+    ) -> PyResult<(Plot, Self)> {
+        let data = values::data::PyPanelData {
+            native: panel.clone(),
+        };
+        let value = f.call1((Py::new(py, data)?,))?;
+        let class = py.import("lichtung_plot._owners")?.getattr("Plot")?;
+        if !value.is_instance(&class)? {
+            return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+                "draw at {:?} must return a Plot",
+                panel.path()
+            )));
+        }
+        let owner = value.getattr("_owner")?.cast_into::<super::PyPlotOwner>()?;
+        let (native, roots, inputs) = owner.try_borrow()?.faceted_snapshot(py)?;
+        Ok((
+            all_families!(erase_panel_plot, native.as_ref()),
+            Self {
+                path: panel.path().clone(),
+                snapshot: FacetedPanelRoots { roots, inputs },
+                overlay,
+                factory,
+            },
+        ))
+    }
+}
+
+// Install the snapshots only after all draws have succeeded. A manual
+// primary survives a row rebind, but its data-driven overlay slots change.
+fn install(
+    py: Python<'_>,
+    owner: &mut PyFacetedOwner,
+    native: &Faceted,
+    events: Vec<DrawnPanel>,
+    rebind: bool,
+) -> PyResult<()> {
+    let mapping = owner.mapping.as_mut().expect("mapped owner");
+    let mut grouped: HashMap<PanelPath, Vec<DrawnPanel>> = HashMap::new();
+    grouped.try_reserve(events.len()).map_err(|e| memory(&e))?;
+    for event in events {
+        let entries = grouped.entry(event.path.clone()).or_default();
+        entries.try_reserve(1).map_err(|e| memory(&e))?;
+        entries.push(event);
+    }
+    owner
+        .panels
+        .try_reserve(grouped.len())
+        .map_err(|e| memory(&e))?;
+    mapping
+        .panels
+        .try_reserve(grouped.len())
+        .map_err(|e| memory(&e))?;
+    for (path, events) in grouped {
+        let member = mapping.panels.entry(path.clone()).or_default();
+        let panel = owner.panels.entry(path.clone()).or_default();
+        if rebind && !member.overlays.is_empty() {
+            member.overlays.clear();
+            let slots = native
+                .get_panel(&path)
+                .map_err(crate::native_error)?
+                .active_added_layer_slots();
+            panel.roots.retain_layers(&slots);
+        }
+        // Match the newest installed native groups, including multi-layer
+        // sources. An ordinary map call only contributes the final group.
+        let added = events.iter().filter(|e| e.overlay).count();
+        let mut groups = native
+            .mapped_overlay_slots(&path)
+            .map_err(crate::native_error)?
+            .rev()
+            .take(added)
+            .collect::<Vec<_>>();
+        for event in events {
+            if !event.overlay {
+                *panel = event.snapshot;
+                member.primary = Some(event.factory);
+                member.overlays.clear();
+                continue;
+            }
+            let slots = groups
+                .pop()
+                .ok_or_else(|| crate::data_error("missing mapped overlay"))?;
+            if slots.is_empty() {
+                continue;
+            }
+            let pins = event.snapshot.roots.pins(py)?;
+            for &id in slots {
+                let slot = CallbackSlot::LayerExtra(id);
+                panel.roots.prepare_slot(&slot, &pins)?;
+                panel
+                    .roots
+                    .replace(slot, callbacks::clone_roots(py, &pins)?);
+            }
+            member.overlays.try_reserve(1).map_err(|e| memory(&e))?;
+            member.overlays.push((slots.to_vec(), event.factory));
+        }
+    }
+    Ok(())
+}
+
+fn build(
+    rows: Vec<CategoryValues>,
+    columns: Vec<CategoryValues>,
+    inputs: PanelInputs,
+    draw: PanelDraw,
+) -> core::Result<Faceted> {
+    // Single and nested sides are different authoring types; each takes
+    // the same native partition and projection path.
+    macro_rules! axis {
+        ($values:expr, $name:ident => $body:expr) => {
+            if $values.len() == 1 {
+                let $name = $values.into_iter().next().expect("one field");
+                $body
+            } else {
+                let $name = FacetVars::nested($values)?;
+                $body
+            }
+        };
+    }
+    match (rows.is_empty(), columns.is_empty()) {
+        (true, true) => Err(core::Error::Data("facet_map requires row or column".into())),
+        (false, true) => axis!(rows, r => Plot::facet_map(FacetSpec::row(r), inputs, draw)),
+        (true, false) => axis!(columns, c => Plot::facet_map(FacetSpec::column(c), inputs, draw)),
+        (false, false) => {
+            axis!(rows, r => axis!(columns, c => Plot::facet_map(FacetSpec::grid(r,c)?, inputs, draw)))
+        }
+    }
+}
+
+pub(super) fn create(
+    data: &Bound<'_, PyAny>,
+    rows: &Bound<'_, PyTuple>,
+    columns: &Bound<'_, PyTuple>,
+    draw: &Bound<'_, PyAny>,
+    fields: &Bound<'_, PyAny>,
+) -> PyResult<PyFacetedOwner> {
+    let py = data.py();
+    let theme = PyTheme::capture_default(py)?;
+    let (draw, default) = callbacks::panel_function(draw, false)?;
+    let input::panel::Captured {
+        roots,
+        len,
+        rows,
+        columns,
+        inputs,
+    } = input::panel::capture(data, rows, columns, fields)?;
+    let draw = inputs.attach_to(draw).map_err(crate::native_error)?;
+    let (native, events) = callbacks::draw_batch(py, vec![default.clone_ref(py)], move || {
+        build(rows, columns, PanelInputs::observations(len), draw)
+    })?;
+    let mut owner = PyFacetedOwner {
+        native: None,
+        panels: HashMap::new(),
+        axis_overrides: HashMap::new(),
+        mapping: Some(Roots {
+            inputs: roots,
+            default,
+            panels: HashMap::new(),
+        }),
+    };
+    install(py, &mut owner, &native, events, false)?;
+    owner.native = Some(Arc::new(native.default_theme(theme)));
+    Ok(owner)
+}
+
+fn edit(
+    slf: &Bound<'_, PyFacetedOwner>,
+    rebind: bool,
+    prepare: impl FnOnce(Faceted, &mut Roots) -> PyResult<(Faceted, Vec<DrawnPanel>)>,
+) -> PyResult<()> {
+    let mut staged = PyFacetedOwner::copy_impl(slf)?;
+    let expected = staged.current_native()?;
+    let mapping = staged.mapping.as_mut().ok_or_else(|| {
+        crate::data_error(
+            "this operation requires a data facet; facet_series panels have independent rows",
+        )
+    })?;
+    let (native, events) = prepare(expected.as_ref().clone(), mapping)?;
+    install(slf.py(), &mut staged, &native, events, rebind)?;
+    staged.native = Some(Arc::new(native));
+    {
+        let mut owner = slf.try_borrow_mut()?;
+        if !Arc::ptr_eq(&expected, &owner.current_native()?) {
+            return Err(PyRuntimeError::new_err(
+                "faceted changed during panel construction; the stale edit was not committed",
+            ));
+        }
+        std::mem::swap(&mut *owner, &mut staged);
+    }
+    drop(staged);
+    Ok(())
+}
+
+pub(super) fn source_rows(
+    slf: &Bound<'_, PyFacetedOwner>,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    edit(slf, true, |native, mapping| {
+        let (roots, ids) = input::panel::source_rows(&mapping.inputs, value)?;
+        mapping.inputs = roots;
+        callbacks::draw_batch(slf.py(), vec![], move || native.source_rows(ids))
+    })
+}
+
+fn prepare_draw(
+    mapping: &mut Roots,
+    draw: &Bound<'_, PyAny>,
+    fields: &Bound<'_, PyAny>,
+    overlay: bool,
+) -> PyResult<(PanelDraw, Holder)> {
+    let (draw, holder) = callbacks::panel_function(draw, overlay)?;
+    let (roots, inputs) = input::panel::fields(&mapping.inputs, fields)?;
+    mapping.inputs = roots;
+    Ok((inputs.attach_to(draw).map_err(crate::native_error)?, holder))
+}
+
+pub(super) fn margins(
+    slf: &Bound<'_, PyFacetedOwner>,
+    over: &Bound<'_, PyAny>,
+    mode: &str,
+    draw: Option<&Bound<'_, PyAny>>,
+    fields: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    edit(slf, false, |native, mapping| {
+        let mode = match mode {
+            "nested" => FacetMarginMode::Nested,
+            "independent" => FacetMarginMode::Independent,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "margin mode must be 'nested' or 'independent'",
+                ))
+            }
+        };
+        let keys = over
+            .try_iter()?
+            .map(|key| values::data::capture_key(&key?))
+            .collect::<PyResult<Vec<_>>>()?;
+        if let Some(draw) = draw {
+            let (draw, pin) = prepare_draw(mapping, draw, fields, false)?;
+            callbacks::draw_batch(slf.py(), vec![pin], move || {
+                native.facet_margins_draw(keys, mode, draw)
+            })
+        } else {
+            callbacks::draw_batch(
+                slf.py(),
+                vec![mapping.default.clone_ref(slf.py())],
+                move || native.facet_margins_with(keys, mode),
+            )
+        }
+    })
+}
+
+pub(super) fn map(
+    slf: &Bound<'_, PyFacetedOwner>,
+    draw: &Bound<'_, PyAny>,
+    fields: &Bound<'_, PyAny>,
+    facet: Option<&Bound<'_, PyAny>>,
+    target: Option<&Bound<'_, PyAny>>,
+    mode: &str,
+) -> PyResult<()> {
+    edit(slf, false, |native, mapping| {
+        let mode = match mode {
+            "replace" => FacetMapMode::Replace,
+            "overlay" => FacetMapMode::Overlay,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "draw mode must be 'replace' or 'overlay'",
+                ))
+            }
+        };
+        let target =
+            values::object_model::extract_view_target_with_selection(facet, target, |selection| {
+                native.select_panels(selection).map_err(crate::native_error)
+            })?
+            .ok_or_else(|| crate::data_error("map_facets requires facet= or target="))?;
+        let (draw, pin) = prepare_draw(mapping, draw, fields, mode == FacetMapMode::Overlay)?;
+        callbacks::draw_batch(slf.py(), vec![pin], move || {
+            native.map_facets(draw, target, mode)
+        })
+    })
+}

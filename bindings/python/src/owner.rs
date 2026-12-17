@@ -57,6 +57,7 @@ mod canvas;
 mod components;
 pub(crate) mod composition;
 mod faceted;
+pub(crate) use faceted::DrawnPanel;
 mod plot;
 mod policy;
 pub(crate) mod publication;

@@ -11,6 +11,7 @@ mod geometry;
 pub(crate) mod labels;
 mod layers;
 mod pandas;
+pub(crate) mod panel;
 pub(crate) mod polars;
 pub(crate) mod recipe;
 mod selectors;

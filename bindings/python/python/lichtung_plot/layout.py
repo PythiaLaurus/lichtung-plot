@@ -1,5 +1,6 @@
 """Layout values and borrowed facet references."""
 
+from dataclasses import dataclass as _dataclass
 from enum import Enum as _Enum
 from typing import Literal as _Literal, NamedTuple as _NamedTuple, Protocol as _Protocol
 
@@ -46,6 +47,23 @@ from ._native import (
     PlacePoint,
     RectAxisPosition,
 )
+
+@_dataclass(frozen=True, slots=True, eq=False)
+class FacetVars:
+    """An ordered set of actual grouping fields on one facet axis."""
+
+    fields: tuple[object, ...]
+
+    def __post_init__(self) -> None:
+        if type(self.fields) is not tuple or len(self.fields) < 2:
+            raise ValueError("nested facets require at least two fields")
+        if any(isinstance(item, FacetVars) for item in self.fields):
+            raise TypeError("nested fields must be single variables")
+
+    @staticmethod
+    def nested(first: object, second: object, *inner: object) -> "FacetVars":
+        return FacetVars((first, second, *inner))
+
 
 class MarginalRegion(_Enum):
     JOINT = "joint"
@@ -163,6 +181,7 @@ __all__ = [
     "PaintRole",
     "FacetCell",
     "FacetLayout",
+    "FacetVars",
     "FacetBinding",
     "FacetKey",
     "FacetMargin",

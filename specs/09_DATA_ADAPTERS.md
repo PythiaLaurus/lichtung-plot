@@ -538,6 +538,21 @@ generic faceting.
 
 ### Panel Draw Attached Fields
 
+Python `facet_map(data, *, row=..., column=..., draw=...)` resolves one
+variable per side or explicit `layout.FacetVars.nested(first, second, ...)`.
+`data.PanelDraw.function(f, numeric=..., category=..., boolean=..., id=...)`
+takes mappings from local names to independently selected fields. A bare
+callable needs no fields. The callable receives a frozen `data.PanelData`
+and returns one Plot. The read-only `data` mapping omits undeclared fields,
+including grouping and identity columns. `slots` are parent observation
+positions and `source_rows` are optional observation IDs. Native columns
+keep their own source slots separately. Only the editable root needs the
+original source for new selections; generated snapshots and frozen output
+do not retain that table. A selected draw batch stages the receiver before
+selection, invokes the callable on each actual member once in display
+order, and commits only if every result succeeds and the receiver is still
+current. A Python failure propagates the original exception object.
+
 `data::PanelDraw::function(f)` retains the direct function declaration when no
 extra input is required. A draw declaration may also attach independent named
 fields with chained `numeric(alias, NumericValues)`, `category(alias,

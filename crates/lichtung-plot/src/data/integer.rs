@@ -243,6 +243,17 @@ impl IntegerValues {
     pub fn is_valid(&self, index: usize) -> Option<bool> {
         self.values.get(index).map(Option::is_some)
     }
+    /// Original aligned observation slot, independent of column expansion.
+    /// Returns None for an unprojected column or out-of-bounds index.
+    #[must_use]
+    pub fn row_slot(&self, index: usize) -> Option<usize> {
+        self.source.panel()?.slots.get(index).copied()
+    }
+    /// Original source-row relation for an actual logical slot.
+    #[doc(hidden)]
+    pub fn source_slot(&self, index: usize) -> Option<usize> {
+        (index < self.len()).then(|| self.source.slot(index))
+    }
 }
 
 impl PartialEq for IntegerValues {

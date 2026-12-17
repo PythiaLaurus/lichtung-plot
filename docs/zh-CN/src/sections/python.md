@@ -115,6 +115,36 @@ Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与�
 默认策略为 `"drop"`；`Plot` 与 `Faceted` 均以 `get_facet_empty()` 读回该策略，
 独立根通过 `Faceted.facet_empty("drop" | "keep")` 设置并返回同一接收者。
 
+### 按分面观测作图
+
+`facet_map` 从表或数组构造 `Faceted`。用局部名称到来源选择器的映射声明函数需要的列。
+例如，按站点绘制质量与时间的关系，再按地区汇总：
+
+```python
+import pandas as pd
+import lichtung_plot as lp
+from lichtung_plot.data import PanelDraw
+from lichtung_plot.layout import FacetVars
+
+table = pd.DataFrame({"region": ["N", "N", "N"], "site": ["A", "B", "A"],
+                      "time": [1., 2., 3.], "mass": [3., 4., 5.], "id": [10, 11, 12]})
+points = PanelDraw.function(
+    lambda s: lp.scatter(x=s.numeric("t"), y=s.numeric("m")),
+    numeric={"t": "time", "m": "mass"},
+)
+page = lp.facet_map(table, row=FacetVars.nested("region", "site"), draw=points)
+page.source_rows("id").facet_margins(over=["site"])
+```
+
+每个实板接收只读的 `data.PanelData`。`s.data` 只提供明选字段（`numeric`、`category`、
+`boolean`、`id`）；`s.slots` 是母观测槽，`s.source_rows` 是已绑定的观测标识。直接向构造
+函数传入原生列可以保留这层关系。重绑标识会重建有关子图，出图和重排不会重启画法。
+
+`page.map_facets(draw, target=selection, mode="overlay")` 追加层，`"replace"` 替换子图。
+一批中途失败时，先前的子图仍可用。`facet_margins(over=..., mode="independent", draw=...)`
+只合并点名的维度，默认 `"nested"` 同时合并其内层维度。`facet_shrink(False)` 将相同科学量
+的原始测量值纳入位置域训练。函数画法仅在当前进程内使用。
+
 ### 独立异类分面根
 
 `facet_series(panels, *, layout=...)` 接收有序的 `(原键, Plot)` 可迭代对象，返回

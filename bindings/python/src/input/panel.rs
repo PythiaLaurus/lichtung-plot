@@ -1,0 +1,703 @@
+//! Internal mother-table capture bridge for Python panel bindings.
+
+use std::collections::{HashMap, HashSet};
+
+use lichtung_plot::{
+    data::{
+        CapturedValue, DataSourceInfo, DataSourceRef, ExactInteger, IntegerValues, KeyValues,
+        PanelInputs, RawKey, RawKeyValues, SourceRows,
+    },
+    BooleanValues, CategoryValues, NumericValues,
+};
+use pyo3::exceptions::PyTypeError;
+use pyo3::prelude::*;
+use pyo3::types::{PyList, PyTuple};
+
+use super::array::{self, Role, Scratch};
+use super::binding::{self, Data, Direct, Source};
+use super::channels::Booleans;
+use super::columns::Scalar;
+use super::{pandas, InputRoots};
+
+pub(crate) struct Captured {
+    pub(crate) roots: InputRoots,
+    pub(crate) len: usize,
+    pub(crate) rows: Vec<CategoryValues>,
+    pub(crate) columns: Vec<CategoryValues>,
+    pub(crate) inputs: PanelInputs,
+}
+
+pub(crate) fn capture(
+    data: &Bound<'_, PyAny>,
+    rows: &Bound<'_, PyTuple>,
+    columns: &Bound<'_, PyTuple>,
+    fields: &Bound<'_, PyAny>,
+) -> PyResult<Captured> {
+    let source = Source::new(data)?;
+    source.verify()?;
+    let length = source.shape().0;
+    let mut roots = InputRoots::from_source_with_ref(Some(data), Some(DataSourceRef::capture()));
+    let mut aliases = Vec::new();
+    let row_values = capture_axis(&source, rows, "facet row", length, &mut roots, &mut aliases)?;
+    let column_values = capture_axis(
+        &source,
+        columns,
+        "facet column",
+        length,
+        &mut roots,
+        &mut aliases,
+    )?;
+    let inputs = capture_fields(&source, fields, length, &mut roots, &mut aliases)?;
+    source.verify()?;
+    Ok(Captured {
+        roots,
+        len: length,
+        rows: row_values,
+        columns: column_values,
+        inputs,
+    })
+}
+
+pub(crate) fn fields(
+    base: &InputRoots,
+    fields: &Bound<'_, PyAny>,
+) -> PyResult<(InputRoots, PanelInputs)> {
+    let py = fields.py();
+    let mut staged = base.stage(py)?;
+    let source = retained_source(&staged, py)?
+        .ok_or_else(|| PyTypeError::new_err("panel fields require a retained data source"))?;
+    source.verify()?;
+    let mut aliases = Vec::new();
+    let inputs = capture_fields(&source, fields, source.shape().0, &mut staged, &mut aliases)?;
+    source.verify()?;
+    Ok((staged, inputs))
+}
+
+pub(crate) fn source_rows(
+    base: &InputRoots,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(InputRoots, SourceRows)> {
+    let py = value.py();
+    let mut staged = base.stage(py)?;
+    let mut aliases = Vec::new();
+    reject_direct_1d(value, "source_rows", false)?;
+    let source = retained_source(&staged, py)?;
+    let selected = if let Some(source) = &source {
+        source.resolve(value)?
+    } else if binding::direct_container(value)? {
+        None
+    } else {
+        return Err(PyTypeError::new_err(
+            "a column selector requires a retained data source",
+        ));
+    };
+    let (origin, ids) = if let Some(selected) = selected {
+        if selected.collection {
+            return Err(PyTypeError::new_err(
+                "source_rows requires one variable, not a collection",
+            ));
+        }
+        let source = source.as_ref().expect("selection has a source");
+        let (_, origin) = source.capture_selection(&selected, &mut staged, &mut aliases)?;
+        let index = selected.indices[0];
+        let ids = if matches!(source, Source::Polars { .. }) {
+            let column = source.polars_column(index, Role::Ids)?;
+            binding::capture_ids_pl(&[column], false)?
+        } else {
+            let column = source.numpy_column(index, Role::Ids)?;
+            binding::capture_ids_nd(&[column])?
+        };
+        source.verify()?;
+        (origin, ids)
+    } else {
+        let mut direct = Direct::new(value, Role::Ids, "source rows", &mut staged, &mut aliases)?;
+        if direct.rank != 1 {
+            return Err(PyTypeError::new_err(
+                "source_rows requires a one-dimensional variable",
+            ));
+        }
+        direct.bind_name(py, &mut staged, &mut aliases)?;
+        let origin = direct.origin(&staged)?;
+        let ids = match &direct.data {
+            Data::Nd(values) => binding::capture_ids_nd(std::slice::from_ref(values))?,
+            Data::NdColumns(values) => binding::capture_ids_nd(values)?,
+            Data::Polars(columns) => binding::capture_ids_pl(columns, false)?,
+        };
+        (origin, ids)
+    };
+    let ids = ids.with_source(origin).map_err(crate::native_error)?;
+    if let Some(source) = &source {
+        let rows = source.shape().0;
+        if ids.len() != rows {
+            return Err(crate::data_error(format!(
+                "source_rows has {} identities, expected {rows} table rows",
+                ids.len()
+            )));
+        }
+        source.verify()?;
+    }
+    Ok((staged, ids))
+}
+
+fn retained_source<'py>(roots: &InputRoots, py: Python<'py>) -> PyResult<Option<Source<'py>>> {
+    roots
+        .source
+        .as_ref()
+        .map(|source| Source::new(source.bind(py)))
+        .transpose()
+}
+
+fn capture_axis(
+    source: &Source<'_>,
+    axis: &Bound<'_, PyTuple>,
+    role: &str,
+    expected: usize,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Vec<CategoryValues>> {
+    let mut values = Vec::with_capacity(axis.len());
+    for index in 0..axis.len() {
+        let item = axis.get_item(index)?;
+        let field_role = format!("{role} field {}", index + 1);
+        let fallback = if axis.len() == 1 {
+            role.to_owned()
+        } else {
+            format!("{role} {}", index + 1)
+        };
+        if item.is_none() {
+            return Err(PyTypeError::new_err(format!("{field_role} cannot be None")));
+        }
+        let category = capture_category(source, &item, &field_role, &fallback, roots, aliases)?;
+        if category.len() != expected {
+            return Err(crate::data_error(format!(
+                "{field_role} has {} rows, expected {expected}",
+                category.len()
+            )));
+        }
+        values.push(category);
+    }
+    Ok(values)
+}
+
+fn capture_fields(
+    source: &Source<'_>,
+    fields: &Bound<'_, PyAny>,
+    expected: usize,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<PanelInputs> {
+    let entries = fields.cast::<PyTuple>().map_err(|_| {
+        PyTypeError::new_err("fields must be a tuple of (kind, alias, selector) entries")
+    })?;
+    let mut inputs = PanelInputs::observations(expected);
+    let mut seen = HashSet::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let entry = entry.cast::<PyTuple>().map_err(|_| {
+            PyTypeError::new_err(format!(
+                "panel field {index} must be a (kind, alias, selector) tuple"
+            ))
+        })?;
+        if entry.len() != 3 {
+            return Err(PyTypeError::new_err(format!(
+                "panel field {index} must have exactly three items (kind, alias, selector)"
+            )));
+        }
+        let kind = entry
+            .get_item(0)?
+            .extract::<String>()
+            .map_err(|_| PyTypeError::new_err(format!("panel field {index} kind must be str")))?;
+        let alias = entry
+            .get_item(1)?
+            .extract::<String>()
+            .map_err(|_| PyTypeError::new_err(format!("panel field {index} alias must be str")))?;
+        if alias.trim().is_empty() {
+            return Err(crate::data_error(format!(
+                "panel field {index} alias must be nonempty"
+            )));
+        }
+        if !seen.insert(alias.clone()) {
+            return Err(crate::data_error(format!(
+                "duplicate panel field alias {alias:?}"
+            )));
+        }
+        let selector = entry.get_item(2)?;
+        if selector.is_none() {
+            return Err(PyTypeError::new_err(format!(
+                "panel field {alias:?} cannot be None"
+            )));
+        }
+        let role = format!("panel field {alias:?}");
+        inputs = match kind.as_str() {
+            "numeric" => inputs.numeric(
+                alias.as_str(),
+                capture_numeric(source, &selector, &alias, &role, roots, aliases)?,
+            ),
+            "category" => inputs.category(
+                alias.as_str(),
+                capture_category(source, &selector, &role, &alias, roots, aliases)?,
+            ),
+            "boolean" => inputs.boolean(
+                &alias,
+                capture_boolean(&selector, &alias, &role, roots, aliases)?,
+            ),
+            "id" => inputs.id(
+                &alias,
+                capture_id(source, &selector, &alias, &role, roots, aliases)?,
+            ),
+            _ => {
+                return Err(PyTypeError::new_err(format!(
+                    "unknown panel field kind {kind:?}; expected numeric, category, boolean, or id"
+                )))
+            }
+        }
+        .map_err(crate::native_error)?;
+    }
+    Ok(inputs)
+}
+
+fn capture_numeric(
+    source: &Source<'_>,
+    value: &Bound<'_, PyAny>,
+    alias: &str,
+    role: &str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<NumericValues> {
+    if value.is_none() {
+        return Err(PyTypeError::new_err(format!("{role} cannot be None")));
+    }
+    reject_direct_1d(value, role, false)?;
+    let polars = matches!(source, Source::Polars { .. });
+    let mut scalar = Scalar::prepare(Some(source), value, Role::Numeric, alias, roots, aliases)?;
+    if direct_series(value)?
+        && scalar
+            .field
+            .as_deref()
+            .is_some_and(|(_, display)| display.is_empty())
+    {
+        let length = scalar.source.selected_shape().first().copied().unwrap_or(0);
+        alias.clone_into(&mut scalar.name);
+        scalar.field = None;
+        scalar.source = DataSourceInfo::direct(vec![length]);
+    }
+    scalar.numeric_on_route("numeric", 1, polars)
+}
+
+fn capture_boolean(
+    value: &Bound<'_, PyAny>,
+    alias: &str,
+    role: &str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<BooleanValues> {
+    if value.is_none() {
+        return Err(PyTypeError::new_err(format!("{role} cannot be None")));
+    }
+    reject_direct_1d(value, role, false)?;
+    if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::PyBooleanValues>>() {
+        return Ok(values.native.clone());
+    }
+    let mut values = Booleans::prepare_for(roots, value, true, alias, role, aliases)?;
+    if direct_series(value)? {
+        values = values.unnamed_when_empty(alias);
+    }
+    values.native()
+}
+
+fn capture_id(
+    source: &Source<'_>,
+    value: &Bound<'_, PyAny>,
+    alias: &str,
+    role: &str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<IntegerValues> {
+    let py = value.py();
+    if value.is_none() {
+        return Err(PyTypeError::new_err(format!("{role} cannot be None")));
+    }
+    reject_direct_1d(value, role, false)?;
+    if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::PyIntegerValues>>() {
+        return Ok(values.native.clone());
+    }
+    if let Some(selected) = source.resolve(value)? {
+        if selected.collection {
+            return Err(PyTypeError::new_err(format!(
+                "{role} requires one variable, not a collection"
+            )));
+        }
+        let index = selected.indices[0];
+        let scratch = source.numpy_column(index, Role::Ids)?;
+        let (names, origin) = source.capture_selection(&selected, roots, aliases)?;
+        let name = origin.field(0).map_or_else(
+            || names.first().cloned().unwrap_or_else(|| alias.to_owned()),
+            |(_, name)| name,
+        );
+        let value = integer_values_from_scratch(&name, &scratch, role)?;
+        let field = origin.field(0);
+        return value.retain(origin, 1, field).map_err(crate::native_error);
+    }
+    if super::native_sequence(value) {
+        let cells = super::entries(value, role)?;
+        let mut values = Vec::with_capacity(cells.len());
+        for cell in cells {
+            if cell.is_none() {
+                values.push(None);
+            } else {
+                match crate::values::data::capture_key(&cell)? {
+                    RawKey::Integer(value) => values.push(Some(value)),
+                    _ => {
+                        return Err(PyTypeError::new_err(format!(
+                            "{role} requires exact integer values"
+                        )));
+                    }
+                }
+            }
+        }
+        return IntegerValues::nullable(alias, values).map_err(crate::native_error);
+    }
+    let mut direct = Direct::new(value, Role::Ids, alias, roots, aliases)?;
+    if direct.rank != 1 {
+        return Err(PyTypeError::new_err(format!(
+            "{role} requires a one-dimensional variable"
+        )));
+    }
+    direct.bind_name(py, roots, aliases)?;
+    let origin = direct.origin(roots)?;
+    let field_name = origin.field(0).map(|(_, name)| name);
+    let name = if direct_series(value)? && field_name.as_deref() == Some("") {
+        alias.to_owned()
+    } else {
+        field_name.unwrap_or_else(|| {
+            direct
+                .names
+                .first()
+                .cloned()
+                .unwrap_or_else(|| alias.to_owned())
+        })
+    };
+    let values = match &direct.data {
+        Data::Nd(scratch) => integer_values_from_scratch(&name, scratch, role),
+        Data::NdColumns(columns) => {
+            if columns.len() != 1 {
+                return Err(PyTypeError::new_err(format!(
+                    "{role} requires a one-dimensional variable"
+                )));
+            }
+            integer_values_from_scratch(&name, &columns[0], role)
+        }
+        Data::Polars(columns) => {
+            if columns.len() != 1 {
+                return Err(PyTypeError::new_err(format!(
+                    "{role} requires a one-dimensional variable"
+                )));
+            }
+            let scratch = array::from_polars(&columns[0], Role::Ids)?;
+            integer_values_from_scratch(&name, &scratch, role)
+        }
+    }?;
+    let field = origin.field(0);
+    values.retain(origin, 1, field).map_err(crate::native_error)
+}
+
+fn integer_values_from_scratch(
+    name: &str,
+    scratch: &Scratch,
+    role: &str,
+) -> PyResult<IntegerValues> {
+    if scratch.shape().1 != 1 {
+        return Err(PyTypeError::new_err(format!(
+            "{role} requires a one-dimensional variable"
+        )));
+    }
+    macro_rules! collect {
+        ($values:expr) => {
+            $values
+                .iter()
+                .copied()
+                .map(|value| value.map(ExactInteger::from))
+                .collect::<Vec<_>>()
+        };
+    }
+    let values: Vec<Option<ExactInteger>> = match scratch {
+        Scratch::I8(values) => collect!(values),
+        Scratch::I16(values) => collect!(values),
+        Scratch::I32(values) => collect!(values),
+        Scratch::I64(values) => collect!(values),
+        Scratch::I128(values) => collect!(values),
+        Scratch::U8(values) => collect!(values),
+        Scratch::U16(values) => collect!(values),
+        Scratch::U32(values) => collect!(values),
+        Scratch::U64(values) => collect!(values),
+        Scratch::U128(values) => collect!(values),
+        _ => {
+            return Err(PyTypeError::new_err(format!(
+                "{role} requires exact integer values"
+            )));
+        }
+    };
+    IntegerValues::nullable(name, values).map_err(crate::native_error)
+}
+
+fn capture_category(
+    source: &Source<'_>,
+    value: &Bound<'_, PyAny>,
+    role: &str,
+    fallback: &str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<CategoryValues> {
+    use crate::values::data::{
+        access::PyAxisValues, PyBooleanValues, PyCategoryValues, PyIntegerValues, PyNumericValues,
+        PyRawKeyValues,
+    };
+    if value.is_none() {
+        return Err(PyTypeError::new_err(format!("{role} cannot be None")));
+    }
+    reject_direct_1d(value, role, true)?;
+    if value.is_instance_of::<PyCategoryValues>()
+        || value.is_instance_of::<PyRawKeyValues>()
+        || value.is_instance_of::<PyAxisValues>()
+        || value.is_instance_of::<PyNumericValues>()
+    {
+        let scalar = Scalar::prepare(None, value, Role::Category, fallback, roots, aliases)?;
+        return scalar.category("category");
+    }
+    if value.is_instance_of::<PyBooleanValues>() || value.is_instance_of::<PyIntegerValues>() {
+        return Err(PyTypeError::new_err(format!(
+            "{role} requires category values"
+        )));
+    }
+    if let Some(selected) = source.resolve(value)? {
+        return category_from_selection(
+            source,
+            &selected,
+            value.py(),
+            role,
+            fallback,
+            roots,
+            aliases,
+        );
+    }
+    category_from_direct(value.py(), value, role, fallback, roots, aliases)
+}
+
+fn category_from_selection(
+    source: &Source<'_>,
+    selected: &binding::Selected,
+    py: Python<'_>,
+    role: &str,
+    fallback: &str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<CategoryValues> {
+    if selected.collection {
+        return Err(PyTypeError::new_err(format!(
+            "{role} requires one variable, not a collection"
+        )));
+    }
+    let index = selected.indices[0];
+    let cells = if let Source::Pandas(table) = source {
+        table.raw_key_column(index)?
+    } else {
+        let scratch = source.numpy_column(index, Role::Category)?;
+        array::raw_key_cells(py, &scratch)?
+    };
+    let (names, origin) = source.capture_selection(selected, roots, aliases)?;
+    let field = origin.field(0);
+    let name = field.as_ref().map_or_else(
+        || {
+            names
+                .first()
+                .cloned()
+                .unwrap_or_else(|| fallback.to_owned())
+        },
+        |(_, name)| name.clone(),
+    );
+    category_from_cells(py, &cells, name, origin, field)
+}
+
+fn category_from_direct(
+    py: Python<'_>,
+    value: &Bound<'_, PyAny>,
+    role: &str,
+    fallback: &str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<CategoryValues> {
+    if super::instance(value, "pandas", "Series")? {
+        let cells = pandas::series_keys(value)?;
+        let name_obj = value.getattr("name")?;
+        if name_obj.is_none() {
+            let origin = DataSourceInfo::direct(vec![cells.len()]);
+            return category_from_cells(py, &cells, fallback.to_owned(), origin, None);
+        }
+        name_obj.hash()?;
+        let token = binding::registered_key(
+            &name_obj,
+            roots,
+            aliases,
+            |known| pandas::same_captured_key(known, &name_obj, pandas::KeyMatch::Identity),
+            || Ok(()),
+        )?;
+        let (key, display) = roots
+            .field_keys
+            .get(&token)
+            .expect("registered direct Series name")
+            .as_ref()
+            .clone();
+        if display.is_empty() {
+            let origin = DataSourceInfo::direct(vec![cells.len()]);
+            return category_from_cells(py, &cells, fallback.to_owned(), origin, None);
+        }
+        let origin = DataSourceInfo::direct_fields(vec![cells.len()], Some(vec![key]))
+            .with_selected_names(vec![display.clone()])
+            .map_err(crate::native_error)?;
+        let field = origin.field(0);
+        return category_from_cells(py, &cells, display, origin, field);
+    }
+    if super::instance(value, "polars", "Series")? {
+        let column = super::polars::import_series(value, role)?;
+        let scratch = array::from_polars(&column, Role::Category)?;
+        let cells = array::raw_key_cells(py, &scratch)?;
+        let label = column.name().to_string();
+        if label.is_empty() {
+            let origin = DataSourceInfo::direct(vec![cells.len()]);
+            return category_from_cells(py, &cells, fallback.to_owned(), origin, None);
+        }
+        let key = RawKey::from(label.as_str());
+        let origin = DataSourceInfo::direct_fields(vec![cells.len()], Some(vec![key]))
+            .with_selected_names(vec![label.clone()])
+            .map_err(crate::native_error)?;
+        let field = origin.field(0);
+        return category_from_cells(py, &cells, label, origin, field);
+    }
+    if super::native_sequence(value) {
+        let cells = super::entries(value, role)?;
+        let origin = DataSourceInfo::direct(vec![cells.len()]);
+        return category_from_cells(py, &cells, fallback.to_owned(), origin, None);
+    }
+    if super::instance(value, "numpy", "ndarray")? {
+        let (scratch, rank) = array::numpy(value)?;
+        if rank != 1 {
+            return Err(PyTypeError::new_err(format!(
+                "{role} requires a one-dimensional variable"
+            )));
+        }
+        let cells = array::raw_key_cells(py, &scratch)?;
+        let origin = DataSourceInfo::direct(vec![cells.len()]);
+        return category_from_cells(py, &cells, fallback.to_owned(), origin, None);
+    }
+    let scalar = Scalar::prepare(None, value, Role::Category, fallback, roots, aliases)?;
+    scalar.category("category")
+}
+
+fn category_from_cells(
+    py: Python<'_>,
+    cells: &[Bound<'_, PyAny>],
+    name: String,
+    origin: DataSourceInfo,
+    field: Option<(RawKey, String)>,
+) -> PyResult<CategoryValues> {
+    let mut keys = Vec::with_capacity(cells.len());
+    for cell in cells {
+        if cell.is_none() {
+            keys.push(None);
+        } else {
+            keys.push(Some(crate::values::data::capture_key(cell)?));
+        }
+    }
+    let effective_name = field.as_ref().map_or(name, |(_, display)| display.clone());
+    if keys
+        .iter()
+        .all(|key| matches!(key, None | Some(RawKey::String(_))))
+    {
+        let strings = keys.into_iter().map(|key| match key {
+            None => None,
+            Some(RawKey::String(value)) => Some(value),
+            Some(_) => unreachable!("string keys only"),
+        });
+        let mut values =
+            CategoryValues::nullable(effective_name, strings).map_err(crate::native_error)?;
+        values = values.with_source(origin).map_err(crate::native_error)?;
+        if let Some((key, display)) = field {
+            values = values.with_field_key(key, display);
+        }
+        return Ok(values);
+    }
+    let raw = RawKeyValues::nullable(effective_name.clone(), keys.clone())
+        .map_err(crate::native_error)?
+        .with_source(origin.clone())
+        .map_err(crate::native_error)?;
+    let mut levels: HashMap<RawKey, String> = HashMap::new();
+    let mut used = HashSet::new();
+    let mut projected = Vec::with_capacity(keys.len());
+    for (slot, key) in keys.iter().enumerate() {
+        let Some(key) = key else {
+            projected.push(None);
+            continue;
+        };
+        if let Some(level) = levels.get(key) {
+            projected.push(Some(level.clone()));
+            continue;
+        }
+        let display = crate::values::data::key_display(py, &raw, slot, key)?;
+        let level = if used.contains(&display) {
+            let mut suffix = slot + 1;
+            loop {
+                let candidate = format!("{display} #{suffix}");
+                if !used.contains(&candidate) {
+                    break candidate;
+                }
+                suffix += 1;
+            }
+        } else {
+            display
+        };
+        used.insert(level.clone());
+        levels.insert(key.clone(), level.clone());
+        projected.push(Some(level));
+    }
+    let mut values = CategoryValues::nullable(effective_name, projected)
+        .map_err(crate::native_error)?
+        .with_source(origin)
+        .map_err(crate::native_error)?
+        .with_key_values(KeyValues::Raw(raw))
+        .map_err(crate::native_error)?;
+    if let Some((key, display)) = field {
+        values = values.with_field_key(key, display);
+    }
+    Ok(values)
+}
+
+fn direct_series(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(super::instance(value, "pandas", "Series")? || super::instance(value, "polars", "Series")?)
+}
+
+fn reject_direct_1d(value: &Bound<'_, PyAny>, role: &str, category: bool) -> PyResult<()> {
+    if super::instance(value, "pandas", "DataFrame")?
+        || super::instance(value, "polars", "DataFrame")?
+    {
+        return Err(PyTypeError::new_err(format!(
+            "{role} requires a one-dimensional variable"
+        )));
+    }
+    if super::instance(value, "numpy", "ndarray")? {
+        let (_, _, rank) = array::shape(value)?;
+        if rank != 1 {
+            return Err(PyTypeError::new_err(format!(
+                "{role} requires a one-dimensional variable"
+            )));
+        }
+        return Ok(());
+    }
+    if super::native_sequence(value) && value.len()? != 0 {
+        let first = value.get_item(0)?;
+        if super::native_sequence(&first) && (!category || first.is_instance_of::<PyList>()) {
+            return Err(PyTypeError::new_err(format!(
+                "{role} requires a one-dimensional variable"
+            )));
+        }
+    }
+    Ok(())
+}

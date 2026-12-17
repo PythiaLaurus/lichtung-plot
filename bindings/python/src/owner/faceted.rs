@@ -91,6 +91,7 @@ pub(crate) struct PyFacetedOwner {
     native: Option<Arc<Faceted>>,
     panels: HashMap<PanelPath, FacetedPanelRoots>,
     axis_overrides: HashMap<PanelPath, FacetedPanelAxisRoots>,
+    mapping: Option<mapping::Roots>,
 }
 
 struct FacetedRootsStore<'a> {
@@ -140,6 +141,9 @@ macro_rules! restore_panel_plot {
         }
     }};
 }
+
+mod mapping;
+pub(crate) use mapping::DrawnPanel;
 
 fn pair_parts<'py>(item: &Bound<'py, PyAny>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
     if let Ok(tuple) = item.cast::<PyTuple>() {
@@ -285,6 +289,7 @@ impl PyFacetedOwner {
             native: Some(Arc::new(native)),
             panels: HashMap::new(),
             axis_overrides: HashMap::new(),
+            mapping: None,
         };
         Ok(py
             .import("lichtung_plot._owners")?
@@ -487,7 +492,7 @@ impl PyFacetedOwner {
 
     fn copy_impl(slf: &Bound<'_, Self>) -> PyResult<Self> {
         let py = slf.py();
-        let (native, panels, axis_overrides) = {
+        let (native, panels, axis_overrides, mapping) = {
             let owner = slf.try_borrow()?;
             let native = owner.current_native()?;
             let mut panels = HashMap::new();
@@ -512,12 +517,14 @@ impl PyFacetedOwner {
             for (path, entry) in &owner.axis_overrides {
                 axis_overrides.insert(path.clone(), entry.clone_refs(py)?);
             }
-            (native, panels, axis_overrides)
+            let mapping = owner.mapping.as_ref().map(|m| m.copy(py)).transpose()?;
+            (native, panels, axis_overrides, mapping)
         };
         Ok(Self {
             native: Some(native),
             panels,
             axis_overrides,
+            mapping,
         })
     }
 
@@ -580,7 +587,11 @@ impl PyFacetedOwner {
                 path.native.clone(),
                 incoming.take().expect("prepared panel roots"),
             );
-            retired = Some((old_native, old_panel));
+            let draws = owner
+                .mapping
+                .as_mut()
+                .and_then(|m| m.panels.remove(&path.native));
+            retired = Some((old_native, old_panel, draws));
             Ok(())
         })();
         drop(retired);
@@ -667,6 +678,9 @@ impl PyFacetedOwner {
                 .apply(slf.py(), &mut FacetedRootsAccess { owner: &mut owner })?;
             retired.extend(applied);
             for (panel, active) in root_layers {
+                if let Some(mapping) = owner.mapping.as_mut() {
+                    mapping.retire(&panel, &active, &mut retired);
+                }
                 if let Some(scope) = owner.scope_mut_optional(&panel)? {
                     retired.extend(scope.retain_layers(&active));
                 }
@@ -1011,7 +1025,57 @@ impl PyFacetedOwner {
             native: Some(Arc::new(native)),
             panels: roots,
             axis_overrides: HashMap::new(),
+            mapping: None,
         })
+    }
+
+    #[staticmethod]
+    fn facet_map(
+        data: &Bound<'_, PyAny>,
+        rows: &Bound<'_, PyTuple>,
+        columns: &Bound<'_, PyTuple>,
+        draw: &Bound<'_, PyAny>,
+        fields: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        mapping::create(data, rows, columns, draw, fields)
+    }
+
+    fn source_rows(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        mapping::source_rows(slf, value)
+    }
+
+    #[pyo3(signature = (over, mode, fields, draw=None))]
+    fn facet_margins(
+        slf: &Bound<'_, Self>,
+        over: &Bound<'_, PyAny>,
+        mode: &str,
+        fields: &Bound<'_, PyAny>,
+        draw: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        mapping::margins(slf, over, mode, draw, fields)
+    }
+
+    #[pyo3(signature = (draw, fields, mode, *, facet=None, target=None))]
+    fn map_facets(
+        slf: &Bound<'_, Self>,
+        draw: &Bound<'_, PyAny>,
+        fields: &Bound<'_, PyAny>,
+        mode: &str,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        mapping::map(slf, draw, fields, facet, target, mode)
+    }
+
+    fn facet_shrink(slf: &Bound<'_, Self>, shrink: &Bound<'_, PyAny>) -> PyResult<()> {
+        let shrink = input::facet_shrink_bool(shrink)?;
+        Self::update(slf, |native| {
+            native.facet_shrink(shrink).map_err(crate::native_error)
+        })
+    }
+
+    fn get_facet_shrink(&self) -> PyResult<Option<bool>> {
+        Ok(self.current_native()?.get_facet_shrink())
     }
 
     fn copy(slf: &Bound<'_, Self>) -> PyResult<Self> {
@@ -2080,6 +2144,9 @@ impl PyFacetedOwner {
         reason = "PyO3 GC traversal requires an owned PyVisit argument"
     )]
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        if let Some(mapping) = &self.mapping {
+            mapping.traverse(&visit)?;
+        }
         for entry in self.panels.values() {
             entry.roots.traverse(&visit)?;
             entry.inputs.traverse(&visit)?;
@@ -2097,6 +2164,7 @@ impl PyFacetedOwner {
                 owner.native.take(),
                 std::mem::take(&mut owner.panels),
                 std::mem::take(&mut owner.axis_overrides),
+                owner.mapping.take(),
             )
         };
         drop(retired);
