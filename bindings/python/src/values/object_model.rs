@@ -22,7 +22,7 @@ use lichtung_plot::{
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
-    types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyString, PyTuple},
+    types::{PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyString, PyTuple},
     PyTraverseError, PyVisit,
 };
 
@@ -2045,17 +2045,29 @@ pub(crate) fn extract_axis_options(
 }
 
 pub(crate) fn extract_target_refs(value: &Bound<'_, PyAny>) -> PyResult<Vec<ElementRef>> {
+    const TARGET_MESSAGE: &str = "targets must be an ElementRef or iterable of ElementRef";
     if let Ok(single) = value.extract::<PyRef<'_, PyElementRef>>() {
         return Ok(vec![single.native.clone()]);
     }
-    if value.is_instance_of::<PyString>() {
-        return Err(PyTypeError::new_err(
-            "targets must be an ElementRef or sequence of ElementRef",
-        ));
+    if value.is_instance_of::<PyString>()
+        || value.is_instance_of::<PyBytes>()
+        || value.is_instance_of::<PyByteArray>()
+    {
+        return Err(PyTypeError::new_err(TARGET_MESSAGE));
     }
+    let iter = value.try_iter().map_err(|error| {
+        if error.is_instance_of::<PyTypeError>(value.py()) {
+            PyTypeError::new_err(TARGET_MESSAGE)
+        } else {
+            error
+        }
+    })?;
     let mut out = Vec::new();
-    for item in value.try_iter()? {
-        let r = item?.extract::<PyRef<'_, PyElementRef>>()?;
+    for item in iter {
+        let item = item?;
+        let r = item
+            .extract::<PyRef<'_, PyElementRef>>()
+            .map_err(|_| PyTypeError::new_err(TARGET_MESSAGE))?;
         out.push(r.native.clone());
     }
     Ok(out)

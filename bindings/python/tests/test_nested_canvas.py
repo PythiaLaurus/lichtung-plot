@@ -315,7 +315,16 @@ def test_direct_layer_child_ownership_survives_move_replace_and_remount():
     path = PanelPath.root().panel("sheet").panel(0, 0)
     root = page.element_ref(panel=path)
     first, second = page.elements(parent=root)
-    page.move_elements(second, before=first)
+    failure = LookupError("target iteration failed")
+
+    def failing_targets():
+        yield second
+        raise failure
+
+    with pytest.raises(LookupError) as caught:
+        page.move_elements(failing_targets(), before=first)
+    assert caught.value is failure and page.elements(parent=root) == (first, second)
+    page.move_elements((ref for ref in (second,)), before=first)
     assert page.elements(parent=root) == (second, first)
     branch = page.read_element(first)
     new, c = mark("new")
@@ -325,7 +334,7 @@ def test_direct_layer_child_ownership_survives_move_replace_and_remount():
     assert b() is None and a() is not None and c() is not None
     with pytest.raises(DataError):
         page.remove_elements([first, second])
-    page.remove_elements(first)
+    page.remove_elements(ref for ref in (first,))
     del closed, template
     gc.collect()
     assert a() is not None and not calls
@@ -364,7 +373,7 @@ def test_closed_point_keeps_color_but_not_plot_projection_and_retires_edits():
     assert projection() is None and a() is not None
     ref = page.element_ref()
     assert ref.layer_slot is None
-    page.edit_elements(ref.row_id(904), point_color="#f41a53")
+    page.edit_elements((target for target in (ref.row_id(904),)), point_color="#f41a53")
     page.render()
     props = page.element_properties(ref).point_color
     replacement, b = mapped()
