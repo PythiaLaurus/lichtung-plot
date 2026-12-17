@@ -687,12 +687,7 @@ impl AuthoredElementsSnapshot {
                     "scientific declaration needs a native panel projection; specify projection_from or supply trainable coordinates".into(),
                 ));
             }
-            let desc = match host {
-                Some(host) => host.clone(),
-                None => crate::Drawing::new()
-                    .add(crate::Layer::from_authored(layer.into_owned()))?
-                    .into_description(),
-            };
+            let desc = standalone::authored_host(layer, installation.as_ref())?;
             return standalone::train(desc, parent_theme, constraint, installation);
         }
 

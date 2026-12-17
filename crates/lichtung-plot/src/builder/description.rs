@@ -1633,7 +1633,7 @@ impl PlotDescription {
     /// callbacks, nested plots or other live resources.
     pub(crate) fn primary_snapshot(&self, placement: &crate::data::InstanceId) -> Self {
         let src = &self.payload;
-        let mut primary = Self::with_input(Arc::clone(&src.input), self.kind);
+        let mut primary = Self::with_input(Arc::clone(&src.input), self.kind, None);
         primary.identity.clone_from(&self.identity);
         primary.significance_mark_style = self.significance_mark_style;
         primary.raw_overlay = self.raw_overlay;
@@ -1654,7 +1654,6 @@ impl PlotDescription {
         dst.category_orders.clone_from(&src.category_orders);
         dst.labels.clone_from(&src.labels);
         dst.theme.clone_from(&src.theme);
-        dst.default_theme = None;
         dst.alpha.clone_from(&src.alpha);
         dst.significance.clone_from(&src.significance);
         dst.bar_spacing = src.bar_spacing;
@@ -1759,14 +1758,23 @@ impl PlotDescription {
     }
 
     pub(super) fn new(input: PlotInput, kind: PlotKind) -> Self {
-        Self::with_input(Arc::new(input), kind)
+        Self::with_input(Arc::new(input), kind, Theme::captured_default())
+    }
+
+    /// A direct declaration has no construction scope of its own.
+    pub(crate) fn training_host() -> Self {
+        Self::with_input(Arc::new(PlotInput::Drawing), PlotKind::Drawing, None)
     }
 
     #[allow(
         clippy::too_many_lines,
         reason = "initializes every independent PlotDescription field to its explicit default"
     )]
-    fn with_input(input: Arc<PlotInput>, kind: PlotKind) -> Self {
+    fn with_input(
+        input: Arc<PlotInput>,
+        kind: PlotKind,
+        default_theme: Option<Arc<Theme>>,
+    ) -> Self {
         Self {
             identity: crate::data::InstanceId::new(),
             panel_root: None,
@@ -1800,7 +1808,7 @@ impl PlotDescription {
                 axes: [AuthoredAxisSpec::default(), AuthoredAxisSpec::default()],
                 text_layouts: crate::text::roles::TextRoles::default(),
                 theme: None,
-                default_theme: Theme::captured_default(),
+                default_theme,
                 significance: Vec::new(),
                 bar_spacing: BarSpacing::default(),
                 histogram_bins: HistogramBins::default(),

@@ -153,7 +153,7 @@ impl Placement {
             // Removing the declaration releases its scientific dependencies.
             // The empty mount retains its settings for replace_free_panel.
             let root = panel.host.panel_root.take();
-            panel.host = crate::Drawing::new().into_description();
+            panel.host = PlotDescription::training_host();
             panel.host.panel_root = root;
             panel.domain = StandaloneDomain::Local;
             return Ok(result);
