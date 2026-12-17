@@ -225,25 +225,70 @@ struct PairColumnRecord {
     values: NumericValues,
 }
 
+enum MatrixAxisColumns {
+    Source(Vec<String>),
+    Bound(Vec<Column>),
+}
+
+enum MatrixColumnValues {
+    Source(std::vec::IntoIter<String>),
+    Bound(std::vec::IntoIter<Column>),
+}
+
+impl MatrixAxisColumns {
+    fn len(&self) -> usize {
+        match self {
+            Self::Source(names) => names.len(),
+            Self::Bound(columns) => columns.len(),
+        }
+    }
+
+    fn into_values(self) -> MatrixColumnValues {
+        match self {
+            Self::Source(names) => MatrixColumnValues::Source(names.into_iter()),
+            Self::Bound(columns) => MatrixColumnValues::Bound(columns.into_iter()),
+        }
+    }
+}
+
+impl Iterator for MatrixColumnValues {
+    type Item = (String, Option<Column>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Source(names) => names.next().map(|name| (name, None)),
+            Self::Bound(columns) => columns
+                .next()
+                .map(|column| (column.name().to_string(), Some(column))),
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::Source(names) => names.size_hint(),
+            Self::Bound(columns) => columns.size_hint(),
+        }
+    }
+}
+
 struct MatrixAxis {
-    columns: Vec<Column>,
+    rows: usize,
     origin: DataSourceInfo,
     labels: Vec<String>,
     local: bool,
+    columns: MatrixAxisColumns,
 }
 
-struct MatrixBuilder {
-    pair: bool,
+struct MatrixPairBuilder {
     local_counter: usize,
     keys: Vec<String>,
     aliases: Vec<(String, RawKey, String)>,
     records: HashMap<RawKey, PairColumnRecord>,
 }
 
-impl MatrixBuilder {
-    fn new(pair: bool) -> Self {
+impl MatrixPairBuilder {
+    fn new() -> Self {
         Self {
-            pair,
             local_counter: 0,
             keys: Vec::new(),
             aliases: Vec::new(),
@@ -253,52 +298,65 @@ impl MatrixBuilder {
 
     fn axis_values(
         &mut self,
-        columns: Vec<Column>,
-        origin: &DataSourceInfo,
-        labels: &[String],
-        local: bool,
-    ) -> BindingResult<Vec<NumericValues>> {
+        axis: MatrixAxis,
+        source: Option<&DataFrame>,
+    ) -> BindingResult<(Vec<NumericValues>, DataSourceInfo)> {
+        let MatrixAxis {
+            rows,
+            origin,
+            labels,
+            local,
+            columns,
+        } = axis;
         let width = columns.len();
-        let rows = columns.first().map_or(0, Column::len);
+        let layout = MatrixColumnLayout {
+            origin: &origin,
+            rows,
+            width,
+        };
         let mut values = Vec::with_capacity(width);
-        let mut seen = HashSet::new();
-        for (index, (column, label)) in columns.into_iter().zip(labels).enumerate() {
-            let (raw_key, field_label) = pair_field_key(origin, index, column.name().as_str());
-            if self.pair && !seen.insert(raw_key.clone()) {
-                return Err(binding(
-                    "matrix variables",
-                    format!("duplicate variable {raw_key:?}"),
-                ));
+        let mut seen = matches!(columns, MatrixAxisColumns::Bound(_)).then(HashSet::new);
+        for (column, ((name, bound), label)) in columns.into_values().zip(&labels).enumerate() {
+            let (raw_key, field_label) = pair_field_key(&origin, column, name.as_str());
+            if let Some(seen) = &mut seen {
+                if !seen.insert(raw_key.clone()) {
+                    return Err(binding(
+                        "matrix variables",
+                        format!("duplicate variable {raw_key:?}"),
+                    ));
+                }
             }
             let source_column = origin
                 .selected_indices()
-                .and_then(|indices| indices.get(index))
+                .and_then(|indices| indices.get(column))
                 .copied()
-                .unwrap_or(index);
-            if self.pair {
-                if let Some(existing) = self.records.get(&raw_key) {
-                    if existing.source_column == source_column
-                        && existing.origin.reference() == origin.reference()
-                        && existing.origin.source_shape() == origin.source_shape()
-                    {
-                        values.push(existing.values.clone());
-                        continue;
-                    }
+                .unwrap_or(column);
+            if let Some(existing) = self.records.get(&raw_key) {
+                if existing.source_column == source_column
+                    && existing.origin.reference() == origin.reference()
+                    && existing.origin.source_shape() == origin.source_shape()
+                {
+                    values.push(existing.values.clone());
+                    continue;
                 }
             }
+            let data = if let Some(column) = bound {
+                crate::numeric::values(&column)?
+            } else {
+                let source =
+                    source.ok_or_else(|| binding("selected columns", "missing DataFrame"))?;
+                let column = crate::input::lookup(Some(source), &name, "selected columns")?;
+                crate::numeric::values(column)?
+            };
             let token = if local {
                 let token = format!("__lichtung_matrix_{}", self.local_counter);
                 self.local_counter += 1;
                 token
             } else {
-                column.name().to_string()
+                name.clone()
             };
-            let built = NumericValues::nullable(token.clone(), crate::numeric::values(&column)?)
-                .with_source_slots(
-                    origin.clone(),
-                    (0..rows).map(|row| row * width + index).collect(),
-                )?
-                .with_field_key(raw_key.clone(), field_label);
+            let built =
+                layout.values(column, token.clone(), data, (raw_key.clone(), field_label))?;
             values.push(built.clone());
             if !self.records.contains_key(&raw_key) {
                 self.records.insert(
@@ -313,14 +371,9 @@ impl MatrixBuilder {
                 if local {
                     self.aliases.push((token, raw_key, label.clone()));
                 }
-            } else if !self.pair {
-                self.keys.push(token.clone());
-                if local {
-                    self.aliases.push((token, raw_key, label.clone()));
-                }
             }
         }
-        Ok(values)
+        Ok((values, origin))
     }
 }
 
@@ -333,41 +386,84 @@ fn pair_field_key(origin: &DataSourceInfo, position: usize, fallback: &str) -> (
     })
 }
 
-fn matrix_axis(capture: &Capture<'_>, variables: impl ColumnsInput) -> BindingResult<MatrixAxis> {
-    let local = variables.local_identities();
-    let (columns, origin) = capture.columns(variables)?;
-    let labels = origin.selected_names().map_or_else(
+fn matrix_labels(origin: &DataSourceInfo, names: impl Iterator<Item = String>) -> Vec<String> {
+    origin.selected_names().map_or_else(
         || {
-            columns
-                .iter()
+            names
                 .enumerate()
-                .map(|(index, column)| {
-                    if column.name().is_empty() {
+                .map(|(index, name)| {
+                    if name.is_empty() {
                         format!("Column {}", index + 1)
                     } else {
-                        column.name().to_string()
+                        name
                     }
                 })
                 .collect()
         },
         <[String]>::to_vec,
-    );
+    )
+}
+
+struct MatrixColumnLayout<'a> {
+    origin: &'a DataSourceInfo,
+    rows: usize,
+    width: usize,
+}
+
+impl MatrixColumnLayout<'_> {
+    fn values(
+        &self,
+        column: usize,
+        token: String,
+        values: Vec<Option<f64>>,
+        (raw_key, field_label): (RawKey, String),
+    ) -> BindingResult<NumericValues> {
+        Ok(NumericValues::nullable(token, values)
+            .with_source_slots(
+                self.origin.clone(),
+                (0..self.rows)
+                    .map(|row| row * self.width + column)
+                    .collect(),
+            )?
+            .with_field_key(raw_key, field_label))
+    }
+}
+
+fn matrix_axis(capture: &Capture<'_>, variables: impl ColumnsInput) -> BindingResult<MatrixAxis> {
+    let local = variables.local_identities();
+    let (resolved, origin) = capture.matrix_columns(variables)?;
+    let (rows, names, bound) = resolved;
+    let (columns, labels) = if let Some(columns) = bound {
+        let labels = matrix_labels(
+            &origin,
+            columns.iter().map(|column| column.name().to_string()),
+        );
+        (MatrixAxisColumns::Bound(columns), labels)
+    } else {
+        let labels = matrix_labels(&origin, names.iter().cloned());
+        (MatrixAxisColumns::Source(names), labels)
+    };
     Ok(MatrixAxis {
-        columns,
+        rows,
         origin,
         labels,
         local,
+        columns,
     })
 }
 
 fn matrix_rows(axes: &[&MatrixAxis]) -> BindingResult<usize> {
-    let rows = axes
-        .first()
-        .and_then(|axis| axis.columns.first())
-        .map_or(0, Column::len);
+    let rows = axes[0].rows;
     for axis in axes {
-        for column in &axis.columns {
-            length("matrix", column.name().as_str(), rows, column.len())?;
+        match &axis.columns {
+            MatrixAxisColumns::Source(_) => {
+                length("matrix", "rows", rows, axis.rows)?;
+            }
+            MatrixAxisColumns::Bound(columns) => {
+                for column in columns {
+                    length("matrix", column.name().as_str(), rows, column.len())?;
+                }
+            }
         }
     }
     Ok(rows)
@@ -425,21 +521,9 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
         let y_axis = matrix_axis(&capture, y_columns)?;
         let rows = matrix_rows(&[&x_axis, &y_axis])?;
         let reference = capture.reference();
-        let MatrixAxis {
-            columns: x_columns,
-            origin: x_origin,
-            labels: x_labels,
-            local: x_local,
-        } = x_axis;
-        let MatrixAxis {
-            columns: y_columns,
-            origin: y_origin,
-            labels: y_labels,
-            local: y_local,
-        } = y_axis;
-        let mut builder = MatrixBuilder::new(true);
-        let x_values = builder.axis_values(x_columns, &x_origin, &x_labels, x_local)?;
-        let y_values = builder.axis_values(y_columns, &y_origin, &y_labels, y_local)?;
+        let mut builder = MatrixPairBuilder::new();
+        let (x_values, x_origin) = builder.axis_values(x_axis, Some(source))?;
+        let (y_values, y_origin) = builder.axis_values(y_axis, Some(source))?;
         let plot = Plot::captured_matrix_pairs(x_values, y_values, [x_origin, y_origin])?;
         let adapter = Self::bound(plot, Some(source), Some(rows), reference);
         Ok(Self::finish_matrix(adapter, builder.keys, builder.aliases))
@@ -453,14 +537,45 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
         let rows = matrix_rows(&[&axis])?;
         let reference = capture.reference();
         let MatrixAxis {
-            columns,
+            rows: _,
             origin,
             labels,
             local,
+            columns,
         } = axis;
-        let mut builder = MatrixBuilder::new(false);
-        let values = builder.axis_values(columns, &origin, &labels, local)?;
+        let width = columns.len();
+        let layout = MatrixColumnLayout {
+            origin: &origin,
+            rows,
+            width,
+        };
+        let mut values = Vec::with_capacity(width);
+        let mut keys = Vec::with_capacity(width);
+        let mut aliases = Vec::new();
+        for (index, ((name, bound), label)) in columns.into_values().zip(&labels).enumerate() {
+            let (raw_key, field_label) = pair_field_key(&origin, index, name.as_str());
+            let token = if local {
+                format!("__lichtung_matrix_{index}")
+            } else {
+                name.clone()
+            };
+            let data = if let Some(column) = bound {
+                crate::numeric::values(&column)?
+            } else {
+                let source =
+                    source.ok_or_else(|| binding("selected columns", "missing DataFrame"))?;
+                let column = crate::input::lookup(Some(source), &name, "selected columns")?;
+                crate::numeric::values(column)?
+            };
+            let built =
+                layout.values(index, token.clone(), data, (raw_key.clone(), field_label))?;
+            values.push(built);
+            keys.push(token.clone());
+            if local {
+                aliases.push((token, raw_key, label.clone()));
+            }
+        }
         let adapter = Self::bound(Plot::matrix(values), source, Some(rows), reference);
-        Ok(Self::finish_matrix(adapter, builder.keys, builder.aliases))
+        Ok(Self::finish_matrix(adapter, keys, aliases))
     }
 }

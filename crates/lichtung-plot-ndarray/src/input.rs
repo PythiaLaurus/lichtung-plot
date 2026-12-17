@@ -582,6 +582,9 @@ impl AxisInput for lichtung_plot::data::DurationValues {
 pub(crate) type Columns = (usize, Vec<(usize, Vec<Option<f64>>)>);
 pub(crate) type SeriesBinding = (NumericValues, Option<(usize, Vec<usize>, bool)>);
 
+/// Axis rows, lazy source indices, or already bound direct columns.
+pub(crate) type ResolvedColumns = (usize, Vec<usize>, Option<Vec<(usize, Vec<Option<f64>>)>>);
+
 /// Ordered logical source columns, `..`, or a direct matrix/validity pair.
 pub trait ColumnsInput: sealed::Sealed {
     #[doc(hidden)]
@@ -590,16 +593,25 @@ pub trait ColumnsInput: sealed::Sealed {
     }
     #[doc(hidden)]
     fn bind_columns(self, source: Option<&dyn ArraySource>) -> BindingResult<Columns>;
+    #[doc(hidden)]
+    fn resolve_columns(self, source: Option<&dyn ArraySource>) -> BindingResult<ResolvedColumns>
+    where
+        Self: Sized,
+    {
+        let (rows, columns) = self.bind_columns(source)?;
+        Ok((rows, Vec::new(), Some(columns)))
+    }
 }
-pub(crate) fn selected(
+
+fn resolve_selected(
     source: Option<&dyn ArraySource>,
     indices: &[usize],
-) -> BindingResult<Columns> {
+) -> BindingResult<(usize, Vec<usize>)> {
     if indices.is_empty() {
         return Err(binding("selected columns", "select at least one variable"));
     }
     let mut seen = HashSet::new();
-    let mut columns = crate::snapshot::allocate(indices.len(), "selected columns")?;
+    let mut selected = crate::snapshot::allocate(indices.len(), "selected columns")?;
     seen.try_reserve(indices.len())
         .map_err(|source| crate::AdapterError::Allocation {
             operation: "selection identities",
@@ -615,6 +627,19 @@ pub(crate) fn selected(
         }
         let source = crate::source::lookup(source, index, "selected columns")?;
         rows = source.shape().0;
+        selected.push(index);
+    }
+    Ok((rows, selected))
+}
+
+pub(crate) fn selected(
+    source: Option<&dyn ArraySource>,
+    indices: &[usize],
+) -> BindingResult<Columns> {
+    let (rows, selected) = resolve_selected(source, indices)?;
+    let mut columns = crate::snapshot::allocate(selected.len(), "selected columns")?;
+    for index in selected {
+        let source = crate::source::lookup(source, index, "selected columns")?;
         columns.push((index, source.numeric_column(index, "selected columns")?));
     }
     Ok((rows, columns))
@@ -633,10 +658,17 @@ impl ColumnsInput for &[usize] {
     fn bind_columns(self, source: Option<&dyn ArraySource>) -> BindingResult<Columns> {
         selected(source, self)
     }
+    fn resolve_columns(self, source: Option<&dyn ArraySource>) -> BindingResult<ResolvedColumns> {
+        let (rows, indices) = resolve_selected(source, self)?;
+        Ok((rows, indices, None))
+    }
 }
 impl<const N: usize> ColumnsInput for [usize; N] {
     fn bind_columns(self, source: Option<&dyn ArraySource>) -> BindingResult<Columns> {
         selected(source, &self)
+    }
+    fn resolve_columns(self, source: Option<&dyn ArraySource>) -> BindingResult<ResolvedColumns> {
+        self.as_slice().resolve_columns(source)
     }
 }
 impl ColumnsInput for RangeFull {
@@ -646,6 +678,14 @@ impl ColumnsInput for RangeFull {
         let mut indices = crate::snapshot::allocate(source.shape().1, "selected columns")?;
         indices.extend(0..source.shape().1);
         selected(Some(source), &indices)
+    }
+    fn resolve_columns(self, source: Option<&dyn ArraySource>) -> BindingResult<ResolvedColumns> {
+        let source = source
+            .ok_or_else(|| binding("selected columns", "all columns require an array source"))?;
+        let mut indices = crate::snapshot::allocate(source.shape().1, "selected columns")?;
+        indices.extend(0..source.shape().1);
+        let (rows, indices) = resolve_selected(Some(source), &indices)?;
+        Ok((rows, indices, None))
     }
 }
 pub(crate) struct NumericColumns;
@@ -659,6 +699,9 @@ impl sealed::Sealed for NumericColumns {
 impl ColumnsInput for NumericColumns {
     fn bind_columns(self, source: Option<&dyn ArraySource>) -> BindingResult<Columns> {
         (..).bind_columns(source)
+    }
+    fn resolve_columns(self, source: Option<&dyn ArraySource>) -> BindingResult<ResolvedColumns> {
+        (..).resolve_columns(source)
     }
 }
 

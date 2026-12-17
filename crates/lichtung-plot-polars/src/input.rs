@@ -919,6 +919,9 @@ pub(crate) fn bind_polars_duration(
         .map_err(|error| binding(role, error.to_string()))
 }
 
+/// Axis rows, lazy field names, or already bound direct columns.
+pub(crate) type ResolvedColumns = (usize, Vec<String>, Option<Vec<Column>>);
+
 /// Ordered columns for a rectangular heatmap or scatter matrix.
 /// Names select exact fields; `..` selects all logical fields, not only numeric ones.
 pub trait ColumnsInput: sealed::Sealed {
@@ -928,10 +931,21 @@ pub trait ColumnsInput: sealed::Sealed {
     }
     #[doc(hidden)]
     fn bind_columns(self, source: Option<&DataFrame>) -> BindingResult<Vec<Column>>;
+    #[doc(hidden)]
+    fn resolve_columns(self, source: Option<&DataFrame>) -> BindingResult<ResolvedColumns>
+    where
+        Self: Sized,
+    {
+        let columns = self.bind_columns(source)?;
+        let rows = columns.first().map_or(0, Column::len);
+        Ok((rows, Vec::new(), Some(columns)))
+    }
 }
 
-fn selected(source: Option<&DataFrame>, names: &[&str]) -> BindingResult<Vec<Column>> {
-    let mut columns = crate::snapshot::allocate(names.len(), "selected columns")?;
+fn resolve_selected(
+    source: Option<&DataFrame>,
+    names: &[&str],
+) -> BindingResult<(usize, Vec<String>)> {
     let mut seen = HashSet::new();
     seen.try_reserve(names.len())
         .map_err(|source| AdapterError::Allocation {
@@ -939,6 +953,7 @@ fn selected(source: Option<&DataFrame>, names: &[&str]) -> BindingResult<Vec<Col
             channel: "selection identities",
             source,
         })?;
+    let mut selected = crate::snapshot::allocate(names.len(), "selected columns")?;
     for &name in names {
         if !seen.insert(name) {
             return Err(binding(
@@ -946,10 +961,23 @@ fn selected(source: Option<&DataFrame>, names: &[&str]) -> BindingResult<Vec<Col
                 format!("duplicate field {name:?}"),
             ));
         }
-        columns.push(lookup(source, name, "selected columns")?.clone());
+        lookup(source, name, "selected columns")?;
+        selected.push(name.to_owned());
     }
-    if columns.is_empty() {
+    if selected.is_empty() {
         return Err(binding("selected columns", "select at least one variable"));
+    }
+    let rows = source
+        .ok_or_else(|| binding("selected columns", "missing DataFrame"))?
+        .height();
+    Ok((rows, selected))
+}
+
+fn selected(source: Option<&DataFrame>, names: &[&str]) -> BindingResult<Vec<Column>> {
+    let (_, names) = resolve_selected(source, names)?;
+    let mut columns = crate::snapshot::allocate(names.len(), "selected columns")?;
+    for name in &names {
+        columns.push(lookup(source, name, "selected columns")?.clone());
     }
     Ok(columns)
 }
@@ -970,6 +998,10 @@ impl ColumnsInput for &[&str] {
     fn bind_columns(self, source: Option<&DataFrame>) -> BindingResult<Vec<Column>> {
         selected(source, self)
     }
+    fn resolve_columns(self, source: Option<&DataFrame>) -> BindingResult<ResolvedColumns> {
+        let (rows, names) = resolve_selected(source, self)?;
+        Ok((rows, names, None))
+    }
 }
 impl<const N: usize> sealed::Sealed for [&str; N] {
     fn binding_selector(&self) -> Option<crate::data::BindingSelector> {
@@ -982,6 +1014,9 @@ impl<const N: usize> sealed::Sealed for [&str; N] {
 impl<const N: usize> ColumnsInput for [&str; N] {
     fn bind_columns(self, source: Option<&DataFrame>) -> BindingResult<Vec<Column>> {
         selected(source, &self)
+    }
+    fn resolve_columns(self, source: Option<&DataFrame>) -> BindingResult<ResolvedColumns> {
+        self.as_slice().resolve_columns(source)
     }
 }
 impl ColumnsInput for RangeFull {
@@ -1001,6 +1036,21 @@ impl ColumnsInput for RangeFull {
                 .collect::<Vec<_>>(),
         )
     }
+    fn resolve_columns(self, source: Option<&DataFrame>) -> BindingResult<ResolvedColumns> {
+        let frame = source.ok_or_else(|| {
+            binding(
+                "selected columns",
+                "all fields require a DataFrame lookup context",
+            )
+        })?;
+        let raw = frame
+            .columns()
+            .iter()
+            .map(|column| column.name().as_str())
+            .collect::<Vec<_>>();
+        let (rows, names) = resolve_selected(source, &raw)?;
+        Ok((rows, names, None))
+    }
 }
 pub(crate) struct NumericColumns;
 
@@ -1014,6 +1064,12 @@ impl ColumnsInput for NumericColumns {
     fn bind_columns(self, source: Option<&DataFrame>) -> BindingResult<Vec<Column>> {
         let frame = source.ok_or_else(|| binding("numeric discovery", "missing DataFrame"))?;
         selected(source, &crate::frontend::numeric_names(frame))
+    }
+    fn resolve_columns(self, source: Option<&DataFrame>) -> BindingResult<ResolvedColumns> {
+        let frame = source.ok_or_else(|| binding("numeric discovery", "missing DataFrame"))?;
+        let raw = crate::frontend::numeric_names(frame);
+        let (rows, names) = resolve_selected(source, &raw)?;
+        Ok((rows, names, None))
     }
 }
 

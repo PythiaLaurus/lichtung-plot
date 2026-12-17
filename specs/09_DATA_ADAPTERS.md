@@ -497,8 +497,10 @@ rectangular Matrix. Each axis is an ordered nonempty selection unique by
 original key; a 1×1 rectangle is valid while the square still requires at least
 two variables. A key shared across axes is one variable: it is captured once and
 the same native `NumericValues` (values, validity, field key, source capture and
-slots) is reused on both axes. Inconsistent bindings with the same key report a
-native binding conflict rather than becoming a diagonal by name. The Variables
+slots) is reused on both axes; a selected column is materialized only at its
+first occurrence, and direct axes keep their existing direct bindings.
+Inconsistent bindings with the same key report a native binding conflict rather
+than becoming a diagonal by name. The Variables
 directory lists X variables followed by previously unseen Y variables. Both
 axes retain their actual ordered selection sources, including independent
 selectors and original keys even when a key is shared, with slot mapping

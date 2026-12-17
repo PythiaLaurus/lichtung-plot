@@ -7,7 +7,7 @@ use crate::{
         BindingGeneration, BindingSelector, CapturedValue, DataSourceInfo, DataSourceRef, RawKey,
     },
     error::{binding, BindingResult},
-    input::{sealed, SeriesBinding},
+    input::{sealed, ResolvedColumns, SeriesBinding},
 };
 
 pub(crate) struct Capture<'source> {
@@ -234,5 +234,19 @@ impl<'source> Capture<'source> {
         let columns = input.bind_columns(self.source)?;
         let info = self.describe(origin, vec![columns[0].len(), columns.len()])?;
         Ok((columns, info))
+    }
+
+    pub(crate) fn matrix_columns(
+        &self,
+        input: impl ColumnsInput,
+    ) -> BindingResult<(ResolvedColumns, DataSourceInfo)> {
+        let origin = Origin::from_input(&input);
+        let resolved = input.resolve_columns(self.source)?;
+        let width = match &resolved.2 {
+            Some(columns) => columns.len(),
+            None => resolved.1.len(),
+        };
+        let info = self.describe(origin, vec![resolved.0, width])?;
+        Ok((resolved, info))
     }
 }
