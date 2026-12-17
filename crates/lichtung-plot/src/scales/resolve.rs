@@ -424,13 +424,106 @@ fn alpha_descriptor(
     }))
 }
 
+// A ScaleRef can be resolved before registration (including on a staged
+// Canvas). Match the original facet keys, never display ranks or row IDs.
+fn primary_facet_slots(
+    desc: &PlotDescription,
+    cell: &crate::layout::FacetCell,
+) -> Result<Vec<usize>> {
+    let spec = desc.facet_spec().expect("validated facet path");
+    let mut slots = Vec::new();
+    for slot in 0..desc.row_count() {
+        if slot.is_multiple_of(1024) {
+            crate::operation::checkpoint()?;
+        }
+        crate::operation::check()?;
+        if spec.original_cell_at(slot).as_ref() == Some(cell) {
+            crate::layout::fit::reserve_growth(&mut slots, 1, "facet scale slots")?;
+            slots.push(slot);
+        }
+    }
+    Ok(slots)
+}
+
+/// Use the registered partition for automatic panel-side defaults. A reconciled
+/// group (including a Plot-root group) always takes precedence over a local fit.
+pub(crate) fn install_facet_channels(
+    desc: &PlotDescription,
+    scope: &mut crate::orchestrator::registration::Scope,
+) -> Result<()> {
+    use std::collections::hash_map::Entry;
+    let Some((slots, _)) = scope.rows.selected() else {
+        return Ok(());
+    };
+    let scales = &mut scope.scales;
+    if !desc.payload.primary_present
+        || (desc.point_color_spec().is_none()
+            && desc.point_size_spec().is_none()
+            && desc.line_width_spec().is_none())
+    {
+        return Ok(());
+    }
+    let primary = LayerSlot::Primary;
+    let candidates = collect_slot_candidates(desc, primary, None, None, Some(slots))?;
+    for (channel, candidate) in candidates {
+        // Native family guides and hue retain their own registration policies.
+        let key = (primary, channel, None);
+        match candidate {
+            ScaleDescriptor::CategoricalColor { categories, .. }
+                if desc.point_color_spec().is_some() =>
+            {
+                if let Entry::Vacant(entry) = scales.categorical_orders.entry(key) {
+                    entry.insert(crate::data::source::source_arc(categories)?);
+                }
+            }
+            ScaleDescriptor::ComponentColorFull { domains, .. } => {
+                for (idx, domain) in domains.into_iter().enumerate() {
+                    if let Entry::Vacant(entry) =
+                        scales.numeric_domains.entry((primary, channel, Some(idx)))
+                    {
+                        entry.insert(domain.ok_or_else(|| {
+                            let message = format!(
+                                "component {idx} has no jointly valid observations in this facet"
+                            );
+                            Error::Data(message.into())
+                        })?);
+                    }
+                }
+            }
+            ScaleDescriptor::ContinuousColor { domain, .. } => {
+                if let Entry::Vacant(entry) = scales.numeric_domains.entry(key) {
+                    entry.insert(domain.ok_or_else(|| {
+                        Error::Data(
+                            "facet has no finite point colors; provide an explicit color domain"
+                                .into(),
+                        )
+                    })?);
+                }
+            }
+            ScaleDescriptor::Size {
+                domain: Some(domain),
+                ..
+            }
+            | ScaleDescriptor::Width {
+                domain: Some(domain),
+                ..
+            } => {
+                scales.numeric_domains.entry(key).or_insert(domain);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn collect_slot_candidates(
     desc: &PlotDescription,
     slot: LayerSlot,
     component: Option<usize>,
-    facet_cell: Option<&crate::layout::FacetCell>,
+    panel: Option<&crate::layout::PanelPath>,
     rows: Option<&[usize]>,
 ) -> Result<Vec<(ScaleChannel, ScaleDescriptor)>> {
+    let facet_cell = panel.and_then(facet_cell_from_panel);
     let mut out = Vec::new();
     match slot {
         LayerSlot::Primary => {
@@ -439,6 +532,11 @@ fn collect_slot_candidates(
                     "ScaleRef addresses removed primary layer slot".into(),
                 ));
             }
+            // Scientific overlays enter with their own selection and no host panel.
+            let selected = facet_cell
+                .map(|cell| primary_facet_slots(desc, cell))
+                .transpose()?;
+            let rows = selected.as_deref().or(rows);
             if let Some(ch) = desc.point_color_spec() {
                 if let Some(d) = color_channel_to_descriptor(
                     ch,
@@ -668,9 +766,18 @@ fn collect_slot_candidates(
                 .iter()
                 .position(|&s| s == slot_id)
             {
-                if let Some(series) = desc.payload.bar_point_layers[pos].series_values() {
+                let layer = &desc.payload.bar_point_layers[pos];
+                if let Some(series) = layer.series_values() {
                     if component.is_none() {
-                        let categories = first_seen_keys(series, None, desc.get_labels());
+                        let slots = facet_cell
+                            .map(|_| {
+                                crate::data::source::collect_source(
+                                    layer.route.slots(panel, layer.values().len())?.map(Ok),
+                                )
+                            })
+                            .transpose()?;
+                        let categories =
+                            first_seen_keys(series, slots.as_deref(), desc.get_labels());
                         out.push((
                             ScaleChannel::PointColor,
                             ScaleDescriptor::CategoricalColor {
@@ -711,28 +818,23 @@ pub(crate) fn resolve_plot_scale_in_panel(
     let slot = reference.slot();
     let req_ch = reference.channel();
     let comp = reference.component_index();
-    let facet_cell = facet_cell_from_panel(local_panel);
-    // First ensure component index is checked even when an explicit non-color channel is requested.
-    let candidates = match req_ch {
-        ScaleChannel::PointSize
-        | ScaleChannel::Size
-        | ScaleChannel::LineWidth
-        | ScaleChannel::Width
-        | ScaleChannel::PointAlpha
-        | ScaleChannel::LineAlpha
-        | ScaleChannel::FillAlpha => {
-            if let Some(idx) = comp {
-                return Err(Error::Data(
-                    format!(
-                        "component index {idx} is only valid on a multi-component color scale, not {req_ch:?}"
-                    )
-                    .into(),
-                ));
-            }
-            collect_slot_candidates(desc, slot, None, facet_cell, None)?
+    if let Some(idx) = comp {
+        if matches!(
+            req_ch,
+            ScaleChannel::PointSize
+                | ScaleChannel::Size
+                | ScaleChannel::LineWidth
+                | ScaleChannel::Width
+                | ScaleChannel::PointAlpha
+                | ScaleChannel::LineAlpha
+                | ScaleChannel::FillAlpha
+        ) {
+            return Err(Error::Data(format!(
+                "component index {idx} is only valid on a multi-component color scale, not {req_ch:?}"
+            ).into()));
         }
-        _ => collect_slot_candidates(desc, slot, comp, facet_cell, None)?,
-    };
+    }
+    let candidates = collect_slot_candidates(desc, slot, comp, Some(local_panel), None)?;
 
     let matched: Vec<(ScaleChannel, ScaleDescriptor)> = match req_ch {
         ScaleChannel::Color => candidates

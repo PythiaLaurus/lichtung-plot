@@ -514,26 +514,23 @@ impl PreparedScatter {
             std::collections::HashMap<crate::data::RawKey, crate::Color>,
         > = match color_channel {
             Some(crate::scales::ColorChannel::Categorical(cats)) => {
-                let mut order: Vec<crate::data::RawKey> = Vec::new();
+                let mut order = Vec::new();
                 if let Some(shared_order) = scope_scales.categorical_order(
                     crate::elements::LayerSlot::Primary,
                     crate::scales::ScaleChannel::PointColor,
                     None,
                 ) {
-                    for k in shared_order {
-                        if !order.contains(k) {
-                            order.push(k.clone());
-                        }
-                    }
-                }
-                for i in 0..cats.len() {
-                    if let Some(key) = cats.key_at(i).or_else(|| {
-                        cats.get(i)
-                            .flatten()
-                            .map(|raw| chart.resolve_level_key(Some(cats), raw))
-                    }) {
-                        if !order.contains(&key) {
-                            order.push(key);
+                    order.extend_from_slice(shared_order);
+                } else {
+                    for i in 0..cats.len() {
+                        if let Some(key) = cats.key_at(i).or_else(|| {
+                            cats.get(i)
+                                .flatten()
+                                .map(|raw| chart.resolve_level_key(Some(cats), raw))
+                        }) {
+                            if !order.contains(&key) {
+                                order.push(key);
+                            }
                         }
                     }
                 }
