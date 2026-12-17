@@ -1,4 +1,7 @@
 //! Safe, borrowed descriptors; selecting a column snapshots only that column.
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use ndarray::{ArrayView2, Axis};
 
 use crate::error::{unsupported_column, BindingResult};
@@ -33,6 +36,78 @@ pub trait ArraySource: sealed::Sealed {
     ) -> BindingResult<Vec<Option<crate::data::ExactInteger>>>;
     #[doc(hidden)]
     fn axis_column(&self, index: usize, role: &'static str) -> BindingResult<AxisValues>;
+}
+
+/// Snapshot each requested numeric column once for a multi-axis binding.
+pub(crate) struct CachedNumericSource<'a> {
+    inner: &'a dyn ArraySource,
+    columns: RefCell<HashMap<usize, Vec<Option<f64>>>>,
+}
+
+impl<'a> CachedNumericSource<'a> {
+    pub(crate) fn new(inner: &'a dyn ArraySource) -> Self {
+        Self {
+            inner,
+            columns: RefCell::new(HashMap::new()),
+        }
+    }
+}
+
+impl sealed::Sealed for CachedNumericSource<'_> {
+    fn binding_origin(&self) -> Option<&crate::data::DataSourceInfo> {
+        sealed::Sealed::binding_origin(self.inner)
+    }
+
+    fn column_identities(&self) -> Option<&[(usize, &str)]> {
+        sealed::Sealed::column_identities(self.inner)
+    }
+}
+
+impl ArraySource for CachedNumericSource<'_> {
+    fn validate(&self) -> BindingResult<()> {
+        self.inner.validate()
+    }
+
+    fn shape(&self) -> (usize, usize) {
+        self.inner.shape()
+    }
+
+    fn numeric_column(&self, index: usize, role: &'static str) -> BindingResult<Vec<Option<f64>>> {
+        if let Some(values) = self.columns.borrow().get(&index) {
+            return Ok(values.clone());
+        }
+        let values = self.inner.numeric_column(index, role)?;
+        self.columns.borrow_mut().insert(index, values.clone());
+        Ok(values)
+    }
+
+    fn category_column(
+        &self,
+        index: usize,
+        role: &'static str,
+    ) -> BindingResult<Vec<Option<String>>> {
+        self.inner.category_column(index, role)
+    }
+
+    fn boolean_column(&self, index: usize, role: &'static str) -> BindingResult<Vec<Option<bool>>> {
+        self.inner.boolean_column(index, role)
+    }
+
+    fn id_column(&self, index: usize, role: &'static str) -> BindingResult<Vec<usize>> {
+        self.inner.id_column(index, role)
+    }
+
+    fn integer_column(
+        &self,
+        index: usize,
+        role: &'static str,
+    ) -> BindingResult<Vec<Option<crate::data::ExactInteger>>> {
+        self.inner.integer_column(index, role)
+    }
+
+    fn axis_column(&self, index: usize, role: &'static str) -> BindingResult<AxisValues> {
+        self.inner.axis_column(index, role)
+    }
 }
 
 pub(crate) fn name(index: usize) -> String {
