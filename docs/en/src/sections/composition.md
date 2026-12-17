@@ -93,6 +93,30 @@ For sibling Plots, you can also call `Canvas::align` to align their
 scientific areas inside the resulting panels. `group.get_box()` tells you
 whether a declaration targets `AlignmentBox::Allocated` or the default `AlignmentBox::PlotArea`.
 
+To line up a formula with a smaller label, align their first text baselines
+on Y. This works through the Rust core and both the ndarray and Polars adapters:
+
+```rust
+use lichtung_plot::{coordinates::AxisRef, AlignmentOptions, Canvas, Text};
+
+fn reading() -> lichtung_plot::Result<Canvas> {
+    Canvas::grid(1, 2)?
+        .size(540, 260)
+        .panel(0, 0, Text::new("Reading"))?
+        .panel(0, 1, Text::math(r"\frac{8}{3}"))?
+        .align_with(AxisRef::Y, [(0, 0), (0, 1)], AlignmentOptions::baseline())
+}
+```
+
+A `TextPanel` uses its first title line when present, otherwise its first
+body line. Local text elements and responsive groups with a measured
+horizontal text baseline can join the same alignment. Each panel keeps
+the lines selected at its assigned width. The boxes may start at different
+heights, and any edge or center constraints still apply. Layout fails if a
+baseline is missing or tilted, or the selected content cannot fit inside
+the original boxes. Use `clear_alignment(&AxisRef::Y)` to remove all Y
+alignments while keeping X alignments.
+
 Configure exact children before insertion. Canvas clones share immutable placements
 until an edit separates them; unchanged native Plot payloads remain shared, without
 live child aliases. For borrowed failure-safe edits, use

@@ -2833,14 +2833,17 @@ effective primary scales, directions and breaks.
 for X it aligns the CSS left and right actual scientific plot-area edges, and
 for Y it aligns the CSS top and bottom edges, of direct sibling Plots on one
 Canvas level. `Canvas::align_with(AxisRef, panels, AlignmentOptions)` accepts
-the exact implemented layout options `AlignmentEdges::Both`, `Start`, `End`
-and `Center`. `Start` means the physical CSS left edge for X or CSS top edge
+`AlignmentEdges::Both`, `Start`, `End`, `Center` and `Baseline`.
+`Start` means the physical CSS left edge for X or CSS top edge
 for Y; `End` means the physical CSS right edge for X or the CSS bottom edge
 for Y; `Center` aligns the physical midpoint of the selected box. CSS
 directions never follow `x_reversed` or `y_reversed` scientific axis direction.
 Rust `AlignmentOptions::new/both/start/end/center/edges` select
 `AlignmentBox::PlotArea`; `AlignmentOptions::allocated(edges)` selects
-`AlignmentBox::Allocated`. Options expose `get_box()` and `get_edges()`;
+`AlignmentBox::Allocated`. Rust `AlignmentOptions::baseline()` is exactly
+`AlignmentOptions::allocated(AlignmentEdges::Baseline)`. A baseline declaration
+requires primary Y and `Allocated`; X and `PlotArea` reject before mutation.
+Options expose `get_box()` and `get_edges()`;
 groups expose `get_box()`, `options()` and `edges()`.
 
 Only primary `AxisRef::X` and `AxisRef::Y` are accepted. Both targets require
@@ -2888,6 +2891,29 @@ solve that component with its hard bounds. Automatic-height selection can
 keep its original cached plan when it fits; otherwise select under the
 real height limit. Only identical measurement constraints reuse a plan.
 
+`Baseline` requires a real horizontal text line for each direct member.
+Accept `Text`, `TextPanel`, standalone local `Element::text` and responsive
+Element groups. Reject other members at declaration, including nested
+Canvases even when they contain text. Use the first laid-out line of the
+title if present, otherwise the first body line. A responsive group uses
+the child supplying its selected `ComponentPlan::baseline()`, following
+placement shifts, local origins, transforms and viewport offsets down to the
+text. Missing or non-horizontal baselines and baselines outside the selected
+box fail layout with the member address. Never infer a baseline from an ink
+center, font size or nominal line pitch.
+
+Select each baseline member at its solved X width and actual pre-alignment
+height limit, preserving a fitting automatic-height plan under its original
+constraints. Retain that occurrence's selected rows or component plan and
+their required height. Only placement and unused space may change. In CSS
+coordinates, constrain `top + measured first-line offset` to a common value
+within one layout quantum. Propagate differences through shared top edges,
+then allow linked tops to move together in any coupled center solve. A
+conflicting cycle or insufficient room for the selected plans is a layout
+error. Do not search alternative height limits, invoke component callbacks
+again to align, or reflow the selected text during painting. Use the same
+placements for page text metrics, clipping, picking and panel reports.
+
 For a nested Canvas with independently determined columns, project the
 assigned horizontal interval through its padding, grid and free placements
 and local X alignments. Propagate proven height floors back through the
@@ -2924,7 +2950,8 @@ relation. Class ordering follows canonical anchor identity, including stable
 free-panel IDs, independently of paint order. Prepared graphs, class bounds
 and reserves use fallible exact reservations and cancellation checks. Edge
 classes and isolated centers use linear scratch, without scanning all panels
-per center class. Only coupled multi-center components need a local tableau.
+per center class. A local tableau is needed only for coupled centers or
+a center coupled to distinct top classes by a baseline.
 
 `PlotArea` uses members' actual scientific intervals adjusted by current-round
 pending axis-gutter and owned-ink feedback. Plot members receive only
@@ -2940,7 +2967,7 @@ search. Hard body minima are checked against actual additional insets and are
 never compressed. If no feasible common range or hard-minimum width exists,
 layout returns a `Render` failure naming the actual participating members of
 the conflicting alignment constraint and its physical CSS direction
-(left/right/top/bottom/center/both) plus axis and box. Both targets use
+(left/right/top/bottom/center/both/baseline) plus axis and box. Both targets use
 canonical 1/1024 CSS-pixel layout quanta; component rails keep their
 hard edge-track allocation outside the aligned plot area within the panel's
 real allocated span. Alignment uses the existing eight-round feedback limit
