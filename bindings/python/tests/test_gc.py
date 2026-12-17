@@ -242,3 +242,51 @@ def test_component_layout_replace_and_frozen_cycle_release() -> None:
     gc.collect()
     assert canvas_ref() is None and layout_ref() is None
     assert output.encode("svg", preserve_text=True).startswith(b"<svg")
+
+
+def test_element_readback_owns_only_selected_layouts_across_replacement() -> None:
+    from lichtung_plot import Element
+    from lichtung_plot.layout import BadgeLayout, PanelPath
+
+    calls = []
+
+    class Layout:
+        def __init__(self, label):
+            self.label = label
+
+        def intrinsic(self, ctx):
+            calls.append(self.label)
+            return BadgeLayout().intrinsic(ctx)
+
+        def measure(self, ctx, constraints):
+            calls.append(self.label)
+            return BadgeLayout().measure(ctx, constraints)
+
+    def select():
+        outer, old, inner, sibling = map(Layout, ("outer", "old", "inner", "sibling"))
+        leaf = Element.group([Element.rect(0., 0., 8., 8.)]).layout(inner)
+        branch = Element.group([leaf]).layout(old).name("branch")
+        other = Element.group([Element.text("other")]).layout(sibling)
+        tree = Element.group([branch, other]).layout(outer)
+        panel = Canvas.grid(1, 1).panel(0, 0, tree)
+        copy = Canvas.grid(1, 1).panel(0, 0, panel).copy()
+        path = PanelPath.root().panel(0, 0).panel(0, 0)
+        root = copy.read_element(copy.element_ref(panel=path))
+        selected = root.get_elements()[0]
+        old.owner = selected
+        return selected, tuple(map(weakref.ref, (outer, old, inner, sibling)))
+
+    selected, refs = select()
+    gc.collect()
+    assert [ref() is not None for ref in refs] == [False, True, True, False]
+    page = Canvas.grid(1, 1).panel(0, 0, selected.layout(BadgeLayout()))
+    del selected
+    gc.collect()
+    assert [ref() is not None for ref in refs] == [False, False, True, False]
+    assert not calls
+    output = page.render()
+    assert set(calls) == {"inner"}
+    del page
+    gc.collect()
+    assert all(ref() is None for ref in refs)
+    assert output.encode("svg")

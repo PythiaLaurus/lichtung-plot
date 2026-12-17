@@ -630,6 +630,17 @@ fn require_callable_method(object: &Bound<'_, PyAny>, name: &str) -> PyResult<()
     Ok(())
 }
 
+pub(super) fn layout_root(
+    py: Python<'_>,
+    element: &core::Element,
+) -> PyResult<Option<Py<CallbackHolder>>> {
+    element
+        .get_layout()
+        .and_then(|layout| (layout as &dyn std::any::Any).downcast_ref::<PyComponentLayout>())
+        .map(|layout| gc::pin_layout(py, &layout.target))
+        .transpose()
+}
+
 pub(crate) fn attach_component_layout(
     py: Python<'_>,
     element: core::Element,
@@ -643,7 +654,7 @@ pub(crate) fn attach_component_layout(
     }
     require_callable_method(layout, "intrinsic")?;
     require_callable_method(layout, "measure")?;
-    let (target, holder) = gc::object_holder(py, layout)?;
+    let (target, holder) = gc::layout_holder(py, layout)?;
     let updated = element
         .layout(PyComponentLayout { target })
         .map_err(crate::native_error)?;

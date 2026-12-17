@@ -345,7 +345,7 @@ impl ErrorContext {
     /// Attach the known owning element and its structural addresses.
     #[must_use]
     pub fn with_element(mut self, value: ElementRef) -> Self {
-        self.layer = Some(value.layer_slot());
+        self.layer = value.layer_slot();
         self.panel = Some(value.panel().clone());
         self.element = Some(value);
         self

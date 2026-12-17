@@ -762,7 +762,7 @@ fn frozen_text_validation_rejects_unsealed_wrong_registry_and_tampered_plans() {
     let bounds = Some(Rect::new(20.0, 20.0, 40.0, 20.0).unwrap());
     let piece_v1 = DrawnElement::from_captured(
         PanelPath::root(),
-        LayerSlot::Added(0),
+        Some(LayerSlot::Added(0)),
         ElementRole::Text,
         None,
         bounds,
@@ -779,7 +779,7 @@ fn frozen_text_validation_rejects_unsealed_wrong_registry_and_tampered_plans() {
     );
     let piece_v2 = DrawnElement::from_captured(
         PanelPath::root(),
-        LayerSlot::Added(0),
+        Some(LayerSlot::Added(0)),
         ElementRole::Text,
         None,
         bounds,
@@ -800,7 +800,7 @@ fn frozen_text_validation_rejects_unsealed_wrong_registry_and_tampered_plans() {
     // Missing retained registry on a frozen text fragment fails explicitly without fallback.
     let orphan = DrawnElement::from_captured(
         PanelPath::root(),
-        LayerSlot::Added(0),
+        Some(LayerSlot::Added(0)),
         ElementRole::Text,
         None,
         bounds,

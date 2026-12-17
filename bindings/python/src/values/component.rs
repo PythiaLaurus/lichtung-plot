@@ -580,10 +580,9 @@ impl PyPlotComponent {
     /// Borrowed element declaration snapshot, or None for other components.
     fn get_element(&self, py: Python<'_>) -> PyResult<Option<PyElement>> {
         match self.kind()? {
-            ComponentSnapshot::Element { native, roots, .. } => Ok(Some(PyElement::from_parts(
-                native.as_ref().clone(),
-                callbacks::clone_live_roots(py, roots)?,
-            ))),
+            ComponentSnapshot::Element { native, .. } => {
+                PyElement::local_snapshot(py, native.as_ref().clone()).map(Some)
+            }
             _ => Ok(None),
         }
     }

@@ -62,7 +62,7 @@ impl DrawnRegistry {
                 {
                     continue;
                 }
-            } else if !child && entry.reference.role() != ElementRole::Layer {
+            } else if !child && entry.reference.parent_id().is_some() {
                 continue;
             }
             if let Some(prior) = found {

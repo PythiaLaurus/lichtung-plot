@@ -11,6 +11,7 @@ use pyo3::types::{PyDict, PyString};
 
 mod component;
 mod context;
+mod element;
 mod gc;
 mod interpreter;
 mod operation;
@@ -18,6 +19,7 @@ mod scope;
 
 pub(crate) use component::attach_component_layout;
 pub(crate) use context::PyNumericOperand;
+pub(crate) use element::ElementCallbacks;
 pub(crate) use gc::CallbackHolder;
 pub(crate) use operation::with_operation;
 
@@ -668,6 +670,14 @@ pub(crate) fn normalization_functions(
             )
         },
     );
+    if let core::scales::Normalization::Function(function) = &native {
+        roots[0]
+            .try_borrow(py)?
+            .bind_element(gc::ElementCallback::Forward(function.clone()));
+        roots[1]
+            .try_borrow(py)?
+            .bind_element(gc::ElementCallback::Inverse(function.clone()));
+    }
     Ok((native, roots))
 }
 
@@ -815,6 +825,9 @@ pub(crate) fn custom_element_function(
             },
         )
     });
+    roots[0]
+        .try_borrow(py)?
+        .bind_element(gc::ElementCallback::Build(cb.clone()));
     Ok((cb, roots))
 }
 

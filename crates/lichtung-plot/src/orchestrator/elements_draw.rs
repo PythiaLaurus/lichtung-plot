@@ -12,7 +12,7 @@ mod polyline;
 mod record;
 pub(crate) use polyline::Partitions as NativePartitions;
 mod text;
-pub(crate) use text::component_baseline;
+pub(crate) use text::{capture_empty_local_text, component_baseline};
 
 use std::sync::Arc;
 
@@ -27,7 +27,7 @@ use crate::elements::scene::{
     resolve_asset_dimensions, AuthoredLayer, CustomElementContext, CustomElementScope, Element,
     ElementKind,
 };
-use crate::elements::{primary_emit::LineGaps, LayerSlot};
+use crate::elements::{primary_emit::LineGaps, ElementMount, ElementScope, LayerSlot};
 use crate::font::canonical::FrozenFontRegistry;
 use crate::layout::{fit, Anchor, PixelRect, Projection};
 use crate::render::backend::{Backend, PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
@@ -97,16 +97,6 @@ pub(crate) struct AuthoredElementsSnapshot {
     pub(crate) after_primary: Vec<MeasuredAddedOp>,
 }
 
-/// Owned reference-identity context used when emitting exact `PickFrame` entries.
-#[derive(Clone, Copy)]
-pub(crate) struct PickRefContext<'a> {
-    pub(crate) root: &'a crate::data::InstanceId,
-    pub(crate) ancestors: &'a crate::elements::AncestorChain,
-    pub(crate) placement: &'a crate::data::InstanceId,
-    pub(crate) declaring_panel: &'a crate::layout::PanelPath,
-    pub(crate) active_panel: &'a crate::layout::PanelPath,
-}
-
 impl AuthoredElementsSnapshot {
     /// Measure and freeze all attached authored layers on `source` in current `layer_draw_order`.
     #[expect(
@@ -125,7 +115,7 @@ impl AuthoredElementsSnapshot {
         scope: &fit::FitScope,
         facet_cell: Option<&crate::layout::FacetCell>,
         operation: Option<&crate::font::canonical::OperationContext>,
-        pick_ref: Option<PickRefContext<'_>>,
+        pick_ref: Option<ElementScope<'_>>,
         shared_secondary: &std::collections::HashMap<
             AxisRef,
             crate::orchestrator::assignment::SharedSecondaryRange,
@@ -149,7 +139,7 @@ impl AuthoredElementsSnapshot {
             return Ok(None);
         }
         let default_panel_path = crate::layout::PanelPath::root();
-        let ctx = pick_ref.unwrap_or(PickRefContext {
+        let ctx = pick_ref.unwrap_or(ElementScope {
             root: &source.identity,
             ancestors: &crate::elements::AncestorChain::EMPTY,
             placement: &source.identity,
@@ -417,7 +407,7 @@ impl AuthoredElementsSnapshot {
             let effective_layer = fitted.as_ref().unwrap_or(layer);
             let emit_res = if capturing_drawn || capturing_picks {
                 emit_authored_layer_captured(
-                    entry.slot,
+                    ElementMount::Scientific(LayerSlot::Added(entry.slot)),
                     effective_layer,
                     Some(&layer_scales),
                     &layer_frame,
@@ -1790,6 +1780,7 @@ pub(crate) fn emit_local_authored_layer(
     reason = "captures one standalone local authored layer into DrawOps, DrawnRegistry, and PickCollector"
 )]
 pub(crate) fn emit_local_authored_layer_captured(
+    mount: ElementMount,
     layer: &AuthoredLayer,
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
@@ -1798,12 +1789,12 @@ pub(crate) fn emit_local_authored_layer_captured(
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
     operation: Option<&crate::font::canonical::OperationContext>,
-    pick_ref: Option<PickRefContext<'_>>,
+    pick_ref: Option<ElementScope<'_>>,
     capturing_picks: bool,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
     emit_authored_layer_captured(
-        0,
+        mount,
         layer,
         None,
         frame,
@@ -3110,7 +3101,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
     reason = "records lightweight DrawnEntry fragments (and exact picking shapes when enabled) alongside canonical DrawOp emission"
 )]
 fn emit_authored_layer_captured(
-    slot: usize,
+    mount: ElementMount,
     layer: &AuthoredLayer,
     layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     frame: &FrameContext<'_>,
@@ -3121,7 +3112,7 @@ fn emit_authored_layer_captured(
     scope: &fit::FitScope,
     facet_cell: Option<&crate::layout::FacetCell>,
     operation: Option<&crate::font::canonical::OperationContext>,
-    pick_ref: Option<PickRefContext<'_>>,
+    pick_ref: Option<ElementScope<'_>>,
     capturing_picks: bool,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
@@ -3140,9 +3131,13 @@ fn emit_authored_layer_captured(
     let mut drawn_entries = Vec::new();
     for (el_idx, element) in layer.elements.iter().enumerate() {
         emit_element_captured(
-            slot,
+            mount,
             &layer.id,
-            &[el_idx],
+            if matches!(mount, ElementMount::Scientific(_)) {
+                std::slice::from_ref(&el_idx)
+            } else {
+                &[]
+            },
             element,
             layer,
             layer_scales,
@@ -3181,7 +3176,7 @@ fn emit_authored_layer_captured(
     }
     if let (Some(op), Some(pick)) = (operation, pick_ref) {
         record_authored_layer_drawn(
-            slot,
+            mount,
             layer,
             layer_scales,
             root_h,
@@ -3201,18 +3196,28 @@ fn emit_authored_layer_captured(
     reason = "commits one captured layer entry and its child entries to DrawnCollector"
 )]
 fn record_authored_layer_drawn(
-    slot: usize,
+    mount: ElementMount,
     layer: &AuthoredLayer,
     layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     root_h: f64,
     op: &crate::font::canonical::OperationContext,
-    pick: PickRefContext<'_>,
+    pick: ElementScope<'_>,
     capturing_picks: bool,
     layer_start: usize,
     ops: &[DrawOp],
     drawn_entries: Vec<crate::elements::drawn::DrawnEntry>,
 ) -> Result<()> {
-    let PickRefContext {
+    // Local panels use the layer only for transform and clip emission.
+    // Their root is already the first actual Element in drawn_entries.
+    let ElementMount::Scientific(slot) = mount else {
+        if let Ok(mut guard) = op.drawn_collector.lock() {
+            for entry in drawn_entries {
+                guard.push(entry);
+            }
+        }
+        return Ok(());
+    };
+    let ElementScope {
         root: root_id,
         ancestors,
         placement: placement_id,
@@ -3241,15 +3246,13 @@ fn record_authored_layer_drawn(
         ancestors,
         placement_id,
         &layer.id,
-        crate::elements::LayerSlot::Added(slot),
+        slot,
         panel_path,
         decl_panel,
     )
     .with_domain_revision(Some(layer.id.clone()));
-    let layer_ref = match layer_scales {
-        Some(scales) => layer_ref.with_authored_layer(scales.source, Some(layer)),
-        None => layer_ref.with_standalone_authored_layer(layer),
-    };
+    let scales = layer_scales.expect("scientific layer capture has a source");
+    let layer_ref = layer_ref.with_authored_layer(scales.source, Some(layer));
     if let Ok(mut guard) = op.drawn_collector.lock() {
         guard.push(crate::elements::drawn::DrawnEntry::indexed(
             layer_ref,
@@ -3267,6 +3270,23 @@ fn record_authored_layer_drawn(
         }
     }
     Ok(())
+}
+
+fn captured_reference(
+    context: ElementScope<'_>,
+    mount: ElementMount,
+    parent: &crate::data::InstanceId,
+    el: &Element,
+    layer: &AuthoredLayer,
+    scales: Option<&AuthoredLayerScaleContext<'_>>,
+) -> crate::elements::ElementRef {
+    match scales {
+        Some(scales) => context
+            .element(mount, Some(parent), el)
+            .with_domain_revision(Some(layer.id.clone()))
+            .with_authored_leaf(scales.source, layer, el),
+        None => context.element(mount, (parent != &layer.id).then_some(parent), el),
+    }
 }
 
 struct ActiveCapturedChild {
@@ -3383,7 +3403,6 @@ fn captured_group_ops(
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "initializes one iterative captured-group frame with shared transform, clip, scope, and identity state"
 )]
 fn enter_captured_group<'a>(
@@ -3400,9 +3419,9 @@ fn enter_captured_group<'a>(
     capturing_picks: bool,
     in_local_symbol: bool,
     ops: &mut Vec<DrawOp>,
-    slot: usize,
+    mount: ElementMount,
     el_path: &[usize],
-    pick_ref: Option<PickRefContext<'_>>,
+    pick_ref: Option<ElementScope<'_>>,
     drawn_entries: &mut Vec<crate::elements::drawn::DrawnEntry>,
 ) -> Result<CapturedGroupFrame<'a>> {
     let ElementKind::Group { children } = &el.kind else {
@@ -3445,31 +3464,9 @@ fn enter_captured_group<'a>(
         children.len(),
         "captured group child spans",
     )?;
-    let entry_slot = if let Some(PickRefContext {
-        root: root_id,
-        ancestors,
-        placement: placement_id,
-        declaring_panel: decl_panel,
-        active_panel: panel_path,
-    }) = pick_ref
-    {
-        let group_ref = crate::elements::ElementRef::child(
-            root_id,
-            ancestors,
-            placement_id,
-            parent_id,
-            &el.id,
-            crate::elements::LayerSlot::Added(slot),
-            el.role(),
-            None,
-            panel_path,
-            decl_panel,
-            Some(layer.id.clone()),
-        );
-        let group_ref = match layer_scales {
-            Some(scales) => group_ref.with_authored_leaf(scales.source, layer, el),
-            None => group_ref.with_standalone_authored_leaf(layer, el),
-        };
+    let entry_slot = if let Some(context) = pick_ref {
+        let panel_path = context.active_panel;
+        let group_ref = captured_reference(context, mount, parent_id, el, layer, layer_scales);
         let group_name: Option<std::sync::Arc<str>> = el.name.as_deref().map(std::sync::Arc::from);
         fit::reserve_growth(drawn_entries, 1, "authored drawn group entries")?;
         let entry_slot = drawn_entries.len();
@@ -3586,7 +3583,7 @@ fn finish_captured_group(
     reason = "emits nested element groups iteratively without call-stack recursion while capturing DrawOps, PickFrame shapes, and DrawnEntry fragments"
 )]
 fn emit_element_captured(
-    slot: usize,
+    mount: ElementMount,
     parent_id: &crate::data::InstanceId,
     el_path: &[usize],
     el: &Element,
@@ -3604,7 +3601,7 @@ fn emit_element_captured(
     scope: &fit::FitScope,
     facet_cell: Option<&crate::layout::FacetCell>,
     operation: Option<&crate::font::canonical::OperationContext>,
-    pick_ref: Option<PickRefContext<'_>>,
+    pick_ref: Option<ElementScope<'_>>,
     capturing_picks: bool,
     custom_ordinal: &mut usize,
     in_local_symbol: bool,
@@ -3612,15 +3609,15 @@ fn emit_element_captured(
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
     if el.visible == Some(false) {
-        if let (Some(context), Some(scales)) = (pick_ref, layer_scales) {
-            text::HiddenCapture::new(layer, slot, context, root_h, row_mask, theme, scales)
+        if let Some(context) = pick_ref {
+            text::HiddenCapture::new(layer, mount, context, root_h, row_mask, theme, layer_scales)
                 .record(el, parent_id, el_path, drawn_entries)?;
         }
         return Ok(());
     }
     if !matches!(el.kind, ElementKind::Group { .. }) {
         return emit_leaf_captured(
-            slot,
+            mount,
             parent_id,
             el_path,
             el,
@@ -3663,7 +3660,7 @@ fn emit_element_captured(
         capturing_picks,
         in_local_symbol,
         ops,
-        slot,
+        mount,
         &path,
         pick_ref,
         drawn_entries,
@@ -3731,9 +3728,17 @@ fn emit_element_captured(
             path.push(child_idx);
             let child_blend = child.blend.unwrap_or(BlendMode::Normal);
             if child.visible == Some(false) {
-                if let (Some(context), Some(scales)) = (pick_ref, layer_scales) {
-                    text::HiddenCapture::new(layer, slot, context, root_h, row_mask, theme, scales)
-                        .record(child, &top.el.id, &path, drawn_entries)?;
+                if let Some(context) = pick_ref {
+                    text::HiddenCapture::new(
+                        layer,
+                        mount,
+                        context,
+                        root_h,
+                        row_mask,
+                        theme,
+                        layer_scales,
+                    )
+                    .record(child, &top.el.id, &path, drawn_entries)?;
                 }
                 path.pop();
                 for _ in 0..viewport_clips {
@@ -3770,7 +3775,7 @@ fn emit_element_captured(
                     child_capturing_picks,
                     top.child_in_local,
                     ops,
-                    slot,
+                    mount,
                     &path,
                     pick_ref,
                     drawn_entries,
@@ -3781,7 +3786,7 @@ fn emit_element_captured(
                 break;
             }
             emit_leaf_captured(
-                slot,
+                mount,
                 &top.el.id,
                 &path,
                 child,
@@ -3834,7 +3839,7 @@ fn emit_element_captured(
     reason = "emits one non-group element node while capturing DrawOps, PickFrame shapes, and DrawnEntry fragments"
 )]
 fn emit_leaf_captured(
-    slot: usize,
+    mount: ElementMount,
     parent_id: &crate::data::InstanceId,
     el_path: &[usize],
     el: &Element,
@@ -3851,7 +3856,7 @@ fn emit_leaf_captured(
     scope: &fit::FitScope,
     facet_cell: Option<&crate::layout::FacetCell>,
     operation: Option<&crate::font::canonical::OperationContext>,
-    pick_ref: Option<PickRefContext<'_>>,
+    pick_ref: Option<ElementScope<'_>>,
     capturing_picks: bool,
     custom_ordinal: &mut usize,
     in_local_symbol: bool,
@@ -3884,31 +3889,9 @@ fn emit_leaf_captured(
         ops,
     )?;
     let end = ops.len();
-    if let Some(PickRefContext {
-        root: root_id,
-        ancestors,
-        placement: placement_id,
-        declaring_panel: decl_panel,
-        active_panel: panel_path,
-    }) = pick_ref
-    {
-        let decl_ref = crate::elements::ElementRef::child(
-            root_id,
-            ancestors,
-            placement_id,
-            parent_id,
-            &el.id,
-            crate::elements::LayerSlot::Added(slot),
-            el.role(),
-            None,
-            panel_path,
-            decl_panel,
-            Some(layer.id.clone()),
-        );
-        let decl_ref = match layer_scales {
-            Some(scales) => decl_ref.with_authored_leaf(scales.source, layer, el),
-            None => decl_ref.with_standalone_authored_leaf(layer, el),
-        };
+    if let Some(context) = pick_ref {
+        let panel_path = context.active_panel;
+        let decl_ref = captured_reference(context, mount, parent_id, el, layer, layer_scales);
         let layer_axis = layer.y_axis.clone().or_else(|| layer.x_axis.clone());
         let el_name: Option<std::sync::Arc<str>> = el.name.as_deref().map(std::sync::Arc::from);
         let (inner_start, inner_end) = inner_bounds.unwrap_or((start, end));
@@ -4129,9 +4112,7 @@ fn emit_leaf_captured(
                                         let picked = crate::elements::PickedElement {
                                             frame_id: crate::elements::FrameId::new(),
                                             panel: panel_path.clone(),
-                                            layer_slot: Some(crate::elements::LayerSlot::Added(
-                                                slot,
-                                            )),
+                                            layer_slot: decl_ref.layer_slot(),
                                             role: el.role(),
                                             geometry_kinds: geometry_kind_for_element(el),
                                             declaration: Some(decl_ref.clone()),
@@ -4180,9 +4161,7 @@ fn emit_leaf_captured(
                                         let picked = crate::elements::PickedElement {
                                             frame_id: crate::elements::FrameId::new(),
                                             panel: panel_path.clone(),
-                                            layer_slot: Some(crate::elements::LayerSlot::Added(
-                                                slot,
-                                            )),
+                                            layer_slot: decl_ref.layer_slot(),
                                             role: el.role(),
                                             geometry_kinds: geometry_kind_for_element(el),
                                             declaration: Some(decl_ref.clone()),
@@ -4217,7 +4196,7 @@ fn emit_leaf_captured(
                     let picked = crate::elements::PickedElement {
                         frame_id: crate::elements::FrameId::new(),
                         panel: panel_path.clone(),
-                        layer_slot: Some(crate::elements::LayerSlot::Added(slot)),
+                        layer_slot: decl_ref.layer_slot(),
                         role: el.role(),
                         geometry_kinds: geometry_kind_for_element(el),
                         declaration: Some(decl_ref.clone()),

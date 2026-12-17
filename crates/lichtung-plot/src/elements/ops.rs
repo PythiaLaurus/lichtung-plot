@@ -10,6 +10,7 @@
 //! batch operations (`edit_elements`, `replace_element`, `move_elements`,
 //! `remove_elements`) (`02`).
 
+pub(crate) mod local;
 pub(crate) mod path_text;
 pub(crate) mod polyline;
 pub(crate) mod record;
@@ -27,9 +28,9 @@ use crate::data::{
     DataValue, DomainSlot, GroupDimension, GroupDimensionRef, GroupKey, InstanceId, RawKey,
 };
 use crate::elements::model::{
-    ElementAttachment, ElementEdit, ElementEditField, ElementEditValue, ElementInfo,
-    ElementProperties, ElementRole, ElementSelection, ElementSide, GeometryKind, LayerAnchor,
-    LayerOrder, LocalEditRecord, MemberKind, OverrideKey,
+    ElementEdit, ElementEditField, ElementEditValue, ElementInfo, ElementProperties, ElementRole,
+    ElementSelection, ElementSide, GeometryKind, LayerAnchor, LayerOrder, LocalEditRecord,
+    MemberKind, OverrideKey,
 };
 use crate::elements::scene::{AuthoredLayer, ClosedElementEnv, Element, ElementKind};
 use crate::elements::{
@@ -1337,7 +1338,7 @@ pub(crate) fn resolve_ref(
     desc.check_panel(rel_steps)
         .map_err(|_| stale_ref_error(reference))?;
 
-    let slot = reference.layer_slot();
+    let slot = reference.scientific_slot()?;
     let obs_rev = Some(primary_obs_revision(desc, placement));
     match slot {
         LayerSlot::Primary => {
@@ -1794,35 +1795,18 @@ pub(crate) fn query_elements(
         root_layer_refs(desc, root, ancestors, placement, declaring_panel, panel)
     };
 
-    candidates.retain(|(r, name)| {
-        if let Some(slot) = query.slot {
-            if r.layer_slot() != slot {
-                return false;
-            }
-        }
-        if let Some(expected_name) = &query.name {
-            if name.as_deref() != Some(expected_name.as_str()) {
-                return false;
-            }
-        }
-        if let Some(role) = query.role {
-            if r.role() != role {
-                return false;
-            }
-        }
-        if let Some(side) = query.side {
-            if r.side() != Some(side) {
-                return false;
-            }
-        }
-        if query.axis.is_some() {
-            // Axis-scoped component declarations are not scientific data marks; filter out non-matching.
-            return false;
-        }
-        true
-    });
-
+    candidates.retain(|(r, name)| query.matches(r, name.as_deref()));
     Ok(candidates.into_iter().map(|(r, _)| r).collect())
+}
+
+impl ElementQuery {
+    fn matches(&self, reference: &ElementRef, name: Option<&str>) -> bool {
+        self.slot.is_none_or(|s| reference.layer_slot() == Some(s))
+            && self.name.as_deref().is_none_or(|n| name == Some(n))
+            && self.role.is_none_or(|role| reference.role() == role)
+            && self.side.is_none_or(|side| reference.side() == Some(side))
+            && self.axis.is_none()
+    }
 }
 
 // ── Local property assembly (`ElementProperties`) ────────────────────────────
@@ -1960,6 +1944,16 @@ fn authored_element_properties(
         supported: authored_fields(el),
         ambiguous: HashMap::new(),
         record: authored_element_record(layer, el, override_rec),
+    }
+}
+
+// A selection reads only its own directives, never inherited declaration values.
+fn selected_element_properties(el: &Element) -> ElementProperties {
+    ElementProperties {
+        label: format!("element role '{}'", el.role().as_str()),
+        supported: authored_fields(el),
+        ambiguous: HashMap::new(),
+        record: LocalEditRecord::default(),
     }
 }
 
@@ -3169,9 +3163,7 @@ pub(crate) fn element_info(
         parent,
         role: reference.role(),
         name,
-        layer_slot: Some(reference.layer_slot()),
         order,
-        attachment: ElementAttachment::Scientific,
         panel: declaring_panel.clone(),
         occurrence,
         geometry_kinds,
@@ -3240,12 +3232,7 @@ fn element_properties_resolved(
                     .as_authored()
                     .expect("authored layer entry");
                 let el = element_at_path(layer, path).expect("resolved element");
-                ElementProperties {
-                    label: format!("element role '{}'", el.role().as_str()),
-                    supported: authored_fields(el),
-                    ambiguous: HashMap::new(),
-                    record: LocalEditRecord::default(),
-                }
+                selected_element_properties(el)
             }
             ResolvedTarget::ScientificRoot { vec_index, .. } => {
                 let sci = desc.payload.added_layers[*vec_index]
@@ -6746,7 +6733,7 @@ pub(crate) fn move_elements(
             for (_, r) in &resolved {
                 let pos = draw_order
                     .iter()
-                    .position(|&s| s == r.layer_slot())
+                    .position(|&s| Some(s) == r.layer_slot())
                     .expect("live layer slot in draw order");
                 selected_idx.insert(pos);
             }
@@ -6783,7 +6770,7 @@ pub(crate) fn move_elements(
                                     "move_elements() anchor must be a sibling root layer".into(),
                                 ));
                             }
-                            ar.layer_slot()
+                            ar.scientific_slot()?
                         }
                     };
                     let apos = draw_order

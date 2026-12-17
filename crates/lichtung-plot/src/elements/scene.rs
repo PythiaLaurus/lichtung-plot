@@ -1182,6 +1182,20 @@ type CustomBuildFn = dyn Fn(&CustomElementContext) -> Result<Vec<Element>> + Sen
 #[derive(Clone)]
 pub struct CustomElementCallback(Arc<CustomBuildFn>);
 
+impl PartialEq for CustomElementCallback {
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other)
+    }
+}
+
+impl Eq for CustomElementCallback {}
+
+impl std::hash::Hash for CustomElementCallback {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::ptr::hash(Arc::as_ptr(&self.0).cast::<()>(), state);
+    }
+}
+
 impl std::panic::UnwindSafe for CustomElementCallback {}
 impl std::panic::RefUnwindSafe for CustomElementCallback {}
 
@@ -1446,27 +1460,60 @@ enum ElementCloneFrame<'a> {
     },
 }
 
+impl<'a> ElementCloneFrame<'a> {
+    fn group<const CHECKED: bool>(el: &'a Element, children: &'a [Element]) -> Result<Self> {
+        let built = if CHECKED {
+            let mut copy = Vec::new();
+            crate::layout::fit::reserve(&mut copy, children.len(), "Element snapshot children")?;
+            copy
+        } else {
+            Vec::with_capacity(children.len())
+        };
+        Ok(Self::Group {
+            el,
+            children,
+            next: 0,
+            built,
+        })
+    }
+}
+
 impl Clone for Element {
     fn clone(&self) -> Self {
+        self.clone_tree::<false>()
+            .expect("ordinary Clone has no operation checks")
+    }
+}
+
+impl Element {
+    /// Readback shares the stack-safe clone traversal, but can stop before
+    /// allocating the next sibling list or descending into a child.
+    pub(crate) fn try_snapshot(&self) -> Result<Self> {
+        self.clone_tree::<true>()
+    }
+
+    fn clone_tree<const CHECKED: bool>(&self) -> Result<Self> {
+        use crate::layout::fit;
         if !matches!(
             self.kind,
             ElementKind::Group { .. } | ElementKind::Markers { .. }
         ) {
-            return self.clone_shallow(self.kind.clone());
+            return Ok(self.clone_shallow(self.kind.clone()));
         }
         let mut stack: Vec<ElementCloneFrame<'_>> = Vec::new();
         let mut current = Some(self);
         let mut finished: Option<Element> = None;
         loop {
+            if CHECKED {
+                crate::operation::check()?;
+            }
             if let Some(el) = current.take() {
                 match &el.kind {
                     ElementKind::Group { children } if !children.is_empty() => {
-                        stack.push(ElementCloneFrame::Group {
-                            el,
-                            children,
-                            next: 0,
-                            built: Vec::with_capacity(children.len()),
-                        });
+                        if CHECKED {
+                            fit::reserve_growth(&mut stack, 1, "Element snapshot stack")?;
+                        }
+                        stack.push(ElementCloneFrame::group::<CHECKED>(el, children)?);
                         continue;
                     }
                     ElementKind::Group { .. } => {
@@ -1480,6 +1527,9 @@ impl Clone for Element {
                         source_rows,
                         symbol,
                     } => {
+                        if CHECKED {
+                            fit::reserve_growth(&mut stack, 1, "Element snapshot stack")?;
+                        }
                         stack.push(ElementCloneFrame::Markers {
                             el,
                             x: x.clone(),
@@ -1496,7 +1546,7 @@ impl Clone for Element {
             }
             if let Some(done) = finished.take() {
                 let Some(top) = stack.last_mut() else {
-                    return done;
+                    return Ok(done);
                 };
                 match top {
                     ElementCloneFrame::Group { built, .. } => built.push(done),
