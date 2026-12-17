@@ -390,7 +390,7 @@ fn nested_reserved_slot_ownership_theme_and_non_coverage() -> crate::Result<()> 
         let bad = Placement::in_slot(&plot, r, c)?.slot_owner(o)?;
         assert!(editable.place_panel_placement(bad).is_err());
     }
-    assert!(editable.slot_placements().is_empty());
+    assert!(!editable.has_free_placements());
 
     let before = preps();
     editable.place_panel_placement(owned.clone())?;
@@ -418,6 +418,52 @@ fn counting_key(calls: &Arc<AtomicUsize>) -> LegendSymbol {
         seen.fetch_add(1, Ordering::SeqCst);
         Ok(Element::segment(0., 0., 8., 0.)?.stroke(Stroke::new(Color::rgb(20, 40, 80), 2.)?))
     })
+}
+
+#[test]
+fn nested_placement_targets_use_each_mount_content_box() -> crate::Result<()> {
+    use crate::composition::{ObjectFit, Placement};
+    use crate::layout::Length;
+    let child_padding = Insets::zero().left(Length::px(18.)?).top(Length::px(9.)?);
+    let child_comp = Theme::publication()
+        .composition()
+        .clone()
+        .root_padding(child_padding)?;
+    let child_theme = Theme::publication()
+        .customize()
+        .composition(child_comp)
+        .build()?;
+    let parent_comp = Theme::publication()
+        .composition()
+        .clone()
+        .root_padding(Insets::zero())?;
+    let parent_theme = Theme::publication()
+        .customize()
+        .composition(parent_comp)
+        .build()?;
+    let red = color_box("#ff0000")?;
+    let child = Canvas::grid(1, 1)?
+        .theme(child_theme)
+        .panel(0, 0, scatter())?
+        .panel_placement(Placement::boxed(&red, (7., 5., 10., 10.))?.fit(ObjectFit::Fill))?;
+    let parent = Canvas::free()
+        .size(760, 300)
+        .theme(parent_theme)
+        .panel_at(&child, LayoutRect::pixels(30., 20., 260., 190.)?)?
+        .panel_at(&child, LayoutRect::pixels(400., 20., 260., 190.)?)?;
+    let out = parent.render()?;
+    let pixels = out.pixels()?;
+    for left in [30., 400.] {
+        assert_eq!(
+            pixel(&pixels, left + 18. + 7. + 2., 20. + 9. + 5. + 2.),
+            [255, 0, 0, 255]
+        );
+    }
+    assert_ne!(
+        pixel(&pixels, 30. + 7. + 2., 20. + 5. + 2.),
+        [255, 0, 0, 255]
+    );
+    Ok(())
 }
 
 #[test]
@@ -1011,6 +1057,47 @@ fn child_slot_placements_resolve_multistep_names_per_mount_below_root_float() ->
         );
         assert_eq!(pixel(&px, cx, cy), color);
     }
+    Ok(())
+}
+
+#[test]
+fn live_inset_placement_can_paint_before_its_free_provider() -> crate::Result<()> {
+    use crate::composition::{ObjectFit, Placement};
+    use crate::layout::{InkExtent, PanelOrder};
+
+    let host = scatter().inset(scatter(), LayoutRect::fraction(0.1, 0.1, 0.8, 0.8)?)?;
+    let canvas = Canvas::grid(1, 2)?
+        .size(1040, 480)
+        .reserve(0, 1, (200., 200.))?
+        .panel_at(host, ("chart", LayoutRect::pixels(0., 0., 460., 400.)?))?;
+    let inset = PanelPath::from("chart").inset(0);
+    let layer = canvas.element_ref(ElementQuery::root().panel(inset).slot(LayerSlot::Primary))?;
+    let canvas = canvas
+        .panel_placement((
+            "copy",
+            Placement::in_slot(&layer, 0, 1)?.fit(ObjectFit::Fill),
+        ))?
+        .move_free_panels(["copy"], PanelOrder::Below)?;
+    assert!(canvas.clone().remove_free_panels(["chart"]).is_err());
+
+    // Planning must already contain the copied ink; publishing a second scene
+    // would mask missing captures when the provider is later in paint order.
+    let publications = || CANVAS_SCENE_RENDER_CALLS.with(std::cell::Cell::get);
+    let before = publications();
+    let report = canvas.layout_report()?;
+    assert_eq!(publications(), before);
+    assert_eq!(
+        report.rect(&RectRef::panel("copy"))?,
+        report.rect(&RectRef::slot(0, 1))?
+    );
+    let paints = report.paint_order();
+    let position = |owner: &PanelPath| {
+        paints
+            .iter()
+            .position(|batch| batch.owner() == owner && batch.ink() != InkExtent::Empty)
+            .unwrap()
+    };
+    assert!(position(&canvas.free_panel_path("copy").unwrap()) < position(layer.panel()));
     Ok(())
 }
 

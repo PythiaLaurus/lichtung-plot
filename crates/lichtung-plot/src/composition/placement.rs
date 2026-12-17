@@ -884,7 +884,7 @@ impl CompositionSource {
         matches!(self.0, Source::Fixed(FixedSource::Image(_)))
     }
 
-    pub(crate) fn has_owner_dependent_legend(&self) -> bool {
+    fn has_owner_dependent_legend(&self) -> bool {
         matches!(
             &self.0,
             Source::Guide(super::guide::Source::Legend(legend))
@@ -940,6 +940,25 @@ impl CompositionSource {
 pub(super) enum Target {
     At(PlacePoint),
     Box(BoxTarget),
+}
+
+impl Target {
+    pub(crate) fn visit_rect_refs(&self, visit: &mut impl FnMut(&RectRef)) {
+        match self {
+            Self::At(point) => point.visit_rect_refs(visit),
+            Self::Box(target) => target.visit_rect_refs(visit),
+        }
+    }
+
+    pub(crate) fn visit_panel_paths(
+        &self,
+        visit: &mut impl FnMut(&crate::layout::PanelPath),
+    ) -> bool {
+        match self {
+            Self::At(point) => point.visit_panel_paths(visit),
+            Self::Box(target) => target.visit_panel_paths(visit),
+        }
+    }
 }
 
 /// An owned item and a placement in the original base scene's CSS coordinates.
@@ -1075,6 +1094,16 @@ impl Placement {
         self
     }
 
+    pub(crate) fn paints_frozen(&self) -> bool {
+        !matches!(&self.source.0, Source::Fixed(FixedSource::Image(_)))
+    }
+
+    pub(crate) fn replaced_source(mut self, source: CompositionSource) -> Result<Self> {
+        self.source = source;
+        self.editable_target_borrow()?;
+        Ok(self)
+    }
+
     /// Select the actual horizontal scientific axis of the frozen content provider.
     ///
     /// This is independent of [`PlacePoint::project`] axis selection. Accepts
@@ -1158,6 +1187,49 @@ impl Placement {
         self.boundary.as_ref()
     }
 
+    pub(crate) fn visit_target_rect_refs(&self, visit: &mut impl FnMut(&RectRef)) {
+        self.target.visit_rect_refs(visit);
+    }
+
+    pub(crate) fn visit_target_panel_paths(
+        &self,
+        visit: &mut impl FnMut(&crate::layout::PanelPath),
+    ) -> bool {
+        self.target.visit_panel_paths(visit)
+    }
+
+    pub(crate) fn visit_source_panel_paths(
+        &self,
+        visit: &mut impl FnMut(&crate::layout::PanelPath),
+    ) {
+        match &self.source.0 {
+            Source::Plot(plot) => {
+                for grid in plot.grid_lines_spec() {
+                    if let Some(reference) = grid.get_axis().borrowed_ref() {
+                        visit(&reference.path);
+                    }
+                }
+            }
+            Source::Axis(axis) => {
+                if let Some(reference) = axis.borrowed_ref() {
+                    visit(&reference.path);
+                }
+            }
+            Source::Guide(super::guide::Source::Legend(legend)) => {
+                if let crate::guides::LegendSource::Panel(path) = legend.source() {
+                    visit(path);
+                }
+            }
+            Source::Guide(super::guide::Source::Symbol(_) | super::guide::Source::Frozen(_))
+            | Source::Canvas(_)
+            | Source::Text(_)
+            | Source::Fixed(_)
+            | Source::Element(_)
+            | Source::Drawn(_)
+            | Source::DrawnRef(_) => {}
+        }
+    }
+
     pub(crate) fn projection_from_path(&self) -> Option<&crate::layout::PanelPath> {
         self.projection_from
             .as_ref()
@@ -1171,7 +1243,7 @@ impl Placement {
         }
     }
 
-    pub(crate) fn borrows_unique_base_projection(&self) -> bool {
+    pub(crate) fn content_borrows_unique_base_projection(&self) -> bool {
         if self.projection_from.is_some() {
             return false;
         }
@@ -1238,10 +1310,6 @@ impl Placement {
         )
     }
 
-    pub(crate) fn has_owner_dependent_legend(&self) -> bool {
-        self.source.has_owner_dependent_legend()
-    }
-
     /// Validate this placement's authored options without resolving a base.
     pub fn validate(&self) -> Result<()> {
         if self
@@ -1301,19 +1369,24 @@ impl Placement {
         Ok(())
     }
 
-    pub(crate) fn slot_borrow(&self) -> Result<(&crate::layout::PanelPath, usize, usize)> {
+    pub(crate) fn editable_target_borrow(
+        &self,
+    ) -> Result<Option<(&crate::layout::PanelPath, usize, usize)>> {
         self.validate()?;
+        if self.source.has_owner_dependent_legend() {
+            return Err(Error::Data(
+                "editable Canvas panel_placement cannot copy Legend::from_panel(...) or Legend::shared(); use Canvas panel routing to move the actual legend or compose on a frozen Output"
+                    .into(),
+            ));
+        }
         if self.boundary.is_some() {
             return Err(Error::Data(
                 "a paint boundary requires a frozen base scene".into(),
             ));
         }
-        match &self.target {
+        Ok(match &self.target {
             Target::Box(target) => target.reservation_slot(),
             Target::At(_) => None,
-        }
-        .ok_or_else(|| {
-            Error::Data("an editable Canvas placement must borrow a reserved slot".into())
         })
     }
 
@@ -1322,6 +1395,7 @@ impl Placement {
         resolve: impl Fn(&RectRef) -> Result<Rect>,
         parent_theme: Option<&crate::Theme>,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
+        raw_origin: (f64, f64),
         builds: &SharedLegendBuilds,
     ) -> Result<PlacedContent> {
         self.validate()?;
@@ -1350,7 +1424,7 @@ impl Placement {
         };
         let placed = match self.target {
             Target::Box(target) => {
-                let frame = target.resolve(&resolve, &project)?;
+                let frame = target.resolve(&resolve, &project, raw_origin)?;
                 let is_bare_element = matches!(
                     &self.source.0,
                     Source::Element(snap)
@@ -1386,7 +1460,7 @@ impl Placement {
                 )?
             }
             Target::At(target) => {
-                let point = target.resolve(&resolve, &project)?;
+                let point = target.resolve(&resolve, &project, raw_origin)?;
                 let request = match self.requested {
                     [Some(w), Some(h)] => Some(RootRequest::size(w, h)),
                     [Some(w), None] => Some(RootRequest::width(w)),

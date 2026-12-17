@@ -137,6 +137,10 @@ pub type Drawing = Plot<kind::Drawing>;
 
 pub use builder::{InsetOptions, Plot};
 pub use canvas::Canvas;
+#[doc(hidden)]
+pub use canvas::PanelAtTarget;
+#[doc(hidden)]
+pub use canvas::{FreePanelReplacement, IntoFreePanelReplacement};
 pub use elements::{Element, Layer};
 pub use error::{Error, Result};
 pub use numeric::format::NumericFormat;

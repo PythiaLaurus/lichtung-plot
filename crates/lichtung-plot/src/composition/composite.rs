@@ -184,6 +184,7 @@ impl FrozenComposition {
                     |reference| self.rect(reference),
                     parent_theme,
                     Some(&base),
+                    (0.0, 0.0),
                     builds,
                 )?;
                 if expand && !content.is_empty() {
@@ -550,19 +551,6 @@ fn prepare_scene<'a>(
     }
     operation::phase(crate::errors::OperationPhase::Publish)?;
     Ok(scene)
-}
-
-pub(crate) fn append_slot_placements<'a>(
-    base: Output,
-    items: impl IntoIterator<Item = (Placement, &'a crate::Theme)>,
-    builds: &SharedLegendBuilds,
-) -> Result<crate::scene::RenderedScene> {
-    prepare_scene(
-        FixedSource::frozen(base),
-        items.into_iter().map(|(item, parent)| (item, Some(parent))),
-        ComposeOptions::default(),
-        builds,
-    )
 }
 
 impl From<Composite> for CompositionSource {

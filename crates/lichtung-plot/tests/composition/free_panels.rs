@@ -4,7 +4,8 @@ use lichtung_plot::{
     elements::{ElementQuery, LayerSlot},
     guides::LegendSymbol,
     layout::{
-        LayoutRect, LayoutRole, PanelOrder, PanelPath, PositionComponent, RectRef, TextPanel,
+        Anchor, LayoutRect, LayoutRole, PanelOrder, PanelPath, PlacePoint, PositionComponent,
+        RectRef, TextPanel,
     },
     scales::{ColorChannel, ScaleChannel, ScaleRef},
     Canvas, Color, Element, NumericValues, Plot, Text,
@@ -416,6 +417,20 @@ fn free_panel_delete_and_replace_keep_addresses_and_sparse_ids() -> lichtung_plo
 }
 
 #[test]
+fn implicit_projection_ignores_an_axisless_drawing() -> lichtung_plot::Result<()> {
+    let rect = LayoutRect::pixels(0., 0., 440., 360.)?;
+    let page = Canvas::free()
+        .size(540, 430)
+        .panel_at(Plot::drawing(), ("paper", rect))?
+        .panel_at(scatter(), ("source", rect))?
+        .panel_at(Element::text("pin"), PlacePoint::project((1., 0.5))?)?;
+    page.preflight()?;
+    assert!(page.clone().remove_free_panels(["source"]).is_err());
+    page.remove_free_panels(["paper"])?;
+    Ok(())
+}
+
+#[test]
 fn free_panel_edits_reject_dependencies_and_bad_reorders() -> lichtung_plot::Result<()> {
     let bounds = LayoutRect::pixels(0.0, 0.0, 440.0, 360.0)?;
     let plot = scatter();
@@ -473,5 +488,37 @@ fn free_panel_edits_reject_dependencies_and_bad_reorders() -> lichtung_plot::Res
         .move_free_panels(["free", "axis"], PanelOrder::before("axis"))
         .is_err());
     linked.remove_free_panels(["free", "axis"])?;
+
+    let pin = Canvas::free()
+        .size(320, 200)
+        .panel_at(
+            scatter(),
+            ("donor", LayoutRect::pixels(10., 10., 200., 140.)?),
+        )?
+        .panel_placement((
+            "pin",
+            Pin::at(
+                Element::rect(0., 0., 20., 16.)?,
+                PlacePoint::on(RectRef::panel("donor"), Anchor::Center),
+            )?,
+        ))?;
+    let stamped = pin.clone().panel_placement((
+        "stamp",
+        Pin::at(
+            Text::new("mark"),
+            PlacePoint::on(RectRef::panel("pin"), Anchor::Center),
+        )?,
+    ))?;
+    assert!(stamped.clone().remove_free_panels(["pin"]).is_err());
+    let rendered = stamped.render()?;
+    let report = rendered.layout_report()?;
+    assert!(report.rect(&RectRef::panel("pin")).is_ok());
+    assert!(report.rect(&RectRef::panel("stamp")).is_ok());
+    let moved = stamped.move_free_panels(["pin"], PanelOrder::Above)?;
+    assert!(moved
+        .render()?
+        .layout_report()?
+        .rect(&RectRef::panel("stamp"))
+        .is_ok());
     Ok(())
 }

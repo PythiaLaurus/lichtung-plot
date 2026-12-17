@@ -220,6 +220,16 @@ pub(super) enum AxisPosition {
 }
 
 impl RectAxisPosition {
+    pub(crate) fn visit_panel_paths(&self, visit: &mut impl FnMut(&super::PanelPath)) {
+        if let AxisPosition::Rect { reference, .. } = &self.source {
+            reference.visit_panel_paths(visit);
+        }
+    }
+    pub(crate) fn visit_rect_refs(&self, visit: &mut impl FnMut(&super::RectRef)) {
+        if let AxisPosition::Rect { reference, .. } = &self.source {
+            visit(reference);
+        }
+    }
     pub(super) fn new(reference: RectRef, axis: AxisRef, fraction: f64) -> Result<Self> {
         finite_point((fraction, 0.))?;
         Ok(Self {
@@ -238,9 +248,9 @@ impl RectAxisPosition {
         })
     }
 
-    fn resolve(&self, rect: &impl Fn(&RectRef) -> Result<Rect>) -> Result<f64> {
+    fn resolve(&self, rect: &impl Fn(&RectRef) -> Result<Rect>, fixed_origin: f64) -> Result<f64> {
         match &self.source {
-            AxisPosition::Fixed(value) => Ok(*value),
+            AxisPosition::Fixed(value) => Ok(*value + fixed_origin),
             AxisPosition::Rect {
                 reference,
                 axis,
@@ -288,6 +298,24 @@ pub(super) enum PointTarget {
         x_axis: Option<AxisRef>,
         y_axis: Option<AxisRef>,
     },
+}
+
+fn projected_needs_panel(point: &ProjectedPosition) -> bool {
+    match point {
+        ProjectedPosition::Data(_) => true,
+        ProjectedPosition::Text(position) => {
+            let crate::text::position::Position::Coordinates(x, y) = &position.0 else {
+                return true;
+            };
+            !matches!(
+                (&x.0, &y.0),
+                (
+                    crate::text::position::Coordinate::Figure(_),
+                    crate::text::position::Coordinate::Figure(_)
+                )
+            )
+        }
+    }
 }
 
 impl PlacePoint {
@@ -487,6 +515,42 @@ impl PlacePoint {
         Ok(self)
     }
 
+    /// Visit every panel path referenced by this point's explicit layout selectors.
+    /// Returns true when the point uses the declaring Canvas's unique scientific projection implicitly.
+    pub(crate) fn visit_panel_paths(&self, visit: &mut impl FnMut(&super::PanelPath)) -> bool {
+        match &self.target {
+            PointTarget::Absolute(_) => false,
+            PointTarget::On(reference, _) => {
+                reference.visit_panel_paths(visit);
+                false
+            }
+            PointTarget::Axes(x, y) => {
+                x.visit_panel_paths(visit);
+                y.visit_panel_paths(visit);
+                false
+            }
+            PointTarget::Project { point, panel, .. } => {
+                if let Some(path) = panel {
+                    visit(path);
+                    false
+                } else {
+                    projected_needs_panel(point)
+                }
+            }
+        }
+    }
+
+    pub(crate) fn visit_rect_refs(&self, visit: &mut impl FnMut(&super::RectRef)) {
+        match &self.target {
+            PointTarget::On(reference, _) => visit(reference),
+            PointTarget::Axes(x, y) => {
+                x.visit_rect_refs(visit);
+                y.visit_rect_refs(visit);
+            }
+            PointTarget::Absolute(_) | PointTarget::Project { .. } => {}
+        }
+    }
+
     pub(crate) fn resolve(
         &self,
         rect: &impl Fn(&RectRef) -> Result<Rect>,
@@ -496,11 +560,15 @@ impl PlacePoint {
             Option<&AxisRef>,
             Option<&AxisRef>,
         ) -> Result<(f64, f64)>,
+        fixed_origin: (f64, f64),
     ) -> Result<(f64, f64)> {
         let point = match &self.target {
-            PointTarget::Absolute(point) => *point,
+            PointTarget::Absolute(point) => (point.0 + fixed_origin.0, point.1 + fixed_origin.1),
             PointTarget::On(reference, anchor) => anchor.point(rect(reference)?)?,
-            PointTarget::Axes(x, y) => (x.resolve(rect)?, y.resolve(rect)?),
+            PointTarget::Axes(x, y) => (
+                x.resolve(rect, fixed_origin.0)?,
+                y.resolve(rect, fixed_origin.1)?,
+            ),
             PointTarget::Project {
                 point,
                 panel,
@@ -535,6 +603,31 @@ pub(super) enum RectTarget {
 }
 
 impl BoxTarget {
+    pub(crate) fn visit_rect_refs(&self, visit: &mut impl FnMut(&super::RectRef)) {
+        match &self.target {
+            RectTarget::Reference(reference) => visit(reference),
+            RectTarget::Corners(points) => {
+                points.0.visit_rect_refs(visit);
+                points.1.visit_rect_refs(visit);
+            }
+            RectTarget::Absolute(_) => {}
+        }
+    }
+    /// Visit every panel path referenced by this box target and its corner points.
+    /// Returns true when any corner uses the declaring Canvas's unique scientific projection implicitly.
+    pub(crate) fn visit_panel_paths(&self, visit: &mut impl FnMut(&super::PanelPath)) -> bool {
+        match &self.target {
+            RectTarget::Absolute(_) => false,
+            RectTarget::Reference(reference) => {
+                reference.visit_panel_paths(visit);
+                false
+            }
+            RectTarget::Corners(points) => {
+                let implicit = points.0.visit_panel_paths(visit);
+                points.1.visit_panel_paths(visit) || implicit
+            }
+        }
+    }
     /// The positive rectangle between two actual points.
     pub fn corners(top_left: PlacePoint, bottom_right: PlacePoint) -> Self {
         Self {
@@ -558,14 +651,20 @@ impl BoxTarget {
             Option<&AxisRef>,
             Option<&AxisRef>,
         ) -> Result<(f64, f64)>,
+        fixed_origin: (f64, f64),
     ) -> Result<Rect> {
         let bounds = match &self.target {
-            RectTarget::Absolute(rect) => *rect,
+            RectTarget::Absolute(rect) => Rect::new(
+                rect.left() + fixed_origin.0,
+                rect.top() + fixed_origin.1,
+                rect.width(),
+                rect.height(),
+            )?,
             RectTarget::Reference(reference) => rect(reference)?,
             RectTarget::Corners(points) => {
                 let (first, second) = points.as_ref();
-                let (left, top) = first.resolve(rect, project)?;
-                let (right, bottom) = second.resolve(rect, project)?;
+                let (left, top) = first.resolve(rect, project, fixed_origin)?;
+                let (right, bottom) = second.resolve(rect, project, fixed_origin)?;
                 Rect::new(left, top, right - left, bottom - top)?
             }
         };
