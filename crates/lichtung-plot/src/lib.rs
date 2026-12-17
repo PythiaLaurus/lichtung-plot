@@ -76,6 +76,9 @@
 //! ```
 
 #![deny(missing_docs)]
+// rustdoc expands auto traits through the frozen pick scene and usvg's
+// recursive image, clipping and font types when documenting public handles.
+#![cfg_attr(doc, recursion_limit = "256")]
 
 mod alpha;
 mod builder;
