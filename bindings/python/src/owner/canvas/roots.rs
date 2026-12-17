@@ -378,7 +378,7 @@ impl Changes {
         store: &PanelStore,
         components: components::Changes,
     ) -> PyResult<()> {
-        use ElementRootSlot::{Component, ComponentProjection};
+        use ElementRootSlot::{Component, ComponentProjection, ComponentSupplier};
         for (panel, mut scope) in components.scopes {
             let key = |slot| ElementRootKey {
                 panel: panel.clone(),
@@ -390,7 +390,7 @@ impl Changes {
                 // Every moved destination is also a source in the permutation,
                 // even if its own group of callbacks is empty.
                 for (from, to) in scope.moves {
-                    for slot in [Component, ComponentProjection] {
+                    for slot in [Component, ComponentProjection, ComponentSupplier] {
                         if let Some(&index) = slots.get(&slot(from)) {
                             self.retire.try_reserve(1).map_err(|e| memory(&e))?;
                             self.retire.insert(key(slot(from)));
@@ -407,6 +407,7 @@ impl Changes {
                         let (order, destination) = match slot {
                             Component(i) => (i, Component(compact(i))),
                             ComponentProjection(i) => (i, ComponentProjection(compact(i))),
+                            ComponentSupplier(i) => (i, ComponentSupplier(compact(i))),
                             _ => continue,
                         };
                         if order < first {

@@ -2425,7 +2425,7 @@ impl PyElement {
         Ok(Some(PyTuple::new(py, wrapped)?))
     }
 
-    fn from_parts_with_layout(
+    pub(super) fn from_parts_with_layout(
         native: Element,
         roots: CallbackRoots,
         layout_root: Option<Py<callbacks::CallbackHolder>>,

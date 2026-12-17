@@ -1,5 +1,6 @@
 //! Select the GC edges of a native Element snapshot, never its donor's siblings.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
 
 use lichtung_plot::{
@@ -145,7 +146,7 @@ impl<'a> ElementCallbacks<'a> {
         let mut pins = Vec::new();
         self.bindings(py, layer.binding_colors(), &mut pins)?;
         for el in layer.get_elements().unwrap_or_default() {
-            self.subtree(py, el, &mut pins)?;
+            Self::subtree(py, el, &mut pins, || Ok(self))?;
             pins.extend(component::layout_root(py, el)?);
         }
         Ok(pins)
@@ -169,36 +170,6 @@ impl<'a> ElementCallbacks<'a> {
         }
     }
 
-    fn data_roots(
-        &self,
-        py: Python<'_>,
-        element: &Element,
-        pins: &mut CallbackRoots,
-    ) -> PyResult<()> {
-        self.bindings(py, element.binding_colors(), pins)?;
-        match element.kind() {
-            ElementKind::Custom { callback, .. } => {
-                self.pin(py, &ElementCallback::Build(callback.clone()), pins)?;
-            }
-            ElementKind::PixelImage {
-                pixels:
-                    PixelData::Scalar {
-                        color_scale: Some(scale),
-                        ..
-                    },
-            } => {
-                self.normalization(py, scale.get_normalization(), pins)?;
-            }
-            ElementKind::PixelImage {
-                pixels: PixelData::Components { scale, .. },
-            } => {
-                self.components(py, scale, pins)?;
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
     /// Keep the selected node's layout separate: replacing it must preserve
     /// descendants, including another occurrence of the same layout.
     pub(crate) fn select(
@@ -206,17 +177,63 @@ impl<'a> ElementCallbacks<'a> {
         py: Python<'_>,
         element: &Element,
     ) -> PyResult<(CallbackRoots, Option<Py<CallbackHolder>>)> {
+        Self::select_with(py, element, || Ok(self))
+    }
+
+    /// Both local layouts and closed scientific Elements are slotless.
+    /// Resolve the owning declaration lazily on the first data producer,
+    /// never from a child's sibling ordinal or the panel's first layer.
+    pub(crate) fn select_with<T: Borrow<Self>>(
+        py: Python<'_>,
+        element: &Element,
+        index: impl FnOnce() -> PyResult<T>,
+    ) -> PyResult<(CallbackRoots, Option<Py<CallbackHolder>>)> {
         let layout = component::layout_root(py, element)?;
         let mut pins = Vec::new();
-        self.subtree(py, element, &mut pins)?;
+        Self::subtree(py, element, &mut pins, index)?;
         Ok((pins, layout))
     }
 
-    fn subtree(&self, py: Python<'_>, element: &Element, pins: &mut CallbackRoots) -> PyResult<()> {
+    fn subtree<T: Borrow<Self>>(
+        py: Python<'_>,
+        element: &Element,
+        pins: &mut CallbackRoots,
+        index: impl FnOnce() -> PyResult<T>,
+    ) -> PyResult<()> {
         let mut pending = Vec::new();
+        let index = std::cell::LazyCell::new(index);
+        let sources = || -> PyResult<&Self> {
+            index
+                .as_ref()
+                .map(Borrow::borrow)
+                .map_err(|e| e.clone_ref(py))
+        };
         let mut node = element;
         loop {
-            self.data_roots(py, node, pins)?;
+            let bindings = node.binding_colors();
+            if !matches!(bindings, (None, None)) {
+                sources()?.bindings(py, bindings, pins)?;
+            }
+            match node.kind() {
+                ElementKind::Custom { callback, .. } => {
+                    sources()?.pin(py, &ElementCallback::Build(callback.clone()), pins)?;
+                }
+                ElementKind::PixelImage {
+                    pixels:
+                        PixelData::Scalar {
+                            color_scale: Some(scale),
+                            ..
+                        },
+                } => {
+                    sources()?.normalization(py, scale.get_normalization(), pins)?;
+                }
+                ElementKind::PixelImage {
+                    pixels: PixelData::Components { scale, .. },
+                } => {
+                    sources()?.components(py, scale, pins)?;
+                }
+                _ => {}
+            }
             if let Some(children) = node.get_elements() {
                 pending
                     .try_reserve(children.len())
