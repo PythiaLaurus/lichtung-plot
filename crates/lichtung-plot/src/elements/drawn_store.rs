@@ -420,6 +420,46 @@ pub(crate) type MemberSpanParts = (
     Option<Arc<[HiddenMember]>>,
 );
 
+/// Original row identifiers occupy the full usize range. Keep the usual
+/// all-present batch at one word per point, including usize::MAX.
+#[derive(Debug, Clone)]
+pub(crate) enum ScatterRows {
+    Dense(Box<[usize]>),
+    Mixed(Box<[Option<usize>]>),
+}
+
+impl ScatterRows {
+    fn capture(meta: &[ScatterPointMeta]) -> Result<Option<Self>> {
+        use crate::data::source::collect_source;
+        if !meta.iter().any(|m| m.row_id.is_some()) {
+            return Ok(None);
+        }
+        let rows = if meta.iter().all(|m| m.row_id.is_some()) {
+            let ids = collect_source(meta.iter().map(|m| Ok(m.row_id.expect("dense row ids"))))?;
+            Self::Dense(ids.into_boxed_slice())
+        } else {
+            let ids = collect_source(meta.iter().map(|m| Ok(m.row_id)))?;
+            Self::Mixed(ids.into_boxed_slice())
+        };
+        Ok(Some(rows))
+    }
+
+    fn at(&self, index: usize) -> Option<usize> {
+        match self {
+            Self::Dense(ids) => Some(ids[index]),
+            Self::Mixed(ids) => ids[index],
+        }
+    }
+
+    fn present(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let n = match self {
+            Self::Dense(ids) => ids.len(),
+            Self::Mixed(ids) => ids.len(),
+        };
+        (0..n).filter_map(|i| Some((i, self.at(i)?)))
+    }
+}
+
 /// Compact already-projected scatter batch retaining pixel centers and compact index arrays
 /// without allocating `Path2D` or `svg_d: String` during ordinary `Output` renders.
 #[derive(Debug, Clone)]
@@ -432,8 +472,7 @@ pub(crate) struct CompactScatterBatch {
     pub(crate) points: Arc<[Point2D]>,
     /// `u32::MAX` denotes absent `row_slot`.
     pub(crate) row_slots: Option<Box<[u32]>>,
-    /// `usize::MAX` denotes absent `row_id`.
-    pub(crate) row_ids: Option<Box<[usize]>>,
+    pub(crate) row_ids: Option<ScatterRows>,
     /// `u32::MAX` denotes absent `group_key` (indexes into `group_palette`).
     pub(crate) group_ids: Option<Box<[u32]>>,
     /// `u32::MAX` denotes absent `member_key` (indexes into `member_palette`).
@@ -448,11 +487,7 @@ impl CompactScatterBatch {
                 .filter(|&id| id != u32::MAX)
         };
         let row_slot = read(&self.row_slots);
-        let row_id = self
-            .row_ids
-            .as_ref()
-            .map(|ids| ids[index])
-            .filter(|&id| id != usize::MAX);
+        let row_id = self.row_ids.as_ref().and_then(|ids| ids.at(index));
         let group_id = read(&self.group_ids);
         let member_id = read(&self.member_ids);
         (row_slot.is_some() || row_id.is_some() || group_id.is_some() || member_id.is_some())
@@ -466,10 +501,6 @@ impl CompactScatterBatch {
             })
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "fallibly allocates and interns points, row slots, row ids, groups, and members in one pass"
-    )]
     pub(crate) fn try_from_tagged(
         scope: Option<u32>,
         style: PointStyle,
@@ -486,7 +517,6 @@ impl CompactScatterBatch {
 
         let aligned = meta.len() == n;
         let has_slots = aligned && meta.iter().any(|m| m.row_slot.is_some());
-        let has_ids = aligned && meta.iter().any(|m| m.row_id.is_some());
         let has_groups = aligned && meta.iter().any(|m| m.group_key.is_some());
         let has_members = aligned && meta.iter().any(|m| m.member_key.is_some());
 
@@ -519,26 +549,8 @@ impl CompactScatterBatch {
             None
         };
 
-        let row_ids = if has_ids {
-            let mut v = Vec::new();
-            v.try_reserve_exact(n)
-                .map_err(|_| Error::Render("unable to allocate scatter row_id index".into()))?;
-            for (idx, m) in meta.iter().enumerate() {
-                if idx % 4096 == 0 {
-                    crate::operation::checkpoint()?;
-                }
-                let id = match m.row_id {
-                    Some(id) if id != usize::MAX => id,
-                    Some(_) => {
-                        return Err(Error::Render(
-                            "scatter row_id exceeded sentinel capacity".into(),
-                        ))
-                    }
-                    None => usize::MAX,
-                };
-                v.push(id);
-            }
-            Some(v.into_boxed_slice())
+        let row_ids = if aligned {
+            ScatterRows::capture(meta)?
         } else {
             None
         };
@@ -702,11 +714,9 @@ impl IndexedDrawnOps {
             }
             for (b_idx, batch) in self.scatter_batches.iter().enumerate() {
                 if let (Some(ids), Ok(bi)) = (&batch.row_ids, u32::try_from(b_idx)) {
-                    for (p_idx, &id) in ids.iter().enumerate() {
-                        if id != usize::MAX {
-                            if let Ok(pi) = u32::try_from(p_idx) {
-                                acc.entry(id).or_default().push((true, bi, pi));
-                            }
+                    for (p_idx, id) in ids.present() {
+                        if let Ok(pi) = u32::try_from(p_idx) {
+                            acc.entry(id).or_default().push((true, bi, pi));
                         }
                     }
                 }
@@ -793,9 +803,11 @@ impl IndexedDrawnOps {
                 if self.member_spans.iter().any(|s| s.row_id == Some(*target)) {
                     return true;
                 }
-                self.scatter_batches
-                    .iter()
-                    .any(|b| b.row_ids.as_ref().is_some_and(|ids| ids.contains(target)))
+                self.scatter_batches.iter().any(|b| {
+                    b.row_ids
+                        .as_ref()
+                        .is_some_and(|ids| ids.present().any(|(_, id)| id == *target))
+                })
             }
             ElementSelection::RowSlot(target) => {
                 let Ok(t32) = u32::try_from(*target) else {
@@ -1359,7 +1371,8 @@ mod tests {
             let x: Vec<f64> = (0..n).map(|i| i as f64).collect();
             #[expect(clippy::cast_precision_loss, reason = "small modulo value")]
             let y: Vec<f64> = (0..n).map(|i| (i % 13) as f64).collect();
-            let rows: Vec<usize> = (10_000..10_000 + n).collect();
+            let mut rows: Vec<usize> = (10_000..10_000 + n).collect();
+            rows[n / 2] = usize::MAX;
             let plot = Plot::scatter(NumericValues::new("x", x), NumericValues::new("y", y))
                 .source_rows(SourceRows::new(rows.clone()).expect("sr"))
                 .size(1200, 800);
