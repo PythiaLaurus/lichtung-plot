@@ -272,7 +272,9 @@ never retained or re-invoked by frozen `Output` or `PickFrame`. A responsive
 group can directly contain another responsive group. Put a label directly in
 the layout to let it wrap, or group it with an icon in an ordinary group to
 keep their positions fixed. An ordinary group cannot host a responsive layout
-on a descendant. `PathText` children, Plot layers/overlays, `LegendSymbol.build`
+on a descendant. A path label on its own `Path2D` with `transform="local"`
+moves as a fixed drawing in a responsive group or on a Plot rail.
+Plot layers/overlays, `LegendSymbol.build`
 and recipes do not support responsive layouts.
 
 `with Theme.context(theme): ...` sets the default for new figures in that

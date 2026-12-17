@@ -109,7 +109,9 @@ Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与�
 
 `Element.group(children).layout(layout)` 可为 Canvas 网格、分割或自由板中的独立局部组合，也可为作为 Plot 组件边轨附加的根 `Element.group` 附加响应组件布局：既可使用内置 `layout.BadgeLayout()`，也可传入任意满足 `layout.ComponentLayout` 类型 `Protocol` 的用户自定义实现。`intrinsic(ctx)` 通过 `ctx.child(i)` 读取子项并返回 `layout.Requirements(hard, preferred, width_dependent)`；`measure(ctx, constraints)` 接收 `layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`，通过 `ctx.child(i)`、`measure_child(i, constraints)`、`place(i, (x, y))`、`finish(size, placements)` 或 `miss`／`miss_child` 返回原生 `layout.ComponentPlan`（保留 `size`、`baseline`、`ink`、`clips`）或带真实地址的 `layout.ComponentFitMiss`。`ctx.check_size(size)` 可在消费放置项前检查尺寸约束。
 上下文仅在当前同步调用与所属线程有效；过期上下文、跨宿主或跨轮次的计划与 placement 会明确拒绝，原始 Python 异常原样传播，复制与替换各自释放回调根，冻结后的 `Output`／`PickFrame` 不保活也不重跑布局。
-响应组可直接嵌套响应组。要让文字随可用宽度换行，直接将文字交给布局。要让图标和标签保持相对位置，可先把它们放进普通组；布局按该组的视口或可见墨迹框整体摆放。普通组内不能再嵌入响应组。`PathText` 子件、Plot 图层／叠加、`LegendSymbol.build` 与配方不支持响应布局。
+响应组可直接嵌套响应组。要让文字随可用宽度换行，直接将文字交给布局。要让图标和标签保持相对位置，可先把它们放进普通组；布局按该组的视口或可见墨迹框整体摆放。
+沿曲线排字时，用 `Element.pathtext(path, "北", transform="local")` 指定一条独立的 `Path2D`。换行时曲线和字形一起移动，也可以把这类标签直接放在 Plot 边轨上。
+普通组内不能再嵌入响应组。Plot 图层／叠加、`LegendSymbol.build` 与配方不支持响应布局。
 
 `coordinates.Ticks.major(axis)` 与 `Ticks.minor(axis)` 捕获可单独放入 Canvas
 面板的主／次刻度带（可用 `show_labels(bool)` 控制标签）。

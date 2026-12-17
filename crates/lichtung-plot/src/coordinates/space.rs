@@ -647,11 +647,19 @@ impl Transform2D {
 /// Host category key-to-axis-coordinate entry (`original key -> host tick/cell center`).
 pub(crate) type HostCategoryMap = [(crate::data::RawKey, f64)];
 
-/// An ordinary local group is one fixed child of a responsive layout. Record
-/// its text at intrinsic measurement and replay by mounted leaf, irrespective
-/// of which children the parent actually places.
-pub(crate) type FixedGroupText =
-    std::collections::HashMap<crate::data::InstanceId, crate::layout::ResolvedTextPlan>;
+/// Fixed drawings keep the selected plans by leaf, independent of which
+/// children the parent actually places. Path glyphs and stations are relative
+/// to one pivot, so retain that command (including a suppressed result).
+pub(crate) enum FixedText {
+    Label(crate::layout::ResolvedTextPlan),
+    Path {
+        placed: Option<Box<crate::render::backend::PlacedText>>,
+        height: f64,
+        size: f64,
+    },
+}
+
+pub(crate) type FixedGroupText = std::collections::HashMap<crate::data::InstanceId, FixedText>;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ComponentText<'a> {

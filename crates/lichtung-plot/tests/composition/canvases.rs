@@ -1479,6 +1479,63 @@ fn responsive_layout_moves_a_fixed_group_without_reflowing_its_labels() -> licht
 }
 
 #[test]
+fn local_path_label_keeps_its_curve_when_the_layout_wraps() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::Transform2D,
+        elements::{ElementRole, Path2D},
+        layout::{BadgeLayout, Rect},
+        text::PathAlign,
+    };
+    let curve = Path2D::new()
+        .move_to(0., 36.)?
+        .quad_to(60., 12., 120., 36.)?;
+    let label = Element::pathtext(curve, "Arch")
+        .align(PathAlign::Center)
+        .bend(true);
+    let top = ComponentOptions::side(AxisSide::Top);
+    // An implicit, host-dependent guide is not a local drawing.
+    assert!(rail_plot()
+        .component_with(Element::from(label.clone()), top)
+        .is_err());
+    let local = Element::from(label.transform(Transform2D::local()));
+    let rail = rail_plot()
+        .component_with(local.clone(), top)?
+        .render_for_picking()?;
+    let id = rail
+        .elements()
+        .iter()
+        .find(|e| e.role() == ElementRole::PathText)
+        .unwrap()
+        .reference()
+        .unwrap();
+    let measured = rail.output().text_metrics(id)?;
+    let path = measured.path().unwrap();
+    assert!(path.length() > 120. && !path.units().is_empty());
+    let badge = Element::group([red(0., 0.)?, local.viewport(Rect::new(0., 0., 120., 48.)?)])
+        .layout(BadgeLayout)?;
+    let page = grid_panel(badge, flat_theme()?)?;
+    let wide = page.clone().width(136).render_for_picking()?;
+    let narrow = page.width(120).render()?;
+    let id = wide
+        .elements()
+        .iter()
+        .find(|e| e.role() == ElementRole::PathText)
+        .unwrap()
+        .reference()
+        .unwrap();
+    let a = wide.output().text_metrics(id)?;
+    let b = narrow.text_metrics(id)?;
+    let a = a.path().unwrap();
+    let b = b.path().unwrap();
+    assert_eq!(a.interval(), path.interval());
+    assert_eq!(a.interval(), b.interval());
+    for ((x, y), (u, v)) in a.page_samples().into_iter().zip(b.page_samples()) {
+        assert!((x - u - 16.).abs() < 0.001 && (v - y - 12.).abs() < 0.001);
+    }
+    Ok(())
+}
+
+#[test]
 fn responsive_nested_group_wraps_and_reports_real_miss_chain() -> lichtung_plot::Result<()> {
     use super::assets::sample;
     use lichtung_plot::{

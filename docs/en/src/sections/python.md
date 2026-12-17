@@ -158,7 +158,10 @@ layout. A responsive group can directly contain other responsive groups.
 Place a text child directly in the layout to let it wrap. To keep an icon
 and its labels together, put them in an ordinary group: the layout moves
 that drawing as a unit, using its viewport or its visible ink bounds.
-An ordinary group cannot contain a responsive group. `PathText` children,
+For a label on a curve, use `Element.pathtext(path, "North", transform="local")`
+with a `Path2D`. The layout moves the curve and its glyphs together, even
+when the label moves to the next row. You can also place it on a Plot rail.
+An ordinary group cannot contain a responsive group.
 Plot layers/overlays, `LegendSymbol.build` and recipes do not support
 responsive layouts.
 

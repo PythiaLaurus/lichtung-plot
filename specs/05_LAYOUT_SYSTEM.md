@@ -2868,10 +2868,16 @@ viewport, or otherwise its clipped ink, determines the space it requests.
 Its text leaves retain their own measured lines and relative positions as the
 parent moves the group. Layout offsets are expressed in the parent frame;
 the child's local transform acts on its contents, not on those offsets.
-A direct text child can instead reflow to the width
-assigned by the parent. Declarations are immutable and unchanged by measurement.
+A direct text child can instead reflow to the width assigned by the parent.
+A path label with its own `Path2D` and an explicit local transform is a
+fixed drawing, whether placed directly or inside an ordinary group. Reuse
+its measured glyphs, curve samples and occupied stations at the selected
+offset. Do not retrace the curve or wrap its text at the new width.
+Host-dependent carriers, visible-only selection, group repetition and
+carrier gaps require a scientific host. Declarations are immutable and
+unchanged by measurement.
 Plot layers, overlays, markers and other old paths, marginal tracks, portable
-recipes, `PathText` children and responsive groups inside ordinary non-layout
+recipes and responsive groups inside ordinary non-layout
 groups reject this declaration explicitly rather than treating it as an
 ordinary group.
 
@@ -4264,7 +4270,8 @@ Deleting a float releases its own target dependencies.
 the side option, while passing an `Element` without an explicit side rejects
 with a diagnostic directing the caller to `component_with`. Supported rail
 elements are local static geometry, real `Element::text` declarations
-(including top-level text, distinct from the bare `Text` type), groups, and
+(including top-level text, distinct from the bare `Text` type), standalone
+local path labels, groups, and
 recursive `Element::group.layout` responsive groups at any nesting depth;
 validation is iterative rather than call-stack recursive. `Plot::component_with`
 also accepts owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and
@@ -4276,8 +4283,8 @@ fill rules and styles, actual measured size, picking, generated rail identity
 and view reattachment. Geometry has no inherent side, so `Plot::component`
 rejects a bare geometry argument with the same missing-side diagnostic; the
 ndarray and Polars adapters accept owned or borrowed geometries through their
-existing forwarding. Images, markers,
-path text, custom callbacks, frozen fragments and faceted target plots are
+existing forwarding. Image elements, markers, host-dependent path labels,
+custom callbacks, frozen elements and faceted target plots are
 rejected explicitly. Nested scientific Canvas boards (including ordinary
 nested plot panels, not faceted plots) are supported without an added rail
 depth limit. Portable recipe capture (Full, Style, and Canvas Layout scopes)

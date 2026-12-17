@@ -4,7 +4,7 @@ use super::{
     authored_row_meta, axis_coord, axis_value_present, is_text_template, AuthoredLayer, DrawOp,
     Element, ElementKind, FrameContext, MemberOverrides, Transform2D,
 };
-use crate::coordinates::space::ComponentText;
+use crate::coordinates::space::{ComponentText, FixedGroupText, FixedText};
 use crate::elements::{
     drawn::DrawnEntry,
     drawn_store::{HiddenMember, MemberSpanRecorder, ScatterPointMeta},
@@ -218,10 +218,14 @@ fn measure(
     }
     let plan = match frame.component_text {
         Some(ComponentText::Leaf(plan)) => plan.without_analysis(),
-        Some(ComponentText::Replay(plans)) => plans
-            .get(&el.id)
-            .ok_or_else(|| crate::Error::Render("missing measured local group text".into()))?
-            .without_analysis(),
+        Some(ComponentText::Replay(plans)) => {
+            let Some(FixedText::Label(plan)) = plans.get(&el.id) else {
+                return Err(crate::Error::Render(
+                    "missing measured local group text".into(),
+                ));
+            };
+            plan.without_analysis()
+        }
         pass => {
             let alignment = alignment(el, appearance);
             let width = frame.figure_width.max(200.);
@@ -240,11 +244,7 @@ fn measure(
             ))
             .map_err(fit::PlanError::into_error)?;
             if let Some(ComponentText::Measure(plans)) = pass {
-                let mut plans = plans.borrow_mut();
-                plans.try_reserve(1).map_err(|e| {
-                    crate::Error::Render(format!("local group text plan allocation: {e}").into())
-                })?;
-                plans.insert(el.id.clone(), plan.without_analysis());
+                remember(plans, el, FixedText::Label(plan.without_analysis()))?;
             }
             plan
         }
@@ -257,6 +257,67 @@ fn measure(
         placement,
         plan: plan.without_analysis(),
     }))
+}
+
+fn remember(
+    plans: &std::cell::RefCell<FixedGroupText>,
+    el: &Element,
+    plan: FixedText,
+) -> Result<()> {
+    let mut plans = plans.borrow_mut();
+    plans.try_reserve(1).map_err(|e| {
+        crate::Error::Render(format!("local group text plan allocation: {e}").into())
+    })?;
+    plans.insert(el.id.clone(), plan);
+    Ok(())
+}
+
+// The intrinsic pass uses a bottom-up backend frame. Moving a fixed path
+// into its final top-down CSS box only changes the pivot and paint region.
+fn replay_path(
+    plans: &FixedGroupText,
+    el: &Element,
+    frame: &FrameContext<'_>,
+) -> Result<(Option<PlacedText>, f64)> {
+    let Some(FixedText::Path {
+        placed,
+        height,
+        size,
+    }) = plans.get(&el.id)
+    else {
+        return Err(crate::Error::Render(
+            "missing measured local path text".into(),
+        ));
+    };
+    let (dx, dy) = frame.local_shift;
+    let shifted = placed
+        .as_ref()
+        .map(|p| p.shifted(dx, frame.figure_height - height - dy));
+
+    Ok((shifted, *size))
+}
+
+fn path_recorder<'a>(
+    el: &'a Element,
+    frame: &'a FrameContext<'_>,
+    mut recorder: Option<&'a mut MemberSpanRecorder>,
+    ops: &'a mut Vec<DrawOp>,
+) -> impl FnMut(Option<&crate::data::GroupKey>, Option<PlacedText>, f64) -> Result<()> + 'a {
+    move |key: Option<&crate::data::GroupKey>, placed: Option<PlacedText>, size| {
+        if let Some(ComponentText::Measure(plans)) = frame.component_text {
+            remember(
+                plans,
+                el,
+                FixedText::Path {
+                    placed: placed.clone().map(Box::new),
+                    height: frame.figure_height,
+                    size,
+                },
+            )?;
+        }
+        let meta = key.cloned().map(ScatterPointMeta::group);
+        append(ops, recorder.as_deref_mut(), meta, placed, size)
+    }
 }
 
 fn append(
@@ -310,10 +371,11 @@ pub(super) fn emit(
 ) -> Result<()> {
     let appearance = text.appearance(&request.typography.axes.tick_label);
     if let ElementKind::PathText { guide, .. } = &el.kind {
-        let record = |key: Option<&crate::data::GroupKey>, placed, size| {
-            let meta = key.cloned().map(ScatterPointMeta::group);
-            append(ops, recorder.as_deref_mut(), meta, placed, size)
-        };
+        if let Some(ComponentText::Replay(plans)) = frame.component_text {
+            let (shifted, size) = replay_path(plans, el, frame)?;
+            return append(ops, recorder, None, shifted, size);
+        }
+        let record = path_recorder(el, frame, recorder, ops);
         return super::path_text::emit(
             el, guide, layer, mask, scales, transform, frame, request, scope, record,
         )
