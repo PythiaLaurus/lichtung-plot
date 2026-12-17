@@ -1,7 +1,10 @@
 //! Semantic paint batches captured before serialization.
 
 use super::{InkExtent, PanelPath, Rect};
+use crate::data::source::reserve_source;
 use crate::elements::LayerSlot;
+use crate::{Error, Result};
+use std::collections::HashMap;
 
 /// Semantic role of an actual closed drawing batch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -141,17 +144,19 @@ pub struct BoundaryRef {
 }
 
 impl BoundaryRef {
-    pub(crate) fn between(behind: Option<&PaintBatch>, ahead: Option<&PaintBatch>) -> Self {
-        // All currently exposed gaps close their layer and clip scopes in the
-        // actual root. Neither neighboring batch lends its local clip.
-        Self {
-            owner: PanelPath::root(),
+    fn between(behind: Option<&PaintBatch>, ahead: Option<&PaintBatch>) -> Result<Self> {
+        let owner = match (behind, ahead) {
+            (Some(left), Some(right)) => left.owner().common_ancestor(right.owner())?,
+            _ => PanelPath::root(),
+        };
+        Ok(Self {
+            owner,
             behind: behind.map(|batch| batch.reference.clone()),
             ahead: ahead.map(|batch| batch.reference.clone()),
-        }
+        })
     }
 
-    /// Common closed paint scope of the adjacent batches.
+    /// Deepest common panel path, or the root at either end of the program.
     pub fn owner(&self) -> &PanelPath {
         &self.owner
     }
@@ -165,4 +170,106 @@ impl BoundaryRef {
     pub fn ahead(&self) -> Option<&PaintBatchRef> {
         self.ahead.as_ref()
     }
+}
+
+/// Physical cut and effective non-root clip, resolved only on the receiving
+/// scene. Neither offsets nor geometry are part of the portable reference.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PaintCut {
+    pub(crate) buffer: usize,
+    pub(crate) offset: usize,
+    pub(crate) clip: Option<Rect>,
+}
+
+#[derive(Default, PartialEq)]
+pub(super) struct PaintBoundaries {
+    pub(super) references: Vec<BoundaryRef>,
+    cuts: Vec<PaintCut>,
+}
+
+impl PaintBoundaries {
+    pub(super) fn capture(
+        batches: &[PaintBatch],
+        mounts: &HashMap<PanelPath, Rect>,
+    ) -> Result<Self> {
+        let mut counts = HashMap::new();
+        counts.try_reserve(batches.len()).map_err(|error| {
+            Error::Render(format!("paint identity reservation: {error}").into())
+        })?;
+        for batch in batches {
+            *counts.entry(batch.reference()).or_insert(0usize) += 1;
+        }
+        let mut gaps = Self::default();
+        if batches.is_empty() {
+            return Ok(gaps);
+        }
+        let capacity = batches
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| Error::Render("paint boundary count overflow".into()))?;
+        reserve_source(&mut gaps.references, capacity)?;
+        reserve_source(&mut gaps.cuts, capacity)?;
+        for index in 0..=batches.len() {
+            crate::operation::check()?;
+            let (before, after) = batches.split_at(index);
+            let behind = before.last();
+            let ahead = after.first();
+            if [behind, ahead]
+                .into_iter()
+                .flatten()
+                .any(|batch| counts.get(batch.reference()) != Some(&1))
+            {
+                continue;
+            }
+
+            let reference = BoundaryRef::between(behind, ahead)?;
+            let clip = mount_clip(reference.owner(), mounts)?;
+            let (buffer, offset) = if let Some(batch) = ahead {
+                (batch.buffer, batch.range.start)
+            } else {
+                let batch = behind.expect("nonempty paint program");
+                (batch.buffer, batch.range.end)
+            };
+            gaps.references.push(reference);
+            gaps.cuts.push(PaintCut {
+                buffer,
+                offset,
+                clip,
+            });
+        }
+        Ok(gaps)
+    }
+
+    pub(super) fn resolve(&self, boundary: &BoundaryRef) -> Result<PaintCut> {
+        self.references
+            .iter()
+            .zip(&self.cuts)
+            .find_map(|(reference, cut)| (reference == boundary).then_some(*cut))
+            .ok_or_else(|| {
+                Error::Data(
+                    format!(
+                    "paint boundary at {:?} does not identify a unique adjacent pair in the base",
+                    boundary.owner()
+                )
+                    .into(),
+                )
+            })
+    }
+}
+
+// The serializer closes every batch. Restore only the enclosing mounts,
+// never either batch's scientific or local clips.
+fn mount_clip(owner: &PanelPath, mounts: &HashMap<PanelPath, Rect>) -> Result<Option<Rect>> {
+    let steps = owner.steps();
+    let mut clips = (1..=steps.len()).filter_map(|depth| mounts.get(&steps[..depth]).copied());
+    let Some(first) = clips.next() else {
+        return Ok(None);
+    };
+    clips
+        .try_fold(first, |outer, rect| {
+            outer
+                .intersection(rect)
+                .ok_or_else(|| Error::Render("painted batch has disjoint ancestor clips".into()))
+        })
+        .map(Some)
 }

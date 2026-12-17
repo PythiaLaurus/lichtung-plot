@@ -55,6 +55,33 @@ pub(crate) enum CanonicalSvgPaint {
     },
 }
 
+impl CanonicalSvgPaint {
+    pub(crate) fn visible(&self) -> bool {
+        match self {
+            Self::Solid(c) => c.get_alpha() > 0.,
+            Self::Linear { stops, .. } | Self::Radial { stops, .. } => {
+                stops.iter().any(|s| s.color().get_alpha() > 0.)
+            }
+            Self::Hatch {
+                color, background, ..
+            } => color.get_alpha() > 0. || background.is_some_and(|c| c.get_alpha() > 0.),
+            Self::Tile { .. } => true,
+        }
+    }
+
+    /// Whether positive alpha extends across the entire painted geometry.
+    pub(crate) fn covers_shape(&self) -> bool {
+        match self {
+            Self::Solid(c) => c.get_alpha() > 0.,
+            Self::Linear { stops, .. } | Self::Radial { stops, .. } => {
+                stops.iter().all(|s| s.color().get_alpha() > 0.)
+            }
+            Self::Hatch { background, .. } => background.is_some_and(|c| c.get_alpha() > 0.),
+            Self::Tile { .. } => false,
+        }
+    }
+}
+
 /// Resolved top-down SVG stroke operand.
 #[derive(Debug, Clone)]
 pub(crate) struct CanonicalSvgStroke {

@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+use super::paint::{PaintBoundaries, PaintCut};
 use crate::layout::{
     BoundaryRef, PaintBatch, PaintRole, PanelPath, PanelSlot, PanelStep, PixelRect,
 };
@@ -1171,7 +1172,7 @@ pub struct LayoutReport {
     named_free_panels: std::sync::Arc<[(std::sync::Arc<str>, usize)]>,
     canvas_levels: std::sync::Arc<[FrozenCanvasLevelInfo]>,
     paint_order: std::sync::Arc<[PaintBatch]>,
-    boundaries: std::sync::Arc<[BoundaryRef]>,
+    boundaries: Arc<PaintBoundaries>,
     index: Arc<LayoutReportIndex>,
 }
 
@@ -1222,7 +1223,7 @@ impl std::fmt::Debug for LayoutReport {
             .field("named_free_panels", &self.named_free_panels)
             .field("canvas_levels", &self.canvas_levels)
             .field("paint_order", &self.paint_order)
-            .field("boundaries", &self.boundaries)
+            .field("boundaries", &self.boundaries())
             .finish()
     }
 }
@@ -1244,7 +1245,7 @@ impl LayoutReport {
             named_free_panels: std::sync::Arc::from([]),
             canvas_levels: std::sync::Arc::from([]),
             paint_order: std::sync::Arc::from([]),
-            boundaries: std::sync::Arc::from([]),
+            boundaries: Arc::default(),
             index: Arc::default(),
         }
     }
@@ -1355,7 +1356,11 @@ impl LayoutReport {
 
     /// Stable adjacent gaps in the actual closed native paint scope.
     pub fn boundaries(&self) -> &[BoundaryRef] {
-        &self.boundaries
+        &self.boundaries.references
+    }
+
+    pub(crate) fn resolve_boundary(&self, boundary: &BoundaryRef) -> Result<PaintCut> {
+        self.boundaries.resolve(boundary)
     }
 
     /// Attach final guide frames without rebuilding the accepted scientific
@@ -1399,7 +1404,11 @@ impl LayoutReport {
         Ok(())
     }
 
-    pub(crate) fn accept_paint(&mut self, mut batches: Vec<PaintBatch>) -> Result<()> {
+    pub(crate) fn accept_paint(
+        &mut self,
+        mut batches: Vec<PaintBatch>,
+        mounts: &HashMap<PanelPath, Rect>,
+    ) -> Result<()> {
         self.index = Arc::default();
         batches.sort_by_key(|batch| (batch.buffer, batch.range.start));
         for pair in batches.windows(2) {
@@ -1407,28 +1416,7 @@ impl LayoutReport {
                 return Err(Error::Render("native paint batches overlap".into()));
             }
         }
-        let mut counts = std::collections::HashMap::new();
-        counts.try_reserve(batches.len()).map_err(|error| {
-            Error::Render(format!("paint identity reservation: {error}").into())
-        })?;
-        for batch in &batches {
-            *counts.entry(batch.reference()).or_insert(0usize) += 1;
-        }
-        let unique = |batch: &PaintBatch| counts.get(batch.reference()) == Some(&1);
-        let mut boundaries = Vec::new();
-        crate::data::source::reserve_source(&mut boundaries, batches.len().saturating_add(1))?;
-        if let Some(first) = batches.first().filter(|batch| unique(batch)) {
-            boundaries.push(BoundaryRef::between(None, Some(first)));
-        }
-        for pair in batches.windows(2) {
-            if unique(&pair[0]) && unique(&pair[1]) {
-                boundaries.push(BoundaryRef::between(Some(&pair[0]), Some(&pair[1])));
-            }
-        }
-        if let Some(last) = batches.last().filter(|batch| unique(batch)) {
-            boundaries.push(BoundaryRef::between(Some(last), None));
-        }
-        drop(counts);
+        let boundaries = PaintBoundaries::capture(&batches, mounts)?;
         let mut owners = std::collections::HashMap::new();
         for (index, batch) in batches.iter().enumerate() {
             let steps = batch.owner().steps();

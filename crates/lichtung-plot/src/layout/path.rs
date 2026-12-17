@@ -48,6 +48,12 @@ impl PanelStep {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct PanelPath(Vec<PanelStep>);
 
+impl std::borrow::Borrow<[PanelStep]> for PanelPath {
+    fn borrow(&self) -> &[PanelStep] {
+        self.steps()
+    }
+}
+
 impl PanelPath {
     /// The root of this configuration.
     pub const fn root() -> Self {
@@ -118,6 +124,11 @@ impl PanelPath {
 
     pub(crate) fn steps(&self) -> &[PanelStep] {
         &self.0
+    }
+
+    pub(crate) fn common_ancestor(&self, other: &Self) -> crate::Result<Self> {
+        let shared = self.0.iter().zip(&other.0).take_while(|(a, b)| a == b);
+        crate::data::source::collect_source(shared.map(|(step, _)| step.try_clone())).map(Self)
     }
 
     pub(crate) fn from_steps(steps: &[PanelStep]) -> Self {

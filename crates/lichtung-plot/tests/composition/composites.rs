@@ -77,6 +77,59 @@ fn expansion_uses_actual_png_alpha_and_clipped_support() {
 }
 
 #[test]
+fn expansion_reclips_frozen_marks_instead_of_their_enclosing_box() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::LayerSlot;
+
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0.25, 0.75]),
+        NumericValues::new("y", [0.5, 0.5]),
+    )
+    .x_limits(0., 1.)
+    .y_limits(0., 1.)
+    .size(400, 300)
+    .point_alpha(1.)?;
+    let marks = plot
+        .render()?
+        .drawn_element(&plot.element_ref(LayerSlot::Primary)?)?;
+    let base = image(40, 30, [255; 4]);
+    let result = base.compose_with_options(
+        [
+            Placement::at(&marks, (-20.25, -10.5))?.size(32., 8.),
+            // The centered crop sees only the gap between the two points.
+            Placement::boxed(&marks, (-60., -50., 2., 2.))?.fit(ObjectFit::None),
+        ],
+        ComposeOptions {
+            expand_canvas: true,
+        },
+    )?;
+    assert_eq!(result.base_origin_in_output(), (20.25, 10.5));
+    assert_eq!((result.width(), result.height()), (60.25, 40.5));
+    Ok(())
+}
+
+#[test]
+fn expansion_ignores_transparent_paint_and_viewport_margins() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::Path2D, layout::Rect, Color, Element};
+
+    let patch = Element::group([
+        Element::image_asset(image(30, 20, [0; 4])).offset(10., 20.)?,
+        Element::path(Path2D::rect(18.25, 23.5, 8., 4.)?)
+            .fill_paint(Color::rgb(255, 0, 0))
+            .no_stroke(),
+    ])
+    .opacity(0.5)?
+    .viewport(Rect::new(10., 20., 30., 20.)?);
+    let result = image(40, 30, [255; 4]).compose_with_options(
+        [Placement::at(patch, (-20., -10.))?],
+        ComposeOptions {
+            expand_canvas: true,
+        },
+    )?;
+    assert_eq!(result.base_origin_in_output(), (11.75, 6.5));
+    Ok(())
+}
+
+#[test]
 fn actual_native_boundary_orders_insertions_without_inheriting_the_scientific_clip(
 ) -> lichtung_plot::Result<()> {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -137,6 +190,89 @@ fn actual_native_boundary_orders_insertions_without_inheriting_the_scientific_cl
     );
     assert_eq!(sample(&raster, 2., 2.), [0, 0, 255, 255]);
     assert_eq!(calls.load(Ordering::Relaxed), prepared);
+    Ok(())
+}
+
+#[test]
+fn nested_boundaries_restore_only_the_common_mounts() -> lichtung_plot::Result<()> {
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    );
+    let inner = Canvas::grid(1, 1)?.panel(0, 0, &plot)?;
+    let child = Canvas::grid(1, 3)?
+        .panel(0, 0, plot)?
+        .reserve(0, 1, (60., 40.))?
+        .panel(0, 2, inner)?;
+    let base = Canvas::grid(1, 2)?
+        .size(1200, 400)
+        .panel(0, 0, child)?
+        .render()?;
+    let report = base.layout_report()?;
+    let child = PanelPath::from((0, 0));
+    let inner = child.clone().panel(0, 2);
+    let plot = inner.clone().panel(0, 0);
+    let gaps = report.boundaries();
+    let before = |owner: &PanelPath, role| {
+        gaps.iter()
+            .find(|gap| {
+                gap.ahead()
+                    .is_some_and(|batch| batch.owner() == owner && batch.role() == role)
+            })
+            .expect("closed gap before the requested batch")
+    };
+    let cross = before(&inner, PaintRole::PanelSurface);
+    let local = before(&plot, PaintRole::Primary);
+    let left = child.clone().panel(0, 0);
+    assert_eq!(cross.behind().unwrap().owner(), &left);
+    assert_eq!(local.behind().unwrap().role(), PaintRole::Grid);
+    assert_eq!(cross.owner(), &child);
+    assert_eq!(local.owner(), &plot);
+    let first = gaps.first().unwrap();
+    let last = gaps.last().unwrap();
+    assert!(first.owner().is_root() && first.behind().is_none());
+    assert!(last.owner().is_root() && last.ahead().is_none());
+
+    let blue = [0, 0, 255, 255];
+    let green = [0, 255, 0, 255];
+    let flood = |color| {
+        Placement::boxed(image(1, 1, color), (-40., -40., 1300., 500.))
+            .map(|item| item.fit(ObjectFit::Fill))
+    };
+    let expand = ComposeOptions {
+        expand_canvas: true,
+    };
+    let composed = base.compose_with_options(
+        [
+            flood(green)?.at_boundary(local.clone()),
+            flood(green)?.at_boundary(cross.clone()),
+        ],
+        expand,
+    )?;
+    assert_eq!(
+        (composed.width(), composed.height()),
+        (base.width(), base.height())
+    );
+    let extended = composed.compose_with_options(
+        [
+            flood(blue)?.at_boundary(cross.clone()),
+            Placement::at(image(10, 10, blue), (-10., 0.))?.at_boundary(last.clone()),
+        ],
+        expand,
+    )?;
+    assert_eq!(extended.base_origin_in_output(), (10., 0.));
+    let pixels = extended.pixels()?;
+    let left = report.rect(&RectRef::panel(left))?;
+    let right = report.rect(&RectRef::panel(&inner))?;
+    let outer = report.rect(&RectRef::panel(&child))?;
+    let y = right.top() + right.height() / 2.;
+    let between = (left.left() + left.width() + right.left()) / 2.;
+    assert_eq!(sample(&pixels, between + 10., y), blue);
+    assert!(color_near(&pixels, (right.left() + 15., y), green));
+    assert_eq!(
+        sample(&pixels, outer.left() + outer.width() + 25., y),
+        [255; 4]
+    );
     Ok(())
 }
 
