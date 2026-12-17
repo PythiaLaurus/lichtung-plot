@@ -7,6 +7,7 @@ use crate::data::InstanceId;
 use crate::elements::drawn::{
     clip_op_rect, compute_clipped_ink_bounds, compute_clipped_text_logical_bounds,
 };
+use crate::elements::ops::local::LocalIndex;
 use crate::elements::{AuthoredLayer, Element, ElementKind, ElementMount, ElementScope};
 use crate::font::canonical::OperationContext;
 use crate::layout::fit::{self, FitOutcome, FitScope};
@@ -48,6 +49,7 @@ fn check_component_stack() -> Result<()> {
 pub(crate) struct ElementPanelSource {
     pub(crate) layer: AuthoredLayer,
     pub(crate) mount: ElementMount,
+    pub(super) index: LocalIndex,
     viewport: Option<Rect>,
 }
 
@@ -197,6 +199,7 @@ impl ElementPanelSource {
         Self {
             layer,
             mount,
+            index: LocalIndex::default(),
             viewport,
         }
     }

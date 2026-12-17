@@ -2645,6 +2645,15 @@ gives every node a fresh identity, including repeated copies of one child.
 Canvas clones preserve installed identities. Replacement retires the whole
 subtree in that branch; existing frozen outputs still resolve its references.
 
+Root queries do not index descendants. The first descendant lookup may build
+a shared index linear in the actual declarations. Each edge records the parent
+birth and a sibling position, never a full path or a copy of the subtree.
+Resolution checks the live mount and ancestor births; positions only locate
+candidates. Reading all siblings at fixed depth is linear, including the
+initial index build for a flat group. Indexing, enumeration and subtree
+readback use cancellable, iterative traversal with fallible buffer growth.
+References retain neither the index nor the installed content.
+
 Pick declarations, hits, frozen text metrics and outlines, and drawn fragments
 use the same mounted identities as configuration queries. The local transform
 and clipping envelope contributes no layer declaration, scientific slot or

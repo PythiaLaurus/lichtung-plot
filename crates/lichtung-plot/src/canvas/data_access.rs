@@ -205,13 +205,14 @@ impl Canvas {
                     .owner_identity(idx)
                     .expect("resolved panel identity")
                     .clone(),
-                declaring_panel: PanelPath::from_steps(&declaring_steps),
+                declaring_panel: PanelPath::from_steps_owned(declaring_steps),
             };
             let plot = match current.placements.payload(idx) {
                 Some(Payload::Plot(plot)) => plot,
                 Some(Payload::Element(source)) if tail.is_empty() => {
                     return Ok(ResolvedPanel::Element(LocalTree {
                         root: source.root(),
+                        index: &source.index,
                         mount: source.mount,
                         owner: base,
                     }));
@@ -236,10 +237,17 @@ impl Canvas {
         if reference.root_id() != &self.placements.root_id {
             return Err(stale_ref_error(reference));
         }
-        let Ok(ResolvedPanel::Element(tree)) = self.resolve_panel_path(reference.panel()) else {
-            return Err(stale_ref_error(reference));
-        };
-        Ok(tree)
+        match self.resolve_panel_path(reference.panel()) {
+            Ok(ResolvedPanel::Element(tree))
+                if tree.owner.ancestors == *reference.ancestors()
+                    && tree.owner.placement == *reference.placement_id()
+                    && tree.owner.declaring_panel == *reference.declaring_panel() =>
+            {
+                Ok(tree)
+            }
+            Ok(_) | Err(Error::Data(_)) => Err(stale_ref_error(reference)),
+            Err(error) => Err(error),
+        }
     }
 
     fn resolve_local(&self, reference: &ElementRef) -> Result<LocalNode<'_>> {
@@ -569,7 +577,7 @@ impl Canvas {
                     "read_element() requires a declaration; call .declaration() first".into(),
                 ));
             }
-            return Ok(ElementSnapshot::Element(node.element.clone()));
+            return Ok(ElementSnapshot::Element(node.element.try_snapshot()?));
         }
         let resolved = self.resolve_plot_for_ref(reference)?;
         crate::elements::ops::read_element(
