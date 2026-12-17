@@ -749,17 +749,7 @@ impl FixedOptions {
     }
 
     pub(crate) fn admit(self, source: FixedSource) -> Result<FixedPanel> {
-        let mut panel = match source {
-            FixedSource::Image(asset) => PanelImage::from(asset),
-            FixedSource::Frozen { output, .. } => PanelImage::from(output),
-            FixedSource::Empty => PanelImage::from(crate::elements::DrawnElement::empty(
-                crate::layout::PanelPath::root(),
-                None,
-                crate::elements::ElementRole::Frozen,
-                None,
-                0.0,
-            )),
-        };
+        let mut panel = PanelImage::from_fixed(source);
         if let Some(width) = self.requested[0] {
             panel = panel.width(width);
         }

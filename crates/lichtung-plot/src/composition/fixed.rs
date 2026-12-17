@@ -147,6 +147,10 @@ impl PlotFixedSource {
 }
 
 impl FixedSource {
+    pub(crate) fn from_drawn(piece: &crate::elements::DrawnElement) -> Result<Self> {
+        Ok(piece.to_output()?.map_or(Self::Empty, Self::frozen))
+    }
+
     pub(crate) fn frozen(output: Output) -> Self {
         Self::Frozen {
             output,
@@ -191,11 +195,13 @@ impl FixedSource {
 #[derive(Debug, Clone)]
 enum PanelSource {
     Path(PathBuf),
+    Drawn(Box<crate::elements::DrawnElement>),
     Ready(FixedSource),
 }
 
 /// Placement options for an image or an already frozen native output.
-/// A path is read when the content is admitted to a Canvas.
+/// Paths are read and captured fragments materialized when the content is
+/// admitted to a Canvas, so either operation can report its original error.
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct PanelImage {
@@ -210,6 +216,14 @@ impl PanelImage {
     /// Describe this placement of a local path, image asset or frozen Output.
     pub fn new(source: impl Into<Self>) -> Self {
         source.into()
+    }
+
+    pub(super) fn from_fixed(source: FixedSource) -> Self {
+        Self::from_source(PanelSource::Ready(source))
+    }
+
+    pub(crate) fn try_from_drawn(piece: &crate::elements::DrawnElement) -> Result<Self> {
+        Ok(Self::from_fixed(FixedSource::from_drawn(piece)?))
     }
 
     fn from_source(source: PanelSource) -> Self {
@@ -269,6 +283,7 @@ impl PanelImage {
     pub(crate) fn admit(self) -> Result<FixedPanel> {
         let source = match self.source {
             PanelSource::Path(path) => FixedSource::Image(ImageAsset::read_path(&path)?),
+            PanelSource::Drawn(piece) => FixedSource::from_drawn(&piece)?,
             PanelSource::Ready(source) => source,
         };
         let intrinsic = source.intrinsics();
@@ -294,7 +309,7 @@ impl PanelImage {
 
 impl From<ImageAsset> for PanelImage {
     fn from(asset: ImageAsset) -> Self {
-        Self::from_source(PanelSource::Ready(FixedSource::Image(asset)))
+        Self::from_fixed(FixedSource::Image(asset))
     }
 }
 
@@ -306,7 +321,7 @@ impl From<&ImageAsset> for PanelImage {
 
 impl From<Output> for PanelImage {
     fn from(output: Output) -> Self {
-        Self::from_source(PanelSource::Ready(FixedSource::frozen(output)))
+        Self::from_fixed(FixedSource::frozen(output))
     }
 }
 
@@ -316,22 +331,9 @@ impl From<&Output> for PanelImage {
     }
 }
 
-impl PanelImage {
-    pub(crate) fn try_from_drawn(piece: &crate::elements::DrawnElement) -> crate::Result<Self> {
-        let source = match piece.to_output()? {
-            Some(output) => FixedSource::frozen(output),
-            None => FixedSource::Empty,
-        };
-        Ok(Self::from_source(PanelSource::Ready(source)))
-    }
-}
-
 impl From<crate::elements::DrawnElement> for PanelImage {
     fn from(piece: crate::elements::DrawnElement) -> Self {
-        match piece.to_output() {
-            Ok(Some(output)) => Self::from_source(PanelSource::Ready(FixedSource::frozen(output))),
-            _ => Self::from_source(PanelSource::Ready(FixedSource::Empty)),
-        }
+        Self::from_source(PanelSource::Drawn(Box::new(piece)))
     }
 }
 
@@ -887,5 +889,30 @@ impl PlacedContent {
         self.object
             .intersection(self.frame)
             .map_or(InkExtent::Empty, InkExtent::Bounds)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::elements::ElementQuery;
+    use crate::operation::{self, CancelToken, OperationOptions};
+    use crate::{Canvas, Element};
+
+    #[test]
+    fn cancelled_fragment_admission_does_not_turn_a_panel_image_blank() -> Result<()> {
+        let page = Canvas::grid(1, 1)?.panel(0, 0, Element::rect(0., 0., 12., 8.)?)?;
+        let root = page.element_ref(ElementQuery::root().panel((0, 0).into()))?;
+        let piece = page.render()?.drawn_element(&root)?;
+        let image = PanelImage::new(piece).size(36., 24.);
+        let token = CancelToken::new();
+        let options = OperationOptions::default().cancellation(token.clone());
+        let result = operation::run(&options, || {
+            token.cancel();
+            image.clone().admit()
+        });
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert!(!image.admit()?.source.is_empty());
+        Ok(())
     }
 }

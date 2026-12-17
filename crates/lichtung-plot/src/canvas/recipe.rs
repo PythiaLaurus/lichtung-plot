@@ -381,10 +381,7 @@ impl Blueprint {
                     placement::Payload::Fixed(panel.fixed.admit(source)?)
                 }
                 DeclaredContent::Drawn(piece) => {
-                    let fixed = match piece.to_output()? {
-                        Some(out) => crate::composition::FixedSource::frozen(out),
-                        None => crate::composition::FixedSource::Empty,
-                    };
+                    let fixed = crate::composition::FixedSource::from_drawn(&piece)?;
                     placement::Payload::Fixed(panel.fixed.admit(fixed)?)
                 }
                 DeclaredContent::Panel(panel) => placement::Payload::Plot(panel.host.clone()),

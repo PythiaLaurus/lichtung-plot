@@ -533,6 +533,7 @@ fn render_ops_in_view(
     let y_shift = h - source_root_height;
     let mut vector_only = true;
     for op in ops.as_ref() {
+        crate::operation::check()?;
         match op {
             DrawOp::BeginRectClip(r) => {
                 // `SvgBackend::begin_clip` converts y-up `r` via `top = self.height - r.y1`.
