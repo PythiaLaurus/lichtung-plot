@@ -10,6 +10,7 @@ import lichtung_plot as lp
 from lichtung_plot import Canvas, DataError, Text, scatter
 from lichtung_plot.composition import ImageAsset
 from lichtung_plot.coordinates import AxisScale
+from lichtung_plot.data import DataRole
 from lichtung_plot.elements import ElementRole, LayerSlot
 from lichtung_plot.layout import PanelPath, PlacePoint, RectRef
 from lichtung_plot.scales import ColorChannel, ComponentColorScale, Normalization
@@ -373,6 +374,10 @@ def test_closed_point_keeps_color_but_not_plot_projection_and_retires_edits():
     assert projection() is None and a() is not None
     ref = page.element_ref()
     assert ref.layer_slot is None
+    y, = page.data_roles(target=ref, role=DataRole.Y)
+    assert y.reference.owner == ref
+    values = page.data(y.reference)
+    assert list(values) == [3., 4.] and values.source_rows == (4, 904)
     page.edit_elements((target for target in (ref.row_id(904),)), point_color="#f41a53")
     page.render()
     props = page.element_properties(ref).point_color

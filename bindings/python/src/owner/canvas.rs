@@ -2178,19 +2178,12 @@ impl PyCanvasOwner {
     }
 
     fn data(&self, value: &Bound<'_, PyAny>) -> PyResult<values::data::access::PyDataValue> {
-        use lichtung_plot::{data::DataSelector, elements::LayerSlot};
         let selector = values::data::access::selector(value)?;
         let native = native_snapshot(self.native.as_ref())?;
-        let snapshot = match &selector {
-            DataSelector::Reference(reference) => {
-                native.read_element(reference.owner().expect("actual bound role owner"))
-            }
-            _ => native
-                .element_ref(LayerSlot::Primary)
-                .and_then(|reference| native.read_element(&reference)),
-        }
-        .map_err(crate::native_error)?;
-        values::data::access::PyLayer::snapshot(snapshot)?.read(selector)
+        native
+            .data(selector)
+            .map(|native| values::data::access::PyDataValue { native })
+            .map_err(crate::native_error)
     }
     fn get_theme(&self) -> PyResult<Option<PyTheme>> {
         let native = native_snapshot(self.native.as_ref())?;

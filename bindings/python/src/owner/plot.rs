@@ -2802,14 +2802,11 @@ owner_api! {
     }
 
     fn data(&self, value: &Bound<'_, PyAny>) -> PyResult<values::data::access::PyDataValue> {
-        use core::{data::DataSelector, elements::LayerSlot};
         let selector = values::data::access::selector(value)?;
         let native = native_snapshot(self.native.as_ref())?;
-        let snapshot = all_families!(call_configs, native.as_ref(), config => match &selector {
-            DataSelector::Reference(reference) => config.native.read_element(reference.owner().expect("actual bound role owner")),
-            _ => config.native.element_ref(LayerSlot::Primary).and_then(|reference| config.native.read_element(&reference)),
-        }).map_err(crate::native_error)?;
-        values::data::access::PyLayer::snapshot(snapshot)?.read(selector)
+        all_families!(call_configs, native.as_ref(), config => config.native.data(selector))
+            .map(|native| values::data::access::PyDataValue { native })
+            .map_err(crate::native_error)
     }
     fn get_significance<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py,PyTuple>>> {
         let native = native_snapshot(self.native.as_ref())?;
