@@ -1667,8 +1667,18 @@ an explicit `false` survives the round trip. Each `margins` entry records
 its original `over` fields, `mode` (`nested` by default or `independent`)
 and optional alternate `draw`. Recompute each subtotal from its members.
 
+An existing plot instead uses `draw.plot`: one ordinary Full Plot in the
+outer binding graph, with its own owner and row or rectangle domain.
+For example, `faceted.map.draw.plot.input.xy.y` is the existing plot's Y,
+independent of `faceted.map.inputs`. It accepts no draw-level `recipe`,
+`bind`, `binding` or `fields`. Resolve the plot once per declaration and
+mount its independent configuration on each applicable key, including
+new keys. The same alternatives apply to margin draws and to each
+replacement and overlay. An explicitly shared binding remains shared.
+
 Each `edits` entry selects a unique occupied `facet`. `replace` installs
-another projected draw; `plot` instead installs an independent Full Plot.
+another draw; `plot` instead installs a manual replacement detached from
+the draw inventory.
 Only live `overlay` draws are recorded. The parent controls (`axes`,
 `theme` or `inherit`, and `annotations`) stay outside the child. When
 contributions are interleaved, `contribution_slots` lists the first slot

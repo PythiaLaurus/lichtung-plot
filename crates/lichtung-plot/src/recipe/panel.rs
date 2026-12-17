@@ -27,6 +27,19 @@ impl PanelRole {
     }
 }
 
+pub(super) fn validate_child(plot: &toml_edit::Item) -> Result<()> {
+    let kind = plot
+        .get("kind")
+        .and_then(toml_edit::Item::as_str)
+        .ok_or_else(|| invalid("panel recipe requires a Plot kind"))?;
+    if plot.get("facet").is_some()
+        || matches!(plot_kind(kind)?, PlotKind::Matrix | PlotKind::Marginal)
+    {
+        return Err(invalid("panel recipe requires a single scientific area"));
+    }
+    Ok(())
+}
+
 impl PanelRecipe {
     pub(crate) fn new(recipe: &Recipe) -> Self {
         Self {
@@ -65,15 +78,7 @@ impl PanelRecipe {
             .get("plot")
             .filter(|item| !super::style::is_style(item))
             .ok_or_else(|| invalid("panel draw requires a Full Plot recipe"))?;
-        let kind = plot
-            .get("kind")
-            .and_then(toml_edit::Item::as_str)
-            .ok_or_else(|| invalid("panel recipe requires a Plot kind"))?;
-        if plot.get("facet").is_some()
-            || matches!(plot_kind(kind)?, PlotKind::Matrix | PlotKind::Marginal)
-        {
-            return Err(invalid("panel recipe requires a single scientific area"));
-        }
+        validate_child(plot)?;
 
         // Inventory already propagated each requirement up its reference chain.
         // Adopt only the nearest explicit replacement, never a file default.

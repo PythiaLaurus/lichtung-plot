@@ -601,6 +601,96 @@ fn kept_cross_rebinds_local_text_without_a_plot_at_either_mount() -> Result<()> 
 }
 
 #[test]
+fn mapped_plot_draws_rebind_their_own_inputs_once_per_declaration() -> Result<()> {
+    use lichtung_plot::{
+        data::{PanelData, PanelDrawKind, SourceRows},
+        layout::{FacetMapMode, FacetMargin, FacetMarginMode, FacetSpec},
+        CategoryValues as C,
+    };
+    let fit = Plot::line(N::new("x", [0., 4.]), N::new("fit", [2., 5.]))
+        .source_rows(SourceRows::new([70, 71])?);
+    let points = Plot::scatter(N::new("x", [1.]), N::new("y", [2.]));
+    let b = PanelPath::root().facet("B");
+    let root = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [3., 4.]))
+        .facet(FacetSpec::row(C::new("site", ["A", "B"])?))
+        .source_rows(SourceRows::new([10, 11])?)
+        .map_facets(fit.erase())?
+        .map_facets(&points, b.clone(), FacetMapMode::Replace)?
+        .map_facets(&points, b.clone(), FacetMapMode::Overlay)?
+        .facet_margins_draw(["site"], FacetMarginMode::Nested, points)?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("mapped.toml");
+    root.recipe(&file)?;
+    for recipe in [root.get_recipe()?, Recipe::read(file)?] {
+        let mut inputs = Bindings::new();
+        for binding in recipe.bindings() {
+            let [req] = binding.requirements() else {
+                panic!("expected direct vector")
+            };
+            let name = binding.name();
+            let role = req.role();
+            if let Some((owner, field)) = role.split_once(".plot.") {
+                assert_eq!(req.shape(), [format!("{owner}.plot.rows")]);
+                let value = match owner {
+                    "faceted.map.draw" => 40.,
+                    "faceted.map.edits[0].replace" => 50.,
+                    "faceted.map.edits[0].overlay[0]" => 60.,
+                    "faceted.map.margins[0].draw" => 70.,
+                    _ => panic!("{role}"),
+                };
+                inputs = if field == "source_rows" {
+                    inputs.bind(name, SourceRows::new([91, 92])?)?
+                } else {
+                    inputs.bind(name, N::new("updated", [value, value + 1.]))?
+                };
+            } else if role == "faceted.map.rows[0].field" {
+                inputs = inputs.bind(name, C::new("site", ["B", "C", "A"])?)?;
+            } else if role == "faceted.map.inputs.source_rows" {
+                inputs = inputs.bind(name, SourceRows::new([22, 23, 24])?)?;
+            } else {
+                inputs = inputs.bind(name, N::new("obs", [1., 2., 3.]))?;
+            }
+        }
+        let rebuilt = faceted(recipe.build_with(&inputs)?);
+        for (path, value, ids) in [
+            (PanelPath::root().facet("C"), 40., Some(&[91, 92][..])),
+            (b.clone(), 50., None),
+            (PanelPath::root().facet(FacetMargin::total()), 70., None),
+        ] {
+            assert_eq!(
+                rebuilt.mapped_primary_draw(&path)?.unwrap().kind(),
+                PanelDrawKind::Plot
+            );
+            let y = rebuilt.get_panel(&path)?.data(DataRole::Y)?;
+            assert_eq!(y.numeric()?.get(0), Some(Some(value)));
+            assert_eq!(y.source_rows().map(SourceRows::as_slice), ids);
+        }
+        let (overlay, _) = rebuilt.mapped_active_overlay_draws(&b)?.next().unwrap();
+        assert_eq!(
+            overlay
+                .get_plot()
+                .unwrap()
+                .data(DataRole::Y)?
+                .numeric()?
+                .get(0),
+            Some(Some(60.))
+        );
+        assert_eq!(
+            binding_roles(&recipe),
+            binding_roles(&rebuilt.get_recipe()?)
+        );
+    }
+    let opaque = root.map_facets(
+        |s: &PanelData| Ok(Plot::scatter(s.x()?, s.y()?)),
+        b,
+        FacetMapMode::Overlay,
+    )?;
+    let error = opaque.get_recipe().err().unwrap().to_string();
+    assert!(error.contains("faceted.map.edits[0].overlay[1]"), "{error}");
+    Ok(())
+}
+
+#[test]
 fn mapped_recipe_repartitions_before_original_key_edits_and_totals() -> Result<()> {
     use lichtung_plot::{
         data::{PanelDraw, PanelInputs, PanelRole, SourceRows},

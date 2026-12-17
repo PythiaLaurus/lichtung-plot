@@ -250,7 +250,7 @@ impl Blueprint {
 
 impl Mapping {
     pub(crate) fn capture(&self, root: &Faceted, ctx: &mut Capture) -> Result<Value> {
-        if self.draw.draw.get_recipe().is_none() {
+        if self.draw.draw.kind() == crate::data::PanelDrawKind::Function {
             return Err(invalid(
                 "faceted.map.draw: a function cannot be captured as a portable panel recipe",
             ));
@@ -267,7 +267,7 @@ impl Mapping {
             );
             fields.insert(
                 "draw",
-                DrawBlueprint::capture(&self.draw.draw, "faceted.map.draw", ctx)?,
+                DrawBlueprint::capture(&self.draw.draw, "faceted.map.draw", "draw", ctx)?,
             );
             if let Some(shrink) = self.shrink {
                 fields.insert("shrink", shrink.into());
@@ -286,7 +286,11 @@ impl Mapping {
                     }
                     if !Arc::ptr_eq(&m.draw, &self.draw) {
                         let path = format!("faceted.map.margins[{i}].draw");
-                        entry.insert("draw", DrawBlueprint::capture(&m.draw.draw, &path, ctx)?);
+                        let owner = format!("margin_{i}");
+                        entry.insert(
+                            "draw",
+                            DrawBlueprint::capture(&m.draw.draw, &path, &owner, ctx)?,
+                        );
                     }
                     list.push(Value::from(entry));
                 }

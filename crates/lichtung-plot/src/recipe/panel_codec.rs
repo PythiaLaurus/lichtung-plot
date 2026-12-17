@@ -1,14 +1,16 @@
-//! Mapped draws have a private Plot binding namespace. Only the scalar
-//! projections below participate in the enclosing recipe's input graph.
+//! Projected recipes use a private namespace. Existing plots participate
+//! directly in the enclosing input graph, with their own observation domains.
 use std::collections::HashSet;
 
 use serde_json::json;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
 
 use crate::{
+    builder::recipe::Blueprint as PlotBlueprint,
     data::{
-        original_role_accepts, DataRole, DataSelector, GeneratedColumns, PanelColumn,
-        PanelColumnKind as Kind, PanelDraw, PanelInputs, PanelRole, RawKey, ORIGINAL_PANEL_ROLES,
+        original_role_accepts, DataRole, DataSelector, GeneratedColumns, IntoPanelDraw,
+        PanelColumn, PanelColumnKind as Kind, PanelDraw, PanelInputs, PanelRole, RawKey,
+        ORIGINAL_PANEL_ROLES,
     },
     NumericValues, Result,
 };
@@ -78,6 +80,11 @@ const DRAW: &[grammar::Field] = &[
     }),
     grammar::custom("fields", false, |ctx| fields_schema(ctx, true)),
 ];
+const INDEPENDENT: &[grammar::Field] = &[grammar::custom(
+    "plot",
+    true,
+    crate::builder::recipe::schema,
+)];
 const INNER: &[grammar::Field] = &[
     grammar::custom("recipe_version", true, |_| grammar::literal(RECIPE_VERSION)),
     grammar::custom("bindings", false, |ctx| {
@@ -184,14 +191,21 @@ impl InputsBlueprint {
     }
 }
 
-pub(crate) struct DrawBlueprint {
-    draw: PanelDraw,
-    fields: Vec<Scalar>,
+pub(crate) struct DrawBlueprint(DrawSource);
+
+enum DrawSource {
+    Plot(Box<PlotBlueprint>),
+    Projected {
+        draw: PanelDraw,
+        fields: Vec<Scalar>,
+    },
 }
 
 impl DrawBlueprint {
     pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
-        ctx.named("PanelDraw", |ctx| grammar::group(ctx, DRAW))
+        ctx.named("PanelDraw", |ctx| {
+            grammar::one_of([grammar::group(ctx, DRAW), grammar::record(ctx, INDEPENDENT)])
+        })
     }
 
     pub(crate) fn read(
@@ -201,6 +215,13 @@ impl DrawBlueprint {
         inputs: &mut Inputs,
         domain: PanelDomain,
     ) -> Result<Self> {
+        if let Some(plot) = item.get("plot") {
+            grammar::record_fields(item, INDEPENDENT).map_err(|e| e.with_prefix(path))?;
+            let path = format!("{path}.plot");
+            super::panel::validate_child(plot).map_err(|e| e.with_prefix(&path))?;
+            let blueprint = PlotBlueprint::read(plot, &path, fallback, inputs)?;
+            return Ok(Self(DrawSource::Plot(Box::new(blueprint))));
+        }
         let group = Group::new(
             item,
             &grammar::names(DRAW),
@@ -219,18 +240,44 @@ impl DrawBlueprint {
             domain,
             true,
         )?;
-        Ok(Self { draw, fields })
+        Ok(Self(DrawSource::Projected { draw, fields }))
     }
 
-    pub(crate) fn build(mut self, resolver: &mut Resolver<'_>) -> Result<PanelDraw> {
-        for field in self.fields {
-            let column = field.build(resolver)?;
-            self.draw.attach(field.selector, column);
+    pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<PanelDraw> {
+        match self.0 {
+            DrawSource::Plot(plot) => {
+                let child = resolver.with_nested_plot(|r| plot.build_description(r))?;
+                Ok(
+                    crate::Plot::<crate::kind::Any>::from_recipe_description(child)
+                        .into_panel_draw(),
+                )
+            }
+            DrawSource::Projected { mut draw, fields } => {
+                for field in fields {
+                    let column = field.build(resolver)?;
+                    draw.attach(field.selector, column);
+                }
+                Ok(draw)
+            }
         }
-        Ok(self.draw)
     }
 
-    pub(crate) fn capture(draw: &PanelDraw, path: &str, ctx: &mut Capture) -> Result<Value> {
+    pub(crate) fn capture(
+        draw: &PanelDraw,
+        path: &str,
+        owner: &str,
+        ctx: &mut Capture,
+    ) -> Result<Value> {
+        let mut table = InlineTable::new();
+        if let Some(plot) = draw.get_plot() {
+            let path = format!("{path}.plot");
+            let child = plot.description();
+            let value = ctx.owner(owner, |ctx| {
+                ctx.with_nested_plot(|ctx| child.capture_recipe(ctx, &path))
+            })?;
+            table.insert("plot", value);
+            return Ok(table.into());
+        }
         let recipe = draw.get_recipe().ok_or_else(|| {
             invalid(format!(
                 "{path}: a function cannot be captured as a portable panel recipe"
@@ -238,7 +285,6 @@ impl DrawBlueprint {
         })?;
         draw.recipe_requirements()
             .map_err(|e| e.with_prefix(path))?;
-        let mut table = InlineTable::new();
         let mut bind = InlineTable::new();
         for (name, role) in draw.recipe_bindings() {
             bind.insert(name, role.encode());
@@ -671,7 +717,12 @@ mod tests {
         let mut ctx = Capture::new();
         let empty =
             InputsBlueprint::capture(&PanelInputs::observations(1), "root.inputs", &mut ctx)?;
-        let mut captured = Item::Value(DrawBlueprint::capture(&draw, "root.draw", &mut ctx)?);
+        let mut captured = Item::Value(DrawBlueprint::capture(
+            &draw,
+            "root.draw",
+            "draw",
+            &mut ctx,
+        )?);
         let mut tile = InlineTable::new();
         tile.insert("kind", "tile".into());
         tile.insert("asset", "local.png".into());

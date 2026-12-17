@@ -14025,232 +14025,248 @@
       ]
     },
     "PanelDraw": {
-      "additionalProperties": false,
-      "properties": {
-        "bind": {
-          "additionalProperties": {
-            "$ref": "#/$defs/PanelRole"
-          },
-          "type": "object"
-        },
-        "binding": {
-          "$ref": "#/$defs/String"
-        },
-        "fields": {
-          "items": {
-            "additionalProperties": false,
-            "allOf": [
-              {
-                "not": {
-                  "required": [
-                    "role"
-                  ]
-                },
-                "required": [
-                  "alias"
-                ]
-              },
-              {
-                "propertyNames": {
-                  "not": {
-                    "enum": [
-                      "column_identity"
-                    ]
-                  }
-                }
-              },
-              {
-                "$ref": "#/$defs/PanelFieldSupply"
-              }
-            ],
-            "properties": {
-              "alias": {
-                "pattern": "\\S",
-                "type": "string"
-              },
-              "binding": {
-                "$ref": "#/$defs/String"
-              },
-              "column_identity": {
-                "$ref": "#/$defs/GeneratedColumns"
-              },
-              "key": {
-                "$ref": "#/$defs/RawKey"
-              },
-              "kind": {
-                "$ref": "#/$defs/PanelColumnKind"
-              },
-              "role": {
-                "$ref": "#/$defs/String"
-              },
-              "values": true
-            },
-            "required": [
-              "kind",
-              "key",
-              "values"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "recipe": {
+      "oneOf": [
+        {
           "additionalProperties": false,
           "properties": {
-            "bindings": {
+            "bind": {
               "additionalProperties": {
-                "oneOf": [
-                  {
-                    "additionalProperties": false,
-                    "properties": {},
-                    "required": [],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "allOf": [
-                      {
-                        "anyOf": [
-                          {
-                            "oneOf": [
-                              {
-                                "required": [
-                                  "key"
-                                ]
-                              },
-                              {
-                                "required": [
-                                  "keys"
-                                ]
-                              },
-                              {
-                                "required": [
-                                  "index"
-                                ]
-                              },
-                              {
-                                "required": [
-                                  "indices"
-                                ]
-                              },
-                              {
-                                "required": [
-                                  "all"
-                                ]
-                              },
-                              {
-                                "required": [
-                                  "numeric_only"
-                                ]
-                              }
-                            ]
-                          },
-                          {
-                            "not": {
-                              "anyOf": [
-                                {
-                                  "required": [
-                                    "key"
-                                  ]
-                                },
-                                {
-                                  "required": [
-                                    "keys"
-                                  ]
-                                },
-                                {
-                                  "required": [
-                                    "index"
-                                  ]
-                                },
-                                {
-                                  "required": [
-                                    "indices"
-                                  ]
-                                },
-                                {
-                                  "required": [
-                                    "all"
-                                  ]
-                                },
-                                {
-                                  "required": [
-                                    "numeric_only"
-                                  ]
-                                }
-                              ]
-                            }
-                          }
-                        ]
-                      }
-                    ],
-                    "properties": {
-                      "all": {
-                        "const": true
-                      },
-                      "binding": {
-                        "$ref": "#/$defs/String"
-                      },
-                      "index": {
-                        "$ref": "#/$defs/isize"
-                      },
-                      "indices": {
-                        "anyOf": [
-                          {
-                            "items": {
-                              "$ref": "#/$defs/isize"
-                            },
-                            "minItems": 1,
-                            "type": "array",
-                            "uniqueItems": true
-                          },
-                          {
-                            "$ref": "#/$defs/BindingSlice"
-                          }
-                        ]
-                      },
-                      "key": {
-                        "$ref": "#/$defs/RawKey"
-                      },
-                      "keys": {
-                        "items": {
-                          "$ref": "#/$defs/RawKey"
-                        },
-                        "minItems": 1,
-                        "type": "array"
-                      },
-                      "numeric_only": {
-                        "const": true
-                      }
-                    },
-                    "required": [
-                      "binding"
-                    ],
-                    "type": "object"
-                  }
-                ]
+                "$ref": "#/$defs/PanelRole"
               },
               "type": "object"
             },
-            "plot": {
-              "$ref": "#/$defs/Plot"
+            "binding": {
+              "$ref": "#/$defs/String"
             },
-            "recipe_version": {
-              "const": "0.5.0"
+            "fields": {
+              "items": {
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "role"
+                      ]
+                    },
+                    "required": [
+                      "alias"
+                    ]
+                  },
+                  {
+                    "propertyNames": {
+                      "not": {
+                        "enum": [
+                          "column_identity"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "$ref": "#/$defs/PanelFieldSupply"
+                  }
+                ],
+                "properties": {
+                  "alias": {
+                    "pattern": "\\S",
+                    "type": "string"
+                  },
+                  "binding": {
+                    "$ref": "#/$defs/String"
+                  },
+                  "column_identity": {
+                    "$ref": "#/$defs/GeneratedColumns"
+                  },
+                  "key": {
+                    "$ref": "#/$defs/RawKey"
+                  },
+                  "kind": {
+                    "$ref": "#/$defs/PanelColumnKind"
+                  },
+                  "role": {
+                    "$ref": "#/$defs/String"
+                  },
+                  "values": true
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "values"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "recipe": {
+              "additionalProperties": false,
+              "properties": {
+                "bindings": {
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {},
+                        "required": [],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "allOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "oneOf": [
+                                  {
+                                    "required": [
+                                      "key"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
+                                      "keys"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
+                                      "index"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
+                                      "indices"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
+                                      "all"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
+                                      "numeric_only"
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "key"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "keys"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "index"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "indices"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "all"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "numeric_only"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        ],
+                        "properties": {
+                          "all": {
+                            "const": true
+                          },
+                          "binding": {
+                            "$ref": "#/$defs/String"
+                          },
+                          "index": {
+                            "$ref": "#/$defs/isize"
+                          },
+                          "indices": {
+                            "anyOf": [
+                              {
+                                "items": {
+                                  "$ref": "#/$defs/isize"
+                                },
+                                "minItems": 1,
+                                "type": "array",
+                                "uniqueItems": true
+                              },
+                              {
+                                "$ref": "#/$defs/BindingSlice"
+                              }
+                            ]
+                          },
+                          "key": {
+                            "$ref": "#/$defs/RawKey"
+                          },
+                          "keys": {
+                            "items": {
+                              "$ref": "#/$defs/RawKey"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          },
+                          "numeric_only": {
+                            "const": true
+                          }
+                        },
+                        "required": [
+                          "binding"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "object"
+                },
+                "plot": {
+                  "$ref": "#/$defs/Plot"
+                },
+                "recipe_version": {
+                  "const": "0.5.0"
+                }
+              },
+              "required": [
+                "recipe_version",
+                "plot"
+              ],
+              "type": "object"
             }
           },
           "required": [
-            "recipe_version",
+            "recipe",
+            "bind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "plot": {
+              "$ref": "#/$defs/Plot"
+            }
+          },
+          "required": [
             "plot"
           ],
           "type": "object"
         }
-      },
-      "required": [
-        "recipe",
-        "bind"
-      ],
-      "type": "object"
+      ]
     },
     "PanelFieldSupply": {
       "anyOf": [

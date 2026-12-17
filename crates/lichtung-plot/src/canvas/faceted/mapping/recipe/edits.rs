@@ -369,7 +369,8 @@ pub(super) fn capture(
             }
             slots.push(layer.slots[0]);
             let key = format!("{path}.overlay[{}]", overlays.len());
-            overlays.push(DrawBlueprint::capture(&layer.draw.draw, &key, ctx)?);
+            let owner = format!("facet_{ordinal}_overlay_{}", layer.slots[0]);
+            overlays.push(DrawBlueprint::capture(&layer.draw.draw, &key, &owner, ctx)?);
         }
         match &member.primary {
             None => {
@@ -393,7 +394,12 @@ pub(super) fn capture(
             Some(draw) if !Arc::ptr_eq(draw, initial) => {
                 edit.insert(
                     "replace",
-                    DrawBlueprint::capture(&draw.draw, &format!("{path}.replace"), ctx)?,
+                    DrawBlueprint::capture(
+                        &draw.draw,
+                        &format!("{path}.replace"),
+                        &format!("facet_{ordinal}"),
+                        ctx,
+                    )?,
                 );
             }
             Some(_) => {}
