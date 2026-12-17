@@ -477,8 +477,8 @@ impl<'a> RoleInventory<'a> {
         domains: Vec<DataDomainInfo>,
     ) {
         self.values.push(DataValue::bound(
-            role,
-            self.owner,
+            Some(role),
+            Some(self.owner),
             self.revision(role),
             self.description.map(PlotDescription::kind),
             payload,

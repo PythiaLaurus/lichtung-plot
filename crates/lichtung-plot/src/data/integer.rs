@@ -176,6 +176,19 @@ impl IntegerValues {
         })
     }
 
+    pub(super) fn project(&self, indices: &[usize], panel: &Arc<super::PanelRows>) -> Result<Self> {
+        let values = super::source::collect_source(
+            indices.iter().map(|&slot| Ok(self.values[slot].clone())),
+        )?;
+        let mut source = self.source.select(indices)?;
+        source.bind_panel(panel);
+        Ok(Self {
+            name: Arc::clone(&self.name),
+            values: values.into(),
+            source,
+        })
+    }
+
     /// Original captured source.
     #[doc(hidden)]
     pub fn get_source(&self) -> &super::DataSourceInfo {

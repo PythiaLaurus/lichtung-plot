@@ -654,6 +654,7 @@ enum SlotProjection {
 
 #[derive(Debug, Clone)]
 struct SourceProjection {
+    panel: Option<Arc<super::PanelRows>>,
     slots: SlotProjection,
     original_nulls: bool,
     field_nulls: Option<Arc<[bool]>>,
@@ -664,6 +665,7 @@ struct SourceProjection {
 impl Default for SourceProjection {
     fn default() -> Self {
         Self {
+            panel: None,
             slots: SlotProjection::Identity,
             original_nulls: false,
             field_nulls: None,
@@ -759,6 +761,14 @@ impl VectorSource {
 
     pub(crate) fn info(&self) -> &DataSourceInfo {
         &self.info
+    }
+
+    pub(crate) fn panel(&self) -> Option<&Arc<super::PanelRows>> {
+        self.projection.as_deref()?.panel.as_ref()
+    }
+
+    pub(crate) fn bind_panel(&mut self, rows: &Arc<super::PanelRows>) {
+        self.projection_mut().panel = Some(Arc::clone(rows));
     }
 
     pub(crate) fn slot(&self, index: usize) -> usize {
@@ -870,6 +880,15 @@ impl VectorSource {
             super::source::collect_source(indices.iter().map(|&index| Ok(self.slot(index))))?;
         let distinct_rows = self.has_distinct_rows() && distinct_slots(&slots)?;
         let mut projection = self.projection.as_deref().cloned().unwrap_or_default();
+        // A logical observation can have a repeated or cycling column source.
+        // Compose panel membership on logical indices, never on source slots.
+        if let Some(panel) = self.panel() {
+            projection.panel = if distinct_slots(indices)? {
+                Some(panel.select(indices)?)
+            } else {
+                None
+            };
+        }
         projection.slots = SlotProjection::Gathered(slots.into());
         projection.distinct_rows = distinct_rows;
         Ok(Self {
@@ -911,7 +930,7 @@ fn complete_field_axis(info: &DataSourceInfo) -> Result<Option<Arc<super::RawKey
     )?)))
 }
 
-fn distinct_slots(slots: &[usize]) -> Result<bool> {
+pub(super) fn distinct_slots(slots: &[usize]) -> Result<bool> {
     crate::operation::check()?;
     if slots.windows(2).all(|pair| pair[0] < pair[1]) {
         return Ok(true);

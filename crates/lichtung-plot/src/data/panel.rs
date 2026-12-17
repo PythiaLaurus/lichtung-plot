@@ -1,0 +1,514 @@
+//! Closed, ordered projections of explicitly aligned native columns.
+
+use std::sync::Arc;
+
+use super::{
+    binding::distinct_slots,
+    select_value,
+    source::{collect_source, source_arc},
+    DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload, DataRole, DataRoleInfo,
+    DataSelector, DataSourceRef, DataValue, DataValueType, InstanceId, IntegerValues, KeyValues,
+    RawKey, SourceRows, VectorSource,
+};
+use crate::{
+    errors::{Diagnostic, DiagnosticKind, OperationPhase},
+    layout::PanelPath,
+    BooleanValues, CategoryValues, Error, NumericValues, Result,
+};
+
+/// Logical observation identity is independent of each column's source map.
+/// The capture identifies the explicit alignment decision, not a field or a
+/// particular call. Two independent gathers can prove the same ordered relation.
+#[derive(Debug)]
+pub(crate) struct PanelRows {
+    alignment: DataSourceRef,
+    pub(crate) slots: Arc<[usize]>,
+    pub(crate) ids: Option<SourceRows>,
+}
+
+impl PanelRows {
+    pub(super) fn select(&self, indices: &[usize]) -> Result<Arc<Self>> {
+        source_arc(Self {
+            alignment: self.alignment.clone(),
+            slots: collect_source(indices.iter().map(|&i| Ok(self.slots[i])))?.into(),
+            ids: self
+                .ids
+                .as_ref()
+                .map(|rows| rows.select(indices))
+                .transpose()?,
+        })
+    }
+
+    pub(crate) fn common<'a>(
+        mut inputs: impl Iterator<Item = Option<&'a Arc<Self>>>,
+    ) -> Option<&'a Arc<Self>> {
+        let first = inputs.next()??;
+        inputs
+            .all(|rows| {
+                rows.is_some_and(|rows| {
+                    Arc::ptr_eq(rows, first)
+                        || (first.alignment == rows.alignment && first.slots == rows.slots)
+                })
+            })
+            .then_some(first)
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Column {
+    Numeric(NumericValues),
+    Category(CategoryValues),
+    Boolean(BooleanValues),
+    Id(IntegerValues),
+}
+
+impl Column {
+    fn source(&self) -> &VectorSource {
+        match self {
+            Self::Numeric(v) => v.vector_source(),
+            Self::Category(v) => v.vector_source(),
+            Self::Boolean(v) => v.vector_source(),
+            Self::Id(v) => v.vector_source(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Numeric(v) => v.len(),
+            Self::Category(v) => v.len(),
+            Self::Boolean(v) => v.len(),
+            Self::Id(v) => v.len(),
+        }
+    }
+
+    fn key(&self) -> RawKey {
+        let (field, name) = match self {
+            Self::Numeric(v) => (v.field_key(), v.name()),
+            Self::Category(v) => (v.field_key(), v.original_name()),
+            Self::Boolean(v) => (v.field_key(), v.name()),
+            Self::Id(v) => (None, v.name()),
+        };
+        field
+            .or_else(|| match self.source().info().selected_keys()? {
+                [key] => Some(key),
+                _ => None,
+            })
+            .cloned()
+            .unwrap_or_else(|| name.into())
+    }
+
+    fn project(&self, indices: &[usize], rows: &Arc<PanelRows>) -> Result<Column> {
+        Ok(match self {
+            Self::Numeric(v) => {
+                let mut selected = v.select(indices)?;
+                selected.bind_panel(rows);
+                Self::Numeric(selected)
+            }
+            Self::Category(v) => {
+                let mut selected = v.select(indices)?;
+                selected.bind_panel(rows);
+                Self::Category(selected)
+            }
+            Self::Boolean(v) => {
+                let mut selected = v.select(indices)?;
+                selected.bind_panel(rows);
+                Self::Boolean(selected)
+            }
+            Self::Id(v) => Self::Id(v.project(indices, rows)?),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Binding {
+    role: Option<DataRole>,
+    alias: Option<String>,
+    column: Column,
+}
+
+/// A stable set of declared, aligned columns. Names are local aliases; they
+/// never rename fields or imply built-in roles. Bind roles explicitly, e.g.
+/// `inputs.numeric(DataRole::X, time)?.category(DataRole::Hue, treatment)?`.
+#[derive(Debug, Clone)]
+pub struct PanelInputs {
+    alignment: DataSourceRef,
+    columns: Vec<Binding>,
+    ids: Option<SourceRows>,
+}
+
+impl Default for PanelInputs {
+    fn default() -> Self {
+        Self {
+            alignment: DataSourceRef::capture(),
+            columns: Vec::new(),
+            ids: None,
+        }
+    }
+}
+
+impl PanelInputs {
+    /// Begin an independent observation domain.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Bind a numeric alias or a positional X, Y or Value role.
+    pub fn numeric(self, key: impl Into<DataSelector>, values: NumericValues) -> Result<Self> {
+        self.bind(key.into(), Column::Numeric(values))
+    }
+
+    /// Bind a categorical alias, Hue, Group or SamplingUnits.
+    pub fn category(self, key: impl Into<DataSelector>, values: CategoryValues) -> Result<Self> {
+        self.bind(key.into(), Column::Category(values))
+    }
+
+    /// Bind a nullable Boolean field by alias.
+    pub fn boolean(self, alias: impl Into<String>, values: BooleanValues) -> Result<Self> {
+        self.bind(DataSelector::Named(alias.into()), Column::Boolean(values))
+    }
+
+    /// Bind exact integer data without treating it as a unique observation map.
+    pub fn id(self, alias: impl Into<String>, values: IntegerValues) -> Result<Self> {
+        self.bind(DataSelector::Named(alias.into()), Column::Id(values))
+    }
+
+    /// Set or replace the unique observation IDs before projecting.
+    pub fn source_rows(mut self, rows: SourceRows) -> Result<Self> {
+        if let Some(first) = self.columns.first() {
+            check_length(first.column.len(), rows.len(), "source_rows")?;
+        }
+        self.alignment = DataSourceRef::capture();
+        self.ids = Some(rows);
+        Ok(self)
+    }
+
+    fn bind(mut self, key: DataSelector, column: Column) -> Result<Self> {
+        let (role, alias) = match key {
+            DataSelector::Named(name) if !name.trim().is_empty() => (None, Some(name)),
+            DataSelector::Role(role)
+                if matches!(
+                    (&column, role),
+                    (
+                        Column::Numeric(_),
+                        DataRole::X | DataRole::Y | DataRole::Value
+                    ) | (
+                        Column::Category(_),
+                        DataRole::Group | DataRole::Hue | DataRole::SamplingUnits
+                    )
+                ) =>
+            {
+                (Some(role), None)
+            }
+            _ => {
+                return Err(Error::Data(
+                    format!("invalid panel input {key:?} for {:?}", column.key()).into(),
+                ))
+            }
+        };
+        if self
+            .columns
+            .iter()
+            .any(|b| b.role == role && b.alias == alias)
+        {
+            return Err(Error::Data(
+                format!(
+                    "duplicate panel input {:?}",
+                    alias.as_deref().or_else(|| role.map(DataRole::as_str))
+                )
+                .into(),
+            ));
+        }
+        if self.columns.is_empty() && self.ids.is_none() {
+            self.alignment = DataSourceRef::capture();
+        } else {
+            check_length(
+                self.len(),
+                column.len(),
+                alias
+                    .as_deref()
+                    .unwrap_or_else(|| role.expect("fixed role").as_str()),
+            )?;
+        }
+        self.columns.push(Binding {
+            role,
+            alias,
+            column,
+        });
+        Ok(self)
+    }
+
+    /// Number of aligned parent observations.
+    pub fn len(&self) -> usize {
+        self.columns.first().map_or_else(
+            || self.ids.as_ref().map_or(0, SourceRows::len),
+            |b| b.column.len(),
+        )
+    }
+
+    /// Whether there are no observations.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Gather the specified logical slots once each, in the supplied order.
+    /// Already projected columns retain their shared original row relation.
+    pub fn project(&self, path: PanelPath, slots: &[usize]) -> Result<PanelData> {
+        let length = self.len();
+        if let Some(&index) = slots.iter().find(|&&i| i >= length) {
+            return Err(at_panel(
+                Error::Data(Diagnostic::new(
+                    DiagnosticKind::IndexOutOfBounds {
+                        index: vec![index.into()],
+                        shape: Some(vec![length]),
+                    },
+                    format!("observation slot {index} is outside {length} rows"),
+                )),
+                &path,
+            ));
+        }
+        if !distinct_slots(slots)? {
+            return Err(at_panel(
+                Error::Data("duplicate panel observation slot".into()),
+                &path,
+            ));
+        }
+        let parent = PanelRows::common(self.columns.iter().map(|b| b.column.source().panel()));
+        let rows = match (parent, &self.ids) {
+            (Some(parent), None) => parent.select(slots)?,
+            _ => source_arc(PanelRows {
+                alignment: self.alignment.clone(),
+                slots: collect_source(slots.iter().map(|&i| Ok(parent.map_or(i, |p| p.slots[i]))))?
+                    .into(),
+                ids: self.ids.as_ref().map(|ids| ids.select(slots)).transpose()?,
+            })?,
+        };
+        let domain = DataDomainRef::panel(&path);
+        let columns = collect_source(self.columns.iter().map(|b| {
+            let column = b.column.project(slots, &rows)?;
+            let payload = match &column {
+                Column::Numeric(v) => DataPayload::Numeric(v.clone()),
+                Column::Category(v) => match v.key_values() {
+                    KeyValues::Strings(values) => DataPayload::Category(values),
+                    KeyValues::Raw(values) => DataPayload::RawKeys(values),
+                },
+                Column::Boolean(v) => DataPayload::Boolean(v.clone()),
+                Column::Id(v) => DataPayload::Integer(v.clone()),
+            };
+            let component = match &column {
+                Column::Category(v) => DataComponentInfo::category(vec![], v),
+                _ => DataComponentInfo::captured_at(vec![], &payload)?,
+            };
+            let name = b
+                .alias
+                .as_deref()
+                .or_else(|| component.name())
+                .map(str::to_owned);
+            let value = DataValue::bound(
+                b.role,
+                None,
+                &InstanceId::new(),
+                None,
+                payload,
+                Some(vec![slots.len()]),
+                name.as_deref(),
+                vec![DataDomainInfo::bound(
+                    domain.clone(),
+                    slots.len(),
+                    rows.ids.as_ref(),
+                    vec![component],
+                )],
+            );
+            Ok((column, value))
+        }))?;
+        let (columns, values) = columns.into_iter().unzip();
+        Ok(PanelData {
+            path,
+            rows,
+            columns,
+            values,
+        })
+    }
+}
+
+fn check_length(expected: usize, actual: usize, field: &str) -> Result<()> {
+    if expected != actual {
+        return Err(Error::Data(
+            format!("panel input {field:?} has {actual} rows, expected {expected}").into(),
+        ));
+    }
+    Ok(())
+}
+
+fn at_panel(error: Error, path: &PanelPath) -> Error {
+    if let Error::Data(diagnostic) = error {
+        let context = diagnostic
+            .context()
+            .clone()
+            .with_operation(OperationPhase::Check)
+            .with_panel(path.clone());
+        Error::Data(
+            diagnostic
+                .with_context(context)
+                .with_prefix(&format!("panel {path:?}")),
+        )
+    } else {
+        error
+    }
+}
+
+/// An immutable subprojection. Owned columns remain usable after the panel
+/// and its parent inputs have gone away. No lookup accesses an external table.
+#[derive(Debug)]
+pub struct PanelData {
+    path: PanelPath,
+    rows: Arc<PanelRows>,
+    columns: Vec<Column>,
+    values: Vec<DataValue>,
+}
+
+impl PanelData {
+    /// Actual target of this projection.
+    pub fn path(&self) -> &PanelPath {
+        &self.path
+    }
+
+    /// Original aligned observation slots in projection order.
+    pub fn slots(&self) -> &[usize] {
+        &self.rows.slots
+    }
+
+    /// Projected unique row IDs, when bound.
+    pub fn source_rows(&self) -> Option<&SourceRows> {
+        self.rows.ids.as_ref()
+    }
+
+    /// Number of selected observations, including unavailable values.
+    pub fn len(&self) -> usize {
+        self.rows.slots.len()
+    }
+
+    /// Whether this projection is empty.
+    pub fn is_empty(&self) -> bool {
+        self.rows.slots.is_empty()
+    }
+
+    /// Discover the declared roles and aliases in binding order.
+    pub fn data_roles(&self) -> impl ExactSizeIterator<Item = &DataRoleInfo> {
+        self.values.iter().map(DataValue::info)
+    }
+
+    /// Read a declared role, alias or actual binding reference.
+    pub fn values(&self, selector: impl Into<DataSelector>) -> Result<DataValue> {
+        select_value(&self.values, selector.into()).map_err(|e| at_panel(e, &self.path))
+    }
+
+    fn column(&self, selector: DataSelector) -> Result<(&Column, &DataValue)> {
+        let value = self.values(selector)?;
+        let index = self
+            .values
+            .iter()
+            .position(|v| v.info().reference() == value.info().reference())
+            .expect("selected binding");
+        Ok((&self.columns[index], &self.values[index]))
+    }
+
+    /// Original field identity, independent of the local alias.
+    pub fn key(&self, selector: impl Into<DataSelector>) -> Result<RawKey> {
+        Ok(self.column(selector.into())?.0.key())
+    }
+
+    /// Read a numeric field or positional role.
+    pub fn numeric(&self, selector: impl Into<DataSelector>) -> Result<NumericValues> {
+        self.values(selector)?
+            .numeric()
+            .map_err(|e| at_panel(e, &self.path))
+    }
+
+    /// Read a categorical field or role, retaining its original key dictionary.
+    pub fn category(&self, selector: impl Into<DataSelector>) -> Result<CategoryValues> {
+        let (column, value) = self.column(selector.into())?;
+        match column {
+            Column::Category(v) => Ok(v.clone()),
+            _ => value.category().map_err(|e| at_panel(e, &self.path)),
+        }
+    }
+
+    /// Read a nullable Boolean field.
+    pub fn boolean(&self, selector: impl Into<DataSelector>) -> Result<BooleanValues> {
+        self.values(selector)?
+            .boolean()
+            .map_err(|e| at_panel(e, &self.path))
+    }
+
+    /// Read an exact integer field.
+    pub fn id(&self, selector: impl Into<DataSelector>) -> Result<IntegerValues> {
+        let value = self.values(selector)?;
+        match value.value() {
+            DataPayload::Integer(v) => Ok(v.clone()),
+            _ => Err(at_panel(
+                value.incompatible(DataValueType::Integer),
+                &self.path,
+            )),
+        }
+    }
+
+    /// Read the bound horizontal variable.
+    pub fn x(&self) -> Result<NumericValues> {
+        self.numeric(DataRole::X)
+    }
+    /// Read the bound vertical variable.
+    pub fn y(&self) -> Result<NumericValues> {
+        self.numeric(DataRole::Y)
+    }
+    /// Read the bound univariate variable.
+    pub fn value(&self) -> Result<NumericValues> {
+        self.numeric(DataRole::Value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_slots_are_not_repeated_rows_or_cycled_fields() -> Result<()> {
+        use super::super::DataSourceInfo;
+        let path = PanelPath::root().facet("north");
+        let inputs = PanelInputs::new()
+            .numeric(
+                DataRole::X,
+                NumericValues::new("day", [1., 1., 2., 2.])
+                    .with_repeated_source(DataSourceInfo::direct(vec![2]), 2)?,
+            )?
+            .category(
+                "x",
+                CategoryValues::new("site", ["a", "b", "a", "b"])?
+                    .with_cycled_source(DataSourceInfo::direct(vec![2]))?,
+            )?
+            .boolean(
+                "ok",
+                BooleanValues::nullable("checked", [None, Some(true), None, Some(false)]),
+            )?
+            .source_rows(SourceRows::new([10, 11, 12, usize::MAX])?)?;
+        let panel = inputs.project(path.clone(), &[3, 0, 2])?;
+        assert_eq!(panel.slots(), &[3, 0, 2]);
+        assert_eq!(
+            panel.source_rows().unwrap().as_slice(),
+            &[usize::MAX, 10, 12]
+        );
+        assert_eq!(panel.x()?.source_slot(2), Some(1));
+        assert_eq!(panel.category("x")?.source_slot(2), Some(0));
+        assert_eq!(panel.key("x")?, RawKey::from("site"));
+        assert_eq!(
+            panel.boolean("ok")?.iter().collect::<Vec<_>>(),
+            [Some(false), None, None]
+        );
+        let Error::Data(missing) = panel.category("site").unwrap_err() else {
+            panic!()
+        };
+        assert_eq!(missing.context().panel(), Some(&path));
+        assert_eq!(missing.context().binding(), Some(&RawKey::from("site")));
+        Ok(())
+    }
+}

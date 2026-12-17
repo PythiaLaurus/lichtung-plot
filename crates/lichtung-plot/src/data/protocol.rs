@@ -69,6 +69,10 @@ pub(crate) enum DomainSlot {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum DomainIdentity {
+    Panel {
+        path: crate::layout::PanelPath,
+        identity: InstanceId,
+    },
     Bound {
         owner: ElementRef,
         slot: DomainSlot,
@@ -98,6 +102,13 @@ enum SourceCoordinate {
 pub struct DataDomainRef(DomainIdentity);
 
 impl DataDomainRef {
+    pub(super) fn panel(path: &crate::layout::PanelPath) -> Self {
+        Self(DomainIdentity::Panel {
+            path: path.clone(),
+            identity: InstanceId::new(),
+        })
+    }
+
     pub(crate) fn bound(owner: &ElementRef, slot: DomainSlot, revision: &InstanceId) -> Self {
         Self(DomainIdentity::Bound {
             owner: owner.clone(),
@@ -142,7 +153,7 @@ impl DataDomainRef {
             DomainIdentity::Bound { owner, .. } | DomainIdentity::Scientific { owner, .. } => {
                 Some(owner)
             }
-            DomainIdentity::Source { .. } => None,
+            DomainIdentity::Source { .. } | DomainIdentity::Panel { .. } => None,
         }
     }
 }
@@ -150,8 +161,8 @@ impl DataDomainRef {
 /// A reference to the actual bound instance of an input role.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DataRoleRef {
-    role: DataRole,
-    owner: ElementRef,
+    role: Option<DataRole>,
+    owner: Option<ElementRef>,
     binding: InstanceId,
     domain: Option<DataDomainRef>,
 }
@@ -159,12 +170,26 @@ pub struct DataRoleRef {
 impl DataRoleRef {
     /// The fixed role of this declaration.
     pub fn role(&self) -> Option<DataRole> {
-        Some(self.role)
+        self.role
     }
 
     /// Its actual owning layer.
     pub fn owner(&self) -> Option<&ElementRef> {
-        Some(&self.owner)
+        self.owner.as_ref()
+    }
+
+    fn context(&self) -> ErrorContext {
+        let mut context = ErrorContext::new().with_operation(OperationPhase::Check);
+        if let Some(owner) = self.owner() {
+            context = context.with_element(owner.clone());
+        }
+        if let Some(role) = self.role {
+            context = context.with_role(role);
+        }
+        if let Some(DataDomainRef(DomainIdentity::Panel { path, .. })) = self.domain() {
+            context = context.with_panel(path.clone());
+        }
+        context
     }
 
     /// Its unique domain, if there is one.
@@ -644,6 +669,8 @@ impl DataDomainInfo {
             .with_member(address.clone());
         if let Some(owner) = self.reference.owner() {
             context = context.with_element(owner.clone());
+        } else if let DomainIdentity::Panel { path, .. } = &self.reference.0 {
+            context = context.with_panel(path.clone());
         }
         let invalid_index = |index: Vec<super::ExactInteger>| {
             Error::Data(
@@ -817,7 +844,7 @@ impl DataRoleInfo {
     pub fn domains(&self) -> &[DataDomainInfo] {
         &self.domains
     }
-    /// Original native value name.
+    /// Declared alias for a named input, otherwise the native value name.
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
     }
@@ -844,8 +871,8 @@ impl DataValue {
         reason = "construct a single owning value with its actual declaration and domain metadata"
     )]
     pub(crate) fn bound(
-        role: DataRole,
-        owner: &ElementRef,
+        role: Option<DataRole>,
+        owner: Option<&ElementRef>,
         revision: &InstanceId,
         plot_kind: Option<PlotKind>,
         value: DataPayload,
@@ -879,7 +906,7 @@ impl DataValue {
             info: DataRoleInfo {
                 reference: DataRoleRef {
                     role,
-                    owner: owner.clone(),
+                    owner: owner.cloned(),
                     binding: revision.clone(),
                     domain,
                 },
@@ -968,13 +995,10 @@ impl DataValue {
     }
 
     fn context(&self) -> ErrorContext {
-        ErrorContext::new()
-            .with_operation(OperationPhase::Check)
-            .with_element(self.info.reference.owner().expect("bound role").clone())
-            .with_role(self.info.reference.role().expect("fixed role"))
+        self.info.reference.context()
     }
 
-    fn incompatible(&self, expected: DataValueType) -> Error {
+    pub(super) fn incompatible(&self, expected: DataValueType) -> Error {
         Error::Data(
             Diagnostic::new(
                 DiagnosticKind::WrongType {
@@ -982,8 +1006,9 @@ impl DataValue {
                     actual: self.info.value_type,
                 },
                 format!(
-                    "role {:?} at {:?} contains {:?}, not a unique {} value",
+                    "role {:?} ({:?}) at {:?} contains {:?}, not a unique {} value",
                     self.info.role(),
+                    self.info.name(),
                     self.info.reference.owner(),
                     self.info.value_type,
                     expected.as_str()
@@ -1417,7 +1442,11 @@ impl DataComponentInfo {
                 rows = bound.source_rows().cloned();
             }
             if row_id.is_some() {
-                if let DomainIdentity::Bound { revision, .. } = &bound.reference.0 {
+                if let DomainIdentity::Bound { revision, .. }
+                | DomainIdentity::Panel {
+                    identity: revision, ..
+                } = &bound.reference.0
+                {
                     row_identity = Some(revision.clone());
                 }
             }
@@ -1515,14 +1544,12 @@ pub(crate) fn select_value(values: &[DataValue], selector: DataSelector) -> Resu
             let current = values
                 .iter()
                 .find(|value| {
-                    value.info.reference.owner == reference.owner
+                    reference.owner.is_some()
+                        && value.info.reference.owner == reference.owner
                         && value.info.reference.role == reference.role
                 })
                 .map(|value| Box::new(DiagnosticReference::Role(value.info.reference.clone())));
-            let context = ErrorContext::new()
-                .with_operation(OperationPhase::Check)
-                .with_element(reference.owner.clone())
-                .with_role(reference.role);
+            let context = reference.context();
             Err(Error::Data(
                 Diagnostic::new(
                     DiagnosticKind::StaleReference {
@@ -1535,15 +1562,24 @@ pub(crate) fn select_value(values: &[DataValue], selector: DataSelector) -> Resu
             ))
         }
         DataSelector::Named(name) => {
+            if let Some(value) = values.iter().find(|value| {
+                value.info.role().is_none() && value.info.name() == Some(name.as_str())
+            }) {
+                return Ok(value.clone());
+            }
             let message = format!("no explicitly declared named input {name:?}");
             Err(Error::Data(
                 Diagnostic::new(
                     DiagnosticKind::UnknownKey {
-                        key: Some(name.into()),
+                        key: Some(name.clone().into()),
                     },
                     message,
                 )
-                .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
+                .with_context(
+                    ErrorContext::new()
+                        .with_operation(OperationPhase::Check)
+                        .with_binding(name.into()),
+                ),
             ))
         }
     }

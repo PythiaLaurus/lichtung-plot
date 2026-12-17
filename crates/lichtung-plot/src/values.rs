@@ -61,6 +61,18 @@ impl SourceRows {
         &self.source
     }
 
+    /// Select unique logical rows in the requested order, retaining the ID source.
+    pub fn select(&self, indices: &[usize]) -> crate::Result<Self> {
+        let rows = collect_source(indices.iter().map(|&index| {
+            self.get(index).ok_or_else(|| {
+                Error::Data(format!("source-row selection index {index} is out of bounds").into())
+            })
+        }))?;
+        let mut selected = Self::new(rows)?;
+        selected.source = self.source.select(indices)?;
+        Ok(selected)
+    }
+
     /// Number of represented rows.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -296,7 +308,9 @@ impl NumericValues {
         (index < self.len()).then(|| self.source.slot(index))
     }
 
-    pub(crate) fn select(&self, indices: &[usize]) -> crate::Result<Self> {
+    /// Gather by logical slot. Repeating a slot preserves its column source but
+    /// cannot carry a unique observation identity.
+    pub fn select(&self, indices: &[usize]) -> crate::Result<Self> {
         let values = collect_source(indices.iter().map(|&index| {
             self.values.get(index).copied().ok_or_else(|| {
                 Error::Data(format!("numeric selection index {index} is out of bounds").into())
@@ -658,7 +672,9 @@ impl CategoryValues {
         (index < self.len()).then(|| self.source.slot(index))
     }
 
-    pub(crate) fn select(&self, indices: &[usize]) -> crate::Result<Self> {
+    /// Gather by logical slot. Repeating a slot preserves its column source but
+    /// cannot carry a unique observation identity.
+    pub fn select(&self, indices: &[usize]) -> crate::Result<Self> {
         let mut values = Self::from_optional(
             copy_source_string(self.name())?,
             indices.iter().map(|&index| {
@@ -969,6 +985,19 @@ impl BooleanValues {
         (index < self.len()).then(|| self.source.slot(index))
     }
 
+    /// Gather by logical slot, retaining validity and the actual column source.
+    pub fn select(&self, indices: &[usize]) -> crate::Result<Self> {
+        let values = collect_source(indices.iter().map(|&index| {
+            self.get(index).ok_or_else(|| {
+                Error::Data(format!("Boolean selection index {index} is out of bounds").into())
+            })
+        }))?;
+        let mut selected = Self::nullable(self.name.to_string(), values);
+        selected.field_key.clone_from(&self.field_key);
+        selected.source = self.source.select(indices)?;
+        Ok(selected)
+    }
+
     /// Number of values, including nulls.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -1008,3 +1037,21 @@ impl PartialEq for BooleanValues {
 }
 
 impl Eq for BooleanValues {}
+
+macro_rules! panel_values {
+    ($($ty:ident),+) => {$(
+        impl $ty {
+            pub(crate) fn bind_panel(&mut self, rows: &Arc<crate::data::PanelRows>) {
+                self.source.bind_panel(rows);
+            }
+
+            /// Original aligned observation slot, independent of column expansion.
+            /// Returns None for an unprojected column or out-of-bounds index.
+            pub fn row_slot(&self, index: usize) -> Option<usize> {
+                self.source.panel()?.slots.get(index).copied()
+            }
+        }
+    )+};
+}
+
+panel_values!(NumericValues, CategoryValues, BooleanValues);

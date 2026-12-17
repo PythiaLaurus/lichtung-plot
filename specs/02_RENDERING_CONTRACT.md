@@ -50,6 +50,25 @@ and layers do not own competing provenance. Original slot indices remain distinc
 from arbitrary SourceRows IDs through filtering, sorting, status handling and
 scientific preparation.
 
+`crates/lichtung-plot/src/data/panel.rs` owns the native `PanelInputs`
+alignment and immutable `PanelData` subprojection. A declaration binds only
+named columns or explicit positional and grouping roles. A string is always
+an alias: `"x"` does not select `DataRole::X`. Aliases do not replace original
+field keys, source selectors or category dictionaries. `IntegerValues` fields
+retain exact integers and do not implicitly bind diagnostic IDs. Only a
+supplied `SourceRows` map denotes unique record identities.
+
+`project(path, slots)` checks distinct in-range logical positions and retains
+their supplied order. Lookups report the actual `PanelPath`. Projected
+columns and `DataValue` snapshots own their immutable storage. Subsequent
+selection composes both the column's source relation (including repeated,
+cycled or previously gathered slots) and the aligned observation slots.
+These are separate coordinates: the same source member may supply several
+observations. Repeating an observation in a vector selection cannot carry a
+unique row map. A new projection of columns sharing a known domain and slot
+order retains that alignment; equality of measurements or IDs is no proof
+of common origin.
+
 Bars, HorizontalBars, Boxplots, sampled Violins and sampled Rainclouds optionally
 use `Plot::series` for positioning, color, guide identity and supported significance
 targets. Stacked bars require series atomically. Supplied Raincloud geometry
