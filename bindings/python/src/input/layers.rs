@@ -63,90 +63,70 @@ fn point_route<'a, 'py>(
     Ok(PointRoute::Local)
 }
 
-fn apply_line_route<'py>(
-    layer: core::elements::PointLayer,
-    route: PointRoute<'_, 'py>,
-    source: Option<&Source<'py>>,
-    roots: &mut InputRoots,
-    aliases: &mut Vec<(String, String)>,
-) -> PyResult<core::elements::PointLayer> {
-    match route {
-        PointRoute::Local => Ok(layer),
-        PointRoute::Target(target) => Ok(layer.target(target)),
-        PointRoute::Split(value) => {
-            let keys = columns::point_split_keys(
-                value.py(),
-                source,
-                value,
-                "point layer split",
-                roots,
-                aliases,
-            )?;
-            Ok(layer.split(core::layout::FacetBinding::Wrap(keys)))
-        }
-        PointRoute::SplitGrid(row, column) => {
-            let py = row.py();
-            let row = columns::point_split_keys(
-                py,
-                source,
-                row,
-                "point layer split row",
-                roots,
-                aliases,
-            )?;
-            let column = columns::point_split_keys(
-                py,
-                source,
-                column,
-                "point layer split column",
-                roots,
-                aliases,
-            )?;
-            Ok(layer.split(core::layout::FacetBinding::Grid { row, column }))
-        }
+#[derive(Clone, Copy)]
+struct PointRouteRoles {
+    split: &'static str,
+    split_row: &'static str,
+    split_column: &'static str,
+}
+
+const LINE_ROUTES: PointRouteRoles = PointRouteRoles {
+    split: "point layer split",
+    split_row: "point layer split row",
+    split_column: "point layer split column",
+};
+
+const BAR_ROUTES: PointRouteRoles = PointRouteRoles {
+    split: "bar point layer split",
+    split_row: "bar point layer split row",
+    split_column: "bar point layer split column",
+};
+
+trait RoutePointLayer: Sized {
+    fn route_target(self, target: core::elements::ViewTarget) -> Self;
+    fn route_split(self, split: core::layout::FacetBinding) -> Self;
+}
+
+impl RoutePointLayer for core::elements::PointLayer {
+    fn route_target(self, target: core::elements::ViewTarget) -> Self {
+        self.target(target)
+    }
+
+    fn route_split(self, split: core::layout::FacetBinding) -> Self {
+        self.split(split)
     }
 }
 
-fn apply_bar_route<'py>(
-    layer: core::elements::BarPointLayer,
+impl RoutePointLayer for core::elements::BarPointLayer {
+    fn route_target(self, target: core::elements::ViewTarget) -> Self {
+        self.target(target)
+    }
+
+    fn route_split(self, split: core::layout::FacetBinding) -> Self {
+        self.split(split)
+    }
+}
+
+fn apply_point_route<'py, L: RoutePointLayer>(
+    layer: L,
     route: PointRoute<'_, 'py>,
     source: Option<&Source<'py>>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
-) -> PyResult<core::elements::BarPointLayer> {
+    roles: PointRouteRoles,
+) -> PyResult<L> {
     match route {
         PointRoute::Local => Ok(layer),
-        PointRoute::Target(target) => Ok(layer.target(target)),
+        PointRoute::Target(target) => Ok(layer.route_target(target)),
         PointRoute::Split(value) => {
-            let keys = columns::point_split_keys(
-                value.py(),
-                source,
-                value,
-                "bar point layer split",
-                roots,
-                aliases,
-            )?;
-            Ok(layer.split(core::layout::FacetBinding::Wrap(keys)))
+            let keys = columns::point_split_keys(source, value, roles.split, roots, aliases)?;
+            Ok(layer.route_split(core::layout::FacetBinding::Wrap(keys)))
         }
         PointRoute::SplitGrid(row, column) => {
-            let py = row.py();
-            let row = columns::point_split_keys(
-                py,
-                source,
-                row,
-                "bar point layer split row",
-                roots,
-                aliases,
-            )?;
-            let column = columns::point_split_keys(
-                py,
-                source,
-                column,
-                "bar point layer split column",
-                roots,
-                aliases,
-            )?;
-            Ok(layer.split(core::layout::FacetBinding::Grid { row, column }))
+            let row = columns::point_split_keys(source, row, roles.split_row, roots, aliases)?;
+            let column =
+                columns::point_split_keys(source, column, roles.split_column, roots, aliases)?;
+            Ok(layer.route_split(core::layout::FacetBinding::Grid { row, column }))
         }
     }
 }
@@ -412,12 +392,13 @@ fn append_line<'py>(
             .map_err(crate::native_error)?;
     }
     let layer = options.apply(layer)?;
-    let layer = apply_line_route(
+    let layer = apply_point_route(
         layer,
         route,
         source.as_ref(),
         &mut local_roots,
         &mut aliases,
+        LINE_ROUTES,
     )?;
     if let Some(source) = &source {
         source.verify()?;
@@ -542,12 +523,13 @@ fn append_bar<'py, K: kind::Marker>(
         }
         layer.into()
     };
-    let layer = apply_bar_route(
+    let layer = apply_point_route(
         layer,
         route,
         source.as_ref(),
         &mut local_roots,
         &mut aliases,
+        BAR_ROUTES,
     )?;
     if let Some(source) = &source {
         source.verify()?;

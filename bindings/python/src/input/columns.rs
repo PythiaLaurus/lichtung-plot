@@ -481,26 +481,17 @@ impl Scalar {
     }
 }
 
-pub(super) fn point_split_keys<'py>(
-    py: Python<'py>,
-    source: Option<&Source<'py>>,
+pub(super) fn key_values_with_source<'py>(
     value: &Bound<'py, PyAny>,
     role: &'static str,
+    selected: Option<Selected>,
+    source: Option<&Source<'py>>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<KeyValues> {
-    use crate::values::data::{capture_key, PyCategoryValues, PyRawKeyValues};
-    if let Ok(values) = value.extract::<PyRef<'_, PyCategoryValues>>() {
-        return Ok(values.native.key_values());
-    }
-    if let Ok(values) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
-        return Ok(KeyValues::Raw(values.native.clone()));
-    }
-    let selected = source
-        .map(|source| source.resolve(value))
-        .transpose()?
-        .flatten();
-    let (cells, name, origin) = if let Some(selected) = selected {
+    use crate::values::data::capture_key;
+    let py = value.py();
+    let (cells, name, origin, field) = if let Some(selected) = selected {
         if selected.collection {
             return Err(PyTypeError::new_err(format!(
                 "{role} requires one variable"
@@ -513,14 +504,15 @@ pub(super) fn point_split_keys<'py>(
             _ => array::raw_key_cells(py, &source.numpy_column(index, Role::Category)?)?,
         };
         let (names, origin) = source.capture_selection(&selected, roots, aliases)?;
-        let name = origin
-            .field(0)
-            .map_or_else(|| names[0].clone(), |(_, name)| name);
-        (cells, name, origin)
+        let field = origin.field(0);
+        let name = field
+            .as_ref()
+            .map_or_else(|| names[0].clone(), |(_, name)| name.clone());
+        (cells, name, origin, field)
     } else if super::native_sequence(value) {
         let cells = super::entries(value, role)?;
         let origin = DataSourceInfo::direct(vec![cells.len()]);
-        (cells, role.to_owned(), origin)
+        (cells, role.to_owned(), origin, None)
     } else if super::instance(value, "pandas", "Series")? {
         let cells = pandas::series_keys(value)?;
         let name = value.getattr("name")?;
@@ -536,14 +528,18 @@ pub(super) fn point_split_keys<'py>(
                 .with_selected_names(names)
                 .map_err(crate::native_error)?;
         }
-        (cells, label, origin)
+        let field = origin.field(0);
+        (cells, label, origin, field)
     } else {
         let scalar = Scalar::prepare(None, value, Role::Category, role, roots, aliases)?;
-        let name = scalar
+        let field = scalar
             .field
             .as_deref()
+            .map(|(key, name)| (key.clone(), name.clone()));
+        let name = field
+            .as_ref()
             .map_or_else(|| scalar.name.clone(), |(_, label)| label.clone());
-        (scalar.raw_key_cells(py)?, name, scalar.source)
+        (scalar.raw_key_cells(py)?, name, scalar.source, field)
     };
     let keys = cells
         .iter()
@@ -559,19 +555,21 @@ pub(super) fn point_split_keys<'py>(
         .iter()
         .all(|key| matches!(key, None | Some(RawKey::String(_))))
     {
-        Ok(KeyValues::Strings(
-            CategoryValues::nullable(
-                name,
-                keys.into_iter().map(|key| {
-                    key.map(|key| match key {
-                        RawKey::String(value) => value,
-                        _ => unreachable!("string key"),
-                    })
-                }),
-            )
-            .and_then(|values| values.with_source(origin))
-            .map_err(crate::native_error)?,
-        ))
+        let values = CategoryValues::nullable(
+            name,
+            keys.into_iter().map(|key| {
+                key.map(|key| match key {
+                    RawKey::String(value) => value,
+                    _ => unreachable!("string key"),
+                })
+            }),
+        )
+        .and_then(|values| values.with_source(origin))
+        .map_err(crate::native_error)?;
+        Ok(KeyValues::Strings(match field {
+            Some((key, name)) => values.with_field_key(key, name),
+            None => values,
+        }))
     } else {
         Ok(KeyValues::Raw(
             RawKeyValues::nullable(name, keys)
@@ -579,6 +577,27 @@ pub(super) fn point_split_keys<'py>(
                 .map_err(crate::native_error)?,
         ))
     }
+}
+
+pub(super) fn point_split_keys<'py>(
+    source: Option<&Source<'py>>,
+    value: &Bound<'py, PyAny>,
+    role: &'static str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<KeyValues> {
+    use crate::values::data::{PyCategoryValues, PyRawKeyValues};
+    if let Ok(values) = value.extract::<PyRef<'_, PyCategoryValues>>() {
+        return Ok(values.native.key_values());
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+        return Ok(KeyValues::Raw(values.native.clone()));
+    }
+    let selected = source
+        .map(|source| source.resolve(value))
+        .transpose()?
+        .flatten();
+    key_values_with_source(value, role, selected, source, roots, aliases)
 }
 
 pub(super) fn polars_route(
