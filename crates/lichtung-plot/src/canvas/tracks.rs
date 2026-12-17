@@ -17,6 +17,8 @@ use crate::orchestrator::root::CanvasHeaderRole;
 use crate::render::backend::PlacedText;
 use crate::Error;
 
+mod joint;
+
 #[expect(
     clippy::cast_precision_loss,
     reason = "Canvas tracks are bounded by exact public u32 dimensions"
@@ -98,6 +100,7 @@ impl AspectResolution {
 
 #[derive(Clone, Copy)]
 enum ResolvedAspects<'a> {
+    PendingRows,
     None,
     EarlyColumns(&'a AspectResolution),
     FromColumns(&'a [i64]),
@@ -183,62 +186,6 @@ fn aspect_quanta(
         return Err(aspect_overflow(axis, index, "ratio"));
     }
     nearest_spatial_quanta(raw / 1024.0).map_err(|_| aspect_overflow(axis, index, "ratio"))
-}
-
-/// Exact nearest-even inverse of the forward row ratio, including tie parity and binary64 overflow.
-fn inverse_row_aspect_quanta(
-    hard_quanta: i64,
-    width_per_height: f64,
-    row_index: usize,
-) -> Result<i64, Error> {
-    if hard_quanta <= 0 {
-        return Ok(0);
-    }
-    let fail = || aspect_overflow("row", row_index, "inverse");
-    let bits = width_per_height.to_bits();
-    let exponent = i32::try_from((bits >> 52) & 0x7ff).expect("11-bit exponent");
-    let fraction = bits & 0x000f_ffff_ffff_ffff;
-    let (significand, shift) = if exponent == 0 {
-        (fraction, -1075_i32)
-    } else {
-        ((1_u64 << 52) | fraction, exponent - 1076)
-    };
-    let odd = u128::try_from(hard_quanta)
-        .ok()
-        .and_then(|value| value.checked_mul(2)?.checked_sub(1))
-        .ok_or_else(|| Error::Render("Canvas row aspect hard minimum invalid".into()))?;
-    let product = odd.checked_mul(u128::from(significand)).ok_or_else(fail)?;
-    let (floor, remainder) = if shift >= 0 {
-        let shift = u32::try_from(shift).map_err(|_| fail())?;
-        if shift >= u128::BITS || product > (u128::MAX >> shift) {
-            return Err(fail());
-        }
-        (product << shift, false)
-    } else {
-        let shift = u32::try_from(-shift).expect("bounded binary64 shift");
-        if shift >= u128::BITS {
-            (0, product != 0)
-        } else {
-            let mask = (1_u128 << shift) - 1;
-            (product >> shift, product & mask != 0)
-        }
-    };
-    let increment = hard_quanta & 1 != 0 || remainder;
-    let mut width =
-        i64::try_from(floor.saturating_add(u128::from(increment))).map_err(|_| fail())?;
-    let covers = |value: i64| {
-        aspect_quanta(value, width_per_height, false, "row", row_index)
-            .map(|height| height >= hard_quanta)
-    };
-    while width > 0 && covers(width - 1)? {
-        width -= 1;
-        crate::operation::check()?;
-    }
-    while !covers(width)? {
-        width = width.checked_add(1).ok_or_else(fail)?;
-        crate::operation::check()?;
-    }
-    Ok(width)
 }
 
 fn unwind_aspect_path(
@@ -382,2531 +329,14 @@ fn resolve_early_aspects(
     Ok(Some(AspectResolution { nodes }))
 }
 
-fn span_failure(
-    requirement: &GridRequirement<'_>,
-    scope: &FitScope,
-    message: String,
-) -> fit::FitFailure {
-    FitScope::new(requirement.address, scope.ordinal).failure(FitKind::TrackOrResidual, message)
-}
-
-#[derive(Clone, Copy)]
-struct AspectVar {
-    row: usize,
-    column: usize,
-    width_per_height: f64,
-}
-
-struct SpanConstraint {
-    requirement: usize,
-    start: usize,
-    end: usize,
-    residual: i64,
-}
-
-fn collect_span_constraints(
-    column_count: usize,
-    row_declarations: &super::TrackDeclarations,
-    row_requirements: &[GridRequirement<'_>],
-    row_gap: i64,
-    constraints: &mut Vec<SpanConstraint>,
-    flat_rows: &mut Vec<usize>,
-) -> Result<(), Error> {
-    constraints.clear();
-    flat_rows.clear();
-    let overflow = || Error::Render("Canvas row span aspect arithmetic overflowed".into());
-    for (position, requirement) in row_requirements.iter().enumerate() {
-        check_cancellation(position)?;
-        if requirement.hard <= 0 || requirement.span == 0 {
-            continue;
-        }
-        let end = requirement
-            .start
-            .checked_add(requirement.span)
-            .ok_or_else(overflow)?;
-        let flat_start = flat_rows.len();
-        let (mut fixed, mut flex_cap, mut unbounded) = (0_i128, 0_i128, false);
-        for row in requirement.start..end {
-            check_cancellation(row - requirement.start)?;
-            let Some(kind) = declaration_kind(row_declarations, row) else {
-                unbounded = true;
-                continue;
-            };
-            match kind {
-                TrackSizeKind::Aspect { opposite_index, .. } => {
-                    if opposite_index >= column_count {
-                        return Err(Error::Data(
-                            "Canvas row aspect opposite column is out of bounds".into(),
-                        ));
-                    }
-                    fit::reserve_growth(flat_rows, 1, "Canvas row aspect span owners")?;
-                    flat_rows.push(row);
-                }
-                _ => {
-                    if let Some(exact) = exact_track_quanta(kind)? {
-                        fixed = fixed.checked_add(i128::from(exact)).ok_or_else(overflow)?;
-                    } else if let TrackSizeKind::MinMax { maximum, .. } = kind {
-                        flex_cap = flex_cap
-                            .checked_add(i128::from(nearest_spatial_quanta(maximum)?))
-                            .ok_or_else(overflow)?;
-                    } else {
-                        unbounded = true;
-                    }
-                }
-            }
-        }
-        if flat_rows.len() == flat_start || unbounded {
-            flat_rows.truncate(flat_start);
-            continue;
-        }
-        let gaps = row_gap
-            .checked_mul(i64::try_from(requirement.span - 1).map_err(|_| overflow())?)
-            .ok_or_else(overflow)?;
-        let constant = i128::from(gaps)
-            .checked_add(fixed)
-            .and_then(|value| value.checked_add(flex_cap))
-            .ok_or_else(overflow)?;
-        let residual = i128::from(requirement.hard) - constant;
-        if residual <= 0 {
-            flat_rows.truncate(flat_start);
-            continue;
-        }
-        let residual = i64::try_from(residual).map_err(|_| overflow())?;
-        fit::reserve_growth(constraints, 1, "Canvas row aspect span constraints")?;
-        constraints.push(SpanConstraint {
-            requirement: position,
-            start: flat_start,
-            end: flat_rows.len(),
-            residual,
-        });
+fn fixed_spec(base: TrackSpec, size: i64) -> TrackSpec {
+    TrackSpec {
+        min: size,
+        preferred: size,
+        max: Some(size),
+        sizing: TrackSizing::Fixed,
+        ..base
     }
-    Ok(())
-}
-
-fn build_aspect_vars(
-    row_declarations: &super::TrackDeclarations,
-    flat_rows: &[usize],
-    column_count: usize,
-) -> Result<(Vec<AspectVar>, bool), Error> {
-    let mut rows = Vec::new();
-    fit::reserve(&mut rows, flat_rows.len(), "Canvas aspect span row set")?;
-    rows.extend_from_slice(flat_rows);
-    rows.sort_unstable();
-    rows.dedup();
-    let mut vars = Vec::new();
-    fit::reserve(&mut vars, rows.len(), "Canvas aspect span variables")?;
-    for row in rows {
-        crate::operation::check()?;
-        let Some(TrackSizeKind::Aspect {
-            opposite_index,
-            width_per_height,
-        }) = declaration_kind(row_declarations, row)
-        else {
-            return Err(Error::Render(
-                "Canvas aspect row declaration disappeared".into(),
-            ));
-        };
-        if opposite_index >= column_count {
-            return Err(Error::Data(
-                "Canvas row aspect opposite column is out of bounds".into(),
-            ));
-        }
-        vars.push(AspectVar {
-            row,
-            column: opposite_index,
-            width_per_height,
-        });
-    }
-    let mut columns = Vec::new();
-    fit::reserve(&mut columns, vars.len(), "Canvas aspect span column set")?;
-    for var in &vars {
-        columns.push(var.column);
-    }
-    columns.sort_unstable();
-    let unique = columns.windows(2).all(|pair| pair[0] != pair[1]);
-    Ok((vars, unique))
-}
-
-#[derive(Clone, Copy)]
-struct AspectFlowEdge {
-    to: usize,
-    rev: usize,
-    cap: f64,
-    cost: i64,
-}
-
-fn add_aspect_flow_edge(
-    graph: &mut [Vec<AspectFlowEdge>],
-    from: usize,
-    to: usize,
-    cap: f64,
-    cost: i64,
-) -> Result<(), Error> {
-    let reverse_cost = cost
-        .checked_neg()
-        .ok_or_else(|| Error::Render("Canvas aspect flow cost overflowed".into()))?;
-    let forward_rev = graph[to].len();
-    let reverse_rev = graph[from].len();
-    fit::reserve_growth(&mut graph[from], 1, "Canvas aspect residual edges")?;
-    fit::reserve_growth(&mut graph[to], 1, "Canvas aspect residual edges")?;
-    graph[from].push(AspectFlowEdge {
-        to,
-        rev: forward_rev,
-        cap,
-        cost,
-    });
-    graph[to].push(AspectFlowEdge {
-        to: from,
-        rev: reverse_rev,
-        cap: 0.0,
-        cost: reverse_cost,
-    });
-    Ok(())
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "negative-cycle cancellation and shortest-path potentials form one exact circulation solve"
-)]
-fn min_cost_circulation_potentials(
-    graph: &mut [Vec<AspectFlowEdge>],
-    nodes: usize,
-) -> Result<Option<Vec<i128>>, Error> {
-    let overflow = || Error::Render("Canvas aspect flow potential overflowed".into());
-    let mut dist = Vec::new();
-    fit::reserve(&mut dist, nodes, "Canvas aspect flow distances")?;
-    dist.resize(nodes, 0_i128);
-    let mut parent = Vec::new();
-    fit::reserve(&mut parent, nodes, "Canvas aspect flow parents")?;
-    parent.resize(nodes, None::<(usize, usize)>);
-    let cycle_capacity = nodes.checked_add(1).ok_or_else(overflow)?;
-    let mut cycle = Vec::new();
-    fit::reserve(&mut cycle, cycle_capacity, "Canvas aspect flow cycle")?;
-    let mut round = 0usize;
-    loop {
-        check_cancellation(round)?;
-        round = round.saturating_add(1);
-        dist.fill(0_i128);
-        parent.fill(None);
-        let mut updated = None;
-        for pass in 0..nodes {
-            let mut changed = false;
-            for from in 0..nodes {
-                check_cancellation(from)?;
-                let base = dist[from];
-                for (edge_index, edge) in graph[from].iter().enumerate() {
-                    if edge.cap <= 0.0 {
-                        continue;
-                    }
-                    let candidate = base
-                        .checked_add(i128::from(edge.cost))
-                        .ok_or_else(overflow)?;
-                    if candidate < dist[edge.to] {
-                        dist[edge.to] = candidate;
-                        parent[edge.to] = Some((from, edge_index));
-                        changed = true;
-                        updated = Some(edge.to);
-                    }
-                }
-            }
-            if !changed {
-                updated = None;
-                break;
-            }
-            if pass + 1 == nodes {
-                break;
-            }
-        }
-        let Some(mut vertex) = updated else {
-            break;
-        };
-        for _ in 0..nodes {
-            let Some((from, _)) = parent[vertex] else {
-                return Err(Error::Render(
-                    "Canvas aspect negative cycle lost its parent path".into(),
-                ));
-            };
-            vertex = from;
-        }
-        let start = vertex;
-        cycle.clear();
-        loop {
-            crate::operation::check()?;
-            let Some((from, edge_index)) = parent[vertex] else {
-                return Err(Error::Render(
-                    "Canvas aspect cycle parent is missing".into(),
-                ));
-            };
-            fit::reserve_growth(&mut cycle, 1, "Canvas aspect flow cycle")?;
-            cycle.push((from, edge_index));
-            vertex = from;
-            if vertex == start {
-                break;
-            }
-            if cycle.len() > nodes {
-                return Err(Error::Render("Canvas aspect cycle trace overflowed".into()));
-            }
-        }
-        let mut delta = f64::INFINITY;
-        for &(from, edge_index) in &cycle {
-            delta = delta.min(graph[from][edge_index].cap);
-        }
-        if !delta.is_finite() {
-            return Ok(None);
-        }
-        if delta <= 0.0 {
-            return Err(Error::Render(
-                "Canvas aspect cycle has no positive capacity".into(),
-            ));
-        }
-        for &(from, edge_index) in &cycle {
-            let edge = graph[from][edge_index];
-            graph[from][edge_index].cap -= delta;
-            if graph[from][edge_index].cap < 0.0 {
-                graph[from][edge_index].cap = 0.0;
-            }
-            graph[edge.to][edge.rev].cap += delta;
-        }
-    }
-    dist.fill(0_i128);
-    for pass in 0..nodes.saturating_sub(1) {
-        let mut changed = false;
-        for from in 0..nodes {
-            check_cancellation(from + pass)?;
-            let base = dist[from];
-            for edge in &graph[from] {
-                if edge.cap <= 0.0 {
-                    continue;
-                }
-                let candidate = base
-                    .checked_add(i128::from(edge.cost))
-                    .ok_or_else(overflow)?;
-                if candidate < dist[edge.to] {
-                    dist[edge.to] = candidate;
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    Ok(Some(dist))
-}
-
-#[derive(Clone, Copy)]
-struct AspectInterval {
-    requirement: usize,
-    left: usize,
-    right: usize,
-    residual: i64,
-}
-
-#[derive(Clone, Copy)]
-struct HorizontalSpanSpec {
-    start: usize,
-    span: usize,
-    residual: i64,
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one lower-bound system decomposes independent components and maps exact height potentials back to column quanta"
-)]
-fn solve_joint_aspect_spans(
-    column_base: &mut [TrackSpec],
-    row_requirements: &[GridRequirement<'_>],
-    intervals: &[AspectInterval],
-    vars: &[AspectVar],
-    scope: &FitScope,
-) -> Result<Option<fit::FitFailure>, Error> {
-    let overflow = || Error::Render("Canvas aspect constraint arithmetic overflowed".into());
-    let mut low_heights = Vec::new();
-    fit::reserve(&mut low_heights, vars.len(), "Canvas aspect low heights")?;
-    let mut upper_rooms = Vec::new();
-    fit::reserve(&mut upper_rooms, vars.len(), "Canvas aspect upper rooms")?;
-    let mut low_prefix = Vec::new();
-    fit::reserve(
-        &mut low_prefix,
-        vars.len().checked_add(1).ok_or_else(overflow)?,
-        "Canvas aspect low prefixes",
-    )?;
-    low_prefix.push(0_i128);
-    for (index, var) in vars.iter().enumerate() {
-        check_cancellation(index)?;
-        let track = &column_base[var.column];
-        let low = aspect_quanta(track.min, var.width_per_height, false, "row", var.row)?;
-        let high = track
-            .max
-            .map(|max| aspect_quanta(max, var.width_per_height, false, "row", var.row))
-            .transpose()?;
-        let room = match high {
-            Some(high) if high < low => {
-                let requirement = &row_requirements[intervals[0].requirement];
-                return Ok(Some(span_failure(
-                    requirement,
-                    scope,
-                    format!(
-                        "row_track {} aspect lower bound exceeds column_track {} maximum",
-                        var.row, var.column
-                    ),
-                )));
-            }
-            Some(high) => Some(high.checked_sub(low).ok_or_else(overflow)?),
-            None => None,
-        };
-        low_heights.push(low);
-        upper_rooms.push(room);
-        let next = low_prefix
-            .last()
-            .copied()
-            .and_then(|prefix| prefix.checked_add(i128::from(low)))
-            .ok_or_else(overflow)?;
-        low_prefix.push(next);
-    }
-    let mut active = Vec::new();
-    fit::reserve(
-        &mut active,
-        intervals.len(),
-        "Canvas active aspect intervals",
-    )?;
-    for (index, interval) in intervals.iter().enumerate() {
-        check_cancellation(index)?;
-        if interval.right <= interval.left {
-            return Err(Error::Render(
-                "Canvas aspect interval has no variables".into(),
-            ));
-        }
-        let span_low = low_prefix[interval.right]
-            .checked_sub(low_prefix[interval.left])
-            .ok_or_else(overflow)?;
-        let shifted = i128::from(interval.residual)
-            .checked_sub(span_low)
-            .ok_or_else(overflow)?;
-        if shifted <= 0 {
-            continue;
-        }
-        let residual = i64::try_from(shifted).map_err(|_| overflow())?;
-        active.push(AspectInterval {
-            requirement: interval.requirement,
-            left: interval.left,
-            right: interval.right,
-            residual,
-        });
-    }
-    if active.is_empty() {
-        return Ok(None);
-    }
-    active.sort_unstable_by(|left, right| {
-        left.left
-            .cmp(&right.left)
-            .then_with(|| right.right.cmp(&left.right))
-    });
-    let mut components = Vec::new();
-    fit::reserve(&mut components, active.len(), "Canvas aspect components")?;
-    let mut cursor = 0usize;
-    while cursor < active.len() {
-        check_cancellation(cursor)?;
-        let start = active[cursor].left;
-        let mut end = active[cursor].right;
-        let first = cursor;
-        cursor += 1;
-        while cursor < active.len() && active[cursor].left < end {
-            end = end.max(active[cursor].right);
-            cursor += 1;
-        }
-        components.push((start, end, first, cursor));
-    }
-    for (component_index, &(start, end, first, last)) in components.iter().enumerate() {
-        check_cancellation(component_index)?;
-        let variable_count = end.checked_sub(start).ok_or_else(overflow)?;
-        let node_count = variable_count.checked_add(1).ok_or_else(overflow)?;
-        let mut graph: Vec<Vec<AspectFlowEdge>> = Vec::new();
-        fit::reserve(&mut graph, node_count, "Canvas aspect flow graph")?;
-        for _ in 0..node_count {
-            graph.push(Vec::new());
-        }
-        for local in 0..variable_count {
-            check_cancellation(local)?;
-            let global = start + local;
-            let var = vars[global];
-            add_aspect_flow_edge(&mut graph, local + 1, local, var.width_per_height, 0)?;
-            if let Some(room) = upper_rooms[global] {
-                add_aspect_flow_edge(&mut graph, local + 1, local, f64::INFINITY, room)?;
-            }
-        }
-        for interval in &active[first..last] {
-            crate::operation::check()?;
-            let left = interval.left.checked_sub(start).ok_or_else(overflow)?;
-            let right = interval.right.checked_sub(start).ok_or_else(overflow)?;
-            add_aspect_flow_edge(
-                &mut graph,
-                left,
-                right,
-                f64::INFINITY,
-                interval.residual.checked_neg().ok_or_else(overflow)?,
-            )?;
-        }
-        let Some(potentials) = min_cost_circulation_potentials(&mut graph, node_count)? else {
-            let requirement = &row_requirements[active[first].requirement];
-            return Ok(Some(span_failure(
-                requirement,
-                scope,
-                "overlapping aspect spans exceed column maxima in combination".into(),
-            )));
-        };
-        for local in 0..variable_count {
-            check_cancellation(local)?;
-            let global = start + local;
-            let var = vars[global];
-            let difference = potentials[local]
-                .checked_sub(potentials[local + 1])
-                .ok_or_else(overflow)?;
-            let raised = i64::try_from(difference.max(0)).map_err(|_| overflow())?;
-            if let Some(room) = upper_rooms[global] {
-                if raised > room {
-                    let requirement = &row_requirements[active[first].requirement];
-                    return Ok(Some(span_failure(
-                        requirement,
-                        scope,
-                        format!(
-                            "row aspect hard minimum conflicts with column_track {} maximum",
-                            var.column
-                        ),
-                    )));
-                }
-            }
-            let height = low_heights[global]
-                .checked_add(raised)
-                .ok_or_else(overflow)?;
-            let width = inverse_row_aspect_quanta(height, var.width_per_height, var.row)?;
-            let track = &mut column_base[var.column];
-            if let Some(max) = track.max {
-                if width > max {
-                    let requirement = &row_requirements[active[first].requirement];
-                    return Ok(Some(span_failure(
-                        requirement,
-                        scope,
-                        format!(
-                            "row aspect hard minimum conflicts with column_track {} maximum",
-                            var.column
-                        ),
-                    )));
-                }
-            }
-            if width > track.min {
-                track.min = width;
-                track.preferred = track.preferred.max(width);
-            }
-        }
-    }
-    Ok(None)
-}
-
-fn single_span_column_requirements<'a>(
-    requirements: &[GridRequirement<'a>],
-) -> Result<Vec<GridRequirement<'a>>, Error> {
-    let mut single = Vec::new();
-    fit::reserve(
-        &mut single,
-        requirements.len(),
-        "Canvas single-span column requirements",
-    )?;
-    for (index, requirement) in requirements.iter().enumerate() {
-        check_cancellation(index)?;
-        if requirement.span != 1 {
-            continue;
-        }
-        single.push(GridRequirement {
-            start: requirement.start,
-            span: 1,
-            hard: requirement.hard,
-            preferred: requirement.preferred,
-            fill: requirement.fill,
-            address: requirement.address,
-        });
-    }
-    Ok(single)
-}
-
-fn aspect_rows_by_column(
-    row_declarations: &super::TrackDeclarations,
-) -> Result<Vec<(usize, usize)>, Error> {
-    let mut rows = Vec::new();
-    fit::reserve(
-        &mut rows,
-        row_declarations.entries().len(),
-        "Canvas aspect columns",
-    )?;
-    for (position, &(row, size)) in row_declarations.entries().iter().enumerate() {
-        check_cancellation(position)?;
-        if let TrackSizeKind::Aspect { opposite_index, .. } = size.kind() {
-            rows.push((opposite_index, row));
-        }
-    }
-    rows.sort_unstable();
-    Ok(rows)
-}
-
-fn unique_aspect_row(rows: &[(usize, usize)], column: usize) -> Option<usize> {
-    let start = rows.partition_point(|&(candidate, _)| candidate < column);
-    let end = rows.partition_point(|&(candidate, _)| candidate <= column);
-    (end == start + 1).then_some(rows[start].1)
-}
-
-fn install_column_hard_minima(
-    column_base: &mut [TrackSpec],
-    requirements: &[GridRequirement<'_>],
-    column_gap: i64,
-    column_declared_em: Option<i64>,
-    column_local_tracks: &[(usize, usize)],
-    scope: &FitScope,
-) -> Result<Option<fit::FitFailure>, Error> {
-    let prepared = match grid_hard_minima(
-        column_base,
-        requirements,
-        column_gap,
-        column_declared_em,
-        column_local_tracks,
-        scope,
-    )? {
-        FitOutcome::Measured(tracks) => tracks,
-        FitOutcome::Miss(failure) => return Ok(Some(failure)),
-    };
-    column_base.copy_from_slice(&prepared);
-    Ok(None)
-}
-
-fn map_aspect_intervals_row_order(
-    vars: &[AspectVar],
-    row_requirements: &[GridRequirement<'_>],
-    vertical: &[SpanConstraint],
-    horizontal: &[HorizontalSpanSpec],
-) -> Result<Option<Vec<AspectInterval>>, Error> {
-    let mut intervals = Vec::new();
-    fit::reserve(
-        &mut intervals,
-        vertical.len().saturating_add(horizontal.len()),
-        "Canvas aspect interval constraints",
-    )?;
-    for (index, constraint) in vertical.iter().enumerate() {
-        check_cancellation(index)?;
-        let requirement = &row_requirements[constraint.requirement];
-        let end = requirement
-            .start
-            .checked_add(requirement.span)
-            .ok_or_else(|| Error::Render("Canvas aspect span overflowed".into()))?;
-        let left = vars.partition_point(|var| var.row < requirement.start);
-        let right = vars.partition_point(|var| var.row < end);
-        if right <= left {
-            return Err(Error::Render(
-                "Canvas aspect span constraint has no variables".into(),
-            ));
-        }
-        intervals.push(AspectInterval {
-            requirement: constraint.requirement,
-            left,
-            right,
-            residual: constraint.residual,
-        });
-    }
-    if horizontal.is_empty() {
-        return Ok(Some(intervals));
-    }
-    let mut by_column = Vec::new();
-    fit::reserve(&mut by_column, vars.len(), "Canvas aspect column indices")?;
-    for (index, var) in vars.iter().enumerate() {
-        by_column.push((var.column, index));
-    }
-    by_column.sort_unstable();
-    for (index, spec) in horizontal.iter().enumerate() {
-        check_cancellation(index)?;
-        let mut minimum = usize::MAX;
-        let mut maximum = 0usize;
-        for column in spec.start..spec.start.saturating_add(spec.span) {
-            let Ok(position) = by_column.binary_search_by_key(&column, |&(candidate, _)| candidate)
-            else {
-                return Ok(None);
-            };
-            let variable = by_column[position].1;
-            minimum = minimum.min(variable);
-            maximum = maximum.max(variable);
-        }
-        if maximum - minimum + 1 != spec.span {
-            return Ok(None);
-        }
-        intervals.push(AspectInterval {
-            requirement: vertical[0].requirement,
-            left: minimum,
-            right: maximum + 1,
-            residual: spec.residual,
-        });
-    }
-    Ok(Some(intervals))
-}
-
-fn map_aspect_intervals_column_order(
-    vars: &[AspectVar],
-    row_requirements: &[GridRequirement<'_>],
-    vertical: &[SpanConstraint],
-    horizontal: &[HorizontalSpanSpec],
-) -> Result<Option<Vec<AspectInterval>>, Error> {
-    let mut by_row = Vec::new();
-    fit::reserve(&mut by_row, vars.len(), "Canvas aspect row indices")?;
-    for (position, var) in vars.iter().enumerate() {
-        by_row.push((var.row, position));
-    }
-    by_row.sort_unstable();
-    let mut intervals = Vec::new();
-    fit::reserve(
-        &mut intervals,
-        vertical.len().saturating_add(horizontal.len()),
-        "Canvas aspect interval constraints",
-    )?;
-    for (index, constraint) in vertical.iter().enumerate() {
-        check_cancellation(index)?;
-        let requirement = &row_requirements[constraint.requirement];
-        let end = requirement
-            .start
-            .checked_add(requirement.span)
-            .ok_or_else(|| Error::Render("Canvas aspect span overflowed".into()))?;
-        let left = by_row.partition_point(|&(row, _)| row < requirement.start);
-        let right = by_row.partition_point(|&(row, _)| row < end);
-        if right <= left {
-            return Err(Error::Render(
-                "Canvas aspect span constraint has no variables".into(),
-            ));
-        }
-        let mut minimum = usize::MAX;
-        let mut maximum = 0usize;
-        for &(_, variable) in &by_row[left..right] {
-            minimum = minimum.min(variable);
-            maximum = maximum.max(variable);
-        }
-        if maximum - minimum + 1 != right - left {
-            return Ok(None);
-        }
-        intervals.push(AspectInterval {
-            requirement: constraint.requirement,
-            left: minimum,
-            right: maximum + 1,
-            residual: constraint.residual,
-        });
-    }
-    for (index, spec) in horizontal.iter().enumerate() {
-        check_cancellation(index)?;
-        let end = spec
-            .start
-            .checked_add(spec.span)
-            .ok_or_else(|| Error::Render("Canvas aspect span overflowed".into()))?;
-        let left = vars.partition_point(|var| var.column < spec.start);
-        let right = vars.partition_point(|var| var.column < end);
-        if right - left != spec.span {
-            return Ok(None);
-        }
-        intervals.push(AspectInterval {
-            requirement: vertical[0].requirement,
-            left,
-            right,
-            residual: spec.residual,
-        });
-    }
-    Ok(Some(intervals))
-}
-
-#[derive(Clone, Copy)]
-struct ColumnTerm {
-    column: usize,
-    ratio: f64,
-    row: usize,
-}
-
-#[derive(Clone, Copy)]
-enum ConstraintOwner {
-    Row(usize),
-    Column(usize),
-}
-
-struct ColumnConstraint {
-    owner: ConstraintOwner,
-    residual: i64,
-    terms: Vec<ColumnTerm>,
-}
-
-fn constraint_failure(
-    owner: ConstraintOwner,
-    row_requirements: &[GridRequirement<'_>],
-    column_requirements: &[GridRequirement<'_>],
-    scope: &FitScope,
-    message: String,
-) -> fit::FitFailure {
-    let requirement = match owner {
-        ConstraintOwner::Row(index) => &row_requirements[index],
-        ConstraintOwner::Column(index) => &column_requirements[index],
-    };
-    FitScope::new(requirement.address, scope.ordinal).failure(FitKind::TrackOrResidual, message)
-}
-
-fn terms_contribution(terms: &[ColumnTerm], width: i64, cap: i64) -> Result<i64, Error> {
-    if cap <= 0 {
-        return Ok(0);
-    }
-    let mut total = 0_i64;
-    for (index, term) in terms.iter().enumerate() {
-        check_cancellation(index)?;
-        let height = aspect_quanta(width, term.ratio, false, "row", term.row)?;
-        total = total.saturating_add(height).min(cap);
-        if total >= cap {
-            return Ok(cap);
-        }
-    }
-    Ok(total)
-}
-
-fn terms_inverse(terms: &[ColumnTerm], target: i64) -> Result<i64, Error> {
-    if target <= 0 {
-        return Ok(0);
-    }
-    if terms.len() == 1 {
-        return inverse_row_aspect_quanta(target, terms[0].ratio, terms[0].row);
-    }
-    let mut upper = None;
-    for term in terms {
-        if let Ok(width) = inverse_row_aspect_quanta(target, term.ratio, term.row) {
-            upper = Some(upper.map_or(width, |current: i64| current.min(width)));
-        }
-    }
-    let Some(mut high) = upper else {
-        return Err(aspect_overflow("row", terms[0].row, "inverse"));
-    };
-    let mut low = 0_i64;
-    let mut iteration = 0usize;
-    while low < high {
-        check_cancellation(iteration)?;
-        iteration = iteration.saturating_add(1);
-        let middle = low + (high - low) / 2;
-        if terms_contribution(terms, middle, target)? >= target {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    Ok(low)
-}
-
-fn constraint_contribution_at(constraint: &ColumnConstraint, widths: &[i64]) -> Result<i64, Error> {
-    let terms = &constraint.terms;
-    let mut total = 0_i64;
-    let mut cursor = 0usize;
-    while cursor < terms.len() {
-        crate::operation::check()?;
-        let column = terms[cursor].column;
-        let start = cursor;
-        while cursor < terms.len() && terms[cursor].column == column {
-            cursor += 1;
-        }
-        let remaining = constraint.residual - total;
-        if remaining <= 0 {
-            return Ok(constraint.residual);
-        }
-        let contribution = terms_contribution(&terms[start..cursor], widths[column], remaining)?;
-        total = total.saturating_add(contribution).min(constraint.residual);
-    }
-    Ok(total)
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "two-way aspect bound propagation scans finite upper bounds and exact inverses over all column constraints"
-)]
-fn propagate_column_constraints(
-    column_base: &mut [TrackSpec],
-    constraints: &[ColumnConstraint],
-    row_requirements: &[GridRequirement<'_>],
-    column_requirements: &[GridRequirement<'_>],
-    scope: &FitScope,
-) -> Result<Option<fit::FitFailure>, Error> {
-    if constraints.is_empty() {
-        return Ok(None);
-    }
-    let mut widths = Vec::new();
-    fit::reserve(
-        &mut widths,
-        column_base.len(),
-        "Canvas aspect column lower bounds",
-    )?;
-    for track in column_base.iter() {
-        widths.push(track.min);
-    }
-    let overflow = || Error::Render("Canvas aspect propagation arithmetic overflowed".into());
-    let mut round = 0usize;
-    loop {
-        check_cancellation(round)?;
-        round = round.saturating_add(1);
-        let mut changed = false;
-        for (index, constraint) in constraints.iter().enumerate() {
-            check_cancellation(index)?;
-            if constraint.residual <= 0 {
-                continue;
-            }
-            let terms = &constraint.terms;
-            let mut max_total: Option<i128> = Some(0);
-            let mut cursor = 0usize;
-            while cursor < terms.len() {
-                let column = terms[cursor].column;
-                let start = cursor;
-                while cursor < terms.len() && terms[cursor].column == column {
-                    cursor += 1;
-                }
-                if let Some(maximum) = column_base[column].max {
-                    let contribution =
-                        terms_contribution(&terms[start..cursor], maximum, constraint.residual)?;
-                    if let Some(total) = max_total {
-                        max_total = Some(total + i128::from(contribution));
-                    }
-                } else {
-                    max_total = None;
-                }
-            }
-            if let Some(total) = max_total {
-                if total < i128::from(constraint.residual) {
-                    return Ok(Some(constraint_failure(
-                        constraint.owner,
-                        row_requirements,
-                        column_requirements,
-                        scope,
-                        "aspect constraint cannot fit declared column maxima".into(),
-                    )));
-                }
-                cursor = 0;
-                while cursor < terms.len() {
-                    check_cancellation(cursor)?;
-                    let column = terms[cursor].column;
-                    let start = cursor;
-                    while cursor < terms.len() && terms[cursor].column == column {
-                        cursor += 1;
-                    }
-                    let maximum = column_base[column].max.expect("bounded column maximum");
-                    let own_max =
-                        terms_contribution(&terms[start..cursor], maximum, constraint.residual)?;
-                    let other_max = total - i128::from(own_max);
-                    let required = i128::from(constraint.residual) - other_max;
-                    if required <= 0 {
-                        continue;
-                    }
-                    let target = i64::try_from(required).map_err(|_| overflow())?;
-                    let current =
-                        terms_contribution(&terms[start..cursor], widths[column], target)?;
-                    if current >= target {
-                        continue;
-                    }
-                    let width = terms_inverse(&terms[start..cursor], target)?;
-                    if width > maximum {
-                        return Ok(Some(constraint_failure(
-                            constraint.owner,
-                            row_requirements,
-                            column_requirements,
-                            scope,
-                            "aspect constraint exceeds declared column maxima".into(),
-                        )));
-                    }
-                    if width > widths[column] {
-                        widths[column] = width;
-                        changed = true;
-                    }
-                }
-            } else {
-                let mut unbounded: Option<(usize, usize, usize)> = None;
-                let mut multiple = false;
-                let mut bounded_max = 0_i128;
-                let mut scan = 0usize;
-                while scan < terms.len() {
-                    let column = terms[scan].column;
-                    let start = scan;
-                    while scan < terms.len() && terms[scan].column == column {
-                        scan += 1;
-                    }
-                    if let Some(maximum) = column_base[column].max {
-                        let contribution =
-                            terms_contribution(&terms[start..scan], maximum, constraint.residual)?;
-                        bounded_max += i128::from(contribution);
-                    } else if unbounded.is_none() {
-                        unbounded = Some((column, start, scan));
-                    } else {
-                        multiple = true;
-                    }
-                }
-                if multiple {
-                    continue;
-                }
-                let Some((column, start, end)) = unbounded else {
-                    continue;
-                };
-                let required = i128::from(constraint.residual) - bounded_max;
-                if required <= 0 {
-                    continue;
-                }
-                let target = i64::try_from(required).map_err(|_| overflow())?;
-                let current = terms_contribution(&terms[start..end], widths[column], target)?;
-                if current >= target {
-                    continue;
-                }
-                let width = terms_inverse(&terms[start..end], target)?;
-                if width > widths[column] {
-                    widths[column] = width;
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    for (track, width) in column_base.iter_mut().zip(widths) {
-        if width > track.min {
-            track.min = width;
-            track.preferred = track.preferred.max(width);
-        }
-    }
-    Ok(None)
-}
-
-fn propagate_component_bounds(
-    constraints: &[ColumnConstraint],
-    lo: &mut [i64],
-    hi: &[i64],
-) -> Result<bool, Error> {
-    let overflow = || Error::Render("Canvas aspect component bounds overflowed".into());
-    let mut round = 0usize;
-    loop {
-        check_cancellation(round)?;
-        round = round.saturating_add(1);
-        let mut changed = false;
-        for (index, constraint) in constraints.iter().enumerate() {
-            check_cancellation(index)?;
-            if constraint.residual <= 0 {
-                continue;
-            }
-            let terms = &constraint.terms;
-            let mut max_total = 0_i128;
-            let mut cursor = 0usize;
-            while cursor < terms.len() {
-                let column = terms[cursor].column;
-                let start = cursor;
-                while cursor < terms.len() && terms[cursor].column == column {
-                    cursor += 1;
-                }
-                max_total += i128::from(terms_contribution(
-                    &terms[start..cursor],
-                    hi[column],
-                    constraint.residual,
-                )?);
-            }
-            if max_total < i128::from(constraint.residual) {
-                return Ok(false);
-            }
-            cursor = 0;
-            while cursor < terms.len() {
-                check_cancellation(cursor)?;
-                let column = terms[cursor].column;
-                let start = cursor;
-                while cursor < terms.len() && terms[cursor].column == column {
-                    cursor += 1;
-                }
-                let own_max =
-                    terms_contribution(&terms[start..cursor], hi[column], constraint.residual)?;
-                let other_max = max_total - i128::from(own_max);
-                let required = i128::from(constraint.residual) - other_max;
-                if required <= 0 {
-                    continue;
-                }
-                let target = i64::try_from(required).map_err(|_| overflow())?;
-                let current = terms_contribution(&terms[start..cursor], lo[column], target)?;
-                if current >= target {
-                    continue;
-                }
-                let width = terms_inverse(&terms[start..cursor], target)?;
-                if width > hi[column] {
-                    return Ok(false);
-                }
-                if width > lo[column] {
-                    lo[column] = width;
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    Ok(true)
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "greedy component incumbents support both concentrated and spread deficit allocation with exact inverses"
-)]
-fn greedy_component_widths(
-    constraints: &[ColumnConstraint],
-    start: &[i64],
-    hi: &[i64],
-    spread: bool,
-) -> Result<Option<Vec<i64>>, Error> {
-    let overflow = || Error::Render("Canvas aspect component arithmetic overflowed".into());
-    let mut widths = copy_width_bounds(start, "Canvas aspect component greedy widths")?;
-    for (constraint_index, constraint) in constraints.iter().enumerate() {
-        check_cancellation(constraint_index)?;
-        let mut guard = 0usize;
-        loop {
-            check_cancellation(guard)?;
-            guard = guard.saturating_add(1);
-            let contribution = constraint_contribution_at(constraint, &widths)?;
-            if contribution >= constraint.residual {
-                break;
-            }
-            let deficit = constraint.residual - contribution;
-            let terms = &constraint.terms;
-            if spread {
-                let mut active_count = 0_i64;
-                let mut cursor = 0usize;
-                while cursor < terms.len() {
-                    let column = terms[cursor].column;
-                    while cursor < terms.len() && terms[cursor].column == column {
-                        cursor += 1;
-                    }
-                    if widths[column] < hi[column] {
-                        active_count += 1;
-                    }
-                }
-                if active_count == 0 {
-                    return Ok(None);
-                }
-                let base = deficit / active_count;
-                let remainder = deficit % active_count;
-                let mut remaining = active_count;
-                let mut increased = false;
-                let mut cursor = 0usize;
-                while cursor < terms.len() {
-                    check_cancellation(cursor)?;
-                    let column = terms[cursor].column;
-                    let start = cursor;
-                    while cursor < terms.len() && terms[cursor].column == column {
-                        cursor += 1;
-                    }
-                    if widths[column] >= hi[column] {
-                        continue;
-                    }
-                    remaining -= 1;
-                    let share = base + if remaining == 0 { remainder } else { 0 };
-                    if share <= 0 {
-                        continue;
-                    }
-                    let group = &terms[start..cursor];
-                    let current = terms_contribution(group, widths[column], constraint.residual)?;
-                    let target = current.checked_add(share).ok_or_else(overflow)?;
-                    let width = terms_inverse(group, target)?.min(hi[column]);
-                    if width > widths[column] {
-                        widths[column] = width;
-                        increased = true;
-                    }
-                }
-                if increased {
-                    continue;
-                }
-                return Ok(None);
-            }
-            let mut single: Option<(usize, i64, i64)> = None;
-            let mut fallback: Option<(usize, i64, i128, i128)> = None;
-            let mut cursor = 0usize;
-            while cursor < terms.len() {
-                check_cancellation(cursor)?;
-                let column = terms[cursor].column;
-                let start = cursor;
-                while cursor < terms.len() && terms[cursor].column == column {
-                    cursor += 1;
-                }
-                if widths[column] >= hi[column] {
-                    continue;
-                }
-                let group = &terms[start..cursor];
-                let current = terms_contribution(group, widths[column], constraint.residual)?;
-                let target = current.checked_add(deficit).ok_or_else(overflow)?;
-                let width = terms_inverse(group, target)?;
-                if width <= hi[column] {
-                    if width > widths[column] {
-                        let delta = width - widths[column];
-                        if single.is_none_or(|(_, _, best_delta)| delta < best_delta) {
-                            single = Some((column, width, delta));
-                        }
-                    }
-                } else {
-                    let at_hi = terms_contribution(group, hi[column], constraint.residual)?;
-                    let gain = i128::from(at_hi.saturating_sub(current));
-                    let span = i128::from(hi[column] - widths[column]);
-                    if gain > 0 {
-                        let replace = match fallback {
-                            Some((_, _, best_gain, best_span)) => {
-                                gain * best_span > best_gain * span
-                            }
-                            None => true,
-                        };
-                        if replace {
-                            fallback = Some((column, hi[column], gain, span));
-                        }
-                    }
-                }
-            }
-            if let Some((column, width, _)) = single {
-                widths[column] = width;
-            } else if let Some((column, at_hi, _, _)) = fallback {
-                widths[column] = at_hi;
-            } else {
-                return Ok(None);
-            }
-        }
-    }
-    Ok(Some(widths))
-}
-
-fn refine_component_widths(
-    constraints: &[ColumnConstraint],
-    lo: &[i64],
-    widths: &mut [i64],
-) -> Result<(), Error> {
-    let mut changed = true;
-    let mut pass = 0usize;
-    while changed {
-        check_cancellation(pass)?;
-        pass = pass.saturating_add(1);
-        changed = false;
-        for column in 0..widths.len() {
-            check_cancellation(column)?;
-            let mut needed = lo[column];
-            for constraint in constraints {
-                if constraint.residual <= 0 {
-                    continue;
-                }
-                let terms = &constraint.terms;
-                let mut cursor = 0usize;
-                let mut other_total = 0_i64;
-                let mut group = None;
-                while cursor < terms.len() {
-                    let current = terms[cursor].column;
-                    let start = cursor;
-                    while cursor < terms.len() && terms[cursor].column == current {
-                        cursor += 1;
-                    }
-                    if current == column {
-                        group = Some(&terms[start..cursor]);
-                    } else {
-                        let remaining = constraint.residual - other_total;
-                        if remaining <= 0 {
-                            break;
-                        }
-                        let contribution =
-                            terms_contribution(&terms[start..cursor], widths[current], remaining)?;
-                        other_total = other_total
-                            .saturating_add(contribution)
-                            .min(constraint.residual);
-                    }
-                }
-                if other_total >= constraint.residual {
-                    continue;
-                }
-                let Some(group) = group else {
-                    continue;
-                };
-                let required = constraint.residual - other_total;
-                let width = terms_inverse(group, required)?;
-                if width > needed {
-                    needed = width;
-                }
-            }
-            if needed < widths[column] {
-                widths[column] = needed;
-                changed = true;
-            }
-        }
-    }
-    Ok(())
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    reason = "LP-guided starts round bounded floating-point width estimates to integer layout quanta"
-)]
-fn guided_component_start(
-    lo: &[i64],
-    hi: &[i64],
-    guide: &[f64],
-    round_up: bool,
-) -> Result<Vec<i64>, Error> {
-    let mut start = Vec::new();
-    fit::reserve(&mut start, lo.len(), "Canvas aspect guided component start")?;
-    for (index, (&low, &high)) in lo.iter().zip(hi).enumerate() {
-        check_cancellation(index)?;
-        let room = high.saturating_sub(low);
-        let raw = guide.get(index).copied().unwrap_or(0.0);
-        let clamped = if raw.is_finite() {
-            raw.clamp(0.0, room as f64)
-        } else {
-            0.0
-        };
-        let rounded = if round_up {
-            clamped.ceil()
-        } else {
-            clamped.floor()
-        };
-        let extra = rounded as i64;
-        start.push(low.saturating_add(extra).min(high));
-    }
-    Ok(start)
-}
-
-type PackingLpSolution = (Vec<f64>, Vec<f64>);
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "A small dense primal simplex extracts a certified packing dual and fractional column widths for one component"
-)]
-fn solve_packing_lp(
-    constraints: &[DualConstraint],
-    columns: usize,
-) -> Result<Option<PackingLpSolution>, Error> {
-    let overflow = || Error::Render("Canvas aspect LP arithmetic overflowed".into());
-    let variable_count = constraints.len();
-    let total_columns = variable_count.checked_add(columns).ok_or_else(overflow)?;
-    let width = total_columns.checked_add(1).ok_or_else(overflow)?;
-    let cells = columns.checked_mul(width).ok_or_else(overflow)?;
-    let mut tableau = Vec::new();
-    fit::reserve(&mut tableau, cells, "Canvas aspect LP tableau")?;
-    tableau.resize(cells, 0.0_f64);
-    for row in 0..columns {
-        let base = row * width;
-        tableau[base + variable_count + row] = 1.0;
-        tableau[base + total_columns] = 1.0;
-    }
-    for (index, constraint) in constraints.iter().enumerate() {
-        check_cancellation(index)?;
-        for &(column, slope, _) in &constraint.groups {
-            if column >= columns || !slope.is_finite() || slope <= 0.0 {
-                continue;
-            }
-            let slot = column * width + index;
-            tableau[slot] += slope;
-        }
-    }
-    let mut reduced = Vec::new();
-    fit::reserve(
-        &mut reduced,
-        total_columns,
-        "Canvas aspect LP reduced costs",
-    )?;
-    reduced.resize(total_columns, 0.0_f64);
-    for (index, constraint) in constraints.iter().enumerate() {
-        reduced[index] = constraint.effective;
-    }
-    let mut basis = Vec::new();
-    fit::reserve(&mut basis, columns, "Canvas aspect LP basis")?;
-    for row in 0..columns {
-        basis.push(variable_count + row);
-    }
-    let tolerance = 1.0e-12_f64;
-    let mut iteration = 0usize;
-    loop {
-        check_cancellation(iteration)?;
-        iteration = iteration.saturating_add(1);
-        let mut entering = None;
-        for (column, &cost) in reduced.iter().enumerate() {
-            if cost > tolerance {
-                entering = Some(column);
-                break;
-            }
-        }
-        let Some(entering) = entering else {
-            break;
-        };
-        let mut leaving: Option<(usize, f64)> = None;
-        for row in 0..columns {
-            let base = row * width;
-            let coefficient = tableau[base + entering];
-            if coefficient <= tolerance {
-                continue;
-            }
-            let ratio = tableau[base + total_columns].max(0.0) / coefficient;
-            let better = match leaving {
-                None => true,
-                Some((best_row, best_ratio)) => {
-                    let tolerance_ratio = 1.0e-12 * best_ratio.abs().max(1.0);
-                    ratio < best_ratio - tolerance_ratio
-                        || ((ratio - best_ratio).abs() <= tolerance_ratio
-                            && basis[row] < basis[best_row])
-                }
-            };
-            if better {
-                leaving = Some((row, ratio));
-            }
-        }
-        let Some((leaving, _)) = leaving else {
-            return Ok(None);
-        };
-        let pivot_base = leaving * width;
-        let pivot = tableau[pivot_base + entering];
-        if !pivot.is_finite() || pivot.abs() <= tolerance {
-            return Ok(None);
-        }
-        for column in 0..width {
-            tableau[pivot_base + column] /= pivot;
-        }
-        for row in 0..columns {
-            if row == leaving {
-                continue;
-            }
-            let base = row * width;
-            let factor = tableau[base + entering];
-            if factor == 0.0 {
-                continue;
-            }
-            for column in 0..width {
-                let adjustment = factor * tableau[pivot_base + column];
-                tableau[base + column] -= adjustment;
-            }
-        }
-        let factor = reduced[entering];
-        if factor != 0.0 {
-            for column in 0..total_columns {
-                reduced[column] -= factor * tableau[pivot_base + column];
-            }
-        }
-        basis[leaving] = entering;
-    }
-    let mut y = Vec::new();
-    fit::reserve(&mut y, variable_count, "Canvas aspect LP variables")?;
-    y.resize(variable_count, 0.0_f64);
-    for row in 0..columns {
-        let basis_variable = basis[row];
-        if basis_variable < variable_count {
-            let value = tableau[row * width + total_columns];
-            if value.is_finite() && value > 0.0 {
-                y[basis_variable] = value;
-            }
-        }
-    }
-    let mut z = Vec::new();
-    fit::reserve(&mut z, columns, "Canvas aspect LP column widths")?;
-    z.resize(columns, 0.0_f64);
-    for column in 0..columns {
-        let cost = reduced[variable_count + column];
-        if cost.is_finite() && -cost > 0.0 {
-            z[column] = -cost;
-        }
-    }
-    Ok(Some((y, z)))
-}
-
-struct DualConstraint {
-    effective: f64,
-    efficiency: f64,
-    deficit: f64,
-    groups: Vec<(usize, f64, f64)>,
-}
-
-fn dual_greedy_extra(
-    constraints: &[DualConstraint],
-    order: &[usize],
-    columns: usize,
-) -> Result<f64, Error> {
-    let mut load = Vec::new();
-    fit::reserve(&mut load, columns, "Canvas aspect dual loads")?;
-    load.resize(columns, 0.0_f64);
-    let mut objective = 0.0_f64;
-    for (position, &index) in order.iter().enumerate() {
-        check_cancellation(position)?;
-        let constraint = &constraints[index];
-        let mut delta = f64::INFINITY;
-        for &(column, slope, _) in &constraint.groups {
-            if slope <= 0.0 || !slope.is_finite() {
-                delta = 0.0;
-                break;
-            }
-            let slack = 1.0 - load[column];
-            if slack <= 0.0 {
-                delta = 0.0;
-                break;
-            }
-            let candidate = slack / slope;
-            if candidate < delta {
-                delta = candidate;
-            }
-        }
-        if delta.is_finite() && delta > 0.0 {
-            for &(column, slope, _) in &constraint.groups {
-                load[column] += slope * delta;
-            }
-            objective += constraint.effective * delta;
-        }
-    }
-    Ok(objective * (1.0 - 1.0e-9))
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "Fixed-charge dual packing bounds use bounded floating-point gains and integer width budgets"
-)]
-fn fixed_charge_lower_bound(
-    slopes: &[f64],
-    errors: &[f64],
-    target: f64,
-) -> Result<Option<f64>, Error> {
-    let overflow = || Error::Render("Canvas aspect fixed-charge bound overflowed".into());
-    if slopes.is_empty() || !target.is_finite() || target <= 0.0 {
-        return Ok(Some(0.0));
-    }
-    let mut prefixes = Vec::new();
-    fit::reserve(
-        &mut prefixes,
-        slopes.len(),
-        "Canvas aspect fixed-charge prefixes",
-    )?;
-    for (m, &peak) in slopes.iter().enumerate() {
-        check_cancellation(m)?;
-        if !peak.is_finite() || peak < 0.0 {
-            return Ok(None);
-        }
-        let mut bonuses = Vec::new();
-        for (index, (&slope, &error)) in slopes.iter().zip(errors).enumerate() {
-            if index != m && slope <= peak {
-                let bonus = error + slope - peak;
-                if bonus > 0.0 && bonus.is_finite() {
-                    fit::reserve_growth(&mut bonuses, 1, "Canvas aspect fixed-charge bonuses")?;
-                    bonuses.push(bonus);
-                }
-            }
-        }
-        bonuses.sort_by(|left, right| right.total_cmp(left));
-        let mut prefix = Vec::new();
-        fit::reserve(
-            &mut prefix,
-            bonuses.len().saturating_add(1),
-            "Canvas aspect fixed-charge sums",
-        )?;
-        prefix.push(0.0_f64);
-        let mut sum = 0.0_f64;
-        for (index, bonus) in bonuses.into_iter().enumerate() {
-            check_cancellation(index)?;
-            sum += bonus;
-            prefix.push(sum);
-        }
-        prefixes.push(prefix);
-    }
-    let max_gain = |budget: i64| -> f64 {
-        if budget <= 0 {
-            return 0.0;
-        }
-        let extra = usize::try_from(budget.saturating_sub(1)).unwrap_or(usize::MAX);
-        let mut best = 0.0_f64;
-        for (m, &peak) in slopes.iter().enumerate() {
-            let prefix = &prefixes[m];
-            let taken = extra.min(prefix.len().saturating_sub(1));
-            let gain = peak * budget as f64 + errors[m] + prefix[taken];
-            if gain > best {
-                best = gain;
-            }
-        }
-        best
-    };
-    let mut high = 1_i64;
-    while max_gain(high) < target {
-        crate::operation::check()?;
-        high = high.checked_mul(2).ok_or_else(overflow)?;
-    }
-    let mut low = 0_i64;
-    while low < high {
-        crate::operation::check()?;
-        let middle = low + (high - low) / 2;
-        if max_gain(middle) >= target {
-            high = middle;
-        } else {
-            low = middle.saturating_add(1);
-        }
-    }
-    Ok(Some(low as f64))
-}
-
-#[expect(
-    clippy::too_many_lines,
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    reason = "Objective lower bounds use finite ratios and bounded layout quanta as floating-point estimates"
-)]
-fn component_objective_lower_bound(
-    constraints: &[ColumnConstraint],
-    lo: &[i64],
-    hi: &[i64],
-) -> Result<(i128, Option<Vec<f64>>), Error> {
-    let overflow = || Error::Render("Canvas aspect component arithmetic overflowed".into());
-    let mut lower = 0_i128;
-    for (index, &width) in lo.iter().enumerate() {
-        check_cancellation(index)?;
-        lower = lower.checked_add(i128::from(width)).ok_or_else(overflow)?;
-    }
-    let integer_lower_bound = |raw: f64| -> Option<i128> {
-        if !raw.is_finite() || raw <= 0.0 {
-            return None;
-        }
-        let tolerance = 1.0e-9 * raw.abs().max(1.0);
-        Some((raw - tolerance).max(0.0).ceil() as i128)
-    };
-    let mut extra_lb = 0_i128;
-    let mut dual_constraints = Vec::new();
-    fit::reserve(
-        &mut dual_constraints,
-        constraints.len(),
-        "Canvas aspect dual constraints",
-    )?;
-    for (constraint_index, constraint) in constraints.iter().enumerate() {
-        check_cancellation(constraint_index)?;
-        if constraint.residual <= 0 {
-            continue;
-        }
-        let contribution = constraint_contribution_at(constraint, lo)?;
-        if contribution >= constraint.residual {
-            continue;
-        }
-        let deficit = constraint.residual - contribution;
-        if extra_lb < 1 {
-            extra_lb = 1;
-        }
-        let terms = &constraint.terms;
-        let mut max_slope = 0.0_f64;
-        let mut max_density = 0.0_f64;
-        let mut error_total = 0.0_f64;
-        let mut slopes_finite = true;
-        let mut dual_groups = Vec::new();
-        let mut cursor = 0usize;
-        while cursor < terms.len() {
-            check_cancellation(cursor)?;
-            let column = terms[cursor].column;
-            let start = cursor;
-            while cursor < terms.len() && terms[cursor].column == column {
-                cursor += 1;
-            }
-            if hi[column] <= lo[column] {
-                continue;
-            }
-            let group = &terms[start..cursor];
-            let mut slope_sum = 0.0_f64;
-            let mut error = 0.0_f64;
-            let width = lo[column];
-            for term in group {
-                if term.ratio.to_bits() == 1.0_f64.to_bits() {
-                    slope_sum += 1.0;
-                } else {
-                    let inverse = 1.0 / term.ratio;
-                    if !inverse.is_finite() {
-                        slope_sum = f64::INFINITY;
-                        break;
-                    }
-                    slope_sum += inverse;
-                    let height = aspect_quanta(width, term.ratio, false, "row", term.row)?;
-                    let raw = width as f64 / term.ratio;
-                    let scale = (hi[column] as f64 / term.ratio).abs().max(1.0);
-                    let margin = 1.0e-9 * scale;
-                    error += (raw - height as f64 + 0.5).max(0.0) + margin;
-                }
-            }
-            let before = terms_contribution(group, lo[column], i64::MAX)?;
-            let after = terms_contribution(group, hi[column], i64::MAX)?;
-            let gain = after.saturating_sub(before).max(0) as f64;
-            let effective_error = error.min(gain);
-            if slope_sum.is_finite() {
-                let slope_sum = slope_sum * (1.0 + 1.0e-9);
-                if slope_sum > max_slope {
-                    max_slope = slope_sum;
-                }
-                let density = slope_sum + effective_error;
-                if density > max_density {
-                    max_density = density;
-                }
-                error_total += effective_error;
-                if slope_sum > 0.0 {
-                    fit::reserve_growth(&mut dual_groups, 1, "Canvas aspect dual groups")?;
-                    dual_groups.push((column, slope_sum, effective_error));
-                }
-            } else {
-                slopes_finite = false;
-                max_slope = f64::INFINITY;
-            }
-        }
-        if max_slope.is_finite() && max_slope > 0.0 {
-            let remaining = deficit as f64 - error_total;
-            if remaining > 0.0 {
-                if let Some(bound) = integer_lower_bound(remaining / max_slope) {
-                    if bound > extra_lb {
-                        extra_lb = bound;
-                    }
-                }
-            }
-        }
-        if max_density.is_finite() && max_density > 0.0 {
-            if let Some(bound) = integer_lower_bound(deficit as f64 / max_density) {
-                if bound > extra_lb {
-                    extra_lb = bound;
-                }
-            }
-        }
-        let effective = deficit as f64 - error_total;
-        if slopes_finite && max_slope.is_finite() && max_slope > 0.0 && effective > 0.0 {
-            fit::reserve_growth(&mut dual_constraints, 1, "Canvas aspect dual constraints")?;
-            dual_constraints.push(DualConstraint {
-                effective,
-                efficiency: effective / max_slope,
-                deficit: deficit as f64,
-                groups: dual_groups,
-            });
-        }
-    }
-    let mut guide = None;
-    if !dual_constraints.is_empty() {
-        if let Some((y, z)) = solve_packing_lp(&dual_constraints, lo.len())? {
-            let mut load = Vec::new();
-            fit::reserve(&mut load, lo.len(), "Canvas aspect dual loads")?;
-            load.resize(lo.len(), 0.0_f64);
-            let mut objective = 0.0_f64;
-            for (index, constraint) in dual_constraints.iter().enumerate() {
-                check_cancellation(index)?;
-                let mut value = y.get(index).copied().unwrap_or(0.0);
-                if !value.is_finite() || value < 0.0 {
-                    value = 0.0;
-                }
-                objective += constraint.effective * value;
-                for &(column, slope, _) in &constraint.groups {
-                    if column < load.len() {
-                        load[column] += slope * value;
-                    }
-                }
-            }
-            let max_load = load.iter().copied().fold(0.0_f64, f64::max);
-            if max_load > 0.0 && max_load.is_finite() {
-                let raw = (objective / max_load) * (1.0 - 1.0e-9);
-                if let Some(bound) = integer_lower_bound(raw) {
-                    if bound > extra_lb {
-                        extra_lb = bound;
-                    }
-                }
-            }
-            let mut column_slopes = Vec::new();
-            fit::reserve(
-                &mut column_slopes,
-                lo.len(),
-                "Canvas aspect fixed-charge slopes",
-            )?;
-            column_slopes.resize(lo.len(), 0.0_f64);
-            let mut column_errors = Vec::new();
-            fit::reserve(
-                &mut column_errors,
-                lo.len(),
-                "Canvas aspect fixed-charge errors",
-            )?;
-            column_errors.resize(lo.len(), 0.0_f64);
-            let mut total_deficit = 0.0_f64;
-            for (index, constraint) in dual_constraints.iter().enumerate() {
-                check_cancellation(index)?;
-                let mut value = y.get(index).copied().unwrap_or(0.0);
-                if !value.is_finite() || value < 0.0 {
-                    value = 0.0;
-                }
-                total_deficit += constraint.deficit * value;
-                for &(column, slope, error) in &constraint.groups {
-                    if column < column_slopes.len() {
-                        column_slopes[column] += slope * value;
-                        column_errors[column] += error * value;
-                    }
-                }
-            }
-            for (index, (slope, error)) in column_slopes
-                .iter_mut()
-                .zip(column_errors.iter_mut())
-                .enumerate()
-            {
-                check_cancellation(index)?;
-                *slope *= 1.0 + 1.0e-9;
-                *error *= 1.0 + 1.0e-9;
-            }
-            let scaled_deficit = total_deficit * (1.0 - 1.0e-9);
-            if let Some(raw) =
-                fixed_charge_lower_bound(&column_slopes, &column_errors, scaled_deficit)?
-            {
-                if let Some(bound) = integer_lower_bound(raw) {
-                    if bound > extra_lb {
-                        extra_lb = bound;
-                    }
-                }
-            }
-            guide = Some(z);
-        }
-        let mut order = Vec::new();
-        fit::reserve(
-            &mut order,
-            dual_constraints.len(),
-            "Canvas aspect dual order",
-        )?;
-        order.extend(0..dual_constraints.len());
-        for mode in 0..4 {
-            if mode == 1 {
-                order.sort_by(|&left, &right| {
-                    dual_constraints[right]
-                        .efficiency
-                        .total_cmp(&dual_constraints[left].efficiency)
-                        .then_with(|| left.cmp(&right))
-                });
-            } else if mode == 2 {
-                order.sort_by(|&left, &right| {
-                    dual_constraints[left]
-                        .efficiency
-                        .total_cmp(&dual_constraints[right].efficiency)
-                        .then_with(|| left.cmp(&right))
-                });
-            } else if mode == 3 {
-                order.sort_by(|&left, &right| {
-                    dual_constraints[right]
-                        .effective
-                        .total_cmp(&dual_constraints[left].effective)
-                        .then_with(|| left.cmp(&right))
-                });
-            }
-            let raw = dual_greedy_extra(&dual_constraints, &order, lo.len())?;
-            if let Some(bound) = integer_lower_bound(raw) {
-                if bound > extra_lb {
-                    extra_lb = bound;
-                }
-            }
-        }
-    }
-    Ok((lower.checked_add(extra_lb).ok_or_else(overflow)?, guide))
-}
-
-fn copy_width_bounds(values: &[i64], owner: &str) -> Result<Vec<i64>, Error> {
-    let mut copy = Vec::new();
-    fit::reserve(&mut copy, values.len(), owner)?;
-    copy.extend_from_slice(values);
-    Ok(copy)
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "LP-guided branching converts bounded fractional extra widths into integer split points"
-)]
-fn guided_fraction(extra: f64, cap: i64) -> f64 {
-    if !extra.is_finite() || extra <= 0.0 || extra >= cap as f64 {
-        return 0.0;
-    }
-    let fraction = extra - extra.floor();
-    fraction.min(1.0 - fraction)
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    reason = "LP-guided branching converts bounded fractional extra widths into integer split points"
-)]
-fn guided_split_width(low: i64, high: i64, extra: f64) -> i64 {
-    let cap = high.saturating_sub(low);
-    if cap <= 0 {
-        return low;
-    }
-    if !extra.is_finite() || extra < 0.0 {
-        return low + cap / 2;
-    }
-    let split_extra = extra.min(cap as f64).floor() as i64;
-    low + split_extra.clamp(0, cap - 1)
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one component search derives finite caps, propagates bounds, branches exact ranges, and minimizes total width"
-)]
-fn solve_column_component(
-    column_base: &mut [TrackSpec],
-    global_constraints: &[ColumnConstraint],
-    constraint_indices: &[usize],
-    columns: &[usize],
-    row_requirements: &[GridRequirement<'_>],
-    column_requirements: &[GridRequirement<'_>],
-    scope: &FitScope,
-) -> Result<Option<fit::FitFailure>, Error> {
-    let overflow = || Error::Render("Canvas aspect component arithmetic overflowed".into());
-    let mut local_constraints = Vec::new();
-    fit::reserve(
-        &mut local_constraints,
-        constraint_indices.len(),
-        "Canvas aspect component constraints",
-    )?;
-    for (position, &index) in constraint_indices.iter().enumerate() {
-        check_cancellation(position)?;
-        let global = &global_constraints[index];
-        let mut terms = Vec::new();
-        fit::reserve(
-            &mut terms,
-            global.terms.len(),
-            "Canvas aspect component terms",
-        )?;
-        for term in &global.terms {
-            let local = columns
-                .binary_search(&term.column)
-                .map_err(|_| Error::Render("Canvas aspect component column is missing".into()))?;
-            terms.push(ColumnTerm {
-                column: local,
-                ratio: term.ratio,
-                row: term.row,
-            });
-        }
-        local_constraints.push(ColumnConstraint {
-            owner: global.owner,
-            residual: global.residual,
-            terms,
-        });
-    }
-    let mut lo = Vec::new();
-    fit::reserve(
-        &mut lo,
-        columns.len(),
-        "Canvas aspect component lower bounds",
-    )?;
-    for &column in columns {
-        crate::operation::check()?;
-        lo.push(column_base[column].min);
-    }
-    let mut derived_cap = copy_width_bounds(&lo, "Canvas aspect component caps")?;
-    for (index, constraint) in local_constraints.iter().enumerate() {
-        check_cancellation(index)?;
-        let terms = &constraint.terms;
-        let mut cursor = 0usize;
-        while cursor < terms.len() {
-            let column = terms[cursor].column;
-            let start = cursor;
-            while cursor < terms.len() && terms[cursor].column == column {
-                cursor += 1;
-            }
-            let width = terms_inverse(&terms[start..cursor], constraint.residual)?;
-            if width > derived_cap[column] {
-                derived_cap[column] = width;
-            }
-        }
-    }
-    let mut hi = Vec::new();
-    fit::reserve(
-        &mut hi,
-        columns.len(),
-        "Canvas aspect component upper bounds",
-    )?;
-    for (index, &column) in columns.iter().enumerate() {
-        check_cancellation(index)?;
-        match column_base[column].max {
-            Some(maximum) => {
-                if maximum < lo[index] {
-                    let owner = global_constraints[constraint_indices[0]].owner;
-                    return Ok(Some(constraint_failure(
-                        owner,
-                        row_requirements,
-                        column_requirements,
-                        scope,
-                        "aspect column minimum exceeds declared maximum".into(),
-                    )));
-                }
-                hi.push(maximum.min(derived_cap[index]).max(lo[index]));
-            }
-            None => hi.push(derived_cap[index].max(lo[index])),
-        }
-    }
-    let mut stack = Vec::new();
-    fit::reserve(&mut stack, 1, "Canvas aspect component search")?;
-    stack.push((
-        copy_width_bounds(&lo, "Canvas aspect component state")?,
-        copy_width_bounds(&hi, "Canvas aspect component state")?,
-    ));
-    let mut hi_feasible = true;
-    for (index, constraint) in local_constraints.iter().enumerate() {
-        check_cancellation(index)?;
-        if constraint_contribution_at(constraint, &hi)? < constraint.residual {
-            hi_feasible = false;
-            break;
-        }
-    }
-    if !hi_feasible {
-        let owner = global_constraints[constraint_indices[0]].owner;
-        return Ok(Some(constraint_failure(
-            owner,
-            row_requirements,
-            column_requirements,
-            scope,
-            "aspect constraints are infeasible within column bounds".into(),
-        )));
-    }
-    let mut best_widths = copy_width_bounds(&hi, "Canvas aspect component incumbent")?;
-    let mut best_sum: i128 = best_widths.iter().map(|&width| i128::from(width)).sum();
-    let mut best_max = best_widths.iter().copied().max().unwrap_or(0);
-    for spread in [false, true] {
-        if let Some(candidate) = greedy_component_widths(&local_constraints, &lo, &hi, spread)? {
-            let candidate_sum: i128 = candidate.iter().map(|&width| i128::from(width)).sum();
-            let candidate_max = candidate.iter().copied().max().unwrap_or(0);
-            if candidate_sum < best_sum || (candidate_sum == best_sum && candidate_max < best_max) {
-                best_sum = candidate_sum;
-                best_max = candidate_max;
-                best_widths = candidate;
-            }
-        }
-    }
-    let (root_bound, guide) = component_objective_lower_bound(&local_constraints, &lo, &hi)?;
-    if let Some(guide) = guide {
-        for round_up in [false, true] {
-            let start = guided_component_start(&lo, &hi, &guide, round_up)?;
-            for spread in [false, true] {
-                if let Some(candidate) =
-                    greedy_component_widths(&local_constraints, &start, &hi, spread)?
-                {
-                    let candidate_sum: i128 =
-                        candidate.iter().map(|&width| i128::from(width)).sum();
-                    let candidate_max = candidate.iter().copied().max().unwrap_or(0);
-                    if candidate_sum < best_sum
-                        || (candidate_sum == best_sum && candidate_max < best_max)
-                    {
-                        best_sum = candidate_sum;
-                        best_max = candidate_max;
-                        best_widths = candidate;
-                    }
-                }
-            }
-        }
-    }
-    refine_component_widths(&local_constraints, &lo, &mut best_widths)?;
-    best_sum = best_widths.iter().map(|&width| i128::from(width)).sum();
-    let mut explored = 0usize;
-    while root_bound < best_sum {
-        let Some((mut node_lo, node_hi)) = stack.pop() else {
-            break;
-        };
-        check_cancellation(explored)?;
-        explored = explored.saturating_add(1);
-        let lower_sum: i128 = node_lo.iter().map(|&width| i128::from(width)).sum();
-        if lower_sum >= best_sum {
-            continue;
-        }
-        if !propagate_component_bounds(&local_constraints, &mut node_lo, &node_hi)? {
-            continue;
-        }
-        let (lower_sum, node_guide) =
-            component_objective_lower_bound(&local_constraints, &node_lo, &node_hi)?;
-        if lower_sum >= best_sum {
-            continue;
-        }
-        let mut violated = None;
-        for (index, constraint) in local_constraints.iter().enumerate() {
-            check_cancellation(index)?;
-            if constraint_contribution_at(constraint, &node_lo)? < constraint.residual {
-                violated = Some(index);
-                break;
-            }
-        }
-        let Some(violated) = violated else {
-            let total: i128 = node_lo.iter().map(|&width| i128::from(width)).sum();
-            best_sum = total;
-            best_widths = node_lo;
-            continue;
-        };
-        let terms = &local_constraints[violated].terms;
-        let mut chosen = None;
-        let mut fractional = None;
-        let mut widest = 0_i128;
-        let mut cursor = 0usize;
-        while cursor < terms.len() {
-            let column = terms[cursor].column;
-            while cursor < terms.len() && terms[cursor].column == column {
-                cursor += 1;
-            }
-            if node_lo[column] < node_hi[column] {
-                let range = i128::from(node_hi[column] - node_lo[column]);
-                if range > widest {
-                    widest = range;
-                    chosen = Some(column);
-                }
-                if let Some(guide) = node_guide.as_deref() {
-                    let extra = guide.get(column).copied().unwrap_or(0.0);
-                    let distance = guided_fraction(extra, node_hi[column] - node_lo[column]);
-                    if distance > 1.0e-6
-                        && fractional.is_none_or(|(_, best): (usize, f64)| distance > best)
-                    {
-                        fractional = Some((column, distance));
-                    }
-                }
-            }
-        }
-        let Some(widest_column) = chosen else {
-            continue;
-        };
-        let (column, middle) = if let Some((column, _)) = fractional {
-            let extra = node_guide
-                .as_deref()
-                .and_then(|guide| guide.get(column).copied())
-                .unwrap_or(f64::NAN);
-            (
-                column,
-                guided_split_width(node_lo[column], node_hi[column], extra),
-            )
-        } else if let Some(guide) = node_guide.as_deref() {
-            let extra = guide.get(widest_column).copied().unwrap_or(f64::NAN);
-            (
-                widest_column,
-                guided_split_width(node_lo[widest_column], node_hi[widest_column], extra),
-            )
-        } else {
-            let middle =
-                node_lo[widest_column] + (node_hi[widest_column] - node_lo[widest_column]) / 2;
-            (widest_column, middle)
-        };
-        let low_lo = copy_width_bounds(&node_lo, "Canvas aspect component state")?;
-        let mut low_hi = copy_width_bounds(&node_hi, "Canvas aspect component state")?;
-        low_hi[column] = middle;
-        node_lo[column] = middle.checked_add(1).ok_or_else(overflow)?;
-        fit::reserve_growth(&mut stack, 2, "Canvas aspect component search")?;
-        stack.push((node_lo, node_hi));
-        stack.push((low_lo, low_hi));
-    }
-    for (local, &column) in columns.iter().enumerate() {
-        let width = best_widths[local];
-        let track = &mut column_base[column];
-        if width > track.min {
-            track.min = width;
-            track.preferred = track.preferred.max(width);
-        }
-    }
-    Ok(None)
-}
-
-struct ColumnComponent {
-    columns: Vec<usize>,
-    constraints: Vec<usize>,
-}
-
-fn solve_general_column_constraints(
-    column_base: &mut [TrackSpec],
-    constraints: &[ColumnConstraint],
-    pending: &[usize],
-    row_requirements: &[GridRequirement<'_>],
-    column_requirements: &[GridRequirement<'_>],
-    scope: &FitScope,
-) -> Result<Option<fit::FitFailure>, Error> {
-    if pending.is_empty() {
-        return Ok(None);
-    }
-    let column_count = column_base.len();
-    let mut parent = Vec::new();
-    fit::reserve(
-        &mut parent,
-        column_count,
-        "Canvas aspect constraint parents",
-    )?;
-    parent.extend(0..column_count);
-    let mut root_component = Vec::new();
-    fit::reserve(
-        &mut root_component,
-        column_count,
-        "Canvas aspect constraint components",
-    )?;
-    root_component.resize(column_count, usize::MAX);
-    let mut components: Vec<ColumnComponent> = Vec::new();
-    fit::reserve(&mut components, pending.len(), "Canvas aspect components")?;
-    for (position, &index) in pending.iter().enumerate() {
-        check_cancellation(position)?;
-        let constraint = &constraints[index];
-        let first = constraint.terms[0].column;
-        for term in &constraint.terms {
-            let mut left = first;
-            while parent[left] != left {
-                parent[left] = parent[parent[left]];
-                left = parent[left];
-            }
-            let mut right = term.column;
-            while parent[right] != right {
-                parent[right] = parent[parent[right]];
-                right = parent[right];
-            }
-            if left != right {
-                parent[right] = left;
-            }
-        }
-    }
-    for (position, &index) in pending.iter().enumerate() {
-        check_cancellation(position)?;
-        let constraint = &constraints[index];
-        let first = constraint.terms[0].column;
-        let mut root = first;
-        while parent[root] != root {
-            parent[root] = parent[parent[root]];
-            root = parent[root];
-        }
-        let component = if root_component[root] == usize::MAX {
-            let next = components.len();
-            fit::reserve_growth(&mut components, 1, "Canvas aspect components")?;
-            components.push(ColumnComponent {
-                columns: Vec::new(),
-                constraints: Vec::new(),
-            });
-            root_component[root] = next;
-            next
-        } else {
-            root_component[root]
-        };
-        fit::reserve_growth(
-            &mut components[component].constraints,
-            1,
-            "Canvas aspect component constraints",
-        )?;
-        components[component].constraints.push(index);
-        for term in &constraint.terms {
-            fit::reserve_growth(
-                &mut components[component].columns,
-                1,
-                "Canvas aspect component columns",
-            )?;
-            components[component].columns.push(term.column);
-        }
-    }
-    for (position, mut component) in components.into_iter().enumerate() {
-        check_cancellation(position)?;
-        component.columns.sort_unstable();
-        component.columns.dedup();
-        if let Some(failure) = solve_column_component(
-            column_base,
-            constraints,
-            &component.constraints,
-            &component.columns,
-            row_requirements,
-            column_requirements,
-            scope,
-        )? {
-            return Ok(Some(failure));
-        }
-    }
-    Ok(None)
-}
-
-fn build_column_constraints(
-    vertical: &[SpanConstraint],
-    flat_rows: &[usize],
-    row_declarations: &super::TrackDeclarations,
-    column_requirements: &[GridRequirement<'_>],
-    column_gap: i64,
-    columns: usize,
-) -> Result<Vec<ColumnConstraint>, Error> {
-    let overflow = || Error::Render("Canvas aspect constraint arithmetic overflowed".into());
-    let capacity = vertical
-        .len()
-        .checked_add(column_requirements.len())
-        .ok_or_else(overflow)?;
-    let mut constraints = Vec::new();
-    fit::reserve(
-        &mut constraints,
-        capacity,
-        "Canvas aspect column constraints",
-    )?;
-    for (index, constraint) in vertical.iter().enumerate() {
-        check_cancellation(index)?;
-        let mut terms = Vec::new();
-        fit::reserve(
-            &mut terms,
-            constraint.end - constraint.start,
-            "Canvas aspect constraint terms",
-        )?;
-        for &row in &flat_rows[constraint.start..constraint.end] {
-            crate::operation::check()?;
-            let Some(TrackSizeKind::Aspect {
-                opposite_index,
-                width_per_height,
-            }) = declaration_kind(row_declarations, row)
-            else {
-                return Err(Error::Render(
-                    "Canvas aspect row declaration disappeared".into(),
-                ));
-            };
-            if opposite_index >= columns {
-                return Err(Error::Data(
-                    "Canvas row aspect opposite column is out of bounds".into(),
-                ));
-            }
-            terms.push(ColumnTerm {
-                column: opposite_index,
-                ratio: width_per_height,
-                row,
-            });
-        }
-        terms.sort_unstable_by_key(|term| (term.column, term.row));
-        constraints.push(ColumnConstraint {
-            owner: ConstraintOwner::Row(constraint.requirement),
-            residual: constraint.residual,
-            terms,
-        });
-    }
-    for (index, requirement) in column_requirements.iter().enumerate() {
-        check_cancellation(index)?;
-        if requirement.span <= 1 {
-            continue;
-        }
-        let end = requirement
-            .start
-            .checked_add(requirement.span)
-            .ok_or_else(overflow)?;
-        if end > columns {
-            return Err(Error::Render(
-                "Canvas column span requirement lies outside the axis".into(),
-            ));
-        }
-        let gaps = column_gap
-            .checked_mul(i64::try_from(requirement.span - 1).map_err(|_| overflow())?)
-            .ok_or_else(overflow)?;
-        let residual = i128::from(requirement.hard) - i128::from(gaps);
-        if residual <= 0 {
-            continue;
-        }
-        let residual = i64::try_from(residual).map_err(|_| overflow())?;
-        let mut terms = Vec::new();
-        fit::reserve(&mut terms, requirement.span, "Canvas constraint terms")?;
-        for column in requirement.start..end {
-            crate::operation::check()?;
-            terms.push(ColumnTerm {
-                column,
-                ratio: 1.0,
-                row: column,
-            });
-        }
-        constraints.push(ColumnConstraint {
-            owner: ConstraintOwner::Column(index),
-            residual,
-            terms,
-        });
-    }
-    Ok(constraints)
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "the joint column/aspect lower-bound pass consumes the existing column and row allocation inputs together"
-)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the joint column/aspect lower-bound pass consumes the existing column and row allocation inputs together"
-)]
-fn apply_row_aspect_hard_limits(
-    column_base: &mut [TrackSpec],
-    column_requirements: &[GridRequirement<'_>],
-    column_gap: i64,
-    column_declared_em: Option<i64>,
-    column_local_tracks: &[(usize, usize)],
-    row_declarations: &super::TrackDeclarations,
-    row_requirements: &[GridRequirement<'_>],
-    row_gap: i64,
-    scope: &FitScope,
-) -> Result<Option<fit::FitFailure>, Error> {
-    if !has_aspect_declaration(row_declarations)? {
-        return Ok(None);
-    }
-    let overflow = || Error::Render("Canvas row aspect constraint arithmetic overflowed".into());
-    let mut vertical = Vec::new();
-    let mut flat_rows = Vec::new();
-    collect_span_constraints(
-        column_base.len(),
-        row_declarations,
-        row_requirements,
-        row_gap,
-        &mut vertical,
-        &mut flat_rows,
-    )?;
-    if vertical.is_empty() {
-        return Ok(None);
-    }
-    let constraints = build_column_constraints(
-        &vertical,
-        &flat_rows,
-        row_declarations,
-        column_requirements,
-        column_gap,
-        column_base.len(),
-    )?;
-    let single = single_span_column_requirements(column_requirements)?;
-    if let Some(failure) = install_column_hard_minima(
-        column_base,
-        &single,
-        column_gap,
-        column_declared_em,
-        column_local_tracks,
-        scope,
-    )? {
-        return Ok(Some(failure));
-    }
-    if let Some(failure) = propagate_column_constraints(
-        column_base,
-        &constraints,
-        row_requirements,
-        column_requirements,
-        scope,
-    )? {
-        return Ok(Some(failure));
-    }
-    let mut widths = Vec::new();
-    fit::reserve(
-        &mut widths,
-        column_base.len(),
-        "Canvas aspect current widths",
-    )?;
-    for track in column_base.iter() {
-        widths.push(track.min);
-    }
-    let mut pending = Vec::new();
-    fit::reserve(
-        &mut pending,
-        constraints.len(),
-        "Canvas aspect pending constraints",
-    )?;
-    for (index, constraint) in constraints.iter().enumerate() {
-        check_cancellation(index)?;
-        if constraint.residual > 0
-            && constraint_contribution_at(constraint, &widths)? < constraint.residual
-        {
-            pending.push(index);
-        }
-    }
-    if pending.is_empty() {
-        return Ok(None);
-    }
-    let aspect_by_column = aspect_rows_by_column(row_declarations)?;
-    let mut mapped_rows = Vec::new();
-    fit::reserve(
-        &mut mapped_rows,
-        flat_rows.len(),
-        "Canvas aspect row variables",
-    )?;
-    mapped_rows.extend_from_slice(&flat_rows);
-    let mut horizontal_specs = Vec::new();
-    let mut horizontal_supported = true;
-    for (index, requirement) in column_requirements.iter().enumerate() {
-        check_cancellation(index)?;
-        if requirement.span <= 1 {
-            continue;
-        }
-        let end = requirement
-            .start
-            .checked_add(requirement.span)
-            .ok_or_else(overflow)?;
-        if end > column_base.len() {
-            horizontal_supported = false;
-            break;
-        }
-        let gaps = column_gap
-            .checked_mul(i64::try_from(requirement.span - 1).map_err(|_| overflow())?)
-            .ok_or_else(overflow)?;
-        let residual = i128::from(requirement.hard) - i128::from(gaps);
-        if residual <= 0 {
-            continue;
-        }
-        let residual = i64::try_from(residual).map_err(|_| overflow())?;
-        for column in requirement.start..end {
-            let Some(row) = unique_aspect_row(&aspect_by_column, column) else {
-                horizontal_supported = false;
-                break;
-            };
-            let Some(TrackSizeKind::Aspect {
-                width_per_height, ..
-            }) = declaration_kind(row_declarations, row)
-            else {
-                horizontal_supported = false;
-                break;
-            };
-            if width_per_height.to_bits() != 1.0_f64.to_bits() {
-                horizontal_supported = false;
-                break;
-            }
-            fit::reserve_growth(&mut mapped_rows, 1, "Canvas aspect row variables")?;
-            mapped_rows.push(row);
-        }
-        if !horizontal_supported {
-            break;
-        }
-        fit::reserve_growth(&mut horizontal_specs, 1, "Canvas horizontal aspect spans")?;
-        horizontal_specs.push(HorizontalSpanSpec {
-            start: requirement.start,
-            span: requirement.span,
-            residual,
-        });
-    }
-    let linear_widths = constraints.iter().all(|constraint| {
-        constraint
-            .terms
-            .iter()
-            .all(|term| term.ratio.to_bits() == 1.0_f64.to_bits())
-    });
-    if horizontal_supported && linear_widths {
-        let (row_vars, unique) =
-            build_aspect_vars(row_declarations, &mapped_rows, column_base.len())?;
-        if unique {
-            let solution = if horizontal_specs.is_empty() {
-                match map_aspect_intervals_row_order(
-                    &row_vars,
-                    row_requirements,
-                    &vertical,
-                    &horizontal_specs,
-                )? {
-                    Some(intervals) => {
-                        let mut copied = Vec::new();
-                        fit::reserve(&mut copied, row_vars.len(), "Canvas aspect row variables")?;
-                        copied.extend_from_slice(&row_vars);
-                        Some((copied, intervals))
-                    }
-                    None => None,
-                }
-            } else if let Some(intervals) = map_aspect_intervals_row_order(
-                &row_vars,
-                row_requirements,
-                &vertical,
-                &horizontal_specs,
-            )? {
-                Some((row_vars, intervals))
-            } else {
-                let mut column_vars = Vec::new();
-                fit::reserve(
-                    &mut column_vars,
-                    row_vars.len(),
-                    "Canvas column-ordered aspect variables",
-                )?;
-                column_vars.extend_from_slice(&row_vars);
-                column_vars.sort_unstable_by_key(|var| var.column);
-                map_aspect_intervals_column_order(
-                    &column_vars,
-                    row_requirements,
-                    &vertical,
-                    &horizontal_specs,
-                )?
-                .map(|intervals| (column_vars, intervals))
-            };
-            if let Some((vars, intervals)) = solution {
-                return solve_joint_aspect_spans(
-                    column_base,
-                    row_requirements,
-                    &intervals,
-                    &vars,
-                    scope,
-                );
-            }
-        }
-    }
-    solve_general_column_constraints(
-        column_base,
-        &constraints,
-        &pending,
-        row_requirements,
-        column_requirements,
-        scope,
-    )
 }
 
 fn base_track_specs(
@@ -2941,16 +371,7 @@ fn base_track_specs(
                 sizing: TrackSizing::Natural,
                 ..legacy
             },
-            TrackSizeKind::Fixed(css_px) => {
-                let size = nearest_spatial_quanta(css_px)?;
-                TrackSpec {
-                    min: size,
-                    preferred: size,
-                    max: Some(size),
-                    sizing: TrackSizing::Fixed,
-                    ..legacy
-                }
-            }
+            TrackSizeKind::Fixed(css_px) => fixed_spec(legacy, nearest_spatial_quanta(css_px)?),
             TrackSizeKind::Weight(weight) => TrackSpec {
                 sizing: TrackSizing::Weight,
                 weight,
@@ -2977,6 +398,10 @@ fn base_track_specs(
                 width_per_height,
             } => {
                 let size = match aspects {
+                    ResolvedAspects::PendingRows => {
+                        specs[index].sizing = TrackSizing::Natural;
+                        continue;
+                    }
                     ResolvedAspects::None => {
                         return Err(Error::Data(
                             format!(
@@ -3000,13 +425,7 @@ fn base_track_specs(
                         aspect_quanta(opposite, width_per_height, false, "row", index)?
                     }
                 };
-                TrackSpec {
-                    min: size,
-                    preferred: size,
-                    max: Some(size),
-                    sizing: TrackSizing::Fixed,
-                    ..legacy
-                }
+                fixed_spec(legacy, size)
             }
         };
         specs[index] = spec;
@@ -3121,6 +540,24 @@ fn measure_row_headers(
         plans.push((plan, padding));
     }
     Ok((plans, width))
+}
+
+struct HeaderBands {
+    column_plans: Vec<(
+        crate::layout::ResolvedTextPlan,
+        f64,
+        f64,
+        crate::layout::ResolvedInsets,
+    )>,
+    row_title_plans: Vec<(
+        crate::layout::ResolvedTextPlan,
+        crate::layout::ResolvedInsets,
+    )>,
+    title_left: f64,
+    title_right: f64,
+    row_title_heights: Vec<i64>,
+    title_gutters: i128,
+    header_quanta: i64,
 }
 
 struct MinimumHeader {
@@ -4115,19 +1552,35 @@ pub(super) fn minimum(
                 .as_ref()
                 .map_or(ResolvedAspects::None, ResolvedAspects::EarlyColumns),
         )?;
-        if let Some(failure) = apply_row_aspect_hard_limits(
-            &mut column_base,
-            &requirements[0],
-            column_gap,
-            None,
-            &[],
-            &root.canvas().row_tracks,
-            &requirements[1],
-            row_gap,
-            scope,
-        )? {
-            return Ok(FitOutcome::Miss(failure));
-        }
+        let row_floor = if cuts.0.is_empty() {
+            match joint::settle(
+                &column_base,
+                joint::Axis {
+                    requests: &requirements[0],
+                    gap: column_gap,
+                    total: None,
+                },
+                joint::Axis {
+                    requests: &requirements[1],
+                    gap: row_gap,
+                    total: None,
+                },
+                rows,
+                &root.canvas().row_tracks,
+                None,
+                &[],
+                false,
+                scope,
+            )? {
+                FitOutcome::Measured(value) => value.map(|solution| {
+                    joint::apply_floors(&mut column_base, &solution.columns);
+                    solution.rows
+                }),
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            }
+        } else {
+            None
+        };
         let column_min = match minimum_axis_span(
             columns,
             column_gap,
@@ -4152,7 +1605,7 @@ pub(super) fn minimum(
             column_min.span
         };
         let row_has_aspect = has_aspect_declaration(&root.canvas().row_tracks)?;
-        let row_base = base_track_specs(
+        let mut row_base = base_track_specs(
             &root.canvas().row_tracks,
             rows,
             "Canvas row minimum tracks",
@@ -4162,6 +1615,9 @@ pub(super) fn minimum(
                 ResolvedAspects::None
             },
         )?;
+        if let Some(sizes) = row_floor {
+            joint::apply_floors(&mut row_base, &sizes);
+        }
         let row_min = match minimum_axis_span(
             rows,
             row_gap,
@@ -5263,7 +2719,7 @@ fn measure(
         columns,
         rows,
     )?;
-    let mut column_base = base_track_specs(
+    let column_base = base_track_specs(
         &root.canvas().column_tracks,
         columns,
         "Canvas column tracks",
@@ -5271,20 +2727,13 @@ fn measure(
             .as_ref()
             .map_or(ResolvedAspects::None, ResolvedAspects::EarlyColumns),
     )?;
-    if let Some(failure) = apply_row_aspect_hard_limits(
-        &mut column_base,
-        &widths,
-        column_gap,
-        Some(em),
-        &local_columns,
-        &root.canvas().row_tracks,
-        &heights,
-        row_gap,
-        scope,
-    )? {
-        return Ok(FitOutcome::Miss(failure));
-    }
     let column_require_full = root.canvas().column_tracks.is_empty();
+    let natural_height = content.is_some_and(|value| value.natural_height);
+    let column_total = if content.is_some_and(|value| value.width.is_natural()) {
+        None
+    } else {
+        Some(checked(width)?)
+    };
     // A single ruler may already exceed the entire available track span.
     // Keep that miss at the offending declaration; joint shortages remain
     // grid conflicts.
@@ -5345,75 +2794,242 @@ fn measure(
             }
             Ok(reason)
         };
-    let (columns, x_positions, grid_width_q, x_upper_max_q) = if cuts.0.is_empty() {
-        let columns = match allocate_grid_axis(
-            &column_base,
-            &widths,
-            if content.is_some_and(|value| value.width.is_natural()) {
-                None
-            } else {
-                Some(checked(width)?)
-            },
-            [0, 0],
-            column_gap,
-            Some(em),
-            &local_columns,
-            column_require_full,
-            scope,
-        )? {
-            FitOutcome::Measured(value) => value.sizes,
-            FitOutcome::Miss(reason) => {
-                return Ok(FitOutcome::Miss(diagnose(&widths, width, reason)?))
-            }
-        };
-        let mut x_positions = Vec::new();
-        crate::layout::fit::reserve(&mut x_positions, columns.len(), "Canvas x positions")?;
-        let mut cursor = i128::from(x0);
-        for (index, &width) in columns.iter().enumerate() {
-            cursor += i128::from(column_insets[index][0]);
-            x_positions.push(checked(cursor)?);
-            cursor += i128::from(width) + i128::from(column_insets[index][1]);
-            if index + 1 < columns.len() {
-                cursor += i128::from(column_gap);
-            }
-        }
-        let grid_width_q = checked(cursor - i128::from(nearest_spatial_quanta(header_outer.x0)?))?;
-        (columns, x_positions, grid_width_q, None)
-    } else {
-        let alloc = match allocate_cut_axis(
-            CutAxisKind::Columns,
-            cuts.0,
-            x0,
-            if content.is_some_and(|value| value.width.is_natural()) {
-                None
-            } else {
-                Some(checked(i128::from(x1) - i128::from(x0))?)
-            },
-            column_gap,
-            &column_insets,
-            &cut_widths,
-            Some(em),
-            &local_columns,
-            scope,
-            parity,
-        )? {
-            FitOutcome::Measured(value) => value,
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
-        let mut x_positions = Vec::new();
-        crate::layout::fit::reserve(&mut x_positions, alloc.tracks.len(), "Canvas x positions")?;
-        for (index, &(start, _)) in alloc.tracks.iter().enumerate() {
-            x_positions.push(checked(
-                i128::from(x0) + i128::from(start) + i128::from(column_insets[index][0]),
+    let measure_bands = |columns: &[i64], x_positions: &[i64]| -> Result<FitOutcome<_>, Error> {
+        let mut column_plans = Vec::new();
+        crate::layout::fit::reserve(
+            &mut column_plans,
+            column_headers.len(),
+            "Canvas measured column headers",
+        )?;
+        let mut header_height = 0.0_f64;
+        for (index, header) in
+            declared_headers(root, CanvasHeaderRole::Column, column_headers).enumerate()
+        {
+            let end = header.start + header.span - 1;
+            let left = pixels(x_positions[header.start]);
+            let right = pixels(checked(
+                i128::from(x_positions[end]) + i128::from(columns[end]),
             )?);
+            let appearance = header.text.appearance(header_role);
+            let mut assigned = *theme;
+            assigned.trial.padding =
+                Some(theme.composition.get_headers().get_column_header_padding());
+            let plan = match fit::single_authored(
+                &assigned,
+                &header.text,
+                appearance,
+                right - left,
+                header
+                    .text
+                    .resolved_alignment(crate::text::TextAlignment::Center)
+                    .into(),
+                "Canvas column header",
+                &FitScope::new(&header_owners[index], 0),
+            )? {
+                FitOutcome::Measured(plan) => placement::reserve_rotation(plan)?,
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            };
+            let padding = theme.header_lengths(plan.style.font_size)?.column_header;
+            header_height = header_height.max(crate::theme::composition::hard(
+                &padding.vertical().add_pixels(plan.occupied_size().1)?,
+            )?);
+            column_plans.push((plan, left, right, padding));
         }
-        let header_x0 = i128::from(nearest_spatial_quanta(header_outer.x0)?);
-        let grid_width_q = checked(i128::from(x0) + i128::from(alloc.total) - header_x0)?;
-        let x_upper_max_q = alloc
-            .upper_bound
-            .map(|limit| checked(i128::from(x0) + i128::from(limit) - header_x0))
-            .transpose()?;
-        (alloc.inner_sizes, x_positions, grid_width_q, x_upper_max_q)
+        let mut row_title_plans = Vec::new();
+        crate::layout::fit::reserve(
+            &mut row_title_plans,
+            row_titles.len(),
+            "Canvas measured row titles",
+        )?;
+        let title_left = pixels(x_positions[0]);
+        let last = columns.len() - 1;
+        let title_right = pixels(checked(
+            i128::from(x_positions[last]) + i128::from(columns[last]),
+        )?);
+        let mut row_title_heights = Vec::new();
+        crate::layout::fit::reserve(&mut row_title_heights, rows, "Canvas row-title heights")?;
+        row_title_heights.resize(rows, 0_i64);
+        for (index, title) in
+            declared_headers(root, CanvasHeaderRole::RowTitle, row_titles).enumerate()
+        {
+            let appearance = title.text.appearance(header_role);
+            let mut assigned = *theme;
+            assigned.trial.padding = Some(theme.composition.get_headers().get_row_title_padding());
+            let plan = match fit::single_authored(
+                &assigned,
+                &title.text,
+                appearance,
+                title_right - title_left,
+                title
+                    .text
+                    .resolved_alignment(crate::text::TextAlignment::Center)
+                    .into(),
+                "Canvas row title",
+                &FitScope::new(&row_title_owners[index], 0),
+            )? {
+                FitOutcome::Measured(plan) => placement::reserve_rotation(plan)?,
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            };
+            let padding = theme.header_lengths(plan.style.font_size)?.row_title;
+            let reserve = required(crate::theme::composition::hard(
+                &padding.vertical().add_pixels(plan.occupied_size().1)?,
+            )?)?;
+            row_title_heights[title.start] = reserve;
+            row_title_plans.push((plan, padding));
+        }
+        let title_gutters = row_title_heights
+            .iter()
+            .map(|&height| i128::from(height))
+            .sum::<i128>();
+        Ok(FitOutcome::Measured(HeaderBands {
+            column_plans,
+            row_title_plans,
+            title_left,
+            title_right,
+            row_title_heights,
+            title_gutters,
+            header_quanta: required(header_height)?,
+        }))
+    };
+    // Headers are width-dependent. Charge the measured bands to this
+    // assignment before accepting the row cover. A retry strictly decreases
+    // the integer track budget; it never remeasures children or resizes a root.
+    let mut reserved = 0;
+    let (columns, x_positions, grid_width_q, x_upper_max_q, row_floor, header_bands) = loop {
+        let joint = if cuts.0.is_empty() {
+            match joint::settle(
+                &column_base,
+                joint::Axis {
+                    requests: &widths,
+                    gap: column_gap,
+                    total: column_total,
+                },
+                joint::Axis {
+                    requests: &heights,
+                    gap: row_gap,
+                    total: if natural_height {
+                        None
+                    } else {
+                        Some(checked(height - reserved)?)
+                    },
+                },
+                rows,
+                &root.canvas().row_tracks,
+                Some(em),
+                &local_columns,
+                column_require_full,
+                scope,
+            )? {
+                FitOutcome::Measured(value) => value,
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            }
+        } else {
+            None
+        };
+        let mut row_floor = None;
+        let (columns, x_positions, grid_width_q, x_upper_max_q) = if cuts.0.is_empty() {
+            let columns = if let Some(solution) = joint {
+                row_floor = Some(solution.rows);
+                solution.columns
+            } else {
+                match allocate_grid_axis(
+                    &column_base,
+                    &widths,
+                    column_total,
+                    [0, 0],
+                    column_gap,
+                    Some(em),
+                    &local_columns,
+                    column_require_full,
+                    scope,
+                )? {
+                    FitOutcome::Measured(value) => value.sizes,
+                    FitOutcome::Miss(reason) => {
+                        return Ok(FitOutcome::Miss(diagnose(&widths, width, reason)?))
+                    }
+                }
+            };
+            let mut x_positions = Vec::new();
+            crate::layout::fit::reserve(&mut x_positions, columns.len(), "Canvas x positions")?;
+            let mut cursor = i128::from(x0);
+            for (index, &width) in columns.iter().enumerate() {
+                cursor += i128::from(column_insets[index][0]);
+                x_positions.push(checked(cursor)?);
+                cursor += i128::from(width) + i128::from(column_insets[index][1]);
+                if index + 1 < columns.len() {
+                    cursor += i128::from(column_gap);
+                }
+            }
+            let grid_width_q =
+                checked(cursor - i128::from(nearest_spatial_quanta(header_outer.x0)?))?;
+            (columns, x_positions, grid_width_q, None)
+        } else {
+            let alloc = match allocate_cut_axis(
+                CutAxisKind::Columns,
+                cuts.0,
+                x0,
+                if content.is_some_and(|value| value.width.is_natural()) {
+                    None
+                } else {
+                    Some(checked(i128::from(x1) - i128::from(x0))?)
+                },
+                column_gap,
+                &column_insets,
+                &cut_widths,
+                Some(em),
+                &local_columns,
+                scope,
+                parity,
+            )? {
+                FitOutcome::Measured(value) => value,
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            };
+            let mut x_positions = Vec::new();
+            crate::layout::fit::reserve(
+                &mut x_positions,
+                alloc.tracks.len(),
+                "Canvas x positions",
+            )?;
+            for (index, &(start, _)) in alloc.tracks.iter().enumerate() {
+                x_positions.push(checked(
+                    i128::from(x0) + i128::from(start) + i128::from(column_insets[index][0]),
+                )?);
+            }
+            let header_x0 = i128::from(nearest_spatial_quanta(header_outer.x0)?);
+            let grid_width_q = checked(i128::from(x0) + i128::from(alloc.total) - header_x0)?;
+            let x_upper_max_q = alloc
+                .upper_bound
+                .map(|limit| checked(i128::from(x0) + i128::from(limit) - header_x0))
+                .transpose()?;
+            (alloc.inner_sizes, x_positions, grid_width_q, x_upper_max_q)
+        };
+        let bands = if phase == Phase::Columns {
+            None
+        } else {
+            let bands = match measure_bands(&columns, &x_positions)? {
+                FitOutcome::Measured(value) => value,
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            };
+            if let Some(sizes) = row_floor.as_ref().filter(|_| !natural_height) {
+                let consumed = bands.title_gutters + i128::from(bands.header_quanta);
+                let needed = sizes.iter().map(|&v| i128::from(v)).sum::<i128>()
+                    + i128::from(row_gap) * (rows - 1) as i128;
+                if consumed > reserved && needed + consumed > height {
+                    crate::operation::checkpoint()?;
+                    reserved = consumed;
+                    continue;
+                }
+            }
+            Some(bands)
+        };
+        break (
+            columns,
+            x_positions,
+            grid_width_q,
+            x_upper_max_q,
+            row_floor,
+            bands,
+        );
     };
     let content_left_q = nearest_spatial_quanta(header_outer.x0)?;
     let (prepared_free, free_x_alloc, grid_width, x_upper_max) = if placements.has_free_panels() {
@@ -5493,97 +3109,21 @@ fn measure(
             x_upper_max,
         )));
     }
-    let mut column_plans = Vec::new();
-    crate::layout::fit::reserve(
-        &mut column_plans,
-        column_headers.len(),
-        "Canvas measured column headers",
-    )?;
-    let mut header_height = 0.0_f64;
-    for (index, header) in
-        declared_headers(root, CanvasHeaderRole::Column, column_headers).enumerate()
-    {
-        let end = header.start + header.span - 1;
-        let left = pixels(x_positions[header.start]);
-        let right = pixels(checked(
-            i128::from(x_positions[end]) + i128::from(columns[end]),
-        )?);
-        let appearance = header.text.appearance(header_role);
-        let mut assigned = *theme;
-        assigned.trial.padding = Some(theme.composition.get_headers().get_column_header_padding());
-        let plan = match fit::single_authored(
-            &assigned,
-            &header.text,
-            appearance,
-            right - left,
-            header
-                .text
-                .resolved_alignment(crate::text::TextAlignment::Center)
-                .into(),
-            "Canvas column header",
-            &FitScope::new(&header_owners[index], 0),
-        )? {
-            FitOutcome::Measured(plan) => placement::reserve_rotation(plan)?,
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
-        let padding = theme.header_lengths(plan.style.font_size)?.column_header;
-        header_height = header_height.max(crate::theme::composition::hard(
-            &padding.vertical().add_pixels(plan.occupied_size().1)?,
-        )?);
-        column_plans.push((plan, left, right, padding));
-    }
-    let mut row_title_plans = Vec::new();
-    crate::layout::fit::reserve(
-        &mut row_title_plans,
-        row_titles.len(),
-        "Canvas measured row titles",
-    )?;
-    let title_left = pixels(x_positions[0]);
-    let last = columns.len() - 1;
-    let title_right = pixels(checked(
-        i128::from(x_positions[last]) + i128::from(columns[last]),
-    )?);
-    let mut row_title_heights = Vec::new();
-    crate::layout::fit::reserve(&mut row_title_heights, rows, "Canvas row-title heights")?;
-    row_title_heights.resize(rows, 0_i64);
-    for (index, title) in declared_headers(root, CanvasHeaderRole::RowTitle, row_titles).enumerate()
-    {
-        let appearance = title.text.appearance(header_role);
-        let mut assigned = *theme;
-        assigned.trial.padding = Some(theme.composition.get_headers().get_row_title_padding());
-        let plan = match fit::single_authored(
-            &assigned,
-            &title.text,
-            appearance,
-            title_right - title_left,
-            title
-                .text
-                .resolved_alignment(crate::text::TextAlignment::Center)
-                .into(),
-            "Canvas row title",
-            &FitScope::new(&row_title_owners[index], 0),
-        )? {
-            FitOutcome::Measured(plan) => placement::reserve_rotation(plan)?,
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
-        let padding = theme.header_lengths(plan.style.font_size)?.row_title;
-        let reserve = required(crate::theme::composition::hard(
-            &padding.vertical().add_pixels(plan.occupied_size().1)?,
-        )?)?;
-        row_title_heights[title.start] = reserve;
-        row_title_plans.push((plan, padding));
-    }
-    let title_gutters = row_title_heights
-        .iter()
-        .map(|&height| i128::from(height))
-        .sum::<i128>();
+    let HeaderBands {
+        column_plans,
+        row_title_plans,
+        title_left,
+        title_right,
+        row_title_heights,
+        title_gutters,
+        header_quanta,
+    } = header_bands.expect("complete grid measures its headers");
     let mut axis_row_tops = Vec::new();
     crate::layout::fit::reserve(&mut axis_row_tops, rows, "Canvas row axis tops")?;
     axis_row_tops.extend(row_insets.iter().map(|insets| insets[1]));
     for (insets, &title_height) in row_insets.iter_mut().zip(&row_title_heights) {
         insets[1] = checked(i128::from(insets[1]) + i128::from(title_height))?;
     }
-    let header_quanta = required(header_height)?;
     if content.is_some() || has_guide_panels {
         for (req_index, child) in heights.iter_mut().enumerate() {
             if child.address.leaf_role() != AddressRole::CanvasCell {
@@ -5684,9 +3224,8 @@ fn measure(
     }
     let mut y1 = checked(i128::from(y1) - i128::from(header_quanta))?;
     let height = height - i128::from(header_quanta) - title_gutters;
-    let natural_height = content.is_some_and(|value| value.natural_height);
     let row_has_aspect = has_aspect_declaration(&root.canvas().row_tracks)?;
-    let row_base = base_track_specs(
+    let mut row_base = base_track_specs(
         &root.canvas().row_tracks,
         rows,
         "Canvas row tracks",
@@ -5704,21 +3243,30 @@ fn measure(
                 "Canvas measured headers and row titles leave no row tracks",
             )));
         }
-        let rows = match allocate_grid_axis(
-            &row_base,
-            &heights,
-            if natural_height {
-                None
-            } else {
-                Some(checked(height)?)
-            },
-            [0, 0],
-            row_gap,
-            Some(em),
-            &local_rows,
-            row_require_full,
-            scope,
-        )? {
+        let allocate_rows = |base: &[TrackSpec]| {
+            allocate_grid_axis(
+                base,
+                &heights,
+                if natural_height {
+                    None
+                } else {
+                    Some(checked(height)?)
+                },
+                [0, 0],
+                row_gap,
+                Some(em),
+                &local_rows,
+                row_require_full,
+                scope,
+            )
+        };
+        let mut assigned = allocate_rows(&row_base)?;
+        if let (FitOutcome::Miss(_), Some(sizes)) = (&assigned, row_floor) {
+            // Equal span raising can overspend on overlapping ordinary rows.
+            joint::apply_floors(&mut row_base, &sizes);
+            assigned = allocate_rows(&row_base)?;
+        }
+        let rows = match assigned {
             FitOutcome::Measured(value) => value.sizes,
             FitOutcome::Miss(reason) => {
                 return Ok(FitOutcome::Miss(diagnose(&heights, height, reason)?))
