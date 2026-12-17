@@ -487,11 +487,40 @@ impl PanelInputs {
         self.assemble(path, rows.clone(), |_, column| column.project(slots, &rows))
     }
 
+    /// Source selections in the same order as the panel's binding table.
+    /// Different interpretations of a column occupy separate positions.
+    #[doc(hidden)]
+    pub fn field_sources(
+        &self,
+    ) -> impl Iterator<Item = (&super::DataSourceInfo, crate::recipe::BindingValueType)> {
+        use crate::recipe::BindingValueType as Type;
+        self.columns().map(|(_, column)| {
+            let kind = match column {
+                Column::Numeric(_) => Type::Numeric,
+                Column::Category(_) => Type::Category,
+                Column::Boolean(_) => Type::Boolean,
+                Column::Id(_) => Type::RecordId,
+            };
+            (column.source().info(), kind)
+        })
+    }
+
     /// Full-length fields for capturing a native constructor's declaration.
     /// The original fields stay on the draw. The inner recipe addresses this
     /// suffix of the panel table, regardless of the number of parent roles.
     #[doc(hidden)]
-    pub fn constructor_data(&self) -> Result<PanelData> {
+    pub fn constructor_data(&self, parent: Option<&Self>) -> Result<PanelData> {
+        let Some(parent) = parent.filter(|p| !p.columns.is_empty()) else {
+            return self.declaration_fields();
+        };
+        let mut fields = parent.clone();
+        for (key, column) in self.fields() {
+            fields = fields.bind(key, column.clone())?;
+        }
+        fields.declaration_fields()
+    }
+
+    fn declaration_fields(&self) -> Result<PanelData> {
         let width = self.columns.len();
         let length = self.len();
         let rows = source_arc(PanelRows {

@@ -58,7 +58,7 @@ use crate::{BooleanValues, CategoryValues, Error, NumericValues};
 mod arrays;
 pub(crate) mod binding;
 #[doc(hidden)]
-pub use facet_grid::FacetGridDraw;
+pub use facet_grid::{FacetGridDraw, FacetProjection};
 pub(crate) mod category;
 mod facet_grid;
 pub(crate) mod group_key;

@@ -1,6 +1,31 @@
 //! Adapter extension point for mapped facet grids.
 
-use crate::Faceted;
+use crate::{layout::FacetSpec, Faceted, Plot, Result};
+
+/// A prepared source for bindings that need to resolve a declaration
+/// against existing roles before constructing the first panel.
+#[doc(hidden)]
+pub struct FacetProjection {
+    pub(crate) spec: FacetSpec,
+    pub(crate) inputs: super::PanelInputs,
+    pub(crate) shrink: Option<bool>,
+}
+
+impl FacetProjection {
+    /// Read the captured observations without consulting the source again.
+    pub fn inputs(&self) -> &super::PanelInputs {
+        &self.inputs
+    }
+
+    /// Mount the resolved draw on this same observation snapshot.
+    pub fn draw(self, draw: impl super::IntoPanelDraw) -> Result<Faceted> {
+        let mapped = Plot::facet_map(self.spec, self.inputs, draw)?;
+        match self.shrink {
+            Some(value) => mapped.facet_shrink(value),
+            None => Ok(mapped),
+        }
+    }
+}
 
 /// Adapter-defined source and draw binding for [`Faceted::map_grid`].
 ///

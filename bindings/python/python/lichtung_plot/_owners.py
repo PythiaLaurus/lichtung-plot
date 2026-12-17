@@ -1726,6 +1726,12 @@ class _SeriesRole(_Handle):
 class _Facet(_Handle):
     __slots__ = ()
 
+    def map_facets(
+        self, draw: _Draw, *, draw_options: Mapping[str, object] | None = None,
+    ) -> Faceted:
+        """Draw a new root from the current row split and captured observations."""
+        return Faceted._from_owner(self._owner.map_facets(lambda: _draw_parts(draw, draw_options)))
+
     def facet_row(self: _H, values: _CategoryInput | Wide[_CategoryInput]) -> _H:
         _apply_wide(self._owner, "facet_row", values)
         return self

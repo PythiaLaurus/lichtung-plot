@@ -87,12 +87,18 @@ fn locate(source: &Source<'_>, req: &BindingRequirement) -> PyResult<Selected> {
     Err(error("expected an explicit vector".into()))
 }
 
+#[derive(Clone, Copy)]
+enum Slot {
+    Parent(usize),
+    Attached(usize),
+}
+
 // Selections have already run on the outer table. Keep the binding paths,
 // but address the attached vectors from the end, after any parent fields.
 fn compact(
     draw: &PanelDraw,
     width: usize,
-    slots: &[(&BindingRequirement, usize)],
+    slots: &[(&BindingRequirement, Slot)],
 ) -> lichtung_plot::Result<PanelDraw> {
     let mut recipe = draw.get_recipe().expect("panel recipe").clone();
     let mut cleared = HashSet::new();
@@ -106,12 +112,16 @@ fn compact(
                 recipe.set_binding_source(child, BindingSource::binding(parent))?;
             }
         }
-        let offset = isize::try_from(width - slot).map_err(|_| {
+        let position = match slot {
+            Slot::Parent(index) => isize::try_from(index),
+            Slot::Attached(index) => isize::try_from(width - index).map(|offset| -offset),
+        }
+        .map_err(|_| {
             lichtung_plot::Error::Data(
                 format!("{}: panel column index overflow", req.role()).into(),
             )
         })?;
-        recipe.set_selector(req.role(), Selector::Index(-offset))?;
+        recipe.set_selector(req.role(), Selector::Index(position))?;
     }
     let mut projected = PanelDraw::recipe(&recipe);
     for (name, role) in draw.recipe_bindings() {
@@ -124,6 +134,7 @@ pub(super) fn capture(
     source: &Source<'_>,
     py: Python<'_>,
     draw: &mut PanelDraw,
+    parent: Option<&PanelInputs>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<PanelInputs> {
@@ -132,17 +143,47 @@ pub(super) fn capture(
     let mut slots = Vec::new();
     for (role, req) in requirements {
         if role != PanelRole::Data {
-            return Err(crate::data_error(format!(
-                "{} (binding {:?}): missing panel role {role:?}; facet_map supplies DATA",
-                req.role(),
-                req.binding_path().next().expect("recipe binding")
-            )));
+            // Actual positional roles are resolved by the native parent.
+            continue;
         }
-        let selected = locate(source, req)?;
         let kind = match req.value_type() {
             Type::EstimateStatus | Type::Key => Type::Category,
             kind => kind,
         };
+        // Preserve a frozen role when the recipe requests its exact
+        // selection. Do not read that vector again from a mutable table.
+        let existing = |selector: &Selector| -> PyResult<Option<usize>> {
+            let (Some(parent), Some(table)) = (parent, &roots.source_ref) else {
+                return Ok(None);
+            };
+            let mut found = None;
+            for (index, (info, ty)) in parent.field_sources().enumerate() {
+                if ty == kind
+                    && info.selector() == Some(selector)
+                    && info.reference().same_source(table)
+                {
+                    if found.is_some_and(|(_, prior)| prior != info.reference()) {
+                        return Err(crate::data_error(format!(
+                            "{}: ambiguous captures for {selector:?}",
+                            req.role()
+                        )));
+                    }
+                    found = Some((index, info.reference()));
+                }
+            }
+            Ok(found.map(|(index, _)| index))
+        };
+        if matches!(req.selector(), Selector::Key(_) | Selector::Index(_)) {
+            if let Some(index) = existing(req.selector())? {
+                slots.push((req, Slot::Parent(index)));
+                continue;
+            }
+        }
+        let selected = locate(source, req)?;
+        if let Some(index) = existing(&selected.selector)? {
+            slots.push((req, Slot::Parent(index)));
+            continue;
+        }
         let slot = columns
             .iter()
             .position(|c| c.selected.selector == selected.selector && c.kind == kind)
@@ -154,7 +195,7 @@ pub(super) fn capture(
                 });
                 columns.len() - 1
             });
-        slots.push((req, slot));
+        slots.push((req, Slot::Attached(slot)));
     }
     let projected = compact(draw, columns.len(), &slots).map_err(crate::native_error)?;
     let mut inputs = PanelInputs::observations(source.shape().0);

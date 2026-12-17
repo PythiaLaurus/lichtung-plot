@@ -50,7 +50,7 @@ pub(crate) fn capture(
         &mut roots,
         &mut aliases,
     )?;
-    let inputs = capture_fields(Some(&source), fields, draw, &mut roots, &mut aliases)?;
+    let inputs = capture_fields(Some(&source), fields, draw, None, &mut roots, &mut aliases)?;
     source.verify()?;
     Ok(Captured {
         roots,
@@ -65,14 +65,32 @@ pub(crate) fn fields(
     base: &InputRoots,
     fields: &Bound<'_, PyAny>,
     draw: Option<&mut PanelDraw>,
+    parent: Option<&PanelInputs>,
 ) -> PyResult<(InputRoots, PanelInputs)> {
     let py = fields.py();
+    // A function without extra fields or a role-only recipe can be
+    // attached even after the source table has changed shape or schema.
+    let selects_table = draw.as_ref().is_some_and(|draw| {
+        draw.recipe_bindings()
+            .iter()
+            .any(|(_, role)| *role == lichtung_plot::data::PanelRole::Data)
+    });
+    if fields.cast::<PyTuple>()?.is_empty() && !selects_table {
+        return Ok((base.clone_ref(py), PanelInputs::new()));
+    }
     let mut staged = base.stage(py)?;
     let source = retained_source(&staged, py)?;
     if let Some(source) = &source {
         source.verify()?;
     }
-    let inputs = capture_fields(source.as_ref(), fields, draw, &mut staged, &mut Vec::new())?;
+    let inputs = capture_fields(
+        source.as_ref(),
+        fields,
+        draw,
+        parent,
+        &mut staged,
+        &mut Vec::new(),
+    )?;
     if let Some(source) = &source {
         source.verify()?;
     }
@@ -190,6 +208,7 @@ fn capture_fields(
     source: Option<&Source<'_>>,
     fields: &Bound<'_, PyAny>,
     draw: Option<&mut PanelDraw>,
+    parent: Option<&PanelInputs>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<PanelInputs> {
@@ -205,7 +224,7 @@ fn capture_fields(
         // A restored map can only use its declared mother roles and columns.
         // The native bind checks those against the actual requirements.
         return match source {
-            Some(source) => recipe::capture(source, fields.py(), draw, roots, aliases),
+            Some(source) => recipe::capture(source, fields.py(), draw, parent, roots, aliases),
             None => Ok(PanelInputs::new()),
         };
     }

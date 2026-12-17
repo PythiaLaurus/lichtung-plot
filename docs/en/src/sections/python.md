@@ -183,6 +183,12 @@ only the named fields; the default `"nested"` also pools their inner fields.
 `facet_shrink(False)` includes corresponding raw measurements in position
 training. Function draws stay in the current process.
 
+If a plot already has a row split, `plot.map_facets(lp.scatter)` builds
+a new root from its captured X and Y roles. To use an additional column,
+pass `draw_options={"y": "mass"}`. Only the new selection reads the table.
+A function can read the original roles as `s.x` and `s.y`. The source
+plot and its existing layers stay independent of the new root.
+
 For a native constructor, put its arguments in `draw_options`. For example,
 `lp.facet_map(table, row="site", draw=lp.scatter, draw_options={"x": "time", "y": "mass"})`
 selects just the two point coordinates for each group. The same syntax

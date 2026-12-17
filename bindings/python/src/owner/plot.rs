@@ -3455,6 +3455,16 @@ owner_api! {
         })
     }
 
+    fn map_facets(
+        slf: &Bound<'_, Self>,
+        request: &Bound<'_, PyAny>,
+    ) -> PyResult<super::PyFacetedOwner> {
+        let (native, roots) = Self::input_snapshot(slf)?;
+        let projection = all_families!(call_configs, native.as_ref(), config => config.native.facet_projection())
+            .map_err(crate::native_error)?;
+        super::faceted::from_rows(projection, &roots, request)
+    }
+
     fn facet_empty(slf: &Bound<'_, Self>, mode: &str) -> PyResult<()> {
         let mode = input::facet_empty_mode(mode)?;
         Self::update(slf, |native| {

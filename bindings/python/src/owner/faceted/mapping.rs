@@ -9,7 +9,7 @@ use super::{
 use crate::callbacks::CallbackHolder;
 use lichtung_plot::{
     self as core,
-    data::{PanelData, PanelDraw, PanelInputs, PanelRole},
+    data::{FacetProjection, PanelData, PanelDraw, PanelInputs, PanelRole},
     layout::{FacetMapMode, FacetMarginMode, FacetSpec, FacetVars},
     CategoryValues,
 };
@@ -269,11 +269,16 @@ impl<'py> Declaration<'py> {
         })
     }
 
-    fn bind(self, inputs: PanelInputs, overlay: bool) -> PyResult<(PanelDraw, Option<Holder>)> {
+    fn bind(
+        self,
+        inputs: PanelInputs,
+        parent: Option<&PanelInputs>,
+        overlay: bool,
+    ) -> PyResult<(PanelDraw, Option<Holder>)> {
         let (draw, pin) = if let Some(recipe) = self.recipe {
             (recipe, None)
         } else if self.constructor {
-            (constructor_draw(&self.callable, &inputs)?, None)
+            (constructor_draw(&self.callable, &inputs, parent)?, None)
         } else {
             let (draw, pin) = callbacks::panel_function(&self.callable, overlay)?;
             (draw, Some(pin))
@@ -284,10 +289,16 @@ impl<'py> Declaration<'py> {
 
 // Bind the actual native signature against the full captured fields once.
 // Its recipe runs with each panel's real projection and owns no Python code.
-fn constructor_draw(f: &Bound<'_, PyAny>, inputs: &PanelInputs) -> PyResult<PanelDraw> {
+fn constructor_draw(
+    f: &Bound<'_, PyAny>,
+    inputs: &PanelInputs,
+    parent: Option<&PanelInputs>,
+) -> PyResult<PanelDraw> {
     let py = f.py();
     let data = values::data::PyPanelData {
-        native: inputs.constructor_data().map_err(crate::native_error)?,
+        native: inputs
+            .constructor_data(parent)
+            .map_err(crate::native_error)?,
     };
     let value = f.call1((Py::new(py, data)?,))?;
     let owner = value.getattr("_owner")?.cast_into::<super::PyPlotOwner>()?;
@@ -350,11 +361,41 @@ pub(super) fn create(
         columns,
         inputs,
     } = input::panel::capture(data, rows, columns, &decl.fields, decl.recipe.as_mut())?;
-    let (draw, default) = decl.bind(inputs, false)?;
+    let draw = decl.bind(inputs, None, false)?;
+    generate(py, roots, theme, draw, move |draw| {
+        build(rows, columns, PanelInputs::observations(len), draw)
+    })
+}
+
+pub(in crate::owner) fn from_rows(
+    projection: FacetProjection,
+    roots: &input::InputRoots,
+    request: &Bound<'_, PyAny>,
+) -> PyResult<PyFacetedOwner> {
+    let py = request.py();
+    let theme = PyTheme::capture_default(py)?;
+    let mut decl = Declaration::resolve(request)?;
+    let (roots, inputs) = input::panel::fields(
+        roots,
+        &decl.fields,
+        decl.recipe.as_mut(),
+        Some(projection.inputs()),
+    )?;
+    let draw = decl.bind(inputs, Some(projection.inputs()), false)?;
+    generate(py, roots, theme, draw, move |draw| projection.draw(draw))
+}
+
+fn generate(
+    py: Python<'_>,
+    roots: input::InputRoots,
+    theme: Option<core::Theme>,
+    (draw, default): (PanelDraw, Option<Holder>),
+    build: impl FnOnce(PanelDraw) -> core::Result<Faceted> + Send,
+) -> PyResult<PyFacetedOwner> {
     let (native, events) = callbacks::draw_batch(
         py,
         default.iter().map(|pin| pin.clone_ref(py)).collect(),
-        move || build(rows, columns, PanelInputs::observations(len), draw),
+        move || build(draw),
     )?;
     let mut owner = PyFacetedOwner {
         native: None,
@@ -412,14 +453,15 @@ pub(super) fn source_rows(
 
 fn prepare_draw(
     mapping: &mut Roots,
+    parent: Option<&PanelInputs>,
     request: &Bound<'_, PyAny>,
     overlay: bool,
 ) -> PyResult<(PanelDraw, Option<Holder>)> {
     let mut decl = Declaration::resolve(request)?;
     let (roots, inputs) =
-        input::panel::fields(&mapping.inputs, &decl.fields, decl.recipe.as_mut())?;
+        input::panel::fields(&mapping.inputs, &decl.fields, decl.recipe.as_mut(), parent)?;
     mapping.inputs = roots;
-    decl.bind(inputs, overlay)
+    decl.bind(inputs, parent, overlay)
 }
 
 pub(super) fn margins(
@@ -443,7 +485,7 @@ pub(super) fn margins(
             .map(|key| values::data::capture_key(&key?))
             .collect::<PyResult<Vec<_>>>()?;
         if let Some(request) = request {
-            let (draw, pin) = prepare_draw(mapping, request, false)?;
+            let (draw, pin) = prepare_draw(mapping, native.mapped_inputs(), request, false)?;
             callbacks::draw_batch(slf.py(), pin.into_iter().collect(), move || {
                 native.facet_margins_draw(keys, mode, draw)
             })
@@ -483,7 +525,12 @@ pub(super) fn map(
                 native.select_panels(selection).map_err(crate::native_error)
             })?
             .ok_or_else(|| crate::data_error("map_facets requires facet= or target="))?;
-        let (draw, pin) = prepare_draw(mapping, request, mode == FacetMapMode::Overlay)?;
+        let (draw, pin) = prepare_draw(
+            mapping,
+            native.mapped_inputs(),
+            request,
+            mode == FacetMapMode::Overlay,
+        )?;
         let paths = if pin.is_none() && mode == FacetMapMode::Replace {
             super::selected_panel_paths(&native, &target)?
         } else {

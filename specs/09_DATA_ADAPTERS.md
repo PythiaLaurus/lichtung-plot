@@ -553,6 +553,15 @@ selection, invokes the callable on each actual member once in display
 order, and commits only if every result succeeds and the receiver is still
 current. A Python failure propagates the original exception object.
 
+On an existing row-faceted plot, Python `plot.map_facets(draw, draw_options=...)`
+constructs an independent root. A constructor can take its required roles,
+coordinates or primary sample input from the plot's captured observations.
+Explicit arguments take precedence. For `PanelRole.DATA`, an exact selector
+with the same source and interpretation uses its existing captured role;
+additional selections read the table at attachment. An alias is never an
+implicit positional role. No grouping field is added to the projection
+merely because it selects a panel.
+
 For a direct native constructor, `draw_options` binds its actual keyword
 arguments. A second primary `data` is invalid. Resolve table selectors and
 direct observation vectors once, including the sampling units of an explicit

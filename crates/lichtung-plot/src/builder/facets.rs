@@ -67,18 +67,22 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// The source plot is only borrowed. Independent added layers and
     /// independent geometry domains are not mixed into panel inputs.
     pub fn map_facets(&self, draw: impl IntoPanelDraw) -> crate::Result<Faceted> {
+        self.facet_projection()?.draw(draw)
+    }
+
+    /// Snapshot the existing row split for a language binding's draw resolver.
+    #[doc(hidden)]
+    pub fn facet_projection(&self) -> crate::Result<crate::data::FacetProjection> {
         let spec = self
             .description
             .facet_spec()
             .cloned()
             .ok_or_else(|| Error::Data("map_facets requires an existing facet spec".into()))?;
-        let inputs = self.description.primary_panel_inputs()?;
-        let shrink = self.description.facet_shrink;
-        let mut mapped = Plot::facet_map(spec, inputs, draw)?;
-        if let Some(shrink) = shrink {
-            mapped = mapped.facet_shrink(shrink)?;
-        }
-        Ok(mapped)
+        Ok(crate::data::FacetProjection {
+            spec,
+            inputs: self.description.primary_panel_inputs()?,
+            shrink: self.description.facet_shrink,
+        })
     }
 }
 

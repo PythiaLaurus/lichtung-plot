@@ -1004,6 +1004,7 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     native = PanelDraw.recipe(recipe, bind={"data": PanelRole.DATA})
     assert_type(native, PanelDraw)
     PanelDraw.recipe(recipe, bind={"data": "data"})  # type: ignore[dict-item]
+    assert_type(scatter.facet_row(["a"]).map_facets(scatter_ctor), Faceted)
     mapped = facet_map(pd.DataFrame(), row=fields, column="season", draw=native)
     assert_type(mapped.facet_margins(over=["season"], draw=native), Faceted)
     assert_type(mapped.map_facets(native, target="all"), Faceted)

@@ -145,6 +145,10 @@ page.source_rows("id").facet_margins(over=["site"])
 只合并点名的维度，默认 `"nested"` 同时合并其内层维度。`facet_shrink(False)` 将相同科学量
 的原始测量值纳入位置域训练。函数画法仅在当前进程内使用。
 
+图已按行分面时，`plot.map_facets(lp.scatter)` 可直接用已绑定的 X、Y 角色
+生成新的分面根。传入 `draw_options={"y": "mass"}` 时，只从表中读取新选的
+列。函数画法可用 `s.x` 和 `s.y` 读取原角色。原图和它的图层独立保留。
+
 直接用原生构造函数时，把子图参数放进 `draw_options`。例如
 `lp.facet_map(table, row="site", draw=lp.scatter, draw_options={"x": "time", "y": "mass"})`
 为各组散点只取这两列坐标。`map_facets` 和 `facet_margins` 同样适用。面板自动提供

@@ -189,3 +189,25 @@ def test_draw_options_conversion_cannot_overwrite_a_nested_edit():
         root.map_facets(lp.scatter, target="all", draw_options=Options(x="t", y="v"))
     assert root.get_theme() == lp.Theme.science()
     assert isinstance(root.get_panel(PanelPath.root().facet("a")), Line)
+
+
+def test_existing_split_keeps_axis_snapshots_when_selecting_an_extra_field():
+    from lichtung_plot.data import PanelRole
+
+    table = pd.DataFrame(dict(site=["N", "S", "N"], time=[1., 2., 3.], v=[2., 4., 8.],
+                              offset=[0., 1., 2.], rid=[10, 11, 12]))
+    parent = lp.scatter(table, x="time", y="v").source_rows("rid").facet_row("site")
+    table.loc[2, ["v", "offset"]] = [90., 7.]
+    north = PanelPath.root().facet("N")
+    child = parent.map_facets(lp.line, draw_options={"x": "offset"})
+    panel = child.get_panel(north)
+    assert tuple(panel.data(DataRole.X)) == (0., 7.)
+    y = panel.data(DataRole.Y)
+    assert tuple(y) == (2., 8.) and y.source_rows == (10, 12)
+    assert y.numeric().source_slot(1) == 2
+
+    pair = lp.scatter(table, x="offset", y="v").get_recipe()
+    draw = PanelDraw.recipe(pair, bind={"data": PanelRole.DATA})
+    mapped = parent.map_facets(draw).get_panel(north)
+    assert tuple(mapped.data(DataRole.X)) == (0., 7.)
+    assert tuple(mapped.data(DataRole.Y)) == (2., 8.)

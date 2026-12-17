@@ -149,7 +149,7 @@ def prepare(
         else:
             literals.append((key, value))
     try:
-        signature.bind(**options)
+        signature.bind_partial(**options)
     except TypeError as error:
         parameters = ", ".join(signature.parameters)
         raise _fail(name, f"{error}; actual parameters: {parameters}") from None
@@ -162,8 +162,26 @@ def prepare(
     if units is not None:
         fields.append(("category", "error_bar.units", units))
 
+    # Resolve required coordinates and mutually exclusive primary inputs
+    # only. Optional styling, grouping and uncertainty use the new draw.
+    implicit = {
+        key for key in roles if key in ("x", "y", "value")
+        or signature.parameters[key].default is inspect.Parameter.empty
+    }
+    if "samples" in roles and not options.keys() & {
+        "samples", "estimate", "bin_lower", "bin_upper", "bin_height",
+    }:
+        implicit.update({"samples", "estimate"} & roles.keys())
+    implicit.difference_update(options)
+
     def projected(panel: "PanelData") -> "Plot":
+        from .data import DataRole
+
         kwargs = dict(literals)
+        if implicit:
+            for role, value in panel.data.items():
+                if isinstance(role, DataRole) and role.value in implicit:
+                    kwargs[role.value] = value
         for kind, alias in runtime_fields:
             kwargs[alias] = _read_field(panel, kind, alias)
         if units is not None and interval is not None and bootstrap is not None:

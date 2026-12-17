@@ -143,6 +143,7 @@ macro_rules! restore_panel_plot {
 }
 
 mod mapping;
+pub(super) use mapping::from_rows;
 pub(crate) use mapping::DrawnPanel;
 
 fn pair_parts<'py>(item: &Bound<'py, PyAny>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {

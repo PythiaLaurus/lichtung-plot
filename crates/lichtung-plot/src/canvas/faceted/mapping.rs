@@ -216,6 +216,12 @@ impl Plot {
 }
 
 impl Faceted {
+    /// Original role inventory for resolving new draw declarations.
+    #[doc(hidden)]
+    pub fn mapped_inputs(&self) -> Option<&PanelInputs> {
+        self.mapping.as_ref().map(|m| &m.inputs)
+    }
+
     fn mapped_member(&self, path: &PanelPath) -> Result<&Member> {
         let ordinal = self.positions().cells[self.index(path)?].ordinal;
         let mapping = self
