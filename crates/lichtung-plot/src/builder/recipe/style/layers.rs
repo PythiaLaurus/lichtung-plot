@@ -409,7 +409,10 @@ fn apply_waterfall(styles: [ProseStyle; 2], plot: &mut PlotDescription) -> Resul
 
 pub(super) fn capture(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
     let payload = &description.payload;
-    put_array(fields, "guides", &payload.guides, GuideAppearance::capture);
+    let guides: toml_edit::Array = description.guides().map(GuideAppearance::capture).collect();
+    if !guides.is_empty() {
+        fields.insert("guides", guides.into());
+    }
     if !payload.point_layers.is_empty() {
         let points = payload
             .point_layers
@@ -449,12 +452,22 @@ pub(super) fn read(fields: &dyn TableLike) -> Result<StyleEdit> {
     let waterfall = read_waterfall(fields)?;
     Ok(Box::new(move |description| {
         let payload = description.payload_mut();
-        apply_ordered(
-            "guides",
-            guides,
-            &mut payload.guides,
-            GuideAppearance::apply,
-        )?;
+        let mut targets: Vec<_> = payload
+            .added_layers
+            .iter_mut()
+            .filter_map(|entry| {
+                let [element] = entry.as_authored_mut()?.elements.as_mut_slice() else {
+                    return None;
+                };
+                match &mut element.kind {
+                    crate::elements::ElementKind::Guide { guide } => Some(guide.as_mut()),
+                    _ => None,
+                }
+            })
+            .collect();
+        apply_ordered("guides", guides, &mut targets, |patch, guide| {
+            patch.apply(guide)
+        })?;
         apply_ordered(
             "point_layers",
             points,
@@ -509,9 +522,30 @@ fn project_array(
 
 pub(super) fn project(source: &dyn TableLike, target: &mut InlineTable) -> Result<()> {
     use crate::recipe::style::copy_fields;
-    project_array(source, target, "guides", |item| {
-        Ok(GuideAppearance::capture(&GuideSpec::decode(item, None)?))
-    })?;
+    // The style contract addresses guides in declaration order. Legacy
+    // entries are installed after the restored layers, regardless of z-order.
+    let mut guides = toml_edit::Array::new();
+    if let Some(layers) = source.get("added_layers") {
+        for layer in array_items(layers)? {
+            let Some(elements) = layer.get("elements") else {
+                continue;
+            };
+            let mut items = array_items(elements)?;
+            let Some(el) = items.next() else { continue };
+            if items.next().is_none() && el.get("kind").and_then(Item::as_str) == Some("guide") {
+                let item = el
+                    .get("guide")
+                    .ok_or_else(|| invalid("missing guide declaration"))?;
+                guides.push(GuideAppearance::capture(&GuideSpec::decode(item, None)?));
+            }
+        }
+    }
+    for guide in ordered(source, "guides", |item| GuideSpec::decode(item, None))? {
+        guides.push(GuideAppearance::capture(&guide));
+    }
+    if !guides.is_empty() {
+        target.insert("guides", guides.into());
+    }
     project_array(source, target, "point_layers", |item| {
         let fields = item
             .as_table_like()

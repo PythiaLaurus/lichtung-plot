@@ -138,6 +138,9 @@ fn validate_build_element(root: &Element) -> Result<()> {
             ElementKind::Text { .. } | ElementKind::PathText { .. } => {
                 return Err(unsupported("does not support text or path text elements"));
             }
+            ElementKind::Guide { .. } => {
+                return Err(unsupported("a scientific guide requires panel axes"))
+            }
             ElementKind::PixelImage { .. } => {
                 return Err(unsupported("does not support PixelImage elements"));
             }

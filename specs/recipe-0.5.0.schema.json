@@ -5079,6 +5079,63 @@
         {
           "additionalProperties": false,
           "properties": {
+            "blend": {
+              "type": "string"
+            },
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "guide": {
+              "$ref": "#/$defs/GuideSpec"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "guide"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "range_effect": {
+              "enum": [
+                "include",
+                "exclude"
+              ]
+            },
+            "stroke": {},
+            "transform": {},
+            "visible": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "guide"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "anchor": {
               "$ref": "#/$defs/Anchor"
             },

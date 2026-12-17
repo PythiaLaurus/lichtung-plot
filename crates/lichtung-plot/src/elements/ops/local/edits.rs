@@ -132,7 +132,7 @@ pub(crate) fn edit(
 
 pub(super) fn fields(element: &Element, selected: bool) -> Vec<ElementEditField> {
     // A standalone tree cannot contain a hosted path-text dependency.
-    let mut fields = ops::editable_fields_for_role(element.role());
+    let mut fields = ops::authored_fields(element);
     if selected {
         if super::record::leaf(element) {
             fields.retain(|f| super::record::member_field(element, *f));

@@ -1397,7 +1397,6 @@ pub(super) fn read(
     let significance_style = field(fields, "significance_mark_style", Some(None))?;
     let interaction = interactions(fields, path, inputs)?;
     let requirements = &mut inputs.bindings;
-    let guides = field(fields, "guides", Some(Vec::new()))?;
     let facet = fields
         .get("facet")
         .map(|item| read_facet(item, path, mode, main_binding, requirements))
@@ -1452,7 +1451,6 @@ pub(super) fn read(
                     .collect::<Result<Vec<_>>>()
             })
             .transpose()?;
-        payload.guides = guides;
         if let Some(significance) = significance {
             payload.significance = significance(resolver)?;
         }
@@ -1537,9 +1535,6 @@ pub(super) fn capture(
     }
     if let Some(value) = &payload.interaction_styles {
         fields.insert("interaction_styles", value.encode());
-    }
-    if !payload.guides.is_empty() {
-        fields.insert("guides", payload.guides.encode());
     }
     if let Some(facet) = &payload.facet {
         fields.insert(

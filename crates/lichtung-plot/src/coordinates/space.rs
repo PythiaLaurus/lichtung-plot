@@ -692,6 +692,8 @@ pub(crate) struct FrameContext<'a> {
     /// an axis absent from that map has no temporal metadata instead of
     /// retaining an unrelated host default.
     pub(crate) authoritative_temporal_axes: bool,
+    /// Frozen supplier, when this frame borrows its scientific window.
+    pub(crate) frozen_panel: Option<&'a crate::elements::drawn::CapturedPanelProjection>,
     pub(crate) default_x_axis: Option<&'a AxisRef>,
     pub(crate) default_y_axis: Option<&'a AxisRef>,
     pub(crate) component_plan: Option<&'a crate::layout::ComponentPlan>,
@@ -726,6 +728,7 @@ impl<'a> FrameContext<'a> {
             authoritative_temporal_axes: false,
             default_x_axis: None,
             default_y_axis: None,
+            frozen_panel: None,
             component_plan: None,
             component_text: None,
         }
@@ -752,6 +755,7 @@ impl<'a> FrameContext<'a> {
             authoritative_temporal_axes: false,
             default_x_axis: None,
             default_y_axis: None,
+            frozen_panel: None,
             component_plan: None,
             component_text: None,
         }

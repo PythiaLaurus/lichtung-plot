@@ -637,6 +637,7 @@ impl Blueprint {
         let matrix_tick_formats = matrix_numbers::read(fields.get(matrix_numbers::FIELD))?;
         let labels_at =
             point_labels::read(fields, path, &domain, binding.as_deref(), requirements)?;
+        let guides: Vec<crate::elements::GuideSpec> = field(fields, "guides", Some(Vec::new()))?;
         let additional = extras::read(
             kind,
             mode,
@@ -744,7 +745,13 @@ impl Blueprint {
                     })?;
                 }
                 additional(description, resolver)?;
-                apply_v04(description, resolver)
+                apply_v04(description, resolver)?;
+                // Legacy guides did not consume layer slots. Install them only
+                // after restoring every existing slot and selector.
+                for guide in guides {
+                    description.push_guide(guide);
+                }
+                Ok(())
             },
         );
         Ok(Self {

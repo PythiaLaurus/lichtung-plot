@@ -194,6 +194,36 @@ pub struct GuideSpec {
 }
 
 impl GuideSpec {
+    pub(crate) fn is_band(&self) -> bool {
+        matches!(
+            self.geometry,
+            GuideGeometry::XBand { .. } | GuideGeometry::YBand { .. }
+        )
+    }
+
+    /// Only authored finite coordinates can train a domain. The perpendicular
+    /// span of a rule or band comes from the panel, never synthetic observations.
+    pub(crate) fn anchors(&self, horizontal: bool) -> Option<(f64, f64)> {
+        let coord = |point: (f64, f64)| if horizontal { point.0 } else { point.1 };
+        match self.geometry {
+            GuideGeometry::Horizontal { y } if !horizontal => Some((y, y)),
+            GuideGeometry::Vertical { x } if horizontal => Some((x, x)),
+            GuideGeometry::XBand { lower, upper } if horizontal => Some((lower, upper)),
+            GuideGeometry::YBand { lower, upper } if !horizontal => Some((lower, upper)),
+            GuideGeometry::Segment { start, end } => Some((coord(start), coord(end))),
+            GuideGeometry::Infinite {
+                anchor, definition, ..
+            } => {
+                let other = match definition {
+                    InfiniteLineSpec::Through(other) => other,
+                    InfiniteLineSpec::Slope(_) | InfiniteLineSpec::Direction(_) => anchor,
+                };
+                Some((coord(anchor), coord(other)))
+            }
+            _ => None,
+        }
+    }
+
     const fn new(geometry: GuideGeometry) -> Self {
         Self {
             geometry,

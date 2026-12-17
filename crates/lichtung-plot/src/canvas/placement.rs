@@ -373,6 +373,7 @@ macro_rules! geometry_content {
     )+};
 }
 geometry_content!(
+    crate::elements::GuideSpec,
     crate::elements::Path2D,
     crate::elements::Polygon,
     crate::elements::MultiPolygon,

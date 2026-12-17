@@ -2233,3 +2233,459 @@ fn stretched_path_hit_radius_uses_the_page_normal() -> lichtung_plot::Result<()>
     }
     Ok(())
 }
+
+#[test]
+fn guide_declarations_keep_identity_ink_and_receiver_axes() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEdit, ElementQuery, ElementRole, GuideSpec, LayerSlot},
+        Color,
+    };
+    let spec = GuideSpec::vertical(3.)
+        .pattern(lichtung_plot::style::LinePattern::Solid)
+        .color(Color::rgb(253, 7, 111))
+        .width(4.)?;
+    let source = Plot::scatter(
+        NumericValues::new("x", [1., 5.]),
+        NumericValues::new("y", [0., 2.]),
+    )
+    .guide(spec.clone())
+    .guide_x_band(2., 4.)?;
+    let roots = source.elements(ElementQuery::root())?;
+    assert_eq!(roots.len(), 3);
+    assert_eq!(roots[0].layer_slot(), Some(LayerSlot::Primary));
+    let band =
+        source.element_ref(ElementQuery::children(&roots[1]).role(ElementRole::ReferenceBand))?;
+    let line =
+        source.element_ref(ElementQuery::children(&roots[2]).role(ElementRole::ReferenceLine))?;
+    let snapshot = source.read_element(&line)?;
+    let el = snapshot.get_element().unwrap();
+    assert_eq!(el.get_guide(), Some(&spec));
+    assert!(el.data_roles().is_empty());
+    let tf = el.get_transform().unwrap();
+    assert!(tf.uses_data_x() && !tf.uses_data_y());
+    assert_eq!(source.element_properties(&line)?.line_width()?, Some(4.));
+    let frame = source.render_for_picking()?;
+    let hits = frame.hit_test(frame.project((3., 1.))?.unwrap())?;
+    assert_eq!(hits[0].element().unwrap().reference(), Some(&line));
+    assert_eq!(
+        frame.hit_test(frame.project((2.5, 1.))?.unwrap())?[0]
+            .element()
+            .unwrap()
+            .reference(),
+        Some(&band)
+    );
+    assert!(hits[0].source_rows().is_none());
+    let frozen = frame.output().drawn_element(&line)?;
+    assert!(!frozen.is_empty());
+    let changed = source.edit_elements([line.clone()], [ElementEdit::line_width(9.)?])?;
+    let updated = changed.read_element(&line)?;
+    assert_eq!(updated.properties().line_width()?, Some(9.));
+    assert_eq!(
+        updated.get_element().unwrap().get_guide(),
+        Some(&spec.clone().width(9.)?)
+    );
+    assert_eq!(snapshot.properties().line_width()?, Some(4.));
+    let hidden = changed
+        .edit_elements([line.clone()], [ElementEdit::visible(false)])?
+        .render_for_picking()?;
+    assert!(hidden
+        .elements()
+        .iter()
+        .all(|e| e.reference() != Some(&line)));
+
+    let host = Plot::drawing()
+        .x_limits(1., 9.)
+        .x_scale(AxisScale::Log10)
+        .x_reversed(true);
+    let copy = host.clone().add(snapshot.clone())?;
+    let owner = copy.element_ref(ElementQuery::root())?;
+    let other = copy.element_ref(ElementQuery::children(&owner))?;
+    assert_ne!(other, line);
+    let attached = copy.read_element(&other)?;
+    assert_eq!(attached.get_element().unwrap().get_guide(), Some(&spec));
+    let base = host.render()?;
+    let area = base
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let point = (
+        area.left() + area.width() / 2.,
+        area.top() + 0.25 * area.height(),
+    );
+    assert!(color_near(
+        &copy.render()?.pixels()?,
+        point,
+        [253, 7, 111, 255]
+    ));
+    let flat = image(900, 600, [255; 4]);
+    flat.compose([Placement::at(frozen, (10., 10.))?])?;
+    let pin = Placement::boxed(snapshot, area)?;
+    assert!(flat
+        .compose([pin.clone()])
+        .unwrap_err()
+        .to_string()
+        .contains("projection_from"));
+    let plan = lichtung_plot::composition::CompositionPlan::new(&base, [pin.clone()])?
+        .render_for_picking()?;
+    let hits = plan.hit_test(point)?;
+    assert_eq!(
+        hits[0].element().unwrap().role(),
+        ElementRole::ReferenceLine
+    );
+    assert_eq!(hits[0].placement_index(), Some(0));
+    check_mounted_guide(&base, pin, &spec)
+}
+
+fn check_mounted_guide(
+    base: &lichtung_plot::Output,
+    pin: Placement,
+    spec: &lichtung_plot::elements::GuideSpec,
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::{ElementEdit, ElementQuery};
+    let canvas = Canvas::free()
+        .size(900, 600)
+        .panel_placement(pin.projection_from((base, PanelPath::root())))?;
+    let live = canvas.element_ref(ElementQuery::root())?;
+    assert_eq!(
+        canvas
+            .read_element(&live)?
+            .get_element()
+            .unwrap()
+            .get_guide(),
+        Some(spec)
+    );
+    let placed = canvas.render_for_picking()?;
+    let bounds = placed.output().drawn_element(&live)?.ink_bounds().unwrap();
+    let point = (
+        bounds.left() + bounds.width() / 2.,
+        bounds.top() + bounds.height() / 2.,
+    );
+    assert_eq!(
+        placed.hit_test(point)?[0].element().unwrap().reference(),
+        Some(&live)
+    );
+    assert!(!placed.output().drawn_element(&live)?.is_empty());
+    let faded = canvas.clone().edit_elements(
+        [live.clone()],
+        [ElementEdit::line_alpha(Some(
+            lichtung_plot::scales::AlphaEncoding::fixed(0.5)?,
+        ))],
+    )?;
+    assert_eq!(
+        faded
+            .read_element(&live)?
+            .get_element()
+            .unwrap()
+            .get_guide(),
+        Some(&spec.clone().alpha(0.5)?)
+    );
+    let revised = canvas.edit_elements([live], [ElementEdit::visible(false)])?;
+    assert!(revised.render_for_picking()?.hit_test(point)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn guide_ranges_visibility_and_facet_keys_survive_reuse() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEdit, ElementQuery, ElementRole, GuideRangeEffect, GuideSpec},
+        layout::FacetSpec,
+    };
+    let host = || {
+        Plot::scatter(
+            NumericValues::new("x", [0., 1., 0., 1.]),
+            NumericValues::new("y", [0., 1., 0., 1.]),
+        )
+    };
+    let source = host()
+        .guide(GuideSpec::horizontal(40.).range_effect(GuideRangeEffect::Include))
+        .guide(GuideSpec::segment(5., 2., 6., 4.));
+    let owner = source.elements(ElementQuery::root())?[1].clone();
+    let leaf = source.element_ref(ElementQuery::children(&owner))?;
+    let snapshot = source.read_element(&leaf)?;
+    let frame = host().add(snapshot)?.render_for_picking()?;
+    assert!(frame
+        .elements()
+        .iter()
+        .any(|e| e.role() == ElementRole::ReferenceLine));
+    let inside = |frame: &lichtung_plot::elements::PickFrame| -> lichtung_plot::Result<_> {
+        let area = frame
+            .output()
+            .layout_report()?
+            .rect(&RectRef::plot_area(PanelPath::root()))?;
+        Ok(frame
+            .project((0.5, 40.))?
+            .is_some_and(|p| p.1 >= area.top() - 0.01))
+    };
+    assert!(inside(&frame)?);
+    let hidden = source
+        .edit_elements([leaf], [ElementEdit::visible(false)])?
+        .render_for_picking()?;
+    assert!(!inside(&hidden)?);
+    let panels = || -> lichtung_plot::Result<_> {
+        Ok(host().facet(FacetSpec::column(CategoryValues::new(
+            "site",
+            ["b", "b", "a", "a"],
+        )?)))
+    };
+    let key = GuideSpec::y_band(0.2, 0.6)?.facet("a");
+    let original = panels()?.guide(key.clone());
+    let root = original.elements(ElementQuery::root())?[1].clone();
+    let band = original.element_ref(ElementQuery::children(&root))?;
+    let copy = original.read_element(&band)?;
+    assert_eq!(copy.get_element().unwrap().get_guide(), Some(&key));
+    let remounted = panels()?.add(copy.clone())?.render_for_picking()?;
+    let targets: Vec<_> = remounted
+        .elements()
+        .iter()
+        .filter(|e| e.role() == ElementRole::ReferenceBand)
+        .map(|e| e.panel().clone())
+        .collect();
+    assert_eq!(targets, [PanelPath::root().facet("a")]);
+    let base = panels()?.render()?;
+    let pin = Placement::boxed(copy, (0., 0., 400., 200.))?;
+    assert!(base
+        .compose([pin.clone().projection_from(PanelPath::root().facet("b"))])
+        .is_err());
+    base.compose([pin.projection_from(PanelPath::root().facet("a"))])?;
+    Ok(())
+}
+
+#[test]
+fn guide_uses_selected_axis_and_skips_perpendicular_callbacks() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisRef, AxisSide, SecondaryAxis, UnitTransform},
+        elements::{ElementQuery, GuideSpec},
+        Color,
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let base = Plot::scatter(
+        NumericValues::new("x", [0., 10.]),
+        NumericValues::new("y", [0., 10.]),
+    )
+    .x_limits(0., 10.)
+    .y_limits(0., 10.)
+    .y_scale(AxisScale::function(
+        move |y| {
+            counter.fetch_add(1, Ordering::Relaxed);
+            Ok(y)
+        },
+        Ok,
+    ))
+    .secondary_axis(SecondaryAxis::converted(
+        AxisSide::Top,
+        UnitTransform::affine(2., 3.)?,
+    )?)?
+    .render()?;
+    let area = base
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let donor = Plot::scatter(
+        NumericValues::new("x", [10., 20.]),
+        NumericValues::new("y", [0., 1.]),
+    )
+    .guide(
+        GuideSpec::vertical(11.)
+            .color(Color::rgb(253, 7, 111))
+            .width(5.)?,
+    );
+    let owner = donor.elements(ElementQuery::root())?[1].clone();
+    let snapshot = donor.read_element(&donor.element_ref(ElementQuery::children(&owner))?)?;
+    let pin = Placement::boxed(&snapshot, area)?
+        .projection_from(PanelPath::root())
+        .x_axis(AxisRef::secondary(AxisSide::Top, 0))?;
+    calls.store(0, Ordering::Relaxed);
+    let pixels = base.compose([pin])?.pixels()?;
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert!(color_near(
+        &pixels,
+        (
+            area.left() + area.width() * 0.4,
+            area.top() + area.height() * 0.5
+        ),
+        [253, 7, 111, 255]
+    ));
+    let bar = Plot::bar(
+        CategoryValues::new("site", ["a", "b"])?,
+        lichtung_plot::plots::BarInput::estimates(NumericValues::new("y", [3., 5.])),
+    )
+    .guide(GuideSpec::horizontal(2.));
+    let output = bar.render()?;
+    assert!(output.compose([Placement::boxed(snapshot, area)?]).is_err());
+    Ok(())
+}
+
+#[test]
+fn guide_grid_needs_only_the_referenced_scientific_domain() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::{ElementQuery, ElementRole, GuideSpec};
+    let source = Plot::drawing()
+        .x_limits(0., 4.)
+        .guide(GuideSpec::vertical(2.));
+    let root = source.element_ref(ElementQuery::root())?;
+    let line = source.element_ref(ElementQuery::children(&root))?;
+    let guide = source.read_element(&line)?;
+    let base = source.render()?;
+    assert!(!base.drawn_element(&line)?.is_empty());
+    base.compose([Placement::boxed(&guide, (0., 0., 240., 180.))?])?;
+    assert!(base
+        .compose([Placement::boxed(
+            GuideSpec::horizontal(2.),
+            (0., 0., 240., 180.)
+        )?])
+        .is_err());
+    let train =
+        GuideSpec::vertical(2.).range_effect(lichtung_plot::elements::GuideRangeEffect::Include);
+    assert!(Canvas::grid(1, 1)?.panel(0, 0, train)?.render().is_err());
+    let grid = Canvas::grid(1, 1)?.panel(0, 0, guide)?;
+    assert_eq!(
+        grid.element_ref(ElementQuery::root())?.role(),
+        ElementRole::ReferenceLine
+    );
+    let error = grid.render().unwrap_err().to_string();
+    assert!(
+        error.contains("projection_from") && error.contains('x'),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn guide_finite_and_infinite_lines_reclip_without_bridging_breaks() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisInterval,
+        elements::{ElementQuery, ElementRole, GuideSpec, LineSpace},
+    };
+    let host = || {
+        Plot::scatter(
+            NumericValues::new("x", [0., 10.]),
+            NumericValues::new("y", [0., 10.]),
+        )
+        .x_limits(0., 10.)
+        .y_limits(0., 10.)
+    };
+    let source = host()
+        .guide_line((4., 4.), (6., 6.))?
+        .guide(GuideSpec::segment(4., 4., 6., 6.));
+    let roots = source.elements(ElementQuery::root())?;
+    let snapshot =
+        |i: usize| source.read_element(&source.element_ref(ElementQuery::children(&roots[i]))?);
+    let infinite = snapshot(1)?;
+    let segment = snapshot(2)?;
+    assert_eq!(
+        segment.get_element().unwrap().role(),
+        ElementRole::ReferenceLine
+    );
+    assert_eq!(
+        infinite.get_element().unwrap().get_guide(),
+        Some(&GuideSpec::line((4., 4.), (6., 6.))?)
+    );
+    let target = host().x_breaks([AxisInterval::open(4., 6.)?])?.render()?;
+    let area = target
+        .layout_report()?
+        .rect(&RectRef::plot_area(PanelPath::root()))?;
+    let frame = lichtung_plot::composition::CompositionPlan::new(
+        &target,
+        [
+            Placement::boxed(infinite, area)?,
+            Placement::boxed(segment, area)?,
+        ],
+    )?
+    .render_for_picking()?;
+    let hits = frame.hit_test_with_radius(frame.project((2., 2.))?.unwrap(), 3.)?;
+    assert_eq!(hits[0].placement_index(), Some(0));
+    assert!(frame
+        .hit_test((
+            area.left() + 0.5 * area.width(),
+            area.top() + 0.5 * area.height()
+        ))?
+        .is_empty());
+    let log = Plot::scatter(
+        NumericValues::new("x", [1., 10.]),
+        NumericValues::new("y", [0., 10.]),
+    )
+    .x_limits(1., 10.)
+    .x_scale(AxisScale::Log10);
+    let slope = GuideSpec::line((5., 5.), 1.)?;
+    let base = log.render()?;
+    assert!(base
+        .compose([Placement::boxed(GuideSpec::vertical(-1.), area)?])
+        .is_err());
+    assert!(base
+        .compose([Placement::boxed(&slope, area)?])
+        .unwrap_err()
+        .to_string()
+        .contains("ambiguous"));
+    base.compose([Placement::boxed(slope.space(LineSpace::Data), area)?])?;
+    Ok(())
+}
+
+#[test]
+fn guide_layer_reuse_resolves_missing_paint_on_the_receiver() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEdit, ElementQuery, GuideSpec},
+        style::LinePattern,
+        Color,
+    };
+    let donor = Plot::marginal(
+        NumericValues::new("x", [0., 1., 2., 3., 4., 5.]),
+        NumericValues::new("y", [4., 2., 1., 0., 2., 3.]),
+    )
+    .guide(GuideSpec::vertical(3.));
+    let owner = donor.elements(ElementQuery::root())?[1].clone();
+    let line = donor.element_ref(ElementQuery::children(&owner))?;
+    let edited = donor.edit_elements([line.clone()], [ElementEdit::line_width(5.)?])?;
+    let frame = edited.render_for_picking()?;
+    let panels: Vec<_> = frame
+        .elements()
+        .iter()
+        .filter(|e| e.role() == lichtung_plot::elements::ElementRole::ReferenceLine)
+        .map(|e| e.panel().clone())
+        .collect();
+    assert_eq!(
+        panels,
+        [PanelPath::root().marginal(lichtung_plot::layout::MarginalRegion::Joint)]
+    );
+    let layer = edited.read_element(&owner)?;
+    let elements = layer.get_layer().unwrap().get_elements().unwrap();
+    assert_eq!(
+        elements[0].get_guide(),
+        Some(&GuideSpec::vertical(3.).width(5.)?)
+    );
+    let theme = Theme::publication();
+    let marks = theme.marks().clone();
+    let strokes = marks.get_strokes().clone();
+    let refs = strokes.get_references().clone();
+    let pen = refs
+        .get_estimate_reference()
+        .clone()
+        .color(Color::rgb(253, 7, 111))?
+        .pattern(LinePattern::Solid)?;
+    let marks = marks.strokes(strokes.references(refs.estimate_reference(pen)?)?)?;
+    let host = Plot::drawing()
+        .x_limits(0., 6.)
+        .theme(theme.customize().marks(marks).build()?);
+    let output = host.add(layer)?.render()?;
+    let report = output.layout_report()?;
+    let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
+    let center = (
+        area.left() + area.width() / 2.,
+        area.top() + area.height() / 2.,
+    );
+    let gap = report
+        .boundaries()
+        .iter()
+        .find(|gap| {
+            gap.ahead()
+                .is_some_and(|batch| batch.role() == PaintRole::Annotation)
+        })
+        .expect("guide annotation boundary");
+    let cover = image(1, 1, [0, 255, 0, 255]);
+    let pin = Placement::boxed(cover, area)?.fit(ObjectFit::Fill);
+    let behind = output.compose([pin.clone().at_boundary(gap.clone())])?;
+    assert!(color_near(&behind.pixels()?, center, [253, 7, 111, 255]));
+    let above = output.compose([pin])?;
+    assert_eq!(
+        sample(&above.pixels()?, center.0, center.1),
+        [0, 255, 0, 255]
+    );
+    Ok(())
+}

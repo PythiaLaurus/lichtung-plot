@@ -1229,6 +1229,11 @@ impl CustomElementCallback {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ElementKind {
+    /// A scientific reference line or band, projected against the receiving axes.
+    Guide {
+        /// Original geometry, styling, range policy and facet key.
+        guide: Box<crate::elements::GuideSpec>,
+    },
     /// Point/marker collection (direct coordinates or bound from owning `Layer`).
     Point {
         /// Optional inline `x` coordinates.
@@ -2042,6 +2047,36 @@ impl Element {
         el
     }
 
+    /// A numeric reference line or band. Missing style fields resolve on the receiving plot.
+    #[must_use]
+    pub fn guide(guide: crate::elements::GuideSpec) -> Self {
+        let transform = match guide.geometry() {
+            crate::elements::GuideGeometry::Horizontal { .. }
+            | crate::elements::GuideGeometry::YBand { .. } => {
+                Transform2D::blend(Transform2D::panel(), Transform2D::data())
+            }
+            crate::elements::GuideGeometry::Vertical { .. }
+            | crate::elements::GuideGeometry::XBand { .. } => {
+                Transform2D::blend(Transform2D::data(), Transform2D::panel())
+            }
+            _ => Ok(Transform2D::data()),
+        }
+        .expect("data and panel axes are separable");
+        Self::new(ElementKind::Guide {
+            guide: Box::new(guide),
+        })
+        .transform(transform)
+    }
+
+    /// Borrow the scientific reference declaration, including its original facet target.
+    #[must_use]
+    pub fn get_guide(&self) -> Option<&crate::elements::GuideSpec> {
+        match &self.kind {
+            ElementKind::Guide { guide } => Some(guide),
+            _ => None,
+        }
+    }
+
     /// Scientific [`PixelData`] (`Scalar` or `Rgba8`) element.
     #[must_use]
     pub fn image(pixels: PixelData) -> Self {
@@ -2497,6 +2532,8 @@ impl Element {
         match &self.kind {
             ElementKind::Point { .. } | ElementKind::Markers { .. } => R::Point,
             ElementKind::Line { .. } => R::Line,
+            ElementKind::Guide { guide } if guide.is_band() => R::ReferenceBand,
+            ElementKind::Guide { .. } => R::ReferenceLine,
             ElementKind::Segment { .. } => R::Segment,
             ElementKind::Path { .. } | ElementKind::Arc { .. } | ElementKind::Curve { .. } => {
                 R::Path
@@ -3176,6 +3213,7 @@ fn opt_vec_eq(a: &Option<Vec<f64>>, b: &Option<Vec<f64>>) -> bool {
 )]
 fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
     match (a, b) {
+        (ElementKind::Guide { guide: a }, ElementKind::Guide { guide: b }) => a == b,
         (ElementKind::Point { x: x1, y: y1 }, ElementKind::Point { x: x2, y: y2 })
         | (ElementKind::Line { x: x1, y: y1 }, ElementKind::Line { x: x2, y: y2 }) => {
             opt_vec_eq(x1, x2) && opt_vec_eq(y1, y2)
@@ -4074,6 +4112,14 @@ fn extend_element_bounds(
     match &el.kind {
         ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
             series(if horizontal { x } else { y });
+        }
+        ElementKind::Guide { guide } => {
+            if el.range_effect.unwrap_or(guide.get_range_effect()) == GuideRangeEffect::Include {
+                if let Some((a, b)) = guide.anchors(horizontal) {
+                    include_bound(acc, a);
+                    include_bound(acc, b);
+                }
+            }
         }
         ElementKind::Segment { x0, y0, x1, y1 } | ElementKind::Curve { x0, y0, x1, y1, .. } => {
             series(if horizontal { x0 } else { y0 });

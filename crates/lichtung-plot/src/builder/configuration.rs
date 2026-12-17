@@ -731,13 +731,15 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.with_numeric_format(NumericTarget::Y_TICK, format.into())
     }
 
-    /// Append a numeric guide rendered in data space.
+    /// Append one scientific reference layer. The child of the added layer
+    /// retains the original [`GuideSpec`] for [`crate::Element::get_guide`].
+    /// Bands paint before lines, both above primary marks by default.
     #[must_use]
     pub fn guide(mut self, guide: GuideSpec) -> Self
     where
         K: crate::kind::Guides,
     {
-        self.description.payload_mut().guides.push(guide);
+        self.description.push_guide(guide);
         self
     }
 
@@ -1386,7 +1388,7 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Append an unbounded reference line clipped dynamically against the resolved window and breaks.
     pub fn guide_line(
-        mut self,
+        self,
         anchor: (f64, f64),
         definition: impl Into<crate::elements::InfiniteLineSpec>,
     ) -> crate::Result<Self>
@@ -1394,28 +1396,25 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::Guides,
     {
         let spec = crate::elements::GuideSpec::line(anchor, definition)?;
-        self.description.payload_mut().guides.push(spec);
-        Ok(self)
+        Ok(self.guide(spec))
     }
 
     /// Append a shaded vertical reference band spanning `[lower, upper]` in x.
-    pub fn guide_x_band(mut self, lower: f64, upper: f64) -> crate::Result<Self>
+    pub fn guide_x_band(self, lower: f64, upper: f64) -> crate::Result<Self>
     where
         K: crate::kind::Guides,
     {
         let spec = crate::elements::GuideSpec::x_band(lower, upper)?;
-        self.description.payload_mut().guides.push(spec);
-        Ok(self)
+        Ok(self.guide(spec))
     }
 
     /// Append a shaded horizontal reference band spanning `[lower, upper]` in y.
-    pub fn guide_y_band(mut self, lower: f64, upper: f64) -> crate::Result<Self>
+    pub fn guide_y_band(self, lower: f64, upper: f64) -> crate::Result<Self>
     where
         K: crate::kind::Guides,
     {
         let spec = crate::elements::GuideSpec::y_band(lower, upper)?;
-        self.description.payload_mut().guides.push(spec);
-        Ok(self)
+        Ok(self.guide(spec))
     }
 
     /// Append a converted or independent secondary axis to any panel edge (`Top`, `Right`, `Bottom`, `Left`).

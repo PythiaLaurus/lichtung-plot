@@ -216,14 +216,6 @@ fn finish_selected_interior(
         .numeric_owner
         .original_facet
         .as_ref();
-    let guides = layers::GuideSnapshot::measure(
-        source,
-        &result,
-        &context.registered.appearance,
-        &mut geometry,
-        orig_facet,
-        root_h,
-    )?;
     if let Some(axes) = &mut result.axes {
         axes.component_visible = [0, 1].map(|side| context.registered.component_axis_visible(side));
         axes.register_context_owners(context.operation, &panel_path)?;
@@ -544,7 +536,6 @@ fn finish_selected_interior(
     };
     result.annotations = Some(crate::data::source::source_arc(
         crate::layout::interior::SelectedAnnotationPlan {
-            guides,
             extras,
             authored,
             panel_layer,

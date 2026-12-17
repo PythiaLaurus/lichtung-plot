@@ -2162,8 +2162,10 @@ impl PlotDescription {
         self.payload.axes[1].exact_ticks.as_deref()
     }
 
-    pub(crate) fn guides(&self) -> &[GuideSpec] {
-        &self.payload.guides
+    pub(crate) fn guides(&self) -> impl Iterator<Item = &GuideSpec> {
+        self.added_layers_spec()
+            .iter()
+            .filter_map(super::AddedLayerEntry::guide)
     }
 
     pub(crate) fn point_layers(&self) -> &[PointLayer] {
@@ -2415,6 +2417,11 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[must_use]
     pub fn get_subtitle(&self) -> Option<&crate::Text> {
         self.description.subtitle.provided()
+    }
+
+    /// Inspect single-element reference layers in declaration order.
+    pub fn get_guides(&self) -> impl Iterator<Item = &GuideSpec> {
+        self.description.guides()
     }
 
     /// Borrow the authored `caption` declaration, excluding automatic defaults.

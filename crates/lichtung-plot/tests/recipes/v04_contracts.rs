@@ -680,3 +680,48 @@ fn standalone_fresh_text_uses_the_selected_panel_and_prepares_groups_once(
     assert_eq!(*calls.lock().unwrap(), expected[..1]);
     Ok(())
 }
+
+#[test]
+fn legacy_guides_rebuild_once_with_real_slots_and_style() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::GuideSpec;
+    let x = NumericValues::new("x", [1., 2.]);
+    let y = NumericValues::new("y", [3., 4.]);
+    let donor = Plot::scatter(x.clone(), y.clone())
+        .add_named(Element::line_xy([1., 2.], [3., 4.])?, "other")?;
+    let legacy = recipe_toml(&donor.get_recipe()?).replace(
+        "[plot]\n",
+        "[plot]\nguides = [{vertical=1.5,width=3.0},{y_band=[3.2,3.5]}]\n",
+    );
+    let RecipeFigure::Scatter(plot) = read_toml(&legacy)?.build_with([("x", &x), ("y", &y)])?
+    else {
+        panic!("expected scatter")
+    };
+    let roots = plot.elements(ElementQuery::root())?;
+    assert_eq!(roots.len(), 4, "{legacy}");
+    let other = plot.element_ref("other")?;
+    assert_eq!(other.layer_slot(), donor.element_ref("other")?.layer_slot());
+    assert_eq!(roots[3], other);
+    let leaf =
+        plot.element_ref(ElementQuery::children(&roots[2]).role(ElementRole::ReferenceLine))?;
+    let edited = plot.edit_elements([leaf], [ElementEdit::line_width(5.)?])?;
+    let recipe = read_toml(&recipe_toml(&edited.get_recipe()?))?;
+    let RecipeFigure::Scatter(rebuilt) = recipe.build_with([("x", &x), ("y", &y)])? else {
+        panic!("expected scatter")
+    };
+    assert!(rebuilt.get_guides().eq(edited.get_guides()));
+    let roots = rebuilt.elements(ElementQuery::root())?;
+    assert_eq!(roots.len(), 4);
+    let leaf =
+        rebuilt.element_ref(ElementQuery::children(&roots[2]).role(ElementRole::ReferenceLine))?;
+    assert_eq!(rebuilt.element_properties(&leaf)?.line_width()?, Some(5.));
+    assert!(!rebuilt.render()?.drawn_element(&leaf)?.is_empty());
+    let target = donor
+        .guide(GuideSpec::vertical(1.25))
+        .guide_y_band(3.4, 3.8)?;
+    let applied = target.apply_style(&recipe.style()?)?;
+    assert_eq!(
+        applied.get_guides().next(),
+        Some(&GuideSpec::vertical(1.25).width(5.)?)
+    );
+    Ok(())
+}

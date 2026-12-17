@@ -303,6 +303,13 @@ pub(crate) struct AddedLayerEntry {
 }
 
 impl AddedLayerEntry {
+    pub(crate) fn guide(&self) -> Option<&GuideSpec> {
+        let [el] = self.as_authored()?.elements.as_slice() else {
+            return None;
+        };
+        el.get_guide()
+    }
+
     pub(crate) fn authored(slot: usize, layer: crate::elements::AuthoredLayer) -> Self {
         Self {
             slot,
@@ -1550,7 +1557,6 @@ pub(crate) struct SharedPayload {
     pub(super) categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
     pub(crate) waterfall_labels: Option<WaterfallLabels>,
     pub(super) total_format: Option<Arc<NumericFormat>>,
-    pub(super) guides: Vec<GuideSpec>,
     pub(crate) series_key: crate::elements::LayerKey,
     pub(crate) point_labels: Option<Arc<crate::elements::point_labels::BoundLabels>>,
     pub(crate) point_layers: Vec<PointLayer>,
@@ -1866,7 +1872,6 @@ impl PlotDescription {
                 categorical_color_scale: None,
                 waterfall_labels: None,
                 total_format: None,
-                guides: Vec::new(),
                 series_key: crate::elements::LayerKey::Auto,
                 point_labels: None,
                 point_layers: Vec::new(),
@@ -2286,11 +2291,49 @@ impl PlotDescription {
         payload.next_added_slot = slot
             .checked_add(1)
             .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
-        payload.added_layers.push(AddedLayerEntry { slot, content });
-        payload
-            .layer_draw_order
-            .push(crate::elements::LayerSlot::Added(slot));
+        self.install_added_entry(AddedLayerEntry { slot, content });
         Ok(slot)
+    }
+
+    pub(crate) fn push_guide(&mut self, guide: GuideSpec) {
+        let payload = self.payload_mut();
+        let slot = payload.next_added_slot;
+        payload.next_added_slot = slot.saturating_add(1);
+        let layer = crate::elements::AuthoredLayer::new(vec![crate::Element::guide(guide)]);
+        self.install_added_entry(AddedLayerEntry::authored(slot, layer));
+    }
+
+    /// Slot identity follows insertion; the default guide paint batch is
+    /// immediately after primary marks, bands first, stable within each kind.
+    fn install_added_entry(&mut self, entry: AddedLayerEntry) {
+        use crate::elements::LayerSlot;
+        let p = self.payload_mut();
+        let order = &mut p.layer_draw_order;
+        let slot = LayerSlot::Added(entry.slot);
+        if let Some(guide) = entry.guide() {
+            let first = order
+                .iter()
+                .position(|s| *s == LayerSlot::Primary)
+                .map_or(0, |i| i + 1);
+            let mut pos = first;
+            // Added slots may be sparse after removals, point layers or recipe import.
+            let guides: std::collections::HashMap<_, _> = p
+                .added_layers
+                .iter()
+                .filter_map(|e| e.guide().map(|g| (LayerSlot::Added(e.slot), g.is_band())))
+                .collect();
+            while order
+                .get(pos)
+                .and_then(|s| guides.get(s))
+                .is_some_and(|band| *band || !guide.is_band())
+            {
+                pos += 1;
+            }
+            order.insert(pos, slot);
+        } else {
+            order.push(slot);
+        }
+        p.added_layers.push(entry);
     }
 
     pub(crate) fn push_point_layer(&mut self, layer: PointLayer) {

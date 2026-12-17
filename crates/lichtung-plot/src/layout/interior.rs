@@ -767,7 +767,6 @@ impl SelectedMarkPlan {
 /// Selected guide and panel-text operands with frozen annotation geometry.
 #[derive(Debug)]
 pub(crate) struct SelectedAnnotationPlan {
-    pub(crate) guides: crate::orchestrator::layers::GuideSnapshot,
     pub(crate) extras:
         Option<std::sync::Arc<crate::orchestrator::coordinates_extras::CoordinateExtrasSnapshot>>,
     pub(crate) authored:
@@ -785,7 +784,6 @@ impl SelectedAnnotationPlan {
         backend: &mut dyn crate::render::backend::Backend,
     ) -> Result<(), Error> {
         use crate::{numeric::values::ValueExplanation, text::target::LayoutTextSlot};
-        self.guides.draw(backend)?;
         if let Some(authored) = &self.authored {
             authored.draw_after(backend)?;
         }

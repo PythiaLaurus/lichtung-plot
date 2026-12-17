@@ -315,6 +315,7 @@ impl CapturedPanelProjection {
 /// Captured per-axis scientific projection metadata for one frozen panel.
 #[derive(Debug, Default)]
 pub(crate) struct PanelProjectionMetadata {
+    pub(crate) forest_log: bool,
     pub(crate) temporal: [Option<PreparedTemporalAxis>; 2],
     pub(crate) categories: [Option<CategoryProjectionMetadata>; 2],
     pub(crate) primary: [Option<crate::layout::panel::FrozenAxis>; 2],
@@ -449,6 +450,7 @@ impl PanelProjectionMetadata {
     ) -> Result<Arc<Self>> {
         crate::operation::checkpoint()?;
         let mut metadata = Self {
+            forest_log: registered.source.forest_log(),
             secondary: secondary.unwrap_or_default(),
             ..Self::default()
         };
