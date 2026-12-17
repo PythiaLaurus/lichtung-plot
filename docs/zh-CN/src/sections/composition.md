@@ -426,6 +426,103 @@ Composite 的 PNG 出版按链首类型选择默认值：扁平成品底图为 1
 要复用已渲染的分式，可把提取的 `DrawnElement` 传给 `Element::frozen`。
 即使之后编辑源图元，这份片段仍保留原来的字形和分数线。
 
+### 编辑实挂声明
+
+直接放进 Canvas 网格单元或自由板的 `Layer` 就是实挂根，拥有自己的实际子件；
+直接放入的 `Element` 即使来自带数据绑定的闭合 `read_element` 快照，也自身为根。
+直接放入的 `Plot` 或 `Drawing` 则保留科学层及其 `LayerSlot`（`PRIMARY` 或新增槽）。
+Canvas 的 `Panel` 树和挂到 Plot 上的本地 `Component` 元素树（如 `Element` 边轨）
+分别使用 `ElementAttachment.PANEL` 或 `ElementAttachment.COMPONENT`，都没有
+`LayerSlot`：科学槽只存在于真正的 Plot 科学层。`layer_slot` 为 `None` 并不表示
+只读或不可寻址；`element_ref`、`element_info`、`element_properties`、`read_element`
+和编辑入口同样处理这两类树。先用 `panel=` 选面板根，再用 `parent=` 走到子件。
+
+```python
+from lichtung_plot import Canvas, Element, Layer
+from lichtung_plot.elements import ElementAttachment, ElementRole
+from lichtung_plot.layout import PanelPath
+
+layer = Layer(
+    [Element.point()],
+    x=[1., 2., 3.],
+    y=[2., 4., 3.],
+    source_rows=[101, 202, 303],
+)
+page = Canvas.grid(1, 1).size(420, 300).panel(0, 0, layer)
+path = PanelPath.root().panel(0, 0)
+root = page.element_ref(panel=path)
+point = page.element_ref(parent=root, role=ElementRole.POINT)
+assert root.layer_slot is None and point.layer_slot is None
+assert page.element_info(point).attachment == ElementAttachment.PANEL
+
+frozen = page.render()
+old_svg = frozen.encode("svg")
+row = point.row_id(202)
+page.edit_elements(row, point_size=9.0)
+assert page.element_properties(row).point_size == 9.0
+assert page.element_properties(point.row_id(101)).point_size is None
+assert frozen.encode("svg") == old_svg
+assert page.render().encode("svg") != old_svg
+```
+
+`row_id(202)` 选择原始输入的源行，而不是 `row_slot` 序号槽，所以只改这一行。
+`frozen` 是已经渲染的 `Output`：它保留旧绘制和片段，而编辑后重新渲染页面才使用新点
+大小。属性编辑保持声明身份，因此 `root`、`point` 和 `row` 仍然有效。再次挂载闭合
+读回快照会给所有插入节点新的身份。替换或删除声明/面板会使指向被替换子树的引用失效，
+而冻结的 `Output` 仍解析到原来的声明。
+
+对应的 Rust 入口沿用同样的实挂查询和按行编辑：
+
+```rust
+use lichtung_plot::{
+    data::SourceRows,
+    elements::{Element, ElementEdit, ElementQuery, ElementRole, Layer},
+    layout::PanelPath,
+    output::Format,
+    Canvas, NumericValues,
+};
+
+fn main() -> lichtung_plot::Result<()> {
+    let layer = Layer::new([Element::point()])
+        .x(NumericValues::new("x", [1., 2., 3.]))?
+        .y(NumericValues::new("y", [2., 4., 3.]))?
+        .source_rows(SourceRows::new([101, 202, 303])?)?;
+    let page = Canvas::grid(1, 1)?.size(420, 300).panel(0, 0, layer)?;
+    let root = page.element_ref(ElementQuery::root().panel(PanelPath::from((0, 0))))?;
+    let point =
+        page.element_ref(ElementQuery::children(&root).role(ElementRole::Point))?;
+    let row = point.row_id(202);
+    let frozen = page.render()?;
+    let old_svg = frozen.encode(Format::svg().preserve_text(true))?;
+    let page = page.edit_elements([row.clone()], [ElementEdit::point_size(9.)?])?;
+    assert_eq!(page.element_properties(&row)?.point_size()?, Some(9.));
+    assert_eq!(
+        page.element_properties(&point.row_id(101))?.point_size()?,
+        None
+    );
+    assert_eq!(frozen.encode(Format::svg().preserve_text(true))?, old_svg);
+    assert_ne!(
+        page.render()?.encode(Format::svg().preserve_text(true))?,
+        old_svg
+    );
+    Ok(())
+}
+```
+
+没有放置级供方选择时，新绑定的 `Layer` 可用 `x_axis=`／`y_axis=` 关键字
+（Rust `Layer::x_axis`／`Layer::y_axis`）选择一条数据轴：该轴借用唯一的原生供方，另一条可
+独立训练的轴使用图层自己的观测域。这种单轴选择不同于 `Placement(..., projection_from=...)`
+和放置级的 `x_axis`／`y_axis`：后者为被放内容从供方的完整投影中选择轴，检查声明的
+域／类别相容性，且不回退到独立训练。外部 `projection_from=(output, path)` 使用该冻结
+面板的真实绘图区和轴。映射新值可调用所选变换，无需重建供方或重新生成刻度。
+
+布局挂载与元素编辑保持分离。网格或自由板的放置、替换和删除仍走 Canvas 的
+面板／自由板操作；根面板不是自己组内的兄弟。`move_elements` 在同一个实际父节点下按原
+相对顺序重排兄弟声明；`before`／`after` 要求同一列表内的存活兄弟，`below`／`above`
+表示该列表首尾。成员选择不是结构目标。在 Plot 上，边轨根只能在边轨之间移动，浮件根只能在浮件之间移动。
+两者都不能用科学层作移动锚点。移动保持身份；替换保留槽位、名称、
+位置与选项并给新子树新身份；删除则让所选子树退役。
+
 ### 复用可编辑声明
 
 Rust、Python 和命令共用原生 Recipe 语法。提取实际输入选择及配置后，

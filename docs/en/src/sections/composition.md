@@ -528,6 +528,119 @@ a new fraction at the destination. To reuse the exact fraction you already
 rendered, pass its `DrawnElement` to `Element::frozen`. The fragment keeps
 the original glyphs and fraction bar even after you edit the source element.
 
+### Edit mounted declarations
+
+A direct `Layer` placed in a Canvas grid cell or free panel is the mounted
+root and owns its actual children. A direct `Element` is its own root, even
+when it is a closed `read_element` snapshot carrying data bindings. A direct
+`Plot` or `Drawing` instead keeps its scientific layers and their `LayerSlot`
+values (`PRIMARY` or added slots). Canvas `Panel` trees and local `Component`
+element trees attached to a Plot, such as `Element` rails, use
+`ElementAttachment.PANEL` or `ElementAttachment.COMPONENT` and have no
+`LayerSlot`: a scientific slot exists only on a real Plot scientific layer.
+A `None` layer slot does not make a declaration read-only or unaddressable;
+`element_ref`, `element_info`, `element_properties`, `read_element` and the
+edit entries address both kinds of tree. Select a panel root by `panel=` and
+walk to its children with `parent=`.
+
+```python
+from lichtung_plot import Canvas, Element, Layer
+from lichtung_plot.elements import ElementAttachment, ElementRole
+from lichtung_plot.layout import PanelPath
+
+layer = Layer(
+    [Element.point()],
+    x=[1., 2., 3.],
+    y=[2., 4., 3.],
+    source_rows=[101, 202, 303],
+)
+page = Canvas.grid(1, 1).size(420, 300).panel(0, 0, layer)
+path = PanelPath.root().panel(0, 0)
+root = page.element_ref(panel=path)
+point = page.element_ref(parent=root, role=ElementRole.POINT)
+assert root.layer_slot is None and point.layer_slot is None
+assert page.element_info(point).attachment == ElementAttachment.PANEL
+
+frozen = page.render()
+old_svg = frozen.encode("svg")
+row = point.row_id(202)
+page.edit_elements(row, point_size=9.0)
+assert page.element_properties(row).point_size == 9.0
+assert page.element_properties(point.row_id(101)).point_size is None
+assert frozen.encode("svg") == old_svg
+assert page.render().encode("svg") != old_svg
+```
+
+`row_id(202)` selects the original supplied source row, not a `row_slot`
+ordinal, so only that row changes. `frozen` is an already rendered `Output`:
+it keeps its old painting and fragments, while a later render of the edited
+page uses the new point size. A property edit preserves identities, so
+`root`, `point` and `row` remain valid. Mounting a closed read-back snapshot
+again gives every inserted node fresh identity. Replacing or removing a
+declaration or panel invalidates references into the replaced subtree, while
+frozen `Output` values still resolve their original declarations.
+
+The equivalent Rust entry uses the same mounted queries and row edit:
+
+```rust
+use lichtung_plot::{
+    data::SourceRows,
+    elements::{Element, ElementEdit, ElementQuery, ElementRole, Layer},
+    layout::PanelPath,
+    output::Format,
+    Canvas, NumericValues,
+};
+
+fn main() -> lichtung_plot::Result<()> {
+    let layer = Layer::new([Element::point()])
+        .x(NumericValues::new("x", [1., 2., 3.]))?
+        .y(NumericValues::new("y", [2., 4., 3.]))?
+        .source_rows(SourceRows::new([101, 202, 303])?)?;
+    let page = Canvas::grid(1, 1)?.size(420, 300).panel(0, 0, layer)?;
+    let root = page.element_ref(ElementQuery::root().panel(PanelPath::from((0, 0))))?;
+    let point =
+        page.element_ref(ElementQuery::children(&root).role(ElementRole::Point))?;
+    let row = point.row_id(202);
+    let frozen = page.render()?;
+    let old_svg = frozen.encode(Format::svg().preserve_text(true))?;
+    let page = page.edit_elements([row.clone()], [ElementEdit::point_size(9.)?])?;
+    assert_eq!(page.element_properties(&row)?.point_size()?, Some(9.));
+    assert_eq!(
+        page.element_properties(&point.row_id(101))?.point_size()?,
+        None
+    );
+    assert_eq!(frozen.encode(Format::svg().preserve_text(true))?, old_svg);
+    assert_ne!(
+        page.render()?.encode(Format::svg().preserve_text(true))?,
+        old_svg
+    );
+    Ok(())
+}
+```
+
+With no placement-level provider selection, a new bound `Layer` may select
+one data axis with `x_axis=`/`y_axis=` (Rust `Layer::x_axis`/`Layer::y_axis`):
+that axis borrows a unique native supplier while the other independently
+trainable axis uses the layer's own observed domain. This single-axis
+selection differs from `Placement(..., projection_from=...)` and
+placement-level `x_axis`/`y_axis`. Those select axes from the provider's
+full projection for the placed content, check declared domain/category
+compatibility, and do not fall back to independent training. External
+`projection_from=(output, path)` uses that frozen panel's actual plot area
+and axes. Mapping new values can invoke the selected transform, but does
+not rebuild the supplier or regenerate its ticks.
+
+Layout mounting and element edits remain separate. Grid or free-panel
+placement, replacement and removal use Canvas's panel/free-panel operations;
+a root panel is not a sibling inside its own group. `move_elements` reorders
+sibling declarations under one actual parent while keeping their existing
+relative order; `before`/`after` require a live sibling in that same list, and
+`below`/`above` mean its beginning/end. Member selections are not structural
+targets. On a Plot, reorder rail roots among rails and floating roots among floats.
+Neither list shares movement anchors with the scientific layers. Moving keeps identities; replacing preserves the
+slot, name, position and options while giving the new subtree fresh
+identities, and removal retires the selected subtrees.
+
 ### Reuse editable declarations
 
 The same native Recipe grammar serves Rust, Python and the command.
