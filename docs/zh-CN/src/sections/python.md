@@ -154,9 +154,11 @@ GC 根，并以固定接收者基线原子校验。Plot 与 `Faceted` 均提供
 `select_panels(*, row=None, column=None, margins=True)`，创建时在接收者上按原键规则
 校验存在并返回可复用的 `layout.PanelSelection`，不保活拥有者。把它作为 `target=`
 传入时，每次 `theme_in`／`axis_in` 都按当前接收者快照重新解析；显式 `PanelPath`／
-路径序列与 `target="all"` 保持原语义。`Faceted` 同样支持 `theme_in` 规则目标与
-`axis_in`；`replace_panel` 后父级覆盖与回调继续生效并重挂，`get_panel` 只返回子图自身
-的覆盖与回调。
+路径序列与 `target="all"` 保持原语义。`Plot.component(...)` 对边轨、GridLines、借用轴
+与浮放组件沿用同一套 `facet=`／`target=` 解析（包括 `PanelSelection`）；无目标的
+GridLines 仍广播到所有占用板，其余分面组件必须显式选择占用板。`Faceted` 同样支持
+`theme_in` 规则目标与 `axis_in`；`replace_panel` 后父级覆盖与回调继续生效并重挂，
+`get_panel` 只返回子图自身的覆盖与回调。
 
 `Plot.facet_space("equal" | "by_x_span" | "by_y_span" | "by_both")` 与 Plot／
 `Faceted` 的 `facet_axes(mode, labels=None)` 选择原生轨道空间分配与主轴刻度显示。
@@ -199,8 +201,9 @@ Plot 网格线（`get_axis()` 以相同泛型类型返回原声明，`is_minor` 
 次网格要求数值轴已启用次刻度。网格线走原生通路：不支持的目标与类型报告原生错误，
 回调由真实 Plot／Canvas／读回根保活，且不调用刻度格式器。
 按行分面时，`GridLines.major(Axis.from_panel(PanelPath.root(), "x"))` 使用每个实有板
-自己的 x 刻度，挂入 Canvas 后亦然。自借网格只用根路径。若在 `compose` 中复制某板
-冻结的轴，用含原分面键的完整 `PanelPath`。
+自己的 x 刻度，挂入 Canvas 后亦然。自借网格只用根路径；传 `facet=` 或 `target=` 可将
+声明限制到选中的占用板。若在 `compose` 中复制某板冻结的轴，用含原分面键的完整
+`PanelPath`。
 
 要让备注栏的横线对准瀑布图的各个阶段，先借用阶段中心，再纵向对齐两个绘图区。
 只借轴时，中心位置会按备注栏自身的高度换算。
@@ -223,11 +226,16 @@ out = page.render()
 空白 `Drawing` 可以像这样接收网格。要让其他板借用它自己的主轴，须先声明轴
 （例如 `.axes(["y"])`），再给出范围或数据。
 
-`plot.component(item, *, side=None, gap=None)` 也可附加受支持的本地 `Element`、
-`Text`、`TextPanel` 边轨（静态几何、本地文字或根响应组），并返回同一 Plot。它
-直接接受 `elements.Path2D`、`Polygon`、`MultiPolygon` 与 `Geometry2D`，经几何快照
-转换成为同一个真实 `Element` 边轨声明；转换错误原样传播，`get_element()` 仍返回
-`Element`，不引入独立的几何组件类型。独立手写 `guides.Legend`（`Legend.groups`）、
+`plot.component(item, *, side=None, gap=None, facet=None, target=None)` 也可附加受支持的
+本地 `Element`、`Text`、`TextPanel` 边轨（静态几何、本地文字或根响应组），并返回同一
+Plot。`facet=` 选择一个原始键或有类型交叉地址（包括字面 `"all"` 与 tuple 地址；
+单个 tuple 原键须用 `FacetCell.single(("N", "all"))` 或 `FacetKey.raw(...)`），而
+`target=` 接受广播用 `"all"`、一个 `PanelPath`、路径序列或按当前接收者快照解析的
+可复用 `PanelSelection`。分面 Plot 上除无目标 GridLines 外的每条边轨、借用轴、GridLines
+声明与浮放组件都必须显式选择占用板；无目标 GridLines 仍覆盖所有占用板。无效目标与
+过期的接收者编辑不会改动已有组件与根。它也直接接受 `elements.Path2D`、`Polygon`、
+`MultiPolygon` 与 `Geometry2D`，经几何快照转换为同一个真实 `Element` 边轨声明；
+转换错误原样传播，`get_element()` 仍返回 `Element`，不引入独立的几何组件类型。独立手写 `guides.Legend`（`Legend.groups`）、
 `LegendGroup`、`LegendEntry` 与 `LegendSymbol` 声明（包括色条、alpha 和
 `LegendSymbol.build`）沿用同一原生边轨校验与 side／gap 选项。固定
 `composition.ImageAsset`、冻结 `Output`、`composition.Composite` 与
@@ -242,31 +250,35 @@ out = page.render()
 同侧边轨可并存，显式冲突的 `side` 即使重挂视图也拒绝。借用 `Axis.from_panel` 轴及其
 刻度带也走同一 Python 通路与原生借用边轨契约：根自借、本级、嵌套／inset 与重复挂载均在
 准备阶段解析，缺失或不合格供方此时才失败而非附加时，接受两条平行边并拒绝垂直边。
-读回以 `get_axis()` 保留原声明（包括 `get_source()` 与声明 `side`），与挂接有效
+分面 Plot 上借用轴或刻度带可只传 `facet=`／`target=` 并沿用其声明侧。读回以
+`get_axis()` 保留原声明（包括 `get_source()` 与声明 `side`），与挂接有效
 `view.side`／`view.gap` 分开。裸的非轴边轨必须明给 `side`（`"bottom"`、
 `"left"`、`"top"` 或 `"right"`），可选 `gap` 为有限非负 CSS 像素净空（默认 0）；
 显式选项沿用原生 `ComponentOptions` 语义，GridLines 拒绝 `side`／`gap`，不支持的元素、
 目标、路由图例边轨或固定媒体校验报告原生错误。Python 也可通过
 `plot.component(item, *, at=... | box=..., anchor=..., width=..., height=...,
 fit=..., position=..., projection_from=..., x_axis=..., y_axis=...,
-image_rendering=...)` 或 `plot.component(Placement(...))`
+image_rendering=..., facet=None, target=None)` 或
+`plot.component(Placement(...), facet=None, target=None)`
 浮放组件。`at`／`box` 构造一条真实 `composition.Placement` 并进入原生放置通路；
-`at`／`box` 彼此及与 `side`／`gap` 互斥，完整 `Placement` 不再接受其他放置参数。
-原生校验拒绝保留槽目标、非空边界、`ElementRef` 简写、分面／Matrix／Marginal 宿主与
-不支持的声明，并保持原错误。放置声明、内容投影与生效外部投影供方回调根分别保活，
+`at`／`box` 彼此及与 `side`／`gap` 互斥，完整 `Placement` 除 `facet=`／`target=`
+外不再接受其他放置参数。原生校验拒绝保留槽目标、非空边界、`ElementRef` 简写、缺少
+显式目标的分面宿主、Matrix／Marginal 宿主与不支持的声明，并保持原错误。放置声明、内容投影与生效外部投影供方回调根分别保活，
 随宿主、副本、读回视图、`get_placement()` 快照与重挂传递，GC 遍历清理且失败附加原子。
 附加时经原生 `Plot::component`／`component_with` 快照声明与真实回调根（包括根组上
 自定义 `layout.ComponentLayout`、手写指南回调与固定 Output／Composite 投影回调），
 不另建 Python 影子布局；失败附加保持已有组件与根不变。`plot.get_components()` 按声明
-顺序读回 `layout.PlotComponent` 快照视图，只读属性 `side`、`gap` 与 `get_axis()`、
+顺序读回 `layout.PlotComponent` 快照视图，只读属性 `side`、`gap`、返回
+`None`／`"all"`／`FacetCell`／`PanelPath` 元组的 `get_target()` 与 `get_axis()`、
 `get_ticks()`、`get_element()`、`get_placement()`、`get_image_asset()`、
 `get_output()`、`get_composite()`、`get_drawn_element()`、`get_text()`、
 `get_text_panel()`、`get_legend()`、`get_legend_group()`、`get_legend_entry()`、
 `get_legend_symbol()`、`get_grid_lines()` 分别读取对应声明，其中 `get_axis()` 与
 `get_ticks()` 只返回匹配的选中声明快照，`get_placement()` 返回隔离的浮放
 `Placement` 快照或 `None`；把视图再传给 `plot.component(view)` 会保留边轨的
-side／gap、GridLines 断轴与浮放声明；只给 `side` 或只给 `gap` 时保留另一项携带的
-选项，同时给两项才同时覆盖。`plot.get_grid_lines()` 仍只按序返回网格线声明。
+side／gap、目标、GridLines 断轴与浮放声明；显式 `facet=` 或 `target=` 只替换携带的
+目标，只给 `side` 或只给 `gap` 时保留另一项携带的选项，同时给两项才同时覆盖；槽位、
+回调根与投影根均跟随原挂载。`plot.get_grid_lines()` 仍只按序返回网格线声明。
 固定 Output／Composite 读回只保留所选声明的投影根，来源释放后仍可实际再用（包括
 其投影回调）；宿主渲染冻结结果只保留自身有效投影根。已绘文字／指南边轨报告
 `LayoutRole.COMPONENT_RAIL` 及各自 `PanelPath`，在同次操作中按精确路径读取

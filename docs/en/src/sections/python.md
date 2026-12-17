@@ -202,10 +202,13 @@ original-key rule immediately on the receiver and returns a reusable
 `layout.PanelSelection` without retaining the owner. Passing that rule as
 `target=` re-resolves it on the current receiver snapshot for each
 `theme_in`/`axis_in` call; explicit `PanelPath`/path sequences and
-`target="all"` keep their existing meanings. `Faceted` also provides
-`theme_in` target rules and `axis_in`; parent overrides and callbacks survive
-`replace_panel`, while `get_panel` returns only the child's own overrides and
-callbacks.
+`target="all"` keep their existing meanings. `Plot.component(...)` uses the
+same `facet=`/`target=` parsing, including `PanelSelection`, for rails,
+GridLines, borrowed axes and floating placements; untargeted GridLines still
+broadcast, while every other faceted component requires an occupied-panel
+target. `Faceted` also provides `theme_in` target rules and `axis_in`; parent
+overrides and callbacks survive `replace_panel`, while `get_panel` returns only
+the child's own overrides and callbacks.
 
 `Plot.facet_space("equal" | "by_x_span" | "by_y_span" | "by_both")` and
 `Plot`/`Faceted` `facet_axes(mode, labels=None)` select native track sizing and
@@ -285,7 +288,8 @@ gridline path, so unsupported targets and types report native errors, callbacks
 stay with real plot/Canvas/readback roots, and tick formatters are never called.
 On a row-faceted plot, `GridLines.major(Axis.from_panel(PanelPath.root(), "x"))`
 uses each occupied panel's own x ticks, including after mounting the plot in a
-Canvas. Use a root path for self-borrowed grids. To copy one panel's frozen
+Canvas. Use a root path for self-borrowed grids; pass `facet=` or `target=` to
+restrict a declaration to selected occupied panels. To copy one panel's frozen
 axis in `compose`, specify its full `PanelPath`, including the original facet key.
 
 To line up a notes column with a waterfall chart, borrow the stage centers
@@ -312,9 +316,18 @@ supplies its measured cell centers even when cells differ in size.
 A blank `Drawing` can receive a grid like this. To lend its own primary
 axis, declare it with e.g. `.axes(["y"])` and supply limits or data.
 
-`plot.component(item, *, side=None, gap=None)` also attaches supported local
-`Element`, `Text` and `TextPanel` rails (static geometry, local text or a root
-responsive group) and returns the same plot. It accepts `elements.Path2D`,
+`plot.component(item, *, side=None, gap=None, facet=None, target=None)` also
+attaches supported local `Element`, `Text` and `TextPanel` rails (static
+geometry, local text or a root responsive group) and returns the same plot.
+`facet=` selects one literal original key or typed crossed address (including
+literal `"all"` and tuple addresses; use `FacetCell.single(("N", "all"))` or
+`FacetKey.raw(...)` for one tuple-valued key), while `target=` accepts `"all"`
+to broadcast, a `PanelPath`, a sequence of paths or a reusable `PanelSelection`
+resolved against the receiver snapshot. On a faceted Plot every rail, borrowed
+axis, GridLines declaration or floating placement other than an untargeted
+GridLines requires an explicit occupied-panel target; untargeted GridLines
+still cover every occupied panel. Invalid targets and stale receiver edits
+leave existing components and roots unchanged. It accepts `elements.Path2D`,
 `Polygon`, `MultiPolygon` and `Geometry2D` through the geometry snapshot
 conversion to the same real `Element` rail declaration; conversion errors
 propagate unchanged, `get_element()` still returns `Element`, and no separate
@@ -340,7 +353,9 @@ Borrowed `Axis.from_panel` axes and their tick bands attach through the same
 path and native borrowed-rail contract: root self-borrow, same-level,
 nested/inset and repeated mounts resolve during preparation, missing or
 ineligible suppliers fail then rather than at attachment, and either parallel
-edge is accepted while perpendicular edges reject. Readback keeps `get_axis()`
+edge is accepted while perpendicular edges reject. On a faceted Plot a
+borrowed axis or tick band may supply only `facet=`/`target=` and keep its
+declared side. Readback keeps `get_axis()`
 as the original declaration (including `get_source()` and declared `side`)
 separate from the effective attached `view.side`/`view.gap`. Bare non-axis
 rails require an explicit `side` of `"bottom"`, `"left"`, `"top"` or
@@ -350,13 +365,15 @@ reject `side` or `gap`, and unsupported elements, targets, routed legend rails o
 fixed media validation report native errors. Python also floats placement
 components through `plot.component(item, *, at=... | box=..., anchor=...,
 width=..., height=..., fit=..., position=..., projection_from=..., x_axis=...,
-y_axis=..., image_rendering=...)` or
-`plot.component(Placement(...))`. The `at`/`box` form constructs one real
-`composition.Placement` and calls the native placement path; `at`/`box` are
-mutually exclusive with each other and with `side`/`gap`, and a complete
-`Placement` accepts no extra placement options. Native validation rejects
-reserved-slot targets, non-empty boundaries, `ElementRef` shorthand, faceted,
-Matrix or Marginal hosts and unsupported declarations with its existing errors.
+y_axis=..., image_rendering=..., facet=None, target=None)` or
+`plot.component(Placement(...), facet=None, target=None)`. The `at`/`box` form
+constructs one real `composition.Placement` and calls the native placement
+path; `at`/`box` are mutually exclusive with each other and with `side`/`gap`,
+and a complete `Placement` accepts no extra placement options besides
+`facet=`/`target=`. Native validation rejects reserved-slot targets, non-empty
+boundaries, `ElementRef` shorthand, faceted hosts without an explicit
+target, Matrix or Marginal hosts and unsupported declarations with its existing
+errors.
 Placement declaration, content-projection and effective external projection
 supplier roots are retained separately across owners, copies, readback views,
 `get_placement()` snapshots and reattachment, while GC traverses and clears
@@ -366,7 +383,8 @@ including custom `layout.ComponentLayout`, authored guide callbacks and fixed
 Output/Composite projection callbacks, without a Python shadow layout; a failed
 attachment leaves existing components and roots unchanged.
 `plot.get_components()` reads ordered `layout.PlotComponent` snapshot views
-with read-only `side` and `gap` plus `get_axis()`, `get_ticks()`,
+with read-only `side` and `gap`, `get_target()` returning `None`, `"all"`, a
+`FacetCell` or a tuple of `PanelPath`s, plus `get_axis()`, `get_ticks()`,
 `get_element()`, `get_placement()`, `get_image_asset()`, `get_output()`,
 `get_composite()`, `get_drawn_element()`, `get_text()`, `get_text_panel()`,
 `get_legend()`, `get_legend_group()`, `get_legend_entry()`,
@@ -374,10 +392,12 @@ with read-only `side` and `gap` plus `get_axis()`, `get_ticks()`,
 return only the matching selected declaration snapshot, and `get_placement()`
 returns the isolated floating `Placement` snapshot or `None`. Passing a
 view back to `plot.component(view)` reattaches it with its rail side/gap,
-GridLines breaks and floating placement declaration preserved; overriding only
-`side` or `gap` keeps the other carried rail option, and giving both overrides
-both. `plot.get_grid_lines()` still returns only gridline declarations in
-order. Fixed Output/Composite readback keeps only the selected declaration's
+target, GridLines breaks and floating placement declaration preserved;
+explicit `facet=` or `target=` replaces only the carried target, overriding
+only `side` or `gap` keeps the other carried rail option, and giving both
+overrides both; slots, callback roots and projection roots stay with their
+original attachment. `plot.get_grid_lines()` still returns only gridline
+declarations in order. Fixed Output/Composite readback keeps only the selected declaration's
 projection roots and remains reusable after the source is released, including
 its actual projection callbacks, while host-rendered frozen outputs retain only
 their own effective projection roots. Rendered text/guide rails report

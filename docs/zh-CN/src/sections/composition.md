@@ -26,6 +26,12 @@
 偏移量从 B 板绘图区的左上角量起。用 `ViewTarget::Each` 时，各实板使用自己的原点和投影。
 要编辑共享组件，先对任一板的组件引用调用 `.declaration()`。
 
+Python 通过 `plot.component(item, *, side=..., gap=..., facet=..., target=...)` 及
+`Placement`／`at=`／`box=` 快捷方式沿用同一套占用板选择：`facet=` 保留一个原始键
+（包括字面 `"all"` 与 tuple 地址），`target=` 接受 `"all"`、`PanelPath`、路径序列或
+`PanelSelection`。无目标 `GridLines` 仍覆盖所有占用板；`get_components()` 视图通过
+`get_target()` 读回目标，重挂时保留目标，除非用 `facet=`／`target=` 显式替换。
+
 用 `plot.inset_with(&detail, rect, InsetOptions::default().facet("B"))?`
 把细节图放到 B 板。矩形从 B 板绘图区的左上角量起。要在多块板上放置，
 可用 `.target(cells)` 传入 `select_panels` 选出的板，或用 `.target(ViewTarget::Each)`

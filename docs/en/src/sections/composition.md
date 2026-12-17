@@ -28,6 +28,14 @@ The offset starts at the top left of B’s plotting area. With `ViewTarget::Each
 each plot area supplies its own origin and projection. To edit a shared
 component, call `.declaration()` on the reference from either panel.
 
+Python uses the same occupied-panel selection through
+`plot.component(item, *, side=..., gap=..., facet=..., target=...)` and its
+`Placement`/`at=`/`box=` shortcuts: `facet=` keeps one literal original key
+(including `"all"` and tuple addresses), while `target=` accepts `"all"`, a
+`PanelPath`, a path sequence or `PanelSelection`. Untargeted `GridLines` still
+cover every occupied panel; `get_components()` views expose `get_target()` and
+preserve it when reattached unless `facet=`/`target=` explicitly replaces it.
+
 To add a detail view on B, use
 `plot.inset_with(&detail, rect, InsetOptions::default().facet("B"))?`.
 The rectangle starts at the top left of B’s plotting area. Use

@@ -4963,8 +4963,10 @@ return the original declaration only for the matching kind. Reattaching the
 view through `component` preserves its side and gap. Both Rust data adapters
 and Python forward these operations, including the borrowed rail contract
 below. Python attaches independent and borrowed `Axis` and `Ticks`
-declarations through `plot.component(item, *, side=None, gap=None)` and
-`PlotComponent.get_axis()`/`get_ticks()` without a separate borrowed path.
+declarations through `plot.component(item, *, side=None, gap=None, facet=None,
+target=None)` and `PlotComponent.get_axis()`/`get_ticks()` without a separate
+borrowed path; on a faceted host a borrowed axis may provide only
+`facet=`/`target=` and keep its declared side.
 
 The rail uses the native independent axis planner and its own declared
 domain, transformations, direction, units, raw category keys, time values,
@@ -5056,13 +5058,17 @@ Python mirrors Plot gridlines through `coordinates.GridLines.major(axis)` and
 `GridLines.minor(axis)`, capturing the original independent or borrowed axis and
 its callbacks; `get_axis()` returns that declaration with the same generic type,
 and `is_minor` is read-only. Gridlines expose no label or part controls and are
-not Canvas panel content. Attach one with `plot.component(item)` (returning the
-same plot receiver) on supported coordinate families and read the attached
-declarations in native declaration order as a tuple from
-`plot.get_grid_lines()`. Attachment and rendering use the native
-`Plot::component` gridline path without a Python layout implementation:
-unsupported types, sources, positions, families, facets, coordinate systems or
-minor ticks report the shared explicit errors, and a failed attachment leaves
+not Canvas panel content. Attach one with `plot.component(item, *, facet=None,
+target=None)` (returning the same plot receiver) on supported coordinate
+families and read the attached declarations in native declaration order as a
+tuple from `plot.get_grid_lines()`. On a faceted Plot an untargeted declaration
+covers every occupied panel while `facet=`/`target=` restricts it to chosen
+occupied panels using the shared address conversion; `get_components()` views
+expose `get_target()` and preserve it on reattachment unless explicitly
+replaced. Attachment and rendering use the native `Plot::component` /
+`component_with` gridline path without a Python layout implementation:
+unsupported types, sources, positions, families, coordinate systems or minor
+ticks report the shared explicit errors, and a failed attachment leaves
 existing declarations and callbacks unchanged. Gridlines never invoke tick
 formatters, and major/minor gridlines from one axis retain its native identity
 so the shared standalone projection cache is reused. Callback roots are owned
@@ -5072,8 +5078,14 @@ by the real Plot and Canvas owners, plot/canvas copies and readback wrappers
 ##### Python Plot component rails
 
 Python attaches a supported local `Element` rail through
-`plot.component(item, *, side=None, gap=None)`, returning the same plot
-receiver. A bare `Element`, `Text` or `TextPanel` requires an explicit `side`
+`plot.component(item, *, side=None, gap=None, facet=None, target=None)`,
+returning the same plot receiver. `facet=` keeps one literal original key or
+typed crossed address (including literal `"all"` and tuple keys), while
+`target=` accepts `"all"`, a `PanelPath`, a path sequence or a reusable
+`PanelSelection` resolved against the receiver snapshot. On a faceted Plot
+every rail other than an untargeted GridLines requires an explicit occupied
+panel target; empty and invalid targets reject atomically before mutating.
+A bare `Element`, `Text` or `TextPanel` requires an explicit `side`
 among the four physical `"bottom"`, `"left"`, `"top"` and `"right"` edges;
 direct `elements.Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`
 arguments also attach through the Python geometry snapshot conversion to a real
@@ -5134,8 +5146,9 @@ isolation.
 `plot.get_components()` returns an ordered tuple of `layout.PlotComponent`
 readback views in native declaration order. Each view owns an isolated native
 snapshot and its cloned callback roots, exposes read-only `side` (`AxisSide`
-or `None` for GridLines or a floating placement) and `gap` (zero for GridLines
-or a floating placement), and the matching `get_axis()`, `get_ticks()`,
+or `None` for GridLines or a floating placement), `gap` (zero for GridLines or
+a floating placement) and `get_target()` (`None`, `"all"`, a `FacetCell` or a
+tuple of `PanelPath` values), and the matching `get_axis()`, `get_ticks()`,
 `get_element()`, `get_placement()`, `get_image_asset()`, `get_output()`,
 `get_composite()`, `get_drawn_element()`, `get_text()`, `get_text_panel()`,
 `get_legend()`, `get_legend_group()`, `get_legend_entry()`,
@@ -5144,16 +5157,18 @@ selected declaration snapshot or `None`; title/body text targets render and
 resolve under the rail's own read-back `PanelPath` from the same operation,
 whose report role is `LayoutRole.COMPONENT_RAIL`. Passing a view back to
 `plot.component(view)` reattaches its declaration without options, preserving
-rail side and gap, GridLines breaks and floating placement declarations; a
-single explicit `side` or `gap` combines with the other carried rail option.
+rail side and gap, target, GridLines breaks and floating placement declarations;
+a single explicit `side` or `gap` combines with the other carried rail option,
+and explicit `facet=`/`target=` replaces the carried target.
 `plot.get_grid_lines()` keeps returning only gridline snapshots in declaration
-order, including when other rails are interleaved. Callback roots are strongly
-owned by the real Plot and Canvas owners, copies, readback views and snapshot
-accessors (including `get_axis()`, `get_element()`, `get_placement()` and the
-text/guide getters), selected views retain only their own roots, and they
-traverse and clear for GC cycles and retire when those owners are replaced or
-collected. Native callback execution keeps the existing synchronous context
-expiry, re-entrancy snapshot isolation and original Python exception identity;
+order, including when other rails are interleaved. Callback roots are managed
+by original attachment identity and strongly owned by the real Plot and Canvas
+owners, copies, readback views and snapshot accessors (including `get_axis()`,
+`get_element()`, `get_placement()` and the text/guide getters), selected views
+retain only their own roots, and they traverse and clear for GC cycles and
+retire when those owners are replaced or collected. Native callback execution
+keeps the existing synchronous context expiry, re-entrancy snapshot isolation
+and original Python exception identity;
 Plot rail Python bindings mirror the independent and borrowed axis rails above
 and add no recipes.
 
@@ -5180,19 +5195,22 @@ finalizers can read or edit the committed configuration.
 Python also floats placement components through
 `plot.component(item, *, at=... | box=..., anchor=..., width=..., height=...,
 fit=..., position=..., projection_from=..., x_axis=..., y_axis=...,
-image_rendering=...)` or `plot.component(Placement(...))`.
+image_rendering=..., facet=None, target=None)` or
+`plot.component(Placement(...), facet=None, target=None)`.
 The `at`/`box` form constructs one real `composition.Placement` and calls
-the native `Plot::component(Placement(...))` path; `at` and `box` are
-mutually exclusive with each other and with `side`/`gap`, while a complete
-`Placement` accepts no extra placement options. Python snapshots the Plot
-version before constructing the shorthand `Placement` or converting rail gap
-and component options, so a reentrant conversion preserves inner edits, rejects
-the stale outer attachment, propagates its original exception unchanged, and
-releases retired callbacks after the mutable owner borrow ends. Native placement validation
+the native `Plot::component(Placement(...))`/`component_with` path; `at` and
+`box` are mutually exclusive with each other and with `side`/`gap`, while a
+complete `Placement` accepts no extra placement options besides
+`facet=`/`target=`. Python snapshots the Plot version before target iteration,
+constructing the shorthand `Placement`, or converting rail gap, numeric and
+path inputs, so a reentrant conversion preserves inner edits, rejects the stale
+outer attachment, propagates its original exception unchanged, and releases
+retired callbacks after the mutable owner borrow ends. Native placement validation
 rejects reserved-slot targets, non-empty boundaries, `ElementRef` shorthand,
-faceted, Matrix or Marginal hosts and unsupported declarations with its existing
-errors; the binding performs no Python projection, measurement or callback
-execution. Placement callback roots are captured through the existing
+faceted hosts without explicit occupied-panel targets, Matrix or Marginal hosts
+and unsupported declarations with its existing errors; the binding performs
+no Python projection, measurement or callback execution. Placement callback
+roots are captured through the existing
 `composition.Placement` snapshot and stored separately for the declaration,
 content projection and effective external projection supplier, so copies,
 readback views, `get_placement()` snapshots and reattachment keep exactly
