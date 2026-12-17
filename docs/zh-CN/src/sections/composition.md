@@ -509,6 +509,25 @@ fn main() -> lichtung_plot::Result<()> {
 }
 ```
 
+科学影像可以自己给出两轴的范围。下例中影像填满绘图区，`extent` 用数据坐标
+指定影像外缘。第 0 行默认在上方，因此首个像素横跨 x = 11 到 14、y = 2 到 6。
+将中心点投影到页面，就能得到它的实际位置：
+
+```python
+from lichtung_plot import Canvas, Element
+from lichtung_plot.elements import PixelData
+
+field = PixelData.scalar([[1., 2.], [3., 4.]], extent=(11., 17., -2., 6.))
+tile = Element.image(field)
+page = Canvas.grid(1, 1).size(470, 360).panel(0, 0, tile)
+frame = page.render_for_picking()
+center = frame.project(12.5, 4.)
+```
+
+也可以用 `out.compose(tile, box=(10., 10., 400., 280.))` 把影像放进新框。
+即使底图的坐标轴不同，影像仍按自己的范围定域。要借用图上的投影，请指定
+`projection_from`。要放置视口固定的徽标，直接传文件路径或 `ImageAsset`。
+
 没有放置级供方选择时，新绑定的 `Layer` 可用 `x_axis=`／`y_axis=` 关键字
 （Rust `Layer::x_axis`／`Layer::y_axis`）选择一条数据轴：该轴借用唯一的原生供方，另一条可
 独立训练的轴使用图层自己的观测域。这种单轴选择不同于 `Placement(..., projection_from=...)`

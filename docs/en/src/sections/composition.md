@@ -618,6 +618,27 @@ fn main() -> lichtung_plot::Result<()> {
 }
 ```
 
+Scientific images can supply both axes themselves. In this example the
+field fills the plot area. Its extent gives the outer edges in data units.
+Row zero is at the top by default, so the first pixel spans x = 11 to 14
+and y = 2 to 6. Project its center to locate it on the page:
+
+```python
+from lichtung_plot import Canvas, Element
+from lichtung_plot.elements import PixelData
+
+field = PixelData.scalar([[1., 2.], [3., 4.]], extent=(11., 17., -2., 6.))
+tile = Element.image(field)
+page = Canvas.grid(1, 1).size(470, 360).panel(0, 0, tile)
+frame = page.render_for_picking()
+center = frame.project(12.5, 4.)
+```
+
+You can also pass `tile` to `out.compose(tile, box=(10., 10., 400., 280.))`.
+The field trains on the same extent in the new box, even on a chart with
+different axes. To use a chart's projection, select `projection_from`.
+For a logo with a fixed viewport, use a file path or an `ImageAsset`.
+
 With no placement-level provider selection, a new bound `Layer` may select
 one data axis with `x_axis=`/`y_axis=` (Rust `Layer::x_axis`/`Layer::y_axis`):
 that axis borrows a unique native supplier while the other independently
