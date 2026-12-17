@@ -1893,3 +1893,74 @@ fn excluded_reference_line_requires_a_unique_panel_or_explicit_supplier(
     plot.render()?.compose([pin])?;
     Ok(())
 }
+
+#[test]
+fn composition_picks_follow_closed_cuts_and_the_expanded_base_origin() -> lichtung_plot::Result<()>
+{
+    use lichtung_plot::{composition::CompositionPlan, coordinates::Inverse2D, data::SourceRows};
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0.5, 1., 1.5]),
+        NumericValues::new("y", [0.5, 1., 1.5]),
+    )
+    .source_rows(SourceRows::new([71, 904, 3])?)
+    .x_limits(0., 2.)
+    .y_limits(0., 2.)
+    .size(600, 420)
+    .point_alpha(1.)?;
+    let report = plot.layout_report()?;
+    let gap = report
+        .boundaries()
+        .iter()
+        .find(|gap| {
+            gap.ahead()
+                .is_some_and(|batch| matches!(batch.role(), PaintRole::Primary | PaintRole::Body))
+        })
+        .unwrap();
+    let child = Canvas::grid(1, 1)?.panel(0, 0, &plot)?.size(600, 420);
+    let plan = CompositionPlan::new(
+        &plot,
+        [Placement::boxed(&child, (0., 0., 600., 420.))?.at_boundary(gap.clone())],
+    )?
+    .then_with_options(
+        [Placement::at(image(5, 5, [255; 4]), (-20., -10.))?],
+        ComposeOptions {
+            expand_canvas: true,
+        },
+    )?;
+    let frame = plan.render_for_picking()?;
+    let published = plan.compose()?;
+    assert_eq!(
+        frame.output().encode(Format::svg())?,
+        published.output().encode(Format::svg())?
+    );
+    let center = frame.project((1., 1.))?.unwrap();
+    let area = report.rect(&RectRef::plot_area(PanelPath::root()))?;
+    assert_eq!(
+        center,
+        (
+            area.left() + area.width() / 2. + 20.,
+            area.top() + area.height() / 2. + 10.
+        )
+    );
+    let hits = frame.hit_test(center)?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].placement_index(), None);
+    assert_eq!(hits[0].source_rows().unwrap().as_slice(), [904]);
+    assert!(
+        matches!(frame.unproject(center)?,Inverse2D::Unique(p) if Some(&p)==hits[0].data_position())
+    );
+    let placed = frame
+        .elements()
+        .iter()
+        .find(|el| {
+            el.placement_index() == Some(0)
+                && el
+                    .source_rows()
+                    .is_some_and(|rows| rows.as_slice() == [904])
+        })
+        .unwrap();
+    assert_eq!(placed.panel(), &PanelPath::root().panel(0, 0));
+    assert_eq!(placed.frame_id(), frame.frame_id());
+    assert!(placed.draw_order() < hits[0].element().unwrap().draw_order());
+    Ok(())
+}

@@ -1274,6 +1274,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             resolve_exact_tag_data_position(self.source, tag.row_slot, tag.data_pos.as_ref())
         };
         let el = PickedElement {
+            placement_index: None,
             frame_id: FrameId::new(),
             panel: panel.clone(),
             layer_slot: slot,

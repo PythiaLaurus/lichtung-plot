@@ -6152,6 +6152,7 @@ impl Canvas {
                     Some(&base),
                     raw_origin,
                     &scope.root.operation.legend_builds,
+                    None,
                 )?;
                 if placed.is_empty() {
                     return Ok(None);

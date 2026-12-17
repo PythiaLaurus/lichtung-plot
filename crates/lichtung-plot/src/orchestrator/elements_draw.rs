@@ -4426,6 +4426,7 @@ fn emit_leaf_captured(
                                         let row_sr = resolved_id
                                             .and_then(|id| crate::data::SourceRows::new([id]).ok());
                                         let picked = crate::elements::PickedElement {
+                                            placement_index: None,
                                             frame_id: crate::elements::FrameId::new(),
                                             panel: panel_path.clone(),
                                             layer_slot: decl_ref.layer_slot(),
@@ -4475,6 +4476,7 @@ fn emit_leaf_captured(
                                                 |gk| decl_ref.group(gk.clone()),
                                             );
                                         let picked = crate::elements::PickedElement {
+                                            placement_index: None,
                                             frame_id: crate::elements::FrameId::new(),
                                             panel: panel_path.clone(),
                                             layer_slot: decl_ref.layer_slot(),
@@ -4510,6 +4512,7 @@ fn emit_leaf_captured(
                 }
                 if !spliced && (layer_scales.is_some() || (!invisible_opacity && end > start)) {
                     let picked = crate::elements::PickedElement {
+                        placement_index: None,
                         frame_id: crate::elements::FrameId::new(),
                         panel: panel_path.clone(),
                         layer_slot: decl_ref.layer_slot(),

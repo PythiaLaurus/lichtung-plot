@@ -29,7 +29,7 @@ impl PlanStep {
 /// An independent base snapshot and its ordered, repeatable composition steps.
 ///
 /// The native base and native placements remain editable declarations in this
-/// plan. No layout or image is prepared until [`Self::compose`] is called.
+/// plan. Preparation starts only on [`Self::compose`] or [`Self::render_for_picking`].
 #[derive(Clone)]
 pub struct CompositionPlan {
     pub(super) base: CompositionSource,
@@ -116,7 +116,32 @@ impl CompositionPlan {
         operation::run(options, || self.compose_inner())
     }
 
+    /// Compose and index the same accepted drawing. Only the base supplies
+    /// panel projections. Placement indices count all items across all steps.
+    pub fn render_for_picking(&self) -> Result<crate::elements::PickFrame> {
+        self.render_for_picking_with_operation(&OperationOptions::default())
+    }
+
+    /// Compose and capture the complete pick frame under one cancellable operation.
+    pub fn render_for_picking_with_operation(
+        &self,
+        options: &OperationOptions,
+    ) -> Result<crate::elements::PickFrame> {
+        operation::run(options, || {
+            let mut picks = crate::elements::picking::CompositionPicks::new();
+            let composite = self.prepare(Some(&mut picks))?;
+            picks.finish(composite.output().clone())
+        })
+    }
+
     pub(crate) fn compose_inner(&self) -> Result<Composite> {
+        self.prepare(None)
+    }
+
+    fn prepare(
+        &self,
+        mut picks: Option<&mut crate::elements::picking::CompositionPicks>,
+    ) -> Result<Composite> {
         let builds = crate::decorations::legend::build::SharedLegendBuilds::default();
         let mut steps = self.steps.iter();
         let first = steps.next().expect("actual first step");
@@ -126,6 +151,7 @@ impl CompositionPlan {
             first.options,
             None,
             &builds,
+            picks.as_deref_mut(),
         )?;
         for step in steps {
             operation::checkpoint()?;
@@ -135,6 +161,7 @@ impl CompositionPlan {
                 step.options,
                 None,
                 &builds,
+                picks.as_deref_mut(),
             )?;
         }
         Ok(composite)

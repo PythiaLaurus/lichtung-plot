@@ -431,6 +431,7 @@ impl<'a> PlotFloatingOccurrence<'a> {
             Some(self),
             self.raw_origin(),
             builds,
+            None,
         )
     }
 
@@ -816,10 +817,14 @@ impl CompositionSource {
         Ok(ContentProjection { from, axes, domain })
     }
 
-    pub(super) fn prepare_base(self, builds: &SharedLegendBuilds) -> Result<FixedSource> {
+    pub(super) fn prepare_base(
+        self,
+        builds: &SharedLegendBuilds,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
+    ) -> Result<FixedSource> {
         let axes = ContentAxes::default();
         let projection = self.content_projection(None, &axes)?;
-        self.prepare(None, None, projection, None, builds)
+        self.prepare(None, None, projection, None, builds, picks)
     }
 
     fn prepare(
@@ -829,6 +834,7 @@ impl CompositionSource {
         projection: ContentProjection<'_>,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         builds: &SharedLegendBuilds,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
     ) -> Result<FixedSource> {
         use crate::orchestrator::root::RootSource;
         if !projection.axes.is_empty() && !matches!(self.0, Source::Element(_) | Source::Panel(_)) {
@@ -871,7 +877,11 @@ impl CompositionSource {
                     plot.inherit_composition_theme(parent);
                 }
                 Ok(FixedSource::frozen(Output::new(
-                    crate::orchestrator::render_scene_with_builds(RootSource::Plot(&plot), builds)?,
+                    crate::orchestrator::render_scene_with_builds(
+                        RootSource::Plot(&plot),
+                        builds,
+                        picks,
+                    )?,
                 )))
             }
             Source::Canvas(canvas) => {
@@ -888,6 +898,7 @@ impl CompositionSource {
                     crate::orchestrator::render_scene_with_builds(
                         RootSource::Canvas(&canvas),
                         builds,
+                        picks,
                     )?,
                 )))
             }
@@ -1786,6 +1797,7 @@ impl Placement {
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         raw_origin: (f64, f64),
         builds: &SharedLegendBuilds,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
     ) -> Result<PlacedContent> {
         self.validate()?;
         let projection = self
@@ -1800,7 +1812,7 @@ impl Placement {
                     .then(|| RootRequest::size(frame.width(), frame.height()));
                 let source =
                     self.source
-                        .prepare(request, parent_theme, projection, base, builds)?;
+                        .prepare(request, parent_theme, projection, base, builds, picks)?;
                 let fit = if responsive && allocated {
                     self.fit.unwrap_or(ObjectFit::None)
                 } else if request.is_some() {
@@ -1824,7 +1836,7 @@ impl Placement {
                 };
                 let source =
                     self.source
-                        .prepare(request, parent_theme, projection, base, builds)?;
+                        .prepare(request, parent_theme, projection, base, builds, picks)?;
                 PlacedContent::at(
                     source,
                     point,
