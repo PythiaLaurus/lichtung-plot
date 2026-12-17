@@ -5496,8 +5496,13 @@ stable insertion order used by publication, not the declaration indices.
 
 The frame maps ink and clips through each fitted object and frame, its
 boundary scope and its own accepted viewport. Expansion moves hits and bounds
-into final output coordinates. Hit radii are distances in final CSS pixels,
-including when the two viewport scales differ. `PickFrame::project` and `unproject` (including
+into final output coordinates. For example, a 20 px horizontal segment with
+a 2 px butt stroke has 20 × 2 px of ink before fitting. A miter search pad
+does not extend its endpoints. A rectangular viewport cutting a diagonal
+stroke can change both dimensions of its visible bounds. Bounds enclose
+the ink; hit tests still check the actual paint, clips and occlusion.
+Hit radii are distances in final CSS pixels, including when the two viewport
+scales differ. `PickFrame::project` and `unproject` (including
 their panel-specific forms) use only the original base projections with that
 same output translation. Previously sealed images, whole Outputs and
 Composites can occlude by their actual alpha but do not recover observation

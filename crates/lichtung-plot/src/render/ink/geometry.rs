@@ -672,7 +672,7 @@ impl Ellipse {
     }
 }
 
-pub(super) fn ellipse_band(
+pub(crate) fn ellipse_band(
     center: Point,
     radii: (f64, f64),
     inner: Option<(f64, f64)>,

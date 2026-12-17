@@ -2209,6 +2209,27 @@ fn sealed_layers_only_occlude_where_their_alpha_survives() -> lichtung_plot::Res
 }
 
 #[test]
+fn clipped_stroke_reports_the_surviving_edge_after_stretch() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::CompositionPlan, layout::Rect, style::Stroke, Color, Element,
+    };
+
+    let line = Element::segment(10., 10., 40., 50.)?
+        .stroke(Stroke::new(Color::rgb(220, 20, 10), 10.)?)
+        .viewport(Rect::new(0., 0., 60., 60.)?);
+    let pin = Placement::boxed(line, (-100., 45., 300., 120.))?.fit(ObjectFit::Fill);
+    let frame = CompositionPlan::new(image(200, 180, [0; 4]), [pin])?.render_for_picking()?;
+    let mark = &frame.elements()[0];
+    // The pen extends by (4, 3) locally. At the page cut x=0, the
+    // upper edge crosses (20, 15) in the source viewport.
+    assert_eq!(mark.ink_bounds(), Some(Rect::new(-70., 59., 190., 92.)?));
+    let visible = mark.visible_bounds().unwrap();
+    assert!((visible.top() - 75.).abs() < 1e-9);
+    assert!((visible.height() - 76.).abs() < 1e-9);
+    Ok(())
+}
+
+#[test]
 fn stretched_path_hit_radius_uses_the_page_normal() -> lichtung_plot::Result<()> {
     use lichtung_plot::{composition::CompositionPlan, elements::Path2D, Color, Drawing, Element};
     let triangle = Path2D::from_points([(0., 0.), (40., 0.), (40., 40.)], true)?;

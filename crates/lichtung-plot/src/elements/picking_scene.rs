@@ -41,6 +41,7 @@ use crate::style::{BlendMode, ColorStop, FillRule, Isolation, LineCap, LineJoin,
 use crate::{Color, Result};
 
 mod composition;
+mod extents;
 
 const ALPHA_EPS: f64 = 1e-12;
 const ROUNDED_RECT_TOL: f64 = 1e-3;
@@ -1438,47 +1439,6 @@ fn nearest_point_on_filled(
 }
 
 impl PickLeaf {
-    /// Search bounds include worst-case miter reach and a numerical pad. Report
-    /// the actual pen in its local space, then apply the whole viewport once.
-    fn ink_bounds(&self) -> Option<KRect> {
-        match &self.geom {
-            PickLeafGeom::Placed { local, transform } => {
-                local.ink_bounds().map(|b| transform.transform_rect_bbox(b))
-            }
-            PickLeafGeom::PathStroke {
-                bez,
-                stroke,
-                expanded,
-                object_bbox,
-                ..
-            } => {
-                // A solid round line sweeps a disk. Keep long scientific lines
-                // lazy rather than tessellating them just for the bounding box.
-                if stroke.dashes.is_empty()
-                    && stroke.cap == LineCap::Round
-                    && stroke.join == LineJoin::Round
-                    && bez.segments().next().is_some()
-                {
-                    let radius = stroke.width * 0.5;
-                    return Some(object_bbox.inflate(radius, radius));
-                }
-                if !stroke.dashes.is_empty() {
-                    // Don't expand a compact SVG dash pattern beyond the
-                    // rasterizer's capacity merely to tighten an enclosure.
-                    use crate::render::vector::{dash_demand, MAX_RASTER_DASHES};
-                    let length = bez.segments().map(|s| s.arclen(1e-4)).sum();
-                    if dash_demand(length, &stroke.dashes) > f64::from(MAX_RASTER_DASHES) {
-                        return Some(self.bounds);
-                    }
-                }
-                expanded
-                    .get_or_init(|| ExpandedStroke::build(bez, stroke))
-                    .bounds
-            }
-            _ => Some(self.bounds),
-        }
-    }
-
     #[expect(
         clippy::too_many_lines,
         reason = "evaluates exact binary64 coverage and spatial paint alpha for each leaf geometry variant"
@@ -1696,7 +1656,7 @@ fn visit_pick_leaves<'a, S: Copy>(
     mut nodes: &'a [PickNode],
     mut state: S,
     enter: impl Fn(&PickGroup, S) -> Option<S>,
-    mut visit: impl FnMut(&'a PickLeaf, S),
+    mut visit: impl FnMut(&'a PickLeaf, S) -> Result<()>,
 ) -> Result<()> {
     let mut pending = Vec::new();
     loop {
@@ -1704,7 +1664,7 @@ fn visit_pick_leaves<'a, S: Copy>(
             crate::operation::check()?;
             nodes = rest;
             match node {
-                PickNode::Leaf(leaf) => visit(leaf, state),
+                PickNode::Leaf(leaf) => visit(leaf, state)?,
                 PickNode::Group(group) => {
                     if let Some(next) = enter(group, state) {
                         if !rest.is_empty() {
@@ -1754,13 +1714,13 @@ fn collect_disk_candidates<'a>(
         },
         |leaf, (clip_bbox, inside_non_normal_or_translucent)| {
             if leaf.geom.max_possible_alpha() <= ALPHA_EPS {
-                return;
+                return Ok(());
             }
             let Some(eff) = krect_intersect(leaf.bounds, clip_bbox) else {
-                return;
+                return Ok(());
             };
             if krect_intersect(eff, disk_bbox).is_none() {
-                return;
+                return Ok(());
             }
             if !inside_non_normal_or_translucent {
                 occluders.push(leaf);
@@ -1772,6 +1732,7 @@ fn collect_disk_candidates<'a>(
                     effective_clip: eff,
                 });
             }
+            Ok(())
         },
     )
 }
@@ -1949,7 +1910,7 @@ impl PickScene {
             },
             |leaf, (clip_bbox, parent_visible)| {
                 let Some(owner) = leaf.owner else {
-                    return;
+                    return Ok(());
                 };
                 let entry = map.entry(owner).or_default();
                 entry.last_op_order = Some(
@@ -1958,17 +1919,18 @@ impl PickScene {
                         .map_or(leaf.op_order, |p| p.max(leaf.op_order)),
                 );
                 if leaf.geom.max_possible_alpha() <= ALPHA_EPS {
-                    return;
+                    return Ok(());
                 }
-                let Some(ink) = leaf.ink_bounds() else {
-                    return;
+                let Some((ink, visible)) =
+                    leaf.owner_bounds(parent_visible.then_some(clip_bbox))?
+                else {
+                    return Ok(());
                 };
                 entry.ink = Some(entry.ink.map_or(ink, |a| a.union(ink)));
-                if parent_visible {
-                    if let Some(vis) = krect_intersect(ink, clip_bbox) {
-                        entry.visible = Some(entry.visible.map_or(vis, |a| a.union(vis)));
-                    }
+                if let Some(vis) = visible {
+                    entry.visible = Some(entry.visible.map_or(vis, |a| a.union(vis)));
                 }
+                Ok(())
             },
         )?;
         Ok(map)
