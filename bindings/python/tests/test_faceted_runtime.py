@@ -147,6 +147,26 @@ def test_faceted_facet_order_atomic_reentrant_and_scales_keep_controls(tmp_path)
     before = _panel_projections(faceted.render_for_picking(), cells)
     assert before[("R1", "C1")][0] < before[("R1", "C2")][0]
     assert before[("R1", "C1")][1] < before[("R2", "C1")][1]
+    consumed, columns_started = [], []
+    def bad_rows():
+        consumed.append("yield")
+        yield ("bad", "key")
+        consumed.append("after")
+        raise AssertionError("overconsumed")
+    class Columns:
+        def __iter__(self):
+            columns_started.append(1)
+            return iter(["C1", "C2"])
+    with pytest.raises(KeyError):
+        faceted.facet_order(rows=bad_rows(), columns=Columns())
+    assert consumed == ["yield"] and columns_started == []
+    failure = LookupError("rows refused")
+    class BrokenRows:
+        def __iter__(self):
+            raise failure
+    with pytest.raises(LookupError) as caught:
+        faceted.facet_order(rows=BrokenRows())
+    assert caught.value is failure
     with pytest.raises(KeyError):
         faceted.facet_order(rows=["R2", "R1"], columns=["C1", "missing"])
     assert _panel_projections(faceted.render_for_picking(), cells) == before
@@ -194,6 +214,14 @@ def test_faceted_facet_order_atomic_reentrant_and_scales_keep_controls(tmp_path)
         ],
         layout=FacetLayout.column(),
     )
+    unread = []
+    class ColumnsAgain:
+        def __iter__(self):
+            unread.append(1)
+            return iter(["B", "all"])
+    with pytest.raises(lp.DataError):
+        raw.facet_order(rows=ColumnsAgain())
+    assert unread == []
     assert raw.facet_order(columns=[FacetKey.raw(("N", "B")), ("N", "all")]) is raw
 
 
@@ -255,6 +283,26 @@ def test_row_facet_theme_slots_order_and_scales_preserve_receiver(tmp_path):
     grid = lp.scatter(
         x=[0., 1., 2., 3.], y=[1., 2., 3., 4.],
     ).facet_grid(row=["R1", "R1", "R2", "R2"], column=["C1", "C2", "C1", "C2"])
+    consumed, columns_started = [], []
+    def bad_grid_rows():
+        consumed.append("yield")
+        yield ("bad", "key")
+        consumed.append("after")
+        raise AssertionError("overconsumed")
+    class GridColumns:
+        def __iter__(self):
+            columns_started.append(1)
+            return iter(["C1", "C2"])
+    with pytest.raises(KeyError):
+        grid.facet_order(rows=bad_grid_rows(), columns=GridColumns())
+    assert consumed == ["yield"] and columns_started == []
+    failure = LookupError("grid rows refused")
+    class BrokenGridRows:
+        def __iter__(self):
+            raise failure
+    with pytest.raises(LookupError) as caught:
+        grid.facet_order(rows=BrokenGridRows())
+    assert caught.value is failure
     path = tmp_path / "grid.toml"
     with pytest.raises(KeyError):
         grid.facet_order(rows=["R2", "R1"], columns=["C1", "missing"])
