@@ -163,7 +163,7 @@ impl MeasuredScientificDraw {
         // height for captured paths and row batches, just like the paint backend.
         let mut placed;
         let mut context = &self.primary_context;
-        if context.mount == crate::elements::ElementMount::Panel {
+        if context.mount.layer_slot().is_none() {
             let size = context
                 .drawn_collector
                 .lock()

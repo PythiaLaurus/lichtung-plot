@@ -4121,18 +4121,19 @@ accepted, and the ndarray and Polars adapters forward `component_with` and
 `get_components`.
 
 For a Plot, including one mounted in a Canvas or inset, `ElementQuery::root()`
-lists scientific layer roots in their current draw order, then local
-`Element` rails and floats interleaved in attachment order. This grouping
-implies no cross-domain paint order. Bare `Text`, legends, grid lines and
-other non-Element components contribute no declarations. A scientific slot
-filter never selects a component. Each component root has no Element parent; its
+lists the Plot's scientific layers in draw order, followed by `Element` rails
+and floating `Layer` and `Element` roots interleaved in attachment order.
+This grouping implies no cross-domain paint order. Bare `Text`, legends,
+grid lines and other components without a declaration tree contribute no
+roots. A scientific slot filter never selects a component. Each component
+root has no Element parent; its
 `ElementInfo::order()` is its zero-based position in `get_components()`,
 including intervening non-Element entries. Children use their own sibling
 order. Roots, children and member selections have `ElementAttachment::Component`,
 no layer slot and the actual declaring Plot path.
 
 Configuration queries, properties and declaration snapshots use the installed
-tree without layout or callbacks. The Plot indexes local roots by birth as
+tree without layout or callbacks. The Plot indexes component roots by birth as
 components are appended, with amortized constant index growth per attachment.
 Descendant references carry that root birth and use the same lazy child
 index as local Canvas panels. Positions are checked against live births,
@@ -4245,6 +4246,34 @@ fitting its natural plan for explicit object fit. The reserved `Annotation`
 batch, hit references, text metrics, outlines and frozen fragments all use
 that plan and its effective clip. An opaque patch hides scientific marks
 underneath and reports its own component reference without a layer slot.
+
+A scientific `Layer` or closed `Element` in an `at` or `boxed` placement
+exposes the supplied declaration as its `Component` root. A `Layer` read
+from a Plot's primary slot exposes that family's children. An `Element`
+read from a bound layer retains its inputs but has no public wrapper layer.
+A role query for `Layer` includes floating layers; a `LayerSlot` query
+selects only the Plot's own layers. `data_roles_at` and `read_element`
+address the installed inputs, including their original row identities.
+The Plot's `data_roles` and `data_roles_in` exclude component inputs.
+Reattaching an installed placement renews the entire tree's identities
+and preserves its projection policy. Mounting it as Canvas panel content
+instead gives it a `Panel` attachment.
+
+The component root birth and Plot occurrence locate the installation.
+Child lookups share its immutable parent index. References to a different
+mount cannot select a namesake, even with identical input rows. Scientific
+floating declarations support property and snapshot reads; their
+`ElementInfo` advertises no editable fields. Native element mutations on
+these declarations return a data error.
+
+Scientific floats use the same provider, single-axis and independent
+training rules as Canvas placements. The same render operation captures
+the placed marks in their reserved `Annotation` batch. The private training
+projection neither replaces the host projection nor becomes a supplier.
+Layer-member fragments, text metrics and outlines use only that installation's
+winning marks and effective clip. A live Canvas copy may depend on a
+floating member without changing paint order. Freezing or reusing the
+fragment runs no mark callbacks.
 
 Floating components inside an inset use
 that child's host PanelPath, sub-frame, inset clip and pick order; a parent's

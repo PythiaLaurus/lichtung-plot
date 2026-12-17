@@ -288,12 +288,11 @@ pub(super) fn panel_host_named(
                 ));
             }
             layer.validate_alignment()?;
-            match root {
-                PanelRoot::Layer => layer.name = name,
-                PanelRoot::Element => {
-                    layer.name = None;
-                    layer.elements[0].name = name;
-                }
+            if matches!(root, PanelRoot::Element) {
+                layer.name = None;
+                layer.elements[0].name = name;
+            } else {
+                layer.name = name;
             }
             if !layer.from_read_element
                 && !crate::orchestrator::elements_draw::layer_uses_data_bindings(layer)

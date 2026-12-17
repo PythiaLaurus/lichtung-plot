@@ -1498,6 +1498,16 @@ pub(super) fn place_trained_panel(
     let src = RootSource::Plot(source);
     let owner = capture.owner.clone();
     let parent = capture.parent;
+    // Plot components share the real host path, unlike Canvas placements.
+    // Isolate trial resets while keeping the same operation's pick owner IDs.
+    let saved = if let Some(pick) = &parent.pick_collector {
+        pick.lock()
+            .map_err(|_| Error::Render("pick collector lock poisoned".into()))?
+            .panels
+            .remove(&owner.declaring_panel)
+    } else {
+        None
+    };
     let (frozen, _, _) = crate::layout::kernel::plan_root_with_options(
         src.request(),
         false,
@@ -1554,7 +1564,7 @@ pub(super) fn place_trained_panel(
     if let Some(pick) = &parent.pick_collector {
         pick.lock()
             .map_err(|_| Error::Render("pick collector lock poisoned".into()))?
-            .finish_placement(&owner.declaring_panel);
+            .finish_placement(&owner.declaring_panel, saved);
     }
     Ok(frozen.plan().clone())
 }

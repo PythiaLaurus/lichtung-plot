@@ -95,7 +95,10 @@ pub(super) fn prepare_single_axis(
         AxisSide::Bottom => provider.with_frozen_axes(frozen, trained),
         AxisSide::Left => provider.with_frozen_axes(trained, frozen),
     };
-    let layer = source.added_layers_spec()[0]
+    // Drawing::add installs fresh births for domain preparation only. Mounted
+    // paint, picks and frozen rows belong to the installed declaration.
+    let installed = capture.as_ref().map_or(&source, |c| c.host);
+    let layer = installed.added_layers_spec()[0]
         .as_authored()
         .expect("one authored Layer");
     super::prepare_standalone_authored_projected_layer(

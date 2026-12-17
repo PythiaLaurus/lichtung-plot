@@ -582,6 +582,7 @@ impl DrawnEntry {
             && child.placement_id() == layer.placement_id()
             && child.declaring_panel() == layer.declaring_panel()
             && child.layer_slot() == layer.layer_slot()
+            && child.component_root() == layer.component_root()
             && (child.parent_id() == Some(layer.instance())
                 || (self.element_path.len() > 1
                     && child.domain_revision() == Some(layer.instance())))
@@ -1465,7 +1466,8 @@ impl LocalCaptures {
     fn supports(reference: &ElementRef) -> bool {
         // Layer-member shorthand must also see the layer's children, even
         // for directly mounted layers without a scientific slot.
-        reference.layer_slot().is_none() && reference.role() != ElementRole::Layer
+        reference.component_root().is_some()
+            || (reference.layer_slot().is_none() && reference.role() != ElementRole::Layer)
     }
 
     fn extend(&mut self, entries: &[DrawnEntry]) -> Result<()> {
@@ -1475,16 +1477,21 @@ impl LocalCaptures {
             if !LocalCaptures::supports(reference) {
                 continue;
             }
-            self.ranges
-                .try_reserve(1)
-                .map_err(|e| Error::Render(format!("local capture index: {e}").into()))?;
-            self.ranges
-                .entry((
-                    reference.declaring_panel().clone(),
-                    reference.instance().clone(),
-                ))
-                .or_insert(index..index)
-                .end = index + 1;
+            // A scientific float appends one contiguous capture. Index its
+            // member range as well as each leaf, so layer-row and text queries
+            // need not search other placements on the same Plot.
+            let layer = reference
+                .component_root()
+                .filter(|id| *id != reference.instance() && reference.domain_revision().is_some());
+            for id in std::iter::once(reference.instance()).chain(layer) {
+                self.ranges
+                    .try_reserve(1)
+                    .map_err(|e| Error::Render(format!("local capture index: {e}").into()))?;
+                self.ranges
+                    .entry((reference.declaring_panel().clone(), id.clone()))
+                    .or_insert(index..index)
+                    .end = index + 1;
+            }
         }
         self.indexed = entries.len();
         Ok(())

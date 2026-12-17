@@ -1038,7 +1038,7 @@ fn resolve_plot_reference<'a>(
 
 impl<K: crate::kind::Marker> Plot<K> {
     /// Discover declaration roots or direct children without rendering (`02`).
-    /// Scientific layers precede local Element rails and floats in component order.
+    /// Scientific layers precede Element rails and floating declarations in component order.
     #[allow(
         clippy::needless_pass_by_value,
         reason = "stable public builder query signature accepts ElementQuery by value"
@@ -1345,7 +1345,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     fn roles_for(&self, references: Vec<ElementRef>) -> Result<Vec<DataRoleInfo>> {
         let mut roles = Vec::new();
         for reference in references {
-            roles.extend(self.data_roles_at(&reference)?);
+            if reference.layer_slot().is_some() {
+                roles.extend(self.data_roles_at(&reference)?);
+            }
         }
         Ok(roles)
     }

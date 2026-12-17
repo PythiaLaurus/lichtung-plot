@@ -38,6 +38,14 @@ impl SharedPayload {
                     .get_mut(&root.id)
                     .expect("installed rail") = order;
                 next += 1;
+            } else if let ComponentOrder::Placement(index) = entry {
+                if let Some(id) = self.floating_components[*index].component_birth() {
+                    let position = self
+                        .element_component_orders
+                        .get_mut(id)
+                        .ok_or_else(|| Error::Data("missing installed Plot placement".into()))?;
+                    *position = order;
+                }
             }
         }
         debug_assert_eq!(next, self.element_components.len());

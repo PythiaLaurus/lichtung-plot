@@ -219,9 +219,10 @@ impl<'a> CanvasPlacementContext<'a> {
         let mut tokens = Vec::new();
         for (index, placement) in placements.iter().enumerate() {
             crate::operation::check()?;
+            let native = placement.component_birth().is_some();
             let (path, role) = if let Some(guide) = self.guides.get(&(plot.plot_id.slot, index)) {
                 (&guide.owner, guide.panel.paint_role())
-            } else if placement.local_source().is_some() {
+            } else if native {
                 (&owner, PaintRole::Annotation)
             } else if placement.paints_frozen() {
                 (&owner, PaintRole::FrozenPanel)
@@ -231,7 +232,7 @@ impl<'a> CanvasPlacementContext<'a> {
             let token = with_paint(&mut clipped, path, role, None, |backend| {
                 backend.defer_placement()
             })?;
-            if placement.local_source().is_some() {
+            if native {
                 self.defer(PlacementTask::Float(CapturedFloat {
                     id: plot.plot_id.clone(),
                     owner: owner.clone(),
@@ -2217,16 +2218,16 @@ fn validate_captured_placement_dependencies(
                 suppliers.frames.insert(path, index);
             }
             PlacementTask::Float(item) if context.fonts.is_some() => {
-                let source = root.plot(&item.id)?.source.floating_components_spec()[item.index]
-                    .local_source()
-                    .expect("native float");
+                let birth = root.plot(&item.id)?.source.floating_components_spec()[item.index]
+                    .component_birth()
+                    .ok_or_else(|| Error::Render("missing installed Plot component".into()))?;
                 suppliers
                     .floats
                     .try_reserve(1)
                     .map_err(|e| Error::Render(format!("placement float index: {e}").into()))?;
                 suppliers
                     .floats
-                    .insert((item.owner.clone(), source.root().id.clone()), index);
+                    .insert((item.owner.clone(), birth.clone()), index);
             }
             PlacementTask::Float(_) => {}
         }
@@ -2380,13 +2381,40 @@ impl CapturedFloat {
     ) -> crate::Result<()> {
         let registered = root.plot(&self.id)?;
         let placement = &registered.source.floating_components_spec()[self.index];
-        let source = placement.local_source().expect("native float");
         let occurrence = crate::composition::PlotFloatingOccurrence::resolve(context, &self.owner)?;
         let owner = &registered.scope.occurrence;
+        let resolve = |reference: &crate::layout::RectRef| {
+            let full = occurrence.canonical_rect(reference)?;
+            if let Some(frame) = full.panel_path().and_then(|p| frames.get(p)) {
+                return Ok(*frame);
+            }
+            occurrence.resolve_rect(reference)
+        };
+        if placement.scientific_host().is_some() {
+            if placement
+                .place_scientific(
+                    owner.clone(),
+                    &root.operation,
+                    &registered.appearance,
+                    resolve,
+                    &occurrence,
+                    occurrence.raw_origin(),
+                    backend,
+                    self.token,
+                )?
+                .is_none()
+            {
+                backend.cancel_placement(self.token)?;
+            }
+            return Ok(());
+        }
+        let source = placement
+            .local_source()
+            .ok_or_else(|| Error::Render("missing local Plot component".into()))?;
         let order = registered
             .source
             .element_component(&source.root().id)
-            .expect("installed Plot component")
+            .ok_or_else(|| Error::Render("missing installed Plot component".into()))?
             .0;
         let address = registered.scope.address.child(
             crate::layout::AddressRole::ComponentChild,
@@ -2404,13 +2432,7 @@ impl CapturedFloat {
             &address,
             &root.operation,
             &registered.appearance,
-            |reference| {
-                let full = occurrence.canonical_rect(reference)?;
-                if let Some(frame) = full.panel_path().and_then(|p| frames.get(p)) {
-                    return Ok(*frame);
-                }
-                context.report.expect("placement report").rect(&full)
-            },
+            resolve,
             &occurrence,
             occurrence.raw_origin(),
             backend,

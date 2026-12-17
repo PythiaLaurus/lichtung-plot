@@ -1,5 +1,6 @@
 //! Actual declaration addresses, independent of rendering order.
 
+use super::ops::local::LocalIndex;
 use crate::{
     builder::PlotDescription,
     coordinates::AxisRef,
@@ -10,6 +11,7 @@ use crate::{
     layout::PanelPath,
     Result,
 };
+use std::sync::OnceLock;
 
 /// The owning layer slot of an authored scientific declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -113,24 +115,82 @@ pub(crate) enum ElementMount {
     Component(InstanceId),
 }
 
-/// The sole public declaration prepared by a Canvas training host.
+/// The sole public declaration prepared by a placement training host.
 /// A normal Plot (including an explicitly supplied Drawing) has no such root.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) enum PanelRoot {
     Layer,
     Element,
+    Component(std::sync::Arc<ComponentRoot>),
+}
+
+/// Derived only from one immutable scientific installation. Clones share the
+/// index; remounting creates a fresh root and starts with empty caches.
+#[derive(Debug)]
+pub(crate) struct ComponentRoot {
+    birth: InstanceId,
+    element: bool,
+    pub(super) index: LocalIndex,
+    domains: OnceLock<LayerDomains>,
+    pub(super) bindings: OnceLock<Box<super::AuthoredLayer>>,
+    pub(super) unique_point: OnceLock<bool>,
+    pub(super) unique_line: OnceLock<bool>,
+}
+
+#[derive(Debug)]
+struct LayerDomains {
+    rows: super::ops::record::Domain,
+    line: Option<std::sync::Arc<data::group_key::LineGroupDomain>>,
 }
 
 impl PlotDescription {
+    pub(crate) fn set_placement_mount(&mut self, component: bool) -> Result<()> {
+        let element = self.has_element_root();
+        self.panel_root = Some(if component {
+            let entry = self.added_layers_spec().first();
+            let birth = if element {
+                entry.and_then(|entry| entry.as_authored()?.elements.first().map(|el| &el.id))
+            } else {
+                entry.map(crate::builder::AddedLayerEntry::id)
+            }
+            .ok_or_else(|| crate::Error::Data("missing scientific component root".into()))?;
+            PanelRoot::Component(std::sync::Arc::new(ComponentRoot {
+                birth: birth.clone(),
+                element,
+                index: LocalIndex::default(),
+                domains: OnceLock::new(),
+                bindings: OnceLock::new(),
+                unique_point: OnceLock::new(),
+                unique_line: OnceLock::new(),
+            }))
+        } else if element {
+            PanelRoot::Element
+        } else {
+            PanelRoot::Layer
+        });
+        Ok(())
+    }
+
     pub(crate) fn layer_mount(&self, slot: LayerSlot) -> ElementMount {
-        match self.panel_root {
+        match &self.panel_root {
             None => ElementMount::Scientific(slot),
+            Some(PanelRoot::Component(root)) => ElementMount::Component(root.birth.clone()),
             Some(_) => ElementMount::Panel,
         }
     }
 
     pub(crate) fn has_element_root(&self) -> bool {
-        self.panel_root == Some(PanelRoot::Element)
+        match &self.panel_root {
+            Some(PanelRoot::Component(root)) => root.element,
+            other => matches!(other, Some(PanelRoot::Element)),
+        }
+    }
+
+    pub(crate) fn component_birth(&self) -> Option<&InstanceId> {
+        match &self.panel_root {
+            Some(PanelRoot::Component(root)) => Some(&root.birth),
+            _ => None,
+        }
     }
 }
 
@@ -337,6 +397,24 @@ impl ElementRef {
         layer: Option<&super::scene::AuthoredLayer>,
     ) -> Self {
         let Some(layer) = layer else { return self };
+        if let Some(PanelRoot::Component(root)) = &desc.panel_root {
+            // The shorthand domain belongs to the installed Layer, not
+            // the particular Plot occurrence asking for a child's owner.
+            let domains = root.domains.get_or_init(|| {
+                let owner = self.clone().authored_domains(desc, layer);
+                LayerDomains {
+                    rows: owner.row_delegate,
+                    line: owner.line_domain,
+                }
+            });
+            self.row_delegate.clone_from(&domains.rows);
+            self.line_domain.clone_from(&domains.line);
+            return self;
+        }
+        self.authored_domains(desc, layer)
+    }
+
+    fn authored_domains(mut self, desc: &PlotDescription, layer: &super::AuthoredLayer) -> Self {
         self.row_delegate = super::ops::record::domain(layer);
         if super::ops::polyline::shared(layer) && super::ops::polyline::column(layer).is_some() {
             return self.with_line_domain(super::ops::polyline::domain(layer));

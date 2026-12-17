@@ -32,13 +32,26 @@ impl ScientificPanel {
             &o.ancestors,
             &o.placement,
             &o.declaring_panel,
-            &roots[0],
+            roots
+                .first()
+                .ok_or_else(|| crate::Error::Data("missing scientific placement root".into()))?,
         )
     }
 }
 
 impl CompositionSource {
-    pub(super) fn install_scientific(&mut self) -> Result<()> {
+    pub(super) fn install_scientific(&mut self, component: bool) -> Result<()> {
+        // Reattaching a Placement preserves its original domain policy, unlike
+        // converting it to a read_element snapshot (which borrows a provider).
+        if let Source::Panel(panel) = &mut self.0 {
+            let host = &mut std::sync::Arc::make_mut(panel).host;
+            let entry =
+                host.payload_mut().added_layers.first_mut().ok_or_else(|| {
+                    crate::Error::Data("missing scientific placement root".into())
+                })?;
+            entry.content.refresh_identity();
+            return host.set_placement_mount(component);
+        }
         let Source::Element(snapshot) = &self.0 else {
             return Ok(());
         };
@@ -50,11 +63,12 @@ impl CompositionSource {
             Err(crate::Error::Data(_)) => return Ok(()),
             Err(error) => return Err(error),
         };
-        let host = match crate::canvas::panel_host((**snapshot).clone()) {
+        let mut host = match crate::canvas::panel_host((**snapshot).clone()) {
             Ok(host) => host,
             Err(crate::Error::Data(_)) => return Ok(()),
             Err(error) => return Err(error),
         };
+        host.set_placement_mount(component)?;
         self.0 = Source::Panel(std::sync::Arc::new(ScientificPanel {
             host,
             domain,
@@ -90,7 +104,7 @@ impl Placement {
         use crate::orchestrator::elements_draw::{PanelCapture, StandaloneInput, StandaloneOutput};
         let host = self
             .scientific_host()
-            .expect("installed scientific placement");
+            .ok_or_else(|| crate::Error::Render("missing installed scientific placement".into()))?;
         let projection = self
             .source
             .content_projection(self.projection_from.as_ref(), &self.content_axes)?;
@@ -113,7 +127,9 @@ impl Placement {
         )? {
             StandaloneOutput::Mounted(frame) => Ok(Some(frame)),
             StandaloneOutput::Empty => Ok(None),
-            StandaloneOutput::Frozen(_) => unreachable!("installed scientific placement"),
+            StandaloneOutput::Frozen(_) => Err(crate::Error::Render(
+                "mounted scientific placement returned detached paint".into(),
+            )),
         }
     }
 }

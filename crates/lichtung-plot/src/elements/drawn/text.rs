@@ -42,7 +42,11 @@ impl DrawnRegistry {
                     && panel.is_none_or(|p| p == &entry.panel)
                 {
                     owners.insert(
-                        (&entry.panel, entry.reference.layer_slot()),
+                        (
+                            &entry.panel,
+                            entry.reference.layer_slot(),
+                            entry.reference.component_root(),
+                        ),
                         &entry.reference,
                     );
                 }
@@ -57,7 +61,11 @@ impl DrawnRegistry {
             if let Some(name) = selector.name.as_deref() {
                 if entry.name.as_deref() != Some(name)
                     && !owners
-                        .get(&(&entry.panel, entry.reference.layer_slot()))
+                        .get(&(
+                            &entry.panel,
+                            entry.reference.layer_slot(),
+                            entry.reference.component_root(),
+                        ))
                         .is_some_and(|owner| entry.child_of_layer(owner))
                 {
                     continue;
@@ -185,13 +193,14 @@ impl DrawnRegistry {
 
     fn text_leaf<'a>(&'a self, layer: &'a DrawnEntry) -> Result<&'a DrawnEntry> {
         let owner = &layer.reference;
-        let mut leaves = self.entries.iter().filter(|e| {
+        let mut leaves = self.entries_for(owner)?.iter().filter(|e| {
             let r = &e.reference;
             text_role(r.role())
                 && r.root_id() == owner.root_id()
                 && r.ancestors() == owner.ancestors()
                 && r.placement_id() == owner.placement_id()
                 && r.layer_slot() == owner.layer_slot()
+                && r.component_root() == owner.component_root()
                 && r.declaring_panel() == owner.declaring_panel()
                 && e.panel == layer.panel
         });
