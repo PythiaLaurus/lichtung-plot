@@ -160,6 +160,13 @@ fn align_field<T: CapturedValue>(column: T, copies: Option<usize>) -> PyResult<T
     }
 }
 
+fn align_axis(axis: AxisValues, copies: Option<usize>) -> PyResult<AxisValues> {
+    match copies {
+        None => Ok(axis),
+        Some(n) => AxisValues::repeat_rows(axis, n).map_err(crate::native_error),
+    }
+}
+
 fn copies(wide: Option<&DataSourceInfo>) -> Option<usize> {
     wide.and_then(|s| s.selected_shape().get(1).copied())
 }
@@ -217,8 +224,8 @@ fn field_scope<'py>(
     role: &str,
 ) -> PyResult<FieldScope<'py>> {
     use crate::values::data::{
-        access::PyAxisValues, PyBooleanValues, PyCategoryValues, PyIntegerValues, PyNumericValues,
-        PyRawKeyValues,
+        access::PyAxisValues, PyBooleanValues, PyCategoryValues, PyDateValues, PyDurationValues,
+        PyIntegerValues, PyNumericValues, PyRawKeyValues, PyTimeValues,
     };
     let Some(wide) = wide else {
         return Ok(FieldScope::Vector(selector, None));
@@ -237,6 +244,9 @@ fn field_scope<'py>(
                 || selector.is_instance_of::<PyCategoryValues>()
                 || selector.is_instance_of::<PyRawKeyValues>()
                 || selector.is_instance_of::<PyAxisValues>()
+                || selector.is_instance_of::<PyDateValues>()
+                || selector.is_instance_of::<PyDurationValues>()
+                || selector.is_instance_of::<PyTimeValues>()
                 || selector.is_instance_of::<PyBooleanValues>()
                 || selector.is_instance_of::<PyIntegerValues>();
             Ok(FieldScope::Vector(
@@ -332,15 +342,13 @@ fn capture_fields(
             FieldScope::Vector(selector, repeat) => (selector, repeat),
         };
         inputs = match kind.as_str() {
-            "axis" => match super::columns::axis(source, &selector, "x", roots, aliases)? {
-                AxisValues::Numeric(v) => inputs.numeric(alias.as_str(), align_field(v, repeat)?),
-                AxisValues::Category(v) => inputs.category(alias.as_str(), align_field(v, repeat)?),
-                _ => {
-                    return Err(PyTypeError::new_err(format!(
-                        "{role} requires a numeric or categorical axis"
-                    )))
-                }
-            },
+            "axis" => {
+                let axis = align_axis(
+                    super::columns::axis(source, &selector, &alias, roots, aliases)?,
+                    repeat,
+                )?;
+                inputs.axis(alias.as_str(), axis)
+            }
             "numeric" => inputs.numeric(
                 alias.as_str(),
                 align_field(
@@ -371,7 +379,7 @@ fn capture_fields(
             ),
             _ => {
                 return Err(PyTypeError::new_err(format!(
-                    "unknown panel field kind {kind:?}; expected numeric, category, boolean, or id"
+                    "unknown panel field kind {kind:?}; expected numeric, category, axis, boolean, or id"
                 )))
             }
         }

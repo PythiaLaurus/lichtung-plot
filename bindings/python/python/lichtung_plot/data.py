@@ -444,8 +444,9 @@ class PanelDraw:
     def recipe(recipe: _Recipe, *, bind: _Mapping[str, PanelRole]) -> PanelDraw:
         """Snapshot a Full Plot and map its bindings to actual panel sources.
 
-        DATA selects only the columns required by the recipe. X, Y and VALUE
-        require positional roles supplied by the parent, not column names.
+        DATA selects only the columns required by the recipe. X and Y accept
+        numeric or temporal parent axis roles; VALUE requires a numeric parent
+        role, never column names.
         """
         if not isinstance(bind, _Mapping):
             raise TypeError("bind must map recipe binding names to PanelRole")

@@ -8,6 +8,7 @@ use lichtung_plot::{
 };
 use pyo3::{exceptions::PyTypeError, prelude::*};
 
+use super::super::columns;
 use super::{
     binding::{Selected, Source},
     category_from_selection, id_from_selection, Booleans, InputRoots, Role, Scalar,
@@ -16,6 +17,7 @@ use super::{
 struct Column<'a> {
     selected: Selected,
     kind: Type,
+    temporal: bool,
     role: &'a str,
 }
 
@@ -146,8 +148,10 @@ pub(super) fn capture(
             // Actual positional roles are resolved by the native parent.
             continue;
         }
+        let temporal = req.temporal_type().is_some();
         let kind = match req.value_type() {
-            Type::EstimateStatus | Type::Key => Type::Category,
+            Type::EstimateStatus => Type::Category,
+            Type::Key if !temporal => Type::Category,
             kind => kind,
         };
         // Preserve a frozen role when the recipe requests its exact
@@ -186,11 +190,14 @@ pub(super) fn capture(
         }
         let slot = columns
             .iter()
-            .position(|c| c.selected.selector == selected.selector && c.kind == kind)
+            .position(|c| {
+                c.selected.selector == selected.selector && c.kind == kind && c.temporal == temporal
+            })
             .unwrap_or_else(|| {
                 columns.push(Column {
                     selected,
                     kind,
+                    temporal,
                     role: req.role(),
                 });
                 columns.len() - 1
@@ -250,6 +257,15 @@ impl Column<'_> {
                         repeat,
                     )?,
                 )
+            }
+            Type::Key if self.temporal => {
+                let axis = columns::temporal_selected_scoped(
+                    py, source, selected, role, 1, false, roots, aliases,
+                )?
+                .ok_or_else(|| {
+                    crate::data_error(format!("{role}: expected an exact temporal column"))
+                })?;
+                inputs.axis(role, super::align_axis(axis, repeat)?)
             }
             Type::Category => inputs.category(
                 role,

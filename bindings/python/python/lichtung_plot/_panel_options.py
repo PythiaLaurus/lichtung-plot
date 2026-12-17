@@ -17,8 +17,8 @@ _Callback = Callable[["PanelData"], "Plot"]
 _Fields = tuple[tuple[str, str, object], ...]
 
 _FIELDS: dict[str, dict[str, _Kind]] = {
-    "scatter": {"x": "numeric", "y": "numeric", "hue": "category"},
-    "line": {"x": "numeric", "y": "numeric", "hue": "category", "group": "category"},
+    "scatter": {"x": "axis", "y": "axis", "hue": "category"},
+    "line": {"x": "axis", "y": "axis", "hue": "category", "group": "category"},
     "density": {"value": "numeric", "hue": "category", "group": "category"},
     "qq": {"value": "numeric"},
     "point_interval": {
@@ -26,7 +26,7 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
     },
     "trajectory": {"x": "axis", "y": "numeric", "group": "category", "hue": "category"},
     "line_path": {
-        "x": "numeric", "y": "numeric", "group": "category", "hue": "category",
+        "x": "axis", "y": "axis", "group": "category", "hue": "category",
     },
     "interaction": {
         "condition": "category", "estimate": "numeric", "group": "category",

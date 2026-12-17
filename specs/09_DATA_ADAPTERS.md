@@ -572,22 +572,31 @@ implicit positional role. No grouping field is added to the projection
 merely because it selects a panel.
 
 For a direct native constructor, `draw_options` binds its actual keyword
-arguments. A second primary `data` is invalid. Resolve table selectors and
-direct observation vectors once, including the sampling units of an explicit
-bootstrap policy. Capture the constructor as a Full Plot with positional
-references to these attached fields. The panel and any subtotal run that
-declaration on their own members. The same protocol applies to
-`map_facets` and `facet_margins`; take the receiver snapshot before
+arguments. A second primary `data` is invalid. Constructor positions that
+admit temporal axes (scatter and line x/y, line_path x/y, trajectory x)
+accept exact date, instant and duration selections with the same semantics as
+direct constructors; numeric-only positions reject temporal values. Resolve
+table selectors and direct observation vectors once, including the sampling
+units of an explicit bootstrap policy. Capture the constructor as a Full Plot
+with positional references to these attached fields. The panel and any
+subtotal run that declaration on their own members. The same protocol applies
+to `map_facets` and `facet_margins`; take the receiver snapshot before
 reading options. Function and recipe declarations take no extra options.
 
 Python `data.PanelDraw.recipe(recipe, bind={"data": data.PanelRole.DATA})`
 snapshots a Full Plot. Resolve the effective binding chain against the
 supplied table, capturing only the selected vectors. Rebase positional
 addresses on the projected columns while preserving the original external
-selectors. The child cannot fall back to a file. `X`, `Y` and `VALUE` require
-actual parent roles. On a restored root, use only declared inputs and
-explicit new vectors. Mapped dimensions and explicit category fields
-retain typed raw keys, including integer and Boolean levels, on rebuild.
+selectors. The child cannot fall back to a file. `X` and `Y` require actual
+parent axis roles, numeric or temporal; `VALUE` requires a numeric parent
+role. Temporal `X`/`Y` roles and `DATA` selections preserve exact dates,
+instants and durations, timezone/offset/fold, declared elapsed unit, original
+field keys, source slots and observation IDs without numeric or string
+conversion. Function draws read temporal roles through
+`s.values(DataRole.X).axis()` or its Y counterpart; `s.x` and `s.y` remain
+numeric-only. On a restored root, use only declared inputs and explicit new
+vectors. Mapped dimensions and explicit category fields retain typed raw
+keys, including integer and Boolean levels, on rebuild.
 
 `data::PanelDraw::function(f)` retains the direct function declaration when no
 extra input is required. A draw declaration may also attach independent named

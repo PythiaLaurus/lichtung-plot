@@ -1201,6 +1201,14 @@ column_value!(
         Ok(Self {
             native: DateValues::nullable(name, dates).map_err(crate::native_error)?,
         })
+    },
+    fn row_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.row_slot(at))
+    },
+    fn source_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.source_slot(at))
     }
 );
 
@@ -1320,6 +1328,14 @@ column_value!(
         PyTimeZone {
             native: self.native.default_display_zone(),
         }
+    },
+    fn row_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.row_slot(at))
+    },
+    fn source_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.source_slot(at))
     }
 );
 
@@ -1352,6 +1368,14 @@ column_value!(
             "DurationUnit",
             duration_unit_name(self.native.unit()),
         )
+    },
+    fn row_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.row_slot(at))
+    },
+    fn source_slot(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.source_slot(at))
     }
 );
 

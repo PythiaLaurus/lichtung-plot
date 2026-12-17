@@ -60,10 +60,11 @@ retain exact integers and do not implicitly bind diagnostic IDs. Only a
 supplied `SourceRows` map denotes unique record identities.
 
 For date, instant or elapsed-duration axes, pass
-`s.values(DataRole::X)?.axis()?` or its Y counterpart to the native plot
-constructor. The projection retains exact days or nanoseconds, timezone,
-offset and fold, declared elapsed unit and missing slots. The numeric
-shortcuts `s.x()?` and `s.y()?` reject temporal roles.
+`s.values(DataRole::X)?.axis()?` (Python `s.values(DataRole.X).axis()`)
+or its Y counterpart to the native plot constructor. The projection retains
+exact days or nanoseconds, timezone, offset and fold, declared elapsed unit
+and missing slots. The numeric shortcuts `s.x()?` and `s.y()?` (Python
+`s.x` and `s.y`) reject temporal roles.
 
 `project(path, slots)` checks distinct in-range logical positions and retains
 their supplied order. Lookups report the actual `PanelPath`. Projected

@@ -236,3 +236,116 @@ def test_wide_split_separates_row_fields_from_unique_cell_ids():
     assert seen[b] is labels
     mapped.source_rows(Wide.cells([[11, 12], [13, 14], [15, 16]]))
     assert mapped.get_panel(b).data(DataRole.Y).source_rows == (12, 14, 16)
+
+
+def test_temporal_panel_function_and_constructor_preserve_exact_axes():
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    from lichtung_plot.data import DurationUnit
+
+    zone = ZoneInfo("America/New_York")
+    early = dt.datetime(2024, 11, 3, 1, 30, tzinfo=zone, fold=0)
+    late = dt.datetime(2024, 11, 3, 1, 30, tzinfo=zone, fold=1)
+    table = pd.DataFrame({
+        "g": ["N", "S", "N"], "v": [2., 4., 6.], "rid": [10, 11, 12],
+        "t": [early, late, early],
+        "lag": pd.Series([5, 9, 11], dtype="timedelta64[ms]").astype("timedelta64[ms]"),
+    })
+    rejected = []
+
+    def draw(panel):
+        try:
+            _ = panel.x
+        except (TypeError, lp.DataError):
+            rejected.append(True)
+        else:
+            rejected.append(False)
+        return lp.line(x=panel.values(DataRole.X).axis(), y=panel.values(DataRole.Y).axis())
+
+    root = lp.scatter(table, x="t", y="lag").facet_row("g").source_rows("rid").map_facets(draw)
+    assert rejected == [True, True]
+    south = root.get_panel(PanelPath.root().facet("S"))
+    instants = south.data(DataRole.X).axis().get_instant()
+    elapsed = south.data(DataRole.Y).axis().get_duration()
+    assert (instants[0].fold, instants[0].offset_seconds) == (1, -18000)
+    assert instants.default_display_zone.get_iana() == "America/New_York"
+    assert elapsed.unit is DurationUnit.MILLISECOND and elapsed[0].nanoseconds == 9_000_000
+    assert south.data(DataRole.X).source_rows == (11,)
+
+    north = lp.facet_map(table, row="g", draw=lp.line, draw_options={
+        "x": "t", "y": "lag",
+    }).source_rows("rid").get_panel(PanelPath.root().facet("N"))
+    times = north.data(DataRole.X).axis().get_instant()
+    assert [t.fold for t in times] == [0, 0]
+    assert (times.row_slot(1), times.source_slot(1)) == (2, 2)
+    assert north.data(DataRole.Y).source_rows == (10, 12)
+    assert north.data(DataRole.Y).axis().get_duration().unit is DurationUnit.MILLISECOND
+
+    days = [dt.date(2024, 2, 28), dt.date(2024, 2, 29), dt.date(2024, 2, 28)]
+    dated = lp.facet_map(table, row="g", draw=lp.line, draw_options={
+        "x": days, "y": "v",
+    }).get_panel(PanelPath.root().facet("N"))
+    date_axis = dated.data(DataRole.X).axis().get_date()
+    assert list(date_axis) == [days[0], days[2]]
+    assert (date_axis.row_slot(1), date_axis.source_slot(1)) == (2, 2)
+
+
+def test_temporal_recipe_and_rebuild_keep_backend_exactness(tmp_path):
+    import numpy as np
+    import polars as pl
+    from lichtung_plot.data import DurationUnit, PanelRole
+    from lichtung_plot.recipe import Recipe
+
+    path = tmp_path / "temporal.toml"
+    path.write_text(
+        'recipe_version="0.5.0"\n[bindings.data]\n[plot]\nkind="line"\n'
+        'input.xy={binding="data",x="t",x_type="instant",'
+        'y="lag",y_type="duration",y_duration_unit="min"}\n'
+    )
+    draw = PanelDraw.recipe(Recipe.read(path), bind={"data": PanelRole.DATA})
+    t0 = 1_800_000_000_000_000_000
+    pandas = pd.DataFrame({
+        "g": ["N", "S", "N"], "rid": [10, 11, 12],
+        "t": pd.to_datetime([t0, t0 + 1, t0 + 2], unit="ns", utc=True).tz_convert("America/New_York"),
+        "lag": pd.Series([5, 9, 11], dtype="timedelta64[ms]").astype("timedelta64[ms]"),
+    })
+    polars = pl.DataFrame({
+        "g": ["N", "S", "N"], "rid": [10, 11, 12],
+        "t": pl.Series([t0, t0 + 1, t0 + 2], dtype=pl.Datetime("ns", "America/New_York")),
+        "lag": pl.Series([5, 9, 11], dtype=pl.Duration("ms")),
+    })
+    p_changed = pd.DataFrame({
+        "g": ["N", "S", "N"], "rid": [20, 21, 22],
+        "t": pd.to_datetime([t0 + 10, t0 + 11, t0 + 12], unit="ns", utc=True).tz_convert("America/New_York"),
+        "lag": pd.Series([6, 10, 12], dtype="timedelta64[ms]").astype("timedelta64[ms]"),
+    })
+    pl_changed = pl.DataFrame({
+        "g": ["N", "S", "N"], "rid": [20, 21, 22],
+        "t": pl.Series([t0 + 10, t0 + 11, t0 + 12], dtype=pl.Datetime("ns", "America/New_York")),
+        "lag": pl.Series([6, 10, 12], dtype=pl.Duration("ms")),
+    })
+    north_path = PanelPath.root().facet("N")
+    for frame, changed in ((pandas, p_changed), (polars, pl_changed)):
+        root = lp.facet_map(frame, row="g", draw=draw).source_rows("rid")
+        child = root.get_panel(north_path)
+        instants = child.data(DataRole.X).axis().get_instant()
+        elapsed = child.data(DataRole.Y).axis().get_duration()
+        assert [t.unix_ns for t in instants] == [t0, t0 + 2]
+        assert instants.default_display_zone.get_iana() == "America/New_York"
+        assert elapsed.unit is DurationUnit.MINUTE
+        assert [v.nanoseconds for v in elapsed] == [5_000_000, 11_000_000]
+        assert child.data(DataRole.Y).source_rows == (10, 12)
+        rebuild = root.get_recipe()
+        rebuilt = rebuild.build({binding.name: changed for binding in rebuild.bindings()})
+        new = rebuilt.get_panel(north_path)
+        assert [t.unix_ns for t in new.data(DataRole.X).axis().get_instant()] == [t0 + 10, t0 + 12]
+        assert [v.nanoseconds for v in new.data(DataRole.Y).axis().get_duration()] == [6_000_000, 12_000_000]
+        assert new.data(DataRole.Y).source_rows == (20, 22)
+        assert [t.unix_ns for t in child.data(DataRole.X).axis().get_instant()] == [t0, t0 + 2]
+
+    nd = lp.facet_map(
+        pd.DataFrame({"g": ["a", "a"], "v": [1., 2.]}), row="g", draw=lp.line,
+        draw_options={"x": np.array([5, 9], dtype="timedelta64[ms]"), "y": "v"},
+    ).get_panel(PanelPath.root().facet("a")).data(DataRole.X).axis().get_duration()
+    assert nd.unit is DurationUnit.MILLISECOND
+    assert [v.nanoseconds for v in nd] == [5_000_000, 9_000_000]

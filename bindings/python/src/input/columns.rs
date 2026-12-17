@@ -627,7 +627,7 @@ pub(super) fn literal(value: &Bound<'_, PyAny>, role: &str) -> PyResult<f64> {
 pub(super) fn try_temporal_axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
-    role: &'static str,
+    role: &str,
     copies: usize,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
@@ -643,7 +643,7 @@ pub(super) fn try_temporal_axis(
 pub(super) fn try_temporal_axis_scoped(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
-    role: &'static str,
+    role: &str,
     copies: usize,
     expanded: bool,
     roots: &mut InputRoots,
@@ -697,52 +697,16 @@ pub(super) fn try_temporal_axis_scoped(
             if selected.collection {
                 return Ok(None);
             }
-            let py = value.py();
-            let extracted = match source {
-                Source::Polars { .. } => {
-                    if let Some(frame) = roots.source.as_ref() {
-                        let series = frame
-                            .bind(py)
-                            .call_method1("to_series", (selected.indices[0],))?;
-                        try_polars_temporal_series(&series, role)?
-                    } else {
-                        None
-                    }
-                }
-                Source::Pandas(_) => {
-                    if let Some(frame) = roots.source.as_ref() {
-                        let slice_all = pyo3::types::PySlice::new(py, 0, isize::MAX, 1);
-                        let series = frame
-                            .bind(py)
-                            .getattr("iloc")?
-                            .get_item((slice_all, selected.indices[0]))?;
-                        try_pandas_temporal_series(&series, role)?
-                    } else {
-                        None
-                    }
-                }
-                Source::Numpy { .. } => unreachable!("filtered out above"),
-            };
-            if let Some(axis) = extracted {
-                if axis.len() != source.shape().0 {
-                    return Err(crate::data_error(
-                        "selected temporal column changed length during preparation",
-                    ));
-                }
-                let (_, origin) = source.capture_selection(&selected, roots, aliases)?;
-                let field = origin.field(0);
-                let repeated = axis.repeat_rows(copies).map_err(crate::native_error)?;
-                let retained = repeated
-                    .retain(origin, copies, field)
-                    .map_err(crate::native_error)?;
-                let retained = if expanded {
-                    retained.row_scoped()
-                } else {
-                    retained
-                };
-                return Ok(Some(retained));
-            }
-            return Ok(None);
+            return temporal_selected_scoped(
+                value.py(),
+                source,
+                &selected,
+                role,
+                copies,
+                expanded,
+                roots,
+                aliases,
+            );
         }
     }
 
@@ -897,6 +861,70 @@ pub(super) fn try_temporal_axis_scoped(
     Ok(None)
 }
 
+/// Snapshot one selected table column as its exact temporal axis, retaining
+/// its original selector, field identity and row-slot relation.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "converts one selected temporal column together with its exact source relation"
+)]
+pub(super) fn temporal_selected_scoped(
+    py: Python<'_>,
+    source: &Source<'_>,
+    selected: &Selected,
+    role: &str,
+    copies: usize,
+    expanded: bool,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Option<AxisValues>> {
+    use lichtung_plot::data::CapturedValue;
+    let extracted = match source {
+        Source::Polars { .. } => {
+            if let Some(frame) = roots.source.as_ref() {
+                let series = frame
+                    .bind(py)
+                    .call_method1("to_series", (selected.indices[0],))?;
+                try_polars_temporal_series(&series, role)?
+            } else {
+                None
+            }
+        }
+        Source::Pandas(_) => {
+            if let Some(frame) = roots.source.as_ref() {
+                let slice_all = pyo3::types::PySlice::new(py, 0, isize::MAX, 1);
+                let series = frame
+                    .bind(py)
+                    .getattr("iloc")?
+                    .get_item((slice_all, selected.indices[0]))?;
+                try_pandas_temporal_series(&series, role)?
+            } else {
+                None
+            }
+        }
+        Source::Numpy { .. } => None,
+    };
+    let Some(axis) = extracted else {
+        return Ok(None);
+    };
+    if axis.len() != source.shape().0 {
+        return Err(crate::data_error(
+            "selected temporal column changed length during preparation",
+        ));
+    }
+    let (_, origin) = source.capture_selection(selected, roots, aliases)?;
+    let field = origin.field(0);
+    let repeated = axis.repeat_rows(copies).map_err(crate::native_error)?;
+    let retained = repeated
+        .retain(origin, copies, field)
+        .map_err(crate::native_error)?;
+    let retained = if expanded {
+        retained.row_scoped()
+    } else {
+        retained
+    };
+    Ok(Some(retained))
+}
+
 fn parse_tz_name(raw: &str) -> PyResult<lichtung_plot::data::TimeZone> {
     use lichtung_plot::data::TimeZone;
     if raw == "UTC" || raw == "Etc/UTC" {
@@ -931,7 +959,7 @@ fn parse_tz_name(raw: &str) -> PyResult<lichtung_plot::data::TimeZone> {
 )]
 pub(super) fn try_polars_temporal_series(
     series: &Bound<'_, PyAny>,
-    role: &'static str,
+    role: &str,
 ) -> PyResult<Option<AxisValues>> {
     use lichtung_plot::data::{
         Date, DateValues, Duration, DurationUnit, DurationValues, TimeValues, Timestamp,
@@ -1040,7 +1068,7 @@ pub(super) fn try_polars_temporal_series(
 
 pub(super) fn try_pandas_temporal_series(
     series: &Bound<'_, PyAny>,
-    role: &'static str,
+    role: &str,
 ) -> PyResult<Option<AxisValues>> {
     use crate::values::data::{temporal_duration, temporal_instant};
     use lichtung_plot::data::{DurationUnit, DurationValues, TimeValues};
@@ -1133,7 +1161,7 @@ pub(crate) fn direct_axis(value: &Bound<'_, PyAny>) -> PyResult<AxisValues> {
 pub(super) fn axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
-    role: &'static str,
+    role: &str,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<AxisValues> {
@@ -1143,7 +1171,7 @@ pub(super) fn axis(
 fn bind_axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
-    role: &'static str,
+    role: &str,
     untyped: Option<Role>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
@@ -1158,9 +1186,9 @@ fn bind_axis(
     let object = pandas_object_axis(source, selected.as_ref(), value, roots)?;
     if let Some(selected) = &selected {
         if selected.collection {
-            return Err(PyTypeError::new_err(
-                "x requires one variable, not a collection",
-            ));
+            return Err(PyTypeError::new_err(format!(
+                "{role} requires one variable, not a collection"
+            )));
         }
         if let Some(source @ Source::Polars { .. }) = source {
             let column = source.polars_column(selected.indices[0], Role::Category)?;
@@ -1182,7 +1210,7 @@ fn bind_axis(
             source.expect("selection has a source"),
             selected,
             Role::Category,
-            "x",
+            role,
             roots,
             aliases,
         )?;
