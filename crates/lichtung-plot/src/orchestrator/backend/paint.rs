@@ -372,6 +372,16 @@ fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, V
                     }
                 }
             }
+            // Preserve the recorded calls for replay and extraction, but a
+            // zero-opacity group has no ink, including in nested clip scopes.
+            PlannedCall::BeginCompositeGroup { opacity, .. } => {
+                let active = stack
+                    .last()
+                    .and_then(|(prior, _)| *prior)
+                    .filter(|_| *opacity > 0.);
+                crate::data::source::reserve_source(&mut stack, 1)?;
+                stack.push((active, masks.len()));
+            }
             PlannedCall::BeginClip(clip) => {
                 let rect = Rect::from_canonical(*clip)?;
                 crate::data::source::reserve_source(&mut clips, 1)?;
@@ -400,7 +410,7 @@ fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, V
                 crate::data::source::reserve_source(&mut stack, 1)?;
                 stack.push((effective, outer_masks));
             }
-            PlannedCall::EndClip => {
+            PlannedCall::EndClip | PlannedCall::EndCompositeGroup => {
                 if let Some((_, outer_masks)) = stack.pop() {
                     masks.truncate(outer_masks);
                 }

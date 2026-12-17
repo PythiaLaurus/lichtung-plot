@@ -7641,9 +7641,23 @@ pub(crate) fn resolve_primary_mark_override(
         apply_for(&mut merged, cid, None, None);
     }
     if let Some(occ) = facet_panel {
+        // A facet's primary batch already owns the enclosing group and clip.
+        // Inherit delegated mark fields, not a second copy of those effects.
+        let child_effects = matches!(occ.steps().last(), Some(crate::layout::PanelStep::Facet(_)))
+            .then(|| {
+                (
+                    merged.opacity,
+                    merged.blend,
+                    merged.isolation,
+                    merged.clip.take(),
+                )
+            });
         apply_for(&mut merged, root_id, Some(occ), None);
         if root_id != &desc.identity {
             apply_for(&mut merged, &desc.identity, Some(occ), None);
+        }
+        if let Some(effects) = child_effects {
+            (merged.opacity, merged.blend, merged.isolation, merged.clip) = effects;
         }
         if let Some(cid) = child_id {
             apply_for(&mut merged, cid, Some(occ), None);

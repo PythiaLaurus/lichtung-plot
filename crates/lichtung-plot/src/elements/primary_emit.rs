@@ -683,7 +683,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         self
     }
 
-    pub(crate) fn begin_primary_root_effects(&mut self) -> Result<()> {
+    fn begin_primary_root_effects(&mut self) -> Result<()> {
         let rec = if self.has_overrides {
             primary_root_record(
                 self.source,
@@ -722,6 +722,20 @@ impl<'a> PrimaryOverrideBackend<'a> {
         Ok(())
     }
 
+    fn end_primary_root_effects(&mut self) -> Result<()> {
+        if self.root_composite_open {
+            self.scope_table.pop()?;
+            self.inner.end_composite_group()?;
+            self.root_composite_open = false;
+        }
+        if self.root_clip_open {
+            self.scope_table.pop()?;
+            self.inner.end_clip()?;
+            self.root_clip_open = false;
+        }
+        Ok(())
+    }
+
     /// Brackets paint after the primary root has closed. Bind their
     /// command slots here, without adding an extractable mark or pick.
     pub(crate) fn bind_brackets(
@@ -746,17 +760,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
         Ok(())
     }
 
-    pub(crate) fn finish(mut self) -> Result<()> {
-        if self.root_composite_open {
-            self.scope_table.pop()?;
-            self.inner.end_composite_group()?;
-            self.root_composite_open = false;
-        }
-        if self.root_clip_open {
-            self.scope_table.pop()?;
-            self.inner.end_clip()?;
-            self.root_clip_open = false;
-        }
+    pub(crate) fn finish(mut self) {
         let obs_rev =
             crate::elements::ops::primary_obs_revision(self.source, &self.ctx.layer_identity);
         let root_h = self.ctx.root_size.1;
@@ -891,8 +895,6 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 ));
             }
         }
-
-        Ok(())
     }
 
     fn current_tag(&self) -> Option<&PrimaryMarkTag> {
@@ -1922,6 +1924,12 @@ impl Backend for PrimaryOverrideBackend<'_> {
             self.inner.begin_paint_batch(reference)?;
         }
         if self.paint_batch_depth == 0 {
+            // A batch is a closed replay unit. Keep the primary layer's effects
+            // inside its paint range, outside the domain clip and off siblings.
+            use crate::layout::PaintRole;
+            if matches!(reference.role(), PaintRole::Primary | PaintRole::Body) {
+                self.begin_primary_root_effects()?;
+            }
             if let Some(svg_d) = &self.domain_clip_d {
                 self.inner.begin_path_clip(svg_d, FillRule::EvenOdd)?;
                 self.scope_table.push_path_clip(svg_d, FillRule::EvenOdd)?;
@@ -1939,12 +1947,18 @@ impl Backend for PrimaryOverrideBackend<'_> {
         } else {
             Ok(())
         };
+        let effects = if self.paint_batch_depth == 0 {
+            self.end_primary_root_effects()
+        } else {
+            Ok(())
+        };
         let end_res = if self.ctx.is_overlay() {
             Ok(())
         } else {
             self.inner.end_paint_batch()
         };
         clip_res?;
+        effects?;
         end_res
     }
 

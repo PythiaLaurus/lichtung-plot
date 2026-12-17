@@ -1376,6 +1376,7 @@ pub(crate) fn finish_scope<T>(
     match (primary, cleanup) {
         (Ok(value), Ok(())) => Ok(value),
         (Err(primary), Ok(())) => Err(primary),
+        (Ok(_), Err(Error::Cancelled)) => Err(Error::Cancelled),
         (Ok(_), Err(cleanup)) => Err(Error::Render(
             format!("failed to close {scope}: {cleanup}").into(),
         )),

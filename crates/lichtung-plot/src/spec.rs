@@ -1111,11 +1111,8 @@ impl PlotRenderResult {
                 if let Some(plan) = &self.significance {
                     wrapped.bind_brackets(plan, significance_visible)?;
                 }
-                wrapped.begin_primary_root_effects()?;
-                let drawn = marks.draw(owner, source, &mut wrapped);
-                let finished = wrapped.finish();
-                drawn?;
-                finished?;
+                marks.draw(owner, source, &mut wrapped)?;
+                wrapped.finish();
             } else if source.primary_visible_spec() {
                 marks.draw(owner, source, backend)?;
             }

@@ -177,18 +177,12 @@ impl MeasuredScientificDraw {
         }
         let mut wrapped =
             PrimaryOverrideBackend::new(backend, &self.source, context).with_line_gaps(gaps);
-        let begin = wrapped.begin_primary_root_effects();
-        let drawn = match begin {
-            Ok(()) => self.marks.draw(&self.owner, &self.source, &mut wrapped),
-            Err(err) => Err(err),
-        };
-        let finished = wrapped.finish();
+        let drawn = self.marks.draw(&self.owner, &self.source, &mut wrapped);
+        wrapped.finish();
         if self.layer_group.is_some() {
             backend.end_composite_group()?;
         }
-        drawn?;
-        finished?;
-        Ok(())
+        drawn
     }
 }
 

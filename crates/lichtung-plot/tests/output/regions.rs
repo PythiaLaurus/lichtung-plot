@@ -80,6 +80,30 @@ fn native_tight_uses_actual_paths_and_can_exclude_an_actual_closed_batch() {
 }
 
 #[test]
+fn transparent_primary_leaves_only_overlay_ink_and_picks() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::{ElementEdit, LayerSlot};
+
+    let points = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [1., 2.]),
+    );
+    let plot = points.clone().overlay(points)?;
+    let primary = plot.element_ref(LayerSlot::Primary)?;
+    let frame = plot
+        .edit_elements([primary], ElementEdit::opacity(0.)?)?
+        .render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    assert!(!report
+        .paint_order()
+        .iter()
+        .any(|b| b.role() == PaintRole::Primary));
+    let hits = frame.hit_test(frame.project((1., 1.))?.unwrap())?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].layer_slot(), Some(LayerSlot::Added(0)));
+    Ok(())
+}
+
+#[test]
 fn structural_paper_is_selective_including_fixed_native_outputs_and_old_clips() {
     let theme = Theme::publication()
         .customize()
