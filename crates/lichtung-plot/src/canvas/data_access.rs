@@ -6,8 +6,9 @@ use crate::{
     builder::{data_access::unique_element, PlotDescription},
     data::{DataRoleInfo, DataSelector, DataValue, InstanceId},
     elements::{
-        AncestorChain, ElementEdit, ElementInfo, ElementProperties, ElementQuery, ElementRef,
-        ElementSnapshot, LayerAnchor, LayerOrder, LayerSlot, OccurrenceIdentity,
+        AncestorChain, ElementAttachment, ElementEdit, ElementInfo, ElementProperties,
+        ElementQuery, ElementRef, ElementSnapshot, LayerAnchor, LayerOrder, LayerSlot,
+        OccurrenceIdentity,
     },
     layout::{PanelPath, PanelStep},
     Error, Result,
@@ -207,12 +208,7 @@ impl Canvas {
             let plot = match current.placements.payload(idx) {
                 Some(Payload::Plot(plot)) => plot,
                 Some(Payload::Element(source)) if tail.is_empty() => {
-                    return Ok(ResolvedPanel::Element(LocalTree {
-                        root: source.root(),
-                        index: &source.index,
-                        mount: source.mount,
-                        owner: base,
-                    }));
+                    return Ok(ResolvedPanel::Element(source.tree(base, 0)));
                 }
                 _ if tail.is_empty() => return Ok(ResolvedPanel::Empty),
                 _ => return Err(Error::Data(format!("no child panel at {panel:?}").into())),
@@ -443,6 +439,8 @@ impl Canvas {
     fn bound_roots(&self, query: &ElementQuery) -> Result<Vec<ElementRef>> {
         let mut out = Vec::new();
         let root_id = &self.placements.root_id;
+        // Direct Element roots can own inputs. Ordinary Plot rails cannot.
+        let layers = query.clone().role(crate::elements::ElementRole::Layer);
         self.walk_owners(|payload, identity, ancestor_ids, declaring_steps| {
             let Payload::Plot(plot) = payload else {
                 return Ok(true);
@@ -465,7 +463,11 @@ impl Canvas {
                     &occurrence.placement,
                     &occurrence.declaring_panel,
                     &occurrence.declaring_panel,
-                    query,
+                    if desc.has_element_root() {
+                        query
+                    } else {
+                        &layers
+                    },
                 )?;
                 reserve_growth(&mut out, found.len(), "Canvas element query output")?;
                 out.extend(found);
@@ -800,7 +802,9 @@ impl Canvas {
     fn roles_for(&self, references: Vec<ElementRef>) -> Result<Vec<DataRoleInfo>> {
         let mut roles = Vec::new();
         for reference in references {
-            roles.extend(self.data_roles_at(&reference)?);
+            if reference.attachment() != ElementAttachment::Component {
+                roles.extend(self.data_roles_at(&reference)?);
+            }
         }
         Ok(roles)
     }

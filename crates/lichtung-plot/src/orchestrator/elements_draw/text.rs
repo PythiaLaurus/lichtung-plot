@@ -488,7 +488,7 @@ impl<'a> HiddenCapture<'a> {
     ) -> Result<()> {
         let reference = super::captured_reference(
             self.context,
-            self.mount,
+            self.mount.clone(),
             parent,
             element,
             self.layer,
@@ -604,7 +604,7 @@ pub(super) fn hidden_layer(
             ancestors,
             placement,
             &layer.id,
-            capture.mount,
+            capture.mount.clone(),
             panel,
             declaring,
         )

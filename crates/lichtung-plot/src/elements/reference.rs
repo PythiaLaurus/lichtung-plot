@@ -105,11 +105,12 @@ impl OccurrenceIdentity {
 }
 
 /// Only scientific declarations participate in Plot layer order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum ElementMount {
     Scientific(LayerSlot),
     Panel,
-    Component,
+    /// Birth of the installed root, shared by all descendants of this rail.
+    Component(InstanceId),
 }
 
 /// The sole public declaration prepared by a Canvas training host.
@@ -140,10 +141,10 @@ impl From<LayerSlot> for ElementMount {
 }
 
 impl ElementMount {
-    pub(crate) const fn layer_slot(self) -> Option<LayerSlot> {
+    pub(crate) const fn layer_slot(&self) -> Option<LayerSlot> {
         match self {
-            Self::Scientific(slot) => Some(slot),
-            Self::Panel | Self::Component => None,
+            Self::Scientific(slot) => Some(*slot),
+            Self::Panel | Self::Component(_) => None,
         }
     }
 }
@@ -472,7 +473,14 @@ impl ElementRef {
         match self.mount {
             ElementMount::Scientific(_) => ElementAttachment::Scientific,
             ElementMount::Panel => ElementAttachment::Panel,
-            ElementMount::Component => ElementAttachment::Component,
+            ElementMount::Component(_) => ElementAttachment::Component,
+        }
+    }
+
+    pub(crate) fn component_root(&self) -> Option<&InstanceId> {
+        match &self.mount {
+            ElementMount::Component(id) => Some(id),
+            _ => None,
         }
     }
 
@@ -1322,7 +1330,7 @@ pub struct ElementQuery {
 }
 
 impl ElementQuery {
-    /// Query the actual scientific layer roots.
+    /// Query the actual declaration roots in one panel.
     pub fn root() -> Self {
         Self::default()
     }

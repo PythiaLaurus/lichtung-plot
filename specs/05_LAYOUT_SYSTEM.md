@@ -4046,6 +4046,25 @@ retain installed declaration identities. Owned and borrowed elements are
 accepted, and the ndarray and Polars adapters forward `component_with` and
 `get_components`.
 
+For a Plot, including one mounted in a Canvas or inset, `ElementQuery::root()`
+lists scientific layer roots in their current draw order, then directly
+attached local Element rails in declaration order. This grouping implies no
+cross-domain paint order. Bare `Text`, legends, grid lines and other
+non-Element components contribute no declarations. A scientific slot filter
+never selects a rail. Each rail root has no Element parent; its
+`ElementInfo::order()` is its zero-based position in `get_components()`,
+including intervening non-Element entries. Children use their own sibling
+order. Roots, children and member selections have `ElementAttachment::Component`,
+no layer slot and the actual declaring Plot path.
+
+Configuration queries, properties and declaration snapshots use the installed
+tree without layout or callbacks. The Plot indexes rail roots by birth as
+components are appended, with amortized constant index growth per rail.
+Descendant references carry that root birth and use the same lazy child
+index as local Canvas panels. Positions are checked against live births,
+never used as identities. Picking, text metrics and frozen extraction use
+the same references, including repeated mounts and original row slots.
+
 `Plot::component(item)` keeps its existing data-area behavior for
 `GridLines`; passing `ComponentOptions` with `GridLines` explicitly rejects
 the side option, while passing an `Element` without an explicit side rejects
