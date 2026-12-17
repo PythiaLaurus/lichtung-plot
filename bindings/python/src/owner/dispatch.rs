@@ -103,6 +103,24 @@ macro_rules! read_text {
     };
 }
 
+macro_rules! guides_kinds {
+    ($consumer:ident, $native:expr, $plot:ident => $body:expr) => {
+        $consumer!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
+            Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell, Bar,
+            HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
+            Regression, Raincloud, Marginal, Beeswarm, Waterfall, Drawing], $plot => $body)
+    };
+}
+
+macro_rules! text_annotation_kinds {
+    ($consumer:ident, $native:expr, $plot:ident => $body:expr) => {
+        $consumer!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
+            Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
+            Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
+            Violin, Raincloud, Regression, Marginal, Beeswarm, Waterfall, Drawing], $plot => $body)
+    };
+}
+
 // These are the sealed sets in core kind.rs, not inferred visual similarities.
 macro_rules! map_capability {
     (All, $native:expr, $plot:ident => $body:expr) => {
@@ -139,16 +157,10 @@ macro_rules! map_capability {
             Boxplot, Violin, Raincloud, Coefficient], $plot => $body)
     };
     (Guides, $native:expr, $plot:ident => $body:expr) => {
-        map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
-            Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell, Bar,
-            HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
-            Regression, Raincloud, Marginal, Beeswarm, Waterfall, Drawing], $plot => $body)
+        guides_kinds!(map_kinds, $native, $plot => $body)
     };
     (TextAnnotation, $native:expr, $plot:ident => $body:expr) => {
-        map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
-            Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
-            Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
-            Violin, Raincloud, Regression, Marginal, Beeswarm, Waterfall, Drawing], $plot => $body)
+        text_annotation_kinds!(map_kinds, $native, $plot => $body)
     };
     (CategoryOrder, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [PointInterval, Bar, HorizontalBar, StackedBar,
@@ -200,5 +212,19 @@ macro_rules! map_capability {
     // Exact-only native methods, not invented capability traits.
     ($kind:ident, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [$kind], $plot => $body)
+    };
+}
+
+// Fallible capability edit over the same sealed family sets; the closure must
+// return a native `Result<Plot<K>>`.
+macro_rules! try_map_capability {
+    (Guides, $native:expr, $plot:ident => $body:expr) => {
+        guides_kinds!(try_map_kinds, $native, $plot => $body)
+    };
+    (TextAnnotation, $native:expr, $plot:ident => $body:expr) => {
+        text_annotation_kinds!(try_map_kinds, $native, $plot => $body)
+    };
+    ($kind:ident, $native:expr, $plot:ident => $body:expr) => {
+        try_map_kinds!($native, [$kind], $plot => $body)
     };
 }

@@ -1738,7 +1738,7 @@ class _Guides(_Handle):
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
     ) -> _H:
         self._owner.guide_horizontal(y, color, width, pattern, alpha, range_effect, facet, target)
         return self
@@ -1749,7 +1749,7 @@ class _Guides(_Handle):
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
     ) -> _H:
         self._owner.guide_vertical(x, color, width, pattern, alpha, range_effect, facet, target)
         return self
@@ -1761,7 +1761,7 @@ class _Guides(_Handle):
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
     ) -> _H:
         self._owner.guide_segment(
             x_start, y_start, x_end, y_end, color, width, pattern, alpha, range_effect, facet, target
@@ -1782,7 +1782,7 @@ class _Guides(_Handle):
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
     ) -> _H:
         self._owner.guide_line(
             anchor, second, slope, direction, space, color, width, pattern,
@@ -1802,7 +1802,7 @@ class _Guides(_Handle):
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
     ) -> _H:
         self._owner.guide_x_band(
             lower, upper, fill, color, width, pattern, alpha, range_effect, facet, target,
@@ -1821,7 +1821,7 @@ class _Guides(_Handle):
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
     ) -> _H:
         self._owner.guide_y_band(
             lower, upper, fill, color, width, pattern, alpha, range_effect, facet, target,
@@ -1838,16 +1838,20 @@ class _Annotations(_Handle):
     @overload
     def text_annotation(
         self: _H, position: TextPosition, text: TextInput, *,
+        facet: _FacetAddress | None = ...,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = ...,
         style: TextTheme | None = ..., layout: TextLayout | None = ...,
     ) -> _H: ...
 
     def text_annotation(
         self: _H, position: TextPosition | _native.PlotTextAnnotation,
         text: TextInput = cast(TextInput, _UNSET), *,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
         style: TextTheme | None = cast(TextTheme | None, _UNSET),
         layout: TextLayout | None = cast(TextLayout | None, _UNSET),
     ) -> _H:
-        self._owner.text_annotation(position, text, style, layout, _UNSET)
+        self._owner.text_annotation(position, text, style, layout, _UNSET, facet, target)
         return self
 
 

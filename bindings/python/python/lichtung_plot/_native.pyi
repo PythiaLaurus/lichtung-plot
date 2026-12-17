@@ -2277,6 +2277,7 @@ class Element:
 class Layer:
     def get_point_labels(self) -> PointLabels | None: ...
     def get_point_target(self) -> FacetCell | Literal["all"] | tuple[PanelPath, ...] | None: ...
+    def get_annotation_target(self) -> FacetCell | Literal["all"] | tuple[PanelPath, ...] | None: ...
     def get_point_split(self) -> FacetBinding | None: ...
     def __new__(
         cls,
@@ -5052,10 +5053,17 @@ class TextPanel:
 
 @final
 class PlotTextAnnotation:
-    def __new__(cls, position: TextPosition, text: _Text) -> PlotTextAnnotation: ...
+    def __new__(
+        cls, position: TextPosition, text: _Text, *,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+    ) -> PlotTextAnnotation: ...
     @property
     def position(self) -> TextPosition: ...
     def get_text(self) -> Text: ...
+    def get_target(self) -> FacetCell | Literal["all"] | tuple[PanelPath, ...] | None: ...
+    def facet(self, cell: _FacetAddress) -> PlotTextAnnotation: ...
+    def target(self, target: Literal["all"] | PanelPath | Sequence[PanelPath]) -> PlotTextAnnotation: ...
 
 @final
 class HeatmapNullRowAnnotation:
@@ -7750,14 +7758,14 @@ class _PlotOwner:
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_vertical(
         self, x: float, color: Color | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_segment(
         self, x_start: float, y_start: float, x_end: float, y_end: float,
@@ -7765,7 +7773,7 @@ class _PlotOwner:
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_line(
         self,
@@ -7780,7 +7788,7 @@ class _PlotOwner:
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_x_band(
         self,
@@ -7793,7 +7801,7 @@ class _PlotOwner:
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def guide_y_band(
         self,
@@ -7806,10 +7814,11 @@ class _PlotOwner:
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
     ) -> None: ...
     def text_annotation(
         self, position: TextPosition | PlotTextAnnotation, text: _Text, style: object, layout: object, unset: object,
+        facet: object, target: object,
     ) -> None: ...
     def labels_at(
         self, values: object, layout: TextLayout | None, color: Color | None,

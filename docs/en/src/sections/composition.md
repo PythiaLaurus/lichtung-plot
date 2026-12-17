@@ -708,8 +708,7 @@ The existing `guide_horizontal`, `guide_vertical`, `guide_segment`,
 single-element layers whose leaf roles are `REFERENCE_LINE` or
 `REFERENCE_BAND`. A `facet=` target stores the original typed facet address, not a
 row number or display position; explicit tuple-valued single keys use
-`FacetKey.raw(...)` or `FacetCell.single(...)` so they are not read as grids. Guide declarations create no observation rows,
-and their picks report no `source_rows` or member key.
+`FacetKey.raw(...)` or `FacetCell.single(...)` so they are not read as grids. `target="all"` broadcasts explicitly, while `target=path` or a non-empty path sequence selects actual panels; literal `"all"` as a key stays distinct from broadcast. Guide declarations create no observation rows, and their picks report no `source_rows` or member key. Invalid destinations reject before appending and leave the plot unchanged.
 
 In this recovery assay, move the 90–110% acceptance band behind the samples.
 Reuse only the 100% target line for a second run with a narrower y range.

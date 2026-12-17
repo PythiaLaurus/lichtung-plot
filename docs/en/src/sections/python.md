@@ -555,6 +555,21 @@ tuple of `PanelPath`s) and `layer.get_point_split()` (`FacetBinding.get_wrap()`
 or `get_grid()`); `DataRole.SPLIT`/`FACET_COLUMN` expose the same sources, and
 Full recipes rebind the point layer's own target/split fields.
 
+On a faceted Plot, `text_annotation(position, text, *, facet=None, target=None, ...)`
+and all six numeric `guide_*` methods use the same routing keywords: `facet=`
+selects one original key (including a literal `"all"`), `target="all"` explicitly
+broadcasts, and `target=path` or a non-empty path sequence selects actual panels.
+`PlotTextAnnotation(position, text, facet=..., target=...)` (or `.facet(...)` /
+`.target(...)`) declares a reusable note destination; `get_target()` and
+`layer.get_annotation_target()` read it back as `None`, `"all"`, a `FacetCell`,
+or a tuple of `PanelPath`s. Supplying `facet` or `target` together with a
+predeclared `PlotTextAnnotation` is rejected instead of changing its target.
+Each append validates the destination with the native annotation or guide check
+before committing, so wrong keys or dimensions, non-panel paths and an omitted
+faceted destination report an error and leave the plot unchanged. Reentrant
+Python conversions during numeric or path iteration preserve inner plot edits,
+propagate the original exception, and do not commit the rejected outer edit.
+
 For supplied histograms use `histogram(data, bin_lower=..., bin_upper=...,
 bin_height=..., bin_stat="density")`. Optional KDE and rug columns have their
 own `kde_data` and `rug_data` source arguments; without a source they take

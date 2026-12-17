@@ -483,6 +483,13 @@ frozen = reused.drawn_element(moved_note)  # 同次冻结裁剪墨迹，不重�
 冻结后的 `Output` 保留本次度量的文字和提取的墨迹；读回或重新挂接声明不会改写
 先前输出，也不会在另一宿主中复用它原来的布局。
 
+在有分面的 Plot 上，`text_annotation` 可用 `facet=` 选择一个原始键（包括字面
+`"all"`），或用 `target=` 明确广播（`"all"`）或指定板路径。预先构造的
+`PlotTextAnnotation` 可在构造器或 `.facet(...)`／`.target(...)` 中携带同一目标；
+用 `get_target()` 或 `layer.get_annotation_target()` 读回（`None`、`"all"`、
+`FacetCell` 或 `PanelPath` 元组）。调用参数不会覆盖已声明标注的目标，分面图也
+必须给出显式目标。
+
 ### 参照、锚点与局部适配
 
 PlotTextAnnotation::new 将注释放到角落；`at` 接收类型化的 Data／Panel／Figure 参照。

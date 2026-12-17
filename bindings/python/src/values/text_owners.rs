@@ -60,11 +60,20 @@ impl PyTextPanel {
 #[pymethods]
 impl PyPlotTextAnnotation {
     #[new]
-    fn new(position: &PyTextPosition, text: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Ok(Self {
-            native: PlotTextAnnotation::at(position.native.clone(), text_value(text)?)
-                .map_err(native_error)?,
-        })
+    #[pyo3(signature = (position, text, *, facet=None, target=None))]
+    fn new(
+        position: &PyTextPosition,
+        text: &Bound<'_, PyAny>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let mut native = PlotTextAnnotation::at(position.native.clone(), text_value(text)?)
+            .map_err(native_error)?;
+        if let Some(destination) = crate::values::object_model::extract_view_target(facet, target)?
+        {
+            native = native.target(destination);
+        }
+        Ok(Self { native })
     }
 
     #[getter]
@@ -75,6 +84,27 @@ impl PyPlotTextAnnotation {
     }
     fn get_text(&self) -> PyText {
         self.native.get_text().into()
+    }
+    fn get_target(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        crate::values::object_model::optional_view_target_object(
+            py,
+            self.native.get_target(),
+            "annotation",
+        )
+    }
+    fn facet(&self, cell: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let destination = crate::values::object_model::extract_view_target(Some(cell), None)?
+            .expect("facet supplies a destination");
+        Ok(Self {
+            native: self.native.clone().target(destination),
+        })
+    }
+    fn target(&self, target: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let destination = crate::values::object_model::extract_view_target(None, Some(target))?
+            .expect("target supplies a destination");
+        Ok(Self {
+            native: self.native.clone().target(destination),
+        })
     }
 }
 

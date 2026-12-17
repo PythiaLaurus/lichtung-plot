@@ -30,7 +30,8 @@ use super::{
     alpha::PyAlphaEncoding,
     data::{
         access::{
-            layer_slot_object, PyDataRoleInfo, PyElementRef, PyGroupKey, PyLayer, PyPanelPath,
+            layer_slot_object, PyDataRoleInfo, PyElementRef, PyFacetCell, PyGroupKey, PyLayer,
+            PyPanelPath,
         },
         capture_key, enum_member, enum_value, key_object, PyCategoryValues, PyNumericValues,
     },
@@ -1615,6 +1616,45 @@ pub(crate) fn extract_view_target(
         return ViewTarget::members(paths).map(Some).map_err(native_error);
     }
     Ok(None)
+}
+
+/// Render one native destination using the same Python shape everywhere.
+pub(crate) fn view_target_object(
+    py: Python<'_>,
+    target: &ViewTarget,
+    context: &str,
+) -> PyResult<Py<PyAny>> {
+    match target {
+        ViewTarget::Each => Ok(PyString::new(py, "all").into_any().unbind()),
+        ViewTarget::Facet(cell) => Ok(Py::new(
+            py,
+            PyFacetCell {
+                native: cell.clone(),
+            },
+        )?
+        .into_any()),
+        ViewTarget::Members(paths) => {
+            let paths = paths
+                .iter()
+                .cloned()
+                .map(|native| Py::new(py, PyPanelPath { native }))
+                .collect::<PyResult<Vec<_>>>()?;
+            Ok(PyTuple::new(py, paths)?.into_any().unbind())
+        }
+        _ => Err(PyTypeError::new_err(format!(
+            "unsupported native {context} target"
+        ))),
+    }
+}
+
+pub(crate) fn optional_view_target_object(
+    py: Python<'_>,
+    target: Option<&ViewTarget>,
+    context: &str,
+) -> PyResult<Option<Py<PyAny>>> {
+    target
+        .map(|target| view_target_object(py, target, context))
+        .transpose()
 }
 
 pub(crate) fn extract_overlay_axis_ref(value: &Bound<'_, PyAny>) -> PyResult<AxisRef> {
