@@ -14,11 +14,11 @@ use super::{
     category_from_selection, id_from_selection, Booleans, InputRoots, Role, Scalar,
 };
 
-struct Column {
-    selected: Selected,
-    kind: Type,
-    temporal: bool,
-    role: String,
+pub(super) struct Column {
+    pub(super) selected: Selected,
+    pub(super) kind: Type,
+    pub(super) temporal: bool,
+    pub(super) role: String,
 }
 
 // Carry both the original locator and its position through each ordered
@@ -156,7 +156,7 @@ fn compact(
 
 // Preserve a frozen role when the recipe requests its exact
 // selection. Do not read that vector again from a mutable table.
-fn existing(
+pub(super) fn existing(
     parent: Option<&PanelInputs>,
     roots: &InputRoots,
     selector: &Selector,
@@ -171,8 +171,7 @@ fn existing(
         if ty == kind && info.selector() == Some(selector) && info.reference().same_source(table) {
             if found.is_some_and(|(_, prior)| prior != info.reference()) {
                 return Err(crate::data_error(format!(
-                    "{}: ambiguous captures for {selector:?}",
-                    role
+                    "{role}: ambiguous captures for {selector:?}"
                 )));
             }
             found = Some((index, info.reference()));
@@ -181,14 +180,12 @@ fn existing(
     Ok(found.map(|(index, _)| index))
 }
 
-pub(super) fn capture(
+pub(super) fn plan(
     source: &Source<'_>,
-    py: Python<'_>,
-    draw: &mut PanelDraw,
+    draw: &PanelDraw,
     parent: Option<&PanelInputs>,
-    roots: &mut InputRoots,
-    aliases: &mut Vec<(String, String)>,
-) -> PyResult<PanelInputs> {
+    roots: &InputRoots,
+) -> PyResult<(PanelDraw, Vec<Column>)> {
     let requirements = draw.recipe_requirements().map_err(crate::native_error)?;
     let mut columns: Vec<Column> = Vec::new();
     let mut slots = Vec::new();
@@ -243,6 +240,18 @@ pub(super) fn capture(
         slots.push((req, selection));
     }
     let projected = compact(draw, columns.len(), &slots).map_err(crate::native_error)?;
+    Ok((projected, columns))
+}
+
+pub(super) fn capture(
+    source: &Source<'_>,
+    py: Python<'_>,
+    draw: &mut PanelDraw,
+    parent: Option<&PanelInputs>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<PanelInputs> {
+    let (projected, columns) = plan(source, draw, parent, roots)?;
     let repeat = super::copies(parent.and_then(PanelInputs::wide_source));
     let mut inputs =
         PanelInputs::observations(parent.map_or_else(|| source.shape().0, PanelInputs::len));
@@ -269,7 +278,7 @@ pub(super) fn capture(
 }
 
 impl Column {
-    fn capture(
+    pub(super) fn capture(
         &self,
         py: Python<'_>,
         inputs: PanelInputs,
@@ -284,17 +293,12 @@ impl Column {
             Type::Numeric => {
                 let scalar =
                     Scalar::selected(source, selected, Role::Numeric, role, roots, aliases)?;
-                inputs.numeric(
-                    role,
-                    super::align_field(
-                        scalar.numeric_on_route(
-                            "numeric",
-                            1,
-                            matches!(source, Source::Polars { .. }),
-                        )?,
-                        repeat,
-                    )?,
-                )
+                let values = scalar.numeric_on_route(
+                    "numeric",
+                    1,
+                    matches!(source, Source::Polars { .. }),
+                )?;
+                inputs.numeric(role, super::align_field(values, repeat)?)
             }
             Type::Key if self.temporal => {
                 let axis = columns::temporal_selected_scoped(

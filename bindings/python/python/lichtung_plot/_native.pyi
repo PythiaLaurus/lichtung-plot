@@ -5,6 +5,7 @@ from os import PathLike
 from pathlib import Path
 from typing import ClassVar, ContextManager, Generic, Literal, NoReturn, Protocol, SupportsIndex, TypeAlias, TypeVar, final, overload
 
+from . import _composite
 from ._owners import (
     _Array,
     _CategoryInput,
@@ -8225,9 +8226,9 @@ class _PlotOwner:
     ) -> Output: ...
 
 _DrawRequest: TypeAlias = Callable[[], tuple[
-    Callable[[PanelData], _Plot] | _PanelRecipe | _Plot,
+    Callable[[PanelData], _Plot] | _PanelRecipe | _Plot | _composite._Bind,
     tuple[tuple[str, str, object], ...],
-    Literal["function", "constructor", "plot"],
+    Literal["function", "constructor", "plot"] | _composite._Mode,
 ]]
 
 @final

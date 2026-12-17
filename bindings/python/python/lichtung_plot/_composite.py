@@ -1,0 +1,132 @@
+"""Resolve composite panel options before any facet is acquired."""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, cast
+
+from ._native import _PanelRecipe
+from .data import DataSelector, PanelData, PanelDraw
+
+if TYPE_CHECKING:
+    from ._owners import Matrix, Plot, _Draw, _MatrixDiagonal
+
+_Fields: TypeAlias = tuple[tuple[str, str, object], ...]
+_Mode: TypeAlias = Literal["composite", "composite_regions"]
+
+
+class _Builder(Protocol):
+    def __call__(self, panel: PanelData, corner: bool) -> Matrix: ...
+    def field(self, name: str) -> int | None: ...
+    def recipe(self, panel: PanelData, name: str) -> _PanelRecipe: ...
+
+
+_Bind: TypeAlias = Callable[[_Builder], Callable[[PanelData], "Plot"]]
+
+
+def _field(builder: _Builder, panel: PanelData, name: str) -> DataSelector:
+    slot = builder.field(name)
+    return name if slot is None else panel.data_roles()[slot].reference
+
+
+def prepare(
+    constructor: Callable[..., Plot], options: Mapping[str, object] | None,
+) -> tuple[_Bind, _Fields, _Mode]:
+    from . import _owners
+
+    matrix = constructor is _owners.matrix
+    if options is not None and not isinstance(options, Mapping):
+        raise TypeError("draw_options requires a mapping or None")
+    kwargs = {} if options is None else dict(options.items())
+    if "data" in kwargs:
+        raise TypeError("draw_options cannot supply a second primary data source")
+    inspect.signature(constructor).bind_partial(**kwargs)
+    fields: list[tuple[str, str, object]] = []
+    if matrix:
+        if not isinstance(kwargs.get("numeric_only", False), bool):
+            raise TypeError("matrix numeric_only must be bool")
+        if kwargs.get("numeric_only", False):
+            raise TypeError("matrix numeric_only needs dynamic discovery; use explicit panel columns")
+        axes = [key for key in ("variables", "x_vars", "y_vars") if key in kwargs]
+        if axes not in (["variables"], ["x_vars", "y_vars"]):
+            raise TypeError("matrix requires variables or both x_vars and y_vars")
+        fields.extend(("variables", key, kwargs[key]) for key in axes)
+    else:
+        fields.extend(("numeric", key, kwargs[key]) for key in ("x", "y") if key in kwargs)
+    fields.extend(("category", key, kwargs[key]) for key in ("hue", "group")
+                  if kwargs.get(key) is not None)
+    corner = kwargs.get("corner", False)
+    if not isinstance(corner, bool):
+        raise TypeError("matrix corner must be bool")
+    names = ("diagonal", "lower", "upper", "off_diagonal") if matrix else ("joint", "top", "right")
+    regions = {name: _region(name, kwargs[name], fields) for name in names
+               if kwargs.get(name) is not None}
+    roles = {key for _, key, _ in fields}
+
+    def bind(build: _Builder) -> Callable[[PanelData], Plot]:
+        def projected(panel: PanelData) -> Plot:
+            hue = panel.category(_field(build, panel, "hue")) if "hue" in roles else None
+            group = panel.category(_field(build, panel, "group")) if "group" in roles else None
+            draws = {name: resolve(build, panel) for name, resolve in regions.items()}
+            if matrix:
+                plot = build(panel, corner)
+                if hue is not None:
+                    plot.hue(hue)
+                if group is not None:
+                    plot.group(group)
+                if draws:
+                    plot._owner.matrix_draws(tuple(
+                        (name, _owners._matrix_request(cast("_MatrixDiagonal", mark), None))
+                        for name, mark in draws.items()
+                    ))
+                return plot
+            return _owners.marginal(
+                x=panel.numeric(_field(build, panel, "x")) if "x" in roles else panel.x,
+                y=panel.numeric(_field(build, panel, "y")) if "y" in roles else panel.y,
+                hue=hue, group=group, joint=cast("_Draw | None", draws.get("joint")),
+                top=cast("_Draw | None", draws.get("top")),
+                right=cast("_Draw | None", draws.get("right")),
+            )
+        return projected
+
+    return bind, tuple(fields), "composite_regions" if regions else "composite"
+
+
+def _region(
+    name: str, draw: object, fields: list[tuple[str, str, object]],
+) -> Callable[[_Builder, PanelData], object]:
+    from . import _owners
+
+    if draw is _owners.matrix or draw is _owners.marginal:
+        raise TypeError(f"{name} requires a single scientific region")
+    if isinstance(draw, _owners.Plot):
+        snapshot = draw.copy()
+        return lambda _, __: snapshot
+    if isinstance(draw, PanelDraw) and isinstance(draw._draw, _PanelRecipe):
+        fields.append(("recipe", name, draw._draw))
+        return lambda builder, panel: PanelDraw(builder.recipe(panel, name), ())
+    if not isinstance(draw, PanelDraw) or not draw._fields:
+        return lambda _, __: draw
+    # Capture selected side inputs on the outer observation domain. The
+    # regional declaration then projects the facet's original slots again.
+    aliases = tuple((kind, key, f"{name}.{key}") for kind, key, _ in draw._fields)
+    fields.extend((kind, f"{name}.{key}", value) for kind, key, value in draw._fields)
+    factory = draw._draw
+
+    def selected(builder: _Builder, panel: PanelData) -> PanelDraw:
+        def read(kind: str, alias: str) -> object:
+            field = _field(builder, panel, alias)
+            if kind == "numeric":
+                return panel.numeric(field)
+            if kind == "category":
+                return panel.category(field)
+            if kind == "boolean":
+                return panel.boolean(field)
+            return panel.id(field)
+
+        return PanelDraw(factory, tuple(
+            (kind, key, read(kind, alias)) for kind, key, alias in aliases
+        ))
+
+    return selected

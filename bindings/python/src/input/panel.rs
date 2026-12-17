@@ -1,6 +1,8 @@
 //! Internal mother-table capture bridge for Python panel bindings.
 
+mod composite;
 mod recipe;
+pub(crate) use composite::Composite;
 
 use std::collections::{HashMap, HashSet};
 
@@ -35,6 +37,7 @@ pub(crate) fn capture(
     columns: &Bound<'_, PyTuple>,
     fields: &Bound<'_, PyAny>,
     draw: Option<&mut PanelDraw>,
+    composite: &mut Composite,
 ) -> PyResult<Captured> {
     let source = Source::new(data)?;
     source.verify()?;
@@ -50,7 +53,15 @@ pub(crate) fn capture(
         &mut roots,
         &mut aliases,
     )?;
-    let inputs = capture_fields(Some(&source), fields, draw, None, &mut roots, &mut aliases)?;
+    let inputs = capture_fields(
+        Some(&source),
+        fields,
+        draw,
+        composite,
+        None,
+        &mut roots,
+        &mut aliases,
+    )?;
     source.verify()?;
     Ok(Captured {
         roots,
@@ -65,6 +76,7 @@ pub(crate) fn fields(
     base: &InputRoots,
     fields: &Bound<'_, PyAny>,
     draw: Option<&mut PanelDraw>,
+    composite: &mut Composite,
     parent: Option<&PanelInputs>,
 ) -> PyResult<(InputRoots, PanelInputs)> {
     let py = fields.py();
@@ -87,6 +99,7 @@ pub(crate) fn fields(
         source.as_ref(),
         fields,
         draw,
+        composite,
         parent,
         &mut staged,
         &mut Vec::new(),
@@ -303,6 +316,7 @@ fn capture_fields(
     source: Option<&Source<'_>>,
     fields: &Bound<'_, PyAny>,
     draw: Option<&mut PanelDraw>,
+    composite: &mut Composite,
     parent: Option<&PanelInputs>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
@@ -332,6 +346,29 @@ fn capture_fields(
     for (index, entry) in entries.iter().enumerate() {
         let (kind, alias, selector) = parse_field(&entry, index, &mut seen)?;
         let role = format!("panel field {alias:?}");
+        if composite.active() {
+            if let Some(source) = source {
+                if composite.capture(
+                    source,
+                    &selector,
+                    &kind,
+                    &alias,
+                    &mut inputs,
+                    parent,
+                    roots,
+                    aliases,
+                )? {
+                    continue;
+                }
+            } else if kind == "recipe" {
+                composite.role_recipe(&alias, &selector)?;
+                continue;
+            } else if kind == "variables" {
+                return Err(crate::data_error(format!(
+                    "{alias} requires a source table"
+                )));
+            }
+        }
         let (selector, repeat) = match field_scope(selector, wide, &kind, &role)? {
             FieldScope::Columns(v) => {
                 inputs = inputs

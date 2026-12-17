@@ -1,0 +1,241 @@
+//! Bind a composite to its outer observation domain. Each ordered Matrix
+//! axis and regional DATA recipe refers to slots in the same projection.
+use std::collections::HashMap;
+
+use lichtung_plot::{
+    data::{BindingSelector, PanelData, PanelDraw, PanelInputs},
+    recipe::BindingValueType as Type,
+    NumericValues, Plot,
+};
+use pyo3::{exceptions::PyTypeError, prelude::*};
+
+use super::{
+    binding::{Selected, Source},
+    copies, recipe,
+    recipe::Column,
+    InputRoots,
+};
+
+struct Field {
+    alias: String,
+    kind: Type,
+    position: usize,
+}
+
+struct Region {
+    draw: PanelDraw,
+    fields: Vec<Field>,
+}
+
+#[pyclass(frozen, skip_from_py_object)]
+#[derive(Default)]
+pub(crate) struct Composite {
+    active: bool,
+    positions: HashMap<BindingSelector, Vec<(Type, usize)>>,
+    fields: HashMap<String, usize>,
+    x: Vec<usize>,
+    y: Vec<usize>,
+    regions: HashMap<String, Region>,
+}
+
+impl Composite {
+    pub(crate) fn new(mode: &str) -> Self {
+        Self {
+            active: matches!(mode, "composite" | "composite_regions"),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        self.active
+    }
+
+    pub(crate) fn position(&self, name: &str) -> Option<usize> {
+        self.fields.get(name).copied()
+    }
+
+    pub(super) fn role_recipe(&mut self, name: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        let draw = value
+            .cast::<crate::recipe::PyPanelRecipe>()?
+            .get()
+            .draw
+            .clone();
+        self.regions.insert(
+            name.to_owned(),
+            Region {
+                draw,
+                fields: Vec::new(),
+            },
+        );
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one declaration in the current panel capture"
+    )]
+    pub(super) fn capture(
+        &mut self,
+        source: &Source<'_>,
+        value: &Bound<'_, PyAny>,
+        kind: &str,
+        name: &str,
+        inputs: &mut PanelInputs,
+        parent: Option<&PanelInputs>,
+        roots: &mut InputRoots,
+        aliases: &mut Vec<(String, String)>,
+    ) -> PyResult<bool> {
+        let offset = parent.map_or(0, |p| p.field_sources().count());
+        let repeat = copies(parent.and_then(PanelInputs::wide_source));
+        let mut bind = |column: Column, roots: &mut InputRoots| -> PyResult<usize> {
+            let selector = &column.selected.selector;
+            let slots = self.positions.entry(selector.clone()).or_default();
+            if let Some((_, slot)) = slots.iter().find(|(ty, _)| *ty == column.kind) {
+                return Ok(*slot);
+            }
+            let existing = recipe::existing(parent, roots, selector, column.kind, name)?;
+            let position = if let Some(position) = existing {
+                position
+            } else {
+                let position = offset + inputs.field_sources().count();
+                *inputs = column.capture(
+                    value.py(),
+                    std::mem::take(inputs),
+                    source,
+                    roots,
+                    aliases,
+                    repeat,
+                )?;
+                position
+            };
+            slots.push((column.kind, position));
+            Ok(position)
+        };
+        if kind == "recipe" {
+            let recipe = value.cast::<crate::recipe::PyPanelRecipe>()?.get();
+            let (draw, columns) = recipe::plan(source, &recipe.draw, None, roots)?;
+            let mut fields = Vec::new();
+            for mut column in columns {
+                column.role = format!("{name}.{}", column.role);
+                fields.push(Field {
+                    alias: column.role.clone(),
+                    kind: column.kind,
+                    position: bind(column, roots)?,
+                });
+            }
+            self.regions
+                .insert(name.to_owned(), Region { draw, fields });
+            return Ok(true);
+        }
+        if kind != "variables" {
+            let ty = match kind {
+                "numeric" => Type::Numeric,
+                "category" => Type::Category,
+                _ => return Ok(false),
+            };
+            let Some(selected) = source.resolve(value)? else {
+                return Ok(false);
+            };
+            let position = bind(
+                Column {
+                    selected,
+                    kind: ty,
+                    temporal: false,
+                    role: name.to_owned(),
+                },
+                roots,
+            )?;
+            self.fields.insert(name.to_owned(), position);
+            return Ok(true);
+        }
+        let selected = source
+            .resolve(value)?
+            .filter(|s| s.collection)
+            .ok_or_else(|| {
+                PyTypeError::new_err(format!(
+                    "matrix {name} requires an ordered column collection"
+                ))
+            })?;
+        let axis = if name == "y_vars" {
+            &mut self.y
+        } else {
+            &mut self.x
+        };
+        for (slot, index) in selected.indices.into_iter().enumerate() {
+            let selector = match &selected.selector {
+                BindingSelector::Keys(keys) => BindingSelector::Key(keys[slot].clone()),
+                BindingSelector::Indices(indices) => BindingSelector::Index(indices[slot]),
+                _ => {
+                    return Err(PyTypeError::new_err(format!(
+                        "matrix {name} requires explicit keys or indices in a panel projection"
+                    )))
+                }
+            };
+            axis.push(bind(
+                Column {
+                    selected: Selected::column(index, selector),
+                    kind: Type::Numeric,
+                    temporal: false,
+                    role: format!("{name}[{slot}]"),
+                },
+                roots,
+            )?);
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn region(&self, data: &PanelData, name: &str) -> lichtung_plot::Result<PanelDraw> {
+        let region = self.regions.get(name).ok_or_else(|| {
+            lichtung_plot::Error::Data(format!("missing projected region {name}").into())
+        })?;
+        // The compact recipe selects from the end, after the regional
+        // positions. Attach only its own requested fields, in that order.
+        let mut inputs = PanelInputs::observations(data.len());
+        for field in &region.fields {
+            let role = data
+                .data_roles()
+                .nth(field.position)
+                .ok_or_else(|| {
+                    lichtung_plot::Error::Data("missing projected regional field".into())
+                })?
+                .reference();
+            let alias = field.alias.as_str();
+            inputs = match field.kind {
+                Type::Numeric => inputs.numeric(alias, data.numeric(role)?)?,
+                Type::Category => inputs.category(alias, data.category(role)?)?,
+                Type::Key => inputs.axis(alias, data.values(role)?.axis()?)?,
+                Type::RecordId => inputs.id(alias, data.id(role)?)?,
+                Type::Boolean => inputs.boolean(alias, data.boolean(role)?)?,
+                _ => {
+                    return Err(lichtung_plot::Error::Data(
+                        "unsupported regional field".into(),
+                    ))
+                }
+            };
+        }
+        inputs.attach_to(region.draw.clone())
+    }
+
+    pub(crate) fn matrix(&self, data: &PanelData, corner: bool) -> lichtung_plot::Result<Plot> {
+        let fields: Vec<_> = data.data_roles().collect();
+        let values = |indices: &[usize]| -> lichtung_plot::Result<Vec<NumericValues>> {
+            indices
+                .iter()
+                .map(|&i| {
+                    let field = fields.get(i).ok_or_else(|| {
+                        lichtung_plot::Error::Data("missing projected Matrix variable".into())
+                    })?;
+                    let v = data.numeric(field.reference())?;
+                    let name = v.name().to_owned();
+                    Ok(v.with_field_key(data.key(field.reference())?, name))
+                })
+                .collect()
+        };
+        let plot = if self.y.is_empty() {
+            Plot::matrix(values(&self.x)?)
+        } else {
+            Plot::matrix_pairs(values(&self.x)?, values(&self.y)?)
+        };
+        Ok(plot.corner(corner).erase())
+    }
+}

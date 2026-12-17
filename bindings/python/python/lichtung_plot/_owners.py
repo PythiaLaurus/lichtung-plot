@@ -71,6 +71,7 @@ from .style import (
     Stroke,
 )
 from ._panel_options import prepare as _prepare_panel_options
+from . import _composite
 from .scales import Alpha, AlphaValues, ColorChannel, ScaleChannel
 from ._native import (
     AxisInterval,
@@ -3239,7 +3240,7 @@ class Marginal(
 
 
 _Draw: TypeAlias = PanelDraw | Plot | Callable[..., Plot]
-_DrawMode: TypeAlias = Literal["function", "constructor", "plot"]
+_DrawMode: TypeAlias = Literal["function", "constructor", "plot"] | _composite._Mode
 _MatrixMark: TypeAlias = _Draw | Literal["blank"]
 _MatrixDiagonal: TypeAlias = _MatrixMark | Literal["pair"]
 
@@ -4986,7 +4987,7 @@ class Canvas(_Elements):
 
 def _draw_parts(
     draw: _Draw, options: Mapping[str, object] | None,
-) -> tuple[Callable[[PanelData], Plot] | _native._PanelRecipe | Plot,
+) -> tuple[Callable[[PanelData], Plot] | _native._PanelRecipe | Plot | _composite._Bind,
            tuple[tuple[str, str, object], ...], _DrawMode]:
     if type(draw) is PanelDraw:
         if options is not None:
@@ -4996,6 +4997,8 @@ def _draw_parts(
         if options is not None:
             raise TypeError("draw_options requires a direct native constructor")
         return draw, (), "plot"
+    if draw is matrix or draw is marginal:
+        return _composite.prepare(draw, options)
     prepared = _prepare_panel_options(draw, options)
     if isinstance(prepared, Plot):
         return prepared, (), "plot"

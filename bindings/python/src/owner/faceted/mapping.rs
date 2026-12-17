@@ -462,6 +462,7 @@ pub(in crate::owner) struct Declaration<'py> {
     fields: Bound<'py, PyAny>,
     recipe: Option<PanelDraw>,
     mode: DrawMode,
+    composite: input::panel::Composite,
 }
 
 pub(in crate::owner) struct BoundDraw {
@@ -484,6 +485,36 @@ impl BoundDraw {
     }
 }
 
+#[pymethods]
+impl input::panel::Composite {
+    fn field(&self, name: &str) -> Option<usize> {
+        self.position(name)
+    }
+
+    fn recipe(
+        &self,
+        panel: &values::data::PyPanelData,
+        name: &str,
+    ) -> PyResult<crate::recipe::PyPanelRecipe> {
+        let draw = self
+            .region(&panel.native, name)
+            .map_err(crate::native_error)?;
+        Ok(crate::recipe::PyPanelRecipe { draw })
+    }
+
+    fn __call__(
+        &self,
+        panel: &values::data::PyPanelData,
+        corner: bool,
+        py: Python<'_>,
+    ) -> PyResult<Py<PyAny>> {
+        let plot = self
+            .matrix(&panel.native, corner)
+            .map_err(crate::native_error)?;
+        super::restore_panel(py, plot, PlotRoots::default(), input::InputRoots::default())
+    }
+}
+
 impl<'py> Declaration<'py> {
     pub(in crate::owner) fn resolve(request: &Bound<'py, PyAny>) -> PyResult<Self> {
         let (callable, fields, mode) =
@@ -494,10 +525,13 @@ impl<'py> Declaration<'py> {
             .cast::<crate::recipe::PyPanelRecipe>()
             .ok()
             .map(|recipe| recipe.get().draw.clone());
+        let composite = input::panel::Composite::new(&mode);
         let mode = match mode.as_str() {
             "function" if recipe.is_some() => DrawMode::Recipe,
-            "function" => DrawMode::Function,
-            "constructor" => DrawMode::Constructor,
+            // A host with regional rules is a live draw until those rules
+            // have a Full Plot codec. Never capture its default marks instead.
+            "function" | "composite_regions" => DrawMode::Function,
+            "constructor" | "composite" => DrawMode::Constructor,
             "plot" => DrawMode::Plot,
             _ => return Err(PyValueError::new_err("invalid panel draw request")),
         };
@@ -506,6 +540,7 @@ impl<'py> Declaration<'py> {
             fields,
             recipe,
             mode,
+            composite,
         })
     }
 
@@ -514,8 +549,18 @@ impl<'py> Declaration<'py> {
         roots: &input::InputRoots,
         parent: &PanelInputs,
     ) -> PyResult<(input::InputRoots, BoundDraw)> {
-        let (roots, inputs) =
-            input::panel::fields(roots, &self.fields, self.recipe.as_mut(), Some(parent))?;
+        if self.composite.active() {
+            return Err(PyValueError::new_err(
+                "a regional draw requires a single scientific area",
+            ));
+        }
+        let (roots, inputs) = input::panel::fields(
+            roots,
+            &self.fields,
+            self.recipe.as_mut(),
+            &mut self.composite,
+            Some(parent),
+        )?;
         Ok((roots, self.bind(inputs, Some(parent), false)?))
     }
 
@@ -542,11 +587,22 @@ impl<'py> Declaration<'py> {
                 plot: Some(FacetedPanelRoots { roots, inputs }),
             });
         }
+        let callable = if self.composite.active() {
+            if overlay {
+                return Err(PyValueError::new_err(
+                    "a composite is not a single overlay layer",
+                ));
+            }
+            self.callable
+                .call1((Py::new(self.callable.py(), self.composite)?,))?
+        } else {
+            self.callable
+        };
         let (draw, pin) = match self.mode {
             DrawMode::Recipe => (self.recipe.expect("resolved recipe"), None),
-            DrawMode::Constructor => (constructor_draw(&self.callable, &inputs, parent)?, None),
+            DrawMode::Constructor => (constructor_draw(&callable, &inputs, parent)?, None),
             DrawMode::Function => {
-                let (draw, pin) = callbacks::panel_function(&self.callable, overlay)?;
+                let (draw, pin) = callbacks::panel_function(&callable, overlay)?;
                 (draw, Some(pin))
             }
             DrawMode::Plot => unreachable!("independent plot handled above"),
@@ -625,7 +681,14 @@ pub(super) fn create(
         rows,
         columns,
         inputs,
-    } = input::panel::capture(data, rows, columns, &decl.fields, decl.recipe.as_mut())?;
+    } = input::panel::capture(
+        data,
+        rows,
+        columns,
+        &decl.fields,
+        decl.recipe.as_mut(),
+        &mut decl.composite,
+    )?;
     let draw = decl.bind(inputs, None, false)?;
     generate(py, roots, theme, draw, move |draw| {
         build(rows, columns, PanelInputs::observations(len), draw)
@@ -644,6 +707,7 @@ pub(in crate::owner) fn from_rows(
         roots,
         &decl.fields,
         decl.recipe.as_mut(),
+        &mut decl.composite,
         Some(projection.inputs()),
     )?;
     let draw = decl.bind(inputs, Some(projection.inputs()), false)?;
@@ -727,8 +791,13 @@ fn prepare_draw(
     overlay: bool,
 ) -> PyResult<BoundDraw> {
     let mut decl = Declaration::resolve(request)?;
-    let (roots, inputs) =
-        input::panel::fields(&mapping.inputs, &decl.fields, decl.recipe.as_mut(), parent)?;
+    let (roots, inputs) = input::panel::fields(
+        &mapping.inputs,
+        &decl.fields,
+        decl.recipe.as_mut(),
+        &mut decl.composite,
+        parent,
+    )?;
     mapping.inputs = roots;
     decl.bind(inputs, parent, overlay)
 }

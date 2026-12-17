@@ -250,6 +250,46 @@ def test_existing_split_keeps_axis_snapshots_when_selecting_an_extra_field():
     assert tuple(mapped.data(DataRole.Y)) == (2., 8.)
 
 
+def test_matrix_axes_share_original_keys_across_full_table_replacement():
+    from lichtung_plot.data import PanelRole
+
+    table = pd.DataFrame({"g": ["a", "b", "a"], 7: [1., 2., 3.], "7": [4., 5., 6.],
+                          "v": [7., 8., 9.], "unused": [object()] * 3})
+    options = dict(x_vars=lp.cols[7, "7"], y_vars=lp.cols["7", "v"], corner=True)
+    recipe = lp.matrix(table, **options).get_recipe()
+    explicit = PanelDraw.recipe(recipe, bind={"data": PanelRole.DATA})
+    changed = table[["v", "7", "g", 7]].assign(g=["b", "a", "a"], v=[11., 12., 13.])
+    for draw, kwargs in ((lp.matrix, options), (explicit, None)):
+        root = lp.facet_map(table, row="g", draw=draw, draw_options=kwargs)
+        panel = root.get_recipe().build({"data": changed}).get_panel(PanelPath.root().facet("a"))
+        grid = panel.data(DataRole.VARIABLES).value
+        assert grid.is_corner and [v.key for v in grid.x_variables] == [7, "7"]
+        assert [v.key for v in grid.y_variables] == ["7", "v"]
+        assert tuple(grid.y_variables[1].values) == (12., 13.)
+
+
+def test_marginal_subtotal_projects_regional_recipe_fields_and_parent_ids():
+    from lichtung_plot.data import PanelRole
+    from lichtung_plot.layout import MarginalRegion
+
+    table = pd.DataFrame(dict(g=["a", "b", "a"], x=[1., 2., 3.], y=[4., 5., 6.],
+                              v=[7., 8., 9.], rid=[10, 20, 30]))
+    recipe = lp.line(table, x="x", y="v").get_recipe()
+    joint = PanelDraw.recipe(recipe, bind={"data": PanelRole.DATA})
+    split = lp.scatter(table, x="x", y="y").facet_row("g")
+    root = split.map_facets(lp.marginal, draw_options={"joint": joint})
+    table["v"] = -1.
+    root.source_rows("rid").facet_margins(over=["g"])
+    for level, expected, ids in (
+        ("a", (7., 9.), (10, 30)),
+        (FacetMargin.total(), (7., 8., 9.), (10, 20, 30)),
+    ):
+        host = root.get_panel(PanelPath.root().facet(level))
+        child = host.get_panel(PanelPath.root().marginal(MarginalRegion.JOINT))
+        values = child.data(DataRole.Y)
+        assert tuple(values) == expected and values.source_rows == ids
+
+
 def test_wide_split_separates_row_fields_from_unique_cell_ids():
     from lichtung_plot.data import Wide
 

@@ -96,14 +96,12 @@ def prepare(
 ) -> tuple[_Callback, _Fields] | Plot | None:
     from . import _owners
 
-    name = next((key for key in (*_FIELDS, "matrix", "marginal")
+    name = next((key for key in _FIELDS
                  if draw is getattr(_owners, key)), None)
     if name is None:
         if draw_options is not None:
             raise TypeError("draw_options requires a direct native constructor")
         return None
-    if name not in _FIELDS:
-        raise _fail(name, "a projected panel requires one scientific region")
     construct = cast("Callable[..., Plot]", draw)
     if draw_options is None:
         options: dict[str, object] = {}
