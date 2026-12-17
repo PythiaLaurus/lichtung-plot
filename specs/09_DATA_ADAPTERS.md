@@ -137,7 +137,7 @@ from lengths or a similar upstream plotting signature.
 | Raincloud | category, value-or-values | Samples/columns; geometry binds complete flat summary/density/point columns. |
 | Regression | x, y | Existing native OLS and RegressionBand policy. |
 | Marginal | x, y | Native composed views and restrictions. |
-| Matrix | variables / selected columns | Scatter-matrix columns; explicit numeric discovery, no generic facets. |
+| Matrix | variables / selected x and y columns | Ordered square columns or rectangular `pairs_from_data(source, x_columns, y_columns)`; explicit numeric discovery for the square; `corner(bool)`; no generic facets. |
 | Beeswarm | category, value, color | Constructor-owned numeric color. |
 | Waterfall | category, delta, base | Literal base and original ordered deltas. |
 
@@ -488,6 +488,32 @@ Duplicate nonempty display names retain native collision validation, not merging
 or silent renaming. Generated field identities avoid source-name collisions and
 do not introduce reserved selector strings. Later setters replace native roles;
 the adapter never restores a replaced group/hue/series implicitly.
+
+Matrix `from_data(source, columns)` and `numeric_from_data(source)` keep the
+ordered square contract: at least two variables, plus explicit numeric discovery
+in source order. Both adapters also provide
+`Matrix::pairs_from_data(source, x_columns, y_columns)` for the ordered
+rectangular Matrix. Each axis is an ordered nonempty selection unique by
+original key; a 1×1 rectangle is valid while the square still requires at least
+two variables. A key shared across axes is one variable: it is captured once and
+the same native `NumericValues` (values, validity, field key, source capture and
+slots) is reused on both axes. Inconsistent bindings with the same key remain a
+native binding conflict rather than becoming a diagonal by name. The Variables
+directory lists X variables followed by previously unseen Y variables, and
+each variable retains its declaring axis selection metadata and slot mapping
+`row * selected_width + column`; original slots, present/null validity,
+reversed/strided ndarray views, unselected fields and source-bound lifetimes
+follow the other wide bindings. Explicit selections and numeric-only discovery
+retain their `BindingSelector`; unused columns are not materialized, while `..`
+includes unsupported fields and fails as above. Empty or duplicate axis
+selections, missing/out-of-range selectors and unsupported selected dtypes fail
+at binding. `corner(bool)` forwards the native positional topology without
+changing either axis order or key. `column_labels` addresses the unique
+variables in X-then-new-Y order, and `matrix_tick_format` /
+`NumericTarget::matrix_tick` address an original key on either axis (including a
+shared key). `into_parts`/`from_parts` retain those keys and authored labels;
+`data(DataRole::Variables)` exposes the native `VariableValues` directory, both
+axis lists and corner state.
 
 Ordinary hue/group/series/facet and observation-alpha bindings are row-scoped and
 repeat by origin after expansion. Python uses `data.Wide.cells(values)` for
