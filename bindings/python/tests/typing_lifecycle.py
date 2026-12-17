@@ -14,7 +14,7 @@ from lichtung_plot.coordinates import (
 )
 from lichtung_plot.data import Duration, LocalTimestamp, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
-from lichtung_plot.elements import DrawnElement, ElementRef, Geometry2D, MultiPolygon, Path2D, PathText, PlotTextAnnotation, Polygon
+from lichtung_plot.elements import DrawnElement, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
 from lichtung_plot.guides import (
     GuideHit, Legend, LegendAnchor, LegendContent, LegendEdit, LegendEntry, LegendGroup,
@@ -759,6 +759,14 @@ def owner_contract(destination: str) -> None:
     assert_type(compose(output, asset, at=point, x_axis=content_axis, y_axis="y"), Composite)
     plan = CompositionPlan(output, [Placement(asset, slot=(0, 1), x_axis="x", y_axis="y")])
     assert_type(plan.then([Placement(asset, at=point, x_axis=content_axis, y_axis="y")]), CompositionPlan)
+    frame = plan.render_for_picking(cancel=CancelToken())
+    assert_type(frame, PickFrame)
+    assert_type(frame.elements, tuple[PickedElement, ...])
+    assert_type(frame.elements[0].placement_index, int | None)
+    assert_type(frame.hit_test(0.0, 0.0), tuple[Hit, ...])
+    assert_type(frame.hit_test(0.0, 0.0)[0].placement_index, int | None)
+    frame.elements[0].placement_index = 1  # type: ignore[misc]
+    frame.hit_test(0.0, 0.0)[0].placement_index = 1  # type: ignore[misc]
     composite = compose(output, asset=plot, at=point)
     assert_type(composite, Composite)
     assert_type(composite.output, Output)
