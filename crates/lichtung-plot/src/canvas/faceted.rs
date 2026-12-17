@@ -16,6 +16,8 @@ use crate::{
     },
     kind::Marker,
     layout::{FacetCell, FacetKey, FacetScales, PanelPath},
+    operation::OperationOptions,
+    output::PngOptions,
     Error, Output, Plot, Result, Theme,
 };
 
@@ -488,29 +490,132 @@ impl Faceted {
     pub fn preflight(&self) -> Result<()> {
         self.canvas.preflight()
     }
+
+    /// Validate this configuration without publishing it using this call's operation options.
+    pub fn preflight_with_operation(&self, operation: &OperationOptions) -> Result<()> {
+        self.canvas.preflight_with_operation(operation)
+    }
+
     /// Measure the native panel tree and decorations.
     pub fn layout_report(&self) -> Result<crate::layout::LayoutReport> {
         self.canvas.layout_report()
     }
+
+    /// Measure the native panel tree and decorations using this call's operation options.
+    pub fn layout_report_with_operation(
+        &self,
+        operation: &OperationOptions,
+    ) -> Result<crate::layout::LayoutReport> {
+        self.canvas.layout_report_with_operation(operation)
+    }
+
     /// Prepare and freeze this composite.
     pub fn render(&self) -> Result<Output> {
         self.canvas.render()
     }
+
+    /// Prepare and freeze this composite using this call's operation options.
+    pub fn render_with_operation(&self, operation: &OperationOptions) -> Result<Output> {
+        self.canvas.render_with_operation(operation)
+    }
+
     /// Prepare output and its picking index together.
     pub fn render_for_picking(&self) -> Result<PickFrame> {
         self.canvas.render_for_picking()
     }
+
+    /// Prepare output and its picking index together using this call's operation options.
+    pub fn render_for_picking_with_operation(
+        &self,
+        operation: &OperationOptions,
+    ) -> Result<PickFrame> {
+        self.canvas.render_for_picking_with_operation(operation)
+    }
+
     /// Freeze the output with its scientific results.
     pub fn render_with_results(&self) -> Result<crate::stats::RenderWithResults> {
         self.canvas.render_with_results()
     }
+
+    /// Freeze the output with its scientific results using this call's operation options.
+    pub fn render_with_results_with_operation(
+        &self,
+        operation: &OperationOptions,
+    ) -> Result<crate::stats::RenderWithResults> {
+        self.canvas.render_with_results_with_operation(operation)
+    }
+
     /// Publish the composed SVG.
     pub fn svg(&self, path: impl AsRef<Path>) -> Result<Output> {
         self.canvas.svg(path)
     }
+
+    /// Publish the composed SVG using this call's operation options.
+    pub fn svg_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        operation: &OperationOptions,
+    ) -> Result<Output> {
+        self.canvas.svg_with_operation(path, operation)
+    }
+
+    /// Publish SVG with selectable text.
+    pub fn svg_preserve_text(&self, path: impl AsRef<Path>) -> Result<Output> {
+        self.canvas.svg_preserve_text(path)
+    }
+
+    /// Publish SVG with selectable text using this call's operation options.
+    pub fn svg_preserve_text_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        operation: &OperationOptions,
+    ) -> Result<Output> {
+        self.canvas
+            .svg_preserve_text_with_operation(path, operation)
+    }
+
     /// Publish the composed PNG.
     pub fn png(&self, path: impl AsRef<Path>) -> Result<Output> {
         self.canvas.png(path)
+    }
+
+    /// Publish the composed PNG using this call's operation options.
+    pub fn png_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        operation: &OperationOptions,
+    ) -> Result<Output> {
+        self.canvas.png_with_operation(path, operation)
+    }
+
+    /// Publish a source-sized PNG preview.
+    pub fn png_preview(&self, path: impl AsRef<Path>) -> Result<Output> {
+        self.canvas.png_preview(path)
+    }
+
+    /// Publish a source-sized PNG preview using this call's operation options.
+    pub fn png_preview_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        operation: &OperationOptions,
+    ) -> Result<Output> {
+        self.canvas.png_preview_with_operation(path, operation)
+    }
+
+    /// Publish PNG with explicit device options.
+    pub fn png_with_options(&self, path: impl AsRef<Path>, options: PngOptions) -> Result<Output> {
+        self.canvas.png_with_options(path, options)
+    }
+
+    /// Publish PNG with explicit device options using this call's operation options.
+    pub fn png_with_options_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: PngOptions,
+        operation: &OperationOptions,
+    ) -> Result<Output> {
+        self.canvas
+            .png_with_options_with_operation(path, options, operation)
     }
 
     /// Resolve declarations in the mounted tree.

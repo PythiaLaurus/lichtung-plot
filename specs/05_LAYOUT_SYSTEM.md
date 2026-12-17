@@ -58,6 +58,9 @@ facet cell, never the physical grid coordinate. Mounts prefix the path and
 supply real ancestor identity and theme inheritance. `get_panel` snapshots
 the actual family as `Plot<kind::Any>`; `replace_panel` retires only that
 occurrence. Neither operation prepares the source or changes frozen output.
+Preflight, layout, rendering (including picking and scientific results) and
+publication accept the same per-call operation options as Canvas. Cancellation
+does not consume or change the configuration; a later call can retry.
 
 The composite's resolved theme supplies the facet gaps and strip typography,
 padding and clearance. Each occupied slot measures a strip above the child's
