@@ -2651,8 +2651,9 @@ projection dependencies, not sibling layers, insets or plot decorations.
 Data roles refer to the actual mounted root. Original source rows remain
 selectable for edits, picking, drawn fragments and text measurements.
 Replacing a direct root requires the same declaration type and preserves
-the panel address and existing attachment name, even if the incoming
-declaration has another name. The replacement supplies its own bindings
+the panel address and existing attachment name. An anonymous root stays
+anonymous even when the incoming declaration has a name. The replacement
+supplies its own bindings
 and receives fresh identities for the root and every descendant.
 Full, Style and Layout recipes reject direct declarations without a
 portable representation; Full scope can retain an unchanged explicit

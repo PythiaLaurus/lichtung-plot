@@ -1938,6 +1938,11 @@ fn direct_root_replacement_keeps_the_mount_name_not_the_donor_name() -> lichtung
         NumericValues::new("y", [4., 5.]),
     );
     let primary = scatter.read_element(&scatter.element_ref(LayerSlot::Primary)?)?;
+    let anonymous = Canvas::grid(1, 1)?.panel(0, 0, &primary)?;
+    let original = anonymous.element_ref(ElementQuery::root())?;
+    let replaced = anonymous.replace_element(&original, page.read_element(&fresh)?)?;
+    let current = replaced.element_ref(ElementQuery::root())?;
+    assert_eq!(replaced.element_info(&current)?.name(), None);
     let page = page.replace_element(&fresh, primary)?;
     let scientific = page.element_ref("samples")?;
     assert_eq!(scientific.layer_slot(), None);

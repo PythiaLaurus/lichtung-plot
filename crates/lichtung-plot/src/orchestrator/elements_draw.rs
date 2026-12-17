@@ -604,7 +604,7 @@ impl AuthoredElementsSnapshot {
                         parent_theme,
                     );
                 }
-                let mut owned = crate::canvas::panel_host(snapshot, None)?;
+                let mut owned = crate::canvas::panel_host(snapshot)?;
                 if let Some(theme) = parent_theme {
                     owned.payload_mut().default_theme = Some(Arc::new(theme.clone()));
                 }
