@@ -44,7 +44,7 @@ impl BaseBlueprint {
         if let Some(native) = source.get("native").and_then(Item::as_bool) {
             if !native || source.len() != 1 || !native_root {
                 return Err(invalid(
-                    "base.native=true requires the actual declared native Plot or Canvas root",
+                    "base.native=true requires the actual declared native Plot, Canvas or Faceted root",
                 ));
             }
             return Ok(Some(Self::NativeRoot));
@@ -313,9 +313,15 @@ impl CompositionPlan {
         let mut context = Capture::new();
         let mut fields = InlineTable::new();
         let mut base = InlineTable::new();
-        context.owner("base", |context| {
-            capture_content(&self.base, &mut base, context, "base")
-        })?;
+        if let super::Source::Faceted(root) = &self.base.0 {
+            // Keep the editable root and the plan on the same binding graph.
+            fields.insert("faceted", root.capture_recipe(&mut context)?);
+            base.insert("native", true.into());
+        } else {
+            context.owner("base", |context| {
+                capture_content(&self.base, &mut base, context, "base")
+            })?;
+        }
         fields.insert("base", base.into());
         if let [step] = self.steps.as_slice() {
             fields.insert(

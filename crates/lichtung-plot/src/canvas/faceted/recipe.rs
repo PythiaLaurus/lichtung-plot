@@ -6,12 +6,15 @@ use std::{collections::HashSet, path::Path};
 
 use toml_edit::{InlineTable, Item, Value};
 
-use super::{FacetLayout, Faceted, PanelEdits};
+use super::{
+    order::{Order, Side},
+    FacetLayout, Faceted, PanelEdits,
+};
 use crate::{
     builder::{recipe::Blueprint as PlotBlueprint, PlotDescription},
     data::source::collect_source,
     elements::ViewTarget,
-    layout::{FacetCell, FacetScales, RootRequest},
+    layout::{FacetCell, FacetKey, FacetScales, RootRequest},
     operation::{self, OperationOptions},
     recipe::{
         capture::Capture,
@@ -73,9 +76,18 @@ const PANEL: &[grammar::Field] = &[
         )
     }),
 ];
+fn order_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::with(
+        grammar::array(ctx.reference::<FacetKey>()),
+        serde_json::json!({"minItems":1}),
+    )
+}
+
 const FIELDS: &[grammar::Field] = &[
     grammar::custom("scope", false, |_| grammar::literal("full")),
     grammar::mandatory::<FacetLayout>("layout"),
+    grammar::custom("row_order", false, order_schema),
+    grammar::custom("column_order", false, order_schema),
     grammar::optional::<FacetScales>("scales"),
     grammar::optional::<RootRequest>("size"),
     grammar::optional::<Theme>("theme"),
@@ -100,6 +112,8 @@ struct Panel {
 
 pub(crate) struct Blueprint {
     layout: FacetLayout,
+    rows: Option<Order>,
+    columns: Option<Order>,
     scales: FacetScales,
     size: RootRequest,
     theme: Option<Theme>,
@@ -161,8 +175,23 @@ impl Blueprint {
         if panels.is_empty() {
             return Err(invalid("faceted.panels requires at least one plot"));
         }
+        let order = |name: &str, side| {
+            fields
+                .get(name)
+                .map(|item| {
+                    Order::resolve(
+                        layout,
+                        side,
+                        panels.iter().map(|panel| &panel.cell),
+                        array_items(item)?.map(|key| FacetKey::decode(key, None)),
+                    )
+                })
+                .transpose()
+        };
         Ok(Self {
             layout,
+            rows: order("row_order", Side::Row)?,
+            columns: order("column_order", Side::Column)?,
             panels,
             scales: field(fields, "scales", Some(FacetScales::Fixed))?,
             size: field(fields, "size", Some(RootRequest::Natural))?,
@@ -201,7 +230,7 @@ impl Blueprint {
         if self.scales != root.scales {
             root = root.facet_scales(self.scales)?;
         }
-        Ok(root)
+        root.apply_orders(self.rows, self.columns)
     }
 }
 
@@ -262,13 +291,20 @@ impl PanelEdits {
 }
 
 impl Faceted {
-    fn capture(&self) -> Result<Recipe> {
+    pub(crate) fn capture_recipe(&self, context: &mut Capture) -> Result<Value> {
         let positions = self.positions();
         positions.validate_targets()?;
         self.canvas.root_size.validate()?;
-        let mut context = Capture::new();
         let mut fields = InlineTable::new();
         fields.insert("layout", self.layout.encode());
+        for (name, keys) in [
+            ("row_order", &self.row_order),
+            ("column_order", &self.column_order),
+        ] {
+            if let Some(keys) = keys {
+                fields.insert(name, keys.encode());
+            }
+        }
         fields.insert("scales", self.scales.encode());
         fields.insert("size", self.canvas.root_size.encode());
         if let Some(theme) = self.get_theme() {
@@ -302,7 +338,13 @@ impl Faceted {
             panels.push(Value::from(panel));
         }
         fields.insert("panels", panels.into());
-        Recipe::from_capture("faceted", fields.into(), context)
+        Ok(fields.into())
+    }
+
+    fn capture(&self) -> Result<Recipe> {
+        let mut context = Capture::new();
+        let value = self.capture_recipe(&mut context)?;
+        Recipe::from_capture("faceted", value, context)
     }
 
     /// Capture the full ordered declaration and each plot's input requirements.

@@ -539,6 +539,9 @@ impl Canvas {
         reason = "style capture retains grid panels, headers, prose, guides and reserved-slot placement requests in one ordered declaration"
     )]
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
+        if self.placements.facets.is_some() {
+            return Err(invalid("Faceted style recipes are unsupported"));
+        }
         if !self.placements.is_grid() || self.placements.has_layout_free_panels() {
             return Err(invalid(
                 "Canvas style recipes do not support Canvas::free() or free LayoutRect panels",

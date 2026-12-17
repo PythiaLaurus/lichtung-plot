@@ -1382,6 +1382,14 @@ stores each occupied `facet` (the common `FacetCell` grammar) and its full
 cell. The native constructor checks shape and uniqueness, recovers each
 dimension's first-occurrence order and leaves missing intersections empty.
 
+Optional `row_order` and `column_order` arrays retain explicit display
+requests independently of `panels`. Each entry uses the same side grammar
+as a crossed cell: e.g. `{key=["N","all"]}` is a single tuple,
+`{nested=[{key="N"},{total=true}]}` is a nested side. The reader checks
+the exact permutations against the declarations before resolving inputs.
+Ordering never renumbers binding names, role paths or parent targets, even
+on recapture. See `05_LAYOUT_SYSTEM.md` for applicable sides and wrapping.
+
 Each Plot owns its input modes, theme slots and editable declarations.
 The path `faceted.panels[i].plot.input.xy.y`, for example, selects that
 occurrence's Y role. Unrelated sources are disambiguated by acquisition
@@ -1750,7 +1758,7 @@ Applications may compose captured native callbacks normally, but an
 effective program cannot be exported as a portable declaration.
 
 Independent plan recipes distinguish the explicit base from its placement
-list. A mixed document may select its own native Plot or Canvas as the
+list. A mixed document may select its own native Plot, Canvas or Faceted root as the
 base (`base.native = true`), or declare a different native, image or frozen
 source. `build` still constructs the editable native root. An independent
 composition restores its actual `RecipeDocument::Composition` through
@@ -1759,6 +1767,16 @@ document. A standalone Placement can likewise be extracted or written.
 The placement-list accessor adopts the base only if a placement depends
 on it. Multi-step plans keep separate ordered placement lists and
 expansion policies rather than flattening their clipping semantics.
+
+A `Faceted` base, whether supplied directly or through `RecipeFigure`,
+is captured as the full `[faceted]` root and `[base] native = true`.
+The base and placements share one binding graph. Recapturing a rebuilt
+plan preserves the acquisition roles, typed panel paths, display requests
+and parent edits. A Faceted declaration cannot be embedded as recipe
+placement content, a native content binding or a Style. Using this base
+as a frozen scene supplier (`drawn` or `text_outline` with `source="base"`)
+is rejected before input resolution; ordinary keyed placement targets and
+picking still address the live base.
 
 All parts undergo structural declaration validation. Full checking
 consumes actual native and composition dependencies together. It does

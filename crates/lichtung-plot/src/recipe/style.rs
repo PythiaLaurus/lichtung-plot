@@ -153,6 +153,8 @@ impl Recipe {
                 ))
             } else if let Some(canvas) = document.get("canvas") {
                 Ok(("canvas", crate::canvas::style::project(canvas, None, true)?))
+            } else if document.contains_key("faceted") {
+                Err(invalid("Faceted style recipes are unsupported"))
             } else {
                 Err(invalid("recipe has no native Plot or Canvas style root"))
             }

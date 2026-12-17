@@ -15,6 +15,18 @@ fn faceted(figure: RecipeFigure) -> Faceted {
     root
 }
 
+fn binding_roles(recipe: &Recipe) -> Vec<(String, String)> {
+    recipe
+        .bindings()
+        .iter()
+        .flat_map(|b| {
+            b.requirements()
+                .iter()
+                .map(|req| (b.name().to_owned(), req.role().to_owned()))
+        })
+        .collect()
+}
+
 fn inputs(recipe: &Recipe, second: &[f64]) -> Result<Bindings<'static>> {
     let mut bindings = Bindings::new();
     for info in recipe.bindings() {
@@ -293,6 +305,192 @@ fn invalid_ownership_and_nonportable_children_cannot_silently_publish() -> Resul
     assert_eq!(
         replaced.elements(ElementQuery::root().panel(site))?.len(),
         1
+    );
+    Ok(())
+}
+
+#[test]
+fn sparse_display_orders_leave_recipe_roles_and_parent_notes_on_acquisition_keys() -> Result<()> {
+    let plot = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [1., 2.]));
+    let path = PanelPath::root().facet(("N", 1));
+    let source = Plot::facet_series(
+        [(("S", 2), &plot), (("N", 1), &plot), (("S", 3), &plot)],
+        FacetLayout::grid(),
+    )?
+    .size(1560, 810)
+    .text_annotation(
+        PlotTextAnnotation::new(DataAreaCorner::TopRight, "initial")?.facet(("N", 1)),
+    )?;
+    let layer = source.elements(ElementQuery::root().panel(path.clone()))?[1].clone();
+    let leaf = source.element_ref(ElementQuery::children(&layer))?;
+    let source = source.edit_elements([leaf.clone()], [ElementEdit::text("north")])?;
+    let original = binding_roles(&source.get_recipe()?);
+    let reordered = source
+        .column_order([3, 2, 1])?
+        .row_order(["N", "S"])?
+        .column_order([1, 3, 2])?;
+    assert_eq!(
+        reordered.element_properties(&leaf)?.text()?,
+        Some(Text::new("north"))
+    );
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("sparse.toml");
+    let memory = reordered.recipe(&file)?;
+    for recipe in [memory, Recipe::read(&file)?] {
+        assert_eq!(binding_roles(&recipe), original);
+        let root = faceted(recipe.build_with(&inputs(&recipe, &[8., 11.])?)?);
+        assert_eq!(
+            root.get_panel(&path)?.data(DataRole::Y)?.numeric()?.get(1),
+            Some(Some(11.))
+        );
+        assert_eq!(
+            root.get_panel(&path)?.elements(ElementQuery::root())?.len(),
+            1
+        );
+        let report = root.layout_report()?;
+        assert_eq!(
+            report
+                .grid_cells()
+                .iter()
+                .map(|cell| (cell.row(), cell.column()))
+                .collect::<Vec<_>>(),
+            [(0, 0), (1, 1), (1, 2)]
+        );
+        assert!(root.get_panel(&PanelPath::root().facet(("N", 2))).is_err());
+        let again = dir.path().join("again.toml");
+        assert_eq!(binding_roles(&root.recipe(&again)?), original);
+        let toml = std::fs::read_to_string(again)?
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap();
+        assert_eq!(toml["faceted"]["row_order"][0].as_str(), Some("N"));
+        assert_eq!(toml["faceted"]["column_order"][1].as_integer(), Some(3));
+        let next = root.replace_panel(&path, &plot)?;
+        let layer = next.elements(ElementQuery::root().panel(path.clone()))?[1].clone();
+        let note = next.element_ref(ElementQuery::children(&layer))?;
+        assert_eq!(
+            next.element_properties(&note)?.text()?,
+            Some(Text::new("north"))
+        );
+    }
+    let mut doc = std::fs::read_to_string(&file)?
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    doc["faceted"]["column_order"][1] = toml_edit::value(1);
+    std::fs::write(&file, doc.to_string())?;
+    let err = Recipe::read(file).err().unwrap().to_string();
+    assert!(
+        err.contains("column_order") && err.contains("duplicate"),
+        "{err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn native_composition_recaptures_the_ordered_base_and_picks_rebound_points() -> Result<()> {
+    use lichtung_plot::{
+        composition::{CompositionPlan, Placement},
+        layout::{Anchor, PlacePoint, RectRef},
+    };
+    let child = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [1., 2.]));
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("plan.toml");
+    for (root, first, other, sparse) in [
+        (
+            Plot::facet_series([("N", &child), ("S", &child)], FacetLayout::column())?
+                .column_order(["S", "N"])?,
+            PanelPath::root().facet("S"),
+            PanelPath::root().facet("N"),
+            false,
+        ),
+        (
+            Plot::facet_series(
+                [(("N", "all"), &child), (("S", "b"), &child)],
+                FacetLayout::grid(),
+            )?
+            .row_order(["S", "N"])?
+            .column_order(["b", "all"])?,
+            PanelPath::root().facet(("S", "b")),
+            PanelPath::root().facet(("N", "all")),
+            true,
+        ),
+    ] {
+        let root = root.size(1040, 720).facet_scales(FacetScales::Free)?;
+        let original = root.get_recipe()?;
+        let plan = CompositionPlan::new(&RecipeFigure::Faceted(root), [])?;
+        plan.recipe(&file)?;
+        let recipe = Recipe::read(&file)?;
+        assert_eq!(binding_roles(&recipe), binding_roles(&original));
+        let values = inputs(&recipe, &[30., 40.])?;
+        recipe.check_with(&values)?;
+        let editable = faceted(recipe.build_with(&values)?);
+        assert_eq!(
+            editable
+                .get_panel(&first)?
+                .data(DataRole::Y)?
+                .numeric()?
+                .get(1),
+            Some(Some(40.))
+        );
+        let plan = recipe.composition_with(&values)?;
+        let check_point = |plan: &CompositionPlan, y| -> Result<()> {
+            let frame = plan.render_for_picking()?;
+            let point = frame.project_in(&first, (2., y))?.unwrap();
+            let neighbor = frame.project_in(&other, (2., 2.))?.unwrap();
+            assert!(point.0 < neighbor.0);
+            if sparse {
+                assert!(point.1 < neighbor.1);
+            }
+            assert!(frame
+                .hit_test(point)?
+                .iter()
+                .any(|hit| hit.element().is_some_and(|mark| mark.panel() == &first)));
+            Ok(())
+        };
+        check_point(&plan, 40.)?;
+        let label = Placement::at(
+            Text::new("local"),
+            PlacePoint::on(RectRef::plot_area(first.clone()), Anchor::Center),
+        )?;
+        let again = plan.then([label])?.get_recipe()?;
+        assert_eq!(binding_roles(&again), binding_roles(&original));
+        let next = again.composition_with(&inputs(&again, &[70., 80.])?)?;
+        check_point(&next, 80.)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn faceted_recipe_content_fails_explicitly_outside_the_native_base() -> Result<()> {
+    use lichtung_plot::{
+        composition::{CompositionPlan, Placement},
+        recipe::PlotRecipeScope,
+    };
+    let plot = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [1., 2.]));
+    let root = Plot::facet_series([(("N", 1), &plot), (("S", 2), &plot)], FacetLayout::grid())?;
+    let item = Placement::at(&RecipeFigure::Faceted(root.clone()), (0., 0.))?;
+    let err = item.get_recipe().unwrap_err().to_string();
+    assert!(err.contains("Faceted"), "{err}");
+    assert!(plot
+        .component(item)?
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .is_err());
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("source.toml");
+    let recipe = CompositionPlan::new(&root, [])?.recipe(&file)?;
+    assert!(recipe.style().unwrap_err().to_string().contains("Faceted"));
+    let mut doc = std::fs::read_to_string(&file)?
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    doc["placements"] = toml_edit::value(
+        r#"[{drawn={source="base",selector={name="ink"}},at=[0,0]}]"#
+            .parse::<toml_edit::Value>()
+            .unwrap(),
+    );
+    std::fs::write(&file, doc.to_string())?;
+    let err = Recipe::read(&file).unwrap_err().to_string();
+    assert!(
+        err.contains("Faceted") && err.contains("drawn.source"),
+        "{err}"
     );
     Ok(())
 }

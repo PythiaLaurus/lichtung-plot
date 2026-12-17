@@ -72,6 +72,20 @@ Facet layout reports list only occupied coordinates; ordinary Canvas grids
 still report empty and covered cells. Duplicate cells and shape errors fail on acquisition,
 before scientific preparation, text measurement or numeric callbacks.
 
+`Faceted::row_order(keys)` (Row or Grid) and `column_order(keys)` (Column,
+Wrap or Grid) each require a complete permutation of the distinct original
+`FacetKey` levels for that side. Wrap orders all keys before folding. Grid
+orders are independent and never materialize absent crosses. Wrong sides,
+unknown, duplicate or missing keys and storage failures reject the request
+before scientific preparation. The default remains first occurrence.
+
+Changing display order moves occupied footprints and physical traversal
+together. It preserves acquisition ordinals, root and placement identities,
+typed paths, existing element and data references, and all child and parent
+requests. Shared axes still include all occupied members. Earlier snapshots
+and frozen outputs retain their order. Replacement retires only the replaced
+occurrence.
+
 The resulting `Faceted` is a scientific root and a mountable Canvas subtree.
 It uses Canvas grid allocation, but the occurrence step is always the original
 facet cell, never the physical grid coordinate. Mounts prefix the path and

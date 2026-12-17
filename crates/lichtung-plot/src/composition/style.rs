@@ -129,32 +129,34 @@ impl SourceAppearance {
     }
 
     fn capture(source: &Source, fields: &mut InlineTable) -> Result<()> {
-        let (name, value) =
-            match source {
-                Source::Guide(_) => return Err(crate::recipe::codec::invalid(
+        let (name, value) = match source {
+            Source::Guide(_) => {
+                return Err(crate::recipe::codec::invalid(
                     "Legend/LegendGroup/LegendEntry/LegendSymbol placement styles are unsupported",
-                )),
-                Source::Plot(plot) => ("plot", plot.capture_style(false)?),
-                Source::Canvas(canvas) => ("canvas", canvas.capture_style(false)?),
-                Source::Text(text) => ("text", TextPanelStyle::capture(text)?),
-                Source::Fixed(source) => (
-                    if source.is_frozen() {
-                        "frozen"
-                    } else {
-                        "asset"
-                    },
-                    InlineTable::new().into(),
-                ),
-                Source::Drawn(_) => ("frozen", InlineTable::new().into()),
-                Source::Element(_) | Source::Panel(_) | Source::Local(_) | Source::DrawnRef(_) => {
-                    ("native", InlineTable::new().into())
-                }
-                Source::Axis(_) => {
-                    return Err(invalid(
-                        "standalone Axis and Ticks placement recipes are unsupported",
-                    ));
-                }
-            };
+                ))
+            }
+            Source::Plot(plot) => ("plot", plot.capture_style(false)?),
+            Source::Canvas(canvas) => ("canvas", canvas.capture_style(false)?),
+            Source::Faceted(_) => return Err(invalid("Faceted placement styles are unsupported")),
+            Source::Text(text) => ("text", TextPanelStyle::capture(text)?),
+            Source::Fixed(source) => (
+                if source.is_frozen() {
+                    "frozen"
+                } else {
+                    "asset"
+                },
+                InlineTable::new().into(),
+            ),
+            Source::Drawn(_) => ("frozen", InlineTable::new().into()),
+            Source::Element(_) | Source::Panel(_) | Source::Local(_) | Source::DrawnRef(_) => {
+                ("native", InlineTable::new().into())
+            }
+            Source::Axis(_) => {
+                return Err(invalid(
+                    "standalone Axis and Ticks placement recipes are unsupported",
+                ));
+            }
+        };
         fields.insert(name, value);
         Ok(())
     }

@@ -522,6 +522,11 @@ pub(crate) fn capture_content(
                 plot.capture_recipe(context, &format!("{path}.plot"))?,
             );
         }
+        Source::Faceted(_) => {
+            return Err(invalid(format!(
+                "{path}: Faceted recipes require a native composition base, not embedded content"
+            )))
+        }
         Source::Canvas(canvas) => {
             fields.insert(
                 "canvas",
@@ -580,6 +585,7 @@ impl CompositionSource {
         match &self.0 {
             Source::Plot(plot) => crate::orchestrator::layout_report(RootSource::Plot(plot)),
             Source::Canvas(canvas) => canvas.layout_report_inner(),
+            Source::Faceted(root) => root.canvas.layout_report_inner(),
             Source::Text(text) => super::text::layout_report(text, None),
             Source::Guide(guide) => super::guide::layout_report(guide, None),
             Source::Fixed(_)
@@ -596,6 +602,11 @@ impl CompositionSource {
         let mut context = Capture::new();
         let (root, value) = match &self.0 {
             Source::Text(text) => return text.validate_recipe_text(),
+            Source::Faceted(_) => {
+                return Err(invalid(
+                    "Faceted recipes require a native composition base, not a content binding",
+                ))
+            }
             Source::Plot(plot) => ("plot", plot.capture_recipe(&mut context, "plot")?),
             Source::Canvas(canvas) => (
                 "canvas",
@@ -914,6 +925,13 @@ pub(crate) fn read_placement(
     Ok(options)
 }
 
+fn check_canvas(canvas: &crate::Canvas, parent: Option<&crate::Theme>) -> Result<()> {
+    if let Some(theme) = parent.filter(|_| canvas.get_theme().is_none()) {
+        return canvas.clone().theme(theme.clone()).check_recipe_science();
+    }
+    canvas.check_recipe_science()
+}
+
 impl CompositionSource {
     pub(crate) fn check_recipe_science(&self, parent: Option<&crate::Theme>) -> Result<()> {
         match &self.0 {
@@ -924,13 +942,8 @@ impl CompositionSource {
                 }
                 crate::recipe::figure::check_plot(&plot)
             }
-            Source::Canvas(canvas) => {
-                let mut canvas = (**canvas).clone();
-                if let Some(theme) = parent.filter(|_| canvas.get_theme().is_none()) {
-                    canvas = canvas.theme(theme.clone());
-                }
-                canvas.check_recipe_science()
-            }
+            Source::Canvas(canvas) => check_canvas(canvas, parent),
+            Source::Faceted(root) => check_canvas(&root.canvas, parent),
             Source::Axis(axis) => {
                 if axis.is_borrowed() {
                     return Err(invalid(

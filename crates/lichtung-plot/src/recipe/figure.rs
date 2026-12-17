@@ -193,7 +193,7 @@ macro_rules! families {
                 match figure{
                     $(RecipeFigure::$family(plot)=>Ok(plot.into()),)+
                     RecipeFigure::Canvas(canvas)=>Ok(canvas.into()),
-                    RecipeFigure::Faceted(root)=>Ok((&root.canvas).into()),
+                    RecipeFigure::Faceted(root)=>Ok(root.into()),
                     RecipeFigure::Theme(_)=>Err(no_figure()),
                 }
             }

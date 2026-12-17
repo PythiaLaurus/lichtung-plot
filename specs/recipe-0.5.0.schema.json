@@ -8188,6 +8188,17 @@
     "Faceted": {
       "additionalProperties": false,
       "properties": {
+        "column_order": {
+          "allOf": [
+            {
+              "minItems": 1
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/FacetKey"
+          },
+          "type": "array"
+        },
         "default_theme": {
           "$ref": "#/$defs/Theme"
         },
@@ -8229,6 +8240,17 @@
               "plot"
             ],
             "type": "object"
+          },
+          "type": "array"
+        },
+        "row_order": {
+          "allOf": [
+            {
+              "minItems": 1
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/FacetKey"
           },
           "type": "array"
         },

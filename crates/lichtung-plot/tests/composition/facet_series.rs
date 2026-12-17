@@ -204,3 +204,139 @@ fn replacing_a_drawing_primary_after_a_guide_keeps_it_on_the_child() -> Result<(
     assert_eq!(cleared.elements(roots)?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn moving_b_first_preserves_live_owners_and_retains_only_its_guide() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisOptions, AxisRef},
+        data::DataRole,
+        elements::{ElementEdit, ElementRole, GuideSpec},
+        Theme,
+    };
+    let line = Plot::line(N::new("Hz", [0., 100.]), N::new("mW", [1., 2.]));
+    let scatter = Plot::scatter(N::new("Hz", [30., 60.]), N::new("mW", [2., 4.]))
+        .source_rows(SourceRows::new([7, 908])?);
+    let a = PanelPath::root().facet("A");
+    let b = PanelPath::root().facet("B");
+    let root = Plot::facet_series(
+        [("A", line.clone().erase()), ("B", scatter.erase())],
+        FacetLayout::column(),
+    )?
+    .size(1220, 490)
+    .axis_in(a.clone(), AxisRef::X, AxisOptions::new().limits(0., 100.)?)?
+    .theme_in(b.clone(), Theme::science())?
+    .guide(GuideSpec::vertical(50.).facet("B"));
+    let original_a = root.element_ref(ElementQuery::root().panel(a.clone()))?;
+    let layers = root.elements(ElementQuery::root().panel(b.clone()))?;
+    let guide = root.element_ref(ElementQuery::children(&layers[1]))?;
+    let y = root
+        .data_roles_in(&b)?
+        .into_iter()
+        .find(|r| r.role() == Some(DataRole::Y))
+        .unwrap();
+    let root = root.edit_elements([guide.clone()], [ElementEdit::line_width(3.5)?])?;
+    let before = root.render_for_picking()?;
+    let old = before.project_in(&b, (60., 4.))?.unwrap();
+    let moved = root.clone().column_order(["B", "A"])?;
+    assert_eq!(moved.data(y.reference())?.numeric()?.get(1), Some(Some(4.)));
+    assert_eq!(moved.element_properties(&guide)?.line_width()?, Some(3.5));
+    assert_eq!(
+        moved.elements(ElementQuery::root().panel(b.clone()))?,
+        layers
+    );
+    let frame = moved.render_for_picking()?;
+    let now = frame.project_in(&b, (60., 4.))?.unwrap();
+    assert!(now.0 < frame.project_in(&a, (60., 1.))?.unwrap().0);
+    assert!(old.0 > now.0);
+    assert_eq!(before.project_in(&b, (60., 4.))?, Some(old));
+    assert_eq!(
+        frame.hit_test(now)?[0].source_rows().unwrap().as_slice(),
+        [908]
+    );
+    let first = frame.output().layout_report()?.grid_cells()[0].allocated();
+    assert!(frame.project_in(&b, (5., 2.))?.unwrap().0 >= first.left());
+    let replaced = moved.replace_panel(&b, line)?;
+    replaced.element_info(&original_a)?;
+    assert!(replaced.element_info(&layers[0]).is_err());
+    assert!(replaced.data(y.reference()).is_err());
+    assert_eq!(replaced.get_panel(&b)?.get_theme(), Some(&Theme::science()));
+    let guide_layer = &replaced.elements(ElementQuery::root().panel(b))?[1];
+    let fresh = replaced.element_ref(ElementQuery::children(guide_layer))?;
+    assert_eq!(
+        replaced.element_properties(&fresh)?.line_width()?,
+        Some(3.5)
+    );
+    let nested = Canvas::grid(1, 1)?
+        .panel(0, 0, &replaced)?
+        .size(1320, 580)
+        .render_for_picking()?;
+    let mut marks = nested
+        .elements()
+        .iter()
+        .filter(|m| m.role() == ElementRole::ReferenceLine);
+    assert_eq!(
+        marks.next().unwrap().panel(),
+        &PanelPath::from((0, 0)).facet("B")
+    );
+    assert!(marks.next().is_none());
+    Ok(())
+}
+
+#[test]
+fn order_requires_one_complete_permutation_before_scientific_preparation() -> Result<()> {
+    use lichtung_plot::layout::{FacetKey, FacetMargin};
+    let plot = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [3., 4.])).x_tick_format(
+        NumericFormat::default().value_function(|_| panic!("order must not prepare")),
+    );
+    let keys = [
+        FacetKey::raw(true),
+        FacetKey::raw(1),
+        FacetMargin::total(),
+        FacetKey::raw(("N", "all")),
+        FacetKey::nested([FacetKey::raw("N"), FacetMargin::total()])?,
+    ];
+    let series = |layout| {
+        Plot::facet_series(
+            keys.iter().cloned().map(|k| (FacetCell::single(k), &plot)),
+            layout,
+        )
+    };
+    let root = series(FacetLayout::wrap(2)?)?;
+    assert!(root.clone().row_order(keys.clone()).is_err());
+    assert!(root
+        .clone()
+        .column_order(keys[..4].iter().cloned())
+        .is_err());
+    assert!(root.clone().column_order(["unknown"]).is_err());
+    assert!(root.clone().column_order([1, 1]).is_err());
+    assert!(root
+        .clone()
+        .column_order(std::iter::repeat_n(1, usize::MAX))
+        .is_err());
+    assert!(series(FacetLayout::row())?
+        .column_order(keys.clone())
+        .is_err());
+    assert!(series(FacetLayout::column())?
+        .row_order(keys.clone())
+        .is_err());
+    for moved in [
+        root.column_order(keys.iter().rev().cloned())?,
+        series(FacetLayout::row())?.row_order(keys.iter().rev().cloned())?,
+    ] {
+        let roles = moved.data_roles()?;
+        let paths = roles
+            .iter()
+            .filter(|r| r.role() == Some(lichtung_plot::data::DataRole::X))
+            .map(|r| r.reference().owner().unwrap().panel().clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            paths,
+            keys.iter()
+                .rev()
+                .cloned()
+                .map(|key| PanelPath::root().facet(FacetCell::single(key)))
+                .collect::<Vec<_>>()
+        );
+    }
+    Ok(())
+}

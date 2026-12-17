@@ -1,5 +1,6 @@
 //! Independently owned scientific plots mounted at exact facet addresses.
 
+mod order;
 pub(crate) mod recipe;
 
 use std::{collections::HashMap, num::NonZeroUsize, path::Path, sync::Arc};
@@ -92,6 +93,8 @@ pub struct Faceted {
     pub(crate) canvas: Canvas,
     layout: FacetLayout,
     scales: FacetScales,
+    row_order: Option<Arc<Vec<FacetKey>>>,
+    column_order: Option<Arc<Vec<FacetKey>>>,
 }
 
 /// The layout solver uses physical slots. Only occupied slots are addressable.
@@ -101,7 +104,7 @@ pub(super) struct FacetPositions {
     pub(super) cells: Vec<Arc<super::strip::FacetSlot>>,
     // Acquisition ordinal -> occupied slot. Sparse row-major order alone
     // cannot reconstruct the order of first encounters along each axis.
-    authored: Vec<usize>,
+    pub(super) authored: Vec<usize>,
     guide_error: Option<String>,
     pub(super) edits: HashMap<usize, PanelEdits>,
 }
@@ -318,6 +321,8 @@ impl Plot {
             canvas,
             layout,
             scales: FacetScales::Fixed,
+            row_order: None,
+            column_order: None,
         }
         .facet_scales(FacetScales::Fixed)
     }

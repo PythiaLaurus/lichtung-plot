@@ -397,7 +397,9 @@ impl Blueprint {
                         panel.path
                     )))
                 }
-                DeclaredContent::Canvas(_) => return Err(unsupported_nested_canvas(&panel.path)),
+                DeclaredContent::Canvas(_) | DeclaredContent::Faceted(_) => {
+                    return Err(unsupported_nested_canvas(&panel.path))
+                }
                 DeclaredContent::Guide(_) => {
                     return Err(invalid(format!(
                         "{}: Legend/LegendGroup/LegendEntry/LegendSymbol recipes are unsupported",
@@ -672,6 +674,11 @@ impl Canvas {
     }
 
     fn validate_recipe_canvas(&self, path: &str) -> Result<()> {
+        if self.placements.facets.is_some() {
+            return Err(invalid(format!(
+                "{path}: Faceted requires its own native recipe root"
+            )));
+        }
         if !self.placements.is_grid() || self.placements.has_layout_free_panels() {
             return Err(invalid(format!(
                 "{path}: Canvas::free() and free LayoutRect panels are not supported in recipes"
