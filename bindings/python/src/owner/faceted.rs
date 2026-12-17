@@ -1,13 +1,10 @@
 //! Independent heterogeneous faceted roots with per-panel Python GC roots.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 use lichtung_plot::{
     self as core,
-    layout::{FacetCell, FacetLayout, FacetScales, PanelPath},
+    layout::{FacetCell, FacetScales, PanelPath},
     operation::OperationOptions,
     Faceted, Plot, Theme,
 };
@@ -139,15 +136,32 @@ fn optional_theme(value: &Bound<'_, PyAny>) -> PyResult<Option<Theme>> {
     Ok(Some(value.extract::<PyRef<'_, PyTheme>>()?.native.clone()))
 }
 
-fn layout_matches(layout: &FacetLayout, cell: &FacetCell) -> bool {
-    matches!(
-        (layout, cell.grid_levels()),
-        (FacetLayout::Grid, Some(_))
-            | (
-                FacetLayout::Row | FacetLayout::Column | FacetLayout::Wrap(_),
-                None
-            )
-    )
+fn prepare_panel<'py>(
+    py: Python<'py>,
+    plot_class: &Bound<'py, PyAny>,
+    item: &Bound<'py, PyAny>,
+    roots: &mut HashMap<PanelPath, FacetedPanelRoots>,
+) -> PyResult<(FacetCell, Plot)> {
+    let (key, plot) = pair_parts(item)?;
+    let owner = plot_owner(plot_class, &plot)?;
+    let (native, plot_roots, inputs) = {
+        let owner = owner.try_borrow()?;
+        owner.faceted_snapshot(py)?
+    };
+    let cell = parse_facet_cell(&key)?;
+    roots
+        .try_reserve(1)
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    let path = PanelPath::root().facet(cell.clone());
+    roots.insert(
+        path,
+        FacetedPanelRoots {
+            roots: plot_roots,
+            inputs,
+        },
+    );
+    let erased = all_families!(erase_panel_plot, native.as_ref());
+    Ok((cell, erased))
 }
 
 impl PyFacetedOwner {
@@ -337,41 +351,38 @@ impl PyFacetedOwner {
         let layout = layout.extract::<PyRef<'_, PyFacetLayout>>()?.native;
         let owners = py.import("lichtung_plot._owners")?;
         let plot_class = owners.getattr("Plot")?;
-        let mut rows = Vec::new();
+        let mut source = panels.try_iter()?;
         let mut roots = HashMap::new();
-        let mut seen = HashSet::new();
-        for item in panels.try_iter()? {
-            let item = item?;
-            let (key, plot) = pair_parts(&item)?;
-            let owner = plot_owner(&plot_class, &plot)?;
-            let (native, plot_roots, inputs) = {
-                let owner = owner.try_borrow()?;
-                owner.faceted_snapshot(py)?
-            };
-            let cell = parse_facet_cell(&key)?;
-            if !layout_matches(&layout, &cell) {
-                return Err(crate::data_error(format!(
-                    "facet {cell:?} does not match {layout:?} layout"
-                )));
-            }
-            if !seen.insert(cell.clone()) {
-                return Err(crate::data_error(format!("duplicate facet {cell:?}")));
-            }
-            let erased = all_families!(erase_panel_plot, native.as_ref());
-            let path = PanelPath::root().facet(cell.clone());
-            roots.insert(
-                path,
-                FacetedPanelRoots {
-                    roots: plot_roots,
-                    inputs,
-                },
-            );
-            rows.push((cell, erased));
+        let mut failure: Option<PyErr> = None;
+        let mut finished = false;
+        let collected = {
+            let panels = std::iter::from_fn(|| {
+                if finished {
+                    return None;
+                }
+                let next = match source.next() {
+                    Some(Ok(item)) => prepare_panel(py, &plot_class, &item, &mut roots),
+                    Some(Err(error)) => Err(error),
+                    None => {
+                        finished = true;
+                        return None;
+                    }
+                };
+                match next {
+                    Ok(panel) => Some(panel),
+                    Err(error) => {
+                        failure = Some(error);
+                        finished = true;
+                        None
+                    }
+                }
+            });
+            Plot::facet_series(panels, layout)
+        };
+        if let Some(error) = failure {
+            return Err(error);
         }
-        if rows.is_empty() {
-            return Err(crate::data_error("facet_series requires at least one plot"));
-        }
-        let native = Plot::facet_series(rows, layout)
+        let native = collected
             .map_err(crate::native_error)?
             .default_theme(default_theme);
         Ok(Self {

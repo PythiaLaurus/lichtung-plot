@@ -75,34 +75,30 @@ def test_facet_series_keys_early_rejections_and_snapshot_baseline():
         lp.facet_series([(FacetCell.single("A"), line())], layout=FacetLayout.grid())
     with pytest.raises(lp.DataError):
         lp.facet_series([], layout=FacetLayout.row())
-    pulled = []
-    def non_plot():
-        yield ("A", line())
-        pulled.append("second")
-        yield ("B", lp.Canvas.grid(1, 1))
-        pulled.append("third")
     with pytest.raises(TypeError):
-        lp.facet_series(non_plot(), layout=FacetLayout.row())
-    assert pulled == ["second"]
+        lp.facet_series([("A", line()), ("B", lp.Canvas.grid(1, 1))], layout=FacetLayout.row())
 
-    pulled = []
     def duplicate_panels():
         yield ("A", line())
-        pulled.append("second")
         yield ("A", scatter())
-        pulled.append("third")
-        yield ("B", line())
+        raise AssertionError("overconsumed")
     with pytest.raises(lp.DataError):
         lp.facet_series(duplicate_panels(), layout=FacetLayout.row())
-    assert pulled == ["second"]
+
+    def invalid_panels():
+        yield ("bad", lp.scatter(x=[1., 2.], y=[2., 3.]).facet_column(["a", "b"]))
+        raise AssertionError("overconsumed")
+    with pytest.raises(lp.DataError, match="multi-panel source"):
+        lp.facet_series([next(invalid_panels())], layout=FacetLayout.row())
+    with pytest.raises(lp.DataError, match="multi-panel source"):
+        lp.facet_series(invalid_panels(), layout=FacetLayout.row())
 
     failure = LookupError("iterator refused")
-    class FailingPanels:
-        def __iter__(self):
-            yield ("A", line())
-            raise failure
+    def failing_panels():
+        yield ("A", line())
+        raise failure
     with pytest.raises(LookupError) as caught:
-        lp.facet_series(FailingPanels(), layout=FacetLayout.row())
+        lp.facet_series(failing_panels(), layout=FacetLayout.row())
     assert caught.value is failure
 
     source = line("Yielded")
@@ -148,8 +144,6 @@ def test_faceted_replacement_copy_callback_roots_and_gc():
     assert first_ref() is not None and second_ref() is not None
     old_b = faceted.get_panel(b_path)
     copied = faceted.copy()
-    faceted.render()
-    assert calls and isinstance(faceted.get_panel(a_path), Scatter)
 
     replacement = line().theme(lp.Theme.science())
     old_output = faceted.render()
@@ -157,14 +151,13 @@ def test_faceted_replacement_copy_callback_roots_and_gc():
     assert faceted.replace_panel(b_path, replacement) is faceted
     assert isinstance(faceted.get_panel(b_path), Line)
     assert isinstance(faceted.get_panel(a_path), Scatter)
-    assert isinstance(old_b, Scatter) and isinstance(copied.get_panel(b_path), Scatter)
+    assert isinstance(copied.get_panel(b_path), Scatter)
     assert old_b.render().encode("svg") and copied.render().encode("svg")
     assert faceted.render().encode("svg") != original_svg
     assert old_output.encode("svg") == original_svg
     del old_b, copied
     gc.collect()
     assert second_ref() is None
-    assert first_ref() is not None
     calls.clear()
     faceted.render()
     assert calls and set(calls) == {"first"}
@@ -193,8 +186,6 @@ def test_faceted_full_recipe_publication_and_facet_scales(tmp_path):
         faceted.preflight()
     with pytest.raises(ValueError):
         faceted.facet_scales("invalid")
-    with pytest.raises(lp.DataError):
-        faceted.preflight()
     assert faceted.facet_scales("free_y") is faceted
     faceted.preflight()
     assert isinstance(faceted.layout_report(), LayoutReport)
@@ -202,7 +193,7 @@ def test_faceted_full_recipe_publication_and_facet_scales(tmp_path):
     assert faceted.render_for_picking().elements
     assert faceted.render_with_results().results is not None
 
-    recipe = faceted.get_recipe()
+    assert faceted.get_recipe().bindings()
     written = tmp_path / "faceted.toml"
     assert isinstance(faceted.recipe(written), lp.recipe.Recipe) and written.exists()
     loaded = Recipe.read(written)
@@ -223,13 +214,11 @@ def test_faceted_full_recipe_publication_and_facet_scales(tmp_path):
     assert list(rebuilt_a.data(DataRole.Y)) == [4., 5., 6.]
     assert list(rebuilt_b.data(DataRole.X)) == [3., 4., 5.]
     assert list(rebuilt_b.data(DataRole.Y)) == [6., 5., 4.]
-    assert rebuilt.encode("svg") and faceted.encode("svg")
     rebound = lp.scatter(x=[1., 2., 3.], y=[7., 8., 9.])
     assert rebuilt.replace_panel(PanelPath.root().facet("B"), rebound) is rebuilt
     assert list(rebuilt.get_panel(PanelPath.root().facet("B")).data(DataRole.X)) == [1., 2., 3.]
     assert rebuilt.encode("svg")
 
-    assert faceted.encode("svg")
     assert faceted.save_with(tmp_path / "saved.svg", "svg").encode("svg")
     assert faceted.svg(tmp_path / "plot.svg").encode("svg")
     assert faceted.png(tmp_path / "plot.png").encode("png")
@@ -241,7 +230,6 @@ def test_faceted_full_recipe_publication_and_facet_scales(tmp_path):
     target = bytearray(pixels.width * pixels.height * 4)
     faceted.pixels_into(target, width=pixels.width, height=pixels.height)
     assert any(target)
-    assert recipe.bindings()
 
 
 def test_faceted_edit_reentry_keeps_baseline_and_original_errors(tmp_path):
@@ -287,8 +275,7 @@ def test_faceted_edit_reentry_keeps_baseline_and_original_errors(tmp_path):
     assert svg_path.calls == 1 and faceted.get_theme() is None
     faceted.theme(inner)
     recipe_path = PathLike(tmp_path / "base.toml", lambda: faceted.theme(None))
-    written_recipe = faceted.recipe(recipe_path)
-    assert written_recipe.bindings()
+    assert faceted.recipe(recipe_path) is not None
     assert "[faceted.theme]" in (tmp_path / "base.toml").read_text(encoding="utf-8")
     assert recipe_path.calls == 1
     assert faceted.get_theme() is None

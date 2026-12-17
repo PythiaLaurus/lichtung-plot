@@ -933,6 +933,11 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     layout = FacetLayout.wrap(columns=2)
     faceted = facet_series([("A", line), ("B", scatter)], layout=layout)
     assert_type(faceted, Faceted)
+    facet_series([(True, line), (FacetKey.raw(("N", "all")), scatter)], layout=layout)
+    facet_series([(FacetCell.single(("N", "all")), line)], layout=FacetLayout.column())
+    facet_series([(FacetCell.grid("R", "C"), scatter)], layout=FacetLayout.grid())
+    facet_series([(("R", "C"), line)], layout=FacetLayout.grid())
+    facet_series([(object(), line)], layout=layout)  # type: ignore[list-item]
     assert_type(faceted.copy(), Faceted)
     assert_type(faceted.size(800, 500), Faceted)
     assert_type(faceted.theme(Theme.publication()).theme(None), Faceted)
