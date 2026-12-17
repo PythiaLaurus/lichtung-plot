@@ -277,7 +277,8 @@ fn right_bin_has_physical_count_x_and_joint_y_after_rebinding_both_strips() -> c
     let right = PanelPath::root().marginal(MarginalRegion::Right);
     let joint = PanelPath::root().marginal(MarginalRegion::Joint);
     let q = frame.project_in(&right, (2.5, 2.))?.unwrap();
-    assert_eq!(q.1, frame.project_in(&joint, (12., 2.))?.unwrap().1);
+    let joint_y = frame.project_in(&joint, (12., 2.))?.unwrap().1;
+    assert_eq!(q.1.to_bits(), joint_y.to_bits());
     assert!(q.1 < frame.project_in(&right, (2.5, 3.))?.unwrap().1);
     assert!(frame.hit_test(q)?.iter().any(|hit| hit.panel() == &right
         && hit
