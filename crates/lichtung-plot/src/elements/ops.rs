@@ -1136,8 +1136,11 @@ fn element_at_path_mut<'a>(
     path: &[usize],
 ) -> Option<&'a mut Element> {
     let (&first, rest) = path.split_first()?;
-    let mut cur = layer.elements.get_mut(first)?;
-    for &idx in rest {
+    descendant_mut(layer.elements.get_mut(first)?, rest)
+}
+
+fn descendant_mut<'a>(mut cur: &'a mut Element, path: &[usize]) -> Option<&'a mut Element> {
+    for &idx in path {
         let ElementKind::Group { children } = &mut cur.kind else {
             return None;
         };
@@ -1350,6 +1353,23 @@ fn unknown_key_error(msg: impl Into<String>) -> Error {
     )
 }
 
+fn check_reference_owner(
+    root: &InstanceId,
+    ancestors: &AncestorChain,
+    placement: &InstanceId,
+    declaring_panel: &PanelPath,
+    reference: &ElementRef,
+) -> Result<()> {
+    if reference.root_id() != root
+        || reference.ancestors() != ancestors
+        || reference.placement_id() != placement
+        || reference.declaring_panel() != declaring_panel
+    {
+        return Err(stale_ref_error(reference));
+    }
+    Ok(())
+}
+
 /// Resolve a live `ElementRef` against `desc` (verifying root, ancestors, placement, parent, instance, role, side, declaring panel, and panel validity).
 pub(crate) fn resolve_ref(
     desc: &PlotDescription,
@@ -1359,13 +1379,7 @@ pub(crate) fn resolve_ref(
     declaring_panel: &PanelPath,
     reference: &ElementRef,
 ) -> Result<(ResolvedTarget, ElementRef)> {
-    if reference.root_id() != root
-        || reference.ancestors() != ancestors
-        || reference.placement_id() != placement
-        || reference.declaring_panel() != declaring_panel
-    {
-        return Err(stale_ref_error(reference));
-    }
+    check_reference_owner(root, ancestors, placement, declaring_panel, reference)?;
     let rel_steps = reference
         .panel()
         .steps()
@@ -1697,6 +1711,11 @@ pub(crate) fn query_elements(
                     .into(),
             ));
         }
+        if let Some(tree) =
+            local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, parent)?
+        {
+            return tree.query(query);
+        }
         let (target, _) = resolve_ref(desc, root, ancestors, placement, declaring_panel, parent)?;
         let child_panel = parent.panel();
         let scope = ElementScope {
@@ -1835,7 +1854,30 @@ pub(crate) fn query_elements(
     };
 
     candidates.retain(|(r, name)| query.matches(r, name.as_deref()));
-    Ok(candidates.into_iter().map(|(r, _)| r).collect())
+    let mut out = candidates.into_iter().map(|(r, _)| r).collect::<Vec<_>>();
+    if query.parent.is_none()
+        && query.slot.is_none()
+        && query.role != Some(ElementRole::Layer)
+        && panel == declaring_panel
+    {
+        let scope = crate::elements::ElementScope {
+            root,
+            ancestors,
+            placement,
+            declaring_panel,
+            active_panel: panel,
+        };
+        for rail in desc.element_components_spec() {
+            crate::operation::check()?;
+            let el = rail.declaration();
+            let reference = scope.element(rail.source.mount.clone(), None, el);
+            if query.matches(&reference, el.name.as_deref()) {
+                crate::layout::fit::reserve_growth(&mut out, 1, "Plot Element rail roots")?;
+                out.push(reference);
+            }
+        }
+    }
+    Ok(out)
 }
 
 impl ElementQuery {
@@ -2000,7 +2042,15 @@ pub(crate) fn element_own_properties(
     el: &Element,
     override_rec: Option<&LocalEditRecord>,
 ) -> ElementProperties {
-    let role = el.role();
+    ElementProperties {
+        label: format!("element role '{}'", el.role().as_str()),
+        supported: authored_fields(el),
+        ambiguous: HashMap::new(),
+        record: direct_record(el, override_rec),
+    }
+}
+
+fn direct_record(el: &Element, override_rec: Option<&LocalEditRecord>) -> LocalEditRecord {
     let mut rec = override_rec.cloned().unwrap_or_default();
     overlay_element_direct_fields(&mut rec, el);
     if matches!(
@@ -2011,12 +2061,7 @@ pub(crate) fn element_own_properties(
             rec.point_color = Some(ColorChannel::Fixed(*c));
         }
     }
-    ElementProperties {
-        label: format!("element role '{}'", role.as_str()),
-        supported: authored_fields(el),
-        ambiguous: HashMap::new(),
-        record: rec,
-    }
+    rec
 }
 
 fn primary_child_record(
@@ -2546,7 +2591,7 @@ fn authored_root_properties(
 
 pub(crate) fn layer_properties(layer: &Layer) -> ElementProperties {
     match &layer.declaration {
-        LayerDeclaration::Primary(desc) => {
+        LayerDeclaration::Primary(desc, _) => {
             primary_root_properties(desc, layer.reference.placement_id())
         }
         LayerDeclaration::Points(snapshot) => {
@@ -2592,7 +2637,7 @@ fn repeated_groups(
     Some(polyline::groups(path.layer, Some(path.leaf)))
 }
 
-fn validate_selection(
+pub(crate) fn validate_selection(
     desc: &PlotDescription,
     placement: &InstanceId,
     target: &ResolvedTarget,
@@ -2794,6 +2839,11 @@ pub(crate) fn element_info(
     declaring_panel: &PanelPath,
     reference: &ElementRef,
 ) -> Result<ElementInfo> {
+    if let Some(tree) =
+        local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
+    {
+        return Ok(tree.resolve(reference)?.info(reference));
+    }
     let (target, canonical) =
         resolve_ref(desc, root, ancestors, placement, declaring_panel, reference)?;
     validate_selection(desc, placement, &target, reference)?;
@@ -3454,6 +3504,11 @@ pub(crate) fn element_properties(
     declaring_panel: &PanelPath,
     reference: &ElementRef,
 ) -> Result<ElementProperties> {
+    if let Some(tree) =
+        local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
+    {
+        return Ok(tree.resolve(reference)?.properties(reference));
+    }
     let (target, _) = resolve_ref(desc, root, ancestors, placement, declaring_panel, reference)?;
     validate_selection(desc, placement, &target, reference)?;
     Ok(element_properties_resolved(
@@ -3926,11 +3981,18 @@ pub(crate) fn read_element(
                 .into(),
         ));
     }
+    if let Some(tree) =
+        local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
+    {
+        return Ok(ElementSnapshot::Element(
+            tree.resolve(reference)?.element.try_snapshot()?,
+        ));
+    }
     let (target, canonical) =
         resolve_ref(desc, root, ancestors, placement, declaring_panel, reference)?;
     let snapshot: Result<_> = match target {
         ResolvedTarget::PrimaryRoot => Ok(ElementSnapshot::Layer(Layer {
-            declaration: LayerDeclaration::Primary(desc.primary_snapshot(placement)),
+            declaration: LayerDeclaration::Primary(desc.primary_snapshot(placement), None),
             reference: canonical,
         })),
         ResolvedTarget::PointLayer { vec_index, .. } => {
@@ -4098,7 +4160,7 @@ pub(crate) fn read_element(
                     .or((!sci.visible).then_some(false)),
             );
             Ok(ElementSnapshot::Layer(Layer {
-                declaration: LayerDeclaration::Primary(cloned),
+                declaration: LayerDeclaration::Primary(cloned, sci.name.clone()),
                 reference: canonical,
             }))
         }
@@ -5202,130 +5264,17 @@ pub(crate) fn apply_authored_element_edit(
 ) -> Result<()> {
     use ElementEditField as F;
     use ElementEditValue as V;
-    let (eid, unique_point, unique_line, is_text, is_point_or_markers) = {
-        let layer = desc.payload.added_layers[vec_index]
-            .as_authored()
-            .expect("authored layer entry");
-        let el = element_at_path(layer, path).expect("resolved element");
-        (
-            el.id.clone(),
-            is_unique_authored_point_owner(layer, el),
-            is_unique_authored_line_owner(layer, el),
-            el.kind.declared_text().is_some(),
-            matches!(
-                el.kind,
-                ElementKind::Point { .. } | ElementKind::Markers { .. }
-            ),
-        )
-    };
     let p = desc.payload_mut();
     let layer = p.added_layers[vec_index]
         .as_authored_mut()
         .expect("authored layer entry");
-    let mut handled_directly = true;
+    let el = element_at_path(layer, path).expect("resolved element");
+    let eid = el.id.clone();
+    let unique_point = is_unique_authored_point_owner(layer, el);
+    let unique_line = is_unique_authored_line_owner(layer, el);
+    // Only a scientific layer can own a mapped channel. Fixed directives
+    // otherwise write the very same Element slots as local panel edits.
     match (edit.field, &edit.value) {
-        (F::Visible, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").visible = None;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.visible = None);
-        }
-        (F::Visible, V::Bool(b)) => {
-            element_at_path_mut(layer, path).expect("el").visible = Some(*b);
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.visible = None);
-        }
-        (F::Opacity, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").opacity = None;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.opacity = None);
-        }
-        (F::Opacity, V::Float(v)) => {
-            element_at_path_mut(layer, path).expect("el").opacity = Some(*v);
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.opacity = None);
-        }
-        (F::Blend, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").blend = None;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.blend = None);
-        }
-        (F::Blend, V::Blend(b)) => {
-            element_at_path_mut(layer, path).expect("el").blend = Some(*b);
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.blend = None);
-        }
-        (F::Isolation, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").isolation = None;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.isolation = None);
-        }
-        (F::Isolation, V::Isolation(i)) => {
-            element_at_path_mut(layer, path).expect("el").isolation = Some(*i);
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.isolation = None);
-        }
-        (F::PathEffects, V::Clear) => {
-            element_at_path_mut(layer, path)
-                .expect("el")
-                .path_effects
-                .clear();
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.path_effects = None);
-        }
-        (F::PathEffects, V::PathEffects(list)) => {
-            element_at_path_mut(layer, path)
-                .expect("el")
-                .path_effects
-                .clone_from(list);
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.path_effects = None);
-        }
-        (F::Fill, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").fill = StyleOverride::Inherited;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.fill = StyleOverride::Inherited;
-                r.fill_color = None;
-                r.fill_pattern = None;
-                r.hatch_spacing = None;
-            });
-        }
-        (F::Fill, V::PaintOverride(paint)) => {
-            element_at_path_mut(layer, path).expect("el").fill = paint.clone();
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.fill = StyleOverride::Inherited;
-                r.fill_color = None;
-                r.fill_pattern = None;
-                r.hatch_spacing = None;
-            });
-        }
-        (F::FillRule, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").fill_rule = None;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.fill_rule = None);
-        }
-        (F::FillRule, V::FillRule(fr)) => {
-            element_at_path_mut(layer, path).expect("el").fill_rule = Some(*fr);
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.fill_rule = None);
-        }
-        (F::Stroke, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").stroke = StyleOverride::Inherited;
-            if unique_line && layer.line_width.is_some() {
-                layer.line_width = None;
-                layer.bump_role(crate::data::DataRole::LineWidth);
-            }
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.stroke = StyleOverride::Inherited;
-                clear_record_stroke_subfields(r);
-            });
-        }
-        (F::Stroke, V::StrokeOverride(st)) => {
-            element_at_path_mut(layer, path).expect("el").stroke = st.clone();
-            if unique_line && layer.line_width.is_some() {
-                layer.line_width = None;
-                layer.bump_role(crate::data::DataRole::LineWidth);
-            }
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.stroke = StyleOverride::Inherited;
-                clear_record_stroke_subfields(r);
-            });
-        }
-        (F::PointShape, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").point_shape = None;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.point_shape = None);
-        }
-        (F::PointShape, V::PointShape(s)) => {
-            element_at_path_mut(layer, path).expect("el").point_shape = Some(s.clone());
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.point_shape = None);
-        }
         (F::PointColor, V::Clear) if unique_point => {
             layer.point_color = None;
             layer.bump_role(crate::data::DataRole::PointColor);
@@ -5337,37 +5286,6 @@ pub(crate) fn apply_authored_element_edit(
             layer.bump_role(crate::data::DataRole::PointColor);
             element_at_path_mut(layer, path).expect("el").fill = StyleOverride::Inherited;
             clear_decl_override(&mut p.element_overrides, &eid, |r| r.point_color = None);
-        }
-        (F::PointColor, V::Clear) if is_point_or_markers => {
-            element_at_path_mut(layer, path).expect("el").fill = StyleOverride::Inherited;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.point_color = None);
-        }
-        (F::PointColor, V::ColorChannel(ColorChannel::Fixed(c))) if is_point_or_markers => {
-            element_at_path_mut(layer, path).expect("el").fill =
-                StyleOverride::Set(Paint::Solid(*c));
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.point_color = None);
-        }
-        (F::PointSize, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").point_radius = None;
-            if unique_point && layer.point_size.is_some() {
-                layer.point_size = None;
-                layer.bump_role(crate::data::DataRole::PointSize);
-            }
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.point_size = None;
-                r.point_size_mapped = None;
-            });
-        }
-        (F::PointSize, V::Float(rad)) => {
-            element_at_path_mut(layer, path).expect("el").point_radius = Some(*rad);
-            if unique_point && layer.point_size.is_some() {
-                layer.point_size = None;
-                layer.bump_role(crate::data::DataRole::PointSize);
-            }
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.point_size = None;
-                r.point_size_mapped = None;
-            });
         }
         (F::PointSize, V::SizeMapped(v, s)) if unique_point => {
             element_at_path_mut(layer, path).expect("el").point_radius = None;
@@ -5386,94 +5304,206 @@ pub(crate) fn apply_authored_element_edit(
                 r.line_width_mapped = None;
             });
         }
-        (F::LineWidth, V::Float(_) | V::Clear) if unique_line => {
-            if layer.line_width.is_some() {
-                layer.line_width = None;
+        _ => {
+            if unique_line
+                && matches!(edit.field, F::Stroke | F::LineWidth)
+                && layer.line_width.take().is_some()
+            {
                 layer.bump_role(crate::data::DataRole::LineWidth);
             }
-            handled_directly = false;
+            if unique_point && edit.field == F::PointSize && layer.point_size.take().is_some() {
+                layer.bump_role(crate::data::DataRole::PointSize);
+            }
+            let key = OverrideKey {
+                instance: eid,
+                occurrence: None,
+                selection: None,
+            };
+            let mut record = p.element_overrides.remove(&key).unwrap_or_default();
+            let el = element_at_path_mut(layer, path).expect("resolved element");
+            apply_element_field(el, &mut record, edit)?;
+            if !record.is_empty() {
+                p.element_overrides.insert(key, record);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn apply_element_field(
+    el: &mut Element,
+    r: &mut LocalEditRecord,
+    edit: &ElementEdit,
+) -> Result<()> {
+    use ElementEditField as F;
+    use ElementEditValue as V;
+    let is_text = el.kind.declared_text().is_some();
+    let is_point_or_markers = matches!(
+        el.kind,
+        ElementKind::Point { .. } | ElementKind::Markers { .. }
+    );
+    match (edit.field, &edit.value) {
+        (F::Visible, V::Clear) => {
+            el.visible = None;
+            r.visible = None;
+        }
+        (F::Visible, V::Bool(b)) => {
+            el.visible = Some(*b);
+            r.visible = None;
+        }
+        (F::Opacity, V::Clear) => {
+            el.opacity = None;
+            r.opacity = None;
+        }
+        (F::Opacity, V::Float(v)) => {
+            el.opacity = Some(*v);
+            r.opacity = None;
+        }
+        (F::Blend, V::Clear) => {
+            el.blend = None;
+            r.blend = None;
+        }
+        (F::Blend, V::Blend(b)) => {
+            el.blend = Some(*b);
+            r.blend = None;
+        }
+        (F::Isolation, V::Clear) => {
+            el.isolation = None;
+            r.isolation = None;
+        }
+        (F::Isolation, V::Isolation(i)) => {
+            el.isolation = Some(*i);
+            r.isolation = None;
+        }
+        (F::PathEffects, V::Clear) => {
+            el.path_effects.clear();
+            r.path_effects = None;
+        }
+        (F::PathEffects, V::PathEffects(list)) => {
+            el.path_effects.clone_from(list);
+            r.path_effects = None;
+        }
+        (F::Fill, V::Clear) => {
+            el.fill = StyleOverride::Inherited;
+            r.fill = StyleOverride::Inherited;
+            r.fill_color = None;
+            r.fill_pattern = None;
+            r.hatch_spacing = None;
+        }
+        (F::Fill, V::PaintOverride(paint)) => {
+            el.fill = paint.clone();
+            r.fill = StyleOverride::Inherited;
+            r.fill_color = None;
+            r.fill_pattern = None;
+            r.hatch_spacing = None;
+        }
+        (F::FillRule, V::Clear) => {
+            el.fill_rule = None;
+            r.fill_rule = None;
+        }
+        (F::FillRule, V::FillRule(fr)) => {
+            el.fill_rule = Some(*fr);
+            r.fill_rule = None;
+        }
+        (F::Stroke, V::Clear) => {
+            el.stroke = StyleOverride::Inherited;
+            r.stroke = StyleOverride::Inherited;
+            clear_record_stroke_subfields(r);
+        }
+        (F::Stroke, V::StrokeOverride(st)) => {
+            el.stroke = st.clone();
+            r.stroke = StyleOverride::Inherited;
+            clear_record_stroke_subfields(r);
+        }
+        (F::PointShape, V::Clear) => {
+            el.point_shape = None;
+            r.point_shape = None;
+        }
+        (F::PointShape, V::PointShape(s)) => {
+            el.point_shape = Some(s.clone());
+            r.point_shape = None;
+        }
+        (F::PointColor, V::Clear) if is_point_or_markers => {
+            el.fill = StyleOverride::Inherited;
+            r.point_color = None;
+        }
+        (F::PointColor, V::ColorChannel(ColorChannel::Fixed(c))) if is_point_or_markers => {
+            el.fill = StyleOverride::Set(Paint::Solid(*c));
+            r.point_color = None;
+        }
+        (F::PointSize, V::Clear) => {
+            el.point_radius = None;
+            r.point_size = None;
+            r.point_size_mapped = None;
+        }
+        (F::PointSize, V::Float(rad)) => {
+            el.point_radius = Some(*rad);
+            r.point_size = None;
+            r.point_size_mapped = None;
         }
         (F::PointOutline, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").point_outline = StyleOverride::Inherited;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.point_outline = StyleOverride::Inherited;
-                r.edge_color = None;
-                r.edge_width = None;
-            });
+            el.point_outline = StyleOverride::Inherited;
+            r.point_outline = StyleOverride::Inherited;
+            r.edge_color = None;
+            r.edge_width = None;
         }
         (F::PointOutline, V::StrokeOverride(s)) => {
-            element_at_path_mut(layer, path).expect("el").point_outline = s.clone();
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.point_outline = StyleOverride::Inherited;
-                r.edge_color = None;
-                r.edge_width = None;
-            });
+            el.point_outline = s.clone();
+            r.point_outline = StyleOverride::Inherited;
+            r.edge_color = None;
+            r.edge_width = None;
         }
         (F::Arrow, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").arrow = None;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.arrow = None);
+            el.arrow = None;
+            r.arrow = None;
         }
         (F::Arrow, V::Arrow(a)) => {
-            element_at_path_mut(layer, path).expect("el").arrow = Some(*a);
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.arrow = None);
+            el.arrow = Some(*a);
+            r.arrow = None;
         }
         (F::Rotation, V::Clear) if !is_text => {
-            element_at_path_mut(layer, path).expect("el").rotation = None;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.rotation = None);
+            el.rotation = None;
+            r.rotation = None;
         }
         (F::Rotation, V::Float(deg)) if !is_text => {
-            element_at_path_mut(layer, path).expect("el").rotation = Some(*deg);
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.rotation = None);
+            el.rotation = Some(*deg);
+            r.rotation = None;
         }
         (F::Transform, V::Clear) => {
-            let el = element_at_path_mut(layer, path).expect("el");
             el.transform = None;
             el.offset = None;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.transform = None;
-                r.placement_offset = None;
-            });
+            r.transform = None;
+            r.placement_offset = None;
         }
         (F::Transform, V::Transform(t)) => {
-            let el = element_at_path_mut(layer, path).expect("el");
             el.transform = Some(t.clone());
             el.offset = None;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.transform = None;
-                r.placement_offset = None;
-            });
+            r.transform = None;
+            r.placement_offset = None;
         }
         (F::PlacementAnchor, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").anchor = None;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.placement_anchor = None;
-            });
+            el.anchor = None;
+            r.placement_anchor = None;
         }
         (F::PlacementAnchor, V::Anchor(a)) => {
-            element_at_path_mut(layer, path).expect("el").anchor = Some(*a);
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.placement_anchor = None;
-            });
+            el.anchor = Some(*a);
+            r.placement_anchor = None;
         }
         (F::PlacementOffset, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").offset = None;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.placement_offset = None;
-            });
+            el.offset = None;
+            r.placement_offset = None;
         }
         (F::PlacementOffset, V::Offset(o)) => {
-            element_at_path_mut(layer, path).expect("el").offset = Some(*o);
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.placement_offset = None;
-            });
+            el.offset = Some(*o);
+            r.placement_offset = None;
         }
         (F::Clip, V::Clear) => {
-            element_at_path_mut(layer, path).expect("el").clip = None;
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.clip = None);
+            el.clip = None;
+            r.clip = None;
         }
         (F::Clip, V::Clip(c)) => {
-            element_at_path_mut(layer, path).expect("el").clip = Some(c.clone());
-            clear_decl_override(&mut p.element_overrides, &eid, |r| r.clip = None);
+            el.clip = Some(c.clone());
+            r.clip = None;
         }
         (F::Text, V::Clear) if is_text => {
             return Err(Error::Data(
@@ -5483,77 +5513,42 @@ pub(crate) fn apply_authored_element_edit(
         (F::Text, V::Text(t)) if is_text => {
             let has_style = t.get_style().is_some();
             let has_layout = t.get_layout().is_some();
-            if let Some(text) = element_at_path_mut(layer, path)
-                .expect("el")
-                .kind
-                .declared_text_mut()
-            {
+            if let Some(text) = el.kind.declared_text_mut() {
                 text.replace_from(t.clone())?;
             }
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                r.text = None;
-                if has_style {
-                    clear_record_text_style_subfields(r);
-                }
-                if has_layout {
-                    clear_record_text_layout_subfields(r);
-                }
-            });
+            r.text = None;
+            if has_style {
+                clear_record_text_style_subfields(r);
+            }
+            if has_layout {
+                clear_record_text_layout_subfields(r);
+            }
         }
         (F::TextStyle, V::Clear) if is_text => {
-            if let Some(text) = element_at_path_mut(layer, path)
-                .expect("el")
-                .kind
-                .declared_text_mut()
-            {
+            if let Some(text) = el.kind.declared_text_mut() {
                 text.edit_clear_style();
             }
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                clear_record_text_style_subfields(r);
-            });
+            clear_record_text_style_subfields(r);
         }
         (F::TextStyle, V::TextStyle(ts)) if is_text => {
-            if let Some(text) = element_at_path_mut(layer, path)
-                .expect("el")
-                .kind
-                .declared_text_mut()
-            {
+            if let Some(text) = el.kind.declared_text_mut() {
                 text.edit_style(ts.clone());
             }
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                clear_record_text_style_subfields(r);
-            });
+            clear_record_text_style_subfields(r);
         }
         (F::TextLayout, V::Clear) if is_text => {
-            if let Some(text) = element_at_path_mut(layer, path)
-                .expect("el")
-                .kind
-                .declared_text_mut()
-            {
+            if let Some(text) = el.kind.declared_text_mut() {
                 text.edit_clear_layout();
             }
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                clear_record_text_layout_subfields(r);
-            });
+            clear_record_text_layout_subfields(r);
         }
         (F::TextLayout, V::TextLayout(tl)) if is_text => {
-            if let Some(text) = element_at_path_mut(layer, path)
-                .expect("el")
-                .kind
-                .declared_text_mut()
-            {
+            if let Some(text) = el.kind.declared_text_mut() {
                 text.edit_layout(tl.clone());
             }
-            clear_decl_override(&mut p.element_overrides, &eid, |r| {
-                clear_record_text_layout_subfields(r);
-            });
+            clear_record_text_layout_subfields(r);
         }
-        _ => {
-            handled_directly = false;
-        }
-    }
-    if !handled_directly {
-        apply_decl_override(&mut p.element_overrides, &eid, edit);
+        _ => r.apply(edit),
     }
     Ok(())
 }
@@ -5686,8 +5681,12 @@ fn validate_final_structural_state(
     reference: &ElementRef,
     edits: &[ElementEdit],
 ) -> Result<()> {
-    use ElementEditField as F;
     let eff = effective_record_for_validation(desc, placement, target, reference);
+    validate_effective_fields(&eff, edits)
+}
+
+fn validate_effective_fields(eff: &LocalEditRecord, edits: &[ElementEdit]) -> Result<()> {
+    use ElementEditField as F;
     for edit in edits {
         if is_clear_or_theme(&edit.value) {
             continue;
@@ -6681,6 +6680,30 @@ enum ReorderTarget {
     After(usize),
 }
 
+fn reorder_siblings(
+    siblings: &mut [Element],
+    selected: &HashSet<usize>,
+    position: ReorderTarget,
+) -> bool {
+    // perm[destination] is the original source. Follow its cycles in place:
+    // even a wide group only needs scratch indices, not another Element list.
+    let mut perm = reorder_indices(siblings.len(), selected, position);
+    let mut changed = false;
+    for start in 0..perm.len() {
+        let mut dst = start;
+        loop {
+            let src = std::mem::replace(&mut perm[dst], dst);
+            if src == start {
+                break;
+            }
+            siblings.swap(dst, src);
+            changed = true;
+            dst = src;
+        }
+    }
+    changed
+}
+
 /// Atomically reorder sibling declarations sharing one immediate parent (`02`).
 ///
 /// Preserves current relative order among moved siblings and never renumbers `LayerSlot::Added(i)`.
@@ -6876,13 +6899,7 @@ pub(crate) fn move_elements(
                 };
                 children
             };
-            let perm = reorder_indices(siblings.len(), &selected_idx, target_pos);
-            let old = std::mem::take(siblings);
-            let mut slots: Vec<Option<Element>> = old.into_iter().map(Some).collect();
-            *siblings = perm
-                .into_iter()
-                .map(|i| slots[i].take().expect("unique index"))
-                .collect();
+            reorder_siblings(siblings, &selected_idx, target_pos);
         }
     }
 

@@ -29,7 +29,7 @@ pub(super) enum Payload {
     Text(PanelProse),
     Legend(crate::guides::Legend),
     Symbol(Arc<crate::guides::LegendSymbol>),
-    Element(Box<super::element_panel::ElementPanelSource>),
+    Element(Arc<super::element_panel::ElementPanelSource>),
     Fixed(crate::composition::FixedPanel),
     Canvas(Arc<Canvas>),
     Reserved((f64, f64)),
@@ -247,34 +247,44 @@ impl TryFrom<&crate::elements::DrawnElement> for PanelContent {
 
 fn panel_content_from_snapshot(snapshot: ElementSnapshot) -> crate::Result<PanelContent> {
     match snapshot {
-        ElementSnapshot::Element(el) if crate::orchestrator::elements_draw::element_is_standalone_local(&el) => {
-            Ok(PanelContent(Payload::Element(Box::new(
+        ElementSnapshot::Element(el) if super::element_panel::ElementPanelSource::accepts(&el)? => {
+            Ok(PanelContent(Payload::Element(Arc::new(
                 super::element_panel::ElementPanelSource::new(el)?,
             ))))
         }
-        ElementSnapshot::Element(el) if el.has_component_layout_in_tree() => Err(Error::Data(
-            "responsive Element group layout requires an unhosted standalone local Canvas Element group".into(),
-        )),
-        other => Ok(PanelContent(Payload::Plot(panel_host(other)?))),
+        other => Ok(PanelContent(Payload::Plot(panel_host(other, None)?))),
     }
 }
 
 /// Prepare a single direct declaration using Drawing's domain machinery.
 /// The public root is chosen before conversion to training content.
-pub(crate) fn panel_host(snapshot: ElementSnapshot) -> crate::Result<PlotDescription> {
-    let (root, name) = match &snapshot {
-        ElementSnapshot::Layer(layer) => (PanelRoot::Layer, layer.get_name().map(str::to_owned)),
-        ElementSnapshot::Element(el) => (PanelRoot::Element, el.get_name().map(str::to_owned)),
+pub(crate) fn panel_host(
+    snapshot: ElementSnapshot,
+    attachment_name: Option<&str>,
+) -> crate::Result<PlotDescription> {
+    let (root, supplied_name) = match &snapshot {
+        ElementSnapshot::Layer(layer) => (PanelRoot::Layer, layer.get_name()),
+        ElementSnapshot::Element(el) => (PanelRoot::Element, el.get_name()),
     };
+    let name = attachment_name.or(supplied_name).map(str::to_owned);
     let mut host = crate::Drawing::new().into_description();
     let mut content = snapshot.into_added_layer_content(0)?;
+    // Relocation strips attachment metadata. Restore the name only on
+    // the declaration exposed by this panel, never on a training wrapper.
     match &mut content {
         AddedLayerContent::Authored(layer) => {
-            // Relocation to a scientific host strips attachment names. A
-            // direct panel has exactly one root, so retain its own name.
+            if layer.elements.is_empty() {
+                return Err(Error::Data(
+                    "a direct Layer panel requires at least one Element".into(),
+                ));
+            }
+            layer.validate_alignment()?;
             match root {
                 PanelRoot::Layer => layer.name = name,
-                PanelRoot::Element => layer.elements[0].name = name,
+                PanelRoot::Element => {
+                    layer.name = None;
+                    layer.elements[0].name = name;
+                }
             }
             if !layer.from_read_element
                 && !crate::orchestrator::elements_draw::layer_uses_data_bindings(layer)
@@ -286,7 +296,12 @@ pub(crate) fn panel_host(snapshot: ElementSnapshot) -> crate::Result<PlotDescrip
                 }
             }
         }
-        AddedLayerContent::Scientific(sci) => host.inherit_panel_projection(&sci.source),
+        AddedLayerContent::Scientific(sci) => {
+            // A primary snapshot contributes its family and input, never its
+            // sibling layers or other layout owners of the original Plot.
+            sci.name = name;
+            host.inherit_panel_projection(&sci.source);
+        }
     }
     host.panel_root = Some(root);
     host.push_added_content(content.with_fresh_identity())?;
@@ -1045,6 +1060,37 @@ impl Placements {
             _ => None,
         }
     }
+    /// Declaration lookup includes floating items, even though they do not
+    /// participate in track allocation or intrinsic grid sizing.
+    pub(super) fn local_element(
+        &self,
+        index: usize,
+    ) -> Option<&super::element_panel::ElementPanelSource> {
+        self.element(index).or_else(|| {
+            self.free_owners
+                .get(self.free_order(index)?)?
+                .placement()?
+                .local_source()
+        })
+    }
+    pub(super) fn local_element_mut(
+        &mut self,
+        index: usize,
+    ) -> Option<&mut super::element_panel::ElementPanelSource> {
+        let payload = if let Some(order) = self.free_order(index) {
+            match &mut self.free_owners[order].item {
+                FreeItem::Layout(layout) => &mut layout.payload,
+                FreeItem::Placement(placement) => return placement.local_source_mut(),
+            }
+        } else {
+            &mut self.owners.get_mut(index)?.as_mut()?.payload
+        };
+        match payload {
+            Payload::Element(source) => Some(Arc::make_mut(source)),
+            _ => None,
+        }
+    }
+
     pub fn element(&self, index: usize) -> Option<&super::element_panel::ElementPanelSource> {
         match self.payload(index)? {
             Payload::Element(element) => Some(element),
@@ -1703,6 +1749,7 @@ impl Placements {
         if self.free_owners.get(order).is_none() {
             return Err(Error::Data("Canvas has no such free panel".into()));
         }
+        let placement = placement.install_local()?;
         let identity = crate::data::InstanceId::new();
         let owner = &mut self.free_owners[order];
         owner.identity = identity;
@@ -1772,7 +1819,7 @@ impl Placements {
             decl_id,
             next_id,
             identity,
-            FreeItem::Placement(Box::new(placement)),
+            FreeItem::Placement(Box::new(placement.install_local()?)),
         )?;
         Ok(panel)
     }

@@ -1,13 +1,17 @@
 //! Declaration access for mounted plots and native layout content.
 
-use super::{placement::Payload, Canvas};
+mod dependencies;
+mod local;
+
+use super::Canvas;
 use crate::elements::ops::{local::LocalTree, stale_ref_error};
 use crate::{
     builder::{data_access::unique_element, PlotDescription},
     data::{DataRoleInfo, DataSelector, DataValue, InstanceId},
     elements::{
-        AncestorChain, ElementEdit, ElementInfo, ElementProperties, ElementQuery, ElementRef,
-        ElementSnapshot, LayerAnchor, LayerOrder, LayerSlot, OccurrenceIdentity,
+        AncestorChain, ElementAttachment, ElementEdit, ElementInfo, ElementProperties,
+        ElementQuery, ElementRef, ElementSnapshot, LayerAnchor, LayerOrder, LayerSlot,
+        OccurrenceIdentity,
     },
     layout::{PanelPath, PanelStep},
     Error, Result,
@@ -25,7 +29,7 @@ struct ResolvedPlot<'a> {
 
 enum ResolvedPanel<'a> {
     Plot(ResolvedPlot<'a>),
-    Element(LocalTree<'a>),
+    Element(LocalTree<'a>, Vec<usize>),
     Empty,
 }
 
@@ -58,7 +62,7 @@ impl Canvas {
         use crate::plots::PlotKind;
         let mut unique = None;
         self.walk_owners(|payload, _, _, declaring_steps| {
-            let Payload::Plot(plot) = payload else {
+            let Some(plot) = payload else {
                 return Ok(true);
             };
             let mut pending = Vec::new();
@@ -204,18 +208,16 @@ impl Canvas {
                     .clone(),
                 declaring_panel: PanelPath::from_steps_owned(declaring_steps),
             };
-            let plot = match current.placements.payload(idx) {
-                Some(Payload::Plot(plot)) => plot,
-                Some(Payload::Element(source)) if tail.is_empty() => {
-                    return Ok(ResolvedPanel::Element(LocalTree {
-                        root: source.root(),
-                        index: &source.index,
-                        mount: source.mount,
-                        owner: base,
-                    }));
+            if tail.is_empty() {
+                if let Some(source) = current.placements.local_element(idx) {
+                    return Ok(ResolvedPanel::Element(source.tree(base, 0), indices));
                 }
-                _ if tail.is_empty() => return Ok(ResolvedPanel::Empty),
-                _ => return Err(Error::Data(format!("no child panel at {panel:?}").into())),
+            }
+            let Some(plot) = current.placements.plot(idx) else {
+                if tail.is_empty() {
+                    return Ok(ResolvedPanel::Empty);
+                }
+                return Err(Error::Data(format!("no child panel at {panel:?}").into()));
             };
             let resolved = plot.resolve_inset_path(&base, tail)?;
             return Ok(ResolvedPanel::Plot(ResolvedPlot {
@@ -242,12 +244,12 @@ impl Canvas {
             {
                 Ok(ResolvedPanel::Plot(plot))
             }
-            Ok(ResolvedPanel::Element(tree))
+            Ok(ResolvedPanel::Element(tree, indices))
                 if tree.owner.ancestors == *reference.ancestors()
                     && tree.owner.placement == *reference.placement_id()
                     && tree.owner.declaring_panel == *reference.declaring_panel() =>
             {
-                Ok(ResolvedPanel::Element(tree))
+                Ok(ResolvedPanel::Element(tree, indices))
             }
             Ok(_) | Err(Error::Data(_)) => Err(stale_ref_error(reference)),
             Err(error) => Err(error),
@@ -353,7 +355,12 @@ impl Canvas {
 
     fn walk_owners(
         &self,
-        mut visit: impl FnMut(&Payload, &InstanceId, &[InstanceId], &[PanelStep]) -> Result<bool>,
+        mut visit: impl FnMut(
+            Option<&PlotDescription>,
+            &InstanceId,
+            &[InstanceId],
+            &[PanelStep],
+        ) -> Result<bool>,
     ) -> Result<()> {
         let mut stack = Vec::new();
         reserve_growth(&mut stack, 1, "Canvas plot traversal stack")?;
@@ -379,9 +386,8 @@ impl Canvas {
             }
             let index = frame.next;
             frame.next += 1;
-            if let Some(payload @ (Payload::Plot(_) | Payload::Element(_))) =
-                canvas.placements.payload(index)
-            {
+            let plot = canvas.placements.plot(index);
+            if plot.is_some() || canvas.placements.local_element(index).is_some() {
                 let identity = canvas
                     .placements
                     .owner_identity(index)
@@ -394,7 +400,7 @@ impl Canvas {
                     "Canvas plot traversal panel path",
                 )?;
                 prefix_steps.extend_from_slice(owner_path.steps());
-                let keep_going = visit(payload, identity, &ancestor_ids, &prefix_steps)?;
+                let keep_going = visit(plot, identity, &ancestor_ids, &prefix_steps)?;
                 prefix_steps.truncate(prefix_len);
                 if !keep_going {
                     return Ok(());
@@ -443,8 +449,10 @@ impl Canvas {
     fn bound_roots(&self, query: &ElementQuery) -> Result<Vec<ElementRef>> {
         let mut out = Vec::new();
         let root_id = &self.placements.root_id;
+        // Direct Element roots can own inputs. Ordinary Plot rails cannot.
+        let layers = query.clone().role(crate::elements::ElementRole::Layer);
         self.walk_owners(|payload, identity, ancestor_ids, declaring_steps| {
-            let Payload::Plot(plot) = payload else {
+            let Some(plot) = payload else {
                 return Ok(true);
             };
             let base = OccurrenceIdentity {
@@ -465,7 +473,11 @@ impl Canvas {
                     &occurrence.placement,
                     &occurrence.declaring_panel,
                     &occurrence.declaring_panel,
-                    query,
+                    if desc.has_element_root() {
+                        query
+                    } else {
+                        &layers
+                    },
                 )?;
                 reserve_growth(&mut out, found.len(), "Canvas element query output")?;
                 out.extend(found);
@@ -519,7 +531,7 @@ impl Canvas {
         };
         match resolved {
             ResolvedPanel::Plot(plot) => self.query_resolved(&plot, &query),
-            ResolvedPanel::Element(tree) => tree.query(&query),
+            ResolvedPanel::Element(tree, _) => tree.query(&query),
             ResolvedPanel::Empty => Ok(Vec::new()),
         }
     }
@@ -533,7 +545,7 @@ impl Canvas {
     pub fn element_info(&self, reference: &ElementRef) -> Result<ElementInfo> {
         let resolved = match self.resolve_ref_panel(reference)? {
             ResolvedPanel::Plot(plot) => plot,
-            ResolvedPanel::Element(tree) => {
+            ResolvedPanel::Element(tree, _) => {
                 return Ok(tree.resolve(reference)?.info(reference));
             }
             ResolvedPanel::Empty => return Err(stale_ref_error(reference)),
@@ -552,7 +564,7 @@ impl Canvas {
     pub fn element_properties(&self, reference: &ElementRef) -> Result<ElementProperties> {
         let resolved = match self.resolve_ref_panel(reference)? {
             ResolvedPanel::Plot(plot) => plot,
-            ResolvedPanel::Element(tree) => {
+            ResolvedPanel::Element(tree, _) => {
                 return Ok(tree.resolve(reference)?.properties(reference));
             }
             ResolvedPanel::Empty => return Err(stale_ref_error(reference)),
@@ -571,7 +583,7 @@ impl Canvas {
     pub fn read_element(&self, reference: &ElementRef) -> Result<ElementSnapshot> {
         let resolved = match self.resolve_ref_panel(reference)? {
             ResolvedPanel::Plot(plot) => plot,
-            ResolvedPanel::Element(tree) => {
+            ResolvedPanel::Element(tree, _) => {
                 let node = tree.resolve(reference)?;
                 if reference.selection().is_some() {
                     return Err(Error::Data(
@@ -627,8 +639,16 @@ impl Canvas {
         let mut by_panel: std::collections::BTreeMap<(Vec<usize>, Vec<usize>), Vec<ElementRef>> =
             std::collections::BTreeMap::new();
         let mut scale_plots = std::collections::BTreeSet::new();
+        let mut local = local::Batch::default();
         for r in refs {
-            let resolved = staged.resolve_plot_for_ref(&r)?;
+            let resolved = match staged.resolve_ref_panel(&r)? {
+                ResolvedPanel::Plot(plot) => plot,
+                ResolvedPanel::Element(tree, indices) => {
+                    local.push(&tree, indices, &r, Some(&edit_list))?;
+                    continue;
+                }
+                ResolvedPanel::Empty => return Err(stale_ref_error(&r)),
+            };
             if touches_scale_channel {
                 scale_plots.insert(resolved.indices.clone());
             }
@@ -645,7 +665,8 @@ impl Canvas {
                 plot, &root_id, &ancestors, &id, &declaring, &group, &edit_list,
             )?;
         }
-        if touches_scale_channel {
+        local.edit(&mut staged, &edit_list)?;
+        if !scale_plots.is_empty() {
             super::scale::validate_edited_scale_groups(&staged, scale_plots.iter())?;
         }
         self = staged;
@@ -659,46 +680,78 @@ impl Canvas {
         replacement: impl Into<ElementSnapshot>,
     ) -> Result<Self> {
         let mut staged = self.clone();
-        let (indices, inset_slots) = {
-            let resolved = staged.resolve_plot_for_ref(reference)?;
-            (resolved.indices, resolved.inset_slots)
-        };
-        let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
-        let root_id = staged.placements.root_id.clone();
-        let plot = staged.plot_mut_at(&indices, &inset_slots)?;
-        if plot.panel_root.is_some() && reference.parent_id().is_none() {
-            crate::elements::ops::resolve_ref(
-                plot, &root_id, &ancestors, &id, &declaring, reference,
-            )?;
-            let replacement = replacement.into();
-            if reference.selection().is_some()
-                || reference.is_occurrence_restricted()
-                || plot.has_element_root() != matches!(replacement, ElementSnapshot::Element(_))
-            {
-                return Err(Error::Data(
-                    "replace a direct Canvas declaration with a root of the same type".into(),
-                ));
+        let indices = match self.resolve_ref_panel(reference)? {
+            ResolvedPanel::Element(tree, indices) => {
+                let target = tree.declaration(reference)?;
+                staged
+                    .local_mut_at(&indices)
+                    .replace(&target, replacement.into())?;
+                indices
             }
-            // A new root owns its own bindings, including the observation
-            // domain of a closed Element. Retire the old training context.
-            *plot = super::placement::panel_host(replacement)?;
-        } else {
-            crate::elements::ops::replace_element(
-                plot,
-                &root_id,
-                &ancestors,
-                &id,
-                &declaring,
-                reference,
-                replacement.into(),
-            )?;
-        }
-        super::scale::validate_edited_scale_groups(&staged, std::iter::once(&indices))?;
+            ResolvedPanel::Plot(resolved) => {
+                let indices = resolved.indices;
+                let inset_slots = resolved.inset_slots;
+                let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
+                let root_id = staged.placements.root_id.clone();
+                let plot = staged.plot_mut_at(&indices, &inset_slots)?;
+                if plot.panel_root.is_some() && reference.parent_id().is_none() {
+                    use crate::elements::ops::ResolvedTarget;
+                    let (target, _) = crate::elements::ops::resolve_ref(
+                        plot, &root_id, &ancestors, &id, &declaring, reference,
+                    )?;
+                    if reference.selection().is_some() || reference.is_occurrence_restricted() {
+                        return Err(Error::Data(
+                            "replace_element requires a declaration, not a member or occurrence"
+                                .into(),
+                        ));
+                    }
+                    let replacement = replacement.into();
+                    let name =
+                        match (target, &replacement) {
+                            (
+                                ResolvedTarget::AuthoredRoot { vec_index, .. }
+                                | ResolvedTarget::ScientificRoot { vec_index, .. },
+                                ElementSnapshot::Layer(_),
+                            ) => plot.added_layers_spec()[vec_index].name(),
+                            (
+                                ResolvedTarget::AuthoredElement { vec_index, .. },
+                                ElementSnapshot::Element(_),
+                            ) => plot.added_layers_spec()[vec_index]
+                                .as_authored()
+                                .expect("resolved Element panel")
+                                .elements[0]
+                                .get_name(),
+                            _ => return Err(Error::Data(
+                                "replace a direct Canvas declaration with a root of the same type"
+                                    .into(),
+                            )),
+                        };
+                    // Only the attachment name follows the panel. The new declaration
+                    // supplies its own binding domain and gets a fresh subtree.
+                    *plot = super::placement::panel_host(replacement, name)?;
+                } else {
+                    crate::elements::ops::replace_element(
+                        plot,
+                        &root_id,
+                        &ancestors,
+                        &id,
+                        &declaring,
+                        reference,
+                        replacement.into(),
+                    )?;
+                }
+                super::scale::validate_edited_scale_groups(&staged, std::iter::once(&indices))?;
+                indices
+            }
+            ResolvedPanel::Empty => return Err(stale_ref_error(reference)),
+        };
+        self.validate_element_dependencies(&staged, std::iter::once(&indices))?;
         self = staged;
         Ok(self)
     }
 
     /// Atomically reorder sibling declarations within one placed panel (`02`).
+    /// Local siblings share a group. Panel roots use grid or free-panel operations.
     #[allow(
         clippy::needless_pass_by_value,
         reason = "ergonomic public builder signature accepts LayerOrder by value"
@@ -713,7 +766,14 @@ impl Canvas {
             if let LayerOrder::Before(LayerAnchor::Ref(anchor))
             | LayerOrder::After(LayerAnchor::Ref(anchor)) = &order
             {
-                let resolved = self.resolve_plot_for_ref(anchor)?;
+                let resolved = match self.resolve_ref_panel(anchor)? {
+                    ResolvedPanel::Plot(plot) => plot,
+                    ResolvedPanel::Element(tree, _) => {
+                        tree.declaration(anchor)?;
+                        return Ok(self);
+                    }
+                    ResolvedPanel::Empty => return Err(stale_ref_error(anchor)),
+                };
                 let _ = crate::elements::ops::resolve_ref(
                     resolved.plot,
                     &self.placements.root_id,
@@ -725,7 +785,18 @@ impl Canvas {
             }
             return Ok(self);
         };
-        let resolved = self.resolve_plot_for_ref(first)?;
+        let resolved = match self.resolve_ref_panel(first)? {
+            ResolvedPanel::Plot(plot) => plot,
+            ResolvedPanel::Element(tree, indices) => {
+                let movement = tree.movement(&refs, &order)?;
+                let source = self.local_mut_at(&indices);
+                if movement.apply(&mut source.layer.elements[0]) {
+                    source.index = crate::elements::ops::local::LocalIndex::default();
+                }
+                return Ok(self);
+            }
+            ResolvedPanel::Empty => return Err(stale_ref_error(first)),
+        };
         let indices = resolved.indices;
         let inset_slots = resolved.inset_slots;
         for r in &refs[1..] {
@@ -749,6 +820,7 @@ impl Canvas {
     }
 
     /// Atomically remove one or more declaration-level layers or child elements (`02`).
+    /// Removing a whole local panel requires the grid or free-panel address.
     pub fn remove_elements(
         mut self,
         references: impl IntoIterator<Item = ElementRef>,
@@ -761,8 +833,16 @@ impl Canvas {
         let mut by_panel: std::collections::BTreeMap<(Vec<usize>, Vec<usize>), Vec<ElementRef>> =
             std::collections::BTreeMap::new();
         let mut scale_plots = std::collections::BTreeSet::new();
+        let mut local = local::Batch::default();
         for r in refs {
-            let resolved = staged.resolve_plot_for_ref(&r)?;
+            let resolved = match staged.resolve_ref_panel(&r)? {
+                ResolvedPanel::Plot(plot) => plot,
+                ResolvedPanel::Element(tree, indices) => {
+                    local.push(&tree, indices, &r, None)?;
+                    continue;
+                }
+                ResolvedPanel::Empty => return Err(stale_ref_error(&r)),
+            };
             scale_plots.insert(resolved.indices.clone());
             by_panel
                 .entry((resolved.indices, resolved.inset_slots))
@@ -777,7 +857,12 @@ impl Canvas {
                 plot, &root_id, &ancestors, &id, &declaring, &group,
             )?;
         }
-        super::scale::validate_edited_scale_groups(&staged, scale_plots.iter())?;
+        if !scale_plots.is_empty() {
+            super::scale::validate_edited_scale_groups(&staged, scale_plots.iter())?;
+        }
+        let mut changed = scale_plots;
+        local.remove(&mut staged, &mut changed)?;
+        self.validate_element_dependencies(&staged, &changed)?;
         self = staged;
         Ok(self)
     }
@@ -800,7 +885,9 @@ impl Canvas {
     fn roles_for(&self, references: Vec<ElementRef>) -> Result<Vec<DataRoleInfo>> {
         let mut roles = Vec::new();
         for reference in references {
-            roles.extend(self.data_roles_at(&reference)?);
+            if reference.attachment() != ElementAttachment::Component {
+                roles.extend(self.data_roles_at(&reference)?);
+            }
         }
         Ok(roles)
     }

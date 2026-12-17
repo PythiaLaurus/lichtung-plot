@@ -580,6 +580,26 @@ impl PanelProjectionMetadata {
 }
 
 impl CategoryProjectionMetadata {
+    pub(crate) fn drawing(
+        entries: Vec<crate::plots::shared_x::prepared::CategoryEntry>,
+    ) -> Result<Self> {
+        let positions =
+            crate::layout::panel::category_ticks(entries, true, false, |position, entry| {
+                (entry.key, position)
+            })?;
+        let mut index = HashMap::new();
+        reserve_map(&mut index, positions.len(), "Drawing category index")?;
+        for (slot, (key, _)) in positions.iter().enumerate() {
+            crate::operation::check()?;
+            index.insert(key.clone(), slot);
+        }
+        Ok(Self {
+            positions,
+            index,
+            series: CategorySeriesProjection::Unsupported,
+        })
+    }
+
     pub(crate) fn contains_key(&self, key: &RawKey) -> bool {
         self.index.contains_key(key)
     }

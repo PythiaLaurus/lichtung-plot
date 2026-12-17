@@ -553,6 +553,10 @@ pub(crate) fn capture_content(
                 "{path}: process-local ElementRef shorthand cannot be serialized directly; supply a DrawnElement binding (frozen) or an explicit drawn = {{ source, selector }} node"
             )));
         }
+        Source::Local(source) => {
+            validate_portable_element(source.root(), &format!("{path}.native"))?;
+            fields.insert("native", context.independent("native"));
+        }
         Source::Element(snapshot) => {
             validate_element_snapshot_portability(snapshot, &format!("{path}.native"))?;
             fields.insert("native", context.independent("native"));
@@ -578,6 +582,7 @@ impl CompositionSource {
             | Source::Drawn(_)
             | Source::DrawnRef(_)
             | Source::Element(_)
+            | Source::Local(_)
             | Source::Axis(_) => Err(invalid("layout action requires an editable native base")),
         }
     }
@@ -600,6 +605,7 @@ impl CompositionSource {
                     "process-local ElementRef shorthand cannot be serialized directly in a portable recipe",
                 ));
             }
+            Source::Local(source) => return validate_portable_element(source.root(), "native"),
             Source::Element(snapshot) => {
                 validate_element_snapshot_portability(snapshot, "native")?;
                 return Ok(());
@@ -621,23 +627,28 @@ impl CompositionSource {
     }
 }
 
+fn validate_portable_element(el: &crate::Element, path: &str) -> Result<()> {
+    el.visit_text(&mut crate::Text::validate_content)?;
+    if el.has_component_layout_in_tree() {
+        return Err(invalid(format!(
+            "{path}: non-portable responsive Element group layout cannot be exported in a portable recipe"
+        )));
+    }
+    if el.has_custom_callback() {
+        return Err(invalid(format!(
+            "{path}: non-portable Element.custom build callback cannot be exported in a portable recipe"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_element_snapshot_portability(
     snapshot: &crate::elements::ElementSnapshot,
     path: &str,
 ) -> Result<()> {
     match snapshot {
         crate::elements::ElementSnapshot::Element(el) => {
-            el.visit_text(&mut crate::Text::validate_content)?;
-            if el.has_component_layout_in_tree() {
-                return Err(invalid(format!(
-                    "{path}: non-portable responsive Element group layout cannot be exported in a portable recipe"
-                )));
-            }
-            if el.has_custom_callback() {
-                return Err(invalid(format!(
-                    "{path}: non-portable Element.custom build callback cannot be exported in a portable recipe"
-                )));
-            }
+            validate_portable_element(el, path)?;
         }
         crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
             crate::elements::LayerDeclaration::Authored(al) => {
@@ -658,7 +669,7 @@ fn validate_element_snapshot_portability(
                     )));
                 }
             }
-            crate::elements::LayerDeclaration::Primary(desc) => {
+            crate::elements::LayerDeclaration::Primary(desc, _) => {
                 let mut probe = Capture::new();
                 let value = desc.capture_recipe(&mut probe, path)?;
                 let recipe = crate::recipe::Recipe::from_capture("plot", value, probe)?;

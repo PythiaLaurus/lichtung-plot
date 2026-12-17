@@ -1,8 +1,12 @@
-//! Read a directly mounted Element tree without preparing its layout or paint.
+//! Access a directly mounted Element tree without preparing its layout or paint.
+mod edits;
+mod structure;
+pub(crate) use edits::{edit, LocalEdits, Target};
 use std::{
     collections::HashMap,
     sync::{Arc, OnceLock},
 };
+pub(crate) use structure::remove;
 
 use super::{geometry_kinds_for_role, record, stale_ref_error, unknown_key_error};
 use crate::data::InstanceId;
@@ -68,6 +72,7 @@ pub(crate) struct LocalTree<'a> {
     pub(crate) index: &'a LocalIndex,
     pub(crate) mount: ElementMount,
     pub(crate) owner: OccurrenceIdentity,
+    pub(crate) order: usize,
 }
 
 pub(crate) struct LocalNode<'a> {
@@ -77,6 +82,33 @@ pub(crate) struct LocalNode<'a> {
 }
 
 impl<'a> LocalTree<'a> {
+    pub(super) fn component(
+        desc: &'a crate::builder::PlotDescription,
+        root: &InstanceId,
+        ancestors: &crate::elements::AncestorChain,
+        placement: &InstanceId,
+        declaring_panel: &crate::layout::PanelPath,
+        reference: &ElementRef,
+    ) -> Result<Option<Self>> {
+        let Some(id) = reference.component_root() else {
+            return Ok(None);
+        };
+        super::check_reference_owner(root, ancestors, placement, declaring_panel, reference)?;
+        if reference.is_occurrence_restricted() {
+            return Err(stale_ref_error(reference));
+        }
+        let (order, rail) = desc
+            .element_component(id)
+            .ok_or_else(|| stale_ref_error(reference))?;
+        let owner = OccurrenceIdentity {
+            root: root.clone(),
+            ancestors: ancestors.clone(),
+            placement: placement.clone(),
+            declaring_panel: declaring_panel.clone(),
+        };
+        Ok(Some(rail.source.tree(owner, order)))
+    }
+
     fn reference(&self, el: &Element, parent: Option<&Element>) -> ElementRef {
         ElementScope {
             root: &self.owner.root,
@@ -85,7 +117,7 @@ impl<'a> LocalTree<'a> {
             declaring_panel: &self.owner.declaring_panel,
             active_panel: &self.owner.declaring_panel,
         }
-        .element(self.mount, parent.map(|p| &p.id), el)
+        .element(self.mount.clone(), parent.map(|p| &p.id), el)
     }
 
     pub(crate) fn query(&self, query: &ElementQuery) -> Result<Vec<ElementRef>> {
@@ -119,12 +151,20 @@ impl<'a> LocalTree<'a> {
     }
 
     pub(crate) fn resolve(&self, r: &ElementRef) -> Result<LocalNode<'a>> {
+        self.walk(r, |_| Ok(()))
+    }
+
+    fn walk(
+        &self,
+        r: &ElementRef,
+        mut step: impl FnMut(usize) -> Result<()>,
+    ) -> Result<LocalNode<'a>> {
         crate::operation::check()?;
         let stale = || stale_ref_error(r);
         let mut element = self.root;
         let mut parent = None;
         let mut grandparent = None;
-        let mut order = 0;
+        let mut order = self.order;
         if r.parent_id().is_some() {
             let edges = self.index.edges(self.root)?;
             let leaf = edges.get(r.instance()).ok_or_else(stale)?;
@@ -145,6 +185,7 @@ impl<'a> LocalTree<'a> {
                 grandparent = parent;
                 parent = Some(element);
                 order = edge.order;
+                step(order)?;
                 element = element
                     .get_elements()
                     .and_then(|children| children.get(order))
@@ -177,16 +218,18 @@ impl<'a> LocalTree<'a> {
 
 impl LocalNode<'_> {
     pub(crate) fn properties(&self, reference: &ElementRef) -> ElementProperties {
-        if reference.selection().is_none() {
-            return self.element.properties();
+        let record = match reference.selection() {
+            Some(ElementSelection::RowSlot(slot)) => {
+                self.element.local_row(*slot).cloned().unwrap_or_default()
+            }
+            _ => super::direct_record(self.element, self.element.local_record()),
+        };
+        ElementProperties {
+            label: format!("element role '{}'", self.element.role().as_str()),
+            supported: edits::fields(self.element, reference.selection().is_some()),
+            ambiguous: HashMap::new(),
+            record,
         }
-        let mut props = super::selected_element_properties(self.element);
-        if record::leaf(self.element) {
-            props
-                .supported
-                .retain(|f| record::member_field(self.element, *f));
-        }
-        props
     }
 
     pub(crate) fn info(self, reference: &ElementRef) -> ElementInfo {
@@ -201,12 +244,13 @@ impl LocalNode<'_> {
             geometry_kinds: geometry_kinds_for_role(reference.role()),
             axis: None,
             side: None,
-            visible: self.element.visible.unwrap_or(true),
+            visible: self.element.visible.unwrap_or(true)
+                && !matches!(reference.selection(), Some(ElementSelection::RowSlot(slot)) if self.element.local_row(*slot).is_some_and(|r| r.visible == Some(false))),
             selection: reference.selection().cloned(),
             group_keys: Vec::new(),
             group_dimensions: Vec::new(),
             member_kinds: Vec::new(),
-            editable_fields: Vec::new(),
+            editable_fields: edits::fields(self.element, reference.selection().is_some()),
             data_roles: self.element.data_roles(),
         }
     }

@@ -10,7 +10,7 @@ from lichtung_plot.composition import ImageAsset, Placement
 from lichtung_plot.coordinates import (
     Axis, AxisRef, AxisScale, SecondaryAxis, TickGeneration, Ticks,
 )
-from lichtung_plot.elements import LayerSlot
+from lichtung_plot.elements import ElementAttachment, LayerSlot
 from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
 from lichtung_plot.layout import BadgeLayout, PanelPath, PlacePoint
 from lichtung_plot.scales import AlphaMapping
@@ -40,17 +40,27 @@ def chart():
 def test_readback_keeps_only_selected_rail_callback_across_reattach_and_gc() -> None:
     selected_callback, sibling_callback = Tracker(), Tracker()
     selected_ref, sibling_ref = weakref.ref(selected_callback), weakref.ref(sibling_callback)
+    named = rail(selected_callback).name("selected")
+    assert named.get_name == "selected"
     origin = (
         chart()
-        .component(rail(selected_callback), side="right", gap=5.0)
+        .component(named, side="right", gap=5.0)
         .component(rail(sibling_callback), side="top", gap=9.0)
     )
     selected = origin.get_components()[0]
-    del origin, selected_callback, sibling_callback
+    root = origin.element_ref("selected")
+    assert origin.element_info(root).attachment == ElementAttachment.COMPONENT
+    read = origin.read_element(root)
+    assert isinstance(read, Element) and read.get_name == "selected"
+    assert read.name("renamed").get_name == "renamed" and read.get_name == "selected"
+    del origin, named, selected_callback, sibling_callback
     gc.collect()
     assert selected_ref() is not None and sibling_ref() is None
 
     attached = chart().component(selected)
+    attached_read = attached.read_element(attached.element_ref("selected"))
+    assert isinstance(attached_read, Element) and attached_read.get_name == "selected"
+    del attached_read
     side_only = chart().component(selected, side="left")
     gap_only = chart().component(selected, gap=8.0)
     chosen, moved, spaced = (item.get_components()[0] for item in (attached, side_only, gap_only))
@@ -64,6 +74,9 @@ def test_readback_keeps_only_selected_rail_callback_across_reattach_and_gc() -> 
     attached.preflight()
     assert "measure" in selected_ref().calls
     del attached
+    gc.collect()
+    assert selected_ref() is not None
+    del read
     gc.collect()
     assert selected_ref() is None
 

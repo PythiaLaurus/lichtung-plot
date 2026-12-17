@@ -1443,6 +1443,7 @@ pub struct Element {
     pub(crate) range_effect: Option<GuideRangeEffect>,
     pub(crate) component_layout: Option<SharedComponentLayout>,
     pub(crate) closed_env: Option<Arc<ClosedElementEnv>>,
+    pub(crate) local_edits: Option<Arc<super::ops::local::LocalEdits>>,
 }
 
 enum ElementCloneFrame<'a> {
@@ -1648,6 +1649,7 @@ impl Element {
             range_effect: None,
             component_layout: None,
             closed_env: None,
+            local_edits: None,
         }
     }
 
@@ -1685,6 +1687,7 @@ impl Element {
             range_effect: self.range_effect,
             component_layout: self.component_layout.clone(),
             closed_env: self.closed_env.clone(),
+            local_edits: self.local_edits.clone(),
         }
     }
 
@@ -2575,7 +2578,7 @@ impl Element {
         if let Some(env) = &self.closed_env {
             return env.properties.clone();
         }
-        crate::elements::ops::element_own_properties(self, None)
+        crate::elements::ops::element_own_properties(self, self.local_record())
     }
 
     /// Discover actual original input roles carried by this element snapshot (`02`).
@@ -2585,6 +2588,24 @@ impl Element {
             .as_ref()
             .map(|e| e.data_values.iter().map(|v| v.info().clone()).collect())
             .unwrap_or_default()
+    }
+
+    /// A closed snapshot reuses these bindings even when the selected
+    /// declaration does not itself expose a point-color property.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn binding_colors(&self) -> (Option<&ColorChannel>, Option<&ContinuousColorScale>) {
+        match self
+            .closed_env
+            .as_ref()
+            .and_then(|env| env.authored_layer.as_ref())
+        {
+            Some(layer) => (
+                layer.point_color.as_ref(),
+                layer.continuous_color_scale.as_ref(),
+            ),
+            None => (None, None),
+        }
     }
 
     /// Original display options of a bound observation label declaration.

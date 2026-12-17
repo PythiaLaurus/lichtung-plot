@@ -10,6 +10,7 @@
 mod path_text;
 mod polyline;
 mod record;
+mod standalone;
 pub(crate) use polyline::Partitions as NativePartitions;
 mod text;
 pub(crate) use text::{capture_empty_local_text, component_baseline};
@@ -67,6 +68,7 @@ pub(crate) enum DrawOp {
     EndGroup,
     Path(CanonicalVectorPath),
     Image(CanonicalInlineImage),
+    Frozen(Arc<crate::composition::PlacedContent>),
     Text {
         placed: PlacedText,
         capture: Option<Arc<crate::text::target::TextCapture>>,
@@ -219,6 +221,7 @@ impl AuthoredElementsSnapshot {
 
                     SecondaryProjection::Independent {
                         range,
+                        frozen_scaled_range: None,
                         scale: opts.scale.clone(),
                         reversed: opts.reversed,
                         breaks: opts.breaks.clone(),
@@ -407,7 +410,7 @@ impl AuthoredElementsSnapshot {
             let effective_layer = fitted.as_ref().unwrap_or(layer);
             let emit_res = if capturing_drawn || capturing_picks {
                 emit_authored_layer_captured(
-                    source.layer_mount(LayerSlot::Added(entry.slot)),
+                    &source.layer_mount(LayerSlot::Added(entry.slot)),
                     effective_layer,
                     Some(&layer_scales),
                     &layer_frame,
@@ -541,6 +544,11 @@ impl AuthoredElementsSnapshot {
         } else {
             None
         };
+        if provider.is_none() && matches!(domain, StandaloneDomain::SingleAxis(_)) {
+            return Err(Error::Data(
+                "Layer::x_axis/y_axis requires a frozen native provider panel".into(),
+            ));
+        }
         if provider.is_none() && !axes.is_empty() {
             return Err(Error::Data(
                 "Placement::x_axis/y_axis requires a frozen native content provider panel".into(),
@@ -576,7 +584,7 @@ impl AuthoredElementsSnapshot {
     ) -> Result<crate::composition::FixedSource> {
         use crate::composition::FixedSource;
         if let crate::elements::ElementSnapshot::Layer(ref layer) = snapshot {
-            if let crate::elements::LayerDeclaration::Primary(desc) = &layer.declaration {
+            if let crate::elements::LayerDeclaration::Primary(desc, _) = &layer.declaration {
                 if !desc.primary_visible_spec() {
                     return Ok(FixedSource::Empty);
                 }
@@ -596,7 +604,7 @@ impl AuthoredElementsSnapshot {
                         parent_theme,
                     );
                 }
-                let mut owned = crate::canvas::panel_host(snapshot)?;
+                let mut owned = crate::canvas::panel_host(snapshot, None)?;
                 if let Some(theme) = parent_theme {
                     owned.payload_mut().default_theme = Some(Arc::new(theme.clone()));
                 }
@@ -640,7 +648,7 @@ impl AuthoredElementsSnapshot {
         {
             // A flat base can accept a declaration with its own roles, but cannot
             // supply a missing scientific window.
-            if domain.uses_provider() && !owns_training_domain(&layer)? {
+            if domain.uses_provider() && authored_domain(&layer)? != StandaloneDomain::BoundLayer {
                 return Err(Error::Data(
                     "scientific declaration needs a native panel projection; specify projection_from or supply trainable coordinates".into(),
                 ));
@@ -665,11 +673,14 @@ impl AuthoredElementsSnapshot {
         };
 
         if let Some(captured) = resolved_panel {
+            if let StandaloneDomain::SingleAxis(borrowed) = domain {
+                return standalone::prepare_single_axis(layer, captured, borrowed, &resolved_theme);
+            }
             let selected = captured.select_axes(axes.x.as_ref(), axes.y.as_ref())?;
-            validate_authored_projected_content(&layer, captured, &selected)?;
             return prepare_standalone_authored_projected_layer(
                 &layer,
                 captured,
+                &captured.projection.0,
                 &selected,
                 &resolved_theme,
             );
@@ -714,35 +725,7 @@ impl AuthoredElementsSnapshot {
             None => crate::Theme::publication().resolve()?,
         };
 
-        let prepared = crate::layout::kernel::prepare_only(|prepared_stage| {
-            let text = crate::text::TextService::default();
-            let operation = prepared_stage.operation();
-            let mut requirements = Vec::new();
-            let body_address = crate::layout::ComponentAddress::root()
-                .child(crate::layout::AddressRole::SpecializedInterior, 0)?;
-            collect_local_authored_layer_text_requirements(
-                &source.layer,
-                &resolved_theme,
-                &body_address,
-                &mut requirements,
-                prepared_stage,
-            )?;
-            let census = if requirements.is_empty() {
-                None
-            } else {
-                Some(text.prepare_font_environment_from_requirements(
-                    requirements,
-                    prepared_stage,
-                    "prepared standalone responsive text census",
-                )?)
-            };
-            Ok(PreparedStandaloneContent {
-                operation,
-                text,
-                census,
-            })
-        })?;
-
+        let prepared = prepare_local_element(&source, &resolved_theme)?;
         crate::operation::phase(crate::errors::OperationPhase::Layout)?;
         let request = TextRequestContext::new(&resolved_theme, &prepared.text);
         let intrinsic = crate::canvas::element_panel::ElementPanelIntrinsics::prepare(
@@ -750,17 +733,11 @@ impl AuthoredElementsSnapshot {
             &request,
             &prepared.operation,
         )?;
-        if !intrinsic.is_responsive() {
-            return Ok(FixedSource::Empty);
-        }
-        let viewport = intrinsic.responsive_viewport();
-        let local_origin = viewport.map_or((0.0, 0.0), |vp| (vp.left(), vp.top()));
-        let constraints = standalone_responsive_constraints(constraint, viewport)?;
         let scope = fit::FitScope::root();
-        let plan = match intrinsic.measure_plan(constraints, &scope, &request)? {
-            fit::FitOutcome::Measured(plan) => plan,
-            fit::FitOutcome::Miss(failure) => return Err(failure.into_error()),
+        let (bounds, Some(plan)) = intrinsic.placement_plan(constraint, &scope, &request)? else {
+            return Ok(FixedSource::Empty);
         };
+        let local_origin = (bounds.left(), bounds.top());
         let mut ops = Vec::new();
         let size = intrinsic.emit_standalone(
             &source,
@@ -798,7 +775,41 @@ impl AuthoredElementsSnapshot {
     }
 }
 
-fn standalone_responsive_constraints(
+pub(crate) fn prepare_local_element(
+    source: &crate::canvas::element_panel::ElementPanelSource,
+    resolved_theme: &ResolvedTheme,
+) -> Result<PreparedStandaloneContent> {
+    crate::layout::kernel::prepare_only(|prepared_stage| {
+        let text = crate::text::TextService::default();
+        let operation = prepared_stage.operation();
+        let mut requirements = Vec::new();
+        let body_address = crate::layout::ComponentAddress::root()
+            .child(crate::layout::AddressRole::SpecializedInterior, 0)?;
+        collect_local_authored_layer_text_requirements(
+            &source.layer,
+            resolved_theme,
+            &body_address,
+            &mut requirements,
+            prepared_stage,
+        )?;
+        let census = if requirements.is_empty() {
+            None
+        } else {
+            Some(text.prepare_font_environment_from_requirements(
+                requirements,
+                prepared_stage,
+                "standalone local Element text census",
+            )?)
+        };
+        Ok(PreparedStandaloneContent {
+            operation,
+            text,
+            census,
+        })
+    })
+}
+
+pub(crate) fn standalone_responsive_constraints(
     constraint: Option<crate::layout::RootRequest>,
     viewport: Option<crate::layout::Rect>,
 ) -> Result<crate::layout::Constraints> {
@@ -938,8 +949,24 @@ fn path_effect_is_local_only(effect: &PathEffect) -> bool {
     }
 }
 
-/// True when `el` is an unhosted standalone local geometry declaration (no
-/// `read_element` environment, no scientific/host coordinate spaces, no data
+pub(crate) fn validate_local_edit(edit: &crate::elements::ElementEdit) -> Result<()> {
+    use crate::elements::model::ElementEditValue as V;
+    let valid = match &edit.value {
+        V::StrokeOverride(StyleOverride::Set(s)) => stroke_is_local_only(s),
+        V::PaintOverride(StyleOverride::Set(p)) | V::Paint(p) => paint_is_local_only(p),
+        V::LinePattern(p) => p.get_gap_paint().is_none_or(paint_is_local_only),
+        V::Transform(t) => t.is_local_only(),
+        V::Text(t) => t.is_provided(),
+        _ => true,
+    };
+    if !valid {
+        return Err(Error::Data(
+            format!("invalid local Element '{}'", edit.field.as_str()).into(),
+        ));
+    }
+    Ok(())
+}
+
 /// True when one element's own non-kind fields have no host or data dependency.
 pub(crate) fn element_local_fields_valid(el: &Element) -> bool {
     el.closed_env.is_none()
@@ -1065,12 +1092,14 @@ fn validate_selected_axis_kind(
 pub(crate) enum StandaloneDomain {
     Local,
     BoundLayer,
+    /// One declared Layer axis borrows; Drawing trains the opposite side.
+    SingleAxis(crate::layout::AxisSide),
     Provider,
 }
 
 impl StandaloneDomain {
     pub(crate) fn uses_provider(self) -> bool {
-        self == Self::Provider
+        matches!(self, Self::Provider | Self::SingleAxis(_))
     }
 
     pub(crate) fn declaration(snapshot: &crate::elements::ElementSnapshot) -> Result<Self> {
@@ -1080,7 +1109,7 @@ impl StandaloneDomain {
                 el.closed_env.is_some() || el.has_custom_callback() || element_uses_data_space(el)
             }
             ElementSnapshot::Layer(layer) => match &layer.declaration {
-                LayerDeclaration::Primary(desc) => desc.primary_visible_spec(),
+                LayerDeclaration::Primary(desc, _) => desc.primary_visible_spec(),
                 LayerDeclaration::Points(_) => true,
                 LayerDeclaration::BarPoints(_) => false, // rejected by into_authored
                 LayerDeclaration::Authored(layer) => {
@@ -1093,10 +1122,7 @@ impl StandaloneDomain {
                     if !layer_uses_data_bindings(layer) {
                         return Ok(Self::Local);
                     }
-                    if owns_training_domain(layer)? {
-                        return Ok(Self::BoundLayer);
-                    }
-                    true
+                    return authored_domain(layer);
                 }
             },
         };
@@ -1110,10 +1136,8 @@ impl StandaloneDomain {
 
 /// Only actual positional roles can supply a scientific domain. Styling, grouping,
 /// source rows and callback inputs alone do not establish coordinate axes.
-fn owns_training_domain(layer: &AuthoredLayer) -> Result<bool> {
-    if layer.x_axis.is_some() || layer.y_axis.is_some() {
-        return Ok(false);
-    }
+fn authored_domain(layer: &AuthoredLayer) -> Result<StandaloneDomain> {
+    use crate::layout::AxisSide;
     let base = layer_base_transform(layer, true);
     let mut trained = [
         layer.training_coordinate(true).is_some() || layer.x0.is_some() && layer.x1.is_some(),
@@ -1122,11 +1146,11 @@ fn owns_training_domain(layer: &AuthoredLayer) -> Result<bool> {
             || layer.lower.is_some() && layer.upper.is_some(),
     ];
     let mut needed = [false; 2];
-    let mut borrowed = false;
+    let mut borrowed = [layer.x_axis.is_some(), layer.y_axis.is_some()];
     let mut require = |transform: &Transform2D| -> Result<()> {
         for (side, primary) in [AxisRef::X, AxisRef::Y].iter().enumerate() {
             if let Some(axis) = effective_transform_axis(transform, side, primary) {
-                borrowed |= axis != primary;
+                borrowed[side] |= axis != primary;
                 needed[side] = true;
             }
         }
@@ -1157,7 +1181,20 @@ fn owns_training_domain(layer: &AuthoredLayer) -> Result<bool> {
     })?;
     trained[0] &= layer.domain_use.includes_x();
     trained[1] &= layer.domain_use.includes_y();
-    Ok(!borrowed && trained.contains(&true) && (0..2).all(|side| !needed[side] || trained[side]))
+    Ok(match borrowed {
+        [true, false] if layer.x_axis.is_some() && needed[1] && trained[1] => {
+            StandaloneDomain::SingleAxis(AxisSide::Bottom)
+        }
+        [false, true] if layer.y_axis.is_some() && needed[0] && trained[0] => {
+            StandaloneDomain::SingleAxis(AxisSide::Left)
+        }
+        [false, false]
+            if trained.contains(&true) && (0..2).all(|side| !needed[side] || trained[side]) =>
+        {
+            StandaloneDomain::BoundLayer
+        }
+        _ => StandaloneDomain::Provider,
+    })
 }
 
 pub(crate) fn layer_uses_data_bindings(layer: &AuthoredLayer) -> bool {
@@ -1875,7 +1912,7 @@ pub(crate) fn emit_local_authored_layer(
     reason = "captures one standalone local authored layer into DrawOps, DrawnRegistry, and PickCollector"
 )]
 pub(crate) fn emit_local_authored_layer_captured(
-    mount: ElementMount,
+    mount: &ElementMount,
     layer: &AuthoredLayer,
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
@@ -2032,6 +2069,8 @@ fn collect_leaf_text_requirements(
     custom_ordinal: &mut usize,
     census: &mut AuthoredTextCensus<'_, '_>,
 ) -> Result<()> {
+    let resolved = local_leaf(el, census.theme);
+    let el = resolved.as_ref();
     if el.visible == Some(false) {
         return Ok(());
     }
@@ -2218,10 +2257,10 @@ enum StandaloneViewport {
     TightInk,
 }
 
-struct PreparedStandaloneContent {
-    operation: crate::font::canonical::OperationContext,
-    text: crate::text::TextService,
-    census: Option<crate::layout::PreparedTextCensus>,
+pub(crate) struct PreparedStandaloneContent {
+    pub(crate) operation: crate::font::canonical::OperationContext,
+    pub(crate) text: crate::text::TextService,
+    pub(crate) census: Option<crate::layout::PreparedTextCensus>,
 }
 
 #[derive(Default)]
@@ -2436,11 +2475,12 @@ fn prepare_standalone_projected_layer(
 fn prepare_standalone_authored_projected_layer(
     layer: &AuthoredLayer,
     captured: &crate::elements::drawn::CapturedPanelProjection,
+    projection: &Projection,
     selected: &crate::elements::projection::SelectedPanelAxes<'_>,
     resolved_theme: &ResolvedTheme,
 ) -> Result<crate::composition::FixedSource> {
     use crate::elements::projection::CapturedSecondaryProjection;
-    let projection = &captured.projection.0;
+    validate_authored_projected_content(layer, captured, selected)?;
     let mut temporal_axes = std::collections::HashMap::new();
     let temporal_capacity = captured.metadata.secondary.len().saturating_add(2);
     temporal_axes
@@ -2448,9 +2488,14 @@ fn prepare_standalone_authored_projected_layer(
         .map_err(|error| {
             Error::Render(format!("content temporal axis metadata reservation: {error}").into())
         })?;
+    let mut primary_categories = [None; 2];
     for (side, axis) in [(0, AxisRef::X), (1, AxisRef::Y)] {
         crate::operation::checkpoint()?;
-        if let Some(temporal) = captured.metadata.temporal[side].as_ref() {
+        // Explicit element transforms may override a selected secondary.
+        // Resolve the actual primary metadata, including a locally trained side.
+        let primary = authored_axis_info(captured, selected, side, &axis)?;
+        primary_categories[side] = primary.categories.map(|c| c.positions.as_slice());
+        if let Some(temporal) = primary.temporal {
             temporal_axes.insert(axis, temporal.clone());
         }
     }
@@ -2464,14 +2509,6 @@ fn prepare_standalone_authored_projected_layer(
             temporal_axes.insert(entry.axis.clone(), temporal.clone());
         }
     }
-    let primary_categories = [
-        captured.metadata.categories[0]
-            .as_ref()
-            .map(|categories| categories.positions.as_slice()),
-        captured.metadata.categories[1]
-            .as_ref()
-            .map(|categories| categories.positions.as_slice()),
-    ];
     let cache: std::cell::RefCell<std::collections::HashMap<AxisRef, Rc<SecondaryProjection>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     let sec_mapper = |axis: &AxisRef, horizontal: bool| -> Result<Rc<SecondaryProjection>> {
@@ -2517,6 +2554,7 @@ fn prepare_standalone_authored_projected_layer(
                 temporal: _,
             } => SecondaryProjection::Independent {
                 range: *range,
+                frozen_scaled_range: Some(mapping.scaled_range),
                 scale: scale.clone(),
                 reversed: mapping.reversed,
                 breaks: breaks.clone(),
@@ -2743,6 +2781,7 @@ pub(crate) fn replay_draw_ops(ops: &[DrawOp], backend: &mut dyn Backend) -> Resu
             DrawOp::EndGroup => backend.end_composite_group()?,
             DrawOp::Path(path) => backend.draw_vector_path(path)?,
             DrawOp::Image(img) => backend.draw_inline_image(img)?,
+            DrawOp::Frozen(placed) => backend.draw_fixed_content(placed)?,
             DrawOp::Text {
                 placed,
                 fonts,
@@ -2902,10 +2941,6 @@ fn apply_stroke_fields(
     }
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "merges all 53 ElementEditField local directives onto an authored Element"
-)]
 fn apply_authored_element_override(
     el: &mut Element,
     overrides: &std::collections::HashMap<
@@ -2932,6 +2967,37 @@ fn apply_authored_element_override(
             rec.merge_from(r);
         }
     }
+    apply_authored_record(el, &rec, theme);
+    if let ElementKind::Group { children } = &mut el.kind {
+        for c in children {
+            apply_authored_element_override(c, overrides, occ, theme);
+        }
+    }
+}
+
+/// Resolve only the edited leaf, against the actual theme of this operation.
+/// Keeping the base declaration intact lets a later clear reveal its style.
+pub(crate) fn local_leaf<'a>(
+    el: &'a Element,
+    theme: &ResolvedTheme,
+) -> std::borrow::Cow<'a, Element> {
+    let Some(record) = el.local_record() else {
+        return std::borrow::Cow::Borrowed(el);
+    };
+    let mut resolved = el.clone();
+    apply_authored_record(&mut resolved, record, theme);
+    std::borrow::Cow::Owned(resolved)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "merges all 53 ElementEditField local directives onto an authored Element"
+)]
+fn apply_authored_record(
+    el: &mut Element,
+    rec: &crate::elements::model::LocalEditRecord,
+    theme: &ResolvedTheme,
+) {
     if !rec.is_empty() {
         if let Some(v) = rec.visible {
             el.visible = Some(v);
@@ -2985,7 +3051,7 @@ fn apply_authored_element_override(
             el.offset = Some(off);
         }
         // Apply stroke subfields onto `el.stroke` (defaulting base when editing subfields on Inherited).
-        apply_stroke_fields(&mut el.stroke, &rec);
+        apply_stroke_fields(&mut el.stroke, rec);
         let has_outline_sub = !matches!(rec.outline, StyleOverride::Inherited)
             || rec.edge_color.is_some()
             || rec.edge_width.is_some()
@@ -3053,13 +3119,8 @@ fn apply_authored_element_override(
                 el.fill = StyleOverride::Set(Paint::Solid(base.with_alpha(a)));
             }
         }
-        apply_fill_fields(&mut el.fill, &rec);
-        apply_text_record_to_element(el, &rec, Some(theme));
-    }
-    if let ElementKind::Group { children } = &mut el.kind {
-        for c in children {
-            apply_authored_element_override(c, overrides, occ, theme);
-        }
+        apply_fill_fields(&mut el.fill, rec);
+        apply_text_record_to_element(el, rec, Some(theme));
     }
 }
 
@@ -3195,7 +3256,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
     reason = "records lightweight DrawnEntry fragments (and exact picking shapes when enabled) alongside canonical DrawOp emission"
 )]
 fn emit_authored_layer_captured(
-    mount: ElementMount,
+    mount: &ElementMount,
     layer: &AuthoredLayer,
     layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     frame: &FrameContext<'_>,
@@ -3225,7 +3286,7 @@ fn emit_authored_layer_captured(
     let mut drawn_entries = Vec::new();
     for (el_idx, element) in layer.elements.iter().enumerate() {
         emit_element_captured(
-            mount,
+            mount.clone(),
             &layer.id,
             if layer_scales.is_some_and(|s| !s.source.has_element_root()) {
                 std::slice::from_ref(&el_idx)
@@ -3290,7 +3351,7 @@ fn emit_authored_layer_captured(
     reason = "commits one captured layer entry and its child entries to DrawnCollector"
 )]
 fn record_authored_layer_drawn(
-    mount: ElementMount,
+    mount: &ElementMount,
     layer: &AuthoredLayer,
     layer_scales: Option<&AuthoredLayerScaleContext<'_>>,
     root_h: f64,
@@ -3339,7 +3400,7 @@ fn record_authored_layer_drawn(
         ancestors,
         placement_id,
         &layer.id,
-        mount,
+        mount.clone(),
         panel_path,
         decl_panel,
     )
@@ -3749,7 +3810,7 @@ fn emit_element_captured(
         capturing_picks,
         in_local_symbol,
         ops,
-        mount,
+        mount.clone(),
         &path,
         pick_ref,
         drawn_entries,
@@ -3820,7 +3881,7 @@ fn emit_element_captured(
                 if let Some(context) = pick_ref {
                     text::HiddenCapture::new(
                         layer,
-                        mount,
+                        mount.clone(),
                         context,
                         root_h,
                         row_mask,
@@ -3864,7 +3925,7 @@ fn emit_element_captured(
                     child_capturing_picks,
                     top.child_in_local,
                     ops,
-                    mount,
+                    mount.clone(),
                     &path,
                     pick_ref,
                     drawn_entries,
@@ -3875,7 +3936,7 @@ fn emit_element_captured(
                 break;
             }
             emit_leaf_captured(
-                mount,
+                mount.clone(),
                 &top.el.id,
                 &path,
                 child,
@@ -4921,6 +4982,8 @@ fn emit_leaf_element(
     inner_bounds: Option<&mut Option<(usize, usize)>>,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
+    let resolved = local_leaf(el, theme);
+    let el = resolved.as_ref();
     if el.visible == Some(false) {
         return Ok(());
     }
@@ -4987,7 +5050,8 @@ fn emit_leaf_element(
                     continue;
                 }
                 let member_ov = layer_scales
-                    .and_then(|ctx| ctx.lines.members.resolve_row_override(&el.id, layer, idx));
+                    .and_then(|ctx| ctx.lines.members.resolve_row_override(&el.id, layer, idx))
+                    .or_else(|| el.local_row(idx).cloned());
                 if member_ov.as_ref().and_then(|m| m.visible) == Some(false) {
                     if let Some(rec) = member_recorder.as_deref_mut() {
                         let rid = layer
@@ -5616,78 +5680,87 @@ fn emit_leaf_element(
                 };
                 if let Some((dx, dy)) = shift {
                     let y_shift = frame.figure_height - fragment.source_root_height;
-                    for fop in fragment.ops.iter() {
-                        match fop {
-                            DrawOp::BeginRectClip(r) => {
-                                ops.push(DrawOp::BeginRectClip(PixelRect::new(
-                                    r.x0 + dx,
-                                    r.x1 + dx,
-                                    r.y0 + y_shift - dy,
-                                    r.y1 + y_shift - dy,
-                                )));
-                            }
-                            DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                                let shifted = if dx == 0.0 && dy == 0.0 {
-                                    svg_d.clone()
-                                } else {
-                                    Path2D::from_svg_d(svg_d, *fill_rule).map_or_else(
-                                        || svg_d.clone(),
-                                        |p| p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d(),
-                                    )
-                                };
-                                ops.push(DrawOp::BeginPathClip {
-                                    svg_d: shifted,
-                                    fill_rule: *fill_rule,
-                                });
-                            }
-                            DrawOp::Path(vp) => {
-                                let mut next = vp.clone();
-                                if dx != 0.0 || dy != 0.0 {
-                                    if let Some(p) = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule) {
-                                        next.svg_d =
-                                            p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d();
-                                    }
-                                    if let Some(ref mut f) = next.fill {
-                                        translate_canonical_paint(f, dx, dy);
-                                    }
-                                    if let Some(ref mut st) = next.stroke {
-                                        translate_canonical_paint(&mut st.paint, dx, dy);
-                                        if let Some(ref mut gp) = st.gap_paint {
-                                            translate_canonical_paint(gp, dx, dy);
+                    if let Some(placed) = fragment.placed_fragment(dx, dy)? {
+                        ops.push(DrawOp::Frozen(Arc::new(placed)));
+                    } else {
+                        for fop in fragment.ops.iter() {
+                            match fop {
+                                DrawOp::BeginRectClip(r) => {
+                                    ops.push(DrawOp::BeginRectClip(PixelRect::new(
+                                        r.x0 + dx,
+                                        r.x1 + dx,
+                                        r.y0 + y_shift - dy,
+                                        r.y1 + y_shift - dy,
+                                    )));
+                                }
+                                DrawOp::BeginPathClip { svg_d, fill_rule } => {
+                                    let shifted = if dx == 0.0 && dy == 0.0 {
+                                        svg_d.clone()
+                                    } else {
+                                        Path2D::from_svg_d(svg_d, *fill_rule).map_or_else(
+                                            || svg_d.clone(),
+                                            |p| p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d(),
+                                        )
+                                    };
+                                    ops.push(DrawOp::BeginPathClip {
+                                        svg_d: shifted,
+                                        fill_rule: *fill_rule,
+                                    });
+                                }
+                                DrawOp::Path(vp) => {
+                                    let mut next = vp.clone();
+                                    if dx != 0.0 || dy != 0.0 {
+                                        if let Some(p) = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule)
+                                        {
+                                            next.svg_d =
+                                                p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d();
+                                        }
+                                        if let Some(ref mut f) = next.fill {
+                                            translate_canonical_paint(f, dx, dy);
+                                        }
+                                        if let Some(ref mut st) = next.stroke {
+                                            translate_canonical_paint(&mut st.paint, dx, dy);
+                                            if let Some(ref mut gp) = st.gap_paint {
+                                                translate_canonical_paint(gp, dx, dy);
+                                            }
                                         }
                                     }
+                                    ops.push(DrawOp::Path(next));
                                 }
-                                ops.push(DrawOp::Path(next));
-                            }
-                            DrawOp::Image(img) => {
-                                let mut next = img.clone();
-                                if let Some(mat) = next.transform {
-                                    if let Ok(tr) = crate::coordinates::Affine2D::translate(dx, dy)
-                                    {
-                                        if let Ok(shifted) = mat.then(tr) {
-                                            next.transform = Some(shifted);
+                                DrawOp::Image(img) => {
+                                    let mut next = img.clone();
+                                    if let Some(mat) = next.transform {
+                                        if let Ok(tr) =
+                                            crate::coordinates::Affine2D::translate(dx, dy)
+                                        {
+                                            if let Ok(shifted) = mat.then(tr) {
+                                                next.transform = Some(shifted);
+                                            }
                                         }
+                                    } else {
+                                        next.x += dx;
+                                        next.y += dy;
                                     }
-                                } else {
-                                    next.x += dx;
-                                    next.y += dy;
+                                    ops.push(DrawOp::Image(next));
                                 }
-                                ops.push(DrawOp::Image(next));
-                            }
-                            DrawOp::Text { placed, fonts, .. } => {
-                                let source_fonts = fonts.clone().ok_or_else(|| {
+                                DrawOp::Text { placed, fonts, .. } => {
+                                    let source_fonts = fonts.clone().ok_or_else(|| {
                                     Error::Render(
                                         "frozen text capture: frozen text fragment is missing its retained font registry"
                                             .into(),
                                     )
                                 })?;
-                                ops.push(DrawOp::Text {
-                                    placed: placed.shifted(dx, y_shift - dy),
-                                    capture: None,
-                                    fonts: Some(source_fonts),
-                                });
+                                    ops.push(DrawOp::Text {
+                                        placed: placed.shifted(dx, y_shift - dy),
+                                        capture: None,
+                                        fonts: Some(source_fonts),
+                                    });
+                                }
+                                DrawOp::Frozen(placed) => {
+                                    ops.push(DrawOp::Frozen(Arc::new(placed.shifted(dx, dy)?)));
+                                }
+                                other => ops.push(other.clone()),
                             }
-                            other => ops.push(other.clone()),
                         }
                     }
                 }
@@ -6875,7 +6948,7 @@ pub(crate) fn translate_legend_draw_ops(ops: &[DrawOp], dx: f64, dy: f64) -> Res
                 out.push(DrawOp::Image(next));
             }
             DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner => {}
-            DrawOp::BeginRectClip(_) | DrawOp::Text { .. } => {
+            DrawOp::BeginRectClip(_) | DrawOp::Text { .. } | DrawOp::Frozen(_) => {
                 return Err(Error::Render(
                     "legend build draw ops do not support this recorded operation".into(),
                 ))
@@ -8419,7 +8492,7 @@ pub(crate) fn external_projection_transform_ids(
     let mut collector = ExternalProjectionCollector::new(captured, selected);
     match snapshot {
         crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
-            crate::elements::LayerDeclaration::Primary(description) => {
+            crate::elements::LayerDeclaration::Primary(description, _) => {
                 collector.add_primary_layer(description)?;
             }
             crate::elements::LayerDeclaration::Authored(authored) => {

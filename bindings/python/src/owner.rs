@@ -77,6 +77,7 @@ impl NativePlot {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ElementRootSlot {
+    Direct,
     PointColor(LayerSlot),
     LayerExtra(usize),
     Extra(LayerSlot),
@@ -932,14 +933,6 @@ impl PlotScopeRoots {
             })
     }
 
-    fn primary_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
-        let groups = || {
-            self.fixed_groups()
-                .filter_map(|(slot, roots)| slot.is_primary().then_some(roots))
-        };
-        Self::collect_iter(py, groups(), groups())
-    }
-
     fn extra_projection_groups(&self) -> impl Iterator<Item = &CallbackRoots> {
         std::iter::once(&self.projection_extra)
             .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
@@ -973,8 +966,9 @@ impl PlotScopeRoots {
     }
 
     fn canvas_unscoped_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
-        self.matrix
-            .values()
+        self.fixed_groups()
+            .filter_map(|(slot, roots)| (slot == ElementRootSlot::PlotRoots).then_some(roots))
+            .chain(self.matrix.values())
             .chain(self.dynamic.values())
             .chain(std::iter::once(&self.extra))
             .chain(
@@ -1007,8 +1001,23 @@ impl PlotScopeRoots {
         panel: &PanelPath,
         scoped: &mut Vec<(PanelPath, ElementRootSlot, CallbackRoots)>,
     ) -> PyResult<()> {
-        for (slot, roots) in self.fixed_groups() {
-            Self::push_capture(scoped, panel, slot, clone_roots(py, roots)?)?;
+        // PanelStore indexes one entry per (panel, slot). Multiple axes or
+        // formats may contribute distinct edges to the same entry.
+        for key in [
+            ElementRootSlot::PointColor(LayerSlot::Primary),
+            ElementRootSlot::PrimaryMarks,
+            ElementRootSlot::PrimaryProjection,
+        ] {
+            let groups = || {
+                self.fixed_groups()
+                    .filter_map(|(slot, roots)| (slot == key).then_some(roots))
+            };
+            Self::push_capture(
+                scoped,
+                panel,
+                key,
+                Self::collect_iter(py, groups(), groups())?,
+            )?;
         }
         for (&slot_id, roots) in &self.layer_point_color {
             if !roots.is_empty() {
@@ -1096,10 +1105,6 @@ impl PlotScopeRoots {
         }
     }
 
-    fn own_non_projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
-        Self::collect_iter(py, self.non_projection_iter(), self.non_projection_iter())
-    }
-
     fn all_count(&self) -> PyResult<usize> {
         self.all().try_fold(0_usize, |count, roots| {
             count
@@ -1116,13 +1121,25 @@ impl PlotScopeRoots {
         pins.extend(self.all().flatten().map(|root| root.clone_ref(py)));
     }
 
-    fn own_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
-        let count = self.all_count()?;
-        let mut pins = Vec::new();
-        pins.try_reserve(count)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        pins.extend(self.all().flatten().map(|root| root.clone_ref(py)));
-        Ok(pins)
+    fn declaration_groups(
+        &self,
+        reference: &lichtung_plot::elements::ElementRef,
+    ) -> impl Iterator<Item = &CallbackRoots> {
+        let slot = reference.layer_slot();
+        let primary = slot == Some(LayerSlot::Primary)
+            && reference.role() == lichtung_plot::elements::ElementRole::Layer;
+        let added = match slot {
+            Some(LayerSlot::Added(id)) => Some(id),
+            _ => None,
+        };
+        self.fixed_groups()
+            .filter_map(move |(key, roots)| (primary && key.is_primary()).then_some(roots))
+            .chain(added.and_then(|id| self.layer_extra.get(&id)))
+            .chain(added.and_then(|id| self.layer_point_color.get(&id)))
+            .chain(
+                (!primary && slot == Some(LayerSlot::Primary))
+                    .then(|| &self.slots[CallbackSlot::PointColor.index()]),
+            )
     }
 
     fn prepare_slot(&mut self, slot: &CallbackSlot, incoming: &CallbackRoots) -> PyResult<()> {

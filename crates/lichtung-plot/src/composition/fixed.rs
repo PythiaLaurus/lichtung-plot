@@ -638,6 +638,50 @@ pub(crate) struct PlacedContent {
     view: Arc<OnceLock<AssetView>>,
 }
 
+pub(super) fn point_frame(
+    intrinsic: Intrinsics,
+    origin: (f64, f64),
+    point: (f64, f64),
+    requested: [Option<f64>; 2],
+    anchor: Anchor,
+) -> Result<Rect> {
+    let missing = || {
+        Error::Data("fixed content needs enough dimensions to determine its source viewport; specify a size or use a box".into())
+    };
+    let size = match requested {
+        [Some(w), Some(h)] => (w, h),
+        [Some(w), None] => (
+            w,
+            intrinsic
+                .ratio
+                .map(|ratio| w / ratio)
+                .or(intrinsic.size[1])
+                .ok_or_else(missing)?,
+        ),
+        [None, Some(h)] => (
+            intrinsic
+                .ratio
+                .map(|ratio| h * ratio)
+                .or(intrinsic.size[0])
+                .ok_or_else(missing)?,
+            h,
+        ),
+        [None, None] => intrinsic.complete().ok_or_else(missing)?,
+    };
+    positive_size(size)?;
+    let (viewport, _) = object_sizes(intrinsic, size, ObjectFit::Fill)?;
+    let (x, y) = if let Anchor::Local(x, y) = anchor {
+        let (ox, oy) = origin;
+        (
+            (x - ox) * size.0 / viewport.0,
+            (y - oy) * size.1 / viewport.1,
+        )
+    } else {
+        anchor.point(Rect::new(0., 0., size.0, size.1)?)?
+    };
+    Rect::new(point.0 - x, point.1 - y, size.0, size.1)
+}
+
 impl PlacedContent {
     pub(crate) fn empty_at(point: (f64, f64)) -> Result<Self> {
         let zero = Rect::new(point.0, point.1, 0.0, 0.0)?;
@@ -665,44 +709,16 @@ impl PlacedContent {
         if source.is_empty() {
             return Self::empty_at(point);
         }
-        let intrinsic = source.intrinsics();
-        let missing = || {
-            Error::Data("fixed content needs enough dimensions to determine its source viewport; specify a size or use a box".into())
-        };
-        let size = match requested {
-            [Some(w), Some(h)] => (w, h),
-            [Some(w), None] => (
-                w,
-                intrinsic
-                    .ratio
-                    .map(|ratio| w / ratio)
-                    .or(intrinsic.size[1])
-                    .ok_or_else(missing)?,
-            ),
-            [None, Some(h)] => (
-                intrinsic
-                    .ratio
-                    .map(|ratio| h * ratio)
-                    .or(intrinsic.size[0])
-                    .ok_or_else(missing)?,
-                h,
-            ),
-            [None, None] => intrinsic.complete().ok_or_else(missing)?,
-        };
-        positive_size(size)?;
-        let (viewport, _) = object_sizes(intrinsic, size, ObjectFit::Fill)?;
-        let (x, y) = if let Anchor::Local(x, y) = anchor {
-            let (ox, oy) = source.local_origin();
-            (
-                (x - ox) * size.0 / viewport.0,
-                (y - oy) * size.1 / viewport.1,
-            )
-        } else {
-            anchor.point(Rect::new(0., 0., size.0, size.1)?)?
-        };
+        let frame = point_frame(
+            source.intrinsics(),
+            source.local_origin(),
+            point,
+            requested,
+            anchor,
+        )?;
         Self::boxed(
             source,
-            Rect::new(point.0 - x, point.1 - y, size.0, size.1)?,
+            frame,
             ObjectFit::Fill,
             ObjectPosition::top_left(),
             rendering,
@@ -770,14 +786,18 @@ impl PlacedContent {
     }
 
     pub(crate) fn shifted_y(&self, dy: f64) -> Result<Self> {
+        self.shifted(0., dy)
+    }
+
+    pub(crate) fn shifted(&self, dx: f64, dy: f64) -> Result<Self> {
         let frame = Rect::new(
-            self.frame.left(),
+            self.frame.left() + dx,
             self.frame.top() + dy,
             self.frame.width(),
             self.frame.height(),
         )?;
         let object = Rect::new(
-            self.object.left(),
+            self.object.left() + dx,
             self.object.top() + dy,
             self.object.width(),
             self.object.height(),

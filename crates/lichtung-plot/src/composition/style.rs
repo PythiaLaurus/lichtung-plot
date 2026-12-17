@@ -146,7 +146,9 @@ impl SourceAppearance {
                     InlineTable::new().into(),
                 ),
                 Source::Drawn(_) => ("frozen", InlineTable::new().into()),
-                Source::Element(_) | Source::DrawnRef(_) => ("native", InlineTable::new().into()),
+                Source::Element(_) | Source::Local(_) | Source::DrawnRef(_) => {
+                    ("native", InlineTable::new().into())
+                }
                 Source::Axis(_) => {
                     return Err(invalid(
                         "standalone Axis and Ticks placement recipes are unsupported",
@@ -166,7 +168,9 @@ impl SourceAppearance {
                 return Ok(())
             }
             (Self::Fixed { frozen: true }, Source::Drawn(_))
-            | (Self::Native, Source::Element(_) | Source::DrawnRef(_)) => return Ok(()),
+            | (Self::Native, Source::Element(_) | Source::Local(_) | Source::DrawnRef(_)) => {
+                return Ok(())
+            }
             _ => return Err(invalid("incompatible placement style content role")),
         }
         // The edited native snapshot is now its own declaration rather than

@@ -412,6 +412,110 @@ fn grid_panel(group: Element, theme: Theme) -> lichtung_plot::Result<Canvas> {
 }
 
 #[test]
+fn local_placement_reuses_the_selected_plan_and_mounted_children() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::{ObjectFit, Placement},
+        elements::{ElementAttachment, ElementQuery},
+        layout::{BadgeLayout, PanelPath, RectRef},
+    };
+    struct Badge(Arc<Mutex<Vec<Option<f64>>>>);
+    impl ComponentLayout for Badge {
+        fn intrinsic(
+            &self,
+            ctx: &mut ComponentIntrinsicContext<'_>,
+        ) -> lichtung_plot::Result<Requirements> {
+            BadgeLayout.intrinsic(ctx)
+        }
+        fn measure(
+            &self,
+            ctx: &mut ComponentMeasureContext<'_>,
+            c: Constraints,
+        ) -> lichtung_plot::Result<ComponentOutcome> {
+            self.0.lock().unwrap().push(c.max_width);
+            BadgeLayout.measure(ctx, c)
+        }
+    }
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let badge = Element::group([
+        red(-5., -1.)?.name("patch")?,
+        Element::text("x").name("label")?,
+    ])
+    .layout(Badge(calls.clone()))?;
+    let child = Canvas::free()
+        .panel_placement((
+            "key",
+            Placement::boxed(&badge, (0., 0., 120., 48.))?.fit(ObjectFit::Fill),
+        ))?
+        .panel_placement(("note", Placement::at(badge, (0., 54.))?.width(18.)))?;
+    let page = Canvas::grid(1, 2)?
+        .size(400, 160)
+        .panel(0, 0, &child)?
+        .panel(0, 1, &child)?;
+    let root = |column| {
+        page.element_ref(
+            ElementQuery::root().panel(PanelPath::from((0, column)).panel_named("key")),
+        )
+    };
+    let group = root(1)?;
+    let label = page.element_ref(ElementQuery::children(&group).name("label"))?;
+    let info = page.element_info(&label)?;
+    assert_eq!(info.attachment(), ElementAttachment::Panel);
+    assert_eq!(info.parent(), Some(&group));
+    assert!(page.read_element(&label)?.get_element().is_some());
+    assert!(calls.lock().unwrap().is_empty());
+    let out = page.render()?;
+    let area = out.layout_report()?.rect(&RectRef::panel(group.panel()))?;
+    let ink = out.text_metrics(&label)?.visible_bounds().unwrap();
+    assert!(ink.left() > area.left() && ink.left() + ink.width() <= area.left() + area.width());
+    assert!((out.text_outline(&label)?.bounds().unwrap().0 - ink.left()).abs() < 0.01);
+    assert!((out.drawn_element(&label)?.width() - ink.width()).abs() < 0.01);
+    let mut widths = std::mem::take(&mut *calls.lock().unwrap());
+    widths.sort_by_key(Option::is_some);
+    assert_eq!(widths, [None, None, Some(18.), Some(18.)]);
+    let replaced = page.clone().set_panel(0, 0, child)?;
+    assert!(replaced.element_info(&root(0)?).is_err());
+    replaced.element_info(&label)?;
+    Ok(())
+}
+
+#[test]
+fn local_placement_live_copy_can_paint_below_its_supplier() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::{ObjectFit, Placement},
+        elements::ElementQuery,
+        layout::PanelOrder,
+    };
+    let page = Canvas::grid(1, 1)?
+        .theme(flat_theme()?)
+        .size(180, 100)
+        .reserve(0, 0, (20., 20.))?
+        .panel_placement((
+            "source",
+            Placement::in_slot(red(-3., -4.)?, 0, 0)?.fit(ObjectFit::Fill),
+        ))?;
+    let mark = page.element_ref(ElementQuery::root())?;
+    let page = page.panel_placement(("copy", Placement::at(&mark, (0., 0.))?))?;
+    assert!(page.clone().remove_free_panels(["source"]).is_err());
+    assert!(page.render_for_picking()?.hit_test((90., 50.))?.is_empty());
+    let moved = page.move_free_panels(["copy"], PanelOrder::Below)?;
+    let frame = moved.render_for_picking()?;
+    let hits = frame.hit_test((90., 50.))?;
+    assert_eq!(hits[0].element().unwrap().reference(), Some(&mark));
+    assert!(hits[0].layer_slot().is_none());
+    let fragment = frame.output().drawn_element(&mark)?;
+    assert_px(fragment.width(), 180.);
+    let frozen = Canvas::free()
+        .size(200, 120)
+        .panel_placement(Placement::at(&fragment, (0., 0.))?)?;
+    assert!(frozen.elements(ElementQuery::root())?.is_empty());
+    let wrapped = grid_panel(Element::frozen(fragment), flat_theme()?)?;
+    let fresh = wrapped.element_ref(ElementQuery::root())?;
+    assert_ne!(mark, fresh);
+    assert_px(wrapped.render()?.drawn_element(&fresh)?.width(), 180.);
+    Ok(())
+}
+
+#[test]
 fn responsive_badge_wraps_and_reports_real_hard_minimum() -> lichtung_plot::Result<()> {
     use super::assets::sample;
     use lichtung_plot::{
@@ -963,7 +1067,7 @@ fn plot_component_rail_fixed_right_track_stays_outside_plot() -> lichtung_plot::
 fn plot_component_rail_preserves_authored_element_identity() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         coordinates::{AxisSide, Transform2D},
-        elements::Layer,
+        elements::{ElementAttachment, ElementQuery, ElementRole, Layer, LayerSlot},
         layout::ComponentOptions,
         Element, NumericValues, Plot, Text,
     };
@@ -980,6 +1084,17 @@ fn plot_component_rail_preserves_authored_element_identity() -> lichtung_plot::R
     .size(320, 240)
     .add(Layer::new([original]))?
     .component_with(rail, ComponentOptions::side(AxisSide::Right))?;
+    let roots = plot.elements(ElementQuery::root())?;
+    assert_eq!(roots.len(), 3);
+    assert_eq!(roots[0], plot.element_ref(LayerSlot::Primary)?);
+    assert_eq!(roots[1], plot.element_ref(LayerSlot::Added(0))?);
+    let text = plot.element_ref(ElementQuery::root().role(ElementRole::Text))?;
+    assert_eq!(roots[2], text);
+    let info = plot.element_info(&text)?;
+    assert_eq!(info.attachment(), ElementAttachment::Component);
+    assert_eq!(info.order(), 0);
+    assert!(info.parent().is_none() && info.layer_slot().is_none());
+    assert!(plot.read_element(&text)?.get_element().is_some());
     let frame = plot.render_for_picking()?;
     let refs: Vec<_> = frame
         .elements()
@@ -990,6 +1105,7 @@ fn plot_component_rail_preserves_authored_element_identity() -> lichtung_plot::R
         .collect();
     assert_eq!(refs.len(), 2);
     assert_ne!(refs[0], refs[1]);
+    assert!(refs.contains(&text));
     for (index, reference) in refs.iter().enumerate() {
         let ink = frame
             .output()
@@ -1011,6 +1127,68 @@ fn plot_component_rail_preserves_authored_element_identity() -> lichtung_plot::R
             output.text_metrics(reference)?.visible_bounds(),
             frame.output().text_metrics(reference)?.visible_bounds()
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn plot_rail_members_follow_the_inset_mount_through_ancestor_replacement(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementAttachment, ElementQuery, ElementRole},
+        layout::{BadgeLayout, LayoutRect},
+    };
+    let badge = Element::group([
+        Element::segment(0., 0., 16., 12.)?.visible(true),
+        Element::text("signal").name("reading")?,
+    ])
+    .layout(BadgeLayout)?;
+    let inset = rail_plot()
+        .component_with(&badge, ComponentOptions::side(AxisSide::Right))?
+        .component_with(Text::new("caption"), ComponentOptions::side(AxisSide::Left))?
+        .component_with(&badge, ComponentOptions::side(AxisSide::Top))?;
+    let host = rail_plot().inset(inset, LayoutRect::fraction(0.08, 0.08, 0.86, 0.86)?)?;
+    let child = Canvas::grid(1, 1)?.panel(0, 0, host)?;
+    let page = Canvas::grid(1, 2)?
+        .size(1700, 860)
+        .panel(0, 0, &child)?
+        .panel(0, 1, &child)?;
+    let frame = page.render_for_picking()?;
+    let replaced = page.clone().set_panel(0, 0, child)?;
+    let output = replaced.render()?;
+    for column in 0..2 {
+        let path = PanelPath::from((0, column)).panel(0, 0).inset(0);
+        let roots = page.elements(ElementQuery::root().panel(path.clone()))?;
+        assert_eq!(roots.len(), 3);
+        assert_ne!(roots[1], roots[2]);
+        for (group, order) in [(&roots[1], 0), (&roots[2], 2)] {
+            assert_eq!(page.element_info(group)?.order(), order);
+            let text = page.element_ref(ElementQuery::children(group).name("reading"))?;
+            assert_eq!(text.panel(), &path);
+            let info = page.element_info(&text)?;
+            assert_eq!(info.parent(), Some(group));
+            assert_eq!(info.attachment(), ElementAttachment::Component);
+            assert_eq!(info.order(), 1);
+            let line =
+                page.element_ref(ElementQuery::children(group).role(ElementRole::Segment))?;
+            let member = line.row_slot(0);
+            assert_eq!(page.element_properties(&line)?.visible()?, Some(true));
+            assert_eq!(page.element_info(&member)?.selection(), member.selection());
+            assert!(page.read_element(&member).is_err());
+            assert!(page.elements(ElementQuery::children(&member)).is_err());
+            for r in [&member, &text] {
+                assert!(frame.elements().iter().any(|e| e.reference() == Some(r)));
+                assert!(!frame.output().drawn_element(r)?.is_empty());
+                assert_eq!(replaced.element_info(r).is_ok(), column == 1);
+                assert_eq!(output.drawn_element(r).is_ok(), column == 1);
+            }
+            assert!(frame
+                .output()
+                .text_metrics(&text)?
+                .visible_bounds()
+                .is_some());
+            assert_eq!(output.text_metrics(&text).is_ok(), column == 1);
+        }
     }
     Ok(())
 }
@@ -1201,6 +1379,12 @@ fn plot_component_guide_rails_key_owners_by_rail_and_plot_occurrence() -> lichtu
     )
     .component_with(&group, ComponentOptions::side(AxisSide::Right).gap(6.0)?)?
     .component_with(&group, ComponentOptions::side(AxisSide::Left).gap(7.0)?)?;
+    assert_eq!(
+        plot.elements(lichtung_plot::elements::ElementQuery::root())?
+            .len(),
+        1
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     let first = Canvas::grid(1, 1)?
         .panel(0, 0, &plot)?
         .name_panel(0, 0, "chart")?;
@@ -1704,5 +1888,65 @@ fn primary_snapshot_places_only_the_selected_family_layer() -> lichtung_plot::Re
     assert_eq!(hit.layer_slot(), None);
     assert_eq!(frame.output().drawn_element(&root)?.layer_slot(), None);
     assert!(!frame.output().drawn_element(&point.row_id(52))?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn direct_root_replacement_keeps_the_mount_name_not_the_donor_name() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementQuery, LayerSlot},
+        layout::LayoutRect,
+        Layer,
+    };
+
+    let layer = Layer::new([Element::point().name("dot")?])
+        .name("samples")?
+        .x(NumericValues::new("x", [1., 2.]))?
+        .y(NumericValues::new("y", [3., 4.]))?;
+    let page = Canvas::free().panel_at(
+        layer.clone(),
+        ("chart", LayoutRect::pixels(0., 0., 300., 200.)?),
+    )?;
+    let root = page.element_ref("samples")?;
+    let child = page.element_ref(ElementQuery::children(&root).name("dot"))?;
+    let grid = Canvas::grid(1, 1)?.panel(0, 0, page.read_element(&child)?)?;
+    let dot = grid.element_ref("dot")?;
+    assert!(grid.clone().replace_element(&dot, layer.clone()).is_err());
+    assert!(page
+        .clone()
+        .replace_element(&root, Element::point())
+        .is_err());
+    assert!(page.clone().replace_element(&root, Layer::new([])).is_err());
+    let grid = grid.replace_element(&dot, Element::point_at(5., 6.)?.name("incoming")?)?;
+    assert!(grid.element_info(&dot).is_err());
+    let fresh = grid.element_ref("dot")?;
+    assert_eq!(
+        grid.read_element(&fresh)?.get_element().unwrap().get_name(),
+        Some("dot")
+    );
+
+    let page = page.replace_element(&root, layer.name("donor")?)?;
+    assert!(page.element_info(&root).is_err() && page.element_info(&child).is_err());
+    let fresh = page.element_ref("samples")?;
+    assert_eq!(fresh.panel(), root.panel());
+    assert_eq!(
+        page.read_element(&fresh)?.get_layer().unwrap().get_name(),
+        Some("samples")
+    );
+    let scatter = Plot::scatter(
+        NumericValues::new("x", [3., 4.]),
+        NumericValues::new("y", [4., 5.]),
+    );
+    let primary = scatter.read_element(&scatter.element_ref(LayerSlot::Primary)?)?;
+    let page = page.replace_element(&fresh, primary)?;
+    let scientific = page.element_ref("samples")?;
+    assert_eq!(scientific.layer_slot(), None);
+    assert_eq!(
+        page.read_element(&scientific)?
+            .get_layer()
+            .unwrap()
+            .get_name(),
+        Some("samples")
+    );
     Ok(())
 }

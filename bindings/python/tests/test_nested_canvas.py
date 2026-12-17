@@ -291,3 +291,123 @@ def test_rect_ref_slot_owner_forwarding_and_rejection():
         RectRef.slot(0, 1, owner=(True, 0))
     with pytest.raises(TypeError):
         RectRef.slot(0, 1, "outer")
+
+
+def test_direct_layer_child_ownership_survives_move_replace_and_remount():
+    calls = []
+
+    def mark(label):
+        def build(ctx):
+            calls.append((label, ctx.source_rows[0]))
+            return lp.Element.point(x=ctx.x[0], y=ctx.y[0])
+
+        return lp.Element.custom(build=build).name(label), weakref.ref(build)
+
+    left, a = mark("left")
+    right, b = mark("right")
+    layer = lp.Layer([left, right], x=[1., 2.], y=[4., 8.], source_rows=[4, 904])
+    template = layer.get_elements()[0]
+    drawing = lp.Drawing().add(layer)
+    closed = drawing.read_element(drawing.element_ref(parent=drawing.element_ref(), name="left"))
+    grid = Canvas.grid(1, 1).panel(0, 0, layer)
+    page = Canvas.free().panel(grid, name="sheet", rect=(0., 0., 1., 1.)).copy()
+    del layer, left, right, drawing, grid
+    path = PanelPath.root().panel("sheet").panel(0, 0)
+    root = page.element_ref(panel=path)
+    first, second = page.elements(parent=root)
+    page.move_elements(second, before=first)
+    assert page.elements(parent=root) == (second, first)
+    branch = page.read_element(first)
+    new, c = mark("new")
+    page.replace_element(second, new)
+    del new
+    gc.collect()
+    assert b() is None and a() is not None and c() is not None
+    with pytest.raises(DataError):
+        page.remove_elements([first, second])
+    page.remove_elements(first)
+    del closed, template
+    gc.collect()
+    assert a() is not None and not calls
+    page.render()
+    assert calls == [("new", 4), ("new", 904)]
+    page.remove_elements(root)
+    gc.collect()
+    assert c() is None
+    out = Canvas.grid(1, 1).panel(0, 0, branch).render()
+    assert calls[-2:] == [("left", 4), ("left", 904)]
+    del branch
+    gc.collect()
+    assert a() is None and out.encode("svg")
+
+
+def test_closed_point_keeps_color_but_not_plot_projection_and_retires_edits():
+    def mapped():
+        def forward(x):
+            return x
+
+        scale = ComponentColorScale.table(
+            [[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]],
+            normalizations=(Normalization.function(forward, lambda x: x), None),
+        )
+        return ColorChannel.components([[0., 1.], [1., 0.]], scale), weakref.ref(forward)
+
+    axis, projection = _scale()
+    original, a = mapped()
+    plot = scatter(x=[1., 2.], y=[3., 4.]).source_rows([4, 904]).x_scale(axis)
+    point = plot.element_ref(parent=plot.element_ref(), role=ElementRole.POINT)
+    plot.edit_elements(point, point_color=original)
+    item = plot.read_element(point)
+    page = Canvas.free().panel(item, name="points", rect=(0., 0., 1., 1.))
+    del plot, item, axis, original
+    gc.collect()
+    assert projection() is None and a() is not None
+    ref = page.element_ref()
+    assert ref.layer_slot is None
+    page.edit_elements(ref.row_id(904), point_color="#f41a53")
+    page.render()
+    props = page.element_properties(ref).point_color
+    replacement, b = mapped()
+    page.edit_elements(ref, point_color=replacement)
+    del replacement
+    gc.collect()
+    assert a() is not None and b() is not None
+    del props
+    gc.collect()
+    assert a() is None
+    page.replace_element(ref, lp.Element.point(x=3., y=4.))
+    gc.collect()
+    assert b() is None
+    with pytest.raises(DataError):
+        page.element_info(ref)
+
+
+def test_direct_primary_panel_freezes_only_inherited_projection():
+    from lichtung_plot.coordinates import TickGeneration
+
+    def prepare():
+        def ticks(_ctx):
+            return [1., 2.]
+
+        def extra(_ctx):
+            raise AssertionError("sibling was not mounted")
+
+        axis, scale_ref = _scale()
+        plot = (scatter(x=[1., 2.], y=[2., 3.]).x_scale(axis)
+                .x_tick_generation(TickGeneration.function(ticks))
+                .add(lp.Layer([lp.Element.custom(build=extra)], x=[1.], y=[1.])))
+        layer = plot.read_element(plot.element_ref(LayerSlot.PRIMARY))
+        return Canvas.grid(1, 1).panel(0, 0, layer), scale_ref, weakref.ref(ticks), weakref.ref(extra)
+
+    page, projection, ticks, sibling = prepare()
+    gc.collect()
+    assert projection() is not None and ticks() is None and sibling() is None
+    root = page.element_ref()
+    frame = page.render_for_picking()
+    page.replace_element(root, lp.Layer([lp.Element.point()], x=[1., 2.], y=[3., 4.]))
+    gc.collect()
+    assert projection() is not None
+    assert frame.project(1., 2., panel=PanelPath.root().panel(0, 0))
+    del frame
+    gc.collect()
+    assert projection() is None

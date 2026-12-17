@@ -8,7 +8,9 @@ use crate::{
         DataPayload, DataRole, DataRoleInfo, DataSelector, DataValue, DomainSlot, InstanceId,
         KeyValues, RawKey, BAR_UNITS,
     },
-    elements::{ElementQuery, ElementRef, ElementSnapshot, LayerSlot, OccurrenceIdentity},
+    elements::{
+        ElementQuery, ElementRef, ElementRole, ElementSnapshot, LayerSlot, OccurrenceIdentity,
+    },
     errors::{Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase},
     input::PlotInput,
     layout::{PanelPath, PanelStep},
@@ -1028,11 +1030,15 @@ fn resolve_plot_reference<'a>(
     let base = OccurrenceIdentity::root_plot(description);
     description
         .resolve_inset_path(&base, reference.panel().steps())
-        .map_err(|_| crate::elements::ops::stale_ref_error(reference))
+        .map_err(|error| match error {
+            Error::Data(_) => crate::elements::ops::stale_ref_error(reference),
+            other => other,
+        })
 }
 
 impl<K: crate::kind::Marker> Plot<K> {
-    /// Discover actual scientific declarations (roots or direct children) without rendering (`02`).
+    /// Discover declaration roots or direct children without rendering (`02`).
+    /// Scientific layers precede directly attached Element rails in component order.
     #[allow(
         clippy::needless_pass_by_value,
         reason = "stable public builder query signature accepts ElementQuery by value"
@@ -1043,27 +1049,13 @@ impl<K: crate::kind::Marker> Plot<K> {
                 "ElementQuery cannot specify both panel and parent".into(),
             ));
         }
-        let base = OccurrenceIdentity::root_plot(&self.description);
-        if let Some(parent) = &query.parent {
-            if parent.root_id() != &self.description.identity {
-                return Err(crate::elements::ops::stale_ref_error(parent));
-            }
-            let resolved = self
-                .description
-                .resolve_inset_path(&base, parent.panel().steps())
-                .map_err(|_| crate::elements::ops::stale_ref_error(parent))?;
-            return crate::elements::ops::query_elements(
-                resolved.plot,
-                &resolved.occurrence.root,
-                &resolved.occurrence.ancestors,
-                &resolved.occurrence.placement,
-                &resolved.occurrence.declaring_panel,
-                &resolved.canonical_panel,
-                &query,
-            );
-        }
-        let panel = query.panel.clone().unwrap_or_default();
-        let resolved = self.description.resolve_inset_path(&base, panel.steps())?;
+        let resolved = if let Some(parent) = &query.parent {
+            resolve_plot_reference(&self.description, parent)?
+        } else {
+            let base = OccurrenceIdentity::root_plot(&self.description);
+            let steps = query.panel.as_ref().map_or(&[][..], PanelPath::steps);
+            self.description.resolve_inset_path(&base, steps)?
+        };
         crate::elements::ops::query_elements(
             resolved.plot,
             &resolved.occurrence.root,
@@ -1075,7 +1067,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         )
     }
 
-    /// Select one actual scientific declaration (`02`).
+    /// Select one actual declaration (`02`).
     pub fn element_ref(&self, query: impl Into<ElementQuery>) -> Result<ElementRef> {
         unique_element(self.elements(query.into())?)
     }
@@ -1330,7 +1322,7 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Discover all actually bound original inputs across the plot's layers.
     pub fn data_roles(&self) -> Result<Vec<DataRoleInfo>> {
-        self.roles_for(self.elements(ElementQuery::root())?)
+        self.roles_for(self.elements(ElementQuery::root().role(ElementRole::Layer))?)
     }
 
     /// Discover original inputs of one actual declaration.
@@ -1340,7 +1332,13 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Discover original inputs of the actual declarations in a panel.
     pub fn data_roles_in(&self, panel: &PanelPath) -> Result<Vec<DataRoleInfo>> {
-        self.roles_for(self.elements(ElementQuery::root().panel(panel.clone()))?)
+        self.roles_for(
+            self.elements(
+                ElementQuery::root()
+                    .role(ElementRole::Layer)
+                    .panel(panel.clone()),
+            )?,
+        )
     }
 
     fn roles_for(&self, references: Vec<ElementRef>) -> Result<Vec<DataRoleInfo>> {

@@ -1,0 +1,306 @@
+//! Sparse callback ownership by canonical declaration path. The index contains
+//! positions only; traversal and clearing see each stored Python edge once.
+
+use std::collections::{HashMap, HashSet, TryReserveError};
+
+use super::{
+    callbacks, clone_roots, element_root_key, CallbackRoots, Canvas, ElementRef, ElementRole,
+    ElementRootKey, ElementRootSlot, ElementSnapshot, LayerSlot, PanelPath, PanelRoots,
+    PyCanvasOwner, PyMemoryError, PyResult, PyRuntimeError, Python, RootCapture,
+};
+use lichtung_plot::elements::ElementQuery;
+
+#[derive(Default)]
+pub(super) struct PanelStore {
+    entries: Vec<PanelRoots>,
+    by_panel: HashMap<PanelPath, HashMap<ElementRootSlot, usize>>,
+}
+
+impl PanelStore {
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, PanelRoots> {
+        self.entries.iter()
+    }
+
+    pub(super) fn try_reserve(&mut self, additional: usize) -> Result<(), TryReserveError> {
+        self.entries.try_reserve(additional)?;
+        self.by_panel.try_reserve(additional)
+    }
+
+    pub(super) fn push(&mut self, entry: PanelRoots) {
+        if let Some(key) = &entry.key {
+            let previous = self
+                .by_panel
+                .entry(key.panel.clone())
+                .or_default()
+                .insert(key.slot, self.entries.len());
+            debug_assert!(previous.is_none());
+        }
+        self.entries.push(entry);
+    }
+
+    pub(super) fn swap_remove(&mut self, index: usize) -> PanelRoots {
+        let old = self.entries.swap_remove(index);
+        if let Some(key) = &old.key {
+            let slots = self.by_panel.get_mut(&key.panel).expect("indexed panel");
+            slots.remove(&key.slot);
+            if slots.is_empty() {
+                self.by_panel.remove(&key.panel);
+            }
+        }
+        if let Some(key) = self.entries.get(index).and_then(|entry| entry.key.as_ref()) {
+            *self
+                .by_panel
+                .get_mut(&key.panel)
+                .expect("indexed panel")
+                .get_mut(&key.slot)
+                .expect("indexed slot") = index;
+        }
+        old
+    }
+
+    fn position(&self, key: &ElementRootKey) -> Option<usize> {
+        self.by_panel.get(&key.panel)?.get(&key.slot).copied()
+    }
+
+    pub(super) fn declaration<'a>(
+        &'a self,
+        reference: &ElementRef,
+    ) -> impl Iterator<Item = &'a pyo3::Py<callbacks::CallbackHolder>> {
+        let slot = reference.layer_slot();
+        let primary = slot == Some(LayerSlot::Primary) && reference.role() == ElementRole::Layer;
+        self.by_panel
+            .get(reference.declaration().panel())
+            .into_iter()
+            .flatten()
+            .filter(move |(source, _)| {
+                if primary {
+                    return source.is_primary();
+                }
+                match (source, slot) {
+                    (ElementRootSlot::Direct | ElementRootSlot::Projection, None) => true,
+                    (
+                        ElementRootSlot::PointColor(owner) | ElementRootSlot::Extra(owner),
+                        Some(slot),
+                    ) => *owner == slot,
+                    (ElementRootSlot::LayerExtra(owner), Some(LayerSlot::Added(slot))) => {
+                        *owner == slot
+                    }
+                    _ => false,
+                }
+            })
+            .flat_map(|(_, index)| &self.entries[*index].roots)
+    }
+}
+
+impl std::ops::Index<usize> for PanelStore {
+    type Output = PanelRoots;
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.entries[index]
+    }
+}
+
+fn memory(error: &TryReserveError) -> pyo3::PyErr {
+    PyMemoryError::new_err(error.to_string())
+}
+
+/// Layout producers are resolved from their weak cells. For scientific
+/// content the index selects only bindings and children of this declaration.
+pub(super) fn direct_capture<'a>(
+    py: Python<'_>,
+    snapshot: &ElementSnapshot,
+    sources: impl Iterator<Item = &'a pyo3::Py<callbacks::CallbackHolder>> + Clone,
+) -> PyResult<RootCapture> {
+    let mut capture = RootCapture::plain(Vec::new(), Vec::new());
+    if sources.clone().next().is_none() {
+        return Ok(capture);
+    }
+    let pins = callbacks::ElementCallbacks::index(py, sources.clone())?.direct(py, snapshot)?;
+    capture
+        .scoped
+        .push((PanelPath::root(), ElementRootSlot::Direct, pins));
+    if let ElementSnapshot::Layer(layer) = snapshot {
+        let projection = callbacks::ElementCallbacks::panel_projection(py, sources, layer)?;
+        capture
+            .scoped
+            .push((PanelPath::root(), ElementRootSlot::Projection, projection));
+    }
+    Ok(capture)
+}
+
+#[derive(Default)]
+pub(super) struct Changes {
+    retire: HashSet<ElementRootKey>,
+    new: Vec<PanelRoots>,
+}
+
+impl Changes {
+    fn set(&mut self, canvas: &Canvas, key: ElementRootKey, roots: CallbackRoots) -> PyResult<()> {
+        self.retire.try_reserve(1).map_err(|e| memory(&e))?;
+        self.retire.insert(key.clone());
+        if !roots.is_empty() {
+            let anchor = PyCanvasOwner::panel_anchor(canvas, &key.panel)
+                .ok_or_else(|| PyRuntimeError::new_err("missing callback panel anchor"))?;
+            self.new.try_reserve(1).map_err(|e| memory(&e))?;
+            self.new.push(PanelRoots {
+                anchor,
+                key: Some(key),
+                roots,
+                projection_roots: Vec::new(),
+                supplier_projection_roots: Vec::new(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Reconcile only callback-bearing direct panels touched by this batch.
+    /// A child replacement consumes its new template but keeps the host's
+    /// bindings. A root replacement instead owns the incoming closed domain.
+    fn direct(
+        &mut self,
+        py: Python<'_>,
+        canvas: &Canvas,
+        store: Option<&PanelStore>,
+        reference: &ElementRef,
+        incoming: &[pyo3::Py<callbacks::CallbackHolder>],
+    ) -> PyResult<()> {
+        let data = element_root_key(reference, ElementRootSlot::Direct);
+        let projection = element_root_key(reference, ElementRootSlot::Projection);
+        if self.retire.contains(&data) {
+            return Ok(());
+        }
+        let sources = [&data, &projection]
+            .into_iter()
+            .filter_map(|key| {
+                store.and_then(|entries| entries.position(key).map(|index| &entries[index].roots))
+            })
+            .flatten()
+            .chain(incoming);
+        self.retire.try_reserve(2).map_err(|e| memory(&e))?;
+        self.retire.insert(data.clone());
+        self.retire.insert(projection.clone());
+        if sources.clone().next().is_none() {
+            return Ok(());
+        }
+        let roots = canvas
+            .elements(ElementQuery::root().panel(data.panel.clone()))
+            .map_err(crate::native_error)?;
+        if let Some(root) = roots.first() {
+            let snapshot = canvas.read_element(root).map_err(crate::native_error)?;
+            for (_, slot, pins) in direct_capture(py, &snapshot, sources)?.scoped {
+                self.set(canvas, element_root_key(root, slot), pins)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn point_color(
+        py: Python<'_>,
+        canvas: &Canvas,
+        store: &PanelStore,
+        refs: &[ElementRef],
+        incoming: &[pyo3::Py<callbacks::CallbackHolder>],
+    ) -> PyResult<Self> {
+        let mut changes = Self::default();
+        for reference in refs {
+            if reference.selection().is_some() || reference.is_occurrence_restricted() {
+                continue;
+            }
+            if let Some(slot) = reference.layer_slot() {
+                let key = element_root_key(reference, ElementRootSlot::PointColor(slot));
+                if !changes.retire.contains(&key) {
+                    changes.set(canvas, key, clone_roots(py, incoming)?)?;
+                }
+            } else {
+                changes.direct(py, canvas, Some(store), reference, incoming)?;
+            }
+        }
+        Ok(changes)
+    }
+
+    fn retire_layer(&mut self, reference: &ElementRef, slot: LayerSlot) -> PyResult<()> {
+        self.retire.try_reserve(3).map_err(|e| memory(&e))?;
+        self.retire.insert(element_root_key(
+            reference,
+            ElementRootSlot::PointColor(slot),
+        ));
+        self.retire
+            .insert(element_root_key(reference, ElementRootSlot::Extra(slot)));
+        if let LayerSlot::Added(id) = slot {
+            self.retire
+                .insert(element_root_key(reference, ElementRootSlot::LayerExtra(id)));
+        }
+        Ok(())
+    }
+
+    pub(super) fn remove(
+        py: Python<'_>,
+        canvas: &Canvas,
+        store: &PanelStore,
+        refs: &[ElementRef],
+    ) -> PyResult<Self> {
+        let mut changes = Self::default();
+        for reference in refs {
+            if let Some(slot) = reference.layer_slot() {
+                if reference.role() == ElementRole::Layer {
+                    changes.retire_layer(reference, slot)?;
+                }
+            } else {
+                changes.direct(py, canvas, Some(store), reference, &[])?;
+            }
+        }
+        Ok(changes)
+    }
+
+    pub(super) fn replace(
+        py: Python<'_>,
+        canvas: &Canvas,
+        store: &PanelStore,
+        target: &ElementRef,
+        mut incoming: CallbackRoots,
+    ) -> PyResult<Self> {
+        let mut changes = Self::default();
+        let Some(slot) = target.layer_slot() else {
+            let previous = (target.role() != ElementRole::Layer).then_some(store);
+            changes.direct(py, canvas, previous, target, &incoming)?;
+            return Ok(changes);
+        };
+        let root = target.role() == ElementRole::Layer;
+        let destination = match slot {
+            LayerSlot::Added(id) => ElementRootSlot::LayerExtra(id),
+            _ if root => ElementRootSlot::PointColor(slot),
+            _ => ElementRootSlot::Extra(slot),
+        };
+        let key = element_root_key(target, destination);
+        if root {
+            changes.retire_layer(target, slot)?;
+        } else if let Some(index) = store.position(&key) {
+            incoming.extend(clone_roots(py, &store[index].roots)?);
+        }
+        changes.set(canvas, key, incoming)?;
+        Ok(changes)
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        store: &mut PanelStore,
+        retired: &mut Vec<PanelRoots>,
+    ) -> PyResult<()> {
+        store.try_reserve(self.new.len()).map_err(|e| memory(&e))?;
+        retired
+            .try_reserve(self.retire.len())
+            .map_err(|e| memory(&e))?;
+        for key in &self.retire {
+            if let Some(index) = store.position(key) {
+                retired.push(store.swap_remove(index));
+            }
+        }
+        for entry in self.new.drain(..) {
+            store.push(entry);
+        }
+        Ok(())
+    }
+}

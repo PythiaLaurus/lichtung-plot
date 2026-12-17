@@ -1,27 +1,27 @@
-//! Deferred native guide commands. Keep the reserved batch in paint order;
+//! Deferred native viewport commands. Keep the reserved batch in paint order;
 //! only the accepted viewport is needed to translate its local coordinates.
 use super::{Backend, PlannedCall, SealedTextVerifier, TextPlanningBackend};
-use crate::composition::GuideViewport;
+use crate::composition::NativeViewport;
 use crate::layout::{PixelRect, Rect};
 use crate::{Error, Result};
 
 impl PlannedCall {
     pub(super) fn expanded(&self) -> &[Self] {
         match self {
-            Self::Guide(calls) => calls,
+            Self::Viewport(calls) => calls,
             _ => std::slice::from_ref(self),
         }
     }
 }
 
 impl TextPlanningBackend<'_, '_, '_, '_> {
-    pub(super) fn capture_guide(
+    pub(super) fn capture_view(
         &mut self,
         token: usize,
-        view: GuideViewport,
-        verifier: &SealedTextVerifier<'_>,
+        view: NativeViewport,
+        verifier: Option<&SealedTextVerifier<'_>>,
         paint: &mut dyn FnMut(&mut dyn Backend) -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<crate::composition::ClippedView> {
         self.deferred_call(token)?;
         let batch = self
             .paint_captures
@@ -30,7 +30,7 @@ impl TextPlanningBackend<'_, '_, '_, '_> {
             .paint_captures
             .get(batch)
             .filter(|capture| capture.start <= token)
-            .ok_or_else(|| Error::Render("guide placement has no reserved batch".into()))?;
+            .ok_or_else(|| Error::Render("native placement has no reserved batch".into()))?;
         let owner = capture.reference.owner();
         let mut clip = view.frame.intersection(view.object);
         // The Canvas wrappers open the level and all enclosing mount clips
@@ -42,14 +42,16 @@ impl TextPlanningBackend<'_, '_, '_, '_> {
             }
         }
         let h = view.layout_height;
-        let mut local = TextPlanningBackend::new(verifier, self.final_stage, h);
+        let mut local =
+            TextPlanningBackend::new(verifier.unwrap_or(self.verifier), self.final_stage, h);
         // Append to the root's text and scope indexes. Only paint calls are
         // local: the slot and panel identities already refer to this mount.
+        let text_count = self.layout_texts.len();
         local.layout_texts = std::mem::take(&mut self.layout_texts);
         local.layout_scopes = std::mem::take(&mut self.layout_scopes);
-        local.guide_fonts = Some(verifier.retain_fonts()?);
+        local.view_fonts = verifier.map(SealedTextVerifier::retain_fonts).transpose()?;
         local.reserve_call()?;
-        local.calls.push(PlannedCall::BeginGuideView(view));
+        local.calls.push(PlannedCall::BeginNativeView(view));
         let (sx, sy) = view.scale();
         let left = (view.frame.left() - view.object.left()) / sx;
         let top = h - (view.frame.top() - view.object.top()) / sy;
@@ -71,8 +73,11 @@ impl TextPlanningBackend<'_, '_, '_, '_> {
         local.end_layer()?;
         self.layout_texts = local.layout_texts;
         self.layout_scopes = local.layout_scopes;
-        self.layout_texts.place_guide(owner, view, clip)?;
-        self.calls[token] = PlannedCall::Guide(local.calls);
-        Ok(())
+        let viewport = crate::composition::ClippedView { view, clip };
+        if self.layout_texts.len() != text_count {
+            self.layout_texts.place_guide(owner, viewport)?;
+        }
+        self.calls[token] = PlannedCall::Viewport(local.calls);
+        Ok(viewport)
     }
 }

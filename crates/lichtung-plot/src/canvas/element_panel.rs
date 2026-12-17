@@ -1,4 +1,6 @@
-//! Native grid placement for standalone local bare geometry elements.
+//! Native Canvas and rail placement for standalone local elements.
+
+mod placement;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -7,7 +9,7 @@ use crate::data::InstanceId;
 use crate::elements::drawn::{
     clip_op_rect, compute_clipped_ink_bounds, compute_clipped_text_logical_bounds,
 };
-use crate::elements::ops::local::LocalIndex;
+use crate::elements::ops::local::{LocalIndex, LocalTree};
 use crate::elements::{AuthoredLayer, Element, ElementKind, ElementMount, ElementScope};
 use crate::font::canonical::OperationContext;
 use crate::layout::fit::{self, FitOutcome, FitScope};
@@ -44,7 +46,7 @@ fn check_component_stack() -> Result<()> {
     Ok(())
 }
 
-/// Validated standalone local geometry owned by a Canvas grid anchor.
+/// Validated standalone local geometry owned by one attachment.
 #[derive(Clone)]
 pub(crate) struct ElementPanelSource {
     pub(crate) layer: AuthoredLayer,
@@ -185,34 +187,69 @@ pub(crate) fn validate_plot_rail_element(el: &Element) -> Result<()> {
 }
 
 impl ElementPanelSource {
-    pub(super) fn root(&self) -> &Element {
+    pub(crate) fn accepts(el: &Element) -> Result<bool> {
+        let local = crate::orchestrator::elements_draw::element_is_standalone_local(el);
+        if !local && el.has_component_layout_in_tree() {
+            return Err(Error::Data(
+                "responsive Element group layout requires an unhosted standalone local Canvas Element group".into(),
+            ));
+        }
+        Ok(local)
+    }
+
+    pub(crate) fn root(&self) -> &Element {
         &self.layer.elements[0]
+    }
+
+    pub(super) fn replace(
+        &mut self,
+        target: &crate::elements::ops::local::Target,
+        replacement: crate::elements::ElementSnapshot,
+    ) -> Result<()> {
+        target.replace(&mut self.layer.elements[0], replacement)?;
+        validate_component_declaration(self.root())?;
+        self.viewport = self.root().viewport;
+        self.index = LocalIndex::default();
+        Ok(())
     }
 
     pub(super) fn can_have_baseline(&self) -> bool {
         matches!(self.root().kind, ElementKind::Text { .. }) || self.root().has_component_layout()
     }
 
-    fn from_validated(el: Element, mount: ElementMount) -> Self {
-        let viewport = el.viewport;
-        let layer = local_element_layer(el.with_fresh_identity());
+    pub(crate) fn tree(
+        &self,
+        owner: crate::elements::OccurrenceIdentity,
+        order: usize,
+    ) -> LocalTree<'_> {
+        LocalTree {
+            root: self.root(),
+            index: &self.index,
+            mount: self.mount.clone(),
+            owner,
+            order,
+        }
+    }
+
+    fn from_validated(el: Element, mount: impl FnOnce(&Element) -> ElementMount) -> Self {
+        let el = el.with_fresh_identity();
         Self {
-            layer,
-            mount,
+            viewport: el.viewport,
+            mount: mount(&el),
+            layer: local_element_layer(el),
             index: LocalIndex::default(),
-            viewport,
         }
     }
 
     pub(crate) fn new(el: Element) -> Result<Self> {
         el.visit_text(&mut crate::Text::validate_content)?;
         validate_component_declaration(&el)?;
-        Ok(Self::from_validated(el, ElementMount::Panel))
+        Ok(Self::from_validated(el, |_| ElementMount::Panel))
     }
 
     /// Wrap one already validated Plot rail declaration with fresh attachment identity.
     pub(crate) fn from_attached_rail(el: Element) -> Self {
-        Self::from_validated(el, ElementMount::Component)
+        Self::from_validated(el, |root| ElementMount::Component(root.id.clone()))
     }
 }
 
@@ -1214,7 +1251,10 @@ fn prepare_leaf_responsive_child(
     request: &TextRequestContext<'_, '_>,
     operation: &OperationContext,
 ) -> Result<(ResponsiveChild, Requirements)> {
-    let (measured, kind, requirements) = if let ElementKind::Text { text } = &child.kind {
+    let (measured, kind, requirements) = if matches!(child.kind, ElementKind::Text { .. }) {
+        let resolved = crate::orchestrator::elements_draw::local_leaf(child, request.theme);
+        let child = resolved.as_ref();
+        let text = child.kind.declared_text().expect("text child");
         let appearance = text.appearance(&request.typography.axes.tick_label);
         if child.visible != Some(false) && !appearance.hidden() && !is_text_template(text) {
             let (text, measured, requirements) =
@@ -1475,7 +1515,10 @@ impl ElementPanelIntrinsics {
         if root.has_component_layout() {
             return prepare_responsive(source, root, request, operation);
         }
-        if let ElementKind::Text { text } = &root.kind {
+        if matches!(root.kind, ElementKind::Text { .. }) {
+            let resolved = crate::orchestrator::elements_draw::local_leaf(root, request.theme);
+            let root = resolved.as_ref();
+            let text = root.kind.declared_text().expect("text root");
             let appearance = text.appearance(&request.typography.axes.tick_label);
             if source.layer.visible
                 && root.visible != Some(false)
@@ -1671,9 +1714,12 @@ impl ElementPanelIntrinsics {
             false,
             ops,
         )?;
-        let has_drawable = ops
-            .iter()
-            .any(|op| matches!(op, DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Text { .. }));
+        let has_drawable = ops.iter().any(|op| {
+            matches!(
+                op,
+                DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Frozen(_) | DrawOp::Text { .. }
+            )
+        });
         if !has_drawable {
             ops.clear();
         }
@@ -1806,7 +1852,7 @@ fn emit_responsive_panel_plan(
     if matches!(plan.ink(), InkExtent::Empty) {
         if let Some(context) = pick_ref {
             capture_empty_local_text(
-                source.mount,
+                source.mount.clone(),
                 &source.layer,
                 context,
                 root_size.1,
@@ -1832,7 +1878,7 @@ fn emit_responsive_panel_plan(
         ops.push(DrawOp::BeginRectClip(vp_clip));
     }
     emit_local_authored_layer_captured(
-        source.mount,
+        &source.mount,
         &source.layer,
         &frame,
         vp_clip,
@@ -1853,7 +1899,7 @@ fn emit_responsive_panel_plan(
 
 pub(crate) struct ElementPanelPlan {
     pub(crate) anchor: usize,
-    pub(super) layer: String,
+    layer: String,
     ops: Vec<DrawOp>,
 }
 
@@ -1868,38 +1914,54 @@ impl ElementPanelPlan {
         intrinsic: &ElementPanelIntrinsics,
         cell: PixelRect,
         root_size: (f64, f64),
-        root_id: &InstanceId,
-        ancestors: &crate::elements::AncestorChain,
-        placement_id: &InstanceId,
+        canvas: super::CanvasScope<'_, '_>,
         panel_path: &PanelPath,
         request: &TextRequestContext<'_, '_>,
         operation: &OperationContext,
         scope: &FitScope,
         owner_address: &crate::layout::ComponentAddress,
-        round: &mut FeedbackRound,
+        round: Option<&mut FeedbackRound>,
         selected: Option<ComponentPlan>,
         automatic_height: bool,
     ) -> Result<FitOutcome<Self>> {
+        use std::fmt::Write;
+        // Only allocation feedback revisits a panel. A deferred placement
+        // binds once and must not scan the existing root capture for a reset.
+        let reset = round.is_some();
+        if let Some(round) = round {
+            round.observe_box(cell)?;
+        }
+        let placement_id = canvas
+            .canvas()
+            .placements
+            .owner_identity(anchor)
+            .expect("element owner identity");
+        let mut layer = String::new();
+        crate::data::source::reserve_source_string(&mut layer, 64)?;
+        if !canvas.is_root_level() {
+            write!(layer, "canvas-{}-", canvas.level_id())
+                .expect("admitted nested Canvas element layer");
+        }
+        write!(layer, "panel-{anchor}-element").expect("admitted Canvas element layer");
         Self::select_inner(
             anchor,
             source,
             intrinsic,
             cell,
             root_size,
-            root_id,
-            ancestors,
+            canvas.canvas_root_id(),
+            canvas.ancestors(),
             placement_id,
             panel_path,
             panel_path,
-            format!("panel-{anchor}-element"),
+            layer,
             request,
             operation,
             scope,
             owner_address,
-            round,
             selected,
             automatic_height,
-            true,
+            reset,
             false,
         )
     }
@@ -1926,6 +1988,7 @@ impl ElementPanelPlan {
         round: &mut FeedbackRound,
         automatic_height: bool,
     ) -> Result<FitOutcome<Self>> {
+        round.observe_box(cell)?;
         Self::select_inner(
             0,
             source,
@@ -1942,7 +2005,6 @@ impl ElementPanelPlan {
             operation,
             scope,
             owner_address,
-            round,
             None,
             automatic_height,
             false,
@@ -1971,7 +2033,6 @@ impl ElementPanelPlan {
         operation: &OperationContext,
         scope: &FitScope,
         owner_address: &crate::layout::ComponentAddress,
-        round: &mut FeedbackRound,
         selected: Option<ComponentPlan>,
         automatic_height: bool,
         reset_authored: bool,
@@ -1987,7 +2048,6 @@ impl ElementPanelPlan {
                 }
             }
         }
-        round.observe_box(cell)?;
         let pick_ref = ElementScope {
             root: root_id,
             ancestors,
@@ -2066,9 +2126,12 @@ impl ElementPanelPlan {
                 capturing_picks,
                 &mut ops,
             )?;
-            let has_drawable = ops
-                .iter()
-                .any(|op| matches!(op, DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Text { .. }));
+            let has_drawable = ops.iter().any(|op| {
+                matches!(
+                    op,
+                    DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Frozen(_) | DrawOp::Text { .. }
+                )
+            });
             if !has_drawable {
                 ops.clear();
                 if reset_authored {
@@ -2089,7 +2152,7 @@ impl ElementPanelPlan {
         };
         let Some(bounds) = bounds_opt else {
             capture_empty_local_text(
-                source.mount,
+                source.mount.clone(),
                 &source.layer,
                 pick_ref,
                 root_size.1,
@@ -2131,7 +2194,7 @@ impl ElementPanelPlan {
         }
         let capturing_picks = operation.pick_collector.is_some();
         emit_local_authored_layer_captured(
-            source.mount,
+            &source.mount,
             &source.layer,
             &frame,
             vp_clip,
@@ -2147,9 +2210,12 @@ impl ElementPanelPlan {
         if clip_to_viewport {
             ops.push(DrawOp::EndClip);
         }
-        let has_drawable = ops
-            .iter()
-            .any(|op| matches!(op, DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Text { .. }));
+        let has_drawable = ops.iter().any(|op| {
+            matches!(
+                op,
+                DrawOp::Path(_) | DrawOp::Image(_) | DrawOp::Frozen(_) | DrawOp::Text { .. }
+            )
+        });
         if !has_drawable {
             ops.clear();
             if reset_authored {

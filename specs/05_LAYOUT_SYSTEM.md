@@ -2650,11 +2650,25 @@ slot. A primary layer snapshot contributes only that family's marks and
 projection dependencies, not sibling layers, insets or plot decorations.
 Data roles refer to the actual mounted root. Original source rows remain
 selectable for edits, picking, drawn fragments and text measurements.
-Replacing a direct root retires its entire binding domain and descendants.
+Replacing a direct root requires the same declaration type and preserves
+the panel address and existing attachment name, even if the incoming
+declaration has another name. The replacement supplies its own bindings
+and receives fresh identities for the root and every descendant.
 Full, Style and Layout recipes reject direct declarations without a
 portable representation; Full scope can retain an unchanged explicit
 `native` content binding.
 
+Python retains callback holders by canonical panel path through copies and
+nested mounts. Reading an Element subtree keeps its own producers and the
+upstream color mappings needed by its closed bindings. A template returned
+by `Layer.get_elements()` keeps only its own subtree. Neither selection
+pins sibling builders or the donor Plot's projection. Property readback
+owns only the returned channel's callbacks. Successful replacements and
+removals retire superseded holders after committing the native edit; row
+overrides preserve the underlying mapping. Frozen outputs retain only
+callbacks for transforms present in their projections.
+
+Editable Canvas placements of local `Element` content also retain this tree.
 `Canvas::elements` and `element_ref` select the root at the canonical panel
 anchor or its name; `ElementQuery::children` returns only immediate layer or
 group children, including hidden declarations. `ElementInfo` reports
@@ -2666,6 +2680,47 @@ responsive layout, independent of the containing panel. Mounting it again
 gives every node a fresh identity, including repeated copies of one child.
 Canvas clones preserve installed identities. Replacement retires the whole
 subtree in that branch; existing frozen outputs still resolve its references.
+
+Native `Canvas::edit_elements` uses the same authored field ownership and
+clear rules for these declarations as for authored geometry. The fields in
+`ElementInfo` describe the actual role or selected inline row. Local panels
+accept fixed directives, not mapped channels or host coordinates. A group
+edit changes the group itself. Independent subfields and row overrides travel
+with a read-back declaration; clearing a subfield reveals the current base
+request. Text overrides resolve against the receiving theme during preparation,
+not during editing. No layout or paint callback runs to validate an edit.
+A single batch can include local and scientific targets. Duplicate targets,
+overlapping scopes, an invalid field or a stale reference fail the entire
+batch. A successful property edit preserves every birth and sibling position,
+including those in an independently mounted copy.
+
+A local root occupies its grid anchor (including its span) or free
+`LayoutRect` address. It is not a sibling of the other panels.
+`Canvas::move_elements` and `remove_elements` therefore act only on group
+children in this domain. Use the grid placement/overwrite or free-panel
+move, remove and replacement APIs for the enclosing panels, with their
+normal address and dependency checks. A move requires a single actual
+parent and a sibling reference for `Before` or `After`; `Above` and `Below`
+mean the end and beginning of that group. Selected siblings move in their
+existing order. Removal may compact several groups and scientific panels in
+one transaction. Member selections are not structural targets.
+
+`Canvas::replace_element` accepts another standalone local `Element` at a
+root or child, subject to the full enclosing component's constraints. The
+panel address, external placement, sibling position and attachment name stay
+with the slot. The replacement supplies its own local geometry, viewport and
+layout. Reordering keeps births; removal retires the selected subtrees;
+replacement gives every inserted node a fresh birth. Only a structurally
+changed installation drops its derived index. Frozen outputs still address
+the original declarations.
+
+Before publishing a replacement or removal, check live `Placement` sources
+on each affected Canvas ancestor, including the Canvas that owns the panel.
+Resolve the original reference relative to the Canvas where the placement
+was declared. A valid local or scientific dependency cannot become stale,
+including a reference to a descendant of the replaced or removed node.
+Another occurrence, a pre-existing invalid link, and an order change that
+preserves the referenced birth do not veto the transaction.
 
 Root queries do not index descendants. The first descendant lookup may build
 a shared index linear in the actual declarations. Each edge records the parent
@@ -2709,7 +2764,7 @@ Children are measured in declaration order without scanning all siblings per
 child.
 
 For an unhosted standalone local `Element` panel in a Canvas Grid, split cell
-or free panel, `intrinsic` runs during post-census preparation and `measure`
+or `LayoutRect`, `intrinsic` runs during post-census preparation and `measure`
 runs in native layout and height measurement under the actual owner
 width/height constraints and canonical owner address. Width-dependent height
 participates in track and root sizing; explicit height and width limits produce
@@ -4046,6 +4101,25 @@ retain installed declaration identities. Owned and borrowed elements are
 accepted, and the ndarray and Polars adapters forward `component_with` and
 `get_components`.
 
+For a Plot, including one mounted in a Canvas or inset, `ElementQuery::root()`
+lists scientific layer roots in their current draw order, then directly
+attached local Element rails in declaration order. This grouping implies no
+cross-domain paint order. Bare `Text`, legends, grid lines and other
+non-Element components contribute no declarations. A scientific slot filter
+never selects a rail. Each rail root has no Element parent; its
+`ElementInfo::order()` is its zero-based position in `get_components()`,
+including intervening non-Element entries. Children use their own sibling
+order. Roots, children and member selections have `ElementAttachment::Component`,
+no layer slot and the actual declaring Plot path.
+
+Configuration queries, properties and declaration snapshots use the installed
+tree without layout or callbacks. The Plot indexes rail roots by birth as
+components are appended, with amortized constant index growth per rail.
+Descendant references carry that root birth and use the same lazy child
+index as local Canvas panels. Positions are checked against live births,
+never used as identities. Picking, text metrics and frozen extraction use
+the same references, including repeated mounts and original row slots.
+
 `Plot::component(item)` keeps its existing data-area behavior for
 `GridLines`; passing `ComponentOptions` with `GridLines` explicitly rejects
 the side option, while passing an `Element` without an explicit side rejects
@@ -4730,6 +4804,22 @@ can prepare without a supplier. Explicit `projection_from` or placement
 for otherwise independent layers. A missing or incompatible selection fails
 without retrying on a locally trained domain.
 
+With no placement-level provider selection, a new bound `Layer` can
+explicitly borrow one data axis through `Layer::x_axis` or `Layer::y_axis`.
+The opposite data axis, when independently trainable, uses that layer's own
+Drawing domain in the frozen plot-area viewport. Numeric extents, exact
+temporal origins and divisors, and original categorical key centers come
+from the declared observations. The borrowed axis keeps its actual direction,
+scale, breaks and secondary conversion. This requires a unique native
+supplier and a separable projection. Domain preparation does not draw the
+layer or invoke mark builders, and the unused supplier axis is not evaluated.
+An independent secondary scale reuses its frozen endpoint evaluations.
+
+This rule applies to the new Layer declaration only. A panel fraction stays a
+fraction, and selecting both Layer axes, reusing a scientific `read_element`
+snapshot, or explicitly specifying `Placement::x_axis`, `Placement::y_axis`
+or `projection_from` retains full provider resolution for data coordinates.
+
 Final composition, editable Canvas placements and Plot floating components
 use this same choice. An independent layer neither trains the host nor keeps
 an unrelated free panel alive. Target dependencies remain separate: moving
@@ -5089,6 +5179,23 @@ otherwise dangling target or content dependencies reject before commit.
 Filling or removing a reserved target requires the author to resolve the
 remaining placement's target at the next preflight. A final composition never
 supplies the base's theme as an independent item's parent.
+
+For `Placement::at`, `boxed` and `in_slot` on an editable Canvas, a standalone
+local `Element` installs the same declaration tree as a direct panel. The
+declaring free item owns the tree, even when another grid supplies the slot.
+The free item contributes no track requirement. A responsive group without
+a root viewport measures once per mount against the requested point
+dimensions or assigned box. Explicit object fit uses its natural plan
+instead. Static geometry retains its local ink origin, and a root viewport
+retains its declared origin and clip.
+
+The accepted plan paints at the reserved position as a native `Annotation`.
+Picking, text metrics and outlines, and drawn fragments use its actual
+page transform and enclosing clips, including non-uniform scaling. A live
+`ElementRef` supplier must finish capture before its consumer, independently
+of paint order. The consumer replays the fragment without installing a second
+tree. Placing an `Output`, `Composite` or `DrawnElement` likewise exposes no
+declarations from the frozen source.
 
 ### Root Coordination
 

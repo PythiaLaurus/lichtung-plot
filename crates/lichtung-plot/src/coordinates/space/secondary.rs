@@ -13,6 +13,8 @@ pub(crate) type Resolver<'a> = &'a dyn Fn(&AxisRef, bool) -> Result<Rc<Secondary
 pub(crate) enum SecondaryProjection {
     Independent {
         range: (f64, f64),
+        /// A frozen supplier has already evaluated its scale at both endpoints.
+        frozen_scaled_range: Option<(f64, f64)>,
         scale: AxisScale,
         reversed: bool,
         breaks: Vec<AxisInterval>,
@@ -42,6 +44,7 @@ impl SecondaryProjection {
             }
             Self::Independent {
                 range,
+                frozen_scaled_range,
                 scale,
                 reversed,
                 breaks,
@@ -54,8 +57,11 @@ impl SecondaryProjection {
                 let mut frac = if let Some(map) = map {
                     map.project_scaled(s)?
                 } else {
-                    let s0 = scale.forward(range.0).ok()?;
-                    let span = scale.forward(range.1).ok()? - s0;
+                    let (s0, s1) = match frozen_scaled_range {
+                        Some(extent) => *extent,
+                        None => (scale.forward(range.0).ok()?, scale.forward(range.1).ok()?),
+                    };
+                    let span = s1 - s0;
                     if span == 0. || !span.is_finite() {
                         return None;
                     }

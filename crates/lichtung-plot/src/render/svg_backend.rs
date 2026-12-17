@@ -1135,7 +1135,7 @@ macro_rules! svg_backend_methods {
 }
 
 svg_backend_methods! {
-    fn begin_guide_view(view: crate::composition::GuideViewport);
+    fn begin_native_view(view: crate::composition::NativeViewport);
     fn draw_fixed_content(content: &crate::composition::PlacedContent);
     fn draw_fixed_content_math(content: &crate::composition::PlacedContent);
     fn draw_legend_ops_math(ops: &[crate::orchestrator::elements_draw::DrawOp]);
@@ -2140,11 +2140,11 @@ impl<S: SvgSink> SvgSerializer<S> {
         Ok(())
     }
 
-    pub(crate) fn begin_guide_view(
+    pub(crate) fn begin_native_view(
         &mut self,
-        view: crate::composition::GuideViewport,
+        view: crate::composition::NativeViewport,
     ) -> Result<(), Error> {
-        self.ensure_begun("begin_guide_view")?;
+        self.ensure_begun("begin_native_view")?;
         let (sx, sy) = view.scale();
         let (x, y) = (view.object.left(), view.object.top());
         let _ = writeln!(

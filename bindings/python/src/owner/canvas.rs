@@ -40,58 +40,8 @@ struct ElementRootKey {
     slot: ElementRootSlot,
 }
 
-struct RootKeys {
-    ordered: Vec<ElementRootKey>,
-    lookup: std::collections::HashSet<ElementRootKey>,
-}
-
-impl RootKeys {
-    fn new(capacity: usize) -> PyResult<Self> {
-        let mut ordered = Vec::new();
-        ordered
-            .try_reserve(capacity)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        let mut lookup = std::collections::HashSet::new();
-        lookup
-            .try_reserve(capacity)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        Ok(Self { ordered, lookup })
-    }
-
-    fn insert(&mut self, key: ElementRootKey) {
-        if self.lookup.insert(key.clone()) {
-            self.ordered.push(key);
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.ordered.is_empty()
-    }
-
-    fn first(&self) -> Option<&ElementRootKey> {
-        self.ordered.first()
-    }
-
-    fn contains(&self, key: &ElementRootKey) -> bool {
-        self.lookup.contains(key)
-    }
-}
-
-fn layer_root_matches(key: &ElementRootKey, panel: &PanelPath, slot: Option<LayerSlot>) -> bool {
-    let Some(slot) = slot else {
-        return false;
-    };
-    key.panel == *panel
-        && match (&key.slot, slot) {
-            (ElementRootSlot::PointColor(owner) | ElementRootSlot::Extra(owner), slot) => {
-                *owner == slot
-            }
-            (ElementRootSlot::LayerExtra(slot_id), LayerSlot::Added(expected)) => {
-                *slot_id == expected
-            }
-            _ => false,
-        }
-}
+mod roots;
+use roots::{Changes, PanelStore};
 
 struct PanelRoots {
     anchor: PanelAnchor,
@@ -119,103 +69,6 @@ fn element_root_key(reference: &ElementRef, slot: ElementRootSlot) -> ElementRoo
     ElementRootKey {
         panel: reference.declaration().panel().clone(),
         slot,
-    }
-}
-
-fn point_color_root_keys(refs: &[ElementRef]) -> PyResult<RootKeys> {
-    let mut keys = RootKeys::new(refs.len())?;
-    for reference in refs {
-        if reference.selection().is_some() || reference.is_occurrence_restricted() {
-            continue;
-        }
-        if let Some(slot) = reference.layer_slot() {
-            keys.insert(element_root_key(
-                reference,
-                ElementRootSlot::PointColor(slot),
-            ));
-        }
-    }
-    Ok(keys)
-}
-
-fn removal_root_keys(refs: &[ElementRef]) -> PyResult<RootKeys> {
-    let capacity = refs
-        .len()
-        .checked_mul(3)
-        .ok_or_else(|| PyMemoryError::new_err("callback root key count overflow"))?;
-    let mut keys = RootKeys::new(capacity)?;
-    for reference in refs {
-        if reference.role() != ElementRole::Layer {
-            continue;
-        }
-        let Some(slot) = reference.layer_slot() else {
-            continue;
-        };
-        let panel = reference.declaration().panel().clone();
-        let mut push = |slot| {
-            keys.insert(ElementRootKey {
-                panel: panel.clone(),
-                slot,
-            });
-        };
-        push(ElementRootSlot::PointColor(slot));
-        push(ElementRootSlot::Extra(slot));
-        if let LayerSlot::Added(slot_id) = slot {
-            push(ElementRootSlot::LayerExtra(slot_id));
-        }
-    }
-    Ok(keys)
-}
-
-fn matching_keyed_roots(
-    py: Python<'_>,
-    panels: &[PanelRoots],
-    mut matches: impl FnMut(&ElementRootKey) -> bool,
-) -> PyResult<CallbackRoots> {
-    let count = panels
-        .iter()
-        .filter_map(|panel| panel.key.as_ref().map(|key| (key, panel.roots.len())))
-        .try_fold(0usize, |count, (key, roots)| {
-            if matches(key) {
-                count
-                    .checked_add(roots)
-                    .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
-            } else {
-                Ok(count)
-            }
-        })?;
-    let mut pins = Vec::new();
-    pins.try_reserve(count)
-        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-    for panel in panels {
-        if let Some(key) = &panel.key {
-            if matches(key) {
-                pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
-            }
-        }
-    }
-    Ok(pins)
-}
-
-fn remove_root_entries(
-    roots: &mut Vec<PanelRoots>,
-    keys: &RootKeys,
-    retired: &mut Vec<PanelRoots>,
-) {
-    if keys.is_empty() {
-        return;
-    }
-    let mut index = 0;
-    while index < roots.len() {
-        if roots[index]
-            .key
-            .as_ref()
-            .is_some_and(|key| keys.contains(key))
-        {
-            retired.push(roots.swap_remove(index));
-        } else {
-            index += 1;
-        }
     }
 }
 
@@ -316,6 +169,24 @@ impl PanelTarget {
 fn native_panel_content(
     py: Python<'_>,
     content: &Bound<'_, PyAny>,
+) -> PyResult<(PanelContent, RootCapture)> {
+    if content.is_instance_of::<values::data::access::PyLayer>()
+        || content.is_instance_of::<values::elements::PyElement>()
+    {
+        let (snapshot, sources) = values::object_model::extract_replacement_snapshot(py, content)?;
+        let capture = roots::direct_capture(py, &snapshot, sources.iter())?;
+        return Ok((
+            PanelContent::try_from(snapshot).map_err(crate::native_error)?,
+            capture,
+        ));
+    }
+    let (panel, roots) = plain_panel_content(py, content)?;
+    Ok((panel, RootCapture::plain(roots, Vec::new())))
+}
+
+fn plain_panel_content(
+    py: Python<'_>,
+    content: &Bound<'_, PyAny>,
 ) -> PyResult<(PanelContent, CallbackRoots)> {
     if let Ok(drawn) = content.extract::<PyRef<'_, values::object_model::PyDrawnElement>>() {
         Ok((
@@ -341,18 +212,6 @@ fn native_panel_content(
         entry.get().panel_content(py)
     } else if let Ok(symbol) = content.cast::<values::PyLegendSymbol>() {
         symbol.get().panel_content(py)
-    } else if let Ok(layer) = content.extract::<PyRef<'_, values::data::access::PyLayer>>() {
-        let (native, roots) = layer.snapshot_parts(py)?;
-        Ok((
-            PanelContent::try_from(native).map_err(crate::native_error)?,
-            roots,
-        ))
-    } else if let Ok(el) = content.extract::<PyRef<'_, values::elements::PyElement>>() {
-        let (native, roots) = el.snapshot(py)?;
-        Ok((
-            PanelContent::try_from(native).map_err(crate::native_error)?,
-            roots,
-        ))
     } else if let Ok(geom) = values::elements::extract_geometry(content) {
         Ok((
             PanelContent::try_from(geom).map_err(crate::native_error)?,
@@ -498,7 +357,7 @@ fn free_panel_order(
 }
 
 fn retire_free_roots(
-    roots: &mut Vec<PanelRoots>,
+    roots: &mut PanelStore,
     retired: &mut Vec<PanelRoots>,
     mut retire: impl FnMut(&PanelAnchor) -> bool,
 ) {
@@ -551,7 +410,7 @@ fn parse_cuts(cuts: &Bound<'_, PyAny>) -> PyResult<Vec<SplitCut>> {
 pub(crate) struct PyCanvasOwner {
     native: Option<Arc<Canvas>>,
     // Only actual Python references live here; core placements own all topology.
-    roots: Vec<PanelRoots>,
+    roots: PanelStore,
     slot_roots: CallbackRoots,
     recipe_projection_roots: CallbackRoots,
     legend_content_roots: values::LegendContentRoots,
@@ -584,7 +443,7 @@ impl PyCanvasOwner {
     ) -> PyResult<Py<PyAny>> {
         let owner = Self {
             native: Some(Arc::new(canvas)),
-            roots: Vec::new(),
+            roots: PanelStore::default(),
             slot_roots,
             recipe_projection_roots,
             legend_content_roots: values::LegendContentRoots::default(),
@@ -599,6 +458,29 @@ impl PyCanvasOwner {
     fn current_native(slf: &Bound<'_, Self>) -> PyResult<Arc<Canvas>> {
         let owner = slf.try_borrow()?;
         native_snapshot(owner.native.as_ref())
+    }
+
+    fn commit_declarations(
+        slf: &Bound<'_, Self>,
+        expected: &Arc<Canvas>,
+        candidate: Canvas,
+        mut changes: Changes,
+    ) -> PyResult<()> {
+        let mut retired = Vec::new();
+        let candidate = Arc::new(candidate);
+        {
+            let mut owner = slf.try_borrow_mut()?;
+            if !Arc::ptr_eq(owner.native.as_ref().ok_or_else(cleared_owner)?, expected) {
+                return Err(PyRuntimeError::new_err(
+                    "canvas changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            changes.apply(&mut owner.roots, &mut retired)?;
+            owner.native.replace(candidate);
+        }
+        // Finalizers may reenter only after the native commit and mutable borrow.
+        drop(retired);
+        Ok(())
     }
 
     fn capture_nested_canvas(
@@ -797,7 +679,7 @@ impl PyCanvasOwner {
         let py = slf.py();
         let owner = slf.try_borrow()?;
         let mut count = 0usize;
-        for panel in &owner.roots {
+        for panel in owner.roots.iter() {
             if matches!(&panel.anchor, PanelAnchor::Free(existing) if existing == canonical) {
                 count = count
                     .checked_add(panel.supplier_projection_roots.len())
@@ -810,7 +692,7 @@ impl PyCanvasOwner {
         roots
             .try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for panel in &owner.roots {
+        for panel in owner.roots.iter() {
             if matches!(&panel.anchor, PanelAnchor::Free(existing) if existing == canonical) {
                 roots.extend(
                     panel
@@ -1016,7 +898,7 @@ impl PyCanvasOwner {
         let mut pins = Vec::new();
         pins.try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for panel in &self.roots {
+        for panel in self.roots.iter() {
             if !panel_roots_are_projection(panel) {
                 pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
             }
@@ -1054,7 +936,7 @@ impl PyCanvasOwner {
         let mut pins = Vec::new();
         pins.try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for panel in &self.roots {
+        for panel in self.roots.iter() {
             if panel_roots_are_projection(panel) {
                 pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
             }
@@ -1082,7 +964,7 @@ impl PyCanvasOwner {
         let mut pins = Vec::new();
         pins.try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for panel in &self.roots {
+        for panel in self.roots.iter() {
             pins.extend(panel.roots.iter().map(|root| root.clone_ref(py)));
             pins.extend(panel.projection_roots.iter().map(|root| root.clone_ref(py)));
             pins.extend(
@@ -1128,7 +1010,7 @@ impl PyCanvasOwner {
         scoped
             .try_reserve(scoped_count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for panel in &self.roots {
+        for panel in self.roots.iter() {
             if let Some(key) = &panel.key {
                 if !panel.roots.is_empty() {
                     scoped.push((key.panel.clone(), key.slot, clone_roots(py, &panel.roots)?));
@@ -1223,7 +1105,7 @@ impl PyCanvasOwner {
                     .map_err(crate::native_error)?
                     .default_theme(default_theme),
             )),
-            roots: Vec::new(),
+            roots: PanelStore::default(),
             slot_roots: Vec::new(),
             recipe_projection_roots: Vec::new(),
             legend_content_roots: values::LegendContentRoots::default(),
@@ -1243,7 +1125,7 @@ impl PyCanvasOwner {
             .default_theme(default_theme);
         Ok(Self {
             native: Some(Arc::new(canvas)),
-            roots: Vec::new(),
+            roots: PanelStore::default(),
             slot_roots: Vec::new(),
             recipe_projection_roots: Vec::new(),
             legend_content_roots: values::LegendContentRoots::default(),
@@ -1255,7 +1137,7 @@ impl PyCanvasOwner {
         let default_theme = PyTheme::capture_default(py)?;
         Ok(Self {
             native: Some(Arc::new(Canvas::free().default_theme(default_theme))),
-            roots: Vec::new(),
+            roots: PanelStore::default(),
             slot_roots: Vec::new(),
             recipe_projection_roots: Vec::new(),
             legend_content_roots: values::LegendContentRoots::default(),
@@ -1352,14 +1234,14 @@ impl PyCanvasOwner {
     }
 
     fn copy(slf: &Bound<'_, Self>) -> PyResult<Self> {
-        let mut roots = Vec::new();
+        let mut roots = PanelStore::default();
         let (native, slot_roots, recipe_projection_roots, legend_content_roots) = {
             let owner = slf.try_borrow()?;
             let native = native_snapshot(owner.native.as_ref())?;
             roots
                 .try_reserve(owner.roots.len())
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            for panel in &owner.roots {
+            for panel in owner.roots.iter() {
                 roots.push(PanelRoots {
                     anchor: panel.anchor.clone(),
                     key: panel.key.clone(),
@@ -1463,14 +1345,7 @@ impl PyCanvasOwner {
         let expected = Self::current_native(slf)?;
         let target = PanelTarget::parse(target, row_span, column_span)?;
         let (panel_content, roots) = native_panel_content(slf.py(), content)?;
-        Self::place_content(
-            slf,
-            expected,
-            target,
-            panel_content,
-            RootCapture::plain(roots, Vec::new()),
-            overwrite,
-        )
+        Self::place_content(slf, expected, target, panel_content, roots, overwrite)
     }
 
     #[pyo3(signature=(target, source, *, width=None, height=None, fit, position, image_rendering, row_span=1, column_span=1, overwrite=false))]
@@ -1549,14 +1424,7 @@ impl PyCanvasOwner {
         let expected = Self::current_native(slf)?;
         let target = PanelTarget::free(rect, name)?;
         let (panel_content, roots) = native_panel_content(slf.py(), content)?;
-        Self::place_content(
-            slf,
-            expected,
-            target,
-            panel_content,
-            RootCapture::plain(roots, Vec::new()),
-            false,
-        )
+        Self::place_content(slf, expected, target, panel_content, roots, false)
     }
 
     #[pyo3(signature=(source, *, width=None, height=None, fit, position, image_rendering, rect, name=None))]
@@ -1862,13 +1730,7 @@ impl PyCanvasOwner {
             );
         }
         let (content, roots) = native_panel_content(slf.py(), content)?;
-        Self::replace_free_content(
-            slf,
-            expected,
-            &path,
-            content,
-            RootCapture::plain(roots, Vec::new()),
-        )
+        Self::replace_free_content(slf, expected, &path, content, roots)
     }
 
     #[pyo3(signature=(path, placement, /))]
@@ -2210,17 +2072,11 @@ impl PyCanvasOwner {
         let props = native
             .element_properties(&reference.native)
             .map_err(crate::native_error)?;
-        let kept = if matches!(
-            props.point_color(),
-            Ok(Some(lichtung_plot::scales::ColorChannel::Components { .. }))
-        ) {
-            let declaration = reference.native.declaration();
-            let panel = declaration.panel().clone();
-            let slot = reference.native.layer_slot();
-            matching_keyed_roots(py, &self.roots, |key| layer_root_matches(key, &panel, slot))?
-        } else {
-            Vec::new()
-        };
+        let kept = callbacks::ElementCallbacks::properties(
+            py,
+            self.roots.declaration(&reference.native),
+            &props,
+        )?;
         Ok(values::object_model::PyElementProperties::from_parts(
             props, kept,
         ))
@@ -2235,24 +2091,11 @@ impl PyCanvasOwner {
         let snap = native
             .read_element(&reference.native)
             .map_err(crate::native_error)?;
-        let slot = reference.native.layer_slot();
-        if slot.is_none() {
-            if let ElementSnapshot::Element(element) = snap {
-                let selected = values::elements::PyElement::local_snapshot(py, element)?;
-                return Ok(Py::new(py, selected)?.into_any());
-            }
-        }
-        let declaration = reference.native.declaration();
-        let panel = declaration.panel().clone();
-        let primary = slot == Some(LayerSlot::Primary) && matches!(snap, ElementSnapshot::Layer(_));
-        let pins = matching_keyed_roots(py, &self.roots, |key| {
-            if primary {
-                key.panel == panel && key.slot.is_primary()
-            } else {
-                layer_root_matches(key, &panel, slot)
-            }
-        })?;
-        values::object_model::snapshot_to_py_with_roots(py, snap, pins)
+        values::object_model::snapshot_to_py_with_roots(
+            py,
+            snap,
+            self.roots.declaration(&reference.native),
+        )
     }
 
     fn edit_elements_dict(
@@ -2265,192 +2108,45 @@ impl PyCanvasOwner {
             native_snapshot(owner.native.as_ref())?
         };
         let refs = values::object_model::extract_target_refs(targets)?;
-        let first_panel = refs.first().map(|r| r.panel().clone());
         let (edit_list, pc_roots) = values::object_model::extract_edits_dict(edits)?;
-        let keys = if edit_list
+        let changes_color = edit_list
             .iter()
-            .any(|edit| edit.field() == ElementEditField::PointColor)
-        {
-            point_color_root_keys(&refs)?
-        } else {
-            RootKeys::new(0)?
-        };
-        let candidate = Arc::new(
-            expected
-                .as_ref()
-                .clone()
-                .edit_elements(refs, edit_list)
-                .map_err(crate::native_error)?,
-        );
-        let target_anchor = first_panel
+            .any(|edit| edit.field() == ElementEditField::PointColor);
+        let candidate = expected
             .as_ref()
-            .and_then(|p| Self::panel_anchor(&candidate, p));
-        let mut incoming_roots = Some(pc_roots);
-        let mut retired = Vec::new();
-        let result = (|| {
-            let mut owner = slf.try_borrow_mut()?;
-            let current = native_snapshot(owner.native.as_ref())?;
-            if !Arc::ptr_eq(&current, &expected) {
-                return Err(PyRuntimeError::new_err(
-                    "canvas changed during configuration preparation; the stale edit was not committed",
-                ));
-            }
-            let incoming_nonempty = incoming_roots
-                .as_ref()
-                .is_some_and(|roots| !roots.is_empty());
-            if !keys.is_empty() || incoming_nonempty {
-                retired
-                    .try_reserve(owner.roots.len())
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            }
-            if incoming_nonempty {
-                let Some(_) = target_anchor else {
-                    return Err(PyRuntimeError::new_err(
-                        "canvas panel identity could not be resolved for element roots",
-                    ));
-                };
-                owner
-                    .roots
-                    .try_reserve(1)
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            }
-            let new_entry = incoming_roots.take().filter(|roots| !roots.is_empty());
-            let new_entry = new_entry.map(|roots| PanelRoots {
-                anchor: target_anchor.expect("validated root anchor"),
-                key: keys.first().cloned(),
-                roots,
-                projection_roots: Vec::new(),
-                supplier_projection_roots: Vec::new(),
-            });
-            owner.native.replace(candidate);
-            remove_root_entries(&mut owner.roots, &keys, &mut retired);
-            if let Some(entry) = new_entry {
-                owner.roots.push(entry);
-            }
-            Ok(())
-        })();
-        drop((retired, incoming_roots));
-        result
+            .clone()
+            .edit_elements(refs.iter().cloned(), edit_list)
+            .map_err(crate::native_error)?;
+        let changes = if changes_color {
+            Changes::point_color(
+                slf.py(),
+                &candidate,
+                &slf.try_borrow()?.roots,
+                &refs,
+                &pc_roots,
+            )?
+        } else {
+            Changes::default()
+        };
+        Self::commit_declarations(slf, &expected, candidate, changes)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "prepares fallible keyed callback root retirement and commits replacement atomically"
-    )]
     fn replace_element(
         slf: &Bound<'_, Self>,
         reference: &values::data::access::PyElementRef,
         replacement: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         let py = slf.py();
-        let expected = {
-            let owner = slf.try_borrow()?;
-            native_snapshot(owner.native.as_ref())?
-        };
-        let target = reference.native.clone();
-        let target_panel = target.declaration().panel().clone();
-        let target_slot = target
-            .layer_slot()
-            .ok_or_else(|| crate::data_error("replacement requires a scientific layer"))?;
-        let is_root = target.role() == ElementRole::Layer;
-        let key = |slot| ElementRootKey {
-            panel: target_panel.clone(),
-            slot,
-        };
-        let mut retire_keys = RootKeys::new(3)?;
-        let (store_key, append) = match target_slot {
-            LayerSlot::Primary if is_root => {
-                retire_keys.insert(key(ElementRootSlot::PointColor(LayerSlot::Primary)));
-                (key(ElementRootSlot::PointColor(LayerSlot::Primary)), false)
-            }
-            LayerSlot::Primary => (key(ElementRootSlot::Extra(LayerSlot::Primary)), true),
-            LayerSlot::Added(slot_id) if is_root => {
-                retire_keys.insert(key(ElementRootSlot::PointColor(LayerSlot::Added(slot_id))));
-                retire_keys.insert(key(ElementRootSlot::Extra(LayerSlot::Added(slot_id))));
-                retire_keys.insert(key(ElementRootSlot::LayerExtra(slot_id)));
-                (key(ElementRootSlot::LayerExtra(slot_id)), false)
-            }
-            LayerSlot::Added(slot_id) => (key(ElementRootSlot::LayerExtra(slot_id)), true),
-            _ if is_root => {
-                retire_keys.insert(key(ElementRootSlot::PointColor(target_slot)));
-                (key(ElementRootSlot::PointColor(target_slot)), false)
-            }
-            _ => (key(ElementRootSlot::Extra(target_slot)), true),
-        };
+        let expected = Self::current_native(slf)?;
+        let target = &reference.native;
         let (snap, roots) = values::object_model::extract_replacement_snapshot(py, replacement)?;
-        let candidate = Arc::new(
-            expected
-                .as_ref()
-                .clone()
-                .replace_element(&target, snap)
-                .map_err(crate::native_error)?,
-        );
-        let target_anchor = Self::panel_anchor(&candidate, target.panel());
-        let mut incoming_roots = Some(roots);
-        let mut retired = Vec::new();
-        let result = (|| {
-            let mut owner = slf.try_borrow_mut()?;
-            let current = native_snapshot(owner.native.as_ref())?;
-            if !Arc::ptr_eq(&current, &expected) {
-                return Err(PyRuntimeError::new_err(
-                    "canvas changed during configuration preparation; the stale replacement was not committed",
-                ));
-            }
-            let incoming_nonempty = incoming_roots
-                .as_ref()
-                .is_some_and(|roots| !roots.is_empty());
-            if !retire_keys.is_empty() {
-                retired
-                    .try_reserve(owner.roots.len())
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            }
-            let mut append_index = None;
-            if append && incoming_nonempty {
-                if let Some(index) = owner
-                    .roots
-                    .iter()
-                    .position(|panel| panel.key.as_ref() == Some(&store_key))
-                {
-                    let additional = incoming_roots.as_ref().map_or(0, Vec::len);
-                    owner.roots[index]
-                        .roots
-                        .try_reserve(additional)
-                        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-                    append_index = Some(index);
-                }
-            }
-            let push_new = incoming_nonempty && append_index.is_none();
-            if push_new {
-                let Some(_) = target_anchor else {
-                    return Err(PyRuntimeError::new_err(
-                        "canvas panel identity could not be resolved for element roots",
-                    ));
-                };
-                owner
-                    .roots
-                    .try_reserve(1)
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            }
-            let new_roots = incoming_roots.take().filter(|roots| !roots.is_empty());
-            owner.native.replace(candidate);
-            remove_root_entries(&mut owner.roots, &retire_keys, &mut retired);
-            if let Some(index) = append_index {
-                owner.roots[index]
-                    .roots
-                    .extend(new_roots.expect("nonempty append roots"));
-            } else if push_new {
-                owner.roots.push(PanelRoots {
-                    anchor: target_anchor.clone().expect("validated root anchor"),
-                    key: Some(store_key),
-                    roots: new_roots.expect("nonempty replacement roots"),
-                    projection_roots: Vec::new(),
-                    supplier_projection_roots: Vec::new(),
-                });
-            }
-            Ok(())
-        })();
-        drop((retired, incoming_roots));
-        result
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .replace_element(target, snap)
+            .map_err(crate::native_error)?;
+        let changes = Changes::replace(py, &candidate, &slf.try_borrow()?.roots, target, roots)?;
+        Self::commit_declarations(slf, &expected, candidate, changes)
     }
 
     #[pyo3(signature=(targets, *, before=None, after=None, to=None))]
@@ -2468,38 +2164,14 @@ impl PyCanvasOwner {
 
     fn remove_elements(slf: &Bound<'_, Self>, targets: &Bound<'_, PyAny>) -> PyResult<()> {
         let refs = values::object_model::extract_target_refs(targets)?;
-        let keys = removal_root_keys(&refs)?;
-        let expected = {
-            let owner = slf.try_borrow()?;
-            native_snapshot(owner.native.as_ref())?
-        };
-        let candidate = Arc::new(
-            expected
-                .as_ref()
-                .clone()
-                .remove_elements(refs)
-                .map_err(crate::native_error)?,
-        );
-        let mut retired = Vec::new();
-        let result = (|| {
-            let mut owner = slf.try_borrow_mut()?;
-            let current = native_snapshot(owner.native.as_ref())?;
-            if !Arc::ptr_eq(&current, &expected) {
-                return Err(PyRuntimeError::new_err(
-                    "canvas changed during configuration preparation; the stale edit was not committed",
-                ));
-            }
-            if !keys.is_empty() {
-                retired
-                    .try_reserve(owner.roots.len())
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            }
-            owner.native.replace(candidate);
-            remove_root_entries(&mut owner.roots, &keys, &mut retired);
-            Ok(())
-        })();
-        drop(retired);
-        result
+        let expected = Self::current_native(slf)?;
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .remove_elements(refs.iter().cloned())
+            .map_err(crate::native_error)?;
+        let changes = Changes::remove(slf.py(), &candidate, &slf.try_borrow()?.roots, &refs)?;
+        Self::commit_declarations(slf, &expected, candidate, changes)
     }
 
     #[pyo3(signature=(*, cancel=None))]

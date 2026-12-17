@@ -2383,14 +2383,6 @@ impl PyElement {
         }
     }
 
-    pub(crate) fn with_roots(native: Element, roots: CallbackRoots) -> Self {
-        Self {
-            native: Some(native),
-            roots,
-            layout_root: None,
-        }
-    }
-
     pub(crate) fn from_parts(native: Element, roots: CallbackRoots) -> Self {
         Self {
             native: Some(native),
@@ -2405,13 +2397,32 @@ impl PyElement {
         Self::selected(py, native, &callbacks::ElementCallbacks::default())
     }
 
-    fn selected(
+    pub(crate) fn selected(
         py: Python<'_>,
         native: Element,
         callbacks: &callbacks::ElementCallbacks<'_>,
     ) -> PyResult<Self> {
         let (roots, layout) = callbacks.select(py, &native)?;
         Ok(Self::from_parts_with_layout(native, roots, layout))
+    }
+
+    pub(crate) fn selected_children<'py>(
+        py: Python<'py>,
+        children: Option<&[Element]>,
+        roots: &CallbackRoots,
+    ) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let Some(children) = children else {
+            return Ok(None);
+        };
+        let index = callbacks::ElementCallbacks::index(py, roots)?;
+        let mut wrapped = Vec::new();
+        wrapped
+            .try_reserve(children.len())
+            .map_err(|error| pyo3::exceptions::PyMemoryError::new_err(error.to_string()))?;
+        for child in children {
+            wrapped.push(Self::selected(py, child.clone(), &index)?);
+        }
+        Ok(Some(PyTuple::new(py, wrapped)?))
     }
 
     fn from_parts_with_layout(
@@ -3186,7 +3197,7 @@ impl PyElement {
         })
     }
 
-    #[getter]
+    #[getter(get_name)]
     fn get_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let (native, _) = self.snapshot(py)?;
         Ok(native.get_name().map(str::to_owned))
@@ -3206,18 +3217,7 @@ impl PyElement {
 
     fn get_elements<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
         let native = self.native.as_ref().ok_or_else(cleared_element)?;
-        let Some(children) = native.get_elements() else {
-            return Ok(None);
-        };
-        let index = callbacks::ElementCallbacks::index(py, &self.roots)?;
-        let mut wrapped = Vec::new();
-        wrapped
-            .try_reserve(children.len())
-            .map_err(|error| pyo3::exceptions::PyMemoryError::new_err(error.to_string()))?;
-        for child in children {
-            wrapped.push(Self::selected(py, child.clone(), &index)?);
-        }
-        Ok(Some(PyTuple::new(py, wrapped)?))
+        Self::selected_children(py, native.get_elements(), &self.roots)
     }
 
     fn get_symbol(&self, py: Python<'_>) -> PyResult<Option<Self>> {
@@ -3243,16 +3243,8 @@ impl PyElement {
     }
 
     fn properties(&self, py: Python<'_>) -> PyResult<super::object_model::PyElementProperties> {
-        let (native, roots, _) = self.snapshot_owned(py)?;
-        let props = native.properties();
-        let kept = if matches!(
-            props.point_color(),
-            Ok(Some(core::scales::ColorChannel::Components { .. }))
-        ) {
-            roots
-        } else {
-            Vec::new()
-        };
+        let props = self.ensure_live_native(py)?.properties();
+        let kept = callbacks::ElementCallbacks::properties(py, &self.roots, &props)?;
         Ok(super::object_model::PyElementProperties::from_parts(
             props, kept,
         ))

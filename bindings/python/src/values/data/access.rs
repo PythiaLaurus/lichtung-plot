@@ -1060,16 +1060,9 @@ impl PyLayer {
         let (native, existing_roots) = slf.try_borrow()?.snapshot_parts(py)?;
         let (els, mut new_roots) = collect_elements(py, elements)?;
         let updated = native.set_elements(els).map_err(crate::native_error)?;
-        // Preserve any non-element callback roots (e.g. custom normalization on point_color)
-        // when the layer retains a non-portable channel.
-        if !existing_roots.is_empty()
-            && updated
-                .data_roles()
-                .iter()
-                .any(|r| r.role() == Some(lichtung_plot::data::DataRole::PointColor))
-        {
-            new_roots.extend(existing_roots);
-        }
+        new_roots.extend(existing_roots);
+        let new_roots =
+            crate::callbacks::ElementCallbacks::index(py, &new_roots)?.layer(py, &updated)?;
         let retired = {
             let mut inner = slf.try_borrow_mut()?;
             (
@@ -1081,7 +1074,7 @@ impl PyLayer {
         Ok(slf.clone())
     }
 
-    #[getter]
+    #[getter(get_name)]
     fn get_name(&self) -> PyResult<Option<String>> {
         Ok(self
             .native
@@ -1092,25 +1085,12 @@ impl PyLayer {
     }
 
     fn get_elements<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
-        let (native, roots) = self.snapshot_parts(py)?;
-        match native.get_elements() {
-            Some(els) => {
-                let mut wrapped = Vec::with_capacity(els.len());
-                for el in els {
-                    let er = if el.has_custom_callback() {
-                        crate::callbacks::clone_roots(py, &roots)?
-                    } else {
-                        Vec::new()
-                    };
-                    wrapped.push(crate::values::elements::PyElement::from_parts(
-                        el.clone(),
-                        er,
-                    ));
-                }
-                Ok(Some(PyTuple::new(py, wrapped)?))
-            }
-            None => Ok(None),
-        }
+        let native = self.native.as_ref().ok_or_else(Self::cleared)?;
+        crate::values::elements::PyElement::selected_children(
+            py,
+            native.get_elements(),
+            &self.roots,
+        )
     }
 
     fn properties(
@@ -1119,14 +1099,7 @@ impl PyLayer {
     ) -> PyResult<crate::values::object_model::PyElementProperties> {
         let native = self.native.as_ref().ok_or_else(Self::cleared)?;
         let props = native.properties();
-        let kept = if matches!(
-            props.point_color(),
-            Ok(Some(lichtung_plot::scales::ColorChannel::Components { .. }))
-        ) {
-            crate::callbacks::clone_roots(py, &self.roots)?
-        } else {
-            Vec::new()
-        };
+        let kept = crate::callbacks::ElementCallbacks::properties(py, &self.roots, &props)?;
         Ok(crate::values::object_model::PyElementProperties::from_parts(props, kept))
     }
 

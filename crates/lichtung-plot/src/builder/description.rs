@@ -1369,11 +1369,7 @@ impl SharedPayload {
 
 impl PlotElementComponent {
     pub(crate) fn declaration(&self) -> &crate::Element {
-        self.source
-            .layer
-            .elements
-            .first()
-            .expect("Plot component source owns one declaration")
+        self.source.root()
     }
 }
 
@@ -1487,6 +1483,8 @@ pub(crate) struct SharedPayload {
     pub(super) floating_axes: Vec<crate::coordinates::FloatingAxis>,
     pub(crate) grid_lines: Option<Box<PlotGridLines>>,
     pub(crate) element_components: Vec<PlotElementComponent>,
+    /// Installed Element birth -> position in the complete component order.
+    pub(super) element_component_orders: std::collections::HashMap<crate::data::InstanceId, usize>,
     pub(crate) fixed_components: Vec<PlotFixedComponent>,
     pub(crate) floating_components: Vec<crate::composition::Placement>,
     pub(crate) text_components: Vec<PlotTextComponent>,
@@ -1796,6 +1794,7 @@ impl PlotDescription {
                 floating_axes: Vec::new(),
                 grid_lines: None,
                 element_components: Vec::new(),
+                element_component_orders: std::collections::HashMap::new(),
                 fixed_components: Vec::new(),
                 floating_components: Vec::new(),
                 text_components: Vec::new(),
@@ -2617,6 +2616,18 @@ impl PlotDescription {
 
     pub(crate) fn element_components_spec(&self) -> &[PlotElementComponent] {
         &self.payload.element_components
+    }
+
+    pub(crate) fn element_component(
+        &self,
+        root: &crate::data::InstanceId,
+    ) -> Option<(usize, &PlotElementComponent)> {
+        let &order = self.payload.element_component_orders.get(root)?;
+        let &ComponentOrder::Element(index) = self.component_order_spec().get(order)? else {
+            return None;
+        };
+        let component = self.element_components_spec().get(index)?;
+        (&component.declaration().id == root).then_some((order, component))
     }
 
     pub(crate) fn floating_components_spec(&self) -> &[crate::composition::Placement] {

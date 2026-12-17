@@ -224,14 +224,24 @@ pub(super) fn contains_dependency(el: &Element) -> bool {
 
 // A marker prototype has neither a layer of its own nor a live carrier.
 fn needs_owner(el: &Element, include_layer: bool) -> bool {
-    match &el.kind {
-        ElementKind::Group { children } => children
-            .iter()
-            .any(|child| needs_owner(child, include_layer)),
-        ElementKind::Markers { symbol, .. } => needs_owner(symbol, include_layer),
-        _ => {
-            repeated(el) || dependency(el).is_some() || (include_layer && el.kind.layer_xy_guide())
+    let mut pending = Vec::new();
+    let mut node = el;
+    loop {
+        match &node.kind {
+            ElementKind::Group { children } => pending.extend(children),
+            ElementKind::Markers { symbol, .. } => pending.push(symbol),
+            _ if repeated(node)
+                || dependency(node).is_some()
+                || (include_layer && node.kind.layer_xy_guide()) =>
+            {
+                return true
+            }
+            _ => {}
         }
+        let Some(next) = pending.pop() else {
+            return false;
+        };
+        node = next;
     }
 }
 
