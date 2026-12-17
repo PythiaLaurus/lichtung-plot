@@ -1809,6 +1809,88 @@ fn plot_component_borrows_inset_secondary_text_and_instant() -> lichtung_plot::R
 }
 
 #[test]
+fn scientific_panel_reads_follow_surviving_children_and_current_bindings(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::Placement,
+        elements::{ElementEdit, ElementQuery as Q, LayerOrder},
+        scales::SizeScale,
+        Layer,
+    };
+    let layer = Layer::new([Element::point().name("a")?, Element::point().name("b")?])
+        .x(NumericValues::new("x", [1., 2.]))?
+        .y(NumericValues::new("y", [2., 4.]))?
+        .point_size(NumericValues::new("size", [3., 6.]), SizeScale::default())?;
+    for canvas in [
+        Canvas::grid(1, 1)?.panel(0, 0, &layer)?,
+        Canvas::free().panel_placement(Placement::boxed(&layer, (10., 10., 300., 200.))?)?,
+    ] {
+        let head = canvas.element_ref(Q::root())?;
+        let a = canvas.element_ref(Q::children(&head).name("a"))?;
+        let b = canvas.element_ref(Q::children(&head).name("b"))?;
+        assert!(canvas
+            .read_element(&b)?
+            .properties()
+            .point_size_mapped()?
+            .is_none());
+        let moved = canvas
+            .clone()
+            .move_elements([b.clone()], LayerOrder::Below)?;
+        assert_eq!(moved.element_info(&b)?.order(), 0);
+        assert_eq!(canvas.element_info(&b)?.order(), 1);
+        let unique = moved.remove_elements([a.clone()])?;
+        assert!(unique.read_element(&a).is_err());
+        let original = unique.read_element(&b)?;
+        assert!(original.properties().point_size_mapped()?.is_some());
+        let fixed = unique.edit_elements([b.clone()], ElementEdit::point_size(7.)?)?;
+        let current = fixed.read_element(&b)?;
+        let hidden = fixed.edit_elements([head.clone()], ElementEdit::visible(false))?;
+        let detached = Plot::drawing()
+            .add(original)?
+            .add(current)?
+            .add(hidden.read_element(&b)?)?;
+        let layers = detached.elements(Q::root())?;
+        assert!(detached
+            .element_properties(&layers[0])?
+            .point_size_mapped()?
+            .is_some());
+        let second = detached.element_properties(&layers[1])?;
+        assert!(second.point_size_mapped()?.is_none());
+        assert_eq!(second.point_size()?, Some(7.));
+        assert_eq!(
+            detached.element_properties(&layers[2])?.visible()?,
+            Some(false)
+        );
+        assert!(hidden
+            .remove_elements([head])?
+            .elements(Q::root())?
+            .is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn scientific_panel_layer_rows_follow_the_record_leaf_birth() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{composition::Placement, elements::ElementQuery as Q, Layer};
+    let record = Element::segments([0., 1.], [1., 2.], [1., 2.], [2., 3.])?;
+    let layer = Layer::new([record.clone()]);
+    for canvas in [
+        Canvas::grid(1, 1)?.panel(0, 0, &layer)?,
+        Canvas::free().panel_placement(Placement::boxed(&layer, (10., 10., 300., 200.))?)?,
+    ] {
+        let head = canvas.element_ref(Q::root())?;
+        let child = canvas.element_ref(Q::children(&head))?;
+        let row = head.row_slot(1);
+        canvas.element_info(&row)?;
+        let changed = canvas.clone().replace_element(&child, record.clone())?;
+        assert!(changed.element_info(&row).is_err());
+        changed.element_info(&changed.element_ref(Q::root())?.row_slot(1))?;
+        canvas.element_info(&row)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn trained_panel_keeps_the_supplied_root_and_its_real_text_rows() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         data::SourceRows,

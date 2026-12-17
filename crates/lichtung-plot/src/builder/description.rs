@@ -1873,6 +1873,11 @@ impl PlotDescription {
     }
 
     pub(crate) fn payload_mut(&mut self) -> &mut SharedPayload {
+        // Detach derived state before granting write access, even for edits
+        // that preserve births (bindings, visibility and sibling order).
+        if let Some(root) = &mut self.panel_root {
+            root.invalidate();
+        }
         Arc::make_mut(&mut self.payload)
     }
 
