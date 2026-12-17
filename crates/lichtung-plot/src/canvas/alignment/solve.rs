@@ -11,11 +11,11 @@ use crate::layout::kernel::{FeedbackKind, FeedbackRound, FitKind, LayoutScalar, 
 impl CanvasScope<'_, '_> {
     /// Solve in the same absolute, upward-positive integer coordinates as
     /// plot areas. Only participating owners need entries; no feedback
-    /// reserve is needed because the child has not been measured yet.
+    /// reserve is needed because movement stays inside the original box.
     pub(in crate::canvas) fn aligned_allocations(
         self,
         horizontal: bool,
-        mut bounds: impl FnMut(usize) -> Result<(i64, i64, i64, i64), Error>,
+        mut bounds: impl FnMut(usize) -> Result<super::AllocationBounds, Error>,
     ) -> Result<Vec<AlignedSpan>, Error> {
         let Some(constraints) = self
             .canvas_topology()
@@ -33,12 +33,19 @@ impl CanvasScope<'_, '_> {
                 crate::operation::checkpoint()?;
             }
             crate::operation::check()?;
-            let (low, high, minimum, measured) = bounds(panel.index)?;
+            let super::AllocationBounds {
+                low,
+                high,
+                minimum,
+                measured,
+                baseline,
+            } = bounds(panel.index)?;
             metrics.push(AlignmentMemberMetrics {
                 low,
                 high,
                 required: minimum.max(1),
                 measured,
+                baseline,
                 body_after: high - low,
                 minimum,
             });
@@ -120,6 +127,7 @@ impl Canvas {
             high: area_high,
             required,
             measured: required,
+            baseline: None,
             body_after,
             minimum,
         })
@@ -299,6 +307,7 @@ impl Canvas {
             left_values[panel.left] = left_values[panel.left].max(member.low);
             right_values[panel.right] = right_values[panel.right].min(member.high);
         }
+        constraints.bind_baselines(scope, metrics, &mut right_values)?;
         self.check_constrained_alignment_widths(
             scope,
             horizontal,
@@ -392,11 +401,21 @@ impl Canvas {
             .map_or(&[][..], |center| {
                 constraints.center_groups[center].members.as_slice()
             });
+        let baselines = constraints
+            .baselines
+            .iter()
+            .find(|group| {
+                group
+                    .iter()
+                    .any(|&member| constraints.panels[member].right == panel.right)
+            })
+            .map_or(&[][..], Vec::as_slice);
         let mut involved = alignment_vec(
             left_members
                 .len()
                 .saturating_add(right_members.len())
                 .saturating_add(centers.len())
+                .saturating_add(baselines.len())
                 .saturating_add(1),
             "Canvas alignment failure members",
         )?;
@@ -413,7 +432,7 @@ impl Canvas {
                 involved.push(constraints.panels[member].index);
             }
         }
-        for &member in centers {
+        for &member in centers.iter().chain(baselines) {
             crate::operation::check()?;
             involved.push(constraints.panels[member].index);
         }
@@ -432,7 +451,9 @@ impl Canvas {
             AlignmentEdges::Start
         };
         let target = constraints.target.label();
-        let direction = if center_involved {
+        let direction = if !baselines.is_empty() {
+            AlignmentEdges::Baseline.direction(horizontal)
+        } else if center_involved {
             AlignmentEdges::Center.direction(horizontal)
         } else if left_constrained && right_constrained {
             AlignmentEdges::Both.direction(horizontal)
@@ -540,7 +561,7 @@ impl Canvas {
         let mut bindings = Vec::new();
         for component in &constraints.center_components {
             crate::operation::check()?;
-            if component.group_indices.len() == 1 {
+            if component.group_indices.len() == 1 && component.baseline_links.is_empty() {
                 self.solve_single_center_component(
                     scope,
                     horizontal,
@@ -780,7 +801,7 @@ impl Canvas {
         let variables = increments_count
             .checked_add(1)
             .ok_or_else(|| Error::Render("Canvas alignment LP variable count overflowed".into()))?;
-        let mut equation_count = 0usize;
+        let mut equation_count = component.baseline_links.len();
         for &group_index in &component.group_indices {
             equation_count = equation_count
                 .checked_add(
@@ -835,6 +856,15 @@ impl Canvas {
                 row.push(first_right_var, 1.0);
                 equations.push(row);
             }
+        }
+        // Each linked top has already been tightened to its common
+        // baseline. Center constraints may move those tops only together.
+        for &(a, b) in &component.baseline_links {
+            crate::operation::check()?;
+            let mut row = lp::LpRow::new(0.);
+            row.push(find_right(a)?, 1.);
+            row.push(find_right(b)?, -1.);
+            equations.push(row);
         }
         let inequality_count = component.panels.len().checked_mul(2).ok_or_else(|| {
             Error::Render("Canvas alignment LP inequality count overflowed".into())
@@ -976,25 +1006,24 @@ impl Canvas {
         component: &PreparedCenterSolveComponent,
         detail: &str,
     ) -> Result<Error, Error> {
-        let mut total = 0usize;
-        for &group_index in &component.group_indices {
-            total = total
-                .checked_add(constraints.center_groups[group_index].members.len())
-                .ok_or_else(|| Error::Render("Canvas alignment failure count overflowed".into()))?;
-        }
-        let mut involved = alignment_vec(total, "Canvas center alignment failure members")?;
-        for &group_index in &component.group_indices {
-            for &member in &constraints.center_groups[group_index].members {
-                crate::operation::check()?;
-                involved.push(constraints.panels[member].index);
-            }
+        let mut involved = alignment_vec(
+            component.panels.len(),
+            "Canvas center alignment failure members",
+        )?;
+        for &position in &component.panels {
+            crate::operation::check()?;
+            involved.push(constraints.panels[position].index);
         }
         involved.sort_unstable();
         involved.dedup();
         let labels = self.alignment_failure_labels(scope, &involved)?;
         let axis_name = if horizontal { "x" } else { "y" };
         let target = constraints.target.label();
-        let direction = AlignmentEdges::Center.direction(horizontal);
+        let direction = if component.baseline_links.is_empty() {
+            AlignmentEdges::Center.direction(horizontal)
+        } else {
+            "center and text baseline"
+        };
         Ok(Error::Render(
             format!(
                 "Canvas {axis_name}-axis CSS {direction} {target} alignment has no feasible hard minimum for participating panels [{}]: {detail}",

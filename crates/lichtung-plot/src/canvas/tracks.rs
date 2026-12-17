@@ -1,7 +1,10 @@
 //! Canvas Grid tracks use the same quantized allocator as facet and TextPanel
 //! owners while keeping each Plot's theme and declared sparse coordinates.
 
-use super::{alignment::AlignedSpan, CanvasHeader, CanvasHeaderPlan, CanvasScope};
+use super::{
+    alignment::{AlignedSpan, AllocationBounds, BaselinePlans},
+    CanvasHeader, CanvasHeaderPlan, CanvasScope,
+};
 use crate::decorations::legend::discrete::scoped::{GuideAllocation, GuideUse};
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{self, FitOutcome, FitScope};
@@ -1455,7 +1458,13 @@ fn align_columns(
         } else {
             grid(index)?
         };
-        Ok((low, high, hard, hard))
+        Ok(AllocationBounds {
+            low,
+            high,
+            minimum: hard,
+            measured: hard,
+            baseline: None,
+        })
     })?;
     aligned.retain(|span| {
         if let Some(order) = placements.free_order(span.index) {
@@ -1862,8 +1871,9 @@ impl CanvasGridAssignment {
         }
     }
 
-    fn align_rows(
+    pub(super) fn align_rows(
         &mut self,
+        baselines: &BaselinePlans,
         root: CanvasScope<'_, '_>,
         request: &crate::text::TextRequestContext<'_, '_>,
         round: Option<&crate::layout::kernel::FeedbackRound>,
@@ -1876,6 +1886,18 @@ impl CanvasGridAssignment {
             } else {
                 self.owner_minima[index].map_or(0.0, |(_, h)| h)
             };
+            let low = nearest_spatial_quanta(rect.y0)?;
+            let high = nearest_spatial_quanta(rect.y1)?;
+            if let Some((offset, height)) = baselines.bounds(index) {
+                let minimum = required(minimum)?.max(height);
+                return Ok(AllocationBounds {
+                    low,
+                    high,
+                    minimum,
+                    measured: minimum,
+                    baseline: Some(offset),
+                });
+            }
             let floor =
                 owner_height_floor(root, index, (rect.x0, rect.x1), request, round, parity)?;
             let hard = required(minimum.max(floor))?;
@@ -1889,12 +1911,13 @@ impl CanvasGridAssignment {
                     }
                 }
             }
-            Ok((
-                nearest_spatial_quanta(rect.y0)?,
-                nearest_spatial_quanta(rect.y1)?,
-                hard,
+            Ok(AllocationBounds {
+                low,
+                high,
+                minimum: hard,
                 measured,
-            ))
+                baseline: None,
+            })
         })?;
         for AlignedSpan { index, low, high } in aligned {
             let rect = if let Some(order) = root.canvas().placements.free_order(index) {
@@ -2053,8 +2076,18 @@ pub(super) fn allocate(
             FitOutcome::Measured(Measurement::Complete(mut assignment)) => {
                 // Natural sizing consumes only the height envelope. Grid
                 // and free owners do not yet share a final top origin.
-                if !content.is_some_and(|sizing| sizing.natural_height) {
-                    assignment.align_rows(root, request, round, parity)?;
+                // Baseline owners select plans only at the final assignment,
+                // after provisional gutters have settled.
+                if !content.is_some_and(|sizing| sizing.natural_height)
+                    && !root.canvas_topology().alignment_groups.has_baselines()
+                {
+                    assignment.align_rows(
+                        &BaselinePlans::default(),
+                        root,
+                        request,
+                        round,
+                        parity,
+                    )?;
                 }
                 FitOutcome::Measured(assignment)
             }
