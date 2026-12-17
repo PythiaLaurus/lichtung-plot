@@ -1869,16 +1869,12 @@ fn plan_plot_attempt(
             round.observe_text(&bracket.label.plan)?;
         }
     }
-    round.observe_count(geometry.bounds().len())?;
+    // The snapshot includes the ordered bounds and weights. Check overflow
+    // against the same snapshot without recording every primitive twice.
+    geometry.observe_feedback(round)?;
     let (width, height) = selected.dimensions.canvas_size().layout_dimensions()?;
     for bounds in geometry.bounds() {
-        round.observe_box(PixelRect::new(
-            bounds.left,
-            bounds.right,
-            bounds.bottom,
-            bounds.top,
-        ))?;
-        round.observe_number(bounds.weight)?;
+        crate::operation::check()?;
         if bounds.left < 0.0
             || bounds.right > width
             || bounds.bottom < 0.0
@@ -1945,7 +1941,6 @@ fn plan_plot_attempt(
         };
         legend.observe_feedback(round, available_width)?;
     }
-    geometry.observe_feedback(round)?;
     selected.insets = insets;
     let base_preference_height =
         crate::orchestrator::assignment::completion_frame(kind, &selected, &result).height();

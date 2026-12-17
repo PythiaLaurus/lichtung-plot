@@ -494,16 +494,12 @@ impl GeometrySnapshot {
         &self,
         round: &mut crate::layout::kernel::FeedbackRound,
     ) -> Result<(), Error> {
-        round.observe_count(self.bounds.len())?;
-        for bounds in &self.bounds {
-            round.observe_box(PixelRect::new(
-                bounds.left,
-                bounds.right,
-                bounds.bottom,
-                bounds.top,
-            ))?;
-            round.observe_number(bounds.weight)?;
-        }
+        round.observe_geometry(self.bounds.iter().map(|bounds| {
+            (
+                PixelRect::new(bounds.left, bounds.right, bounds.bottom, bounds.top),
+                bounds.weight,
+            )
+        }))?;
         round.observe_count(self.text.len())?;
         for text in &self.text {
             round.observe_placement(text.placement)?;

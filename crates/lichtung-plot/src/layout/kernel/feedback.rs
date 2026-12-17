@@ -58,6 +58,7 @@ enum Observation {
     RootRequest(super::RootRequest),
     Address(ComponentAddress),
     Box([i64; 4]),
+    Geometry(Vec<([i64; 4], u64)>),
     Number(u64),
     Count(usize),
     Text(String),
@@ -560,19 +561,38 @@ impl FeedbackRound {
         self.observe(Observation::LegendGlyph { point, line, fill })
     }
 
+    // A geometry snapshot is replayed or discarded as a whole. Keep its
+    // exact ordered observations in one allocation rather than allocating
+    // a full Arc<Observation> for each edge box and another for its weight.
+    pub(crate) fn observe_geometry(
+        &mut self,
+        bounds: impl ExactSizeIterator<Item = (PixelRect, f64)>,
+    ) -> Result<(), Error> {
+        let mut entries = Vec::new();
+        reserve(&mut entries, bounds.len())?;
+        for (panel, weight) in bounds {
+            crate::operation::check()?;
+            entries.push((Self::box_edges(panel)?, number(weight)?));
+        }
+        self.observe(Observation::Geometry(entries))
+    }
+
     pub(crate) fn observe_box(&mut self, panel: PixelRect) -> Result<(), Error> {
+        self.observe(Observation::Box(Self::box_edges(panel)?))
+    }
+
+    fn box_edges(panel: PixelRect) -> Result<[i64; 4], Error> {
         if panel.x1 < panel.x0 || panel.y1 < panel.y0 {
             return Err(Error::Render(
                 "layout feedback box has reversed edges".into(),
             ));
         }
-        let edges = [
+        Ok([
             LayoutScalar::from_css_pixels(panel.x0, SpatialRounding::Floor)?.0,
             LayoutScalar::from_css_pixels(panel.x1, SpatialRounding::Ceil)?.0,
             LayoutScalar::from_css_pixels(panel.y0, SpatialRounding::Floor)?.0,
             LayoutScalar::from_css_pixels(panel.y1, SpatialRounding::Ceil)?.0,
-        ];
-        self.observe(Observation::Box(edges))
+        ])
     }
 
     pub(crate) fn observe_text(&mut self, plan: &ResolvedTextPlan) -> Result<(), Error> {
