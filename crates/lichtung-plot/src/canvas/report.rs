@@ -170,12 +170,31 @@ impl Canvas {
                 Rect::from_panel(tracks.bounds(), root_height)?,
                 None,
             );
-            crate::data::source::reserve_source(&mut cells, grid_count)?;
+            let reported = grid_count + plan.crossings.len();
+            crate::data::source::reserve_source(&mut cells, reported)?;
             crate::data::source::reserve_source(
                 &mut grid.children,
-                self.placements.slots().count(),
+                self.placements.slots().count() + plan.crossings.len(),
             )?;
-            for index in 0..grid_count {
+            let mut empty = plan.crossings.iter().peekable();
+            let mut occupied = 0;
+            for physical in 0..reported {
+                if let Some(cell) = empty.next_if(|cell| cell.slot.0 == physical) {
+                    crate::operation::check()?;
+                    let node = cell.report(root_height)?;
+                    cells.push(GridCellReport {
+                        row: physical / self.columns,
+                        column: physical % self.columns,
+                        state: GridCellState::Empty,
+                        anchor: None,
+                        allocated: node.allocated,
+                        slot: None,
+                    });
+                    grid.children.push(node);
+                    continue;
+                }
+                let index = occupied;
+                occupied += 1;
                 let (row, column) = self.placements.grid_coord(index).expect("grid slot");
                 let slot = self.placements.slot(index);
                 let anchor = self

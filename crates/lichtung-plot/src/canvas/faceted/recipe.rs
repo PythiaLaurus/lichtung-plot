@@ -13,9 +13,12 @@ use super::{
 use crate::{
     builder::{recipe::Blueprint as PlotBlueprint, PlotDescription},
     data::source::collect_source,
-    elements::ViewTarget,
+    elements::{PlotTextAnnotation, ViewTarget},
     guides::{CanvasLegendPolicy, LegendComposition},
-    layout::{FacetAxes, FacetCell, FacetKey, FacetOrder, FacetScales, FacetSpace, RootRequest},
+    layout::{
+        FacetAxes, FacetCell, FacetEmpty, FacetKey, FacetOrder, FacetScales, FacetSpace,
+        RootRequest,
+    },
     operation::{self, OperationOptions},
     recipe::{
         capture::Capture,
@@ -77,6 +80,60 @@ const PANEL: &[grammar::Field] = &[
         )
     }),
 ];
+const EMPTY_PANEL: &[grammar::Field] = &[
+    grammar::mandatory::<FacetCell>("facet"),
+    grammar::optional::<Theme>("theme"),
+    grammar::optional::<Vec<PlotTextAnnotation>>("annotations"),
+];
+
+struct EmptyPanel {
+    cell: FacetCell,
+    theme: Option<Theme>,
+    notes: Vec<PlotTextAnnotation>,
+}
+
+fn read_empty_panels(
+    item: &Item,
+    panels: &[Panel],
+    mut seen: HashSet<FacetCell>,
+) -> Result<Vec<EmptyPanel>> {
+    let mut rows = HashSet::new();
+    let mut columns = HashSet::new();
+    for panel in panels {
+        operation::check()?;
+        let (r, c) = panel.cell.grid_levels().expect("grid key");
+        rows.insert(r);
+        columns.insert(c);
+    }
+    collect_source(array_items(item)?.map(|entry| {
+        let fields = grammar::record_fields(entry, EMPTY_PANEL)?;
+        let cell: FacetCell = field(fields, "facet", None)?;
+        if !cell
+            .grid_levels()
+            .is_some_and(|(r, c)| rows.contains(r) && columns.contains(c))
+            || !seen.insert(cell.try_copy()?)
+        {
+            return Err(invalid(format!(
+                "faceted.empty_panels: expected a unique unoccupied crossing, got {cell:?}"
+            )));
+        }
+        let theme = field(fields, "theme", Some(None))?;
+        let notes: Vec<PlotTextAnnotation> = field(fields, "annotations", Some(Vec::new()))?;
+        if theme.is_none() && notes.is_empty() {
+            return Err(invalid(
+                "faceted.empty_panels requires a theme or annotations",
+            ));
+        }
+        for note in &notes {
+            if note.get_target().is_some() {
+                return Err(invalid("empty panel annotation already has a destination"));
+            }
+            crate::spec::validate_empty_note(&cell, note.position(), note.get_text())?;
+        }
+        Ok(EmptyPanel { cell, theme, notes })
+    }))
+}
+
 const FIELDS: &[grammar::Field] = &[
     grammar::custom("scope", false, |_| grammar::literal("full")),
     grammar::mandatory::<FacetLayout>("layout"),
@@ -93,6 +150,10 @@ const FIELDS: &[grammar::Field] = &[
     grammar::optional::<FacetScales>("scales"),
     grammar::optional::<FacetAxes>("axes"),
     grammar::optional::<FacetSpace>("space"),
+    grammar::optional::<FacetEmpty>("empty"),
+    grammar::custom("empty_panels", false, |ctx| {
+        grammar::array(grammar::record(ctx, EMPTY_PANEL))
+    }),
     grammar::optional::<CanvasLegendPolicy>("legend_policy"),
     grammar::optional::<LegendComposition>("legend_composition"),
     grammar::optional::<RootRequest>("size"),
@@ -123,6 +184,8 @@ pub(crate) struct Blueprint {
     scales: FacetScales,
     axes: FacetAxes,
     space: FacetSpace,
+    empty: FacetEmpty,
+    empty_panels: Vec<EmptyPanel>,
     legend_policy: CanvasLegendPolicy,
     legend_composition: LegendComposition,
     size: RootRequest,
@@ -198,8 +261,22 @@ impl Blueprint {
                 })
                 .transpose()
         };
+        let empty = field(fields, "empty", Some(FacetEmpty::Drop))?;
+        let empty_panels = match fields.get("empty_panels") {
+            None => Vec::new(),
+            Some(item) if layout == FacetLayout::Grid && empty == FacetEmpty::Keep => {
+                read_empty_panels(item, &panels, seen)?
+            }
+            Some(_) => {
+                return Err(invalid(
+                    "faceted.empty_panels requires a grid with empty = keep",
+                ))
+            }
+        };
         Ok(Self {
             layout,
+            empty,
+            empty_panels,
             rows: order("row_order", Side::Row)?,
             columns: order("column_order", Side::Column)?,
             panels,
@@ -240,11 +317,21 @@ impl Blueprint {
         let mut root = Plot::facet_series(plots, self.layout)?
             .facet_axes(self.axes)
             .facet_space(self.space)
+            .facet_empty(self.empty)?
             .legend_policy(self.legend_policy)
             .legend_composition(self.legend_composition)
             .theme(self.theme)
             .default_theme(self.default_theme);
         root.canvas.root_size = self.size;
+        for panel in self.empty_panels {
+            root.edit_empty(panel.cell, |edit| {
+                edit.theme = panel.theme.map(std::sync::Arc::new);
+                for note in panel.notes {
+                    edit.add(note)?;
+                }
+                Ok(())
+            })?;
+        }
         for (ordinal, edits) in owners {
             let index = root.positions().authored[ordinal];
             root.edit_at(index, |_, owner| *owner = edits);
@@ -313,6 +400,44 @@ impl PanelEdits {
 }
 
 impl Faceted {
+    fn capture_empty(&self, fields: &mut InlineTable) -> Result<()> {
+        if self.get_facet_empty() == FacetEmpty::Drop {
+            return Ok(());
+        }
+        fields.insert("empty", self.get_facet_empty().encode());
+        let edits = &self.positions().retained.edits;
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let levels = super::empty::Levels::new(&self.canvas.placements)?;
+        let mut entries = collect_source(
+            edits
+                .iter()
+                .map(|(key, edit)| Ok((levels.slot(key), key, edit))),
+        )?;
+        crate::data::source::sort_source_by(&mut entries, |a, b| a.0.cmp(&b.0))?;
+        let mut panels = toml_edit::Array::new();
+        for (_, key, edit) in entries {
+            operation::check()?;
+            let mut panel = InlineTable::new();
+            panel.insert("facet", key.portable_value()?);
+            if let Some(theme) = &edit.theme {
+                panel.insert("theme", theme.encode());
+            }
+            if !edit.notes.is_empty() {
+                let notes = collect_source(
+                    edit.notes
+                        .iter()
+                        .map(crate::orchestrator::elements_draw::empty_notes::Note::declaration),
+                )?;
+                panel.insert("annotations", notes.encode());
+            }
+            panels.push(Value::from(panel));
+        }
+        fields.insert("empty_panels", panels.into());
+        Ok(())
+    }
+
     pub(crate) fn capture_recipe(&self, context: &mut Capture) -> Result<Value> {
         if self.mapping.is_some() {
             return Err(invalid(
@@ -333,6 +458,7 @@ impl Faceted {
             }
         }
         fields.insert("scales", self.scales.encode());
+        self.capture_empty(&mut fields)?;
         if positions.space != FacetSpace::Equal {
             fields.insert("space", positions.space.encode());
         }

@@ -513,7 +513,7 @@ pub(super) fn native_parent(
     let empty = match fit::outcome(
         inputs.topology.measure_empty(
             crate::orchestrator::elements_draw::empty_notes::Destination {
-                source: plot,
+                source: Some(plot),
                 occurrence: &root
                     .plot(&inputs.topology.shared_titles_from)?
                     .scope

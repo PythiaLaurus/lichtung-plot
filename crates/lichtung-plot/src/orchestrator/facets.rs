@@ -21,7 +21,8 @@ use crate::text::TextRequestContext;
 
 mod data;
 mod empty;
-pub(crate) use empty::EmptyCell;
+pub(crate) use empty::{check_capacity, EmptyCell, MeasuredCell};
+pub(crate) use rendering::FacetStripText;
 mod legend;
 pub(crate) use legend::{prepare_parent_orders, validate_shared_colors};
 mod planning;

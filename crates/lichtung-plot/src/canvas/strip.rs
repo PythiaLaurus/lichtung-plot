@@ -8,7 +8,6 @@ use crate::{
         fit::{self, FitScope, PlanError},
         AddressRole, FacetCell, FacetKey, PhysicalTextAlignment, PixelRect, ResolvedTextPlan,
     },
-    render::backend::PlacedText,
     text::TextRequestContext,
     theme::composition::{capacity, hard},
     Error, Text,
@@ -31,10 +30,14 @@ fn level(key: &FacetKey) -> String {
     }
 }
 
+pub(super) fn crossing_label(row: &FacetKey, column: &FacetKey) -> String {
+    format!("{} | {}", level(row), level(column))
+}
+
 impl FacetSlot {
     pub(super) fn new(cell: Arc<FacetCell>, ordinal: usize) -> Self {
         let label = match cell.grid_levels() {
-            Some((row, column)) => format!("{} | {}", level(row), level(column)),
+            Some((row, column)) => crossing_label(row, column),
             None => level(cell.single_level().expect("single key")),
         };
         Self {
@@ -45,10 +48,7 @@ impl FacetSlot {
     }
 }
 
-pub(super) struct Strip {
-    pub bounds: PixelRect,
-    pub text: PlacedText,
-}
+pub(super) use crate::orchestrator::facets::FacetStripText as Strip;
 
 fn height(parent: &TextRequestContext<'_, '_>, text: f64) -> Result<f64, Error> {
     let spacing = parent.facet_strip_lengths()?;
@@ -65,14 +65,14 @@ pub(super) fn add_minimum(
     size: &mut (f64, f64),
     source: &Text,
     parent: &TextRequestContext<'_, '_>,
-) -> Result<(), Error> {
+) -> Result<f64, Error> {
     let appearance = source.appearance(&parent.typography.composition.facet_header);
-    let (width, _, text_height) =
+    let (width, preferred, text_height) =
         fit::authored_intrinsics(parent, source, appearance, "facet strip")?;
     let padding = parent.facet_strip_lengths()?.padding;
     size.0 = size.0.max(hard(&padding.horizontal().add_pixels(width)?)?);
     size.1 += height(parent, text_height)?;
-    Ok(())
+    hard(&padding.horizontal().add_pixels(preferred)?)
 }
 
 fn plan(
@@ -127,7 +127,7 @@ pub(super) fn measure(
     );
     let text = fit::measured(super::tracks::place_header(plan, bounds, &scope))?;
     Ok((
-        Strip { bounds, text },
+        Strip { text, bounds },
         PixelRect::new(cell.x0, cell.x1, cell.y0, bottom),
     ))
 }

@@ -519,3 +519,83 @@ fn rebound_faceted_space_sizes_natural_plot_areas_from_current_inputs() -> Resul
     }
     Ok(())
 }
+
+#[test]
+fn kept_cross_rebinds_local_text_without_a_plot_at_either_mount() -> Result<()> {
+    use lichtung_plot::{
+        layout::{FacetEmpty, PaintRole, RectRef},
+        text::TextPosition,
+        Canvas, TextTarget,
+    };
+    let plot = Plot::line(N::new("x", [1., 2.]), N::new("y", [1., 2.]));
+    let root = Plot::facet_series([(("N", 1), &plot), (("S", 2), &plot)], FacetLayout::grid())?;
+    let hole = PanelPath::root().facet(("N", 2));
+    assert_eq!(root.get_facet_empty(), FacetEmpty::Drop);
+    let root = root.facet_empty(FacetEmpty::Keep)?;
+    assert!(root
+        .clone()
+        .text_annotation(
+            PlotTextAnnotation::new(DataAreaCorner::TopLeft, "corner")?.target(hole.clone())
+        )
+        .is_err());
+    let theme = Theme::science();
+    let role = theme.typography().get_composition();
+    let header = role.get_facet_header().clone().font_size(34.)?;
+    let typography = theme
+        .typography()
+        .clone()
+        .composition(role.clone().facet_header(header)?)?;
+    let root = root
+        .theme_in(
+            hole.clone(),
+            theme.customize().typography(typography).build()?,
+        )?
+        .text_annotation(
+            PlotTextAnnotation::at(TextPosition::axes(0.5, 0.5)?, "no sample")?.target(
+                ViewTarget::Members(vec![
+                    hole.clone(),
+                    hole.clone(),
+                    PanelPath::root().facet(("S", 2)),
+                ]),
+            ),
+        )?
+        .column_order([2, 1])?
+        .row_order(["S", "N"])?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("keep.toml");
+    root.recipe(&file)?;
+    let recipe = Recipe::read(file)?;
+    assert_eq!(recipe.bindings().len(), 4);
+    let root = faceted(recipe.build_with(&inputs(&recipe, &[3., 4.])?)?);
+    assert!(root.get_panel(&hole).is_err());
+    assert!(root.clone().facet_empty(FacetEmpty::Drop).is_err());
+    let frame = Canvas::grid(1, 2)?
+        .panel(0, 0, &root)?
+        .panel(0, 1, &root)?
+        .size(2600, 1020)
+        .render_for_picking()?;
+    let out = frame.output();
+    let report = out.layout_report()?;
+    for col in 0..2 {
+        let owner = PanelPath::from((0, col));
+        let path = owner.clone().facet(("N", 2));
+        let panel = report.rect(&RectRef::panel(&path))?;
+        let other = report.rect(&RectRef::panel(owner.facet(("S", 1))))?;
+        assert!(panel.top() > other.top() && panel.left() < other.left());
+        assert!(report.rect(&RectRef::plot_area(&path)).is_err());
+        assert!(frame.project_in(&path, (1., 1.)).is_err());
+        assert!(report
+            .paint_order()
+            .iter()
+            .any(|p| p.owner() == &path && p.role() == PaintRole::PanelSurface));
+        let strip = out.text_metrics_in(&path, TextTarget::facet_strip(0))?;
+        assert!((strip.font_size() - 34.).abs() < f64::EPSILON);
+        let metrics = out.text_metrics_in(&path, TextTarget::panel_annotation(0))?;
+        let mut hits = frame.elements().iter().filter(|e| e.panel() == &path);
+        let note = hits.next().unwrap();
+        assert!(hits.next().is_none());
+        assert!(note.source_rows().is_none() && note.data_position().is_none());
+        assert_eq!(metrics, out.text_metrics(note.reference().unwrap())?);
+    }
+    Ok(())
+}

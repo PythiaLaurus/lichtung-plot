@@ -522,3 +522,42 @@ fn selected_span_rejects_conflicting_units_across_unlabelled_panels() -> Result<
     );
     Ok(())
 }
+
+#[test]
+fn retained_strip_rewraps_before_natural_span_rows_are_allocated() -> Result<()> {
+    use lichtung_plot::{
+        layout::{FacetEmpty, FacetSpace, RectRef},
+        TextTarget, Theme,
+    };
+    let row = "Northern site with repeated winter observations";
+    let plot = |k| {
+        Plot::line(N::new("x", [0., k]), N::new("y", [0., k]))
+            .x_limits(0., k)
+            .y_limits(0., k)
+    };
+    let hole = PanelPath::root().facet((row, "b"));
+    let theme = Theme::publication();
+    let role = theme.typography().get_composition();
+    let header = role.get_facet_header().clone().font_size(92.)?;
+    let typography = theme
+        .typography()
+        .clone()
+        .composition(role.clone().facet_header(header)?)?;
+    let root = Plot::facet_series(
+        [((row, "a"), plot(1.)), (("S", "b"), plot(2.))],
+        FacetLayout::grid(),
+    )?
+    .facet_empty(FacetEmpty::Keep)?
+    .facet_scales(FacetScales::Free)?
+    .facet_space(FacetSpace::ByBoth)
+    .theme_in(
+        hole.clone(),
+        theme.customize().typography(typography).build()?,
+    )?;
+    let out = root.render()?;
+    let strip = out.text_metrics_in(&hole, TextTarget::facet_strip(0))?;
+    assert!(strip.lines().len() > 1);
+    let rect = out.layout_report()?.rect(&RectRef::panel(&hole))?;
+    assert!(strip.visible_bounds().unwrap().height() <= rect.height());
+    Ok(())
+}

@@ -8335,6 +8335,30 @@
         "default_theme": {
           "$ref": "#/$defs/Theme"
         },
+        "empty": {
+          "$ref": "#/$defs/FacetEmpty"
+        },
+        "empty_panels": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "annotations": {
+                "$ref": "#/$defs/Vec_PlotTextAnnotation"
+              },
+              "facet": {
+                "$ref": "#/$defs/FacetCell"
+              },
+              "theme": {
+                "$ref": "#/$defs/Theme"
+              }
+            },
+            "required": [
+              "facet"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "layout": {
           "$ref": "#/$defs/FacetLayout"
         },

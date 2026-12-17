@@ -227,9 +227,42 @@ impl FacetAxis {
         let Some(facets) = &root.canvas().placements.facets else {
             return Ok(Self::default());
         };
-        if ![facets.space.columns(), facets.space.rows()][side] {
-            return Ok(Self::default());
+        let axis = if [facets.space.columns(), facets.space.rows()][side] {
+            Self::spans(root, round, side, specs, requests)?
+        } else {
+            Self::default()
+        };
+        // A retained strip spans the outer track, including any measured bands.
+        for (index, &floor) in root.canvas_topology().crossings.floors[side]
+            .iter()
+            .enumerate()
+        {
+            check_cancellation(index)?;
+            axis.reserve_strip(specs, index, floor)?;
         }
+        Ok(axis)
+    }
+
+    pub(super) fn reserve_strip(
+        &self,
+        specs: &mut [TrackSpec],
+        index: usize,
+        floor: f64,
+    ) -> Result<()> {
+        let [a, b] = self.insets().map_or([0, 0], |edges| edges[index]);
+        let spec = &mut specs[index];
+        spec.min = spec.min.max(required(floor)? - a - b);
+        spec.preferred = spec.preferred.max(spec.min);
+        Ok(())
+    }
+
+    fn spans(
+        root: CanvasScope<'_, '_>,
+        round: Option<&FeedbackRound>,
+        side: usize,
+        specs: &mut [TrackSpec],
+        requests: &mut [GridRequirement<'_>],
+    ) -> Result<Self> {
         let round = round.expect("facet tracks consume their root round");
         let slot = &root.canvas_topology().facet_tracks.0[side];
         let mut cached = slot.borrow().clone();

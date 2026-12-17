@@ -109,3 +109,64 @@ fn mapped_overlay_prevalidates_every_address_and_rebinds_only_live_draws() -> Re
     assert_eq!(calls.load(Relaxed), 2);
     Ok(())
 }
+
+#[test]
+fn kept_crossings_follow_subtotal_tracks_without_generating_members() -> Result<()> {
+    use lichtung_plot::{
+        elements::{PlotTextAnnotation, ViewTarget},
+        layout::{FacetCell, FacetEmpty, FacetScales, FacetSpace, PanelSelection, RectRef},
+        text::TextPosition,
+        TextTarget,
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let grid = FacetSpec::grid(
+        CategoryValues::new("site", ["N", "S"])?,
+        CategoryValues::new("arm", ["a", "b"])?,
+    )?
+    .empty(FacetEmpty::Keep)
+    .column_order(["b", "a"])?
+    .scales(FacetScales::Free)
+    .space(FacetSpace::ByXSpan);
+    let inputs = PanelInputs::new().numeric("x", NumericValues::new("x", [1., 2.]))?;
+    let root = Plot::facet_map(grid, inputs, move |s: &PanelData| {
+        count.fetch_add(1, Relaxed);
+        let width = if s.slots() == [1] { 2. } else { 1. };
+        Ok(Plot::scatter(s.numeric("x")?, s.numeric("x")?).x_limits(0., width))
+    })?
+    .facet_margins(["site"])?
+    .facet_margins(["arm"])?;
+    assert_eq!(root.get_facet_empty(), FacetEmpty::Keep);
+    let hole = PanelPath::root().facet(FacetCell::grid(FacetMargin::total(), FacetMargin::total()));
+    let root = root.text_annotation(
+        PlotTextAnnotation::at(TextPosition::axes(0.5, 0.5)?, "live")?.target(ViewTarget::each()),
+    )?;
+    let ViewTarget::Members(paths) = root.select_panels(&PanelSelection::new())? else {
+        panic!("explicit members")
+    };
+    assert_eq!(paths.len(), 6);
+    let out = root.render()?;
+    let report = out.layout_report()?;
+    report.rect(&RectRef::panel(&hole))?;
+    assert!(report.rect(&RectRef::plot_area(&hole)).is_err());
+    assert!(out
+        .text_metrics_in(&hole, TextTarget::panel_annotation(0))
+        .is_err());
+    assert_eq!(calls.load(Relaxed), 6);
+    let width = |cell| {
+        report
+            .rect(&RectRef::plot_area(PanelPath::root().facet(cell)))
+            .map(lichtung_plot::layout::Rect::width)
+    };
+    assert!((width(("S", "b"))? - 2. * width(("N", "a"))?).abs() <= 2. / 1024.);
+    let total = root
+        .text_annotation(
+            PlotTextAnnotation::at(TextPosition::axes(0.5, 0.5)?, "total")?.target(hole.clone()),
+        )?
+        .facet_margins(["site", "arm"])?;
+    let out = total.render()?;
+    out.layout_report()?.rect(&RectRef::plot_area(&hole))?;
+    out.text_metrics_in(&hole, TextTarget::panel_annotation(0))?;
+    assert_eq!(calls.load(Relaxed), 7);
+    Ok(())
+}

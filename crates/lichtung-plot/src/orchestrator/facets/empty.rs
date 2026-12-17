@@ -19,7 +19,7 @@ pub(crate) struct EmptyCell {
     notes: Vec<empty_notes::Note>,
 }
 
-pub(super) struct MeasuredCell {
+pub(crate) struct MeasuredCell {
     pub slot: GridSlot,
     pub path: PanelPath,
     pub rect: PixelRect,
@@ -31,7 +31,7 @@ pub(super) struct MeasuredCell {
 
 // The complete grid must fit physical addresses and the simultaneously
 // live topology, measurement, rectangles and report before any expansion.
-pub(super) fn check_capacity(count: usize) -> Result<()> {
+pub(crate) fn check_capacity(count: usize) -> Result<()> {
     crate::operation::checkpoint()?;
     u32::try_from(count)
         .map_err(|_| Error::Data("FacetEmpty::Keep grid exceeds facet address capacity".into()))?;
@@ -193,7 +193,7 @@ impl PreparedFacetTopology {
             let local = TextRequestContext::new(cell.theme(self), theme.text);
             let address = self.empty_address(index)?;
             let strips = rendering::plan_facet_strip(
-                destination.source,
+                destination.source.expect("partitioned plot"),
                 &cell.label,
                 &address,
                 rect,
@@ -223,7 +223,7 @@ impl PreparedFacetTopology {
 }
 
 impl MeasuredCell {
-    pub(super) fn report(&self, height: f64) -> Result<LayoutNode> {
+    pub(crate) fn report(&self, height: f64) -> Result<LayoutNode> {
         let mut node = LayoutNode::new(
             self.path.clone(),
             LayoutRole::Panel,

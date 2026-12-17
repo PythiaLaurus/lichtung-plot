@@ -2511,15 +2511,7 @@ impl PlotDescription {
     }
 
     pub(crate) fn push_panel_annotation(&mut self, annotation: PlotTextAnnotation) {
-        let (position, text, target) = annotation.into_parts();
-        let mut layer =
-            crate::elements::AuthoredLayer::new(vec![crate::elements::Element::panel_annotation(
-                position, text,
-            )]);
-        layer.facet_target = target;
-        // The selected annotation batch owns the panel or figure clip.
-        layer.clip = crate::coordinates::DataClip::Visible;
-        self.push_annotation_layer(layer);
+        self.push_annotation_layer(annotation.into_layer());
     }
 
     pub(crate) fn push_guide(&mut self, guide: GuideSpec) {

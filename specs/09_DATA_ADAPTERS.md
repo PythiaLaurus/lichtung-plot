@@ -1446,7 +1446,16 @@ policy adds no bindings or measured geometry. `size`, `theme` and
 stores each occupied `facet` (the common `FacetCell` grammar) and its full
 `plot` in acquisition order. A tuple-valued single key is not a crossed
 cell. The native constructor checks shape and uniqueness, recovers each
-dimension's first-occurrence order and leaves missing intersections empty.
+dimension's first-occurrence order and applies `faceted.empty` (`"drop"` by
+default, omitted on capture, or `"keep"`). The policy creates no bindings.
+
+On a kept grid, optional `faceted.empty_panels` records only explicitly
+decorated empty crossings. Each entry names a unique unoccupied `facet`
+of existing side levels and supplies a `theme`, a nonempty `annotations`
+array, or both. Use ordinary panel text declarations with axes-relative
+positions and no further target. The occupied `panels` order and all
+binding roles are independent of this array. See the retained intersection
+contract in `05_LAYOUT_SYSTEM.md`.
 
 The optional `legend_policy` (`"per_plot"`, `"shared"`, `"hidden"`) and
 `legend_composition` (`"combined"`, `"separate"`) are independent requests.

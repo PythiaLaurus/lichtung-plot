@@ -14,8 +14,7 @@ use crate::{
     },
     elements::ViewTarget,
     layout::{
-        fit::reserve_growth, FacetDimension, FacetEmpty, FacetKey, FacetMarginMode, FacetSpec,
-        PanelPath,
+        fit::reserve_growth, FacetDimension, FacetKey, FacetMarginMode, FacetSpec, PanelPath,
     },
     spec::{FacetDimensions, FacetMembers},
     Error, Plot, Result,
@@ -142,11 +141,6 @@ impl Plot {
                 .into(),
             ));
         }
-        if spec.get_empty() != FacetEmpty::Drop {
-            return Err(Error::Data(
-                "facet_map: generated panels require occupied cells".into(),
-            ));
-        }
         let draw = BoundDraw::bind(draw.into_panel_draw(), &inputs)?;
         let members = collect_source(
             dimensions
@@ -170,7 +164,8 @@ impl Plot {
         });
         let mut root = Plot::collect_facets(plots, mapping.dimensions.layout)?
             .facet_axes(spec.get_axes())
-            .facet_space(spec.get_space());
+            .facet_space(spec.get_space())
+            .facet_empty(spec.get_empty())?;
         if spec.scale_policy() != root.scales {
             root = root.facet_scales(spec.scale_policy())?;
         }

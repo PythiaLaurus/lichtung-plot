@@ -1,5 +1,7 @@
 //! Independently owned scientific plots mounted at exact facet addresses.
 
+mod empty;
+pub(crate) use empty::Crossings;
 mod mapping;
 pub use mapping::FacetMapMode;
 mod order;
@@ -106,6 +108,7 @@ pub struct Faceted {
 pub(super) struct FacetPositions {
     pub(super) axes: crate::layout::FacetAxes,
     pub(super) space: FacetSpace,
+    retained: empty::Retained,
     pub(super) slots: HashMap<Arc<FacetCell>, usize>,
     pub(super) cells: Vec<Arc<super::strip::FacetSlot>>,
     // Acquisition ordinal -> occupied slot. Sparse row-major order alone
@@ -116,6 +119,28 @@ pub(super) struct FacetPositions {
 }
 
 impl FacetPositions {
+    // A joint subtotal can fill the crossing of two earlier marginal tracks.
+    pub(super) fn occupy_crossing(
+        &mut self,
+        index: usize,
+        cell: &FacetCell,
+        plot: &mut PlotDescription,
+    ) -> Result<()> {
+        let Some(edit) = self.retained.edits.remove(cell) else {
+            return Ok(());
+        };
+        let owner = self.edits.entry(index).or_default();
+        if let Some(theme) = edit.theme {
+            plot.payload_mut().theme = Some(theme);
+            owner.theme = true;
+        }
+        for note in edit.notes {
+            owner.annotation_slots.push(plot.payload.next_added_slot);
+            plot.push_panel_annotation(note.declaration()?.facet(cell.try_copy()?));
+        }
+        Ok(())
+    }
+
     pub(super) fn validate_axes(&self, index: usize, plot: &PlotDescription) -> Result<()> {
         if let Some(edits) = self.edits.get(&index) {
             let axes = plot.local_axis_overrides_spec();
@@ -548,7 +573,15 @@ impl Faceted {
     /// has its own identity and keeps the exact destination when read back.
     /// Replacing a child preserves the note and its local edits.
     pub fn text_annotation(mut self, mut note: PlotTextAnnotation) -> Result<Self> {
-        for index in self.annotation_targets(note.take_target())? {
+        let target = note.take_target().ok_or_else(|| {
+            Error::Data("faceted annotation requires a facet or explicit target".into())
+        })?;
+        let (occupied, empty) = self.layout_targets(target)?;
+        for key in empty {
+            crate::spec::validate_empty_note(&key, note.position(), note.get_text())?;
+            self.edit_empty(key, |edit| edit.add(note.clone()))?;
+        }
+        for index in occupied {
             crate::operation::check()?;
             let cell = self.positions().cells[index].cell.as_ref().clone();
             self.edit_at(index, |plot, edits| {
@@ -595,7 +628,14 @@ impl Faceted {
         theme: impl Into<Option<Theme>>,
     ) -> Result<Self> {
         let theme = theme.into().map(Arc::new);
-        for index in self.targets(target.into())? {
+        let (occupied, empty) = self.layout_targets(target.into())?;
+        for key in empty {
+            self.edit_empty(key, |edit| {
+                edit.theme.clone_from(&theme);
+                Ok(())
+            })?;
+        }
+        for index in occupied {
             self.edit_at(index, |plot, edits| {
                 plot.payload_mut().theme.clone_from(&theme);
                 edits.theme = true;

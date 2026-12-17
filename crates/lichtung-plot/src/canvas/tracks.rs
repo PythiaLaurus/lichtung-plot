@@ -30,7 +30,7 @@ pub(crate) use facets::FacetTrackCache;
     clippy::cast_precision_loss,
     reason = "Canvas tracks are bounded by exact public u32 dimensions"
 )]
-fn pixels(quanta: i64) -> f64 {
+pub(super) fn pixels(quanta: i64) -> f64 {
     quanta as f64 / 1024.0
 }
 
@@ -3771,6 +3771,11 @@ fn measure_grid(
         },
     )?;
     let row_bands = FacetAxis::prepare(root, round, 1, &mut row_base, &mut heights)?;
+    root.canvas_topology()
+        .crossings
+        .wrap_rows(&root.request(), &columns, |index, height| {
+            row_bands.reserve_strip(&mut row_base, index, height)
+        })?;
     let row_require_full = root.canvas().row_tracks.is_empty();
     let (rows, grid_height_q, y_positions, y_upper_clamped, y_upper_max_q) = if cuts.1.is_empty() {
         if height <= 0 && !natural_height {

@@ -813,7 +813,7 @@ impl Placements {
         &mut self,
         cell: Arc<crate::layout::FacetCell>,
         footprint: Footprint,
-        plot: PlotDescription,
+        mut plot: PlotDescription,
     ) -> crate::Result<()> {
         use crate::layout::fit::reserve_growth;
         let index = self.owners.len();
@@ -822,6 +822,7 @@ impl Placements {
         if positions.slots.insert(cell.clone(), index).is_some() {
             return Err(Error::Data(format!("duplicate facet {cell:?}").into()));
         }
+        positions.occupy_crossing(index, &cell, &mut plot)?;
         reserve_growth(&mut positions.cells, 1, "facet strips")?;
         reserve_growth(&mut positions.authored, 1, "facet ordinals")?;
         positions

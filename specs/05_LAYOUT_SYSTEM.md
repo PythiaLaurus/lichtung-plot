@@ -59,6 +59,8 @@ using the resolved parent theme chain. Each observed cell owns its plot area,
 axes, strip and marks.
 
 `FacetSpec::empty(mode)` sets `layout::FacetEmpty`; `get_empty()` reads it.
+`Plot::facet_map` consumes the same policy. For an independent root use
+`Faceted::facet_empty(mode)?` and `get_facet_empty()`.
 `Drop` (default) leaves holes at unobserved pairs. Rectangles follow compact
 producer order and storage scales with occupied cells plus rows and columns.
 `Keep` on a grid retains the Cartesian product of observed row and column
@@ -78,7 +80,8 @@ is the pair of finite panel fractions measured from the lower left. Resolve
 it against the retained rectangle without consulting an axis. Data or figure
 coordinates, corner syntax and data-dependent directions are invalid there.
 An explicit list may also name occupied cells; resolve each once. Broadcast
-`Each` still visits only occupied cells. Use the local panel theme, normal
+`Each`, `select_panels` and outer-edge discovery still visit only occupied
+cells. Use the local panel theme, normal
 text fitting and collision policy, declaration ordinal, mounted pick owner
 and frozen text metrics for each note. Its text has no source rows or data
 position.
@@ -170,10 +173,12 @@ on their original keys; a new split retires the prior panel themes.
 independent scientific declarations, by move or by `layout::FacetPlotSource`
 snapshot. `layout::FacetLayout::{row,column,wrap}` take single keys; `grid`
 takes crossed cells, with each dimension ordered by first occurrence. Missing
-intersections have no owner. Storage and registration use compact occupied
-slots in physical row-major order, with separate row and column tracks.
-Facet layout reports list only occupied coordinates; ordinary Canvas grids
-still report empty and covered cells. Duplicate cells and shape errors fail on acquisition,
+intersections have no scientific owner. Storage and registration use compact
+occupied slots in physical row-major order, with separate row and column
+tracks. Under `Drop`, facet layout reports list only occupied coordinates.
+Under `Keep`, merge the retained panels in physical order with `Empty` grid
+state and no anchor. Ordinary Canvas grids still report empty and covered
+cells. Duplicate cells and shape errors fail on acquisition,
 before scientific preparation, text measurement or numeric callbacks.
 
 `Plot::facet_map(spec, inputs, draw)` groups the original observations of
@@ -218,7 +223,10 @@ replacement can also receive projected layers while keeping its own rows.
 
 An initial draw runs once per occupied combination. Adding totals appends
 new tracks after the current side order and retains existing mounts and
-edits. Rebinding parent `source_rows` regenerates derived children from the
+edits. `Keep` includes the new side levels without calling the factory for
+absent combinations. When a later joint subtotal fills a retained crossing,
+its explicit theme and notes follow the key onto the new plot.
+Rebinding parent `source_rows` regenerates derived children from the
 new projection. A child replaced by `replace_panel` owns independent rows.
 Data facets default to `facet_shrink(true)` for generated plots without a
 more specific training request. An explicit `Faceted::facet_shrink` overrides
@@ -231,7 +239,7 @@ mounting and replaying frozen output do not call the function again.
 `Faceted::row_order(keys)` (Row or Grid) and `column_order(keys)` (Column,
 Wrap or Grid) each require a complete permutation of the distinct original
 `FacetKey` levels for that side. Wrap orders all keys before folding. Grid
-orders are independent and never materialize absent crosses. Wrong sides,
+orders are independent and never create scientific owners. Wrong sides,
 unknown, duplicate or missing keys and storage failures reject the request
 before scientific preparation. The default remains first occurrence.
 
@@ -258,6 +266,13 @@ own title block; the strip participates in the text census, grid minima,
 content sizing, feedback and frozen paint and layout reports. Its text is
 addressed by `TextTarget::facet_strip(0)` at that occurrence. Labels may
 coincide and have no role in lookup or grouping.
+
+A retained crossing uses its mounted theme, including an explicit local
+override, for its surface, strip and notes. Its strip sets a floor on the
+outer track; only occupied plots contribute scientific spans and axis
+gutters. Number independent notes in declaration order at each destination,
+as for the notes installed on an occupied child. Reject `Drop` while an
+explicit theme or note still targets an empty crossing.
 
 For span-sized independent facets, reserve the grid's measured axis gutters
 and gaps once. Inside each selected track, reserve the largest measured band

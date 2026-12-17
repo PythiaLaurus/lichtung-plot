@@ -173,6 +173,22 @@ pub struct PlotTextAnnotation {
     text: crate::Text,
 }
 
+pub(crate) fn validate_empty_note(
+    cell: &crate::layout::FacetCell,
+    position: &crate::text::TextPosition,
+    text: &crate::Text,
+) -> crate::Result<()> {
+    if position.panel_fractions().is_none()
+        || text
+            .get_layout()
+            .and_then(crate::text::TextLayout::get_orientation)
+            .is_some_and(|orientation| orientation.get_data_direction().is_some())
+    {
+        return Err(crate::Error::Data(format!("panel annotation: empty facet {cell:?} has no scientific projection; use TextPosition::axes without a data direction").into()));
+    }
+    Ok(())
+}
+
 /// Only an explicitly addressed panel-relative note may use a layout-only cell.
 pub(crate) fn validate_note_target(
     host: &crate::builder::PlotDescription,
@@ -194,14 +210,8 @@ pub(crate) fn validate_note_target(
         if !spec.contains_panel(cell) {
             return overlay::validate_facet_cell_exists(spec, cell, CONTEXT);
         }
-        if (position.panel_fractions().is_none()
-            || text
-                .get_layout()
-                .and_then(crate::text::TextLayout::get_orientation)
-                .is_some_and(|orientation| orientation.get_data_direction().is_some()))
-            && !spec.contains_cell(cell)
-        {
-            return Err(crate::Error::Data(format!("panel annotation: empty facet {cell:?} has no scientific projection; use TextPosition::axes without a data direction").into()));
+        if !spec.contains_cell(cell) {
+            validate_empty_note(cell, position, text)?;
         }
         Ok(())
     };
@@ -301,14 +311,20 @@ impl PlotTextAnnotation {
         &self.text
     }
 
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        crate::text::TextPosition,
-        crate::Text,
-        Option<crate::elements::ViewTarget>,
-    ) {
-        (self.position, self.text, self.target)
+    pub(crate) fn into_layer(self) -> crate::elements::AuthoredLayer {
+        let Self {
+            position,
+            text,
+            target,
+        } = self;
+        let mut layer =
+            crate::elements::AuthoredLayer::new(vec![crate::elements::Element::panel_annotation(
+                position, text,
+            )]);
+        layer.facet_target = target;
+        // The selected annotation batch owns the panel or figure clip.
+        layer.clip = crate::coordinates::DataClip::Visible;
+        layer
     }
 }
 

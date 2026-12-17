@@ -123,6 +123,7 @@ pub(crate) struct OwnedCanvasPlan {
     axes: Vec<axis::AxisPanel>,
     plots: Vec<OwnedCanvasPlot>,
     facets: Vec<row_facets::MountedPlan>,
+    crossings: Vec<crate::orchestrator::facets::MeasuredCell>,
     text_panels: Vec<TextPanelPlan>,
     guide_panels: Vec<guide_panel::GuidePanelPlan>,
     element_panels: Vec<element_panel::ElementPanelPlan>,
@@ -5823,6 +5824,7 @@ impl Canvas {
                 .map(|(index, _)| Ok(GridSlot(index))),
         )?;
         let mut topology = PreparedCanvasTopology {
+            crossings: faceted::Crossings::default(),
             facet_tracks: FacetTrackCache::default(),
             slots,
             producers,
@@ -6691,8 +6693,15 @@ impl Canvas {
         }
         let mut requirements = Vec::new();
         for (index, node) in nodes.iter().enumerate() {
-            let topology = &topologies[index];
+            let topology = &mut topologies[index];
             let request = crate::text::TextRequestContext::new(&themes[index], &text);
+            topology.crossings = faceted::Crossings::census(
+                &node.canvas.placements,
+                &node.prefix_address,
+                &themes[index],
+                &mut requirements,
+                stage,
+            )?;
             node.canvas.foundational_text_requirements(
                 &request,
                 &plots,
@@ -6729,8 +6738,11 @@ impl Canvas {
             crate::layout::RootRequest::Natural
         };
         for (index, node) in nodes.iter().enumerate() {
-            let topology = &topologies[index];
+            let topology = &mut topologies[index];
             let request = crate::text::TextRequestContext::new(&themes[index], &text);
+            topology
+                .crossings
+                .minima(&node.canvas.placements, &request)?;
             let sizing_request = if index == 0 {
                 self.root_size
             } else {
@@ -9301,6 +9313,14 @@ impl Canvas {
             }
         }
         drop(all_cells);
+        let crossings = match fit::outcome(root.canvas_topology().crossings.measure(
+            root,
+            &grid,
+            (width, height),
+        ))? {
+            FitOutcome::Measured(plans) => plans,
+            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+        };
         let content = OwnedCanvasPlan {
             level_id: root.level_id(),
             content_box: outer,
@@ -9308,6 +9328,7 @@ impl Canvas {
             axes,
             plots: panels,
             facets,
+            crossings,
             text_panels,
             guide_panels,
             element_panels,
@@ -9342,6 +9363,10 @@ impl Canvas {
             for (block, placement) in panel.title.iter().chain([&panel.body]) {
                 geometry.text(*placement, block.plan(), None)?;
             }
+        }
+        for cell in &content.crossings {
+            crate::operation::check()?;
+            cell.observe(round, &mut geometry)?;
         }
         for header in content.grid.row_titles.iter().chain(&content.grid.headers) {
             geometry.text(header.text.placement, &header.text.plan, None)?;
@@ -9524,6 +9549,10 @@ impl Canvas {
             {
                 apply::panel_surface(&panel.plot, backend)?;
             }
+            for cell in &content.crossings {
+                crate::operation::check()?;
+                cell.paint_surface(backend)?;
+            }
             for panel in content
                 .plots
                 .iter()
@@ -9549,6 +9578,10 @@ impl Canvas {
                     backend,
                     picking,
                 )?;
+            }
+            for cell in &content.crossings {
+                crate::operation::check()?;
+                cell.paint(backend)?;
             }
             for panel in content.axes.iter().filter(|panel| panel.anchor < grid_len) {
                 if let Some(plan) = &panel.plan {

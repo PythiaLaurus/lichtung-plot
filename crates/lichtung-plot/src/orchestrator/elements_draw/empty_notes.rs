@@ -18,6 +18,7 @@ use crate::theme::ResolvedTheme;
 use crate::{Error, Result};
 use std::{collections::HashMap, sync::Arc};
 
+#[derive(Clone)]
 pub(crate) struct Note {
     index: usize,
     slot: usize,
@@ -109,6 +110,27 @@ impl<'a> Explicit<'a> {
 }
 
 impl Note {
+    pub(crate) fn independent(index: usize, note: crate::spec::PlotTextAnnotation) -> Result<Self> {
+        Ok(Self {
+            index,
+            slot: index,
+            layer: source_arc(note.into_layer())?,
+            group: None,
+        })
+    }
+
+    pub(crate) fn declaration(&self) -> Result<crate::spec::PlotTextAnnotation> {
+        let element = self.layer.panel_annotation().expect("panel note");
+        crate::spec::PlotTextAnnotation::at(
+            element.get_at().expect("panel position").clone(),
+            element
+                .kind
+                .declared_text()
+                .expect("note text")
+                .try_copy()?,
+        )
+    }
+
     pub(crate) fn census(
         &self,
         address: &ComponentAddress,
@@ -138,7 +160,8 @@ impl Note {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Destination<'a> {
-    pub source: &'a PlotDescription,
+    // Independent crossings have a placement and text declarations, but no Plot.
+    pub source: Option<&'a PlotDescription>,
     pub occurrence: &'a OccurrenceIdentity,
     pub operation: &'a OperationContext,
     pub size: (f64, f64),
@@ -215,18 +238,15 @@ impl Destination<'_> {
             let element = layer.panel_annotation().expect("selected note");
             let placed = batch.select(*index, layer, element, theme, scope, Some(rect))?;
             order.push(MeasuredAddedOp::PanelNote(*index));
-            let scales = AuthoredLayerScaleContext::for_layer(
-                self.source,
-                owner,
-                &lines,
-                None,
-                *slot,
-                layer,
-            );
+            let scales = self.source.map(|source| {
+                AuthoredLayerScaleContext::for_layer(source, owner, &lines, None, *slot, layer)
+            });
             if !layer.visible {
                 let entries = text::hidden_layer(
                     layer,
-                    &scales,
+                    scales
+                        .as_ref()
+                        .expect("only Plot overrides can hide a layer"),
                     *slot,
                     pick,
                     height,
@@ -257,9 +277,13 @@ impl Destination<'_> {
                 });
             }
             emit_authored_layer_captured(
-                &self.source.layer_mount(LayerSlot::Added(*slot)),
+                &self
+                    .source
+                    .map_or(crate::elements::ElementMount::Panel, |source| {
+                        source.layer_mount(LayerSlot::Added(*slot))
+                    }),
                 layer,
-                Some(&scales),
+                scales.as_ref(),
                 &frame,
                 rect,
                 height,

@@ -24,13 +24,7 @@ pub(super) fn observe_arranged_chrome(
     }
     for cell in &plan.empty {
         crate::operation::check()?;
-        round.observe_box(cell.rect)?;
-        if let Some(annotations) = &cell.annotations {
-            geometry.append(&annotations.geometry)?;
-        }
-        for strip in &cell.strips {
-            geometry.text(strip.text.placement, &strip.text.plan, None)?;
-        }
+        cell.observe(round, &mut geometry)?;
     }
     for text in plan
         .shared_titles
@@ -66,19 +60,7 @@ pub(super) fn render_scene(
     }
     for cell in &plan.empty {
         crate::operation::check()?;
-        with_paint(
-            backend,
-            &cell.path,
-            PaintRole::PanelSurface,
-            None,
-            |backend| {
-                backend.draw_surface(
-                    cell.rect,
-                    cell.surface,
-                    crate::render::backend::SurfaceRole::PlotPanel,
-                )
-            },
-        )?;
+        cell.paint_surface(backend)?;
     }
     for child in children {
         let panel_plan = &child.plot;
@@ -129,22 +111,7 @@ pub(super) fn render_scene(
     }
     for cell in &plan.empty {
         crate::operation::check()?;
-        if let Some(annotations) = &cell.annotations {
-            with_paint(
-                backend,
-                &cell.path,
-                PaintRole::Annotation,
-                None,
-                |backend| annotations.draw_after(backend),
-            )?;
-        }
-        with_paint(
-            backend,
-            &cell.path,
-            PaintRole::FacetStrip,
-            None,
-            |backend| draw_facet_strip(&cell.layer, &cell.strips, backend),
-        )?;
+        cell.paint(backend)?;
     }
     with_paint(backend, root, PaintRole::SharedAxes, None, |backend| {
         draw_shared_facet_axis_labels(shared_axis_text, backend)
@@ -154,9 +121,61 @@ pub(super) fn render_scene(
     })
 }
 
-pub(super) struct FacetStripText {
-    pub(super) text: PlacedText,
-    pub(super) bounds: PixelRect,
+impl super::MeasuredCell {
+    pub(crate) fn observe(
+        &self,
+        round: &mut crate::layout::kernel::FeedbackRound,
+        geometry: &mut crate::render::geometry::GeometrySnapshot,
+    ) -> crate::Result<()> {
+        round.observe_box(self.rect)?;
+        if let Some(annotations) = &self.annotations {
+            geometry.append(&annotations.geometry)?;
+        }
+        for strip in &self.strips {
+            geometry.text(strip.text.placement, &strip.text.plan, None)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn paint_surface(&self, backend: &mut dyn Backend) -> crate::Result<()> {
+        with_paint(
+            backend,
+            &self.path,
+            PaintRole::PanelSurface,
+            None,
+            |backend| {
+                backend.draw_surface(
+                    self.rect,
+                    self.surface,
+                    crate::render::backend::SurfaceRole::PlotPanel,
+                )
+            },
+        )
+    }
+
+    pub(crate) fn paint(&self, backend: &mut dyn Backend) -> crate::Result<()> {
+        if let Some(annotations) = &self.annotations {
+            with_paint(
+                backend,
+                &self.path,
+                PaintRole::Annotation,
+                None,
+                |backend| annotations.draw_after(backend),
+            )?;
+        }
+        with_paint(
+            backend,
+            &self.path,
+            PaintRole::FacetStrip,
+            None,
+            |backend| draw_facet_strip(&self.layer, &self.strips, backend),
+        )
+    }
+}
+
+pub(crate) struct FacetStripText {
+    pub(crate) text: PlacedText,
+    pub(crate) bounds: PixelRect,
 }
 
 #[expect(
