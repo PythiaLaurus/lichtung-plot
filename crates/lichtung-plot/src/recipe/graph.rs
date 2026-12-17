@@ -152,6 +152,15 @@ impl SourceGraphBlueprint {
             .get(&link.name)
             .copied()
             .ok_or_else(|| link.missing())?;
+        // A referenced predecessor is frozen and replaces the plan's base.
+        // That would lose the editable Faceted declaration and its keyed picks.
+        if matches!(&self.nodes[index].producer, Producer::Root(root)
+            if matches!(root.as_ref(), FigureBlueprint::Faceted(_)))
+        {
+            return Err(link.context(invalid(
+                "a Faceted base cannot supply a frozen recipe scene",
+            )));
+        }
         if let Producer::Source(SourceNodeBlueprint::Content(content)) = &self.nodes[index].producer
         {
             if content.is_flat_asset() {

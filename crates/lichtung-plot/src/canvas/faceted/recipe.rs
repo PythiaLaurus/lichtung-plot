@@ -291,11 +291,10 @@ impl PanelEdits {
 }
 
 impl Faceted {
-    fn capture(&self) -> Result<Recipe> {
+    pub(crate) fn capture_recipe(&self, context: &mut Capture) -> Result<Value> {
         let positions = self.positions();
         positions.validate_targets()?;
         self.canvas.root_size.validate()?;
-        let mut context = Capture::new();
         let mut fields = InlineTable::new();
         fields.insert("layout", self.layout.encode());
         for (name, keys) in [
@@ -339,7 +338,13 @@ impl Faceted {
             panels.push(Value::from(panel));
         }
         fields.insert("panels", panels.into());
-        Recipe::from_capture("faceted", fields.into(), context)
+        Ok(fields.into())
+    }
+
+    fn capture(&self) -> Result<Recipe> {
+        let mut context = Capture::new();
+        let value = self.capture_recipe(&mut context)?;
+        Recipe::from_capture("faceted", value, context)
     }
 
     /// Capture the full ordered declaration and each plot's input requirements.

@@ -112,6 +112,7 @@ impl From<(Output, &crate::layout::PanelPath)> for ProjectionFrom {
 pub(crate) enum Source {
     Plot(Box<PlotDescription>),
     Canvas(Box<Canvas>),
+    Faceted(Box<crate::Faceted>),
     Text(crate::canvas::PanelProse),
     Guide(super::guide::Source),
     Fixed(FixedSource),
@@ -547,6 +548,16 @@ impl From<&Canvas> for CompositionSource {
         Self::from(canvas.clone())
     }
 }
+impl From<crate::Faceted> for CompositionSource {
+    fn from(root: crate::Faceted) -> Self {
+        Self(Source::Faceted(Box::new(root)), None)
+    }
+}
+impl From<&crate::Faceted> for CompositionSource {
+    fn from(root: &crate::Faceted) -> Self {
+        Self::from(root.clone())
+    }
+}
 impl From<TextPanel> for CompositionSource {
     fn from(text: TextPanel) -> Self {
         Self(Source::Text(text.into()), None)
@@ -794,6 +805,7 @@ impl CompositionSource {
             Source::Fixed(_)
             | Source::Plot(_)
             | Source::Canvas(_)
+            | Source::Faceted(_)
             | Source::Text(_)
             | Source::Guide(_) => {
                 "projection_from applies only to native Element/Layer declarations or ElementRef"
@@ -886,22 +898,10 @@ impl CompositionSource {
                 )))
             }
             Source::Canvas(canvas) => {
-                let mut canvas = *canvas;
-                if let Some(request) = constraint {
-                    canvas.set_sizing_request(request);
-                }
-                if let Some(parent) = parent_theme {
-                    if canvas.get_theme().is_none() {
-                        canvas = canvas.theme(parent.clone());
-                    }
-                }
-                Ok(FixedSource::frozen(Output::new(
-                    crate::orchestrator::render_scene_with_builds(
-                        RootSource::Canvas(&canvas),
-                        builds,
-                        picks,
-                    )?,
-                )))
+                Self::prepare_canvas(*canvas, constraint, parent_theme, builds, picks)
+            }
+            Source::Faceted(root) => {
+                Self::prepare_canvas(root.canvas, constraint, parent_theme, builds, picks)
             }
             Source::Text(text) => {
                 super::text::prepare(text, constraint, parent_theme, builds, picks)
@@ -933,6 +933,31 @@ impl CompositionSource {
                 picks,
             ),
         }
+    }
+
+    fn prepare_canvas(
+        mut canvas: Canvas,
+        constraint: Option<RootRequest>,
+        parent_theme: Option<&crate::Theme>,
+        builds: &SharedLegendBuilds,
+        picks: Option<&mut crate::elements::picking::PickCollector>,
+    ) -> Result<FixedSource> {
+        use crate::orchestrator::root::RootSource;
+        if let Some(request) = constraint {
+            canvas.set_sizing_request(request);
+        }
+        if let Some(parent) = parent_theme {
+            if canvas.get_theme().is_none() {
+                canvas = canvas.theme(parent.clone());
+            }
+        }
+        Ok(FixedSource::frozen(Output::new(
+            crate::orchestrator::render_scene_with_builds(
+                RootSource::Canvas(&canvas),
+                builds,
+                picks,
+            )?,
+        )))
     }
 
     fn prepare_content(
@@ -1504,6 +1529,7 @@ impl Placement {
             }
             Source::Guide(super::guide::Source::Symbol(_) | super::guide::Source::Frozen(_))
             | Source::Canvas(_)
+            | Source::Faceted(_)
             | Source::Text(_)
             | Source::Fixed(_)
             | Source::Element(_)
@@ -1517,13 +1543,16 @@ impl Placement {
     // Only inspect the immediate edge: SharedPayload uses this even for
     // arbitrarily deep chains of Plot-in-Plot placements.
     pub(crate) fn owns_native_root(&self) -> bool {
-        matches!(self.source.0, Source::Plot(_) | Source::Canvas(_))
+        matches!(
+            self.source.0,
+            Source::Plot(_) | Source::Canvas(_) | Source::Faceted(_)
+        )
     }
 
     pub(crate) fn has_recursive_contents(&self) -> bool {
         match &self.source.0 {
             Source::Plot(plot) => plot.payload.has_recursive_contents(),
-            Source::Canvas(_) => true,
+            Source::Canvas(_) | Source::Faceted(_) => true,
             _ => false,
         }
     }
@@ -1542,6 +1571,7 @@ impl Placement {
             Source::Canvas(canvas) => {
                 (*canvas).take_recursive_contents(pending);
             }
+            Source::Faceted(root) => root.canvas.take_recursive_contents(pending),
             _ => {}
         }
     }
