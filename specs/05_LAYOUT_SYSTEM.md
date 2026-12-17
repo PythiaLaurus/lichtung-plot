@@ -2866,7 +2866,9 @@ returning a direct child group plan without `ctx.finish` remains rejected.
 An ordinary group used as a child is a single fixed drawing. Its explicit
 viewport, or otherwise its clipped ink, determines the space it requests.
 Its text leaves retain their own measured lines and relative positions as the
-parent moves the group. A direct text child can instead reflow to the width
+parent moves the group. Layout offsets are expressed in the parent frame;
+the child's local transform acts on its contents, not on those offsets.
+A direct text child can instead reflow to the width
 assigned by the parent. Declarations are immutable and unchanged by measurement.
 Plot layers, overlays, markers and other old paths, marginal tracks, portable
 recipes, `PathText` children and responsive groups inside ordinary non-layout

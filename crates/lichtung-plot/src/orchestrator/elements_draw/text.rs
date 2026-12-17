@@ -175,8 +175,7 @@ pub(crate) fn component_baseline<'a>(
         let Some(placed) = plan.baseline_child()? else {
             return Ok(None);
         };
-        frame.local_origin.0 += placed.shift.0;
-        frame.local_origin.1 += placed.shift.1;
+        frame.shift_component(placed.shift, &transform, local)?;
         let child = &children[placed.index];
         if let Some(inner) = placed.plan.nested_group_plan() {
             group = child;

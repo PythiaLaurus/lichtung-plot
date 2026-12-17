@@ -761,6 +761,36 @@ impl<'a> FrameContext<'a> {
         self
     }
 
+    /// A layout places an already measured drawing. Its offset is a vector
+    /// in the parent's frame, not an input to the child's local transform.
+    pub(crate) fn shift_component(
+        &mut self,
+        mut shift: (f64, f64),
+        parent: &Transform2D,
+        local: bool,
+    ) -> Result<()> {
+        if !local && (parent.is_blended() || !parent.before.is_empty() || !parent.after.is_empty())
+        {
+            let frame = Self::local_only(self.figure_width, self.figure_height);
+            let project = |pt| {
+                parent
+                    .resolve_css(pt, &frame)
+                    .ok_or_else(|| Error::Render("non-finite local component transform".into()))
+            };
+            let (x, y) = project((0., 0.))?;
+            let (u, v) = project(shift)?;
+            shift = (u - x, v - y);
+        }
+        self.local_shift.0 += shift.0;
+        self.local_shift.1 += shift.1;
+        if !self.local_shift.0.is_finite() || !self.local_shift.1.is_finite() {
+            return Err(Error::Render(
+                "local component displacement overflow".into(),
+            ));
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub(crate) fn without_local_shift(mut self) -> Self {
         self.local_shift = (0.0, 0.0);

@@ -4038,8 +4038,7 @@ fn emit_element_captured(
                 let Some((shift, child_plan)) = plan.placement_for_child(child_idx) else {
                     continue;
                 };
-                placement_frame.local_origin.0 += shift.0;
-                placement_frame.local_origin.1 += shift.1;
+                placement_frame.shift_component(shift, &top.eff_tf, top.child_in_local)?;
                 if child.has_component_layout() {
                     placement_frame.component_plan = child_plan.nested_group_plan();
                 } else if let Some(text) = child_plan.text_plan() {
@@ -5046,8 +5045,7 @@ fn emit_element(
                 let Some((shift, child_plan)) = plan.placement_for_child(child_idx) else {
                     continue;
                 };
-                placement_frame.local_origin.0 += shift.0;
-                placement_frame.local_origin.1 += shift.1;
+                placement_frame.shift_component(shift, &top.eff_tf, top.child_in_local)?;
                 if child.has_component_layout() {
                     placement_frame.component_plan = child_plan.nested_group_plan();
                 } else if let Some(text) = child_plan.text_plan() {
