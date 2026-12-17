@@ -566,6 +566,7 @@ def owner_contract(destination: str) -> None:
     assert_type(TrackSize.fixed(80), TrackSize)
     assert_type(TrackSize.weight(1.0), TrackSize)
     assert_type(TrackSize.minmax(40.0, 160.0), TrackSize)
+    assert_type(TrackSize.aspect(TrackIndex(), 2.5), TrackSize)
     assert_type(canvas.column_track(TrackIndex(), TrackSize.fixed(80)), Canvas)
     assert_type(canvas.row_track(TrackIndex(), TrackSize.weight(1.0)), Canvas)
     assert_type(canvas.get_column_track(TrackIndex()), TrackSize | None)
