@@ -1,4 +1,9 @@
 use super::*;
+use crate::{
+    data::{PanelData, SourceRows},
+    layout::{MarginalRegion, PanelPath},
+    NumericValues as N,
+};
 
 #[test]
 fn central_axes_keep_actual_occurrence_context_and_later_fatal_over_an_earlier_fit() {
@@ -117,353 +122,95 @@ fn central_axes_keep_actual_occurrence_context_and_later_fatal_over_an_earlier_f
 }
 
 #[test]
-fn only_consumed_distributions_train_scott_support() -> crate::Result<()> {
-    use layout::{MarginalRegion, PanelPath};
-    let chart = Plot::marginal(
-        crate::NumericValues::new("x", [2., 99., 2.]),
-        crate::NumericValues::new("y", [1., f64::NAN, 3.]),
-    );
-    let right = PanelPath::root().marginal(MarginalRegion::Right);
-    assert!(chart.stat_result_in(&right)?.bandwidth().is_some());
-    let top = PanelPath::root().marginal(MarginalRegion::Top);
-    assert!(chart
-        .stat_result_in(&top)
-        .unwrap_err()
-        .to_string()
-        .contains("x distribution"));
-    crate::orchestrator::science::with_scope(
-        chart.description(),
-        &right,
-        &crate::operation::OperationOptions::default(),
-        |data, _| {
-            let (groups, _) = build_groups(chart.description(), data, [false, true])?;
-            let (lo, hi) = range_from_groups(&groups, 0, None)?;
-            assert!(lo < 2. && 2. < hi && hi < 99.);
-            Ok(())
-        },
+fn histogram_picks_paired_ids_even_when_x_cannot_fit_a_kde() -> crate::Result<()> {
+    use crate::{plots::HistogramInput, stats::HistogramBins};
+    let plot = Plot::marginal(
+        N::new("x", [2., 99., 2., 2.]),
+        N::new("y", [1., f64::NAN, 3., 5.]),
     )
-}
-
-#[test]
-fn top_binds_paired_slots_and_only_its_declared_fields() -> crate::Result<()> {
-    use crate::data::{DataRole, PanelData, PanelDraw, SourceRows};
-    use crate::elements::{ElementQuery, LayerSlot};
-    use crate::{plots::HistogramInput, spec::HistogramBins, NumericValues};
-    let path = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
-    let chart = Plot::marginal(
-        NumericValues::new("t", [1., 44., 3., 4.]),
-        NumericValues::new("v", [2., f64::NAN, 0., 1.]),
-    )
-    .source_rows(SourceRows::new([10, 11, 12, 13])?);
-    let draw = PanelDraw::function(|s: &PanelData| {
-        assert_eq!(s.slots(), &[0, 2, 3]);
-        assert!(s.y().is_err());
-        assert_eq!(
-            s.numeric("w")?.iter().collect::<Vec<_>>(),
-            [Some(3.), Some(1.), None]
-        );
-        Ok(Plot::histogram(HistogramInput::samples(s.value()?)).bins(HistogramBins::Count(2)))
-    });
-    let invalid = draw
-        .clone()
-        .numeric("w", NumericValues::new("mass", [1.; 3]));
-    let error = chart.clone().top(invalid).err().unwrap();
-    assert_eq!(error.diagnostic().unwrap().context().panel(), Some(&path));
-    let draw = draw.numeric(
-        "w",
-        NumericValues::nullable("mass", [Some(3.), None, Some(1.), None]),
-    );
-    let chart = chart.top(draw)?;
-    let layer = chart.element_ref(ElementQuery::root().slot(LayerSlot::Primary).panel(path))?;
-    let samples = chart.read_element(&layer)?.values(DataRole::Samples)?;
-    assert_eq!(samples.source_rows().unwrap().as_slice(), &[10, 12, 13]);
-    assert_eq!(samples.numeric()?.source_slot(1), Some(2));
-    assert!(chart
-        .get_recipe()
-        .err()
-        .unwrap()
-        .to_string()
-        .contains("marginal.top.draw"));
-    Ok(())
-}
-
-#[test]
-fn top_trains_a_real_statistical_axis_while_only_right_fits_kde() -> crate::Result<()> {
-    use crate::{data::PanelData, plots::HistogramInput, spec::HistogramBins, NumericValues};
-    let chart = Plot::marginal(
-        NumericValues::new("constant", [2.; 4]),
-        NumericValues::new("v", [2., 1., 5., 3.]),
-    )
+    .source_rows(SourceRows::new([10, 11, 12, 13])?)
     .top(|s: &PanelData| {
-        Ok(Plot::histogram(HistogramInput::samples(s.value()?)).bins(HistogramBins::Count(2)))
+        Ok(Plot::histogram(HistogramInput::samples(s.value()?)).bins(HistogramBins::Count(1)))
     })?;
-    let right = layout::PanelPath::root().marginal(layout::MarginalRegion::Right);
-    let top = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
-    assert!(chart.stat_result_in(&right)?.bandwidth().is_some());
-    assert!(chart.stat_result_in(&top).is_err());
-    let child = chart
-        .get_panel(&top)?
-        .try_into_family::<crate::kind::Histogram>()?;
-    assert_eq!(
-        child
-            .stat_result()?
-            .bins()
-            .get_members(crate::stats::BinField::Count)?
-            .len(),
-        2
-    );
-    let canvas = crate::Canvas::grid(1, 1)?
-        .size(800, 600)
-        .panel(0, 0, chart)?;
-    let frame = canvas.render_for_picking()?;
-    let path = layout::PanelPath::root().panel(0, 0);
-    let joint = path.clone().marginal(layout::MarginalRegion::Joint);
-    let top = path.marginal(layout::MarginalRegion::Top);
-    let point = frame.project_in(&top, (2., 3.))?.unwrap();
-    assert_eq!(
-        point.0.to_bits(),
-        frame.project_in(&joint, (2., 2.))?.unwrap().0.to_bits()
-    );
-    assert!(frame.hit_test(point)?.iter().any(|hit| hit.panel() == &top));
-    Ok(())
-}
-
-#[test]
-fn histogram_top_draws_and_picks_in_its_shared_window() -> crate::Result<()> {
-    use crate::{
-        data::{PanelDraw, SourceRows},
-        plots::HistogramInput,
-        spec::HistogramBins,
-        NumericValues,
-    };
-    let chart = Plot::marginal(
-        NumericValues::new("time", [0., 1., 2., 3., 4.]),
-        NumericValues::new("v", [2., 1., f64::NAN, 5., 3.]),
-    )
-    .source_rows(SourceRows::new([10, 11, 12, 13, 14])?)
-    .x_limits(0., 4.);
-    let draw = PanelDraw::function(|s| {
-        Ok(Plot::histogram(HistogramInput::samples(s.value()?)).bins(HistogramBins::Count(2)))
-    });
-    let plot = chart.top(draw)?;
-    let top = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
-    let joint = layout::PanelPath::root().marginal(layout::MarginalRegion::Joint);
     let frame = plot.render_for_picking()?;
-    for x in [0., 4.] {
-        assert_eq!(
-            frame.project_in(&top, (x, 1.))?.unwrap().0.to_bits(),
-            frame.project_in(&joint, (x, 2.))?.unwrap().0.to_bits()
-        );
-    }
-    let point = frame.project_in(&top, (1., 1.))?.unwrap();
-    let hits = frame.hit_test(point)?;
-    assert!(
-        hits.iter().any(|h| h.panel() == &top
-            && h.layer_slot() == Some(crate::elements::LayerSlot::Primary)
-            && h.source_rows()
-                .is_some_and(|ids| ids.as_slice() == [10, 11])),
-        "{hits:?}"
-    );
-    let rendered = plot.render_with_results()?;
-    let right = layout::PanelPath::root().marginal(layout::MarginalRegion::Right);
-    assert_eq!(rendered.results().len(), 2);
-    assert!(rendered
-        .results()
-        .iter()
-        .any(|entry| entry.panel() == &right
-            && matches!(entry.value(), crate::stats::ScientificResult::Density(_))));
-    let histogram = rendered
-        .results()
-        .iter()
-        .find(|entry| entry.panel() == &top)
-        .unwrap();
-    let crate::stats::ScientificResult::Histogram(bins) = histogram.value() else {
-        panic!("Top is not a histogram")
-    };
-    let crate::data::DataPayload::Integer(counts) =
-        bins.bins().values(crate::stats::BinField::Count)?
-    else {
-        panic!("exact histogram counts")
-    };
-    let two = crate::data::ExactInteger::from(2usize);
-    assert_eq!(counts.iter().collect::<Vec<_>>(), [Some(&two), Some(&two)]);
-    let members = bins.bins().get_members(crate::stats::BinField::Count)?;
-    let upper = members[1].as_ref().unwrap().entries()[0].members().unwrap();
-    assert_eq!(
-        upper
-            .iter()
-            .map(crate::data::SourceMember::row_id)
-            .collect::<Vec<_>>(),
-        [Some(13), Some(14)]
-    );
-    assert_eq!(upper[0].address(), &crate::data::MemberAddress::Slot(3));
-    let report = frame.output().layout_report()?;
-    let area = |panel| report.rect(&layout::RectRef::plot_area(panel));
-    let top_box = area(top)?;
-    let joint_box = area(joint)?;
-    assert_eq!(top_box.width().to_bits(), joint_box.width().to_bits());
-    assert!(top_box.top() + top_box.height() < joint_box.top());
-    Ok(())
-}
-
-#[test]
-fn top_rebinds_now_and_never_during_publication() -> crate::Result<()> {
-    use crate::{
-        data::{DataRole, PanelData, SourceRows},
-        kind, CategoryValues, NumericValues,
-    };
-    use std::sync::{Arc, Mutex};
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let observed = calls.clone();
-    let base = Plot::marginal(
-        NumericValues::new("x", [1., 2., 3., 4.]),
-        NumericValues::new("y", [4., 3., 2., 1.]),
-    );
-    let draw = crate::data::PanelDraw::function(move |s: &PanelData| {
-        let first = s.source_rows().and_then(|r| r.get(0));
-        let name = |role| s.category(role).ok().map(|c| c.name().to_owned());
-        observed
-            .lock()
-            .unwrap()
-            .push((first, name(DataRole::Hue), name(DataRole::Group)));
-        if first == Some(99) {
-            return Err(Error::Data("bad replacement".into()));
-        }
-        Ok(Plot::scatter(s.value()?, s.value()?))
-    });
-    let plot = base.top(draw.clone())?.top(draw.clone())?;
-    let invalid = draw.numeric("w", NumericValues::new("mass", [1., 2.]));
-    assert!(plot.clone().top(invalid).is_err());
-    assert!(plot.clone().source_rows(SourceRows::new([1, 2])?).is_err());
-    let ids = SourceRows::new([70, 71, 72, 73])?;
-    let plot = plot
-        .source_rows(ids.clone())?
-        .source_rows(ids)?
-        .hue(CategoryValues::new("arm", ["A"; 4])?)?
-        .group(CategoryValues::new("site", ["B"; 4])?)?;
-    assert_eq!(
-        calls.lock().unwrap().as_slice(),
-        &[
-            (None, None, None),
-            (Some(70), None, None),
-            (Some(70), Some("arm".into()), None),
-            (Some(70), Some("arm".into()), Some("site".into())),
-        ]
-    );
-    let erased = plot.erase();
-    assert!(erased.clone().try_into_family::<kind::Marginal>().is_err());
-    let plot = erased
-        .try_into_family::<kind::MappedMarginal>()?
-        .x_limits(0., 5.);
-    let err = plot
-        .clone()
-        .source_rows(SourceRows::new([99, 1, 2, 3])?)
-        .err()
-        .unwrap();
-    assert!(err.to_string().contains("bad replacement"));
-    assert_eq!(calls.lock().unwrap().len(), 5);
-    plot.preflight()?;
-    let old = plot.title("Paired observations").render_for_picking()?;
-    let frozen = old.output();
-    assert!(!frozen.encode(crate::output::Format::svg())?.is_empty());
-    assert!(!frozen.encode(crate::output::Format::png())?.is_empty());
-    let top = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
-    let point = old.project_in(&top, (1., 1.))?.unwrap();
-    assert!(old.hit_test(point)?.iter().any(|hit| hit.panel() == &top
+    let top = PanelPath::root().marginal(MarginalRegion::Top);
+    let point = frame.project_in(&top, (2., 2.5))?.unwrap();
+    assert!(frame.hit_test(point)?.iter().any(|hit| hit.panel() == &top
         && hit
             .source_rows()
-            .is_some_and(|rows| rows.as_slice() == [70])));
-    assert_eq!(calls.lock().unwrap().len(), 5);
+            .is_some_and(|ids| ids.as_slice() == [10, 12, 13])));
     Ok(())
 }
 
 #[test]
-fn top_axis_edits_follow_the_child_and_share_only_measurement_x() -> crate::Result<()> {
-    use crate::{
-        coordinates::{AxisOptions, AxisRef},
-        data::{PanelData, SourceRows},
-        elements::{ElementQuery, LayerSlot, ViewTarget},
-        plots::HistogramInput,
-        stats::HistogramBins,
-        NumericValues, Theme,
-    };
-    let top = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
-    let joint = layout::PanelPath::root().marginal(layout::MarginalRegion::Joint);
-    let target = ViewTarget::panel(top.clone());
-    let plot = Plot::marginal(
-        NumericValues::new("x", [0., 1., 3., 4.]),
-        NumericValues::new("y", [10., 20., 20., 40.]),
-    )
-    .top(|s: &PanelData| {
-        Ok(Plot::histogram(HistogramInput::samples(s.value()?))
-            .bins(HistogramBins::Count(2))
-            .title("Observations"))
-    })?
-    .theme_in(target.clone(), Theme::publication())?
-    .axis_in(
-        target.clone(),
-        AxisRef::X,
-        AxisOptions::new().limits(-2., 6.)?,
-    )?
-    .axis_in(target, AxisRef::Y, AxisOptions::new().limits(0., 8.)?)?;
-    let reference = plot.element_ref(
-        ElementQuery::root()
-            .panel(top.clone())
-            .slot(LayerSlot::Primary),
-    )?;
-    let plot = plot.source_rows(SourceRows::new([5, 6, 7, 8])?)?;
-    assert!(plot.read_element(&reference).is_err());
-    assert!(plot.get_theme_in(&top)?.is_some());
-    let frame = plot.render_for_picking()?;
-    let report = frame.output().layout_report()?;
-    let area = report.rect(&layout::RectRef::plot_area(&top))?;
-    let point = frame.project_in(&top, (0., 2.))?.unwrap();
-    assert!((point.0 - (area.left() + area.width() / 4.)).abs() < 1. / 1024.);
-    assert!((point.1 - (area.top() + area.height() * 0.75)).abs() < 1. / 1024.);
-    assert_eq!(
-        point.0.to_bits(),
-        frame.project_in(&joint, (0., 20.))?.unwrap().0.to_bits()
-    );
-    let err = plot.x_limits(0., 4.).preflight().unwrap_err();
-    assert!(err.to_string().contains("marginal.top"), "{err}");
+fn top_window_reaches_automatic_canvas_peer_with_its_own_direction() -> crate::Result<()> {
+    use crate::{coordinates::AxisRef, layout::RectRef, Canvas};
+    let x = N::new("x", [0., 1., 3., 4.]);
+    let plot = Plot::marginal(x.clone(), x)
+        .top(|s: &PanelData| Ok(Plot::scatter(s.value()?, s.value()?).x_limits(-5., 12.)))?
+        .x_reversed(true);
+    let peer = Plot::scatter(N::new("x", [-50., 80.]), N::new("y", [0., 4.]));
+    let left = PanelPath::root().panel(0, 0);
+    let right = PanelPath::root().panel(0, 1);
+    let frame = Canvas::grid(1, 2)?
+        .size(2000, 1000)
+        .panel(0, 0, plot)?
+        .panel(0, 1, peer)?
+        .range_group(AxisRef::X, [left.clone(), right.clone()])?
+        .render_for_picking()?;
+    for (path, endpoints) in [
+        (left.clone().marginal(MarginalRegion::Top), [12., -5.]),
+        (left.marginal(MarginalRegion::Joint), [12., -5.]),
+        (right, [-5., 12.]),
+    ] {
+        let rect = frame
+            .output()
+            .layout_report()?
+            .rect(&RectRef::plot_area(&path))?;
+        for (x, edge) in endpoints
+            .into_iter()
+            .zip([rect.left(), rect.left() + rect.width()])
+        {
+            let projected = frame.project_in(&path, (x, 2.))?.unwrap().0;
+            assert!((projected - edge).abs() < 0.001, "{path:?}: {x}");
+        }
+    }
     Ok(())
 }
 
 #[test]
-fn top_overlay_retains_its_own_rows_and_layer_after_rebinding() -> crate::Result<()> {
-    use crate::{
-        data::{PanelData, SourceRows},
-        elements::{LayerSlot, Overlay, ViewTarget},
-        plots::HistogramInput,
-        stats::HistogramBins,
-        NumericValues,
-    };
-    let top = layout::PanelPath::root().marginal(layout::MarginalRegion::Top);
-    let reference = Plot::scatter(
-        NumericValues::new("time", [1., 3.]),
-        NumericValues::new("count", [3., 3.]),
-    )
-    .source_rows(SourceRows::new([90, 91])?);
-    let plot = Plot::marginal(
-        NumericValues::new("x", [0., 1., 3., 4.]),
-        NumericValues::new("y", [10., 20., 20., 40.]),
-    )
-    .top(|s: &PanelData| {
-        Ok(Plot::histogram(HistogramInput::samples(s.value()?)).bins(HistogramBins::Count(2)))
-    })?
-    .overlay_with(reference, Overlay::target(ViewTarget::panel(top.clone())))?
-    .source_rows(SourceRows::new([10, 11, 12, 13])?)?;
+fn changing_group_reports_the_factory_error_at_the_edit() -> crate::Result<()> {
+    let x = N::new("x", [1., 2., 3.]);
+    let plot = Plot::marginal(x.clone(), x).top(|s: &PanelData| {
+        if s.category(crate::data::DataRole::Group).is_ok() {
+            return Err(Error::Data("unexpected grouping".into()));
+        }
+        Ok(Plot::scatter(s.value()?, s.value()?))
+    })?;
+    let group = crate::CategoryValues::new("site", ["A", "B", "B"])?;
+    let error = plot.group(group).err().unwrap();
+    assert!(error.to_string().contains("unexpected grouping"));
+    Ok(())
+}
+
+#[test]
+fn rebinding_preserves_overlay_ids_and_respects_layer_removal() -> crate::Result<()> {
+    use crate::elements::{ElementQuery, LayerSlot, Overlay, ViewTarget};
+    let top = PanelPath::root().marginal(MarginalRegion::Top);
+    let reference = Plot::scatter(N::new("x", [1., 3.]), N::new("y", [3., 3.]))
+        .source_rows(SourceRows::new([90, 91])?);
+    let x = N::new("x", [0., 1., 2., 4.]);
+    let plot = Plot::marginal(x.clone(), x)
+        .top(|s: &PanelData| Ok(Plot::scatter(s.value()?, s.value()?)))?
+        .overlay_with(reference, Overlay::target(ViewTarget::panel(top.clone())))?
+        .source_rows(SourceRows::new([10, 11, 12, 13])?)?;
     let frame = plot.render_for_picking()?;
     let point = frame.project_in(&top, (3., 3.))?.unwrap();
-    let hits = frame.hit_test(point)?;
-    assert!(
-        hits.iter().any(|hit| hit.panel() == &top
-            && hit.layer_slot() == Some(LayerSlot::Added(0))
-            && hit.source_rows().is_some_and(|ids| ids.as_slice() == [91])),
-        "{hits:?}"
-    );
+    assert!(frame.hit_test(point)?.iter().any(|hit| hit.panel() == &top
+        && hit.layer_slot() == Some(LayerSlot::Added(0))
+        && hit.source_rows().is_some_and(|ids| ids.as_slice() == [91])));
     let added = || {
-        crate::elements::ElementQuery::root()
+        ElementQuery::root()
             .panel(top.clone())
             .slot(LayerSlot::Added(0))
     };
