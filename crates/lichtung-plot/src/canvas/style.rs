@@ -450,7 +450,7 @@ impl CanvasStyle {
                 ));
             }
             if placement
-                .editable_target_borrow()
+                .editable_slot_target()
                 .map_err(|error| invalid(format!("Canvas style placement: {error}")))?
                 .is_none()
             {
@@ -551,7 +551,7 @@ impl Canvas {
                 ));
             }
             if placement
-                .editable_target_borrow()
+                .editable_slot_target()
                 .map_err(|error| invalid(format!("Canvas style placement: {error}")))?
                 .is_none()
             {

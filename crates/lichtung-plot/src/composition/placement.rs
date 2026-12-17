@@ -1721,6 +1721,14 @@ impl Placement {
     pub(crate) fn editable_target_borrow(
         &self,
     ) -> Result<Option<(&crate::layout::PanelPath, usize, usize)>> {
+        // Only an exact, whole-slot placement inherits the owning Grid's theme.
+        let slot = self.editable_slot_target()?;
+        Ok(slot.filter(|_| !matches!(&self.target, Target::Box(target) if target.has_inset())))
+    }
+
+    pub(crate) fn editable_slot_target(
+        &self,
+    ) -> Result<Option<(&crate::layout::PanelPath, usize, usize)>> {
         if self.empty_scientific_panel() {
             return Ok(None);
         }

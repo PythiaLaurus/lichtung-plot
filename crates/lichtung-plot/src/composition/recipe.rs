@@ -816,7 +816,7 @@ pub(crate) struct SupplyPlacement {
 }
 
 impl SupplyPlacement {
-    pub(crate) fn slot_borrow(&self) -> Result<(&crate::layout::PanelPath, usize, usize)> {
+    pub(crate) fn slot_target(&self) -> Result<(&crate::layout::PanelPath, usize, usize)> {
         if self.boundary.is_some() {
             return Err(invalid(
                 "editable Canvas placements cannot use a frozen paint boundary",

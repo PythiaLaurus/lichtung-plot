@@ -353,7 +353,7 @@ impl Blueprint {
             }
         }
         for placement in &floating {
-            let (owner, row, column) = placement.slot_borrow()?;
+            let (owner, row, column) = placement.slot_target()?;
             canvas
                 .resolve_reserved_slot(owner, row, column)
                 .map_err(|error| invalid(format!("{path}: {error}")))?;
@@ -688,7 +688,7 @@ impl Canvas {
                 )));
             }
             let borrow = placement
-                .editable_target_borrow()
+                .editable_slot_target()
                 .map_err(|error| invalid(format!("{path}: {error}")))?;
             if borrow.is_none() {
                 return Err(invalid(format!(

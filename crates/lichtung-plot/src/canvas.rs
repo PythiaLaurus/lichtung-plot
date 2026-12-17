@@ -3314,7 +3314,7 @@ impl Canvas {
                         ));
                     }
                 }
-                if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+                if let Some((owner, row, column)) = placement.editable_slot_target()? {
                     self.resolve_reserved_slot(owner, row, column)?;
                 }
                 self.validate_free_panel_dependents(&[order])?;
@@ -3513,7 +3513,7 @@ impl Canvas {
             if targets.binary_search(&index).is_ok() || placement.empty_scientific_panel() {
                 continue;
             }
-            if let Some((owner, _, _)) = placement.editable_target_borrow()? {
+            if let Some((owner, _, _)) = placement.editable_slot_target()? {
                 if let Some(index) = self.free_reference_target(owner, &targets) {
                     return Err(fail(index, "floating reserved-slot placement".into()));
                 }
@@ -3776,7 +3776,7 @@ impl Canvas {
         if let Some(name) = name.as_deref() {
             self.placements.validate_new_free_name(name)?;
         }
-        if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+        if let Some((owner, row, column)) = placement.editable_slot_target()? {
             self.resolve_reserved_slot(owner, row, column)?;
         }
         Arc::make_mut(&mut self.placements).insert_free_placement(name, placement)
@@ -4915,7 +4915,7 @@ impl Canvas {
 
     fn validate_free_placements(&self) -> Result<(), Error> {
         for (_, _, placement) in self.placements.free_placements() {
-            if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+            if let Some((owner, row, column)) = placement.editable_slot_target()? {
                 self.resolve_reserved_slot(owner, row, column)?;
             }
         }

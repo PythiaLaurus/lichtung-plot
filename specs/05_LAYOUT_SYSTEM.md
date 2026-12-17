@@ -3639,7 +3639,10 @@ Grid through a complete `PanelPath` relative to that Canvas level, including
 multi-step and free-panel owners; embedding prefixes it by the actual mount
 path and revalidates reserved anchor occupancy and full spanned allocation at
 addition and preparation while keeping same-name mounts independent. Only an
-actual reserved Rect target with no inset is borrowed. Each item is
+actual reserved Rect target with no inset borrows the owning Grid's theme.
+An inset slot box still references the same reserved anchor for validation
+and recipe round trips. It uses the declaring level's theme and applies
+its insets once to the resolved span. Each item is
 independently prepared once in the same render under the declaring level's
 effective parent theme chain (explicit theme > parent effective theme including
 implicit `Publication` > default theme), without changing scientific domains,

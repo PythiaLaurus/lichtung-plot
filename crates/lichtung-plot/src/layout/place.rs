@@ -696,10 +696,12 @@ impl BoxTarget {
         Ok(result)
     }
 
+    pub(crate) fn has_inset(&self) -> bool {
+        self.inset != Insets::zero()
+    }
+
+    // Insets affect geometry, not the address that must be validated.
     pub(crate) fn reservation_slot(&self) -> Option<(&super::PanelPath, usize, usize)> {
-        if self.inset != Insets::zero() {
-            return None;
-        }
         match &self.target {
             RectTarget::Reference(reference) => reference.reservation_slot(),
             _ => None,
