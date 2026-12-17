@@ -13,7 +13,7 @@ pub(super) fn prepare_single_axis(
     captured: &CapturedPanelProjection,
     borrowed: AxisSide,
     theme: &ResolvedTheme,
-    capture: Option<&mut super::PanelCapture<'_>>,
+    installation: Option<super::placement::Installation<'_>>,
 ) -> Result<super::StandaloneOutput> {
     let provider = &captured.projection.0;
     let (side, axis, name) = match borrowed {
@@ -34,7 +34,7 @@ pub(super) fn prepare_single_axis(
     // expansion is needed to obtain the Drawing's own observation window.
     // Adding an installed layer to a new Drawing would give its marks new
     // identities. Train a private copy of its existing host instead.
-    let mut source = match &capture {
+    let mut source = match &installation {
         Some(mounted) => mounted.host.clone(),
         None => Drawing::new()
             .add(Layer::from_authored(layer.into_owned()))?
@@ -112,6 +112,6 @@ pub(super) fn prepare_single_axis(
         &projection,
         &selected,
         theme,
-        capture,
+        installation,
     )
 }

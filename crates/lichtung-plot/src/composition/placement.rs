@@ -759,15 +759,13 @@ macro_rules! local_source {
 local_source!(&str, String, &Path, PathBuf, &PathBuf);
 
 impl Source {
-    // Outside its declaring Canvas an installed placement is a fresh input.
     fn into_snapshot(self) -> Result<Box<crate::elements::ElementSnapshot>> {
         match self {
             Self::Element(snapshot) => Ok(snapshot),
-            Self::Panel(panel) => panel.snapshot().map(Box::new),
             Self::Local(source) => Ok(Box::new(crate::elements::ElementSnapshot::Element(
-                source.root().clone(),
+                source.root().try_snapshot()?,
             ))),
-            _ => unreachable!("only native declarations have snapshots"),
+            _ => unreachable!("expected a loose declaration or a local element"),
         }
     }
 }
@@ -867,15 +865,27 @@ impl CompositionSource {
                     None => FixedSource::Empty,
                 })
             }
-            source @ (Source::Element(_) | Source::Panel(_) | Source::Local(_)) => {
-                Self::prepare_element(
-                    source.into_snapshot()?,
+            Source::Panel(panel) => {
+                if panel.host.added_layers_spec().is_empty() {
+                    return Err(Error::Data(
+                        "removed scientific panel has no declaration".into(),
+                    ));
+                }
+                Self::prepare_frozen_content(
+                    crate::orchestrator::elements_draw::StandaloneInput::Frozen(&panel.host),
                     projection,
                     base,
                     constraint,
                     parent_theme,
                 )
             }
+            source @ (Source::Element(_) | Source::Local(_)) => Self::prepare_element(
+                source.into_snapshot()?,
+                projection,
+                base,
+                constraint,
+                parent_theme,
+            ),
             Source::Plot(plot) => {
                 let mut plot = *plot;
                 if let Some(request) = constraint {
@@ -976,9 +986,7 @@ impl CompositionSource {
         parent_theme: Option<&crate::Theme>,
     ) -> Result<FixedSource> {
         use crate::elements::{ElementSnapshot, LayerDeclaration};
-        use crate::orchestrator::elements_draw::{
-            AuthoredElementsSnapshot, StandaloneInput, StandaloneOutput,
-        };
+        use crate::orchestrator::elements_draw::{AuthoredElementsSnapshot, StandaloneInput};
         match snapshot.as_ref() {
             ElementSnapshot::Element(el) if el.has_component_layout() => {
                 let ElementSnapshot::Element(el) = *snapshot else {
@@ -1008,13 +1016,24 @@ impl CompositionSource {
             }
             _ => {}
         }
-        match Self::prepare_content(
+        Self::prepare_frozen_content(
             StandaloneInput::Detached(snapshot),
             projection,
             base,
             constraint,
             parent_theme,
-        )? {
+        )
+    }
+
+    fn prepare_frozen_content(
+        input: crate::orchestrator::elements_draw::StandaloneInput<'_>,
+        projection: ContentProjection<'_>,
+        base: Option<&dyn crate::elements::drawn::PlacementBase>,
+        constraint: Option<RootRequest>,
+        parent_theme: Option<&crate::Theme>,
+    ) -> Result<FixedSource> {
+        use crate::orchestrator::elements_draw::StandaloneOutput;
+        match Self::prepare_content(input, projection, base, constraint, parent_theme)? {
             StandaloneOutput::Frozen(source) => Ok(source),
             StandaloneOutput::Empty => Ok(FixedSource::Empty),
             StandaloneOutput::Mounted(_) => unreachable!("detached content"),

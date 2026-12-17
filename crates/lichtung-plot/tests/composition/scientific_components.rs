@@ -442,6 +442,43 @@ fn scientific_float_root_order_and_retirement_use_the_complete_component_list() 
 }
 
 #[test]
+fn composing_an_installed_placement_preserves_member_paint_and_visibility() -> Result<()> {
+    use lichtung_plot::Color;
+    let layer = Layer::new([Element::point().point_radius(9.)?])
+        .name("observations")?
+        .x(NumericValues::new("x", [3., 7.]))?
+        .y(NumericValues::new("y", [7., 3.]))?
+        .source_rows(SourceRows::new([904, 17])?)?;
+    let pin = Placement::boxed(layer, RectRef::plot_area(PanelPath::root()))?
+        .projection_from(PanelPath::root());
+    let page = plot().component(pin)?;
+    let point = page.element_ref(Q::children(&page.element_ref("observations")?))?;
+    let page = page
+        .edit_elements(
+            [point.row_id(904)],
+            ElementEdit::point_color_fixed(Color::rgb(10, 194, 217)),
+        )?
+        .edit_elements([point.row_id(17)], ElementEdit::visible(false))?;
+    let pin = page
+        .get_components()
+        .get(0)
+        .unwrap()
+        .get_placement()
+        .unwrap()
+        .clone();
+    let base = plot().render_for_picking()?;
+    let before = base.output().pixels()?;
+    let after = base.output().compose([pin])?.pixels()?;
+    let sample = |pixels, point| -> Result<_> {
+        let (x, y) = base.project(point)?.unwrap();
+        Ok(super::assets::sample(pixels, x, y))
+    };
+    assert_eq!(sample(&after, (3., 7.))?, [10, 194, 217, 255]);
+    assert_eq!(sample(&after, (7., 3.))?, sample(&before, (7., 3.))?);
+    Ok(())
+}
+
+#[test]
 fn scientific_float_projection_and_nested_frame_dependencies_follow_the_placement() -> Result<()> {
     use lichtung_plot::coordinates::Transform2D;
     let layer = Layer::new([Element::point()])

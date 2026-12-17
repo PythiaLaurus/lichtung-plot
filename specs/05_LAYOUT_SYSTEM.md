@@ -4307,6 +4307,9 @@ Reattaching an installed placement renews the entire tree's identities,
 remaps member overrides to those identities and preserves the edited
 declaration, original rows and projection policy. Mounting it as Canvas
 panel content instead gives it a `Panel` attachment.
+Passing the complete placement to a finalized composition also preserves
+its member edits. Preparation uses the installed declaration and its row
+records, without adding a live component or pick target to the frozen base.
 
 The component root birth and Plot occurrence locate the installation.
 References to a different mount cannot select a namesake, even with

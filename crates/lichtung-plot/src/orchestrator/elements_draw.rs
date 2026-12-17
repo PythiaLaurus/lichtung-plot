@@ -588,13 +588,27 @@ impl AuthoredElementsSnapshot {
     ) -> Result<StandaloneOutput> {
         use crate::composition::FixedSource;
         use crate::elements::{ElementSnapshot, LayerDeclaration};
+        use placement::Installation;
         use std::borrow::Cow;
 
-        let (snapshot, mut capture) = match input {
+        let (snapshot, mut installation) = match input {
             StandaloneInput::Detached(snapshot) => (Some(*snapshot), None),
-            StandaloneInput::Mounted(capture) => (None, Some(capture)),
+            StandaloneInput::Frozen(host) => (
+                None,
+                Some(Installation {
+                    host,
+                    capture: None,
+                }),
+            ),
+            StandaloneInput::Mounted(capture) => (
+                None,
+                Some(Installation {
+                    host: capture.host,
+                    capture: Some(capture),
+                }),
+            ),
         };
-        let host = capture.as_ref().map(|c| c.host);
+        let host = installation.as_ref().map(|site| site.host);
         let entry = host.map(|host| &host.added_layers_spec()[0]);
         let primary = match &snapshot {
             Some(ElementSnapshot::Layer(layer)) => match &layer.declaration {
@@ -621,7 +635,7 @@ impl AuthoredElementsSnapshot {
                     captured,
                     &selected,
                     parent_theme,
-                    capture.as_mut(),
+                    installation,
                 );
             }
             let mut owned = match snapshot {
@@ -634,7 +648,7 @@ impl AuthoredElementsSnapshot {
             if let Some(req) = constraint {
                 owned.set_sizing_request(req);
             }
-            if let Some(capture) = capture.as_mut() {
+            if let Some(capture) = installation.as_mut().and_then(|site| site.capture.as_mut()) {
                 return super::lifecycle::place_trained_panel(&owned, capture);
             }
             let scene = crate::orchestrator::render_scene(
@@ -682,24 +696,25 @@ impl AuthoredElementsSnapshot {
                     "scientific declaration needs a native panel projection; specify projection_from or supply trainable coordinates".into(),
                 ));
             }
-            if let Some(capture) = capture.as_mut() {
-                let mut trained = capture.host.clone();
-                if let Some(theme) = parent_theme {
-                    trained.payload_mut().default_theme = Some(Arc::new(theme.clone()));
+            let mut desc = match host {
+                Some(host) => host.clone(),
+                None => {
+                    let mut drawing = crate::Drawing::new()
+                        .add(crate::Layer::from_authored(layer.into_owned()))?;
+                    if let Some(theme) = parent_theme {
+                        drawing = drawing.theme(theme.clone());
+                    }
+                    drawing.into_description()
                 }
-                if let Some(req) = constraint {
-                    trained.set_sizing_request(req);
-                }
-                return super::lifecycle::place_trained_panel(&trained, capture);
+            };
+            if let (Some(_), Some(theme)) = (host, parent_theme) {
+                desc.payload_mut().default_theme = Some(Arc::new(theme.clone()));
             }
-            let mut drawing =
-                crate::Drawing::new().add(crate::Layer::from_authored(layer.into_owned()))?;
-            if let Some(t) = parent_theme {
-                drawing = drawing.theme(t.clone());
-            }
-            let mut desc = drawing.into_description();
             if let Some(req) = constraint {
                 desc.set_sizing_request(req);
+            }
+            if let Some(capture) = installation.as_mut().and_then(|site| site.capture.as_mut()) {
+                return super::lifecycle::place_trained_panel(&desc, capture);
             }
             let scene = crate::orchestrator::render_scene(
                 crate::orchestrator::root::RootSource::Plot(&desc),
@@ -721,7 +736,7 @@ impl AuthoredElementsSnapshot {
                     captured,
                     borrowed,
                     &resolved_theme,
-                    capture.as_mut(),
+                    installation,
                 );
             }
             let selected = captured.select_axes(axes.x.as_ref(), axes.y.as_ref())?;
@@ -731,7 +746,7 @@ impl AuthoredElementsSnapshot {
                 &captured.projection.0,
                 &selected,
                 &resolved_theme,
-                capture.as_mut(),
+                installation,
             );
         }
 
@@ -756,7 +771,7 @@ impl AuthoredElementsSnapshot {
             panel_clip,
             &resolved_theme,
             viewport,
-            capture.as_mut(),
+            installation,
         )
     }
 
@@ -2401,7 +2416,7 @@ fn prepare_standalone_projected_layer(
     captured: &crate::elements::drawn::CapturedPanelProjection,
     selected: &crate::elements::projection::SelectedPanelAxes<'_>,
     parent_theme: Option<&crate::Theme>,
-    capture: Option<&mut PanelCapture<'_>>,
+    installation: Option<placement::Installation<'_>>,
 ) -> Result<StandaloneOutput> {
     use crate::composition::FixedSource;
     let panel_box = captured.projection.0.panel_box();
@@ -2423,12 +2438,13 @@ fn prepare_standalone_projected_layer(
         None => crate::Theme::publication().resolve()?,
     };
     let mut sci = standalone_scientific_layer(owned, &local_projection);
-    if let Some(installed) = capture
+    if let Some(installed) = installation
         .as_ref()
-        .and_then(|c| c.host.added_layers_spec()[0].as_scientific())
+        .and_then(|site| site.host.added_layers_spec()[0].as_scientific())
     {
         sci.clip.clone_from(&installed.clip);
     }
+    let mut capture = installation.and_then(|site| site.capture);
     let parent = capture.as_ref().map(|c| c.parent);
     let (frozen, _, _) = crate::layout::kernel::plan_root_with_options(
         crate::layout::RootRequest::ExactSize(size),
@@ -2521,7 +2537,7 @@ fn prepare_standalone_projected_layer(
             let verifier = crate::font::canonical::SealedTextVerifier::new(
                 prepared.text.prepared_font_environment()?,
             );
-            if let Some(capture) = capture {
+            if let Some(capture) = capture.as_mut() {
                 let mut draw = draw;
                 draw.mount(capture, &prepared.operation);
                 return capture.complete(
@@ -2566,7 +2582,7 @@ fn prepare_standalone_authored_projected_layer(
     projection: &Projection,
     selected: &crate::elements::projection::SelectedPanelAxes<'_>,
     resolved_theme: &ResolvedTheme,
-    capture: Option<&mut PanelCapture<'_>>,
+    installation: Option<placement::Installation<'_>>,
 ) -> Result<StandaloneOutput> {
     use crate::elements::projection::CapturedSecondaryProjection;
     validate_authored_projected_content(layer, captured, selected)?;
@@ -2673,7 +2689,7 @@ fn prepare_standalone_authored_projected_layer(
         panel_clip,
         resolved_theme,
         StandaloneViewport::BorrowedPanel(panel_clip),
-        capture,
+        installation,
     )
 }
 impl PreparedStandaloneContent {
@@ -2713,7 +2729,7 @@ fn prepare_standalone_authored_layer(
     panel_clip: PixelRect,
     resolved_theme: &ResolvedTheme,
     viewport: StandaloneViewport,
-    capture: Option<&mut PanelCapture<'_>>,
+    installation: Option<placement::Installation<'_>>,
 ) -> Result<StandaloneOutput> {
     use crate::composition::FixedSource;
     match viewport {
@@ -2737,14 +2753,20 @@ fn prepare_standalone_authored_layer(
     let root_size = crate::layout::RootSize::css(frame.figure_width, frame.figure_height);
     let request_size = crate::layout::RootRequest::ExactSize(root_size);
     let scope = fit::FitScope::root();
-    let mounted = capture
-        .as_ref()
-        .map(|c| (c.host, c.owner.clone(), c.parent));
+    let installed = installation.as_ref().map(|site| {
+        let owner = match &site.capture {
+            Some(capture) => capture.owner.clone(),
+            None => crate::elements::OccurrenceIdentity::root_plot(site.host),
+        };
+        (site.host, owner)
+    });
+    let mut capture = installation.and_then(|site| site.capture);
+    let parent = capture.as_ref().map(|c| c.parent);
     let patched;
     let mut group = None;
     let mut members = MemberOverrides::default();
     let mut layer = layer;
-    if let Some((host, _, _)) = &mounted {
+    if let Some((host, _)) = &installed {
         if !host.payload.element_overrides.is_empty() {
             (patched, group) = apply_authored_layer_overrides(
                 layer,
@@ -2763,7 +2785,7 @@ fn prepare_standalone_authored_layer(
         |prepared_stage| {
             let text = crate::text::TextService::default();
             let mut operation = prepared_stage.operation();
-            if let Some((_, _, parent)) = &mounted {
+            if let Some(parent) = parent {
                 operation.pick_collector.clone_from(&parent.pick_collector);
             }
             let mut requirements = Vec::new();
@@ -2802,7 +2824,7 @@ fn prepare_standalone_authored_layer(
             size.dimensions()?;
             let request = TextRequestContext::new(resolved_theme, &prepared.text);
             let mut ops = Vec::new();
-            if let Some((host, owner, _)) = &mounted {
+            if let Some((host, owner)) = &installed {
                 if let Some((opacity, blend, isolation)) = group {
                     ops.push(DrawOp::BeginGroup {
                         opacity,
@@ -2878,7 +2900,7 @@ fn prepare_standalone_authored_layer(
                     (origin, (bounds.width(), bounds.height()), origin)
                 }
             };
-            if let Some(capture) = capture {
+            if let Some(capture) = capture.as_mut() {
                 let verifier = prepared
                     .census
                     .as_ref()

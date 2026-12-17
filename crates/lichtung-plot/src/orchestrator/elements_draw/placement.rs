@@ -15,7 +15,15 @@ use crate::{Error, Result};
 
 pub(crate) enum StandaloneInput<'a> {
     Detached(Box<crate::elements::ElementSnapshot>),
+    Frozen(&'a PlotDescription),
     Mounted(PanelCapture<'a>),
+}
+
+/// The installed host owns bindings and row edits even when the destination
+/// is a finalized composition, which has no live capture or pick arena.
+pub(super) struct Installation<'a> {
+    pub(super) host: &'a PlotDescription,
+    pub(super) capture: Option<PanelCapture<'a>>,
 }
 
 #[derive(Clone)]
