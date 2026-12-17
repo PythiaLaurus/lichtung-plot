@@ -1,10 +1,12 @@
 //! Access a directly mounted Element tree without preparing its layout or paint.
 mod edits;
+mod structure;
 pub(crate) use edits::{edit, LocalEdits, Target};
 use std::{
     collections::HashMap,
     sync::{Arc, OnceLock},
 };
+pub(crate) use structure::remove;
 
 use super::{geometry_kinds_for_role, record, stale_ref_error, unknown_key_error};
 use crate::data::InstanceId;

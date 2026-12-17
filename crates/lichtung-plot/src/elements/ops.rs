@@ -2559,7 +2559,7 @@ fn repeated_groups(
     Some(polyline::groups(path.layer, Some(path.leaf)))
 }
 
-fn validate_selection(
+pub(crate) fn validate_selection(
     desc: &PlotDescription,
     placement: &InstanceId,
     target: &ResolvedTarget,
@@ -6615,6 +6615,30 @@ enum ReorderTarget {
     After(usize),
 }
 
+fn reorder_siblings(
+    siblings: &mut [Element],
+    selected: &HashSet<usize>,
+    position: ReorderTarget,
+) -> bool {
+    // perm[destination] is the original source. Follow its cycles in place:
+    // even a wide group only needs scratch indices, not another Element list.
+    let mut perm = reorder_indices(siblings.len(), selected, position);
+    let mut changed = false;
+    for start in 0..perm.len() {
+        let mut dst = start;
+        loop {
+            let src = std::mem::replace(&mut perm[dst], dst);
+            if src == start {
+                break;
+            }
+            siblings.swap(dst, src);
+            changed = true;
+            dst = src;
+        }
+    }
+    changed
+}
+
 /// Atomically reorder sibling declarations sharing one immediate parent (`02`).
 ///
 /// Preserves current relative order among moved siblings and never renumbers `LayerSlot::Added(i)`.
@@ -6805,13 +6829,7 @@ pub(crate) fn move_elements(
                 };
                 children
             };
-            let perm = reorder_indices(siblings.len(), &selected_idx, target_pos);
-            let old = std::mem::take(siblings);
-            let mut slots: Vec<Option<Element>> = old.into_iter().map(Some).collect();
-            *siblings = perm
-                .into_iter()
-                .map(|i| slots[i].take().expect("unique index"))
-                .collect();
+            reorder_siblings(siblings, &selected_idx, target_pos);
         }
     }
 

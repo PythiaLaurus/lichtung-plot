@@ -189,6 +189,18 @@ impl ElementPanelSource {
         &self.layer.elements[0]
     }
 
+    pub(super) fn replace(
+        &mut self,
+        target: &crate::elements::ops::local::Target,
+        replacement: crate::elements::ElementSnapshot,
+    ) -> Result<()> {
+        target.replace(&mut self.layer.elements[0], replacement)?;
+        validate_component_declaration(self.root())?;
+        self.viewport = self.root().viewport;
+        self.index = LocalIndex::default();
+        Ok(())
+    }
+
     pub(super) fn can_have_baseline(&self) -> bool {
         matches!(self.root().kind, ElementKind::Text { .. }) || self.root().has_component_layout()
     }

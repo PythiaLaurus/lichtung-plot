@@ -1843,3 +1843,160 @@ fn local_record_edits_survive_readback_without_becoming_declaration_defaults() -
     assert!(!page.render()?.drawn_element(&row)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn local_structure_updates_only_the_changed_group_and_retires_replaced_births() -> crate::Result<()>
+{
+    use crate::elements::LayerOrder;
+    let leaf = Element::rect(0., 0., 12., 8.)?;
+    let group = Element::group([leaf.clone(), leaf.clone()]).name("station")?;
+    let tree =
+        Element::group([group.clone(), leaf.clone(), leaf.clone(), leaf.clone()]).name("outer")?;
+    let child = Canvas::grid(1, 1)?.panel(0, 0, tree)?;
+    let page = Canvas::grid(1, 2)?
+        .panel(0, 0, &child)?
+        .panel(0, 1, &child)?;
+    let panel = |col| ElementQuery::root().panel(PanelPath::from((0, col)).panel(0, 0));
+    let root = page.element_ref(panel(0))?;
+    let other = page.element_ref(panel(1))?;
+    let other_station = page.element_ref(ElementQuery::children(&other).name("station"))?;
+    let kids = page.elements(ElementQuery::children(&root))?;
+    let [station, a, b, c] = kids.as_slice() else {
+        panic!()
+    };
+    let inner = page.elements(ElementQuery::children(station))?;
+    let frozen = page.render()?;
+    assert!(page
+        .clone()
+        .move_elements([root.clone()], LayerOrder::Above)
+        .is_err());
+    assert!(page.clone().remove_elements([root.clone()]).is_err());
+    assert!(page
+        .clone()
+        .move_elements([a.clone()], LayerOrder::after(&other_station))
+        .is_err());
+    assert!(page
+        .clone()
+        .move_elements([a.clone()], LayerOrder::before(a))
+        .is_err());
+    assert!(page
+        .clone()
+        .remove_elements([station.clone(), inner[0].clone()])
+        .is_err());
+    let hosted = leaf
+        .clone()
+        .transform(crate::coordinates::Transform2D::data());
+    assert!(page.clone().replace_element(station, hosted).is_err());
+    let responsive = group.clone().layout(crate::layout::BadgeLayout)?;
+    assert!(page.clone().replace_element(station, responsive).is_err());
+    let moved = page.move_elements([c.clone(), a.clone()], LayerOrder::before(station))?;
+    assert_eq!(
+        moved.elements(ElementQuery::children(&root))?,
+        [a.clone(), c.clone(), station.clone(), b.clone()]
+    );
+    assert_eq!(moved.element_info(station)?.order(), 2);
+    let short = moved.remove_elements([a.clone(), inner[0].clone(), b.clone()])?;
+    assert_eq!(short.element_info(&inner[1])?.order(), 0);
+    assert_eq!(short.element_info(station)?.order(), 1);
+    assert!(short.read_element(&inner[0]).is_err());
+    let replaced = short.replace_element(station, group.name("ignored")?)?;
+    let current = replaced.element_ref(ElementQuery::children(&root).name("station"))?;
+    assert_eq!(replaced.element_info(&current)?.order(), 1);
+    assert!(replaced.read_element(station).is_err() && replaced.read_element(&inner[1]).is_err());
+    assert!(frozen.drawn_element(&inner[1]).is_ok() && frozen.drawn_element(&current).is_err());
+    assert_eq!(replaced.element_info(c)?.order(), 0);
+    let final_page = replaced.replace_element(&root, leaf)?;
+    assert_eq!(
+        final_page
+            .element_info(&final_page.element_ref(panel(0))?)?
+            .name(),
+        Some("outer")
+    );
+    assert!(final_page.read_element(&root).is_err() && final_page.read_element(c).is_err());
+    assert!(final_page.read_element(&other_station).is_ok());
+    Ok(())
+}
+
+#[test]
+fn placements_guard_their_own_local_births_at_each_enclosing_canvas() -> crate::Result<()> {
+    use crate::{composition::Placement, elements::LayerOrder};
+    let piece = Element::rect(0., 0., 12., 8.)?;
+    let group = Element::group([piece.clone(), piece.clone(), piece.clone()]);
+    let child = Canvas::free()
+        .size(300, 200)
+        .panel_at(group, ("tile", LayoutRect::pixels(0., 0., 130., 100.)?))?;
+    let tile = child.element_ref(ElementQuery::root())?;
+    let first = child.elements(ElementQuery::children(&tile))?[0].clone();
+    let child =
+        child.panel_placement(("inner", Placement::boxed(&first, (145., 20., 65., 60.))?))?;
+    let page = Canvas::grid(1, 2)?
+        .size(900, 500)
+        .panel(0, 0, &child)?
+        .panel(0, 1, &child)?;
+    let address = |col| ElementQuery::root().panel(PanelPath::from((0, col)).panel_named("tile"));
+    let left = page.element_ref(address(0))?;
+    let right = page.element_ref(address(1))?;
+    let l = page.elements(ElementQuery::children(&left))?;
+    let r = page.elements(ElementQuery::children(&right))?;
+    let page =
+        page.panel_placement(("outer", Placement::boxed(&l[1], (400., 250., 100., 100.))?))?;
+    assert!(page.clone().replace_element(&l[1], piece.clone()).is_err());
+    assert!(page
+        .clone()
+        .remove_elements([l[2].clone(), r[0].clone()])
+        .is_err());
+    assert!(page.clone().replace_element(&right, piece.clone()).is_err());
+    let moved = page.move_elements([l[1].clone()], LayerOrder::Below)?;
+    let short = moved.remove_elements([r[1].clone(), l[2].clone()])?;
+    short.render()?;
+    let unlinked = short.remove_free_panels(["outer"])?;
+    unlinked.replace_element(&l[1], piece)?.render()?;
+    Ok(())
+}
+
+#[test]
+fn scientific_live_placements_block_only_edits_that_break_a_valid_link() -> crate::Result<()> {
+    use crate::{composition::Placement, Layer};
+    let layer = Layer::new([Element::rect(0., 0., 1., 1.)?]);
+    let chart = scatter().add(layer.clone())?;
+    let child = Canvas::grid(1, 2)?.panel(0, 0, chart)?.panel(
+        0,
+        1,
+        Element::group([Element::text("local")]),
+    )?;
+    let page = Canvas::grid(1, 2)?
+        .panel(0, 0, &child)?
+        .panel(0, 1, &child)?;
+    let address = |col| {
+        ElementQuery::root()
+            .panel(PanelPath::from((0, col)).panel(0, 0))
+            .slot(LayerSlot::Added(0))
+    };
+    let left = page.element_ref(address(0))?;
+    let right = page.element_ref(address(1))?;
+    let link = Placement::boxed(&left, (0., 0., 90., 70.))?.projection_from(left.panel().clone());
+    let linked = page.clone().panel_placement(("copy", link.clone()))?;
+    assert!(linked.clone().remove_elements([left.clone()]).is_err());
+    assert!(linked
+        .clone()
+        .replace_element(&left, layer.clone())
+        .is_err());
+    let local =
+        linked.element_ref(ElementQuery::root().panel(PanelPath::from((0, 0)).panel(0, 1)))?;
+    let text = linked.element_ref(ElementQuery::children(&local))?;
+    assert!(linked
+        .clone()
+        .remove_elements([left.clone(), text.clone()])
+        .is_err());
+    linked.element_info(&text)?;
+    let remaining = linked.remove_elements([right, text.clone()])?;
+    assert!(remaining.element_info(&text).is_err());
+    remaining.element_info(&left)?;
+    remaining
+        .remove_free_panels(["copy"])?
+        .remove_elements([left.clone()])?;
+    let stale = page.replace_element(&left, layer)?.panel_placement(link)?;
+    let fresh = stale.element_ref(address(0))?;
+    stale.remove_elements([fresh])?;
+    Ok(())
+}

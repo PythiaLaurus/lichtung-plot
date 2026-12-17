@@ -1,5 +1,6 @@
 //! Declaration access for mounted plots and native layout content.
 
+mod dependencies;
 mod local;
 
 use super::{placement::Payload, Canvas};
@@ -633,7 +634,7 @@ impl Canvas {
         let mut local = local::Batch::default();
         for r in refs {
             if r.attachment() == ElementAttachment::Panel {
-                local.push(&staged, &r, &edit_list)?;
+                local.push(&staged, &r, Some(&edit_list))?;
                 continue;
             }
             let resolved = staged.resolve_plot_for_ref(&r)?;
@@ -668,28 +669,35 @@ impl Canvas {
         replacement: impl Into<ElementSnapshot>,
     ) -> Result<Self> {
         let mut staged = self.clone();
-        let (indices, inset_slots) = {
-            let resolved = staged.resolve_plot_for_ref(reference)?;
-            (resolved.indices, resolved.inset_slots)
+        let indices = if reference.attachment() == ElementAttachment::Panel {
+            staged.replace_local(reference, replacement.into())?
+        } else {
+            let (indices, inset_slots) = {
+                let resolved = staged.resolve_plot_for_ref(reference)?;
+                (resolved.indices, resolved.inset_slots)
+            };
+            let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
+            let root_id = staged.placements.root_id.clone();
+            let plot = staged.plot_mut_at(&indices, &inset_slots)?;
+            let _ = crate::elements::ops::replace_element(
+                plot,
+                &root_id,
+                &ancestors,
+                &id,
+                &declaring,
+                reference,
+                replacement.into(),
+            )?;
+            super::scale::validate_edited_scale_groups(&staged, std::iter::once(&indices))?;
+            indices
         };
-        let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
-        let root_id = staged.placements.root_id.clone();
-        let plot = staged.plot_mut_at(&indices, &inset_slots)?;
-        let _ = crate::elements::ops::replace_element(
-            plot,
-            &root_id,
-            &ancestors,
-            &id,
-            &declaring,
-            reference,
-            replacement.into(),
-        )?;
-        super::scale::validate_edited_scale_groups(&staged, std::iter::once(&indices))?;
+        self.validate_element_dependencies(&staged, std::iter::once(&indices))?;
         self = staged;
         Ok(self)
     }
 
     /// Atomically reorder sibling declarations within one placed panel (`02`).
+    /// Local siblings share a group. Panel roots use grid or free-panel operations.
     #[allow(
         clippy::needless_pass_by_value,
         reason = "ergonomic public builder signature accepts LayerOrder by value"
@@ -704,6 +712,10 @@ impl Canvas {
             if let LayerOrder::Before(LayerAnchor::Ref(anchor))
             | LayerOrder::After(LayerAnchor::Ref(anchor)) = &order
             {
+                if anchor.attachment() == ElementAttachment::Panel {
+                    self.local_tree_for_ref(anchor)?.0.declaration(anchor)?;
+                    return Ok(self);
+                }
                 let resolved = self.resolve_plot_for_ref(anchor)?;
                 let _ = crate::elements::ops::resolve_ref(
                     resolved.plot,
@@ -716,6 +728,10 @@ impl Canvas {
             }
             return Ok(self);
         };
+        if first.attachment() == ElementAttachment::Panel {
+            self.move_local(&refs, &order)?;
+            return Ok(self);
+        }
         let resolved = self.resolve_plot_for_ref(first)?;
         let indices = resolved.indices;
         let inset_slots = resolved.inset_slots;
@@ -740,6 +756,7 @@ impl Canvas {
     }
 
     /// Atomically remove one or more declaration-level layers or child elements (`02`).
+    /// Removing a whole local panel requires the grid or free-panel address.
     pub fn remove_elements(
         mut self,
         references: impl IntoIterator<Item = ElementRef>,
@@ -752,7 +769,12 @@ impl Canvas {
         let mut by_panel: std::collections::BTreeMap<(Vec<usize>, Vec<usize>), Vec<ElementRef>> =
             std::collections::BTreeMap::new();
         let mut scale_plots = std::collections::BTreeSet::new();
+        let mut local = local::Batch::default();
         for r in refs {
+            if r.attachment() == ElementAttachment::Panel {
+                local.push(&staged, &r, None)?;
+                continue;
+            }
             let resolved = staged.resolve_plot_for_ref(&r)?;
             scale_plots.insert(resolved.indices.clone());
             by_panel
@@ -768,7 +790,12 @@ impl Canvas {
                 plot, &root_id, &ancestors, &id, &declaring, &group,
             )?;
         }
-        super::scale::validate_edited_scale_groups(&staged, scale_plots.iter())?;
+        if !scale_plots.is_empty() {
+            super::scale::validate_edited_scale_groups(&staged, scale_plots.iter())?;
+        }
+        let mut changed = scale_plots;
+        local.remove(&mut staged, &mut changed)?;
+        self.validate_element_dependencies(&staged, &changed)?;
         self = staged;
         Ok(self)
     }
