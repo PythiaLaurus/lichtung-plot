@@ -669,21 +669,39 @@ impl Canvas {
         let root_id = staged.placements.root_id.clone();
         let plot = staged.plot_mut_at(&indices, &inset_slots)?;
         if plot.panel_root.is_some() && reference.parent_id().is_none() {
-            crate::elements::ops::resolve_ref(
+            use crate::elements::ops::ResolvedTarget;
+            let (target, _) = crate::elements::ops::resolve_ref(
                 plot, &root_id, &ancestors, &id, &declaring, reference,
             )?;
-            let replacement = replacement.into();
-            if reference.selection().is_some()
-                || reference.is_occurrence_restricted()
-                || plot.has_element_root() != matches!(replacement, ElementSnapshot::Element(_))
-            {
+            if reference.selection().is_some() || reference.is_occurrence_restricted() {
                 return Err(Error::Data(
-                    "replace a direct Canvas declaration with a root of the same type".into(),
+                    "replace_element requires a declaration, not a member or occurrence".into(),
                 ));
             }
-            // A new root owns its own bindings, including the observation
-            // domain of a closed Element. Retire the old training context.
-            *plot = super::placement::panel_host(replacement)?;
+            let replacement = replacement.into();
+            let name = match (target, &replacement) {
+                (
+                    ResolvedTarget::AuthoredRoot { vec_index, .. }
+                    | ResolvedTarget::ScientificRoot { vec_index, .. },
+                    ElementSnapshot::Layer(_),
+                ) => plot.added_layers_spec()[vec_index].name(),
+                (
+                    ResolvedTarget::AuthoredElement { vec_index, .. },
+                    ElementSnapshot::Element(_),
+                ) => plot.added_layers_spec()[vec_index]
+                    .as_authored()
+                    .expect("resolved Element panel")
+                    .elements[0]
+                    .get_name(),
+                _ => {
+                    return Err(Error::Data(
+                        "replace a direct Canvas declaration with a root of the same type".into(),
+                    ))
+                }
+            };
+            // Only the attachment name follows the panel. The new declaration
+            // supplies its own binding domain and gets a fresh subtree.
+            *plot = super::placement::panel_host(replacement, name)?;
         } else {
             crate::elements::ops::replace_element(
                 plot,

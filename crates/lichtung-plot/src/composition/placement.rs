@@ -999,7 +999,7 @@ impl CompositionSource {
         match snapshot.as_ref() {
             crate::elements::ElementSnapshot::Element(el) => el.has_component_layout(),
             crate::elements::ElementSnapshot::Layer(layer) => match layer.declaration {
-                crate::elements::LayerDeclaration::Primary(_) => {
+                crate::elements::LayerDeclaration::Primary(..) => {
                     projection.from.is_none() && base.is_none_or(|base| base.panel_count() == 0)
                 }
                 _ => projection.domain == StandaloneDomain::BoundLayer,
@@ -1031,7 +1031,7 @@ impl CompositionSource {
         };
         match snapshot.as_ref() {
             crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
-                crate::elements::LayerDeclaration::Primary(_)
+                crate::elements::LayerDeclaration::Primary(..)
                 | crate::elements::LayerDeclaration::Points(_)
                 | crate::elements::LayerDeclaration::BarPoints(_) => true,
                 crate::elements::LayerDeclaration::Authored(authored) => {

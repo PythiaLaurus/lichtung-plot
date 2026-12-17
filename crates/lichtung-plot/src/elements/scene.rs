@@ -2587,6 +2587,24 @@ impl Element {
             .unwrap_or_default()
     }
 
+    /// A closed snapshot reuses these bindings even when the selected
+    /// declaration does not itself expose a point-color property.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn binding_colors(&self) -> (Option<&ColorChannel>, Option<&ContinuousColorScale>) {
+        match self
+            .closed_env
+            .as_ref()
+            .and_then(|env| env.authored_layer.as_ref())
+        {
+            Some(layer) => (
+                layer.point_color.as_ref(),
+                layer.continuous_color_scale.as_ref(),
+            ),
+            None => (None, None),
+        }
+    }
+
     /// Original display options of a bound observation label declaration.
     pub fn get_point_labels(&self) -> Option<&crate::elements::PointLabels> {
         self.closed_env.as_ref()?.point_labels.as_ref()

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use lichtung_plot::{
-    elements::{Element, ElementKind, PixelData},
+    elements::{Element, ElementKind, ElementProperties, ElementSnapshot, Layer, PixelData},
     scales::{ColorChannel, ComponentColorScale, Normalization},
 };
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError};
@@ -24,7 +24,10 @@ fn memory(error: &std::collections::TryReserveError) -> PyErr {
 }
 
 impl<'a> ElementCallbacks<'a> {
-    pub(crate) fn index(py: Python<'_>, roots: &'a [Py<CallbackHolder>]) -> PyResult<Self> {
+    pub(crate) fn index(
+        py: Python<'_>,
+        roots: impl IntoIterator<Item = &'a Py<CallbackHolder>>,
+    ) -> PyResult<Self> {
         let mut index = Self::default();
         for root in roots {
             if let Some(key) = root.try_borrow(py)?.element_callback() {
@@ -73,12 +76,91 @@ impl<'a> ElementCallbacks<'a> {
         Ok(())
     }
 
+    pub(crate) fn properties(
+        py: Python<'_>,
+        sources: impl IntoIterator<Item = &'a Py<CallbackHolder>>,
+        props: &ElementProperties,
+    ) -> PyResult<CallbackRoots> {
+        let mut pins = Vec::new();
+        if let Ok(Some(ColorChannel::Components { scale, .. })) = props.point_color() {
+            Self::index(py, sources)?.components(py, &scale, &mut pins)?;
+        }
+        Ok(pins)
+    }
+
+    pub(crate) fn panel_projection(
+        py: Python<'_>,
+        sources: impl IntoIterator<Item = &'a Py<CallbackHolder>>,
+        layer: &Layer,
+    ) -> PyResult<CallbackRoots> {
+        let mut pins = Vec::new();
+        if layer.panel_projection_ids().next().is_none() {
+            return Ok(pins);
+        }
+        for source in sources {
+            if let Some(id) = source.try_borrow(py)?.projection_identity() {
+                if layer.panel_projection_ids().any(|wanted| *wanted == id) {
+                    pins.try_reserve(1).map_err(|e| memory(&e))?;
+                    pins.push(source.clone_ref(py));
+                }
+            }
+        }
+        Ok(pins)
+    }
+
+    fn bindings(
+        &self,
+        py: Python<'_>,
+        (channel, scale): (
+            Option<&ColorChannel>,
+            Option<&lichtung_plot::scales::ContinuousColorScale>,
+        ),
+        pins: &mut CallbackRoots,
+    ) -> PyResult<()> {
+        if let Some(ColorChannel::Components { scale, .. }) = channel {
+            self.components(py, scale, pins)?;
+        }
+        if let Some(scale) = scale {
+            self.normalization(py, scale.get_normalization(), pins)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn layer(&self, py: Python<'_>, layer: &Layer) -> PyResult<CallbackRoots> {
+        let mut pins = Vec::new();
+        self.bindings(py, layer.binding_colors(), &mut pins)?;
+        for el in layer.get_elements().unwrap_or_default() {
+            self.subtree(py, el, &mut pins)?;
+            pins.extend(component::layout_root(py, el)?);
+        }
+        Ok(pins)
+    }
+
+    /// Select actual data producers. Projection is owned separately by
+    /// the mounted panel, never by a detached Element subtree.
+    pub(crate) fn direct(
+        &self,
+        py: Python<'_>,
+        snapshot: &ElementSnapshot,
+    ) -> PyResult<CallbackRoots> {
+        match snapshot {
+            ElementSnapshot::Layer(layer) => self.layer(py, layer),
+            ElementSnapshot::Element(el) => {
+                let (mut pins, layout) = self.select(py, el)?;
+                pins.extend(layout);
+                Ok(pins)
+            }
+            _ => Err(PyRuntimeError::new_err("unknown direct panel declaration")),
+        }
+    }
+
     fn data_roots(
         &self,
         py: Python<'_>,
         element: &Element,
         pins: &mut CallbackRoots,
     ) -> PyResult<()> {
+        self.bindings(py, element.binding_colors(), pins)?;
         match element.kind() {
             ElementKind::Custom { callback, .. } => {
                 self.pin(py, &ElementCallback::Build(callback.clone()), pins)?;
@@ -97,13 +179,6 @@ impl<'a> ElementCallbacks<'a> {
             } => {
                 self.components(py, scale, pins)?;
             }
-            ElementKind::Point { .. } | ElementKind::Markers { .. } if !self.sources.is_empty() => {
-                if let Ok(Some(ColorChannel::Components { scale, .. })) =
-                    element.properties().point_color()
-                {
-                    self.components(py, &scale, pins)?;
-                }
-            }
             _ => {}
         }
         Ok(())
@@ -118,10 +193,15 @@ impl<'a> ElementCallbacks<'a> {
     ) -> PyResult<(CallbackRoots, Option<Py<CallbackHolder>>)> {
         let layout = component::layout_root(py, element)?;
         let mut pins = Vec::new();
+        self.subtree(py, element, &mut pins)?;
+        Ok((pins, layout))
+    }
+
+    fn subtree(&self, py: Python<'_>, element: &Element, pins: &mut CallbackRoots) -> PyResult<()> {
         let mut pending = Vec::new();
         let mut node = element;
         loop {
-            self.data_roots(py, node, &mut pins)?;
+            self.data_roots(py, node, pins)?;
             if let Some(children) = node.get_elements() {
                 pending
                     .try_reserve(children.len())
@@ -140,6 +220,6 @@ impl<'a> ElementCallbacks<'a> {
                 pins.push(holder);
             }
         }
-        Ok((pins, layout))
+        Ok(())
     }
 }

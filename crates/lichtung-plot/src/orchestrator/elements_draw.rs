@@ -576,7 +576,7 @@ impl AuthoredElementsSnapshot {
     ) -> Result<crate::composition::FixedSource> {
         use crate::composition::FixedSource;
         if let crate::elements::ElementSnapshot::Layer(ref layer) = snapshot {
-            if let crate::elements::LayerDeclaration::Primary(desc) = &layer.declaration {
+            if let crate::elements::LayerDeclaration::Primary(desc, _) = &layer.declaration {
                 if !desc.primary_visible_spec() {
                     return Ok(FixedSource::Empty);
                 }
@@ -1082,7 +1082,7 @@ impl StandaloneDomain {
                 el.closed_env.is_some() || el.has_custom_callback() || element_uses_data_space(el)
             }
             ElementSnapshot::Layer(layer) => match &layer.declaration {
-                LayerDeclaration::Primary(desc) => desc.primary_visible_spec(),
+                LayerDeclaration::Primary(desc, _) => desc.primary_visible_spec(),
                 LayerDeclaration::Points(_) => true,
                 LayerDeclaration::BarPoints(_) => false, // rejected by into_authored
                 LayerDeclaration::Authored(layer) => {
@@ -8422,7 +8422,7 @@ pub(crate) fn external_projection_transform_ids(
     let mut collector = ExternalProjectionCollector::new(captured, selected);
     match snapshot {
         crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
-            crate::elements::LayerDeclaration::Primary(description) => {
+            crate::elements::LayerDeclaration::Primary(description, _) => {
                 collector.add_primary_layer(description)?;
             }
             crate::elements::LayerDeclaration::Authored(authored) => {

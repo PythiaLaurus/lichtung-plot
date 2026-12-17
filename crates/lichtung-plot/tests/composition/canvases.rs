@@ -1786,3 +1786,63 @@ fn primary_snapshot_places_only_the_selected_family_layer() -> lichtung_plot::Re
     assert!(!frame.output().drawn_element(&point.row_id(52))?.is_empty());
     Ok(())
 }
+
+#[test]
+fn direct_root_replacement_keeps_the_mount_name_not_the_donor_name() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementQuery, LayerSlot},
+        layout::LayoutRect,
+        Layer,
+    };
+
+    let layer = Layer::new([Element::point().name("dot")?])
+        .name("samples")?
+        .x(NumericValues::new("x", [1., 2.]))?
+        .y(NumericValues::new("y", [3., 4.]))?;
+    let page = Canvas::free().panel_at(
+        layer.clone(),
+        ("chart", LayoutRect::pixels(0., 0., 300., 200.)?),
+    )?;
+    let root = page.element_ref("samples")?;
+    let child = page.element_ref(ElementQuery::children(&root).name("dot"))?;
+    let grid = Canvas::grid(1, 1)?.panel(0, 0, page.read_element(&child)?)?;
+    let dot = grid.element_ref("dot")?;
+    assert!(grid.clone().replace_element(&dot, layer.clone()).is_err());
+    assert!(page
+        .clone()
+        .replace_element(&root, Element::point())
+        .is_err());
+    assert!(page.clone().replace_element(&root, Layer::new([])).is_err());
+    let grid = grid.replace_element(&dot, Element::point_at(5., 6.)?.name("incoming")?)?;
+    assert!(grid.element_info(&dot).is_err());
+    let fresh = grid.element_ref("dot")?;
+    assert_eq!(
+        grid.read_element(&fresh)?.get_element().unwrap().get_name(),
+        Some("dot")
+    );
+
+    let page = page.replace_element(&root, layer.name("donor")?)?;
+    assert!(page.element_info(&root).is_err() && page.element_info(&child).is_err());
+    let fresh = page.element_ref("samples")?;
+    assert_eq!(fresh.panel(), root.panel());
+    assert_eq!(
+        page.read_element(&fresh)?.get_layer().unwrap().get_name(),
+        Some("samples")
+    );
+    let scatter = Plot::scatter(
+        NumericValues::new("x", [3., 4.]),
+        NumericValues::new("y", [4., 5.]),
+    );
+    let primary = scatter.read_element(&scatter.element_ref(LayerSlot::Primary)?)?;
+    let page = page.replace_element(&fresh, primary)?;
+    let scientific = page.element_ref("samples")?;
+    assert_eq!(scientific.layer_slot(), None);
+    assert_eq!(
+        page.read_element(&scientific)?
+            .get_layer()
+            .unwrap()
+            .get_name(),
+        Some("samples")
+    );
+    Ok(())
+}
