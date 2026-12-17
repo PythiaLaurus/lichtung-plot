@@ -22,13 +22,17 @@ enum PointRoute<'a, 'py> {
     SplitGrid(Input<'a, 'py>, Input<'a, 'py>),
 }
 
-fn point_route<'a, 'py>(
+fn point_route<'a, 'py, F>(
     facet: Input<'a, 'py>,
     target: Input<'a, 'py>,
     split: Input<'a, 'py>,
     split_row: Input<'a, 'py>,
     split_column: Input<'a, 'py>,
-) -> PyResult<PointRoute<'a, 'py>> {
+    resolve_selection: F,
+) -> PyResult<PointRoute<'a, 'py>>
+where
+    F: FnOnce(&core::layout::PanelSelection) -> PyResult<core::elements::ViewTarget>,
+{
     let facet = (!facet.is_none()).then_some(facet);
     let target = (!target.is_none()).then_some(target);
     let split = (!split.is_none()).then_some(split);
@@ -51,7 +55,11 @@ fn point_route<'a, 'py>(
             "point layer accepts at most one of facet/target, split, or split_row and split_column",
         ));
     }
-    if let Some(target) = crate::values::object_model::extract_view_target(facet, target)? {
+    if let Some(target) = crate::values::object_model::extract_view_target_with_selection(
+        facet,
+        target,
+        resolve_selection,
+    )? {
         return Ok(PointRoute::Target(target));
     }
     if let Some(split) = split {
@@ -318,6 +326,12 @@ fn append_line<'py>(
         args.split,
         args.split_row,
         args.split_column,
+        |selection| {
+            config
+                .native
+                .select_panels(selection)
+                .map_err(crate::native_error)
+        },
     )?;
     let (source, mut local_roots) = families::context(args.data)?;
     let polars = columns::polars_route(
@@ -444,6 +458,12 @@ fn append_bar<'py, K: kind::Marker>(
         args.split,
         args.split_row,
         args.split_column,
+        |selection| {
+            config
+                .native
+                .select_panels(selection)
+                .map_err(crate::native_error)
+        },
     )?;
     let (source, mut local_roots) = families::context(args.data)?;
     let polars = columns::polars_route(

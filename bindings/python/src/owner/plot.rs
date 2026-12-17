@@ -2153,6 +2153,7 @@ owner_api! {
                     key,
                     clip,
                     name.clone(),
+                    |selection| select_panel_target(expected.as_ref(), selection),
                 )?)
             } else {
                 None
@@ -2239,6 +2240,7 @@ owner_api! {
                 key,
                 clip,
                 name,
+                |selection| select_panel_target(&native, selection),
             )?;
             // A target iterator or split selector may reenter either owner.
             let current = native_snapshot(other.try_borrow()?.native.as_ref())?;

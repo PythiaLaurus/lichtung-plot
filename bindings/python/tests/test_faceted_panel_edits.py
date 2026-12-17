@@ -352,3 +352,69 @@ def test_faceted_parent_notes_guides_targets_replacement_and_reentry():
     plot.text_annotation(TextPosition.axes(0.5, 0.5), "p", target=plot_selection)
     plot.guide_vertical(0.5, target=plot_selection)
     assert len(plot.elements(panel=path)) == before + 2
+
+
+def test_rule_targets_resolve_for_add_overlay_and_point_layers():
+    keys = ["A", "A", "B", "B"]
+    path_a = PanelPath.root().facet("A")
+    path_b = PanelPath.root().facet("B")
+
+    def scatter_host():
+        return lp.scatter(x=[0., 1., 2., 3.], y=[1., 2., 3., 4.]).facet_column(keys).size(800, 400)
+
+    def line_host():
+        return lp.line(x=[0., 1., 2., 3.], y=[1., 2., 3., 4.]).facet_column(keys).size(800, 400)
+
+    def bar_host():
+        return lp.bar(category=["x", "y", "x", "y"], estimate=[1., 2., 3., 4.]).facet_column(keys).size(800, 400)
+
+    foreign = lp.scatter(x=[0., 1., 2., 3.], y=[1., 2., 3., 4.]).facet_column(["C", "C", "D", "D"])
+    foreign_selection = foreign.select_panels(column="D")
+    cases = (
+        ("add", scatter_host, lambda q, **kw: q.add(lp.Element.rect(0., 0., 1., 1.), **kw)),
+        ("overlay", scatter_host, lambda q, **kw: q.overlay(lp.scatter(x=[1., 2.], y=[2., 1.]), **kw)),
+        ("line_point_layer", line_host, lambda q, **kw: q.point_layer(x=[1., 2.], y=[2., 1.], **kw)),
+        ("bar_point_layer", bar_host, lambda q, **kw: q.point_layer(category=["x", "y"], value=[1., 2.], **kw)),
+    )
+
+    def counts(owner):
+        return len(owner.elements(panel=path_a)), len(owner.elements(panel=path_b))
+
+    def visible(owner):
+        result = {path_a: 0, path_b: 0}
+        for item in owner.render_for_picking().elements:
+            if item.panel in result:
+                result[item.panel] += 1
+        return result
+
+    for name, make, apply in cases:
+        owner = make()
+        selection = owner.select_panels(column="B")
+        before = visible(owner)
+        assert apply(owner, target=selection) is owner, name
+        after = visible(owner)
+        assert after[path_a] == before[path_a] and after[path_b] > before[path_b], name
+        rejected = make()
+        rejected_selection = rejected.select_panels(column="B")
+        baseline = counts(rejected)
+        with pytest.raises((KeyError, lp.DataError)):
+            apply(rejected, target=foreign_selection)
+        with pytest.raises(ValueError):
+            apply(rejected, facet="A", target=rejected_selection)
+        assert counts(rejected) == baseline, name
+        failure = LookupError(name)
+        class Broken:
+            def __iter__(self):
+                raise failure
+        with pytest.raises(LookupError) as caught:
+            apply(rejected, target=Broken())
+        assert caught.value is failure
+        inner = lp.Theme.nature()
+        class Reentrant:
+            def __iter__(self):
+                rejected.theme(inner)
+                yield path_a
+        with pytest.raises(RuntimeError, match="stale"):
+            apply(rejected, target=Reentrant())
+        assert rejected.get_theme() == inner
+        assert counts(rejected) == baseline, name

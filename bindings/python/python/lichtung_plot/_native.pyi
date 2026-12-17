@@ -7322,7 +7322,7 @@ class _PlotOwner:
         prepare: Callable[[], Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement],
         *,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
         split: object | None = None,
         split_row: object | None = None,
         split_column: object | None = None,
@@ -7344,7 +7344,7 @@ class _PlotOwner:
         other: _PlotOwner,
         *,
         facet: _FacetAddress | None = None,
-        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
         split: object | None = None,
         split_row: object | None = None,
         split_column: object | None = None,
@@ -7880,11 +7880,11 @@ class _PlotOwner:
         radius: object, alpha: object, legend_label: object, legend_label_style: object,
         legend_label_layout: object, label_text_layout: object, unset: object,
         labels_at: object, label_layout: object, label_color: object, label_alpha: object, label_syntax: object,
-        facet: object, target: object, split: object, split_row: object, split_column: object,
+        facet: object, target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None, split: object, split_row: object, split_column: object,
     ) -> None: ...
     def bar_point_layer(
         self, data: object, category: object, value: object, color: object,
-        radius: object, series: object, facet: object, target: object, split: object,
+        radius: object, series: object, facet: object, target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None, split: object,
         split_row: object, split_column: object,
     ) -> None: ...
     def significance_attached(

@@ -206,8 +206,8 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     selection_probe = sc.select_panels()
     assert_type(note.target(selection_probe), PlotTextAnnotation)
     assert_type(PlotTextAnnotation(TextPosition.corner("top_left"), text, target=selection_probe), PlotTextAnnotation)
-    sc.add(Element.rect(0.0, 0.0, 1.0, 1.0), target=selection_probe)  # type: ignore[arg-type]
-    sc.overlay(line, target=selection_probe)  # type: ignore[arg-type]
+    assert_type(sc.add(Element.rect(0.0, 0.0, 1.0, 1.0), target=selection_probe), Scatter)
+    assert_type(sc.overlay(line, target=selection_probe), Scatter)
     assert_type(sc.text_annotation(note), Scatter)
     assert_type(sc.text_annotation(TextPosition.corner("top_left"), text, facet="B"), Scatter)
     assert_type(
@@ -893,8 +893,8 @@ def point_label_contract(sc: Scatter, line: Line, bar: Bar, terms: list[str | Te
     assert_type(line.point_layer(x=[0], y=[1], facet="B"), Line)
     assert_type(line.point_layer(x=[0], y=[1], target="all"), Line)
     point_selection = line.select_panels()
-    line.point_layer(x=[0], y=[1], target=point_selection)  # type: ignore[call-overload]
-    bar.point_layer(category=["a"], value=[1.0], target=point_selection)  # type: ignore[arg-type]
+    assert_type(line.point_layer(x=[0], y=[1], target=point_selection), Line)
+    assert_type(bar.point_layer(category=["a"], value=[1.0], target=point_selection), Bar)
     assert_type(line.point_layer(x=[0], y=[1], split=["A"]), Line)
     assert_type(line.point_layer(x=[0], y=[1], split_row="r", split_column="c"), Line)
     layer = line.read_element(line.element_ref(0))

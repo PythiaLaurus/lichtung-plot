@@ -1783,8 +1783,9 @@ pub(crate) fn build_overlay_options(
     key: Option<LayerKey>,
     clip: Option<&Bound<'_, PyAny>>,
     name: Option<String>,
+    resolve_selection: impl FnOnce(&core::layout::PanelSelection) -> PyResult<ViewTarget>,
 ) -> PyResult<Overlay> {
-    let view_target = extract_view_target(facet, target)?;
+    let view_target = extract_view_target_with_selection(facet, target, resolve_selection)?;
     let has_split_grid = split_row.is_some() || split_column.is_some();
     if has_split_grid && !(split_row.is_some() && split_column.is_some()) {
         return Err(PyValueError::new_err(
