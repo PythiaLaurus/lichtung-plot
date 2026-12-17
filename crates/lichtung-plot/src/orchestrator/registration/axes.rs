@@ -489,12 +489,7 @@ impl super::PlotRegistration<'_> {
         &self,
         side: usize,
     ) -> (std::borrow::Cow<'_, AuthoredAxisSpec>, bool) {
-        if let Some(link) = self
-            .policy
-            .linked_axis
-            .as_ref()
-            .filter(|link| link.side == side)
-        {
+        if let Some(link) = self.policy.linked_axes[side].as_ref() {
             if let Some(local) = &link.local {
                 return (std::borrow::Cow::Borrowed(&local.0), local.1);
             }

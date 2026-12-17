@@ -27,6 +27,13 @@ impl MarginalStrip {
         }
     }
 
+    pub(crate) const fn measurements(self) -> &'static [usize] {
+        match self {
+            Self::Top => &[0],
+            Self::Right => &[1],
+        }
+    }
+
     pub(crate) const fn region(self) -> MarginalRegion {
         match self {
             Self::Top => MarginalRegion::Top,

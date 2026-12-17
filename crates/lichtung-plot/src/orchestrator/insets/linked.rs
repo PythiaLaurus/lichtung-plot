@@ -12,9 +12,8 @@ pub(super) fn inherit(
     registry: &mut PlotRegistryBuilder<'_>,
     parent: usize,
     child: usize,
-    strip: MarginalStrip,
+    side: usize,
 ) -> Result<()> {
-    let side = strip.side();
     let (parents, children) = registry.panels.split_at_mut(child);
     let panel = &mut children[0];
     let joint = &parents[parent];
@@ -61,7 +60,6 @@ pub(super) fn inherit(
     spec.reversed = central.reversed;
     let axis = &joint.axes.as_ref().expect("prepared Joint axes").sources()[side];
     let mut link = crate::orchestrator::registration::LinkedAxis {
-        side,
         owner: joint.scope.address.clone(),
         local: None,
     };
@@ -75,86 +73,108 @@ pub(super) fn inherit(
     } else if inherited {
         link.local = Some((spec, visible));
     }
-    panel.policy.linked_axis = Some(Box::new(link));
+    panel.policy.linked_axes[side] = Some(Box::new(link));
     Ok(())
 }
 
-/// Both producers have already trained their scientific ranges. Reconcile
-/// only the measurement axis, never the independent statistic.
+/// Reduce a measurement only after all of its scientific producers have
+/// trained. Canvas groups install their own reduction before finishing.
 pub(super) fn reconcile(
     registry: &mut PlotRegistryBuilder<'_>,
-    parent: usize,
-    child: usize,
-    strip: MarginalStrip,
+    insets: &super::PreparedInsets,
+    parent: &super::PlotOccurrenceId,
+    resources: &crate::font::canonical::OperationContext,
 ) -> Result<()> {
-    let side = strip.side();
-    let (parents, children) = registry.panels.split_at_mut(child);
-    let panel = &mut children[0];
-    let (spec, ..) =
-        panel
-            .source
-            .effective_primary_axis_spec(side, None, &panel.scope.local_panel_path());
-    let child_axis = &mut panel
-        .axes
-        .as_mut()
-        .expect("prepared strip axes")
-        .sources_mut()[side];
-    if !matches!(
-        child_axis.witness.space,
-        AxisSpace::Continuous(AxisScale::Linear)
-    ) || child_axis.temporal.is_some()
-    {
-        return Err(Error::Data(
-            "strip must align with Joint's linear numeric measurement axis".into(),
-        ));
-    }
-    if child_axis.canvas.is_some() {
-        // Canvas will reduce and install all contributors in one pass.
-        return Ok(());
-    }
-    let joint = &mut parents[parent];
-    let (central, ..) =
-        joint
-            .source
-            .effective_primary_axis_spec(side, None, &joint.scope.local_panel_path());
-    let joint_axis = &mut joint
-        .axes
-        .as_mut()
-        .expect("prepared Joint axes")
-        .sources_mut()[side];
-    let joint_window = central.window;
-    let (extent, provenance) = match (joint_window, spec.window) {
-        (Some(a), Some(b)) if a.pair() != b.pair() => {
-            return Err(Error::Data(
-                format!(
-                    "measurement limits {:?} conflict with Joint {:?}",
-                    b.pair(),
-                    a.pair()
-                )
-                .into(),
-            ))
+    let panels = &mut registry.panels;
+    for side in 0..2 {
+        let children = || insets.linked_children(parent, side);
+        if children().next().is_none() {
+            continue;
         }
-        (Some(window), _) | (_, Some(window)) => {
-            let (lower, upper) = window.pair();
+        let members = || std::iter::once(parent).chain(children());
+        let mut window = None;
+        let mut trained: Option<DisplayExtent> = None;
+        for id in members() {
+            let panel = &panels[id.slot];
+            let axis = &panel.axes.as_ref().expect("prepared measurement").sources()[side];
+            if !matches!(axis.witness.space, AxisSpace::Continuous(AxisScale::Linear))
+                || axis.temporal.is_some()
+            {
+                return Err(Error::Data(
+                    format!(
+                        "{:?}: expected a linear numeric Marginal measurement axis",
+                        panel.scope.panel_path()
+                    )
+                    .into(),
+                ));
+            }
+            let (spec, ..) = panel.source.effective_primary_axis_spec(
+                side,
+                None,
+                &panel.scope.local_panel_path(),
+            );
+            if let Some(limits) = spec.window {
+                let pair = limits.pair();
+                if window.is_some_and(|prev| prev != pair) {
+                    return Err(Error::Data(
+                        format!(
+                            "{:?}: measurement limits {pair:?} conflict with Joint {:?}",
+                            panel.scope.panel_path(),
+                            window.unwrap()
+                        )
+                        .into(),
+                    ));
+                }
+                window = Some(pair);
+            }
+            if let Some(extent) = axis.base_seed {
+                trained = Some(trained.map_or(extent, |old| DisplayExtent {
+                    lower: old.lower.min(extent.lower),
+                    upper: old.upper.max(extent.upper),
+                }));
+            }
+        }
+        let (seed, provenance) = if let Some((lower, upper)) = window {
             (DisplayExtent { lower, upper }, RangeProvenance::Configured)
-        }
-        (None, None) => {
-            let a = joint_axis.base_seed.expect("trained Joint axis");
-            let b = child_axis.base_seed.expect("trained strip axis");
+        } else {
             (
-                DisplayExtent {
-                    lower: a.lower.min(b.lower),
-                    upper: a.upper.max(b.upper),
-                },
+                trained.ok_or_else(|| Error::Data("untrained Marginal measurement".into()))?,
                 RangeProvenance::Automatic,
             )
+        };
+        for id in members() {
+            let axis = &mut panels[id.slot]
+                .axes
+                .as_mut()
+                .expect("prepared measurement")
+                .sources_mut()[side];
+            axis.base_seed = Some(seed);
+            axis.base_provenance = provenance;
         }
-    };
-    for axis in [joint_axis, child_axis] {
-        axis.base_seed = Some(extent);
-        axis.base_provenance = provenance;
+    }
+    for &index in insets.roots_for(parent) {
+        let level = &insets.levels[index];
+        if let super::ChildArea::Strip { strip, .. } = level.area {
+            let child = &mut panels[level.plot_id.slot];
+            if !has_canvas_axis(child) {
+                crate::plots::shared_x::finish_panel(child, resources)
+                    .map_err(|e| e.with_prefix(strip.name()))?;
+            }
+        }
     }
     Ok(())
+}
+
+pub(super) fn has_canvas_axis(
+    panel: &crate::orchestrator::registration::PlotRegistrationBuild<'_>,
+) -> bool {
+    panel
+        .axes
+        .as_ref()
+        .expect("prepared axes")
+        .sources()
+        .iter()
+        .any(|axis| axis.canvas.is_some())
 }
 
 use super::{
@@ -247,8 +267,9 @@ pub(super) fn assign(
     else {
         return Err(Error::Render("missing linked measurement axes".into()));
     };
-    let side = strip.side();
-    pair[side].clone_from(&central[side]);
+    for &side in strip.measurements() {
+        pair[side].clone_from(&central[side]);
+    }
     Ok(())
 }
 
@@ -265,45 +286,43 @@ pub(super) fn align(
     let address = &registered.scope.address;
     let area = &child.result.layout.projection;
     let joint = &parent.result.layout.projection;
-    let edges = |rect: PixelRect| match strip {
-        MarginalStrip::Top => (rect.x0, rect.x1),
-        MarginalStrip::Right => (rect.y0, rect.y1),
-    };
-    let (start, end) = edges(area.panel_box());
-    let (lo, hi) = edges(outer);
-    let (first, last) = (start - lo, hi - end);
-    let i = 2 * strip.side();
-    let mut bands = [0.; 4];
-    bands[i] = first;
-    bands[i + 1] = last;
-    let frame = round.request_insets(address, address, FeedbackKind::LinkedFrame, bands)?;
+    let edges = |rect: PixelRect| [rect.x0, rect.x1, rect.y0, rect.y1];
+    let bounds = edges(area.panel_box());
+    let target = edges(joint.panel_box());
+    let cell = edges(parent.selected.cell);
     let current = round.insets(host, FeedbackKind::SharedAlignment);
-    let (cell_lo, cell_hi) = edges(parent.selected.cell);
-    let (joint_lo, joint_hi) = edges(joint.panel_box());
-    // Reuse the existing Joint gutter, reserving only the shortfall.
+    let mapping = |p: &crate::layout::Projection| {
+        [(p.x_range(), p.x_reversed()), (p.y_range(), p.y_reversed())]
+    };
+    let mut bands = [0.; 4];
     let mut reserves = [0.; 4];
-    reserves[i] = (current[i] + cell_lo + first - joint_lo).max(0.);
-    reserves[i + 1] = (current[i + 1] + joint_hi + last - cell_hi).max(0.);
+    let mut aligned = true;
+    for &side in strip.measurements() {
+        if mapping(area)[side] != mapping(joint)[side] {
+            return Err(Error::Render(
+                "Marginal child and Joint received different measurement windows".into(),
+            ));
+        }
+        for i in [2 * side, 2 * side + 1] {
+            let sign = if i % 2 == 0 { 1. } else { -1. };
+            bands[i] = sign * (bounds[i] - edges(outer)[i]);
+            // Reuse the existing gutter and reserve only the shortfall.
+            reserves[i] = (current[i] + bands[i] - sign * (target[i] - cell[i])).max(0.);
+            aligned &= bounds[i].to_bits() == target[i].to_bits();
+        }
+    }
+    let frame = round.request_insets(address, address, FeedbackKind::LinkedFrame, bands)?;
     let reserve = round.request_insets(address, host, FeedbackKind::SharedAlignment, reserves)?;
     if frame.is_some() || reserve.is_some() {
         round.miss(
             address,
             FitKind::TrackOrResidual,
             &[frame, reserve],
-            "Marginal strip needs decoration space on its measurement axis",
+            "Marginal child needs decoration space on its measurement axes",
         )?;
-    } else if (start, end) != (joint_lo, joint_hi) {
+    } else if !aligned {
         return Err(Error::Render(
-            "Marginal strip measurement span differs from Joint".into(),
-        ));
-    }
-    let mapping = |p: &crate::layout::Projection| match strip {
-        MarginalStrip::Top => (p.x_range(), p.x_reversed()),
-        MarginalStrip::Right => (p.y_range(), p.y_reversed()),
-    };
-    if mapping(area) != mapping(joint) {
-        return Err(Error::Render(
-            "Marginal strip and Joint received different measurement windows".into(),
+            "Marginal measurement span differs from Joint".into(),
         ));
     }
     Ok(())

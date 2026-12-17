@@ -1140,11 +1140,8 @@ fn plan_plot_attempt(
             ClearanceAxis::X => 0,
             ClearanceAxis::Y => 1,
         };
-        registered
-            .policy
-            .linked_axis
+        registered.policy.linked_axes[side]
             .as_ref()
-            .filter(|link| link.side == side)
             .map_or(address, |link| &link.owner)
     };
     let planned_x_limits = round

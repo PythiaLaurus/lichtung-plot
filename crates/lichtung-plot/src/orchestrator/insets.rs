@@ -101,19 +101,16 @@ impl PreparedInsets {
         self.roots.roots_for(id)
     }
 
-    pub(crate) fn strip_id(
-        &self,
+    pub(crate) fn linked_children<'a>(
+        &'a self,
         parent: &PlotOccurrenceId,
         side: usize,
-    ) -> crate::Result<&PlotOccurrenceId> {
-        self.roots_for(parent)
-            .iter()
-            .find_map(|&i| {
-                let level = &self.levels[i];
-                matches!(level.area, ChildArea::Strip { strip, .. } if strip.side() == side)
-                    .then_some(&level.plot_id)
-            })
-            .ok_or_else(|| Error::Render("missing linked strip registration".into()))
+    ) -> impl Iterator<Item = &'a PlotOccurrenceId> {
+        self.roots_for(parent).iter().filter_map(move |&i| {
+            let level = &self.levels[i];
+            matches!(level.area, ChildArea::Strip { strip, .. } if strip.measurements().contains(&side))
+                .then_some(&level.plot_id)
+        })
     }
 
     // Targeted attachments leave gaps in the original declaration slots.
@@ -384,7 +381,9 @@ fn prepare_child_registration<'src>(
         resources,
     )?;
     if let ChildArea::Strip { parent, strip } = pending.area {
-        linked::inherit(registry, parent, id.slot, strip)?;
+        for &side in strip.measurements() {
+            linked::inherit(registry, parent, id.slot, side)?;
+        }
     }
     if let ChildArea::Matrix(target) = pending.area {
         target.configure(&mut registry.panels[id.slot])?;
@@ -428,9 +427,7 @@ fn prepare_child_registration<'src>(
         crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(
             std::slice::from_mut(panel),
         )?;
-        if panel.canvas_axes.iter().any(Option::is_some)
-            || matches!(pending.area, ChildArea::Matrix(_))
-        {
+        if matches!(pending.area, ChildArea::Strip { .. } | ChildArea::Matrix(_)) {
             crate::plots::shared_x::prepared::prepare_single_plot_axes(panel, resources)?;
         } else {
             crate::plots::shared_x::prepare_single_plot_panel(panel, resources)?;
@@ -579,10 +576,6 @@ pub(crate) fn prepare_children(
             }
             ChildArea::Inset { .. } => error,
         })?;
-        if let ChildArea::Strip { parent, strip } = pending.area {
-            linked::reconcile(registry, parent, id.slot, strip)
-                .map_err(|e| e.with_prefix(strip.name()))?;
-        }
         if let ChildArea::Matrix(target) = pending.area {
             target.link(registry, id.slot)?;
         }
@@ -630,6 +623,13 @@ pub(crate) fn prepare_children(
     }
     matrix::finish(registry, parent_slot, resources)?;
     insets.roots.insert(&parent_id, roots)?;
+    if registry.panels[parent_slot]
+        .source
+        .payload
+        .has_mounted_strips()
+    {
+        linked::reconcile(registry, insets, &parent_id, resources)?;
+    }
     Ok(())
 }
 

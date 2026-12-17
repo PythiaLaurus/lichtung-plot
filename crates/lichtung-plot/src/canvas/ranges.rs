@@ -682,6 +682,7 @@ pub(super) fn reconcile_ranges(
     operation: &crate::font::canonical::OperationContext,
 ) -> Result<ReconciledCanvasRanges> {
     let mut resolved = ReconciledCanvasRanges::default();
+    let first_child = registry.panels.len();
     // Secondaries with no observations can fall back to either primary.
     for group in &groups {
         if matches!(group.axis, AxisRef::X | AxisRef::Y) {
@@ -691,7 +692,14 @@ pub(super) fn reconcile_ranges(
             let side = usize::from(group.axis == AxisRef::Y);
             let mut contributors = Cow::Borrowed(group.members.as_slice());
             for id in &group.members {
-                if registry.panels[id.slot].source.payload.strips[side].is_none() {
+                if !registry.panels[id.slot]
+                    .source
+                    .payload
+                    .strips
+                    .iter()
+                    .flatten()
+                    .any(|panel| panel.binding.strip.measurements().contains(&side))
+                {
                     continue;
                 }
                 if insets.roots_for(id).is_empty() {
@@ -699,20 +707,33 @@ pub(super) fn reconcile_ranges(
                         id.slot, registry, operation, insets,
                     )?;
                 }
-                let child = insets.strip_id(id, side)?;
-                let owner = "Canvas linked contributors";
-                if let Cow::Borrowed(members) = contributors {
-                    contributors = Cow::Owned(super::copy_occurrence_members(members, owner)?);
+                for child in insets.linked_children(id, side) {
+                    let owner = "Canvas linked contributors";
+                    if let Cow::Borrowed(members) = contributors {
+                        contributors = Cow::Owned(super::copy_occurrence_members(members, owner)?);
+                    }
+                    fit::reserve_growth(contributors.to_mut(), 1, owner)?;
+                    contributors.to_mut().push(child.clone());
                 }
-                fit::reserve_growth(contributors.to_mut(), 1, owner)?;
-                contributors.to_mut().push(child.clone());
             }
             let panels = &mut registry.panels;
             reconcile_primary(panels, group, &contributors, &mut resolved.ticks)
                 .map_err(|err| super::range_context(panels, &contributors, &group.axis, err))?;
-            for child in &contributors[group.members.len()..] {
-                crate::plots::shared_x::finish_panel(&mut panels[child.slot], operation)?;
-            }
+        }
+    }
+    // A child can participate in both primary groups. Finish it exactly
+    // once, when both reconciled windows are available.
+    for child in &mut registry.panels[first_child..] {
+        if child.policy.linked_axes.iter().any(Option::is_some)
+            && child
+                .axes
+                .as_ref()
+                .expect("prepared axes")
+                .sources()
+                .iter()
+                .any(|axis| axis.canvas.is_some())
+        {
+            crate::plots::shared_x::finish_panel(child, operation)?;
         }
     }
     for group in groups {
@@ -806,7 +827,13 @@ impl NumericWindow {
                 declare(raw, panel.scope.panel_path())?;
             }
         }
-        if let Some(child) = &source.payload.strips[side] {
+        for child in source
+            .payload
+            .strips
+            .iter()
+            .flatten()
+            .filter(|panel| panel.binding.strip.measurements().contains(&side))
+        {
             let (axis, ..) =
                 child
                     .child
