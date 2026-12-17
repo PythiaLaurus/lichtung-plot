@@ -376,9 +376,9 @@ pub(crate) fn measure_source_mark(
             explicit_parent_input(parent, 1, y_upper)?,
         )
     } else {
-        if child.axes.coordinate().is_none() {
+        if !child.source.is_single_scientific_area() || child.axes.coordinate().is_none() {
             return Err(Error::Data(
-                "inset connectors without source_window require a projected child coordinate axis; provide an explicit source_window in parent coordinates or disable connectors".into(),
+                "inset connectors without source_window require a unique projected child axis pair; provide an explicit source_window in parent coordinates or disable connectors".into(),
             ));
         }
         if child_projection.has_custom_coordinates() {

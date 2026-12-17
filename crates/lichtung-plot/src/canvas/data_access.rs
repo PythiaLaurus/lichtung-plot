@@ -7,7 +7,7 @@ use super::Canvas;
 use crate::elements::ops::{local::LocalTree, stale_ref_error};
 use crate::{
     builder::{
-        data_access::{unique_element, EditBatches, InsetPath},
+        data_access::{unique_element, EditBatches},
         PlotDescription,
     },
     data::{DataRoleInfo, DataSelector, DataValue, InstanceId},
@@ -23,7 +23,7 @@ use crate::{
 struct ResolvedPlot<'a> {
     layout_panel: bool,
     indices: Vec<usize>,
-    inset_slots: InsetPath,
+    inset_slots: PanelPath,
     ancestors: AncestorChain,
     plot: &'a PlotDescription,
     placement: InstanceId,
@@ -268,7 +268,7 @@ impl Canvas {
     fn plot_identity_at(
         &self,
         indices: &[usize],
-        inset_slots: &InsetPath,
+        inset_slots: &PanelPath,
     ) -> Result<(AncestorChain, InstanceId, PanelPath)> {
         let mut current = self;
         let (&leaf, parents) = indices.split_last().expect("non-empty plot index chain");
@@ -312,27 +312,16 @@ impl Canvas {
             placement,
             declaring_panel: PanelPath::from_steps_owned(declaring_steps),
         };
-        let mut steps = Vec::new();
-        if let Some((y, x)) = inset_slots.matrix_cell {
-            let vars = plot.matrix_variables().expect("Matrix").variables();
-            steps.push(PanelStep::Matrix(vars[x].key.clone(), vars[y].key.clone()));
-        }
-        if let Some(strip) = inset_slots.strip {
-            steps.push(PanelStep::Marginal(strip.region()));
-        }
-        if let Some(cell) = &inset_slots.facet {
-            steps.push(PanelStep::Facet(cell.clone()));
-        }
-        reserve_growth(&mut steps, inset_slots.slots.len(), "edited inset steps")?;
-        steps.extend(inset_slots.slots.iter().copied().map(PanelStep::Inset));
-        let owner = plot.resolve_inset_path(&base, &steps)?.occurrence;
+        let owner = plot
+            .resolve_inset_path(&base, inset_slots.steps())?
+            .occurrence;
         Ok((owner.ancestors, owner.placement, owner.declaring_panel))
     }
 
     fn edit_plot_at<T>(
         &mut self,
         indices: &[usize],
-        inset_slots: &InsetPath,
+        inset_slots: &PanelPath,
         edit: impl FnOnce(&mut PlotDescription) -> Result<T>,
     ) -> Result<T> {
         let mut current = self;

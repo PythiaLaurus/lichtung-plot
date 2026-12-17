@@ -69,6 +69,12 @@ impl InsetOptions {
 }
 
 impl super::PlotDescription {
+    pub(crate) fn has_scientific_children(&self) -> bool {
+        !self.insets_spec().is_empty()
+            || self.payload.matrix_regions.is_some()
+            || self.payload.has_mounted_strips()
+    }
+
     /// Push child occurrences in reverse display/declaration order for stack
     /// traversals that run before the scientific registry is available.
     pub(crate) fn visit_insets_rev<'a>(

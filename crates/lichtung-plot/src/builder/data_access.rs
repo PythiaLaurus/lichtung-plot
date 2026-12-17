@@ -20,15 +20,6 @@ use crate::{
 
 use DataRole as Role;
 
-/// Only the first inset step can follow a facet. Never compact its slot.
-#[derive(Default, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct InsetPath {
-    pub(crate) matrix_cell: Option<(usize, usize)>,
-    pub(crate) strip: Option<crate::plots::marginal::MarginalStrip>,
-    pub(crate) facet: Option<crate::layout::FacetCell>,
-    pub(crate) slots: Vec<usize>,
-}
-
 /// Hash by the actual owner, preserving first-request order for diagnostics.
 pub(crate) struct EditBatches<K, V> {
     positions: std::collections::HashMap<K, usize>,
@@ -64,12 +55,13 @@ impl<K: std::hash::Hash + Eq + Clone, V> EditBatches<K, V> {
     }
 }
 
-/// One actual plot occurrence reached through zero or more inset steps.
+/// Only the mounted prefix is replayed for edits. The canonical path can
+/// additionally select a native region owned by the final declaration.
 pub(crate) struct ResolvedInsetPath<'a> {
     pub(crate) plot: &'a PlotDescription,
     pub(crate) occurrence: OccurrenceIdentity,
     pub(crate) canonical_panel: PanelPath,
-    pub(crate) inset_slots: InsetPath,
+    pub(crate) inset_slots: PanelPath,
 }
 
 impl PlotDescription {
@@ -170,133 +162,105 @@ impl PlotDescription {
         base: &OccurrenceIdentity,
         steps: &[PanelStep],
     ) -> Result<ResolvedInsetPath<'a>> {
-        if let ([PanelStep::Matrix(x, y), rest @ ..], Some(regions)) =
-            (steps, self.payload.matrix_regions.as_ref())
-        {
-            let grid = self.matrix_variables().expect("Matrix");
-            let (x, y) = grid.cell(x, y)?;
-            if let Some(cell) = regions.cells.get(&(y, x)) {
-                let owner = base.matrix_cell(grid, (y, x), &cell.identity)?;
-                let mut resolved = cell.child.resolve_local_insets(&owner, rest)?;
-                resolved.inset_slots.matrix_cell = Some((y, x));
-                return Ok(resolved);
-            }
-        }
-        if let [PanelStep::Marginal(region), rest @ ..] = steps {
-            let strip = crate::plots::marginal::MarginalStrip::from_region(*region);
-            if let Some(panel) = &self.payload.strips[strip.slot()] {
-                let mut resolved = panel
-                    .child
-                    .resolve_local_insets(&base.marginal_strip(panel)?, rest)?;
-                resolved.inset_slots.strip = Some(panel.binding.strip);
-                return Ok(resolved);
-            }
-        }
-        self.resolve_local_insets(base, steps)
-    }
-
-    fn resolve_local_insets<'a>(
-        &'a self,
-        base: &OccurrenceIdentity,
-        steps: &[PanelStep],
-    ) -> Result<ResolvedInsetPath<'a>> {
+        // Only actual mounts advance the owner chain. A native region is
+        // a terminal selector on its composite, not another placement.
         let mut plot = self;
-        let (mut remaining, facet) = match steps {
-            [PanelStep::Facet(cell), PanelStep::Inset(_), ..] => {
-                self.check_panel(&steps[..1])?;
-                (&steps[1..], Some(cell))
-            }
-            [PanelStep::Inset(_), ..] if self.has_facets() => {
-                return Err(Error::Data(
-                    "inset path requires an occupied parent facet".into(),
-                ))
-            }
-            _ => (steps, None),
-        };
-        if !matches!(remaining.first(), Some(PanelStep::Inset(_))) {
-            plot.check_panel(remaining)?;
-            let canonical_panel = if remaining.is_empty() {
-                base.declaring_panel.clone()
-            } else {
-                base.declaring_panel
-                    .prefixed(&PanelPath::from_steps(remaining))
-            };
-            return Ok(ResolvedInsetPath {
-                plot,
-                occurrence: base.clone(),
-                canonical_panel,
-                inset_slots: InsetPath::default(),
-            });
-        }
-        let parent;
-        let base = if let Some(cell) = facet {
-            parent = base.facet_parent(cell, self)?;
-            &parent
-        } else {
-            base
-        };
-        let inset_count = remaining
-            .iter()
-            .take_while(|step| matches!(step, PanelStep::Inset(_)))
-            .count();
-        let ancestor_capacity = base
-            .ancestors
-            .as_slice()
-            .len()
-            .checked_add(inset_count)
-            .ok_or_else(|| Error::Render("inset ancestor chain length overflowed".into()))?;
-        let mut ancestor_ids = Vec::new();
-        crate::data::source::reserve_source(&mut ancestor_ids, ancestor_capacity)?;
-        ancestor_ids.extend_from_slice(base.ancestors.as_slice());
+        let mut remaining = steps;
         let mut placement = base.placement.clone();
-        let mut declaring_panel = base.declaring_panel.clone();
-        let mut inset_slots = Vec::new();
-        crate::data::source::reserve_source(&mut inset_slots, inset_count)?;
-        while let Some((PanelStep::Inset(slot), rest)) = remaining.split_first() {
+        let mut ancestors = Vec::new();
+        let mut facet = None;
+        while let Some((step, rest)) = remaining.split_first() {
             crate::operation::check()?;
-            let inset = plot.payload.insets.get(*slot).ok_or_else(|| {
-                Error::Data(
-                    format!(
-                        "no actual inset panel at declaration slot {slot} under {declaring_panel:?}"
-                    )
-                    .into(),
-                )
-            })?;
-            if !declaring_panel.is_root() {
-                ancestor_ids.push(placement);
+            let mount = match step {
+                PanelStep::Facet(cell) if matches!(rest.first(), Some(PanelStep::Inset(_))) => {
+                    plot.check_panel(&remaining[..1])?;
+                    facet = Some(cell);
+                    plot.facet_birth()
+                }
+                PanelStep::Inset(slot) => {
+                    if plot.has_facets() && facet.is_none() {
+                        return Err(Error::Data(
+                            "inset path requires an occupied parent facet".into(),
+                        ));
+                    }
+                    let inset = plot.insets_spec().get(*slot).ok_or_else(|| {
+                        Error::Data(
+                            format!(
+                                "no actual inset panel at declaration slot {slot} under {:?}",
+                                base.declaring_panel.prefixed(&PanelPath::from_steps(
+                                    &steps[..steps.len() - remaining.len()]
+                                ))
+                            )
+                            .into(),
+                        )
+                    })?;
+                    plot = inset.child_at(facet.take()).ok_or_else(|| {
+                        Error::Data(
+                            format!("inset slot {slot} is not attached at {steps:?}").into(),
+                        )
+                    })?;
+                    &inset.identity
+                }
+                PanelStep::Matrix(x, y) => {
+                    let Some(regions) = &plot.payload.matrix_regions else {
+                        break;
+                    };
+                    let grid = plot.matrix_variables().expect("Matrix");
+                    let (x, y) = grid.cell(x, y)?;
+                    let Some(cell) = regions.cells.get(&(y, x)) else {
+                        break;
+                    };
+                    plot = &cell.child;
+                    &cell.identity
+                }
+                PanelStep::Marginal(region) => {
+                    let strip = crate::plots::marginal::MarginalStrip::from_region(*region);
+                    let Some(panel) = &plot.payload.strips[strip.slot()] else {
+                        break;
+                    };
+                    plot = &panel.child;
+                    &panel.identity
+                }
+                _ => break,
+            };
+            if remaining.len() == steps.len() {
+                let ids = base.ancestors.as_slice();
+                let capacity = ids.len().checked_add(steps.len()).ok_or_else(|| {
+                    Error::Render("inset ancestor chain length overflowed".into())
+                })?;
+                crate::data::source::reserve_source(&mut ancestors, capacity)?;
+                ancestors.extend_from_slice(ids);
             }
-            placement = inset.identity.clone();
-            let cell = if inset_slots.is_empty() { facet } else { None };
-            plot = inset.child_at(cell).ok_or_else(|| {
-                Error::Data(
-                    format!("inset slot {slot} is not attached to {declaring_panel:?}").into(),
-                )
-            })?;
-            inset_slots.push(*slot);
-            declaring_panel = declaring_panel.inset(*slot);
+            if !base.declaring_panel.is_root() || remaining.len() < steps.len() {
+                ancestors.push(placement);
+            }
+            placement = mount.clone();
             remaining = rest;
         }
         plot.check_panel(remaining)?;
-        let canonical_panel = if remaining.is_empty() {
-            declaring_panel.clone()
+        let inset_slots = PanelPath::from_steps(&steps[..steps.len() - remaining.len()]);
+        let occurrence = if inset_slots.is_root() {
+            base.clone()
         } else {
-            declaring_panel.prefixed(&PanelPath::from_steps(remaining))
+            OccurrenceIdentity {
+                root: base.root.clone(),
+                ancestors: crate::elements::AncestorChain::from_slice(&ancestors),
+                placement,
+                declaring_panel: base.declaring_panel.prefixed(&inset_slots),
+            }
+        };
+        let canonical_panel = if remaining.is_empty() {
+            occurrence.declaring_panel.clone()
+        } else {
+            occurrence
+                .declaring_panel
+                .prefixed(&PanelPath::from_steps(remaining))
         };
         Ok(ResolvedInsetPath {
             plot,
-            occurrence: OccurrenceIdentity {
-                root: base.root.clone(),
-                ancestors: crate::elements::AncestorChain::from_slice(&ancestor_ids),
-                placement,
-                declaring_panel,
-            },
+            occurrence,
             canonical_panel,
-            inset_slots: InsetPath {
-                matrix_cell: None,
-                strip: None,
-                facet: facet.cloned(),
-                slots: inset_slots,
-            },
+            inset_slots,
         })
     }
 
@@ -322,46 +286,55 @@ impl PlotDescription {
 
     pub(crate) fn inset_child_mut<'a>(
         &'a mut self,
-        inset_slots: &InsetPath,
+        inset_slots: &PanelPath,
     ) -> Result<&'a mut PlotDescription> {
-        let mut current = if let Some(key) = inset_slots.matrix_cell {
-            &mut self
-                .payload_mut()
-                .matrix_regions
-                .as_mut()
-                .and_then(|r| r.cells.get_mut(&key))
-                .ok_or_else(|| Error::Data("no mounted Matrix child".into()))?
-                .child
-        } else if let Some(strip) = inset_slots.strip {
-            &mut self.payload_mut().strips[strip.slot()]
-                .as_mut()
-                .ok_or_else(|| Error::Data("no mounted Marginal child".into()))?
-                .child
-        } else {
-            self
-        };
-        for (depth, &slot) in inset_slots.slots.iter().enumerate() {
-            let payload = std::sync::Arc::make_mut(&mut current.payload);
-            let inset = payload.insets.get_mut(slot).ok_or_else(|| {
-                Error::Data(
-                    format!(
-                        "no inset child at declaration slot {slot} under {:?}",
-                        current.identity
-                    )
-                    .into(),
-                )
-            })?;
-            current = if let Some(key) = inset_slots.facet.as_ref().filter(|_| depth == 0) {
-                inset
-                    .edits
-                    .try_reserve(1)
-                    .map_err(|e| Error::Render(format!("inset edit: {e}").into()))?;
-                inset
-                    .edits
-                    .entry(key.clone())
-                    .or_insert_with(|| inset.child.clone())
-            } else {
-                &mut inset.child
+        let mut current = self;
+        let mut facet = None;
+        for step in inset_slots.steps() {
+            crate::operation::check()?;
+            current = match step {
+                PanelStep::Matrix(x, y) => {
+                    let (x, y) = current
+                        .matrix_variables()
+                        .expect("resolved Matrix")
+                        .cell(x, y)?;
+                    &mut current
+                        .payload_mut()
+                        .matrix_regions
+                        .as_mut()
+                        .and_then(|r| r.cells.get_mut(&(y, x)))
+                        .ok_or_else(|| Error::Data("no mounted Matrix child".into()))?
+                        .child
+                }
+                PanelStep::Marginal(region) => {
+                    let strip = crate::plots::marginal::MarginalStrip::from_region(*region);
+                    &mut current.payload_mut().strips[strip.slot()]
+                        .as_mut()
+                        .ok_or_else(|| Error::Data("no mounted Marginal child".into()))?
+                        .child
+                }
+                PanelStep::Facet(cell) => {
+                    facet = Some(cell);
+                    continue;
+                }
+                PanelStep::Inset(slot) => {
+                    let inset = current.payload_mut().insets.get_mut(*slot).ok_or_else(|| {
+                        Error::Data(format!("no inset child at declaration slot {slot}").into())
+                    })?;
+                    if let Some(key) = facet.take() {
+                        inset
+                            .edits
+                            .try_reserve(1)
+                            .map_err(|e| Error::Render(format!("inset edit: {e}").into()))?;
+                        inset
+                            .edits
+                            .entry(key.clone())
+                            .or_insert_with(|| inset.child.clone())
+                    } else {
+                        &mut inset.child
+                    }
+                }
+                _ => return Err(Error::Data("invalid mounted plot path".into())),
             };
         }
         Ok(current)
@@ -1632,7 +1605,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             self.description = staged;
             return Ok(self);
         }
-        let mut selected: Option<(InsetPath, OccurrenceIdentity)> = None;
+        let mut selected: Option<(PanelPath, OccurrenceIdentity)> = None;
         for reference in &refs {
             let resolved = resolve_plot_reference(&staged, reference)?;
             if let Some((slots, _)) = &selected {

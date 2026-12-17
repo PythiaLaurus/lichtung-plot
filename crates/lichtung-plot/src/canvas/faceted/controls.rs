@@ -69,7 +69,10 @@ impl Controls {
 
 fn region<'a>(plot: &'a PlotDescription, path: &PanelPath) -> Result<ResolvedInsetPath<'a>> {
     let resolved = plot.resolve_inset_path(&OccurrenceIdentity::root_plot(plot), path.steps())?;
-    if resolved.inset_slots.matrix_cell.is_none() && resolved.inset_slots.strip.is_none() {
+    if !matches!(
+        resolved.inset_slots.steps(),
+        [PanelStep::Matrix(..) | PanelStep::Marginal(_)]
+    ) {
         return Err(Error::Data(
             format!("no mounted scientific drawing at {path:?}").into(),
         ));

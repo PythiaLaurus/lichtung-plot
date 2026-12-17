@@ -1053,8 +1053,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// otherwise preparation reports the missing explicit parent region.
     /// A row-faceted parent requires [`InsetOptions::facet`] or
     /// [`InsetOptions::target`]. Address a child by appending its original
-    /// declaration slot to the occupied parent path. The child must have
-    /// a single scientific plotting area.
+    /// declaration slot to the occupied parent path. Matrix and Marginal children
+    /// retain their regional paths and require an explicit source window for
+    /// connectors. Row-faceted children are unsupported.
     pub fn inset_with(
         mut self,
         child: impl Into<Plot>,

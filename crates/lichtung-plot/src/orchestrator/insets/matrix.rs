@@ -58,7 +58,6 @@ pub(super) fn pending<'src>(
                 parent_address: parent.scope.address.clone(),
                 parent_appearance: parent.appearance.clone(),
                 parent_render_name: parent.scope.render_name.clone(),
-                parent_level: None,
             });
         }
         start = start

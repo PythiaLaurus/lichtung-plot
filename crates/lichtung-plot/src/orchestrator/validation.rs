@@ -32,10 +32,9 @@ impl PlotDescription {
                     .into(),
             ));
         }
-        if !child.is_single_scientific_area() {
+        if child.has_facets() {
             return Err(Error::Data(
-                "inset child must be a single scientific plotting area; faceted, Matrix and Marginal children are unsupported"
-                    .into(),
+                "row-faceted inset children require a facet layout and are unsupported".into(),
             ));
         }
         Ok(())
@@ -136,68 +135,46 @@ impl PlotDescription {
         self.validate_mounted_configuration(kind, None)
     }
 
-    pub(crate) fn validate_mounted_configuration(
-        &self,
+    pub(crate) fn validate_mounted_configuration<'a>(
+        &'a self,
         kind: PlotKind,
         mounted: Option<&crate::layout::FacetCell>,
     ) -> Result<(), Error> {
-        if let Some(regions) = &self.payload.matrix_regions {
-            let grid = self.matrix_variables().expect("Matrix");
-            for (&(y, x), cell) in &regions.cells {
-                cell.child
-                    .validate_configuration(cell.child.kind())
-                    .map_err(|e| {
-                        e.with_prefix(&format!(
-                            "matrix({:?},{:?})",
-                            grid.variables()[x].key,
-                            grid.variables()[y].key
-                        ))
-                    })?;
-            }
-        }
-        for panel in self.payload.strips.iter().flatten() {
-            panel
-                .child
-                .validate_configuration(panel.child.kind())
-                .map_err(|e| e.with_prefix(panel.binding.strip.name()))?;
-        }
-        if self.insets_spec().is_empty() {
-            return self.validate_own_configuration(kind, mounted);
+        self.validate_own_configuration(kind, mounted)?;
+        if !self.has_scientific_children() {
+            return Ok(());
         }
         let mut stack = Vec::new();
         crate::data::source::reserve_source(&mut stack, 1)?;
-        stack.push((self, kind, false));
-        while let Some((plot, plot_kind, is_child)) = stack.pop() {
-            if is_child && !plot.is_single_scientific_area() {
-                return Err(Error::Data(
-                    "inset child must be a single scientific plotting area; faceted, Matrix and Marginal children are unsupported"
-                        .into(),
-                ));
+        stack.push(self);
+        while let Some(plot) = stack.pop() {
+            let mut visit = |child: &'a Self| {
+                crate::operation::check()?;
+                child.validate_own_configuration(child.kind(), None)?;
+                if child.has_scientific_children() {
+                    crate::layout::fit::reserve_growth(&mut stack, 1, "scientific children")?;
+                    stack.push(child);
+                }
+                Ok::<_, Error>(())
+            };
+            if let Some(regions) = &plot.payload.matrix_regions {
+                let vars = plot.matrix_variables().expect("Matrix").variables();
+                for (&(y, x), cell) in &regions.cells {
+                    visit(&cell.child).map_err(|e| {
+                        e.with_prefix(&format!("matrix({:?},{:?})", vars[x].key, vars[y].key))
+                    })?;
+                }
             }
-            if !plot.insets_spec().is_empty()
-                && !plot.has_facets()
-                && !plot.is_single_scientific_area()
-            {
-                return Err(Error::Data(
-                    "inset parent must have a scientific plotting area; Matrix and Marginal parents are unsupported"
-                        .into(),
-                ));
+            for panel in plot.payload.strips.iter().flatten() {
+                visit(&panel.child).map_err(|e| e.with_prefix(panel.binding.strip.name()))?;
             }
-            plot.validate_own_configuration(plot_kind, if is_child { None } else { mounted })?;
-            for inset in plot.insets_spec().iter().rev() {
+            for inset in plot.insets_spec() {
                 plot.validate_destination(inset.target.as_ref(), "inset")?;
                 plot.validate_inset_window_options(inset.source_window.as_ref())?;
-                for child in inset.edits.values() {
-                    crate::operation::check()?;
-                    crate::layout::fit::reserve_growth(
-                        &mut stack,
-                        1,
-                        "edited inset validation stack",
-                    )?;
-                    stack.push((child, child.kind(), true));
+                for child in std::iter::once(&inset.child).chain(inset.edits.values()) {
+                    plot.validate_inset_attachment(child)?;
+                    visit(child)?;
                 }
-                crate::layout::fit::reserve_growth(&mut stack, 1, "inset validation stack")?;
-                stack.push((&inset.child, inset.child.kind(), true));
             }
         }
         Ok(())

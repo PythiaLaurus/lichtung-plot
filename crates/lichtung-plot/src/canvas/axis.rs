@@ -1813,12 +1813,13 @@ fn resolve_level_rails<'src>(
             plots[slot].policy.rail_targets = targets.into_boxed_slice();
             current = if let Some((child, root)) = stack.pop() {
                 let child = &insets.levels[child];
+                let children = insets.roots_for(&child.plot_id);
                 crate::layout::fit::reserve_growth(
                     &mut stack,
-                    child.children.len(),
+                    children.len(),
                     "rail inset children",
                 )?;
-                stack.extend(child.children.iter().map(|&entry| (entry, root)));
+                stack.extend(children.iter().map(|&entry| (entry, root)));
                 Some((child.plot_id.slot, Some(root)))
             } else {
                 hosts.next().map(|slot| (slot, None))

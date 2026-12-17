@@ -88,6 +88,58 @@ fn standalone_inset_matches_exact_geometry_projection_and_picking() -> lichtung_
 }
 
 #[test]
+fn nested_composite_insets_keep_the_actual_mounted_owner() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{data::SourceRows, layout::MarginalRegion::Joint};
+    let x = NumericValues::new("x", [1., 2., 3.]);
+    let y = NumericValues::new("y", [4., 5., 6.]);
+    let points = Plot::scatter(x.clone(), y.clone()).source_rows(SourceRows::new([8, 6, 9])?);
+    let matrix = Plot::matrix(vec![x.clone(), y.clone()]).lower(&points)?;
+    let rect = LayoutRect::fraction(0.05, 0.05, 0.9, 0.9)?;
+    let child = Plot::marginal(x, y).joint(points.inset(matrix, rect)?)?;
+    let plot = line([0., 1.], [0., 1.])
+        .inset(child, rect)?
+        .size(1400, 1100);
+    let outer = PanelPath::root().inset(0);
+    assert!(plot.data_roles_in(&outer.clone().inset(0)).is_err());
+    let path = outer.marginal(Joint).inset(0).matrix("x", "y");
+    let layer = plot.element_ref(ElementQuery::root().panel(path.clone()))?;
+    let frame = plot.render_for_picking()?;
+    let p = frame.project_in(&path, (2., 5.))?.unwrap();
+    let hit = &frame.hit_test(p)?[0];
+    assert_eq!(hit.panel(), &path);
+    assert_eq!(hit.source_rows().unwrap().as_slice(), [6]);
+    let edited = plot.edit_elements([layer.row_id(6)], [ElementEdit::visible(false)])?;
+    assert!(edited
+        .render_for_picking()?
+        .hit_test(p)?
+        .iter()
+        .all(|hit| hit.panel() != &path));
+    Ok(())
+}
+
+#[test]
+fn composite_connectors_require_a_parent_window_even_with_a_joint() -> lichtung_plot::Result<()> {
+    let x = NumericValues::new("x", [1., 2., 3.]);
+    let y = NumericValues::new("y", [4., 5., 6.]);
+    let matrix = Plot::matrix(vec![x.clone(), y.clone()]);
+    let marginal = Plot::marginal(x, y);
+    let parent = line([0., 10.], [0., 10.]).size(1200, 900);
+    let rect = LayoutRect::pixels(500., 50., 950., 700.)?;
+    for child in [matrix.erase(), marginal.erase()] {
+        let options = InsetOptions::default().connectors(true);
+        let attach = |options| parent.clone().inset_with(&child, rect, options);
+        let error = attach(options.clone())?.preflight().unwrap_err();
+        assert!(error.to_string().contains("source_window"));
+        let explicit = options.source_window(AxisWindow2D::new((1., 3.), (2., 6.))?);
+        let output = attach(explicit)?.render()?;
+        let report = output.layout_report()?;
+        let outer = report.rect(&RectRef::panel(PanelPath::root().inset(0)))?;
+        assert!(close(outer.width(), rect.width()));
+    }
+    Ok(())
+}
+
+#[test]
 fn composed_inset_keeps_nested_owner_paths_and_scientific_results() -> lichtung_plot::Result<()> {
     let main = line([0., 10., 20., 30.], [0., 10., 20., 30.])
         .x_limits(0., 30.)

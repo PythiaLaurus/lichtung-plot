@@ -1630,16 +1630,19 @@ fn plan_plot_attempt(
     {
         payload.observe_sources(round)?;
     }
+    // A pixel inset may extend beyond the root. Its physical tracks and
+    // gutters fit the assigned frame; replay clips them to the visible part.
+    let clipped_inset = address.segments().any(|s| s.role == AddressRole::Inset);
     if let Some(chrome) = &chrome {
-        let (bound_left, bound_right, bound_bottom, bound_top) =
-            if factory.registered.policy.gutter_owner
+        let (bound_left, bound_right, bound_bottom, bound_top) = if clipped_inset
+            || factory.registered.policy.gutter_owner
                 == crate::orchestrator::registration::GutterOwner::LocalPanel
-            {
-                (cell.x0, cell.x1, cell.y0, cell.y1)
-            } else {
-                let (width, height) = selected.dimensions.canvas_size().layout_dimensions()?;
-                (0.0, width, 0.0, height)
-            };
+        {
+            (cell.x0, cell.x1, cell.y0, cell.y1)
+        } else {
+            let (width, height) = selected.dimensions.canvas_size().layout_dimensions()?;
+            (0.0, width, 0.0, height)
+        };
         let mut overflow = [0.0_f64; 4];
         for bounds in chrome.bounds() {
             round.observe_box(PixelRect::new(
@@ -1910,7 +1913,12 @@ fn plan_plot_attempt(
     // against the same snapshot without recording every primitive twice.
     geometry.observe_feedback(round)?;
     let (width, height) = selected.dimensions.canvas_size().layout_dimensions()?;
-    for bounds in geometry.bounds() {
+    let root_ink = if clipped_inset {
+        &[][..]
+    } else {
+        geometry.bounds()
+    };
+    for bounds in root_ink {
         crate::operation::check()?;
         if bounds.left < 0.0
             || bounds.right > width

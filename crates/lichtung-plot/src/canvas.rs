@@ -5814,10 +5814,7 @@ impl Canvas {
                 }
                 grid_plots.push(index);
             }
-            if !source.insets_spec().is_empty()
-                || source.payload.has_mounted_strips()
-                || source.payload.matrix_regions.is_some()
-            {
+            if source.has_scientific_children() {
                 crate::layout::fit::reserve_growth(&mut inset_parents, 1, "Canvas inset parents")?;
                 inset_parents.push(id.clone());
             }
@@ -6540,10 +6537,7 @@ impl Canvas {
                     &operation,
                     Some(&mount),
                 )?);
-            if !source.insets_spec().is_empty()
-                || source.payload.has_mounted_strips()
-                || source.payload.matrix_regions.is_some()
-            {
+            if source.has_scientific_children() {
                 let mounted = &registry.panels[start..];
                 crate::layout::fit::reserve_growth(
                     &mut inset_parents,
