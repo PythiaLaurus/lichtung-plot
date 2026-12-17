@@ -3904,7 +3904,7 @@ class Canvas:
         return self
 
     @overload
-    def panel(self, row: Placement, /) -> Canvas: ...
+    def panel(self, row: Placement, /, *, name: str | None = None) -> Canvas: ...
 
     @overload
     def panel(
@@ -3965,21 +3965,59 @@ class Canvas:
         image_rendering: ImageRendering = "auto",
     ) -> Canvas: ...
 
+    @overload
     def panel(
         self,
-        row: int | str | Placement | Plot | Canvas | _NativePanelInput | _ImageInput | None,
+        item: Plot | Canvas | _NativePanelInput | _ImageInput | _native.ElementRef,
+        /, *, at: _Point, box: None = None, name: str | None = None,
+        width: float | None = None, height: float | None = None,
+        fit: ObjectFit | None = None, position: PositionInput | None = None,
+        anchor: _AnchorInput | None = None,
+        image_rendering: ImageRendering | None = None,
+        projection_from: _ProjectionFrom | None = None,
+        x_axis: _AxisInput | None = None, y_axis: _AxisInput | None = None,
+        boundary: BoundaryRef | None = None,
+    ) -> Canvas: ...
+
+    @overload
+    def panel(
+        self,
+        item: Plot | Canvas | _NativePanelInput | _ImageInput | _native.ElementRef,
+        /, *, box: _Box, at: None = None, name: str | None = None,
+        width: float | None = None, height: float | None = None,
+        fit: ObjectFit | None = None, position: PositionInput | None = None,
+        anchor: _AnchorInput | None = None,
+        image_rendering: ImageRendering | None = None,
+        projection_from: _ProjectionFrom | None = None,
+        x_axis: _AxisInput | None = None, y_axis: _AxisInput | None = None,
+        boundary: BoundaryRef | None = None,
+    ) -> Canvas: ...
+
+    def panel(
+        self,
+        row: (
+            int | str | Placement | Plot | Canvas | _NativePanelInput | _ImageInput
+            | _native.ElementRef | None
+        ),
         column: int | Plot | Canvas | _NativePanelInput | _ImageInput | None = None,
         plot: Plot | Canvas | _NativePanelInput | _ImageInput | None = None,
         *,
         title: TextInput = cast(TextInput, _UNSET),
         body: TextInput = cast(TextInput, _UNSET),
         rect: _RectInput = cast(_RectInput, _UNSET),
+        at: _Point | None = cast(_Point | None, _UNSET),
+        box: _Box | None = cast(_Box | None, _UNSET),
         name: str | None = cast(str | None, _UNSET),
         width: float | None = cast(float | None, _UNSET),
         height: float | None = cast(float | None, _UNSET),
-        fit: ObjectFit = cast(ObjectFit, _UNSET),
-        position: PositionInput = cast(PositionInput, _UNSET),
-        image_rendering: ImageRendering = cast(ImageRendering, _UNSET),
+        fit: ObjectFit | None = cast(ObjectFit | None, _UNSET),
+        position: PositionInput | None = cast(PositionInput | None, _UNSET),
+        anchor: _AnchorInput | None = cast(_AnchorInput | None, _UNSET),
+        image_rendering: ImageRendering | None = cast(ImageRendering | None, _UNSET),
+        projection_from: _ProjectionFrom | None = cast("_ProjectionFrom | None", _UNSET),
+        x_axis: _AxisInput | None = cast("_AxisInput | None", _UNSET),
+        y_axis: _AxisInput | None = cast("_AxisInput | None", _UNSET),
+        boundary: BoundaryRef | None = cast(BoundaryRef | None, _UNSET),
         row_span: int = cast(int, _UNSET),
         column_span: int = cast(int, _UNSET),
         overwrite: bool = cast(bool, _UNSET),
@@ -3988,32 +4026,78 @@ class Canvas:
 
         Grid placement uses row/column or a named anchor. Free placement uses
         ``Canvas.panel(item, rect=...)`` with a fractional four-tuple or an
-        explicit ``layout.LayoutRect``. Pass a child ``Canvas`` to nest a
-        subgrid or free canvas (captured at insertion without a live alias).
-        Pass Text for a body alone, or TextPanel or both title= and body= for
-        two roles. Use coordinates.Axis for a numeric or time axis,
-        coordinates.Ticks for a major or minor tick band, guides.Legend to move
-        a legend, guides.LegendGroup for independent keys, or
-        guides.LegendEntry / guides.LegendSymbol for one authored key or
+        explicit ``layout.LayoutRect``, or ``Canvas.panel(item, at=... | box=...)``
+        as the native ``Placement`` shorthand. A complete ``Placement`` is
+        registered directly with ``Canvas.panel(placement, name=...)``. Pass a
+        child ``Canvas`` to nest a subgrid or free canvas (captured at insertion
+        without a live alias). Pass Text for a body alone, or TextPanel or both
+        title= and body= for two roles. Use coordinates.Axis for a numeric or
+        time axis, coordinates.Ticks for a major or minor tick band,
+        guides.Legend to move a legend, guides.LegendGroup for independent keys,
+        or guides.LegendEntry / guides.LegendSymbol for one authored key or
         symbol. A bare string names a local image when used as item content.
         """
-        image_options = any(value is not _UNSET for value in (width, height, fit, position, image_rendering))
+        if isinstance(row, Placement):
+            if (column is not None or plot is not None
+                    or any(_is_set(value) for value in (
+                        title, body, rect, at, box, width, height, fit, position,
+                        anchor, image_rendering, projection_from, x_axis, y_axis,
+                        boundary, row_span, column_span, overwrite,
+                    ))):
+                raise TypeError(
+                    "a Placement already specifies its placement; only name= is accepted"
+                )
+            name_value = name if _is_set(name) else None
+            self._owner.panel_placement(row, name_value)
+            return self
+        target_count = sum(_is_set(value) for value in (rect, at, box))
+        if target_count > 1:
+            raise TypeError("free panel placement accepts only one of rect=, at= or box=")
         width_value = None if width is _UNSET else width
         height_value = None if height is _UNSET else height
-        fit_value = "contain" if fit is _UNSET else fit
-        position_value = "center" if position is _UNSET else position
-        image_rendering_value = "auto" if image_rendering is _UNSET else image_rendering
+        fit_value = "contain" if fit is _UNSET else cast(ObjectFit, fit)
+        position_value = "center" if position is _UNSET else cast(PositionInput, position)
+        image_rendering_value = (
+            "auto" if image_rendering is _UNSET else cast(ImageRendering, image_rendering)
+        )
+        name_value = name if _is_set(name) else None
+        if _is_set(at) or _is_set(box):
+            if (column is not None or plot is not None
+                    or any(_is_set(value) for value in (
+                        title, body, row_span, column_span, overwrite,
+                    ))):
+                raise TypeError(
+                    "free placement accepts only at= or box=, name and placement options"
+                )
+            if row is None:
+                raise TypeError("panel requires content or both title and body")
+            placement = Placement(
+                cast("Plot | Canvas | _NativePanelInput | _ImageInput | _native.ElementRef", row),
+                at=None if _is_set(box) else at,
+                box=None if _is_set(at) else box,
+                width=width_value,
+                height=height_value,
+                fit=None if fit is _UNSET else fit,
+                position=None if position is _UNSET else position,
+                anchor=None if anchor is _UNSET else anchor,
+                image_rendering=None if image_rendering is _UNSET else image_rendering,
+                projection_from=None if projection_from is _UNSET else projection_from,
+                x_axis=None if x_axis is _UNSET else x_axis,
+                y_axis=None if y_axis is _UNSET else y_axis,
+                boundary=None if boundary is _UNSET else boundary,
+            )
+            self._owner.panel_placement(placement, name_value)
+            return self
+        image_options = any(value is not _UNSET for value in (width, height, fit, position, image_rendering))
         if _is_set(rect):
             if (column is not None or plot is not None
-                    or any(_is_set(value) for value in (title, body, row_span, column_span, overwrite))):
+                    or any(_is_set(value) for value in (
+                        title, body, row_span, column_span, overwrite, anchor,
+                        projection_from, x_axis, y_axis, boundary,
+                    ))):
                 raise TypeError(
                     "free panel placement accepts only rect, name and fixed-image options"
                 )
-            if isinstance(row, Placement):
-                raise TypeError(
-                    "free panel placement requires content, not Placement"
-                )
-            name_value = name if _is_set(name) else None
             if isinstance(row, Plot):
                 if image_options:
                     raise TypeError("fixed-image options require image or frozen output content")
@@ -4036,19 +4120,12 @@ class Canvas:
                 raise TypeError("panel requires content or both title and body")
             return self
         if _is_set(name):
-            raise TypeError("panel name= requires rect=")
+            raise TypeError("panel name= requires a free placement target")
+        if any(_is_set(value) for value in (anchor, projection_from, x_axis, y_axis, boundary)):
+            raise TypeError("placement options require at= or box= free placement")
         row_span_value = row_span if _is_set(row_span) else 1
         column_span_value = column_span if _is_set(column_span) else 1
         overwrite_value = overwrite if _is_set(overwrite) else False
-        if isinstance(row, Placement):
-            if (column is not None or plot is not None or title is not _UNSET
-                    or body is not _UNSET or width_value is not None or height_value is not None
-                    or fit_value != "contain" or position_value != "center"
-                    or image_rendering_value != "auto" or row_span_value != 1
-                    or column_span_value != 1 or overwrite_value):
-                raise TypeError("a Placement already specifies its reserved-slot placement")
-            self._owner.panel_placement(row)
-            return self
         target: tuple[int, int] | str
         if isinstance(row, str):
             target = row
@@ -4171,11 +4248,13 @@ class Canvas:
     def replace_free_panel(
         self,
         path: PanelPath | str,
-        item: Plot | Canvas | _NativePanelInput | _ImageInput,
+        item: Plot | Canvas | _NativePanelInput | _ImageInput | Placement,
         /,
     ) -> Canvas:
-        """Replace one free panel's content, preserving its path, name and declared rect."""
-        if isinstance(item, Plot):
+        """Replace one free panel's content or complete placement, preserving path and name."""
+        if isinstance(item, Placement):
+            self._owner.replace_free_panel_placement(path, item)
+        elif isinstance(item, Plot):
             self._owner.replace_free_panel_plot(path, item._owner)
         elif isinstance(item, Canvas):
             self._owner.replace_free_panel_canvas(path, item._owner)

@@ -3030,16 +3030,27 @@ mirror canonical paths, optional names, and optional `LayoutRect` declarations
 (`FreePanel.rect` and `get_rect` return `None` for placement free items).
 
 Python mirrors free panels through `Canvas.free()`, `layout.LayoutRect.fraction`
-and `.pixels`, `Canvas.panel(item, *, rect, name=None)` (returning the same
-Canvas), `Canvas.free_panels()`, `Canvas.get_rect(path)`,
+and `.pixels`, `Canvas.panel(item, *, rect, name=None)`,
+`Canvas.panel(item, *, at=… | box=…, name=None)` and
+`Canvas.panel(placement, *, name=None)` (returning the same Canvas),
+`Canvas.free_panels()`, `Canvas.get_rect(path)`,
 `Canvas.set_rect(path, new_rect)`, `Canvas.move_free_panels(targets, /, *,
 before=None, after=None, to=None)`, `Canvas.remove_free_panels(targets, /)` and
 `Canvas.replace_free_panel(path, item, /)` (all returning the same Canvas).
+`rect`, `at`, `box` and a complete `Placement` declaration are mutually
+exclusive targets; `at`/`box` are the short form of `Placement(item, …)` and
+reuse the same real placement options, `box` accepts CSS-pixel rectangles,
+`RectRef` and `BoxTarget`, and a complete `Placement` with `name=` registers its
+own declaration name. Duplicate targets and conflicting options reject even
+when explicitly supplied with their default values.
 Move/remove targets accept one `str`/`PanelPath` or an ordered iterable; free
 edit selectors accept only `str`/`PanelPath`, and `before`/`after` name a free
 panel while `to` is `"above"` or `"below"`. Replacement accepts the same content
-forms as free placement and preserves canonical path, name and declared rect
-while invalidating old element references. Callback roots synchronize by
+forms as free placement and complete `Placement` declarations, preserving
+canonical path, name and declared rect (or existing placement options for
+placement content replacement; a complete placement replacement replaces its
+source and projection while preserving canonical identity) while invalidating
+old element references. Callback roots synchronize by
 canonical owner path, so successful remove/replace retires only affected roots
 while untouched siblings, copies and previously frozen outputs keep independent
 roots; reentrant iterable or conversion failures preserve their exceptions and

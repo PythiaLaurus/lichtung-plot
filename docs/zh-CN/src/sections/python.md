@@ -57,25 +57,34 @@ canvas（包括携带切线的 placement 与 composition plan）；Style 捕获�
 
 `Canvas.free()` 创建无网格画布；用 `canvas.panel(item, *, rect, name=None)`
 放置面板，`rect` 可为父内容框比例四元组或 `layout.LayoutRect.fraction(...)`／
-`.pixels(...)`。`free_panels()` 按当前绘制顺序返回带有真实 `PanelPath`、可选名称和可选声明
+`.pixels(...)`，也可使用原生 `Placement` 简写
+`canvas.panel(item, *, at=… | box=…, name=None)`。`at` 接裸 CSS 像素点或
+`PlacePoint`；`box` 接 CSS 像素 `(left, top, width, height)` 矩形、`RectRef` 或
+`BoxTarget`。两者沿用 `Placement` 的真实放置参数（`fit`、`position`、`anchor`、
+`width`、`height`、`boundary`、`projection_from`、`x_axis`、`y_axis` 与
+`image_rendering`）。完整 `Placement` 用 `canvas.panel(placement, name=...)` 登记；
+`rect`、`at`、`box` 与完整 `Placement` 四者互斥，重复目标或冲突选项即使显式给出
+默认值也会拒绝。`free_panels()` 按当前绘制顺序返回带有真实 `PanelPath`、可选名称和可选声明
 `LayoutRect`（placement 自由项为 `None`）的自由项；`get_rect(path)` 读取声明，`set_rect(path, new_rect)` 对 LayoutRect 声明返回原
 Canvas。`move_free_panels(targets, /, *, before=None, after=None, to=None)` 按稳定
 绘制顺序重排直接自由板，`remove_free_panels(targets, /)` 原子删除直接自由板且
-不复用规范身份，`replace_free_panel(path, item, /)` 替换单个自由板内容但保留规范
-路径、名称与声明，并使旧元素引用失效。目标可为单个 `PanelPath`／名称或可迭代
-对象；`before`／`after` 指向自由板，`to` 为 `"above"`／`"below"`。三者均返回原
-Canvas；重复、跨层级、依赖或过期失败不提交任何变更，回调根按规范拥有者路径同步：
-受影响根立即释放，未触及兄弟与保留快照继续存活。有名与无名自由板可与 grid／split
-同画面使用；`Output.layout_report()` 中 `RectRef.panel(path)` 给出冻结实测的 `Rect`，
-区别于作者声明的矩形。原网格面板调用、具名模板和图片选项保持不变，混用或非法输入会
-明确报错。
+不复用规范身份，`replace_free_panel(path, item, /)` 替换单个自由板内容或完整
+`Placement` 声明但保留规范路径、名称与声明，并使旧元素引用失效。目标可为单个
+`PanelPath`／名称或可迭代对象；`before`／`after` 指向自由板，`to` 为
+`"above"`／`"below"`。三者均返回原 Canvas；重复、跨层级、依赖或过期失败不提交
+任何变更，回调根按规范拥有者路径同步：受影响根立即释放，未触及兄弟与保留快照继续存活。
+有名与无名自由板可与 grid／split 同画面使用；`Output.layout_report()` 中
+`RectRef.panel(path)` 给出冻结实测的 `Rect`，区别于作者声明的矩形。原网格面板调用、
+具名模板和图片选项保持不变，混用或非法输入会明确报错。
 
 ```python
 board = (Canvas.free().size(1280, 720)
     .panel(left, rect=LayoutRect.fraction(0.0, 0.0, 0.55, 1.0), name="left")
-    .panel(right, rect=LayoutRect.fraction(0.55, 0.0, 0.45, 1.0), name="right"))
+    .panel(right, rect=LayoutRect.fraction(0.55, 0.0, 0.45, 1.0), name="right")
+    .panel(badge, at=PlacePoint.on(RectRef.viewport(), "top_left"), anchor="center", name="mark"))
 assert board.move_free_panels("right", before="left") is board
 board.replace_free_panel("left", updated_plot)  # 保留路径、名称和声明矩形
+board.replace_free_panel("mark", Placement(badge, box=(20, 20, 80, 40)))
 board.remove_free_panels("right")                # 释放 right 的回调根
 ```
 
