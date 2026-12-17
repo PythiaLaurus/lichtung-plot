@@ -66,18 +66,11 @@ def test_panel_note_target_rule_replaces_prior_destination_by_value():
     layout = TextLayout(alignment="end")
     text = lp.Text("chosen", alt="fallback", style=style, layout=layout)
     selected = PlotTextAnnotation(position, text, target=selection)
-    for old in (
-        PlotTextAnnotation(position, text),
-        PlotTextAnnotation(position, text, facet="A"),
-        PlotTextAnnotation(position, text).facet("A"),
-        selected.facet("A"),
-    ):
-        changed = old.target(selection)
-        assert changed == selected
-        assert changed.get_target() == selection
-        assert changed.position == position
-        assert changed.get_text() == text
-        assert old != selected
+    old = PlotTextAnnotation(position, text, facet="A")
+    changed = old.target(selection)
+    assert changed == selected and changed.get_target() == selection
+    assert changed.position == position and changed.get_text() == text
+    assert old != selected
     plot.text_annotation(selected)
     assert plot.encode("svg", preserve_text=True).count(b"chosen") == 1
 

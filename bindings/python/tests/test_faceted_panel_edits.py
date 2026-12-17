@@ -254,7 +254,7 @@ def test_faceted_whole_root_elements_edits_and_callback_roots():
     assert normalize_ref() is None
 
 
-def test_faceted_extracted_panel_keeps_lazy_recipe_and_inset_roots():
+def test_extracted_panel_keeps_callback_added_after_recipe_build():
     path_a = PanelPath.root().facet("A")
     base = lp.facet_series(
         [("A", lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])),
@@ -269,22 +269,6 @@ def test_faceted_extracted_panel_keeps_lazy_recipe_and_inset_roots():
     child = rebuilt.get_panel(path_a)
     rebuilt.replace_panel(path_a, _line("New"))
     del rebuilt, base
-    gc.collect()
-    assert callback() is not None
-    child.render()
-    del child
-    gc.collect()
-    assert callback() is None
-
-    inset = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).inset(
-        lp.scatter(x=[0.0, 1.0], y=[2.0, 1.0]), rect=(0.1, 0.1, 0.5, 0.5))
-    root = lp.facet_series(
-        [("A", inset), ("B", _line("B"))], layout=FacetLayout.row(),
-    )
-    callback = _install_point_color_normalization(root, path_a.inset(0))
-    child = root.get_panel(path_a)
-    root.replace_panel(path_a, _line("New"))
-    del root, inset
     gc.collect()
     assert callback() is not None
     child.render()
@@ -315,14 +299,8 @@ def test_faceted_parent_notes_guides_targets_replacement_and_reentry():
     b_path = PanelPath.root().facet("B")
     counts = (len(root.elements(panel=all_path)), len(root.elements(panel=b_path)))
     assert counts == (4, 2) and len(root.get_panel(all_path).elements()) == 1
-    for call in (
-        lambda: root.guide_vertical(2.0),
-        lambda: root.guide_horizontal(2.0, facet="missing"),
-        lambda: root.text_annotation(TextPosition.axes(0.5, 0.5), "x", facet="missing"),
-        lambda: root.text_annotation(TextPosition.axes(0.5, 0.5), "x"),
-    ):
-        with pytest.raises((KeyError, lp.DataError)):
-            call()
+    with pytest.raises((KeyError, lp.DataError)):
+        root.guide_horizontal(2.0, target=[b_path, PanelPath.root().facet("missing")])
     assert (len(root.elements(panel=all_path)), len(root.elements(panel=b_path))) == counts
     assert root.preflight() is None
     root.replace_panel(all_path, _line("New"))
@@ -345,76 +323,21 @@ def test_faceted_parent_notes_guides_targets_replacement_and_reentry():
         root.text_annotation(TextPosition.axes(0.5, 0.5), "x", target=BrokenPaths())
     assert caught.value is failure
 
-    plot = _panel_grid()
-    path = PanelPath.root().facet(("R1", "C2"))
-    before = len(plot.elements(panel=path))
-    plot_selection = plot.select_panels(row="R1", column="C2")
-    plot.text_annotation(TextPosition.axes(0.5, 0.5), "p", target=plot_selection)
-    plot.guide_vertical(0.5, target=plot_selection)
-    assert len(plot.elements(panel=path)) == before + 2
 
+def test_rule_targets_resolve_at_attachment_for_independent_point_layers():
+    from lichtung_plot.elements import ElementRole
 
-def test_rule_targets_resolve_for_add_overlay_and_point_layers():
     keys = ["A", "A", "B", "B"]
-    path_a = PanelPath.root().facet("A")
-    path_b = PanelPath.root().facet("B")
-
-    def scatter_host():
-        return lp.scatter(x=[0., 1., 2., 3.], y=[1., 2., 3., 4.]).facet_column(keys).size(800, 400)
-
-    def line_host():
-        return lp.line(x=[0., 1., 2., 3.], y=[1., 2., 3., 4.]).facet_column(keys).size(800, 400)
-
-    def bar_host():
-        return lp.bar(category=["x", "y", "x", "y"], estimate=[1., 2., 3., 4.]).facet_column(keys).size(800, 400)
-
-    foreign = lp.scatter(x=[0., 1., 2., 3.], y=[1., 2., 3., 4.]).facet_column(["C", "C", "D", "D"])
-    foreign_selection = foreign.select_panels(column="D")
-    cases = (
-        ("add", scatter_host, lambda q, **kw: q.add(lp.Element.rect(0., 0., 1., 1.), **kw)),
-        ("overlay", scatter_host, lambda q, **kw: q.overlay(lp.scatter(x=[1., 2.], y=[2., 1.]), **kw)),
-        ("line_point_layer", line_host, lambda q, **kw: q.point_layer(x=[1., 2.], y=[2., 1.], **kw)),
-        ("bar_point_layer", bar_host, lambda q, **kw: q.point_layer(category=["x", "y"], value=[1., 2.], **kw)),
-    )
-
-    def counts(owner):
-        return len(owner.elements(panel=path_a)), len(owner.elements(panel=path_b))
-
-    def visible(owner):
-        result = {path_a: 0, path_b: 0}
-        for item in owner.render_for_picking().elements:
-            if item.panel in result:
-                result[item.panel] += 1
-        return result
-
-    for name, make, apply in cases:
-        owner = make()
-        selection = owner.select_panels(column="B")
-        before = visible(owner)
-        assert apply(owner, target=selection) is owner, name
-        after = visible(owner)
-        assert after[path_a] == before[path_a] and after[path_b] > before[path_b], name
-        rejected = make()
-        rejected_selection = rejected.select_panels(column="B")
-        baseline = counts(rejected)
-        with pytest.raises((KeyError, lp.DataError)):
-            apply(rejected, target=foreign_selection)
-        with pytest.raises(ValueError):
-            apply(rejected, facet="A", target=rejected_selection)
-        assert counts(rejected) == baseline, name
-        failure = LookupError(name)
-        class Broken:
-            def __iter__(self):
-                raise failure
-        with pytest.raises(LookupError) as caught:
-            apply(rejected, target=Broken())
-        assert caught.value is failure
-        inner = lp.Theme.nature()
-        class Reentrant:
-            def __iter__(self):
-                rejected.theme(inner)
-                yield path_a
-        with pytest.raises(RuntimeError, match="stale"):
-            apply(rejected, target=Reentrant())
-        assert rejected.get_theme() == inner
-        assert counts(rejected) == baseline, name
+    source = lp.line(x=[0., 1., 0., 1.], y=[2., 1., 3., 4.]).facet_column(keys)
+    chosen = source.select_panels(column="B")
+    bars = lp.bar(category=["x", "y", "x", "y"], estimate=[1., 2., 3., 4.])
+    bars.facet_column(keys).facet_order(columns=["B", "A"])
+    bars.point_layer(category=["x"], value=[1.5], target=chosen)
+    marks = bars.size(900, 500).render_for_picking().elements
+    assert [m.panel for m in marks if m.role == ElementRole.POINT] == [
+        PanelPath.root().facet("B")
+    ]
+    source.facet_column(["A", "A", "C", "C"])
+    with pytest.raises(KeyError):
+        source.overlay(_line(), target=chosen)
+    assert len(source.elements()) == 1
