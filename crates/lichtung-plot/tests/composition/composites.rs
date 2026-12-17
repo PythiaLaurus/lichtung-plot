@@ -1742,6 +1742,34 @@ fn plot_floating_projection_distinguishes_host_from_named_local_supplier(
 }
 
 #[test]
+fn pixel_extent_trains_with_or_without_a_layer() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::PixelData, Element, Layer};
+
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let field =
+        PixelData::rgba8(2, 2, [red, red, blue, [0; 4]].concat())?.extent(11., 17., -2., 6.)?;
+    let mark = Element::image(field);
+    let frame = (10., 10., 400., 180.);
+    let grid = Canvas::grid(1, 1)?
+        .size(420, 200)
+        .panel(0, 0, &mark)?
+        .render()?;
+    let placed = Canvas::free()
+        .size(420, 200)
+        .panel_placement(Placement::boxed(Layer::new([mark.clone()]), frame)?)?
+        .render_for_picking()?;
+    let copy = image(420, 200, [255; 4]).compose([Placement::boxed(mark, frame)?])?;
+    for pixels in [grid.pixels()?, placed.output().pixels()?, copy.pixels()?] {
+        assert_eq!(sample(&pixels, 55., 55.), red);
+        assert_eq!(sample(&pixels, 55., 145.), blue);
+    }
+    assert!(!placed.hit_test((55., 145.))?.is_empty());
+    assert!(placed.hit_test((365., 145.))?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn bound_layer_trains_in_its_allocation_unless_object_fit_is_explicit() -> lichtung_plot::Result<()>
 {
     use lichtung_plot::{

@@ -1067,7 +1067,9 @@ impl CompositionSource {
             return false;
         }
         match snapshot.as_ref() {
-            crate::elements::ElementSnapshot::Element(el) => el.has_component_layout(),
+            crate::elements::ElementSnapshot::Element(el) => {
+                el.has_component_layout() || projection.domain == StandaloneDomain::BoundLayer
+            }
             crate::elements::ElementSnapshot::Layer(layer) => match layer.declaration {
                 crate::elements::LayerDeclaration::Primary(..) => {
                     projection.from.is_none() && base.is_none_or(|base| base.panel_count() == 0)
@@ -1113,7 +1115,7 @@ impl CompositionSource {
                 }
             },
             crate::elements::ElementSnapshot::Element(element) => {
-                crate::orchestrator::elements_draw::element_uses_data_space(element)
+                crate::orchestrator::elements_draw::element_uses_data_space(element, None)
                     || element.closed_env.as_ref().is_some_and(|env| {
                         env.authored_layer.as_deref().is_some_and(
                             crate::orchestrator::elements_draw::layer_uses_data_bindings,

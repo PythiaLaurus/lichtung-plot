@@ -169,7 +169,7 @@ impl Placement {
                 ));
             }
             layer.validate_alignment()?;
-            panel.domain = StandaloneDomain::authored(layer, panel.host.has_element_root())?;
+            panel.domain = StandaloneDomain::authored(layer)?;
             panel.supports_axes =
                 crate::orchestrator::elements_draw::layer_uses_data_bindings(layer);
         } else {
