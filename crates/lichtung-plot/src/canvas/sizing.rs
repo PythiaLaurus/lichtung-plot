@@ -369,7 +369,7 @@ pub(super) fn cell_height(
     registered: &PlotRegistration<'_>,
     operation: &crate::font::canonical::OperationContext,
     canvas: &Canvas,
-    theme: &crate::text::TextRequestContext<'_, '_>,
+    parent: &crate::text::TextRequestContext<'_, '_>,
     width: f64,
     intrinsic: &crate::orchestrator::root::PlotIntrinsics,
     output_dimensions: Option<RootSize>,
@@ -385,6 +385,7 @@ pub(super) fn cell_height(
     measurements: Option<&HeightMeasurements>,
     dependencies: &[ConsumedGuideDependency],
 ) -> Result<f64, Error> {
+    let theme = &crate::text::TextRequestContext::new(&registered.appearance, parent.text);
     let source = registered.source;
     let hard = crate::layout::interior::intrinsic_body_minimum_for_ranges(
         registered,
@@ -491,7 +492,14 @@ pub(super) fn cell_height(
     let content_height = height + local[2] + local[3];
     let body_height =
         content_height.max(rail_envelope.left_right_pref_h) + rail_envelope.top_bottom_pref_h;
-    let height = prose.height_with_body(body_height)?;
+    let mut height = prose.height_with_body(body_height)?;
+    if let Some(strip) = registered
+        .scope
+        .canvas_slot
+        .and_then(|i| canvas.placements.facet_strip(i))
+    {
+        height = height.add_pixels(super::strip::preferred_height(strip, parent, width)?)?;
+    }
     if present {
         theme.root_outer_height(&height)
     } else {
@@ -592,7 +600,7 @@ pub(super) fn axis_inputs(
 pub(super) fn grid_gutters(
     scope: CanvasScope<'_, '_>,
     round: &FeedbackRound,
-) -> Result<Vec<(usize, usize, EdgeSpaceRequirements)>, Error> {
+) -> Result<Vec<EdgeSpaceRequirements>, Error> {
     let source = scope.canvas();
     if !source.placements.is_grid() {
         return Ok(Vec::new());
@@ -609,16 +617,12 @@ pub(super) fn grid_gutters(
         )?;
         let [left, right, bottom, top] = round.assigned_axis_gutters(&owner);
         let ink = round.insets(&owner, FeedbackKind::OwnedInk);
-        gutters.push((
-            index / source.columns,
-            index % source.columns,
-            EdgeSpaceRequirements {
-                left,
-                right,
-                bottom,
-                top: top + ink[3],
-            },
-        ));
+        gutters.push(EdgeSpaceRequirements {
+            left,
+            right,
+            bottom,
+            top: top + ink[3],
+        });
     }
     for (index, group) in scope.canvas_topology().gutter_groups().iter().enumerate() {
         let owner = grid_owner.child(
@@ -635,8 +639,8 @@ pub(super) fn grid_gutters(
             else {
                 continue;
             };
-            gutters[index].2.left = gutters[index].2.left.max(alignment[0]);
-            gutters[index].2.right = gutters[index].2.right.max(alignment[1]);
+            gutters[index].left = gutters[index].left.max(alignment[0]);
+            gutters[index].right = gutters[index].right.max(alignment[1]);
         }
     }
     Ok(gutters)

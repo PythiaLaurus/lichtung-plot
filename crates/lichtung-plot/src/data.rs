@@ -436,17 +436,8 @@ impl<'src, 'op> PlotData<'src, 'op> {
         use crate::{
             elements::LayerSlot,
             errors::{ErrorContext, OperationPhase},
-            layout::PanelPath,
         };
-        let mut panel = PanelPath::root();
-        if let Some((row, column)) = self.scope.numeric_owner.canvas {
-            panel = panel.panel(row, column);
-        } else if let Some(id) = self.scope.numeric_owner.free_panel {
-            panel = panel.free_panel(id);
-        }
-        if let Some(facet) = self.numeric_facet {
-            panel = panel.facet(facet.clone());
-        }
+        let panel = self.scope.panel_path();
         let member = if self.source.source_row_map().is_some() {
             MemberAddress::RowId(self.source_row(row))
         } else {

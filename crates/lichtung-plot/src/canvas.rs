@@ -44,6 +44,8 @@ mod alignment;
 pub(crate) mod axis;
 mod data_access;
 pub(crate) mod element_panel;
+mod faceted;
+pub use faceted::{FacetLayout, FacetPlotSource, Faceted};
 pub(crate) mod guide_panel;
 mod placement;
 pub(crate) mod plot_rail;
@@ -56,10 +58,32 @@ pub use placement::{FreePanelReplacement, IntoFreePanelReplacement};
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
 mod ranges;
+
+pub(crate) fn range_context(
+    panels: &[crate::orchestrator::registration::PlotRegistrationBuild<'_>],
+    members: &[PlotOccurrenceId],
+    axis: &AxisRef,
+    error: Error,
+) -> Error {
+    if !members
+        .iter()
+        .any(|id| panels[id.slot].scope.numeric_owner.original_facet.is_some())
+    {
+        return error;
+    }
+    let mut label = format!("shared {axis:?}");
+    for id in members {
+        use std::fmt::Write;
+        let _ = write!(label, " {:?}", panels[id.slot].scope.panel_path());
+    }
+    error.with_prefix(&label)
+}
+
 pub(crate) mod recipe;
 mod report;
 mod scale;
 mod sizing;
+mod strip;
 pub(crate) mod style;
 pub(crate) use sizing::HeightMeasurements;
 mod text_clear;
@@ -84,6 +108,7 @@ struct OwnedCanvasPlot {
     borrowed_rails: Box<[plot_rail::PlotRailPlan]>,
     prose: crate::decorations::title_block::plan::RootTitleBlockPlan,
     prose_layer: String,
+    strip: Option<strip::Strip>,
     legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
 }
 
@@ -2546,15 +2571,20 @@ impl Canvas {
     /// panels, reservations, or placement content still fails layout.
     #[must_use]
     pub fn free() -> Self {
+        Self::from_placements(Placements::free())
+    }
+
+    fn from_placements(placements: Placements) -> Self {
+        let (rows, columns) = placements.shape();
         Self {
-            rows: 0,
+            rows,
             guide_text_layouts: [None, None, None],
-            columns: 0,
+            columns,
             row_tracks: TrackDeclarations::empty(),
             column_tracks: TrackDeclarations::empty(),
             x_cuts: Vec::new(),
             y_cuts: Vec::new(),
-            placements: Arc::new(placement::Placements::free()),
+            placements: Arc::new(placements),
             theme: None,
             default_theme: Theme::captured_default(),
             legend_policy: CanvasLegendPolicy::PerPlot,
@@ -2584,36 +2614,7 @@ impl Canvas {
                 "canvas grid rows and columns must both be greater than zero".into(),
             ));
         }
-        let placements = Arc::new(placement::Placements::new(rows, columns)?);
-        Ok(Self {
-            rows,
-            guide_text_layouts: [None, None, None],
-            columns,
-            row_tracks: TrackDeclarations::empty(),
-            column_tracks: TrackDeclarations::empty(),
-            x_cuts: Vec::new(),
-            y_cuts: Vec::new(),
-            placements,
-            theme: None,
-            default_theme: Theme::captured_default(),
-            legend_policy: CanvasLegendPolicy::PerPlot,
-            legend_composition: LegendComposition::Combined,
-            legend_content: crate::guides::LegendContent::default(),
-            root_size: crate::layout::RootRequest::Natural,
-            title: crate::Text::UNSET,
-            subtitle: crate::Text::UNSET,
-            panel_title_alignment: None,
-            panel_subtitle_alignment: None,
-            caption: crate::Text::UNSET,
-            labels: None,
-            category_labels: CanvasCategoryLabels::EveryPlot,
-            column_headers: Vec::new(),
-            row_headers: Vec::new(),
-            row_titles: Vec::new(),
-            range_groups: Arc::new(CanvasRangeGroups::default()),
-            scale_groups: Vec::new(),
-            alignments: None,
-        })
+        Ok(Self::from_placements(Placements::new(rows, columns)?))
     }
 
     /// Construct a zero-based panel grid partitioned by explicit axis cuts.
@@ -3829,8 +3830,7 @@ impl Canvas {
             ));
         }
         if let Some(anchor) = target.placements.anchor(row, column) {
-            let expected = row * target.columns + column;
-            if anchor != expected {
+            if target.placements.grid_coord(anchor) != Some((row, column)) {
                 let footprint = target
                     .placements
                     .footprint(anchor)
@@ -5037,11 +5037,26 @@ impl Canvas {
             ));
         }
         self.legend_content.validate()?;
-        let mut plots = self.placements.plots().flatten();
-        while let Some(plot) = plots.next() {
-            let kind = plot.kind();
-            if let Err(error) = plot.validate_configuration(kind) {
-                return Err(Self::prefer_text_diagnostic(error, plots));
+        if let Some(facets) = &self.placements.facets {
+            facets.validate_targets()?;
+        }
+        let mut plots = self.placements.plots().enumerate();
+        while let Some((index, entry)) = plots.next() {
+            let Some(plot) = entry else { continue };
+            let cell = self.placements.facet_cell(index);
+            if let Some(facets) = &self.placements.facets {
+                facets.validate_axes(index, plot)?;
+            }
+            if let Err(error) = plot.validate_mounted_configuration(plot.kind(), cell) {
+                let error = if cell.is_some() {
+                    error.with_prefix(&self.placements.owner_label(index))
+                } else {
+                    error
+                };
+                return Err(Self::prefer_text_diagnostic(
+                    error,
+                    plots.filter_map(|(_, plot)| plot),
+                ));
             }
             crate::layout::interior::CompositionChildPolicy::Canvas.validate_child(plot)?;
             self.validate_shared_child(plot)?;
@@ -5584,27 +5599,22 @@ impl Canvas {
                 None,
                 None,
             )?;
-            let origin = self.placements.owner_origin(index);
-            scope.numeric_owner.canvas = origin.grid_cell();
-            scope.numeric_owner.free_panel = origin.free_panel();
-            scope.numeric_owner.canvas_occurrence = Some(level);
-            scope.axis_numeric_owner.canvas = scope.numeric_owner.canvas;
-            scope.axis_numeric_owner.free_panel = scope.numeric_owner.free_panel;
-            scope.axis_numeric_owner.canvas_occurrence = Some(level);
+            let cell = self.placements.facet_cell(index);
+            for owner in [&mut scope.numeric_owner, &mut scope.axis_numeric_owner] {
+                if let Some(cell) = cell {
+                    owner.original_facet = Some(cell.try_copy()?);
+                } else {
+                    let origin = self.placements.owner_origin(index);
+                    owner.canvas = origin.grid_cell();
+                    owner.free_panel = origin.free_panel();
+                }
+                owner.canvas_occurrence = Some(level);
+            }
             if plot.kind() == PlotKind::Matrix {
                 slots.push(None);
                 continue;
             }
-            let local_panel = if let Some((row, column)) = scope.numeric_owner.canvas {
-                crate::layout::PanelPath::root().panel(row, column)
-            } else {
-                let decl_id = scope
-                    .numeric_owner
-                    .free_panel
-                    .expect("configured Canvas panel origin");
-                crate::layout::PanelPath::root().free_panel(decl_id)
-            };
-            let declaring_panel = prefix_path.prefixed(&local_panel);
+            let declaring_panel = self.placements.owner_path_prefixed(prefix_path, index);
             let placement = self
                 .placements
                 .plot_identity(index)
@@ -6926,6 +6936,17 @@ impl Canvas {
                 plot_at(plots, slots, index).expect("configured canvas panel has a resolved theme");
             let theme = &crate::text::TextRequestContext::new(&registered.appearance, request.text);
             let cell = self.placements.owner_address_prefixed(&root, index)?;
+            if let Some(strip) = self.placements.facet_strip(index) {
+                crate::layout::PreparedTextRequirement::push_authored(
+                    requirements,
+                    cell.child(crate::layout::AddressRole::FacetHeader, 0)?,
+                    crate::layout::PreparedTextRole::Header,
+                    Some(strip),
+                    &request.typography.composition.facet_header,
+                    false,
+                    Some(prepared_stage),
+                )?;
+            }
             let filter_point_label_x_to_limits = registered.axes.sources()[0].canvas.is_none();
             let intrinsic = plot_intrinsics
                 .get(registered.scope.id.slot)
@@ -7174,7 +7195,7 @@ impl Canvas {
         request: &crate::text::TextRequestContext<'_, '_>,
         children: &mut crate::decorations::plan::children::ChildPlans,
         round: &crate::layout::kernel::FeedbackRound,
-        requirements: &mut [(usize, usize, EdgeSpaceRequirements)],
+        requirements: &mut [EdgeSpaceRequirements],
         shared_allocation: Option<GuideAllocation>,
     ) -> Result<FitOutcome<()>, Error> {
         Self::update_shared_tick_spans(root, measurement, cells, round)?;
@@ -7232,7 +7253,7 @@ impl Canvas {
             };
             let measured = EdgeSpaceRequirements::measure_header(axes, theme)
                 .map_err(crate::layout::fit::PlanError::into_error)?;
-            let target = &mut requirements[index].2;
+            let target = &mut requirements[index];
             target.left = target.left.max(measured.left);
             target.right = target.right.max(measured.right);
             target.bottom = target.bottom.max(measured.bottom);
@@ -8294,16 +8315,12 @@ impl Canvas {
                 let [left, right, bottom, top] = round.assigned_axis_gutters(&address);
                 let owned = round.insets(&address, FeedbackKind::OwnedInk);
                 let top = top + owned[3];
-                requirements.push((
-                    index / self.columns,
-                    index % self.columns,
-                    EdgeSpaceRequirements {
-                        left,
-                        right,
-                        bottom,
-                        top,
-                    },
-                ));
+                requirements.push(EdgeSpaceRequirements {
+                    left,
+                    right,
+                    bottom,
+                    top,
+                });
             }
             for (group_index, group) in root.canvas_topology().gutter_groups().iter().enumerate() {
                 let address = grid_address.child(
@@ -8320,8 +8337,8 @@ impl Canvas {
                     else {
                         continue;
                     };
-                    requirements[index].2.left = requirements[index].2.left.max(alignment[0]);
-                    requirements[index].2.right = requirements[index].2.right.max(alignment[1]);
+                    requirements[index].left = requirements[index].left.max(alignment[0]);
+                    requirements[index].right = requirements[index].right.max(alignment[1]);
                 }
             }
             if !content_sizing {
@@ -8439,7 +8456,8 @@ impl Canvas {
                 intrinsic,
                 &root.operation,
                 cell,
-                theme,
+                self.placements.facet_strip(index),
+                request,
                 [self.panel_title_alignment, self.panel_subtitle_alignment],
                 root.canvas_prose(&registered.scope.id),
                 &child_scope,
@@ -8587,8 +8605,6 @@ impl Canvas {
             });
             let measured_pos = measured.len();
             if is_free.is_none() {
-                let row = index / self.columns;
-                let column = index % self.columns;
                 let requirement = if registered.policy.gutter_owner
                     == crate::orchestrator::registration::GutterOwner::LocalPanel
                 {
@@ -8610,7 +8626,7 @@ impl Canvas {
                         "composed panel is missing its measured axes".into(),
                     ));
                 };
-                grid_requirements.push((row, column, requirement, measured_pos));
+                grid_requirements.push((index, requirement, measured_pos));
             }
             measured.push((index, panel_plan, local));
         }
@@ -8636,12 +8652,10 @@ impl Canvas {
                     };
                     crate::operation::check()?;
                     // Producers follow slot order; covered and vacant cells have no entry.
-                    if let Ok(pos) = grid_requirements
-                        .binary_search_by_key(&index, |(row, column, _, _)| {
-                            row * self.columns + column
-                        })
+                    if let Ok(pos) =
+                        grid_requirements.binary_search_by_key(&index, |&(slot, _, _)| slot)
                     {
-                        let requirement = &grid_requirements[pos].2;
+                        let requirement = &grid_requirements[pos].1;
                         any_grid_member = true;
                         alignment[0] = alignment[0].max(requirement.left);
                         alignment[1] = alignment[1].max(requirement.right);
@@ -8663,8 +8677,7 @@ impl Canvas {
                     }
                 }
             }
-            for (row, column, requirement, measured_pos) in grid_requirements {
-                let index = row * self.columns + column;
+            for (index, requirement, measured_pos) in grid_requirements {
                 let plan = &measured[measured_pos].1;
                 let address = grid_address.child(
                     crate::layout::AddressRole::CanvasCell,
@@ -8858,6 +8871,7 @@ impl Canvas {
                 extra_grid,
                 borrowed_rails: Box::default(),
                 prose: local.text,
+                strip: local.strip,
                 prose_layer: header_layer,
                 legend,
             });
@@ -9014,6 +9028,10 @@ impl Canvas {
 
             let mut geometry = crate::render::geometry::GeometrySnapshot::new();
             panel.prose.geometry(&mut geometry)?;
+            if let Some(strip) = &panel.strip {
+                round.observe_text(&strip.text.plan)?;
+                geometry.text(strip.text.placement, &strip.text.plan, None)?;
+            }
             if let Some((_, legend)) = &panel.legend {
                 legend.geometry(&mut geometry)?;
             }
@@ -9470,6 +9488,15 @@ impl Canvas {
         for rail in &panel.plot.rails {
             rail.panel(&mut borrowed)?
                 .paint(backend, &rail.owner, picking)?;
+        }
+        if let Some(strip) = &panel.strip {
+            with_paint(backend, owner, PaintRole::FacetStrip, None, |backend| {
+                backend.draw_layout_text(
+                    LayoutTextSlot::Decoration(crate::layout::LayoutRole::FacetStrip, 0),
+                    strip.text.placement,
+                    &strip.text.plan,
+                )
+            })?;
         }
         with_paint(backend, owner, PaintRole::Prose, None, |backend| {
             with_layer(backend, &panel.prose_layer, |backend| {

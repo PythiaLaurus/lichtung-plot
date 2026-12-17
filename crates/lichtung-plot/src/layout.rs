@@ -85,7 +85,10 @@ pub(crate) use text::{
 };
 
 pub use crate::builder::{PlotComponent, PlotComponentIter, PlotComponentRef, PlotComponents};
-pub use crate::canvas::{CanvasCategoryLabels, PanelContent, PanelSlot, ReservedSlot, TextPanel};
+pub use crate::canvas::{
+    CanvasCategoryLabels, FacetLayout, FacetPlotSource, PanelContent, PanelSlot, ReservedSlot,
+    TextPanel,
+};
 pub use crate::spec::{FacetScales, FacetSpec};
 pub use crate::theme::spacing::RelativeSpacing;
 pub use facet::{FacetCell, FacetKey, FacetKeyKind, FacetMargin};

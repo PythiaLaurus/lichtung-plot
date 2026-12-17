@@ -164,6 +164,9 @@ impl super::CanvasRangeGroups {
 
 impl Canvas {
     fn range_step(&self, index: usize) -> PanelStep {
+        if let Some(cell) = self.placements.facet_cell(index) {
+            return PanelStep::Facet(cell.clone());
+        }
         match self.placements.owner_origin(index) {
             crate::numeric::context::CanvasPanelOrigin::Grid(row, column) => {
                 PanelStep::Cell(row, column)
@@ -422,6 +425,7 @@ fn declare_group<'src>(
             "Canvas secondary declarations",
         )?;
     }
+    let mut explicit_owner = None;
     for id in &members {
         crate::operation::check()?;
         let panel = &mut panels[id.slot];
@@ -443,7 +447,22 @@ fn declare_group<'src>(
                     if !crate::elements::overlay::plot_axis_domain_kinds(source)[side]
                         .is_categorical()
                     {
-                        window.configure(raw.pair(), ["x", "y"][side])?;
+                        window
+                            .configure(raw.pair(), ["x", "y"][side])
+                            .map_err(|error| {
+                                if let Some(previous) = &explicit_owner {
+                                    return error.with_prefix(&format!(
+                                        "{previous:?} and {:?}",
+                                        panel.scope.panel_path()
+                                    ));
+                                }
+                                error
+                            })?;
+                        if panel.scope.numeric_owner.original_facet.is_some()
+                            && explicit_owner.is_none()
+                        {
+                            explicit_owner = Some(panel.scope.panel_path());
+                        }
                     }
                 }
             }
@@ -592,7 +611,8 @@ pub(super) fn reconcile_ranges(
     // Secondaries with no observations can fall back to either primary.
     for group in &groups {
         if matches!(group.axis, AxisRef::X | AxisRef::Y) {
-            reconcile_primary(panels, group, &mut resolved.ticks)?;
+            reconcile_primary(panels, group, &mut resolved.ticks)
+                .map_err(|err| super::range_context(panels, &group.members, &group.axis, err))?;
         }
     }
     for group in groups {

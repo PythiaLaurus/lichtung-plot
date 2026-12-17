@@ -1235,7 +1235,7 @@ pub(crate) fn collect_layer_subtree_ids(layer: &AuthoredLayer, out: &mut HashSet
     out.extend(authored_declarations(&layer.elements).map(|el| el.id.clone()));
 }
 
-fn collect_added_content_subtree_ids(
+pub(crate) fn collect_added_content_subtree_ids(
     content: &crate::builder::AddedLayerContent,
     out: &mut HashSet<InstanceId>,
 ) {

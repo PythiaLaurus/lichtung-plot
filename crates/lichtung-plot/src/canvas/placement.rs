@@ -692,6 +692,7 @@ const FREE_LOOKUP_VISITED: usize = 1usize << (usize::BITS - 1);
 #[derive(Clone)]
 pub(crate) struct Placements {
     pub(super) root_id: crate::data::InstanceId,
+    pub(super) facets: Option<Arc<super::faceted::FacetPositions>>,
     rows: usize,
     columns: usize,
     owners: Vec<Option<Owner>>,
@@ -772,6 +773,7 @@ impl Placements {
             .ok_or_else(|| Error::Data("Canvas topology overflows storage".into()))?;
         Ok(Self {
             root_id: crate::data::InstanceId::new(),
+            facets: None,
             rows,
             columns,
             owners: crate::data::source::collect_source((0..count).map(|_| Ok(None)))?,
@@ -783,9 +785,42 @@ impl Placements {
         })
     }
 
+    /// Independent facets have one owner per supplied cell. No reservations,
+    /// covered cells or free items participate in this topology.
+    pub(super) fn faceted(
+        rows: usize,
+        columns: usize,
+        positions: super::faceted::FacetPositions,
+        plots: impl Iterator<Item = (Footprint, PlotDescription)>,
+    ) -> crate::Result<Self> {
+        let mut placements = Self::free();
+        placements.rows = rows;
+        placements.columns = columns;
+        placements.facets = Some(Arc::new(positions));
+        placements.owners = crate::data::source::collect_source(plots.enumerate().map(
+            |(slot, (footprint, plot))| {
+                placements
+                    .new_owner(slot, footprint, Payload::Plot(plot), None)
+                    .map(Some)
+            },
+        ))?;
+        Ok(placements)
+    }
+
+    pub(super) fn replace_facet(
+        &mut self,
+        slot: usize,
+        plot: PlotDescription,
+    ) -> crate::Result<()> {
+        let footprint = self.footprint(slot).expect("resolved facet");
+        self.owners[slot] = Some(self.new_owner(slot, footprint, Payload::Plot(plot), None)?);
+        Ok(())
+    }
+
     pub fn free() -> Self {
         Self {
             root_id: crate::data::InstanceId::new(),
+            facets: None,
             rows: 0,
             columns: 0,
             owners: Vec::new(),
@@ -839,6 +874,9 @@ impl Placements {
     }
 
     pub fn grid_coord(&self, index: usize) -> Option<(usize, usize)> {
+        if self.facets.is_some() {
+            return self.footprint(index).map(|f| (f.row, f.column));
+        }
         if index < self.owners.len() && self.columns > 0 {
             Some((index / self.columns, index % self.columns))
         } else {
@@ -920,7 +958,18 @@ impl Placements {
         }
     }
 
+    pub(crate) fn facet_cell(&self, index: usize) -> Option<&crate::layout::FacetCell> {
+        Some(&self.facets.as_ref()?.cells.get(index)?.cell)
+    }
+
+    pub(super) fn facet_strip(&self, index: usize) -> Option<&crate::Text> {
+        Some(&self.facets.as_ref()?.cells.get(index)?.title)
+    }
+
     pub fn owner_path(&self, index: usize) -> PanelPath {
+        if let Some(cell) = self.facet_cell(index) {
+            return PanelPath::root().facet(cell.clone());
+        }
         if let Some((row, column)) = self.grid_coord(index) {
             PanelPath::root().panel(row, column)
         } else {
@@ -934,6 +983,9 @@ impl Placements {
     }
 
     pub fn owner_label(&self, index: usize) -> String {
+        if let Some(cell) = self.facet_cell(index) {
+            return format!("facet {cell:?}");
+        }
         if let Some((row, column)) = self.grid_coord(index) {
             let name = self.owners[index]
                 .as_ref()
@@ -1049,6 +1101,18 @@ impl Placements {
             _ => None,
         }
     }
+    pub(super) fn facet_edit(
+        &mut self,
+        index: usize,
+    ) -> (&mut PlotDescription, &mut super::faceted::PanelEdits) {
+        let owner = self.owners[index].as_mut().expect("occupied facet");
+        let Payload::Plot(plot) = &mut owner.payload else {
+            unreachable!("scientific facet")
+        };
+        let facets = Arc::make_mut(self.facets.as_mut().expect("facet root"));
+        (plot, facets.edits.entry(index).or_default())
+    }
+
     pub fn plot_mut(&mut self, index: usize) -> Option<&mut PlotDescription> {
         match self.payload_mut(index)? {
             Payload::Plot(plot) => Some(plot),
@@ -1208,6 +1272,15 @@ impl Placements {
     pub fn anchor(&self, row: usize, column: usize) -> Option<usize> {
         if row >= self.rows || column >= self.columns {
             return None;
+        }
+        if self.facets.is_some() {
+            return self
+                .owners
+                .binary_search_by_key(&(row, column), |owner| {
+                    let f = owner.as_ref().expect("occupied facet").footprint;
+                    (f.row, f.column)
+                })
+                .ok();
         }
         self.occupancy[row * self.columns + column]
     }
@@ -1423,6 +1496,18 @@ impl Placements {
     }
 
     pub fn resolve_step(&self, step: &PanelStep) -> crate::Result<usize> {
+        if let Some(facets) = &self.facets {
+            let PanelStep::Facet(cell) = step else {
+                return Err(Error::Data(
+                    format!("expected an original facet address, got {step:?}").into(),
+                ));
+            };
+            return facets
+                .slots
+                .get(cell)
+                .copied()
+                .ok_or_else(|| Error::Data(format!("unknown facet {cell:?}").into()));
+        }
         match step {
             PanelStep::Cell(row, column) => self.anchor_index(*row, *column),
             PanelStep::Named(name) => self.named_index(name),
@@ -1994,12 +2079,17 @@ impl Placements {
     fn place(
         &mut self,
         mut footprint: Footprint,
-        mut payload: Payload,
+        payload: Payload,
         overlap: Overlap,
     ) -> Result<(), Error> {
         if !self.is_grid() {
             return Err(Error::Data(
                 "Canvas::free() has no grid cells; use panel_at() to place free panels".into(),
+            ));
+        }
+        if self.facets.is_some() {
+            return Err(Error::Data(
+                "a facet requires an original facet address".into(),
             ));
         }
         // Filling an empty declared anchor consumes its whole slot; an explicit
@@ -2056,20 +2146,8 @@ impl Placements {
             .as_ref()
             .filter(|owner| owner.footprint == footprint)
             .and_then(|owner| owner.name.clone());
-        let identity = crate::data::InstanceId::new();
-        if let Payload::Plot(plot) = &mut payload {
-            let panel = crate::layout::PanelPath::root().panel(footprint.row, footprint.column);
-            crate::elements::ops::path_text::install(
-                plot,
-                crate::elements::ops::path_text::Scope {
-                    root: &self.root_id,
-                    ancestors: &crate::elements::AncestorChain::EMPTY,
-                    placement: &identity,
-                    declaring_panel: &panel,
-                },
-            )?;
-        }
-        if name.is_some() {
+        let owner = self.new_owner(anchor, footprint, payload, name)?;
+        if owner.name.is_some() {
             self.reserve_name_index(1)?;
         }
         // All validation and fallible resources precede mutation. Removing a
@@ -2085,20 +2163,43 @@ impl Placements {
                 }
             }
         }
-        self.record_name_index(name.as_ref(), anchor);
-        self.owners[anchor] = Some(Owner {
-            identity,
-            footprint,
-            payload,
-            content_origin: None,
-            name,
-        });
+        self.record_name_index(owner.name.as_ref(), anchor);
+        self.owners[anchor] = Some(owner);
         for row in footprint.row..row_end {
             for column in footprint.column..column_end {
                 self.occupancy[row * self.columns + column] = Some(anchor);
             }
         }
         Ok(())
+    }
+
+    fn new_owner(
+        &self,
+        anchor: usize,
+        footprint: Footprint,
+        mut payload: Payload,
+        name: Option<Arc<str>>,
+    ) -> crate::Result<Owner> {
+        let identity = crate::data::InstanceId::new();
+        if let Payload::Plot(plot) = &mut payload {
+            let panel = self.owner_path(anchor);
+            crate::elements::ops::path_text::install(
+                plot,
+                crate::elements::ops::path_text::Scope {
+                    root: &self.root_id,
+                    ancestors: &crate::elements::AncestorChain::EMPTY,
+                    placement: &identity,
+                    declaring_panel: &panel,
+                },
+            )?;
+        }
+        Ok(Owner {
+            identity,
+            footprint,
+            payload,
+            content_origin: None,
+            name,
+        })
     }
 
     fn remove(&mut self, anchor: usize) {

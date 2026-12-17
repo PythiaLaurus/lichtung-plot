@@ -176,13 +176,12 @@ impl Canvas {
                 self.placements.slots().count(),
             )?;
             for index in 0..grid_count {
-                let row = index / self.columns;
-                let column = index % self.columns;
+                let (row, column) = self.placements.grid_coord(index).expect("grid slot");
                 let slot = self.placements.slot(index);
                 let anchor = self
                     .placements
                     .anchor(row, column)
-                    .map(|owner| (owner / self.columns, owner % self.columns));
+                    .and_then(|owner| self.placements.grid_coord(owner));
                 let state = match &slot {
                     Some(slot) if slot.is_filled() => GridCellState::Filled,
                     Some(slot) if slot.reservation().is_some() => GridCellState::Reserved,
@@ -201,7 +200,7 @@ impl Canvas {
                 let Some(allocation) = plan.grid.owners[index] else {
                     continue;
                 };
-                let owner = prefix.clone().panel(row, column);
+                let owner = self.placements.owner_path_prefixed(&prefix, index);
                 let allocated = Rect::from_panel(allocation, root_height)?;
                 let mut node = match state {
                     GridCellState::Reserved | GridCellState::Vacant => {
@@ -503,6 +502,17 @@ fn report_plot(
     let mut node =
         LayoutNode::from_plot(&plot.plot, &plot.borrowed_rails, source, allocated, height)?;
     let owner = &plot.plot.panel_path;
+    if let Some(strip) = &plot.strip {
+        node.children.push(LayoutNode::text_decoration(
+            owner,
+            LayoutRole::FacetStrip,
+            0,
+            strip.bounds,
+            strip.text.placement,
+            &strip.text.plan,
+            height,
+        )?);
+    }
     if let Some((_, legend)) = &plot.legend {
         node.children
             .push(legend.report_node(owner, height, false)?);

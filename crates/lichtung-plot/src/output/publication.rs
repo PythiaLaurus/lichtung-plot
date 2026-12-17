@@ -30,6 +30,11 @@ impl<K: crate::kind::Marker> Source for Plot<K> {
         self.freeze()
     }
 }
+impl Source for crate::Faceted {
+    fn frozen(&self) -> Result<Output> {
+        self.canvas.freeze()
+    }
+}
 impl Source for Canvas {
     fn frozen(&self) -> Result<Output> {
         self.freeze()
@@ -302,6 +307,9 @@ macro_rules! terminals {
 }
 
 impl<K: crate::kind::Marker> Plot<K> {
+    terminals!();
+}
+impl crate::Faceted {
     terminals!();
 }
 impl Canvas {
