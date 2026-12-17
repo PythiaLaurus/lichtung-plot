@@ -696,20 +696,20 @@ impl AuthoredElementsSnapshot {
                     "scientific declaration needs a native panel projection; specify projection_from or supply trainable coordinates".into(),
                 ));
             }
-            let mut desc = match host {
-                Some(host) => host.clone(),
-                None => {
-                    let mut drawing = crate::Drawing::new()
-                        .add(crate::Layer::from_authored(layer.into_owned()))?;
-                    if let Some(theme) = parent_theme {
-                        drawing = drawing.theme(theme.clone());
-                    }
-                    drawing.into_description()
+            let mut desc = if let Some(host) = host {
+                let mut trained = host.clone();
+                if let Some(theme) = parent_theme {
+                    trained.payload_mut().default_theme = Some(Arc::new(theme.clone()));
                 }
+                trained
+            } else {
+                let mut drawing =
+                    crate::Drawing::new().add(crate::Layer::from_authored(layer.into_owned()))?;
+                if let Some(theme) = parent_theme {
+                    drawing = drawing.theme(theme.clone());
+                }
+                drawing.into_description()
             };
-            if let (Some(_), Some(theme)) = (host, parent_theme) {
-                desc.payload_mut().default_theme = Some(Arc::new(theme.clone()));
-            }
             if let Some(req) = constraint {
                 desc.set_sizing_request(req);
             }

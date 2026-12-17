@@ -865,27 +865,9 @@ impl CompositionSource {
                     None => FixedSource::Empty,
                 })
             }
-            Source::Panel(panel) => {
-                if panel.host.added_layers_spec().is_empty() {
-                    return Err(Error::Data(
-                        "removed scientific panel has no declaration".into(),
-                    ));
-                }
-                Self::prepare_frozen_content(
-                    crate::orchestrator::elements_draw::StandaloneInput::Frozen(&panel.host),
-                    projection,
-                    base,
-                    constraint,
-                    parent_theme,
-                )
+            source @ (Source::Element(_) | Source::Panel(_) | Source::Local(_)) => {
+                Self::prepare_element(source, projection, base, constraint, parent_theme)
             }
-            source @ (Source::Element(_) | Source::Local(_)) => Self::prepare_element(
-                source.into_snapshot()?,
-                projection,
-                base,
-                constraint,
-                parent_theme,
-            ),
             Source::Plot(plot) => {
                 let mut plot = *plot;
                 if let Some(request) = constraint {
@@ -979,7 +961,7 @@ impl CompositionSource {
     }
 
     fn prepare_element(
-        snapshot: Box<crate::elements::ElementSnapshot>,
+        source: Source,
         projection: ContentProjection<'_>,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
@@ -987,6 +969,21 @@ impl CompositionSource {
     ) -> Result<FixedSource> {
         use crate::elements::{ElementSnapshot, LayerDeclaration};
         use crate::orchestrator::elements_draw::{AuthoredElementsSnapshot, StandaloneInput};
+        if let Source::Panel(panel) = source {
+            if panel.host.added_layers_spec().is_empty() {
+                return Err(Error::Data(
+                    "removed scientific panel has no declaration".into(),
+                ));
+            }
+            return Self::prepare_frozen_content(
+                StandaloneInput::Frozen(&panel.host),
+                projection,
+                base,
+                constraint,
+                parent_theme,
+            );
+        }
+        let snapshot = source.into_snapshot()?;
         match snapshot.as_ref() {
             ElementSnapshot::Element(el) if el.has_component_layout() => {
                 let ElementSnapshot::Element(el) = *snapshot else {
