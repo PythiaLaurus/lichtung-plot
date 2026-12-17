@@ -594,6 +594,21 @@ def owner_contract(destination: str) -> None:
     canvas.align("z", ["overview", (0, 1)])  # type: ignore[arg-type]
     canvas.clear_alignment("z")  # type: ignore[arg-type]
     assert_type(canvas.range_group("x", ["overview", (0, 1)]), Canvas)
+    assert_type(
+        canvas.range_group(
+            AxisRef.secondary("top"),
+            [PanelPath.root().panel("overview").panel(0, 1), (PanelIndex(), PanelIndex())],
+            mode="ticks",
+        ),
+        Canvas,
+    )
+    assert_type(canvas.clear_range_group(), Canvas)
+    assert_type(canvas.clear_range_group("x"), Canvas)
+    assert_type(canvas.clear_range_group(AxisRef.secondary("top")), Canvas)
+    canvas.range_group("x", ["overview"], mode="full")  # type: ignore[arg-type]
+    canvas.range_group("z", ["overview"])  # type: ignore[arg-type]
+    canvas.range_group("x", [1])  # type: ignore[list-item]
+    canvas.clear_range_group("z")  # type: ignore[arg-type]
     assert_type(canvas.panel("overview", plot, overwrite=True), Canvas)
     child = Canvas.grid(1, 2)
     assert_type(free.replace_free_panel(panels[0].path, child), Canvas)
