@@ -21,6 +21,11 @@
 `plot.component_with(GridLines::major(&Axis::from_panel(PanelPath::root().facet("A"), AxisRef::X)), ViewTarget::facet("B"))?`。
 其他板保留各自的网格。挂接网格时省略目标，则应用到每块实板。
 
+若只想在 B 板上浮放标签，不预留空间，可用
+`plot.component_with(Placement::at(Text::new("detail"), (12., 8.))?, ViewTarget::facet("B"))?`。
+偏移量从 B 板绘图区的左上角量起。用 `ViewTarget::Each` 时，各实板使用自己的原点和投影。
+要编辑共享组件，先对任一板的组件引用调用 `.declaration()`。
+
 用 `plot.inset_with(&detail, rect, InsetOptions::default().facet("B"))?`
 把细节图放到 B 板。矩形从 B 板绘图区的左上角量起。要在多块板上放置，
 可用 `.target(cells)` 传入 `select_panels` 选出的板，或用 `.target(ViewTarget::Each)`

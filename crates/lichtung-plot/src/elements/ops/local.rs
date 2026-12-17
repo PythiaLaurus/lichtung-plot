@@ -128,7 +128,7 @@ impl<'a> LocalTree<'a> {
                 .strip_prefix(declaring_panel.steps())
                 .ok_or_else(|| stale_ref_error(reference))?;
             if desc.check_panel(steps).is_err()
-                || !desc.rail_at_panel(
+                || !desc.component_at_panel(
                     desc.component_order_spec()[order],
                     reference.panel(),
                     declaring_panel,

@@ -244,8 +244,20 @@ impl<'a> CanvasPlacementContext<'a> {
         );
         let mut clipped = FreePanelBackend::new(backend, clip);
         let mut tokens = Vec::new();
-        for (index, placement) in placements.iter().enumerate() {
+        let cell = match owner.steps().last() {
+            Some(crate::layout::PanelStep::Facet(key)) if source.has_facets() => Some(key),
+            _ => None,
+        };
+        for (index, float) in placements.iter().enumerate() {
             crate::operation::check()?;
+            if float
+                .target
+                .as_ref()
+                .is_some_and(|target| !target.matches_plot_panel(cell))
+            {
+                continue;
+            }
+            let placement = &float.placement;
             let native = placement.component_birth().is_some();
             let (path, role) = if let Some(guide) = self.guides.get(&(plot.plot_id.slot, index)) {
                 (&guide.owner, guide.panel.paint_role())
@@ -309,11 +321,14 @@ impl<'a> CanvasPlacementContext<'a> {
                 self.fonts,
                 self.guides,
             );
-            let occurrence =
-                crate::composition::PlotFloatingOccurrence::resolve(&local, &plot.owner)?;
+            let occurrence = crate::composition::PlotFloatingOccurrence::resolve(
+                &local,
+                &plot.owner,
+                &registered.scope.occurrence.declaring_panel,
+            )?;
             let declarations = registered.source.floating_components_spec();
             for (index, token) in plot.tokens {
-                let placement = &declarations[index];
+                let placement = &declarations[index].placement;
                 crate::operation::checkpoint()?;
                 if let Some(guide) = root.floating_guides.get(&(plot.id.slot, index)) {
                     let theme = if let Some(level) = guide.shared {
@@ -2267,6 +2282,7 @@ fn validate_captured_placement_dependencies(
             }
             PlacementTask::Float(item) if context.fonts.is_some() => {
                 let birth = root.plot(&item.id)?.source.floating_components_spec()[item.index]
+                    .placement
                     .component_birth()
                     .ok_or_else(|| Error::Render("missing installed Plot component".into()))?;
                 suppliers
@@ -2299,9 +2315,13 @@ fn validate_captured_placement_dependencies(
                     .map_err(|e| prefix_placement_error(e, scope, item.ordinal))?
             }
             PlacementTask::Float(item) => {
-                let occurrence =
-                    crate::composition::PlotFloatingOccurrence::resolve(context, &item.owner)?;
-                let placement = &root.plot(&item.id)?.source.floating_components_spec()[item.index];
+                let registered = root.plot(&item.id)?;
+                let occurrence = crate::composition::PlotFloatingOccurrence::resolve(
+                    context,
+                    &item.owner,
+                    &registered.scope.occurrence.declaring_panel,
+                )?;
+                let placement = &registered.source.floating_components_spec()[item.index].placement;
                 suppliers
                     .dependencies(
                         placement,
@@ -2428,9 +2448,13 @@ impl CapturedFloat {
         backend: &mut dyn Backend,
     ) -> crate::Result<()> {
         let registered = root.plot(&self.id)?;
-        let placement = &registered.source.floating_components_spec()[self.index];
-        let occurrence = crate::composition::PlotFloatingOccurrence::resolve(context, &self.owner)?;
+        let placement = &registered.source.floating_components_spec()[self.index].placement;
         let owner = &registered.scope.occurrence;
+        let occurrence = crate::composition::PlotFloatingOccurrence::resolve(
+            context,
+            &self.owner,
+            &owner.declaring_panel,
+        )?;
         let resolve = |reference: &crate::layout::RectRef| {
             let full = occurrence.canonical_rect(reference)?;
             if let Some(frame) = full.panel_path().and_then(|p| frames.get(p)) {
@@ -2442,6 +2466,7 @@ impl CapturedFloat {
             if placement
                 .place_scientific(
                     owner.clone(),
+                    &self.owner,
                     &root.operation,
                     &registered.appearance,
                     resolve,
@@ -3668,7 +3693,8 @@ impl Canvas {
                     }
                     // Implicit projections and root paths bind to the Plot
                     // itself. Only explicit local references borrow siblings.
-                    for (ordinal, pin) in plot.floating_components_spec().iter().enumerate() {
+                    for (ordinal, float) in plot.floating_components_spec().iter().enumerate() {
+                        let pin = &float.placement;
                         crate::operation::check()?;
                         let mut dependency = None;
                         let mut visit = |path: &PanelPath| {
@@ -6225,6 +6251,7 @@ impl Canvas {
                 };
                 let Some(frame) = placement.place_scientific(
                     occurrence,
+                    &owner,
                     scope.operation(),
                     parent_theme,
                     resolve,

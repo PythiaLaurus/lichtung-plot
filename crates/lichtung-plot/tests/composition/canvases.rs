@@ -2645,3 +2645,57 @@ fn scientific_placement_reuses_the_selected_provider_and_original_primary_rows(
     }
     Ok(())
 }
+
+#[test]
+fn floating_layer_uses_its_own_rows_at_each_selected_panel() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::Placement,
+        data::SourceRows,
+        elements::{ElementQuery as Q, ViewTarget},
+        layout::FacetSpec,
+        Layer,
+    };
+    let layer = Layer::new([Element::point().name("sample")?])
+        .name("detail")?
+        .x(NumericValues::new("u", [0., 3., 10.]))?
+        .y(NumericValues::new("v", [0., 7., 10.]))?
+        .source_rows(SourceRows::new([1, 904, 8])?)?;
+    let chart = Plot::scatter(
+        NumericValues::new("x", [0., 1., 2.]),
+        NumericValues::new("y", [2., 3., 4.]),
+    )
+    .facet(FacetSpec::column(CategoryValues::new(
+        "site",
+        ["a", "b", "c"],
+    )?))
+    .size(1860, 640);
+    let path = |key: &str| PanelPath::root().facet(key);
+    let target = ViewTarget::members([path("a"), path("c"), path("a")])?;
+    let pin = Placement::boxed(layer, (10., 20., 260., 170.))?;
+    let chart = chart.component_with(pin, target)?;
+    let query = |key| Q::root().name("detail").panel(path(key));
+    assert!(chart.elements(query("b"))?.is_empty());
+    let sample = |key| {
+        let head = chart.element_ref(query(key))?;
+        chart.element_ref(Q::children(&head).name("sample"))
+    };
+    let a = sample("a")?;
+    let c = sample("c")?;
+    assert_eq!(a.declaration(), c.declaration());
+    let frame = chart.render_for_picking()?;
+    for point in [a, c] {
+        let row = point.row_id(904);
+        let ink = frame.output().drawn_element(&row)?.ink_bounds().unwrap();
+        let center = (ink.left() + ink.width() / 2., ink.top() + ink.height() / 2.);
+        let area = frame
+            .output()
+            .layout_report()?
+            .rect(&RectRef::plot_area(point.panel().clone()))?;
+        assert!(center.0 > area.left() && center.0 < area.left() + area.width());
+        assert_eq!(
+            frame.hit_test(center)?[0].element().unwrap().reference(),
+            Some(&row)
+        );
+    }
+    Ok(())
+}

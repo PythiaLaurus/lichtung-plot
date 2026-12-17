@@ -102,7 +102,10 @@ impl super::PlotFloatingOccurrence<'_> {
             }
             let provider = match float.projection_from_path() {
                 Some(path) if !path.is_root() => {
-                    let Some(provider) = resolve(&Self::prefix(panel).prefixed(path))? else {
+                    let canvas = Self::prefix(panel);
+                    let prefix =
+                        Self::supplier_prefix(&canvas, plot.has_facets().then_some(panel), path);
+                    let Some(provider) = resolve(&prefix.prefixed(path))? else {
                         continue;
                     };
                     provider
@@ -239,6 +242,7 @@ impl Placement {
     pub(crate) fn place_scientific(
         &self,
         owner: OccurrenceIdentity,
+        active_panel: &crate::layout::PanelPath,
         operation: &crate::font::canonical::OperationContext,
         theme: &crate::Theme,
         resolve: impl Fn(&crate::layout::RectRef) -> Result<crate::layout::Rect>,
@@ -262,6 +266,7 @@ impl Placement {
         let capture = PanelCapture {
             host,
             owner,
+            active_panel,
             parent: operation,
             target,
             backend,

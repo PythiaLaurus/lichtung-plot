@@ -1528,13 +1528,14 @@ pub(super) fn place_trained_panel(
     let src = RootSource::Plot(source);
     let owner = capture.owner.clone();
     let parent = capture.parent;
+    let active = capture.active_panel;
     // Plot components share the real host path, unlike Canvas placements.
     // Isolate trial resets while keeping the same operation's pick owner IDs.
     let saved = if let Some(pick) = &parent.pick_collector {
         pick.lock()
             .map_err(|_| Error::Render("pick collector lock poisoned".into()))?
             .panels
-            .remove(&owner.declaring_panel)
+            .remove(active)
     } else {
         None
     };
@@ -1548,7 +1549,7 @@ pub(super) fn place_trained_panel(
                 .pick_collector
                 .clone_from(&parent.pick_collector);
             let scope = &mut root.plots[0].scope;
-            scope.panel_prefix.clone_from(&owner.declaring_panel);
+            scope.panel_prefix.clone_from(active);
             scope.occurrence.clone_from(&owner);
             Ok(root)
         },
@@ -1594,7 +1595,7 @@ pub(super) fn place_trained_panel(
     if let Some(pick) = &parent.pick_collector {
         pick.lock()
             .map_err(|_| Error::Render("pick collector lock poisoned".into()))?
-            .finish_placement(&owner.declaring_panel, saved);
+            .finish_placement(active, saved);
     }
     Ok(frozen.plan().clone())
 }

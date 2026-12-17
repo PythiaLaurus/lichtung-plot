@@ -84,11 +84,15 @@ impl Claims {
         let mut stack = vec![(plot, root, None)];
         while let Some((current, host, parent)) = stack.pop() {
             crate::operation::check()?;
-            for (ordinal, placement) in current.floating_components_spec().iter().enumerate() {
+            for (ordinal, float) in current.floating_components_spec().iter().enumerate() {
+                let placement = &float.placement;
                 crate::operation::check()?;
                 let Some(legend) = placement.legend_route() else {
                     continue;
                 };
+                if current.has_facets() {
+                    return Err(Error::Data("unresolved floating facet guide".into()));
+                }
                 let location = mount.map_or_else(
                     || format!("{host:?}"),
                     |(level, index)| format!("{} ({host:?})", panel_location(nodes, level, index)),

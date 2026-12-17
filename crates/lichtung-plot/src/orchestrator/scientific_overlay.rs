@@ -141,8 +141,8 @@ impl MeasuredScientificDraw {
         ctx.ancestors.clone_from(&o.ancestors);
         ctx.placement_id.clone_from(&o.placement);
         ctx.declaring_panel.clone_from(&o.declaring_panel);
-        ctx.panel_path.clone_from(&o.declaring_panel);
-        self.owner.clone_from(&o.declaring_panel);
+        ctx.panel_path.clone_from(capture.active_panel);
+        self.owner.clone_from(capture.active_panel);
         let entry = &capture.host.added_layers_spec()[0];
         ctx.mount = capture.host.layer_mount(LayerSlot::Added(entry.slot));
         ctx.layer_name = entry.name().map(Arc::from);

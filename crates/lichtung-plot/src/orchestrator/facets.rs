@@ -1206,8 +1206,9 @@ impl OwnedFacetPlan {
         scene: &FacetScene<'_, '_>,
     ) -> Result<(), Error> {
         rendering::render_scene(source, source.kind(), self, frame, backend)?;
-        if !source.insets_spec().is_empty() {
+        if !source.insets_spec().is_empty() || !source.floating_components_spec().is_empty() {
             for plot in self.plots() {
+                scene.placements.defer_plot(source, plot, backend)?;
                 super::insets::render_parent_insets(
                     scene.root,
                     scene.measured,

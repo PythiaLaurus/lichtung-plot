@@ -375,6 +375,7 @@ pub(crate) struct PlotFloatingOccurrence<'a> {
     report: &'a crate::layout::LayoutReport,
     host_panel: crate::layout::PanelPath,
     scope_prefix: crate::layout::PanelPath,
+    partition: Option<crate::layout::PanelPath>,
     captured: &'a crate::elements::drawn::CapturedPanelProjection,
     context: &'a crate::canvas::CanvasPlacementContext<'a>,
     origin: crate::layout::Rect,
@@ -395,12 +396,14 @@ impl<'a> PlotFloatingOccurrence<'a> {
     pub(crate) fn resolve(
         context: &'a crate::canvas::CanvasPlacementContext<'_>,
         plot_panel: &crate::layout::PanelPath,
+        declaring_panel: &crate::layout::PanelPath,
     ) -> Result<Self> {
         let report = context
             .report
             .ok_or_else(|| Error::Render("missing layout for floating Plot component".into()))?;
         let host_panel = report.canonical_panel(plot_panel)?;
-        let scope_prefix = Self::prefix(&host_panel);
+        let scope_prefix = Self::prefix(declaring_panel);
+        let partition = (&host_panel != declaring_panel).then(|| declaring_panel.clone());
         let projections = context.projections.ok_or_else(|| {
             Error::Render(
                 "prepared plot occurrence has no projection index for its floating components"
@@ -413,6 +416,7 @@ impl<'a> PlotFloatingOccurrence<'a> {
             report,
             host_panel,
             scope_prefix,
+            partition,
             captured,
             context,
             origin,
@@ -443,8 +447,24 @@ impl<'a> PlotFloatingOccurrence<'a> {
         if panel.is_root() {
             return Ok(self.host_panel.clone());
         }
-        self.report
-            .canonical_panel(&self.scope_prefix.prefixed(panel))
+        let prefix = Self::supplier_prefix(&self.scope_prefix, self.partition.as_ref(), panel);
+        self.report.canonical_panel(&prefix.prefixed(panel))
+    }
+
+    // One facet step is Plot-local. A named or positioned anchor still
+    // starts at the enclosing Canvas, even inside a repeated partition.
+    fn supplier_prefix<'p>(
+        canvas: &'p crate::layout::PanelPath,
+        partition: Option<&'p crate::layout::PanelPath>,
+        path: &crate::layout::PanelPath,
+    ) -> &'p crate::layout::PanelPath {
+        if matches!(
+            path.steps().first(),
+            Some(crate::layout::PanelStep::Facet(_))
+        ) {
+            return partition.unwrap_or(canvas);
+        }
+        canvas
     }
 
     pub(crate) fn raw_origin(&self) -> (f64, f64) {

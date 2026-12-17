@@ -1567,52 +1567,49 @@ impl<K: crate::kind::Marker> Plot<K> {
         self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
     ) -> crate::Result<Self> {
+        use super::description::PlotComponentKind;
         let component = item.try_into().map_err(Into::into)?;
-        let target = match (&component.kind, component.target) {
-            (super::description::PlotComponentKind::GridLines { .. }, target) => target
-                .map(|target| PanelTarget::new(&self.description, target, "GridLines"))
-                .transpose()?,
-            (super::description::PlotComponentKind::Placement(_), _) => None,
-            (_, Some(target)) => Some(PanelTarget::new(
-                &self.description,
-                target,
-                "Plot component rail",
-            )?),
-            (_, None) => {
-                self.description
-                    .validate_destination(None, "Plot component rail")?;
-                None
-            }
+        let context = match &component.kind {
+            PlotComponentKind::GridLines { .. } => "GridLines",
+            PlotComponentKind::Placement(_) => "Plot floating placement",
+            _ => "Plot component rail",
         };
+        let target = component
+            .target
+            .map(|target| PanelTarget::new(&self.description, target, context))
+            .transpose()?;
+        if target.is_none() && !matches!(component.kind, PlotComponentKind::GridLines { .. }) {
+            self.description.validate_destination(None, context)?;
+        }
         match component.kind {
-            super::description::PlotComponentKind::GridLines {
+            PlotComponentKind::GridLines {
                 declaration,
                 input,
             } => {
                 self.attach_grid_lines(declaration, input, target)
             }
-            super::description::PlotComponentKind::Element {
+            PlotComponentKind::Element {
                 declaration,
                 options: Some(options),
             } => self.attach_element_rail(*declaration, options, target),
-            super::description::PlotComponentKind::Element {
+            PlotComponentKind::Element {
                 options: None, ..
             } => Err(crate::Error::Data(
                 "Element components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
                     .into(),
             )),
-            super::description::PlotComponentKind::Placement(placement) => self.attach_floating_component(*placement),
-            super::description::PlotComponentKind::Fixed {
+            PlotComponentKind::Placement(placement) => self.attach_floating_component(*placement, target),
+            PlotComponentKind::Fixed {
                 declaration,
                 options: Some(options),
             } => self.attach_fixed_rail(*declaration, options, target),
-            super::description::PlotComponentKind::Fixed {
+            PlotComponentKind::Fixed {
                 options: None, ..
             } => Err(crate::Error::Data(
                 "Fixed components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
                     .into(),
             )),
-            super::description::PlotComponentKind::Text {
+            PlotComponentKind::Text {
                 declaration,
                 options: Some(options),
             } => self.attach_text_rail(
@@ -1620,13 +1617,13 @@ impl<K: crate::kind::Marker> Plot<K> {
                 options,
                 target,
             ),
-            super::description::PlotComponentKind::Text {
+            PlotComponentKind::Text {
                 options: None, ..
             } => Err(crate::Error::Data(
                 "Text components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
                     .into(),
             )),
-            super::description::PlotComponentKind::TextPanel {
+            PlotComponentKind::TextPanel {
                 declaration,
                 options: Some(options),
             } => self.attach_text_rail(
@@ -1634,17 +1631,17 @@ impl<K: crate::kind::Marker> Plot<K> {
                 options,
                 target,
             ),
-            super::description::PlotComponentKind::TextPanel {
+            PlotComponentKind::TextPanel {
                 options: None, ..
             } => Err(crate::Error::Data(
                 "TextPanel components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
                     .into(),
             )),
-            super::description::PlotComponentKind::Guide {
+            PlotComponentKind::Guide {
                 declaration,
                 options: Some(options),
             } => self.attach_guide_rail(declaration, options, target),
-            super::description::PlotComponentKind::Guide {
+            PlotComponentKind::Guide {
                 options: None, ..
             } => Err(crate::Error::Data(
                 "Legend components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
@@ -1672,7 +1669,8 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// `ComponentOptions::side(side).target(target)` or supply the target alone
     /// for an axis using its own side. Targets use original, Plot-local keys.
     /// Gridlines accept just a target, with no side or gap. Without a target
-    /// [`Self::component`] draws them on every occupied panel. Floating placements reject side and gap options.
+    /// [`Self::component`] draws them on every occupied panel. Floating placements
+    /// on a partition require a target and accept no side or gap.
     pub fn component_with(
         self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
@@ -1682,7 +1680,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         let mut component = item.try_into().map_err(Into::into)?;
         let selection = options.into();
         match &mut component.kind {
-            PlotComponentKind::GridLines { .. } if selection.rail.is_none() => {}
+            PlotComponentKind::GridLines { .. } | PlotComponentKind::Placement(_) if selection.rail.is_none() => {}
             PlotComponentKind::GridLines { .. } => return Err(crate::Error::Data(
                 "GridLines components do not accept side or gap options; use Plot::component(item)".into(),
             )),
@@ -1746,6 +1744,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     fn attach_floating_component(
         mut self,
         placement: crate::composition::Placement,
+        target: Option<PanelTarget>,
     ) -> crate::Result<Self> {
         self.description.validate_floating_host()?;
         let placement = placement.install_component()?;
@@ -1758,7 +1757,9 @@ impl<K: crate::kind::Marker> Plot<K> {
             payload.index_component(root)?;
         }
         let index = payload.floating_components.len();
-        payload.floating_components.push(placement);
+        payload
+            .floating_components
+            .push(super::description::PlotFloat { target, placement });
         payload
             .component_order
             .push(super::description::ComponentOrder::Placement(index));

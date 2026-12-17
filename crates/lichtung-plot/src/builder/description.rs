@@ -1213,7 +1213,11 @@ impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
                     },
                 })
             }
-            PlotComponentRefKind::Placement(placement) => Self::try_from(placement),
+            PlotComponentRefKind::Placement(placement) => {
+                let mut component = Self::try_from(placement)?;
+                component.target = value.target.cloned();
+                Ok(component)
+            }
             PlotComponentRefKind::Fixed { declaration } => {
                 let options =
                     crate::layout::ComponentOptions::side(declaration.side).gap(declaration.gap)?;
@@ -1285,6 +1289,12 @@ impl TryFrom<&PlotComponentRef<'_>> for PlotComponent {
     fn try_from(value: &PlotComponentRef<'_>) -> crate::Result<Self> {
         Self::try_from(*value)
     }
+}
+
+#[derive(Clone)]
+pub(crate) struct PlotFloat {
+    pub(crate) target: Option<PanelTarget>,
+    pub(crate) placement: crate::composition::Placement,
 }
 
 #[derive(Clone)]
@@ -1505,10 +1515,13 @@ impl SharedPayload {
                     },
                 })
             }
-            ComponentOrder::Placement(index) => Some(PlotComponentRef {
-                target: None,
-                kind: PlotComponentRefKind::Placement(self.floating_components.get(index)?),
-            }),
+            ComponentOrder::Placement(index) => {
+                let component = self.floating_components.get(index)?;
+                Some(PlotComponentRef {
+                    target: component.target.as_ref().map(PanelTarget::declaration),
+                    kind: PlotComponentRefKind::Placement(&component.placement),
+                })
+            }
             ComponentOrder::Fixed(index) => {
                 let component = self.fixed_components.get(index)?;
                 Some(PlotComponentRef {
@@ -1695,7 +1708,7 @@ pub(crate) struct SharedPayload {
     /// Installed Element or Layer root birth -> position in the complete component order.
     pub(crate) element_component_orders: std::collections::HashMap<crate::data::InstanceId, usize>,
     pub(crate) fixed_components: Vec<PlotFixedComponent>,
-    pub(crate) floating_components: Vec<crate::composition::Placement>,
+    pub(crate) floating_components: Vec<PlotFloat>,
     pub(crate) text_components: Vec<PlotTextComponent>,
     pub(crate) guide_components: Vec<PlotGuideComponent>,
     pub(crate) component_order: Vec<ComponentOrder>,
@@ -1763,7 +1776,7 @@ impl SharedPayload {
             || self
                 .floating_components
                 .iter()
-                .any(crate::composition::Placement::owns_native_root)
+                .any(|float| float.placement.owns_native_root())
             || self
                 .added_layers
                 .iter()
@@ -1784,8 +1797,8 @@ impl SharedPayload {
                 inset.child.into_payload(),
             ));
         }
-        for placement in std::mem::take(&mut self.floating_components) {
-            placement.take_recursive_contents(pending);
+        for float in std::mem::take(&mut self.floating_components) {
+            float.placement.take_recursive_contents(pending);
         }
         for entry in std::mem::take(&mut self.added_layers) {
             if let AddedLayerContent::Scientific(layer) = entry.content {
@@ -2916,9 +2929,11 @@ impl PlotDescription {
             ComponentOrder::Element(index) => {
                 Some(&self.element_components_spec().get(index)?.source)
             }
-            ComponentOrder::Placement(index) => {
-                self.floating_components_spec().get(index)?.local_source()
-            }
+            ComponentOrder::Placement(index) => self
+                .floating_components_spec()
+                .get(index)?
+                .placement
+                .local_source(),
             _ => None,
         }
     }
@@ -2956,10 +2971,10 @@ impl PlotDescription {
         let ComponentOrder::Placement(index) = *self.component_order_spec().get(order)? else {
             return None;
         };
-        self.floating_components_spec().get(index)
+        Some(&self.floating_components_spec().get(index)?.placement)
     }
 
-    pub(crate) fn floating_components_spec(&self) -> &[crate::composition::Placement] {
+    pub(crate) fn floating_components_spec(&self) -> &[PlotFloat] {
         &self.payload.floating_components
     }
 
@@ -2979,7 +2994,7 @@ impl PlotDescription {
         &self.payload.component_order
     }
 
-    pub(crate) fn rail_target(&self, entry: ComponentOrder) -> Option<&PanelTarget> {
+    pub(crate) fn component_target(&self, entry: ComponentOrder) -> Option<&PanelTarget> {
         match entry {
             ComponentOrder::Element(index) => {
                 self.payload.element_components[index].target.as_ref()
@@ -2987,11 +3002,14 @@ impl PlotDescription {
             ComponentOrder::Fixed(index) => self.payload.fixed_components[index].target.as_ref(),
             ComponentOrder::Text(index) => self.payload.text_components[index].target.as_ref(),
             ComponentOrder::Guide(index) => self.payload.guide_components[index].target.as_ref(),
-            ComponentOrder::GridLines(_) | ComponentOrder::Placement(_) => None,
+            ComponentOrder::Placement(index) => {
+                self.payload.floating_components[index].target.as_ref()
+            }
+            ComponentOrder::GridLines(index) => self.grid_target(index),
         }
     }
 
-    pub(crate) fn rail_at_panel(
+    pub(crate) fn component_at_panel(
         &self,
         entry: ComponentOrder,
         panel: &crate::layout::PanelPath,
@@ -3005,7 +3023,7 @@ impl PlotDescription {
         else {
             return false;
         };
-        self.rail_target(entry)
+        self.component_target(entry)
             .is_some_and(|target| target.matches_plot_panel(Some(cell)))
     }
 
@@ -3024,7 +3042,7 @@ impl PlotDescription {
             })
             .enumerate()
             .filter(move |(_, entry)| {
-                self.rail_target(*entry)
+                self.component_target(*entry)
                     .is_none_or(|target| target.matches_plot_panel(cell))
             })
     }

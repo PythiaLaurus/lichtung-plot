@@ -16,7 +16,9 @@ impl SharedPayload {
             ComponentOrder::Element(index) => {
                 Some(Arc::make_mut(&mut self.element_components[index].source))
             }
-            ComponentOrder::Placement(index) => self.floating_components[index].local_source_mut(),
+            ComponentOrder::Placement(index) => {
+                self.floating_components[index].placement.local_source_mut()
+            }
             _ => None,
         }
         .ok_or_else(|| Error::Data("expected a local Element component on this Plot".into()))
@@ -26,7 +28,7 @@ impl SharedPayload {
         let Some(&ComponentOrder::Placement(index)) = self.component_order.get(order) else {
             return Err(Error::Data("expected a floating Plot component".into()));
         };
-        Ok(&mut self.floating_components[index])
+        Ok(&mut self.floating_components[index].placement)
     }
 
     // Both dense vectors follow their corresponding entries in the mixed
@@ -44,7 +46,8 @@ impl SharedPayload {
                 ComponentOrder::Placement(index) => {
                     *index = floats;
                     floats += 1;
-                    let Some(id) = self.floating_components[*index].component_birth() else {
+                    let Some(id) = self.floating_components[*index].placement.component_birth()
+                    else {
                         continue;
                     };
                     id
@@ -70,6 +73,7 @@ impl SharedPayload {
         });
         self.floating_components.retain(|float| {
             float
+                .placement
                 .component_birth()
                 .is_none_or(|id| self.element_component_orders.contains_key(id))
         });
@@ -107,6 +111,11 @@ impl Batch {
             return Ok(false);
         }
         if let Some((order, _)) = desc.scientific_component(id) {
+            if reference.is_occurrence_restricted() {
+                return Err(Error::Data(
+                    "use .declaration() to modify a floating component".into(),
+                ));
+            }
             let targets = self.scientific.entry(order).or_default();
             crate::layout::fit::reserve_growth(targets, 1, "scientific Plot component targets")?;
             targets.push(reference.clone());
@@ -346,7 +355,7 @@ pub(crate) fn move_elements(
     if matches!(first, ComponentOrder::Placement(_)) {
         for (i, float) in desc.floating_components_spec().iter().enumerate() {
             crate::operation::check()?;
-            if float.component_birth().is_some() {
+            if float.placement.component_birth().is_some() {
                 crate::layout::fit::reserve_growth(&mut slots, 1, "floating declaration slots")?;
                 slots.push(i);
             }

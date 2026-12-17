@@ -2912,7 +2912,8 @@ fn prepare_standalone_authored_layer(
             Some(capture) => capture.owner.clone(),
             None => crate::elements::OccurrenceIdentity::root_plot(site.host),
         };
-        (site.host, owner)
+        let active = site.capture.as_ref().map(|capture| capture.active_panel);
+        (site.host, owner, active)
     });
     let mut capture = installation.and_then(|site| site.capture);
     let parent = capture.as_ref().map(|c| c.parent);
@@ -2920,7 +2921,7 @@ fn prepare_standalone_authored_layer(
     let mut group = None;
     let mut members = MemberOverrides::default();
     let mut layer = layer;
-    if let Some((host, _)) = &installed {
+    if let Some((host, _, _)) = &installed {
         if !host.payload.element_overrides.is_empty() {
             (patched, group) = apply_authored_layer_overrides(
                 layer,
@@ -3006,7 +3007,7 @@ fn prepare_standalone_authored_layer(
             }
             let frame = &selected_frame;
             let mut ops = Vec::new();
-            if let Some((host, owner)) = &installed {
+            if let Some((host, owner, active)) = &installed {
                 if let Some((opacity, blend, isolation)) = group {
                     ops.push(DrawOp::BeginGroup {
                         opacity,
@@ -3016,7 +3017,13 @@ fn prepare_standalone_authored_layer(
                 }
                 placement::emit(
                     host,
-                    owner,
+                    ElementScope {
+                        root: &owner.root,
+                        ancestors: &owner.ancestors,
+                        placement: &owner.placement,
+                        declaring_panel: &owner.declaring_panel,
+                        active_panel: active.unwrap_or(&owner.declaring_panel),
+                    },
                     layer,
                     frame,
                     panel_clip,

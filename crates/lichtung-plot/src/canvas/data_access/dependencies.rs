@@ -83,7 +83,8 @@ impl Canvas {
             .placements
             .plots()
             .flatten()
-            .flat_map(crate::builder::PlotDescription::floating_components_spec);
+            .flat_map(crate::builder::PlotDescription::floating_components_spec)
+            .map(|float| &float.placement);
         for placement in canvas.chain(floats) {
             crate::operation::check()?;
             if placement.empty_scientific_panel() {
@@ -153,7 +154,7 @@ impl Canvas {
             ResolvedPanel::Element(tree, _) => return tree.resolve(reference).map(|_| ()),
             ResolvedPanel::Empty => return Err(ops::stale_ref_error(reference)),
         };
-        let (host, _) = ops::read_host(resolved.plot, reference);
+        let (host, _) = ops::read_host(resolved.plot, reference)?;
         if let Some(tree) = ops::local::LocalTree::component(
             host,
             &self.placements.root_id,

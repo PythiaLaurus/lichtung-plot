@@ -4725,8 +4725,17 @@ replayed without callbacks during freeze or publication.
 
 A complete `Placement` with an `at` or `boxed` target attaches through
 `Plot::component(placement)?` or a readback `PlotComponentRef` and floats over
-the single plot's actual plot area without adding a rail or changing scientific
-domains. Floating components do not reserve layout space. Moving an effective
+the actual plot area without adding a rail or changing scientific domains.
+On a row-faceted Plot use `component_with(placement, target)?` with the same
+explicit occupied-panel targets as outside rails, without side or gap.
+The original floating ordinal counts all placements before selection.
+A targeted component view retains that selection on reattachment.
+Moving a declaration moves its selection with it. `ElementQuery` with
+an occupied panel returns only the matching occurrences; unscoped queries
+list each declaration once. Use `.declaration()` before modifying one
+or selecting a member to edit across its occurrences.
+
+Floating components do not reserve layout space. Moving an effective
 legend releases its previous automatic space before the plot area is solved.
 Local elements (including responsive groups),
 `Text`/`TextPanel`, fixed assets and other natively placeable sources reuse
@@ -4739,8 +4748,11 @@ panel paths independently, including nested equal names, repeated mounts of
 one cloned Plot and inset children. Implicit projection requests and
 `PanelPath::root()` select the host itself. A self-contained bound layer makes
 no implicit projection request. Explicit local targets and `projection_from` suppliers
-resolve relative to its containing occurrence; a supplier does not change the
-host clip or train its axes. A `RectRef::panel` may refer to an editable
+resolve relative to its containing occurrence. In a row partition, a path
+starting with a facet selects that sibling under the same Plot, including
+any further inset steps. Names and grid addresses start at the containing
+Canvas. A supplier does not change the host clip or train its axes.
+A `RectRef::panel` may refer to an editable
 placement whose final frame becomes known later. Its frame is resolved before
 the floating content is prepared, without changing either item's paint order.
 Removing or replacing a free panel still referenced by a surviving Plot's
@@ -4827,8 +4839,8 @@ Floating components paint over plot content in declaration
 order with the host panel clip and pick occlusion, without callbacks on freeze
 or publication. A non-empty paint boundary, any
 reserved-slot reference in an `at` or `boxed` target, explicit component side
-option, unsupported `ElementRef` shorthand, faceted or multi-panel
-Matrix/Marginal target rejects before mutating the Plot. Portable recipe
+option, unsupported `ElementRef` shorthand, missing facet selection or
+multi-panel Matrix/Marginal target rejects before mutating the Plot. Portable recipe
 capture rejects floating components explicitly. Nested Plot/Canvas/inset and
 added-layer ownership releases through one explicit stack without per-panel
 entries or fresh identities for ordinary non-nested drops, and recursive

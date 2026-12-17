@@ -197,7 +197,7 @@ impl PlotDescription {
             if !path.is_root()
                 && !matches!(
                     path.steps(),
-                    [PanelStep::Inset(_), ..] | [PanelStep::Facet(_), PanelStep::Inset(_), ..]
+                    [PanelStep::Inset(_) | PanelStep::Facet(_), ..]
                 )
             {
                 return Ok(None);

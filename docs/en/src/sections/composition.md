@@ -22,6 +22,12 @@ To draw gridlines on B at A’s tick positions, use
 `plot.component_with(GridLines::major(&Axis::from_panel(PanelPath::root().facet("A"), AxisRef::X)), ViewTarget::facet("B"))?`.
 The other panels keep their grids. A grid attached without a target applies to every occupied panel.
 
+To float a label over B without reserving space, use
+`plot.component_with(Placement::at(Text::new("detail"), (12., 8.))?, ViewTarget::facet("B"))?`.
+The offset starts at the top left of B’s plotting area. With `ViewTarget::Each`,
+each plot area supplies its own origin and projection. To edit a shared
+component, call `.declaration()` on the reference from either panel.
+
 To add a detail view on B, use
 `plot.inset_with(&detail, rect, InsetOptions::default().facet("B"))?`.
 The rectangle starts at the top left of B’s plotting area. Use

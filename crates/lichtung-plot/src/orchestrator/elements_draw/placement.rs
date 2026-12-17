@@ -36,6 +36,9 @@ pub(crate) enum StandaloneOutput {
 pub(crate) struct PanelCapture<'a> {
     pub(crate) host: &'a PlotDescription,
     pub(crate) owner: OccurrenceIdentity,
+    // A Plot component belongs to the declaration but paints in one
+    // concrete panel. A direct Canvas placement has the same path for both.
+    pub(crate) active_panel: &'a crate::layout::PanelPath,
     pub(crate) parent: &'a OperationContext,
     pub(crate) target: NativeTarget<'a>,
     pub(crate) backend: &'a mut dyn Backend,
@@ -79,7 +82,7 @@ impl PanelCapture<'_> {
 )]
 pub(super) fn emit(
     source: &PlotDescription,
-    o: &OccurrenceIdentity,
+    pick: ElementScope<'_>,
     layer: &AuthoredLayer,
     frame: &FrameContext<'_>,
     clip: PixelRect,
@@ -87,19 +90,12 @@ pub(super) fn emit(
     operation: &OperationContext,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
-    let panel = &o.declaring_panel;
-    let pick = ElementScope {
-        root: &o.root,
-        ancestors: &o.ancestors,
-        placement: &o.placement,
-        declaring_panel: panel,
-        active_panel: panel,
-    };
+    let panel = pick.active_panel;
     let owner = label_ops::Scope {
         root: pick.root,
         ancestors: pick.ancestors,
         placement: pick.placement,
-        declaring_panel: panel,
+        declaring_panel: pick.declaring_panel,
     };
     let partitions = NativePartitions::prepare(source, None)?;
     let carriers = path_text::NativeLayers::new(source, None, panel, request.theme)?;

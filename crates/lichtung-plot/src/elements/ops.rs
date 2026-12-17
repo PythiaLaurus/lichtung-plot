@@ -1456,8 +1456,12 @@ pub(crate) fn resolve_ref(
         .steps()
         .strip_prefix(declaring_panel.steps())
         .ok_or_else(|| stale_ref_error(reference))?;
-    desc.check_panel(rel_steps)
-        .map_err(|_| stale_ref_error(reference))?;
+    // An installed component's occurrence was resolved against its enclosing
+    // Plot by read_host. The private training host has no facet partition.
+    if desc.component_birth().is_none() {
+        desc.check_panel(rel_steps)
+            .map_err(|_| stale_ref_error(reference))?;
+    }
 
     // Only the training host routes a panel reference to an internal entry.
     // Never interpret a public LayerSlot as a layout address (or vice versa).
@@ -1775,13 +1779,28 @@ pub(crate) fn resolve_ref(
 pub(crate) fn read_host<'a>(
     desc: &'a PlotDescription,
     reference: &ElementRef,
-) -> (&'a PlotDescription, Option<usize>) {
+) -> Result<(&'a PlotDescription, Option<usize>)> {
     match reference
         .component_root()
         .and_then(|id| desc.scientific_component(id))
     {
-        Some((order, host)) => (host, Some(order)),
-        None => (desc, None),
+        Some((order, host)) => {
+            if reference.is_occurrence_restricted() {
+                let declaring = reference.declaring_panel();
+                let panel = reference.panel();
+                let steps = panel
+                    .steps()
+                    .strip_prefix(declaring.steps())
+                    .ok_or_else(|| stale_ref_error(reference))?;
+                if !desc.component_at_panel(desc.component_order_spec()[order], panel, declaring)
+                    || desc.check_panel(steps).is_err()
+                {
+                    return Err(stale_ref_error(reference));
+                }
+            }
+            Ok((host, Some(order)))
+        }
+        None => Ok((desc, None)),
     }
 }
 
@@ -1802,7 +1821,7 @@ pub(crate) fn query_elements(
                     .into(),
             ));
         }
-        let (desc, _) = read_host(desc, parent);
+        let (desc, _) = read_host(desc, parent)?;
         if let Some(tree) =
             local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, parent)?
         {
@@ -1960,8 +1979,14 @@ pub(crate) fn query_elements(
         };
         for &entry in desc.component_order_spec() {
             crate::operation::check()?;
+            if !desc.component_at_panel(entry, panel, declaring_panel) {
+                continue;
+            }
             if let crate::builder::description::ComponentOrder::Placement(index) = entry {
-                if let Some(host) = desc.floating_components_spec()[index].scientific_host() {
+                if let Some(host) = desc.floating_components_spec()[index]
+                    .placement
+                    .scientific_host()
+                {
                     for (reference, name) in
                         root_layer_refs(host, root, ancestors, placement, declaring_panel, panel)
                     {
@@ -1976,9 +2001,6 @@ pub(crate) fn query_elements(
                     }
                     continue;
                 }
-            }
-            if !desc.rail_at_panel(entry, panel, declaring_panel) {
-                continue;
             }
             let Some(source) = desc.component_source(entry) else {
                 continue;
@@ -3025,7 +3047,7 @@ pub(crate) fn element_info(
     declaring_panel: &PanelPath,
     reference: &ElementRef,
 ) -> Result<ElementInfo> {
-    let (desc, component_order) = read_host(desc, reference);
+    let (desc, component_order) = read_host(desc, reference)?;
     if let Some(tree) =
         local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
     {
@@ -3706,7 +3728,7 @@ pub(crate) fn element_properties(
     declaring_panel: &PanelPath,
     reference: &ElementRef,
 ) -> Result<ElementProperties> {
-    let (desc, _) = read_host(desc, reference);
+    let (desc, _) = read_host(desc, reference)?;
     if let Some(tree) =
         local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
     {
@@ -4210,7 +4232,7 @@ pub(crate) fn read_element(
                 .into(),
         ));
     }
-    let (desc, _) = read_host(desc, reference);
+    let (desc, _) = read_host(desc, reference)?;
     if let Some(tree) =
         local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, reference)?
     {
@@ -7111,7 +7133,7 @@ pub(crate) fn validate_move_anchor(
             "move_elements() anchor must be a declaration-level reference".into(),
         ));
     }
-    let (desc, _) = read_host(desc, anchor);
+    let (desc, _) = read_host(desc, anchor)?;
     if let Some(tree) =
         local::LocalTree::component(desc, root, ancestors, placement, declaring_panel, anchor)?
     {

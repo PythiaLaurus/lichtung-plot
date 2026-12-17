@@ -13,14 +13,9 @@ use crate::spec::{
 
 impl PlotDescription {
     pub(crate) fn validate_floating_host(&self) -> Result<(), Error> {
-        if self.has_facets() {
+        if !self.has_facets() && !self.is_single_scientific_area() {
             return Err(Error::Data(
-                "Plot floating placement components are not yet supported on faceted plots".into(),
-            ));
-        }
-        if !self.is_single_scientific_area() {
-            return Err(Error::Data(
-                "Plot floating placement components require a single-panel plot".into(),
+                "Plot floating placements require a scientific area, not Matrix or Marginal".into(),
             ));
         }
         Ok(())
@@ -330,8 +325,13 @@ impl PlotDescription {
                         self.validate_component_target(target.declaration(), "GridLines")?;
                     }
                 }
-                ComponentOrder::Placement(_) => {}
-                _ => self.validate_destination(self.rail_target(entry), "Plot component rail")?,
+                ComponentOrder::Placement(_) => self.validate_destination(
+                    self.component_target(entry),
+                    "Plot floating placement",
+                )?,
+                _ => {
+                    self.validate_destination(self.component_target(entry), "Plot component rail")?;
+                }
             }
         }
         if !self.floating_components_spec().is_empty() {
