@@ -17,7 +17,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 use super::{
     bindings::{BindingObject, Bindings, Selection},
     codec::{field, invalid, Codec},
-    collection::{repeat_indices, Rectangle},
+    collection::Rectangle,
     keys::{selector_pending, selector_record, selector_shape, SELECTOR_FIELDS},
     readers,
     source::{item_value, BindingSource, Source},
@@ -732,21 +732,12 @@ impl<'a> Resolver<'a> {
             .check_rows(len)
     }
 
-    fn project_rows<T: CapturedValue>(
-        &self,
-        reference: &DataReference,
-        values: T,
-        source: fn(&T) -> &DataSourceInfo,
-        gather: fn(&T, &[usize]) -> Result<T>,
-    ) -> Result<T> {
+    fn project_rows<T: CapturedValue>(&self, reference: &DataReference, values: T) -> Result<T> {
         if reference.scope != Some(ValueScope::Rows) {
             return Ok(values);
         }
         let copies = self.copies(values.len())?;
-        let expanded = gather(&values, &repeat_indices(values.len(), copies)?)?;
-        Ok(expanded
-            .retain(source(&values).clone(), copies, None)?
-            .row_scoped())
+        values.repeat_rows(copies)
     }
 
     pub(crate) fn numeric(&mut self, reference: &DataReference) -> Result<NumericValues> {
@@ -759,12 +750,7 @@ impl<'a> Resolver<'a> {
             );
         }
         let values = self.vector(reference, |column, name, _| column.numeric_values(name))?;
-        self.project_rows(
-            reference,
-            values,
-            NumericValues::get_source,
-            NumericValues::select,
-        )
+        self.project_rows(reference, values)
     }
 
     pub(crate) fn category(&mut self, reference: &DataReference) -> Result<CategoryValues> {
@@ -778,12 +764,7 @@ impl<'a> Resolver<'a> {
             );
         }
         let values = self.vector(reference, super::bindings::Column::category_values)?;
-        self.project_rows(
-            reference,
-            values,
-            CategoryValues::get_source,
-            CategoryValues::select,
-        )
+        self.project_rows(reference, values)
     }
 
     pub(crate) fn text_values(
@@ -817,12 +798,7 @@ impl<'a> Resolver<'a> {
             self.inputs.panel_only,
             super::bindings::Column::key_category,
         )?;
-        self.project_rows(
-            reference,
-            values,
-            CategoryValues::get_source,
-            CategoryValues::select,
-        )
+        self.project_rows(reference, values)
     }
 
     pub(crate) fn supplied_column_keys(
@@ -893,12 +869,7 @@ impl<'a> Resolver<'a> {
             );
         }
         let values = self.vector(reference, |column, name, _| column.boolean_values(name))?;
-        self.project_rows(
-            reference,
-            values,
-            BooleanValues::get_source,
-            BooleanValues::select,
-        )
+        self.project_rows(reference, values)
     }
 
     pub(super) fn integer(
@@ -917,19 +888,7 @@ impl<'a> Resolver<'a> {
             .or_else(|| selection.name())
             .unwrap_or_else(|| column.name());
         let values = column.integer_values(name)?.with_source(info)?;
-        self.project_rows(
-            reference,
-            values,
-            crate::data::IntegerValues::get_source,
-            |v, slots| {
-                crate::data::IntegerValues::nullable(
-                    v.name(),
-                    slots
-                        .iter()
-                        .map(|&i| v.get(i).expect("validated row").cloned()),
-                )
-            },
-        )
+        self.project_rows(reference, values)
     }
 
     pub(crate) fn source_rows(&mut self, reference: &DataReference) -> Result<SourceRows> {

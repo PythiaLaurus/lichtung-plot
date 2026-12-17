@@ -450,11 +450,3 @@ impl CategoryRequest {
         }
     }
 }
-
-pub(super) fn repeat_indices(len: usize, copies: usize) -> Result<Vec<usize>> {
-    crate::data::source::collect_source(
-        (0..len)
-            .flat_map(|row| std::iter::repeat_n(row, copies))
-            .map(Ok),
-    )
-}

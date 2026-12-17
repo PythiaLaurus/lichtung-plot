@@ -198,7 +198,7 @@ pub(super) fn capture(
         slots.push((req, Slot::Attached(slot)));
     }
     let projected = compact(draw, columns.len(), &slots).map_err(crate::native_error)?;
-    let repeat = super::copies(super::wide_source(parent));
+    let repeat = super::copies(parent.and_then(PanelInputs::wide_source));
     let mut inputs =
         PanelInputs::observations(parent.map_or_else(|| source.shape().0, PanelInputs::len));
     for column in columns {

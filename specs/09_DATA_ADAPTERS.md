@@ -538,6 +538,15 @@ generic faceting.
 
 ### Panel Draw Attached Fields
 
+For an existing wide row split, Python `plot.map_facets(draw)` and later
+draws on the resulting `Faceted` repeat ordinary selected or direct fields
+by source row in the original expansion order. `Wide.cells(vector)` supplies
+one value per expanded slot, as do already captured native vectors.
+`Wide.columns()` provides the original column identities as categories.
+To change the unique observation IDs, supply `source_rows(Wide.cells(ids))`
+using a flat cell vector or the exact selected rectangle; equal products
+with different dimensions are not interchangeable.
+
 Python `facet_map(data, *, row=..., column=..., draw=...)` resolves one
 variable per side or explicit `layout.FacetVars.nested(first, second, ...)`.
 `data.PanelDraw.function(f, numeric=..., category=..., boolean=..., id=...)`

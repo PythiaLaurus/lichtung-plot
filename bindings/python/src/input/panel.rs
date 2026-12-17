@@ -97,18 +97,8 @@ pub(crate) fn fields(
     Ok((staged, inputs))
 }
 
-// Only an actual primary collection declares this relation. A coincident
-// length, number of groups or current table width is not a cell domain.
-fn wide_source(parent: Option<&PanelInputs>) -> Option<&DataSourceInfo> {
-    parent?.field_sources().find_map(|(info, _)| {
-        (info.generation() == Some(lichtung_plot::data::BindingGeneration::WideExpansion))
-            .then_some(info)
-    })
-}
-
 fn wide_arg<'py>(value: &Bound<'py, PyAny>) -> PyResult<Option<(String, Bound<'py, PyAny>)>> {
-    let wide = value.py().import("lichtung_plot.data")?.getattr("Wide")?;
-    if value.is_instance(&wide)? {
+    if super::instance(value, "lichtung_plot.data", "Wide")? {
         Ok(Some((
             value.getattr("_mode")?.extract()?,
             value.getattr("_value")?,
@@ -124,14 +114,14 @@ pub(crate) fn source_rows(
     parent: Option<&PanelInputs>,
 ) -> PyResult<(InputRoots, SourceRows)> {
     let mut staged = base.stage(value.py())?;
-    let wide = wide_source(parent);
+    let wide = parent.and_then(PanelInputs::wide_source);
     let scope = if wide.is_some() {
         wide_arg(value)?
     } else {
         None
     };
     let value = match &scope {
-        Some((mode, cells)) if wide.is_some() && mode == "cells" => cells,
+        Some((mode, cells)) if mode == "cells" => cells,
         Some(_) => {
             return Err(PyTypeError::new_err(
                 "use Wide.cells(ids) on a wide panel split",
@@ -139,6 +129,9 @@ pub(crate) fn source_rows(
         }
         None => value,
     };
+    if wide.is_none() {
+        reject_direct_1d(value, "source_rows", false)?;
+    }
     let ids = binding::capture_rows(&mut staged, value, &mut Vec::new(), |origin| {
         match (
             origin.selected_shape(),
@@ -278,7 +271,7 @@ fn capture_fields(
             None => Ok(PanelInputs::new()),
         };
     }
-    let wide = wide_source(parent);
+    let wide = parent.and_then(PanelInputs::wide_source);
     let mut inputs = parent.map_or_else(
         || source.map_or_else(PanelInputs::new, |s| PanelInputs::observations(s.shape().0)),
         |p| PanelInputs::observations(p.len()),

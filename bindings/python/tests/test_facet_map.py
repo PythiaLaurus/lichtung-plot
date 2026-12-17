@@ -211,3 +211,28 @@ def test_existing_split_keeps_axis_snapshots_when_selecting_an_extra_field():
     mapped = parent.map_facets(draw).get_panel(north)
     assert tuple(mapped.data(DataRole.X)) == (0., 7.)
     assert tuple(mapped.data(DataRole.Y)) == (2., 8.)
+
+
+def test_wide_split_separates_row_fields_from_unique_cell_ids():
+    from lichtung_plot.data import Wide
+
+    code = 2**53 + 3
+    table = pd.DataFrame(dict(t=[1., 3., 5.], a=[2., 4., 6.], b=[7., 9., 11.],
+                              label=pd.array([code, None, code], dtype="UInt64")))
+    split = lp.scatter(table, x="t", y=lp.cols["a", "b"]).facet_column(Wide.columns())
+    seen = {}
+
+    def draw(panel):
+        seen[panel.path] = panel.id("label")
+        return lp.scatter(x=panel.x, y=panel.y)
+
+    mapped = split.map_facets(PanelDraw.function(draw, id={"label": "label"}))
+    b = PanelPath.root().facet("b")
+    labels = seen[b]
+    assert tuple(labels) == (code, None, code)
+    assert (labels.row_slot(2), labels.source_slot(2)) == (5, 2)
+    with pytest.raises(lp.DataError, match="cell shape"):
+        mapped.source_rows(Wide.cells([[11, 12, 13], [14, 15, 16]]))
+    assert seen[b] is labels
+    mapped.source_rows(Wide.cells([[11, 12], [13, 14], [15, 16]]))
+    assert mapped.get_panel(b).data(DataRole.Y).source_rows == (12, 14, 16)
