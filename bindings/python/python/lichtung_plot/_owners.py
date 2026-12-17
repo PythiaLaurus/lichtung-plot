@@ -150,7 +150,7 @@ def _is_set(value: object) -> bool:
     return value is not _UNSET
 
 if TYPE_CHECKING:
-    from .composition import _AxisInput, _CompositionInput, _ProjectionFrom
+    from .composition import _AxisInput, _CompositionInput, _ProjectionFrom, _Source
     from typing import Any
     from .text import TextSyntax
 
@@ -811,15 +811,68 @@ class Plot(_Handle):
     def component(
         self: _P,
         item: (
-            GridLines | Axis | Ticks | Element | Text | TextPanel | Legend | LegendGroup
-            | LegendEntry | LegendSymbol | Path2D | Polygon | MultiPolygon | Geometry2D
-            | ImageAsset | Output | Composite | DrawnElement | PlotComponent
+            Placement | GridLines | Axis | Ticks | Element | Text | TextPanel | Legend
+            | LegendGroup | LegendEntry | LegendSymbol | Path2D | Polygon | MultiPolygon
+            | Geometry2D | ImageAsset | Output | Composite | DrawnElement | PlotComponent
         ),
         *,
         side: AxisSide | None = None,
         gap: float | None = None,
+        at: _Point | None = None,
+        box: _Box | None = None,
+        anchor: _AnchorInput | None = None,
+        width: float | None = None,
+        height: float | None = None,
+        fit: ObjectFit | None = None,
+        position: PositionInput | None = None,
+        projection_from: _ProjectionFrom | None = None,
+        x_axis: _AxisInput | None = None,
+        y_axis: _AxisInput | None = None,
+        image_rendering: ImageRendering | None = None,
+        boundary: BoundaryRef | None = None,
     ) -> _P:
-        """Attach GridLines, independent or borrowed Axis and Ticks, Element, geometry, fixed media, Text, TextPanel or authored Legend rail components and return the same plot."""
+        """Attach rail components or float a Placement, at= or box= item over this plot.
+
+        Rail components use side= and gap=. A complete composition.Placement
+        is reattached exactly with no other options. at= and box= construct one
+        real Placement with the shared placement options and are mutually
+        exclusive with side= and gap=.
+        """
+        placement_options = (
+            anchor, width, height, fit, position, projection_from, x_axis, y_axis,
+            image_rendering, boundary,
+        )
+        if isinstance(item, Placement):
+            if (side is not None or gap is not None or at is not None or box is not None
+                    or any(value is not None for value in placement_options)):
+                raise TypeError(
+                    "a Placement already specifies its placement; no other options are accepted"
+                )
+            self._owner.component(item)
+            return self
+        if at is not None or box is not None:
+            if side is not None or gap is not None:
+                raise TypeError("Plot floating placement is mutually exclusive with side= and gap=")
+            if at is not None and box is not None:
+                raise TypeError("Plot floating placement accepts only one of at= or box=")
+            self._owner.component(Placement(
+                cast("_Source", item),
+                at=at,
+                box=box,
+                width=width,
+                height=height,
+                fit=fit,
+                position=position,
+                anchor=anchor,
+                boundary=boundary,
+                projection_from=projection_from,
+                x_axis=x_axis,
+                y_axis=y_axis,
+                image_rendering=image_rendering,
+            ))
+            return self
+        if any(value is not None for value in placement_options):
+            raise TypeError("Plot placement options require at= or box=")
         self._owner.component(item, side=side, gap=gap)
         return self
 

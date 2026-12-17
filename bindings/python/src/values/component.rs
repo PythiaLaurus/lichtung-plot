@@ -1,7 +1,7 @@
 //! Borrowed readback views for Plot GridLines, rails and text/guide components.
 
 use lichtung_plot as core;
-use lichtung_plot::composition::{Composite, ImageAsset};
+use lichtung_plot::composition::{Composite, ImageAsset, Placement};
 use lichtung_plot::coordinates::{Axis, AxisSide, GridLines, Ticks};
 use lichtung_plot::elements::DrawnElement;
 use lichtung_plot::guides::{Legend, LegendEntry, LegendGroup, LegendSymbol};
@@ -19,8 +19,8 @@ use super::text_owners::PyTextPanel;
 use super::{PyLegend, PyLegendEntry, PyLegendGroup, PyLegendSymbol, PyText};
 use crate::callbacks::{self, CallbackRoots};
 use crate::output::PyOutput;
-use crate::owner::composition::PyComposite;
-use crate::owner::ComponentRoots;
+use crate::owner::composition::{PyComposite, PyPlacement};
+use crate::owner::{ComponentRoots, PlacementRoots};
 
 /// Exact fixed media declaration stored by one Plot component snapshot.
 ///
@@ -56,6 +56,10 @@ pub(crate) enum ComponentSnapshot {
         native: Box<Element>,
         roots: CallbackRoots,
         options: Option<ComponentOptions>,
+    },
+    Placement {
+        native: Box<Placement>,
+        roots: PlacementRoots,
     },
     Fixed {
         source: FixedMedia,
@@ -256,6 +260,15 @@ impl ComponentSnapshot {
                     options: Some(view_options(view)?),
                 })
             }
+            ComponentRoots::Placement(roots) => {
+                let Some(native) = view.get_placement() else {
+                    return Err(component_mismatch());
+                };
+                Ok(Self::Placement {
+                    native: Box::new(native.clone()),
+                    roots: roots.clone_refs(py)?,
+                })
+            }
             ComponentRoots::Fixed(roots) => {
                 let source = if let Some(asset) = view.get_image_asset() {
                     FixedMedia::Image(asset.clone())
@@ -368,6 +381,22 @@ impl ComponentSnapshot {
                 roots,
                 options,
             } => rail_attachment(*native, ComponentRoots::Element(roots), options, rail),
+            Self::Placement { native, roots } => {
+                let component = PlotComponent::try_from(*native).map_err(crate::native_error)?;
+                let options = rail
+                    .is_explicit()
+                    .then(|| {
+                        ComponentOptions::side(rail.side.unwrap_or(AxisSide::Right))
+                            .gap(rail.gap.unwrap_or(0.0))
+                            .map_err(crate::native_error)
+                    })
+                    .transpose()?;
+                Ok(ComponentAttachment {
+                    component,
+                    roots: ComponentRoots::Placement(roots),
+                    options,
+                })
+            }
             Self::Fixed {
                 source,
                 roots,
@@ -445,6 +474,10 @@ impl PyPlotComponent {
                 roots: callbacks::clone_live_roots(py, roots)?,
                 options: *options,
             }),
+            ComponentSnapshot::Placement { native, roots } => Ok(ComponentSnapshot::Placement {
+                native: native.clone(),
+                roots: roots.clone_refs(py)?,
+            }),
             ComponentSnapshot::Fixed {
                 source,
                 roots,
@@ -504,11 +537,11 @@ impl PyPlotComponent {
 
 #[pymethods]
 impl PyPlotComponent {
-    /// Selected physical rail side, or None for a data-area GridLines item.
+    /// Selected physical rail side, or None for GridLines or a floating placement.
     #[getter]
     fn side(&self) -> PyResult<Option<&'static str>> {
         match self.kind()? {
-            ComponentSnapshot::GridLines { .. } => Ok(None),
+            ComponentSnapshot::GridLines { .. } | ComponentSnapshot::Placement { .. } => Ok(None),
             ComponentSnapshot::Axis { options, .. }
             | ComponentSnapshot::Ticks { options, .. }
             | ComponentSnapshot::Element { options, .. }
@@ -524,11 +557,11 @@ impl PyPlotComponent {
         }
     }
 
-    /// Exact CSS-pixel rail clearance; zero for a GridLines item.
+    /// Exact CSS-pixel rail clearance; zero for GridLines or a floating placement.
     #[getter]
     fn gap(&self) -> PyResult<f64> {
         match self.kind()? {
-            ComponentSnapshot::GridLines { .. } => Ok(0.0),
+            ComponentSnapshot::GridLines { .. } | ComponentSnapshot::Placement { .. } => Ok(0.0),
             ComponentSnapshot::Axis { options, .. }
             | ComponentSnapshot::Ticks { options, .. }
             | ComponentSnapshot::Element { options, .. }
@@ -644,6 +677,22 @@ impl PyPlotComponent {
         }
     }
 
+    /// Borrowed floating placement declaration snapshot, or None for other components.
+    fn get_placement(&self, py: Python<'_>) -> PyResult<Option<PyPlacement>> {
+        match self.kind()? {
+            ComponentSnapshot::Placement { native, roots } => {
+                let roots = roots.clone_refs(py)?;
+                Ok(Some(PyPlacement::from_parts(
+                    native.as_ref().clone(),
+                    roots.roots,
+                    roots.projection_roots,
+                    roots.supplier_projection_roots,
+                )))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Borrowed bare text declaration snapshot, or None for other components.
     fn get_text(&self) -> PyResult<Option<PyText>> {
         match self.kind()? {
@@ -729,6 +778,13 @@ impl PyPlotComponent {
             ) => {
                 for root in roots {
                     visit.call(root)?;
+                }
+            }
+            Some(ComponentSnapshot::Placement { roots, .. }) => {
+                for group in roots.groups() {
+                    for root in group {
+                        visit.call(root)?;
+                    }
                 }
             }
             Some(ComponentSnapshot::Legend { roots, .. }) => {

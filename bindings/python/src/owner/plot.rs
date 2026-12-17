@@ -12,7 +12,8 @@ use pyo3::types::{PyList, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
-    native_snapshot, policy, CallbackSlot, ComponentRoots, NativePlot, PlotRoots, RootCapture,
+    native_snapshot, policy, CallbackSlot, ComponentRoots, NativePlot, PlacementRoots, PlotRoots,
+    RootCapture,
 };
 use crate::callbacks::{self, CallbackRoots};
 use crate::input::{
@@ -21,7 +22,7 @@ use crate::input::{
     ResultScopeArgs, ResultSourceArgs, ResultTargetArgs,
 };
 use crate::output::PyOutput;
-use crate::owner::composition::PyComposite;
+use crate::owner::composition::{PyComposite, PyPlacement};
 use crate::values::component::{ComponentSnapshot, FixedMedia, PyPlotComponent};
 use crate::values::composition::PyImageAsset;
 use crate::values::elements::{extract_geometry_snapshot, PyElement};
@@ -404,6 +405,15 @@ fn component_snapshot(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<Compo
             options: Some(options),
         });
     }
+    if let Ok(placement) = item.extract::<PyRef<'_, PyPlacement>>() {
+        let (native, roots, projection_roots, supplier_projection_roots) =
+            placement.snapshot_canvas(py)?;
+        drop(placement);
+        return Ok(ComponentSnapshot::Placement {
+            native: Box::new(native),
+            roots: PlacementRoots::new(roots, projection_roots, supplier_projection_roots),
+        });
+    }
     if let Ok(component) = item.extract::<PyRef<'_, PyPlotComponent>>() {
         let snapshot = component.snapshot(py)?;
         drop(component);
@@ -486,7 +496,7 @@ fn component_snapshot(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<Compo
         });
     }
     Err(PyTypeError::new_err(
-        "Plot.component expects a coordinates.GridLines, coordinates.Axis, coordinates.Ticks, Element, Path2D, Polygon, MultiPolygon, Geometry2D, composition.ImageAsset, Output, composition.Composite, elements.DrawnElement, Text, TextPanel, guides.Legend, LegendGroup, LegendEntry, LegendSymbol, or layout.PlotComponent",
+        "Plot.component expects a coordinates.GridLines, coordinates.Axis, coordinates.Ticks, Element, Path2D, Polygon, MultiPolygon, Geometry2D, composition.ImageAsset, Output, composition.Composite, elements.DrawnElement, Text, TextPanel, guides.Legend, LegendGroup, LegendEntry, LegendSymbol, composition.Placement, or layout.PlotComponent",
     ))
 }
 

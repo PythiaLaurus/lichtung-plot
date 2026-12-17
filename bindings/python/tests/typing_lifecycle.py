@@ -250,6 +250,18 @@ def axis_panel_contract(
     side: AxisSide = "right"
     rail = Element.rect(0.0, 0.0, 12.0, 8.0)
     assert_type(chart.component(rail, side=side, gap=4.0), Scatter)
+    point = PlacePoint.project((0.5, 0.5))
+    assert_type(chart.component(rail, at=point, anchor="center", width=24.0, height=12.0), Scatter)
+    assert_type(chart.component(rail, box=(0.0, 0.0, 12.0, 8.0), fit="contain", position="center"), Scatter)
+    assert_type(
+        chart.component(
+            rail, box=(0.0, 0.0, 12.0, 8.0),
+            projection_from=(frozen_output, PanelPath.root()),
+            x_axis="x", y_axis=AxisRef.y(),
+        ), Scatter
+    )
+    assert_type(chart.component(fixed_image, box=(0.0, 0.0, 12.0, 8.0), image_rendering="auto"), Scatter)
+    assert_type(chart.component(Placement(rail, box=(0.0, 0.0, 12.0, 8.0))), Scatter)
     components = chart.get_components()
     assert_type(components, tuple[PlotComponent, ...])
     item = components[0]
@@ -263,6 +275,7 @@ def axis_panel_contract(
     assert_type(item.get_axis(), Axis | None)
     assert_type(item.get_ticks(), Ticks | None)
     assert_type(item.get_grid_lines(), GridLines | None)
+    assert_type(item.get_placement(), Placement | None)
     assert_type(item.get_text(), Text | None)
     assert_type(item.get_text_panel(), TextPanel | None)
     assert_type(item.get_legend(), Legend | None)

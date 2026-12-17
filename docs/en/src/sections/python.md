@@ -222,31 +222,46 @@ rails require an explicit `side` of `"bottom"`, `"left"`, `"top"` or
 `"right"` and accept an exact finite nonnegative CSS-pixel `gap` (default
 zero); explicit options follow native `ComponentOptions` semantics, GridLines
 reject `side` or `gap`, and unsupported elements, targets, routed legends or
-fixed media validation report native errors. Attachment snapshots the
-declaration and real callback roots through native
-`Plot::component` / `component_with`, including custom `layout.ComponentLayout`,
-authored guide callbacks and fixed Output/Composite projection callbacks,
-without a Python shadow layout; a failed attachment leaves existing components
-and roots unchanged. `plot.get_components()` reads ordered `layout.PlotComponent`
-snapshot views with read-only `side` and `gap` plus `get_axis()`,
-`get_ticks()`, `get_element()`, `get_image_asset()`, `get_output()`,
+fixed media validation report native errors. Python also floats placement
+components through `plot.component(item, *, at=... | box=..., anchor=...,
+width=..., height=..., fit=..., position=..., projection_from=..., x_axis=...,
+y_axis=..., image_rendering=..., boundary=...)` or
+`plot.component(Placement(...))`. The `at`/`box` form constructs one real
+`composition.Placement` and calls the native placement path; `at`/`box` are
+mutually exclusive with each other and with `side`/`gap`, and a complete
+`Placement` accepts no extra placement options. Native validation rejects
+reserved-slot targets, non-empty boundaries, `ElementRef` shorthand, faceted,
+Matrix or Marginal hosts and unsupported declarations with its existing errors.
+Placement declaration, content-projection and effective external projection
+supplier roots are retained separately across owners, copies, readback views,
+`get_placement()` snapshots and reattachment, while GC traverses and clears
+them and failed attachment stays atomic. Attachment snapshots declarations and
+real callback roots through native `Plot::component` / `component_with`,
+including custom `layout.ComponentLayout`, authored guide callbacks and fixed
+Output/Composite projection callbacks, without a Python shadow layout; a failed
+attachment leaves existing components and roots unchanged.
+`plot.get_components()` reads ordered `layout.PlotComponent` snapshot views
+with read-only `side` and `gap` plus `get_axis()`, `get_ticks()`,
+`get_element()`, `get_placement()`, `get_image_asset()`, `get_output()`,
 `get_composite()`, `get_drawn_element()`, `get_text()`, `get_text_panel()`,
 `get_legend()`, `get_legend_group()`, `get_legend_entry()`,
 `get_legend_symbol()` and `get_grid_lines()`; `get_axis()` and `get_ticks()`
-return only the matching selected declaration snapshot. Passing a
-view back to `plot.component(view)` reattaches it with its rail side/gap and
-GridLines breaks preserved; overriding only `side` or `gap` keeps the other
-carried option, and giving both overrides both. `plot.get_grid_lines()` still
-returns only gridline declarations in order. Fixed Output/Composite readback
-keeps only the selected declaration's projection roots and remains reusable
-after the source is released, including its actual projection callbacks, while
-host-rendered frozen outputs retain only their own effective projection roots.
-Rendered text/guide rails report `LayoutRole.COMPONENT_RAIL` and their own
-`PanelPath`, which resolves their exact `TextTarget` slots in the same operation.
-Callback roots stay alive through Plot/Canvas owners, copies, readback views and
-snapshots, selected views retain only their own roots, release with GC, and
-preserve native re-entrancy and original Python exception behavior. Floating
-components are not part of this Python API yet.
+return only the matching selected declaration snapshot, and `get_placement()`
+returns the isolated floating `Placement` snapshot or `None`. Passing a
+view back to `plot.component(view)` reattaches it with its rail side/gap,
+GridLines breaks and floating placement declaration preserved; overriding only
+`side` or `gap` keeps the other carried rail option, and giving both overrides
+both. `plot.get_grid_lines()` still returns only gridline declarations in
+order. Fixed Output/Composite readback keeps only the selected declaration's
+projection roots and remains reusable after the source is released, including
+its actual projection callbacks, while host-rendered frozen outputs retain only
+their own effective projection roots. Rendered text/guide rails report
+`LayoutRole.COMPONENT_RAIL` and their own `PanelPath`, which resolves their
+exact `TextTarget` slots in the same operation. Callback roots stay alive
+through Plot/Canvas owners, copies, readback views and snapshots, selected views
+retain only their own roots, release with GC, and preserve native re-entrancy
+and original Python exception behavior. Portable recipe capture rejects
+floating components.
 
 ```python
 from lichtung_plot import Element, scatter
