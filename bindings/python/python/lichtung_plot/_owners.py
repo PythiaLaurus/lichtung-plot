@@ -1708,6 +1708,27 @@ class _Facet(_Handle):
         self._owner.facet_scales(scales)
         return self
 
+    def facet_order(
+        self: _H, *,
+        rows: Iterable[_FacetLevel] | None = None,
+        columns: Iterable[_FacetLevel] | None = None,
+    ) -> _H:
+        self._owner.facet_order(rows=rows, columns=columns)
+        return self
+
+    def theme_in(
+        self: _H, theme: Theme | None, *,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+    ) -> _H:
+        self._owner.theme_in(theme, facet=facet, target=target)
+        return self
+
+    def get_theme_in(self, path: PanelPath) -> Theme | None:
+        if not isinstance(path, PanelPath):
+            raise TypeError("get_theme_in() expects a PanelPath")
+        return self._owner.get_theme_in(path)
+
     def facet_row_text_layout(self: _H, layout: TextLayout) -> _H:
         self._owner.facet_row_text_layout(layout)
         return self
@@ -4051,15 +4072,15 @@ class Canvas:
 
     @overload
     def panel(
-        self, row: int, column: int, plot: Plot | Canvas | _NativePanelInput, *,
+        self, row: int, column: int, plot: Plot | Canvas | Faceted | _NativePanelInput, *,
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,
     ) -> Canvas: ...
 
     @overload
-    def panel(self, row: str, column: Plot | Canvas | _NativePanelInput, *, overwrite: bool = False) -> Canvas: ...
+    def panel(self, row: str, column: Plot | Canvas | Faceted | _NativePanelInput, *, overwrite: bool = False) -> Canvas: ...
 
     @overload
-    def panel(self, row: str, *, plot: Plot | Canvas | _NativePanelInput, overwrite: bool = False) -> Canvas: ...
+    def panel(self, row: str, *, plot: Plot | Canvas | Faceted | _NativePanelInput, overwrite: bool = False) -> Canvas: ...
 
     @overload
     def panel(
@@ -4097,7 +4118,7 @@ class Canvas:
 
     @overload
     def panel(
-        self, item: Plot | Canvas | _NativePanelInput, /, *, rect: _RectInput, name: str | None = None,
+        self, item: Plot | Canvas | Faceted | _NativePanelInput, /, *, rect: _RectInput, name: str | None = None,
     ) -> Canvas: ...
 
     @overload
@@ -4139,11 +4160,11 @@ class Canvas:
     def panel(
         self,
         row: (
-            int | str | Placement | Plot | Canvas | _NativePanelInput | _ImageInput
+            int | str | Placement | Plot | Canvas | Faceted | _NativePanelInput | _ImageInput
             | _native.ElementRef | None
         ),
-        column: int | Plot | Canvas | _NativePanelInput | _ImageInput | None = None,
-        plot: Plot | Canvas | _NativePanelInput | _ImageInput | None = None,
+        column: int | Plot | Canvas | Faceted | _NativePanelInput | _ImageInput | None = None,
+        plot: Plot | Canvas | Faceted | _NativePanelInput | _ImageInput | None = None,
         *,
         title: TextInput = cast(TextInput, _UNSET),
         body: TextInput = cast(TextInput, _UNSET),
@@ -4248,6 +4269,10 @@ class Canvas:
                 if image_options:
                     raise TypeError("fixed-image options require image or frozen output content")
                 self._owner.panel_free_canvas(row._owner, rect, name_value)
+            elif isinstance(row, Faceted):
+                if image_options:
+                    raise TypeError("fixed-image options require image or frozen output content")
+                self._owner.panel_free_faceted(row._owner, rect, name_value)
             elif isinstance(row, _NativePanelInput):
                 if image_options:
                     raise TypeError("fixed-image options require image or frozen output content")
@@ -4301,6 +4326,14 @@ class Canvas:
             if image_options:
                 raise TypeError("fixed-image options require image or frozen output content")
             self._owner.panel_canvas(
+                target, plot._owner,
+                row_span=row_span_value, column_span=column_span_value,
+                overwrite=overwrite_value,
+            )
+        elif isinstance(plot, Faceted):
+            if image_options:
+                raise TypeError("fixed-image options require image or frozen output content")
+            self._owner.panel_faceted(
                 target, plot._owner,
                 row_span=row_span_value, column_span=column_span_value,
                 overwrite=overwrite_value,
@@ -4390,7 +4423,7 @@ class Canvas:
     def replace_free_panel(
         self,
         path: PanelPath | str,
-        item: Plot | Canvas | _NativePanelInput | _ImageInput | _native.ElementRef | Placement,
+        item: Plot | Canvas | Faceted | _NativePanelInput | _ImageInput | _native.ElementRef | Placement,
         /,
     ) -> Canvas:
         """Replace one free panel's content or complete placement, preserving path and name."""
@@ -4400,6 +4433,8 @@ class Canvas:
             self._owner.replace_free_panel_plot(path, item._owner)
         elif isinstance(item, Canvas):
             self._owner.replace_free_panel_canvas(path, item._owner)
+        elif isinstance(item, Faceted):
+            self._owner.replace_free_panel_faceted(path, item._owner)
         elif isinstance(item, _NativePanelInput) or isinstance(item, _native.ElementRef):
             self._owner.replace_free_panel_native_content(path, item)
         else:
@@ -4956,6 +4991,14 @@ class Faceted:
         self._owner.facet_scales(scales)
         return self
 
+    def facet_order(
+        self, *,
+        rows: Iterable[_FacetLevel] | None = None,
+        columns: Iterable[_FacetLevel] | None = None,
+    ) -> Faceted:
+        self._owner.facet_order(rows=rows, columns=columns)
+        return self
+
     def get_panel(self, path: PanelPath) -> Plot:
         if not isinstance(path, PanelPath):
             raise TypeError("get_panel() expects a PanelPath")
@@ -4968,6 +5011,26 @@ class Faceted:
             raise TypeError("replace_panel() expects a Plot instance")
         self._owner.replace_panel(path, plot._owner)
         return self
+
+    def compose(
+        self, asset: _CompositionInput, *,
+        slot: _Slot | None = None, box: _Box | None = None, at: _Point | None = None,
+        fit: ObjectFit | None = None, position: PositionInput | None = None,
+        anchor: _AnchorInput | None = None, width: float | None = None,
+        height: float | None = None, boundary: BoundaryRef | None = None,
+        projection_from: _ProjectionFrom | None = None,
+        x_axis: _AxisInput | None = None, y_axis: _AxisInput | None = None,
+        image_rendering: ImageRendering | None = None, expand_canvas: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> Composite:
+        """Freeze this base once and compose independently prepared items."""
+        return _compose(
+            self, asset, slot=slot, box=box, at=at, fit=fit, position=position,
+            anchor=anchor, width=width, height=height, boundary=boundary,
+            projection_from=projection_from, x_axis=x_axis, y_axis=y_axis,
+            image_rendering=image_rendering,
+            expand_canvas=expand_canvas, cancel=cancel,
+        )
 
     def get_recipe(
         self, *, scope: Literal["full"] = "full",

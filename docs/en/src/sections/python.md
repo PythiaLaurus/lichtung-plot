@@ -154,17 +154,38 @@ and conversion exceptions propagate unchanged.
 
 `Faceted` supports `copy`, `size`, `theme`/`default_theme` with paired getters,
 `theme_in(theme, facet=... | target=...)`, `facet_scales("fixed" | "free_x" |
-"free_y" | "free")`, `preflight`, `layout_report`, `render`,
-`render_for_picking`, `render_with_results`, the standard file/bytes/stream/pixel
-publication methods, and Full `get_recipe`/`recipe`. `get_panel(PanelPath)`
-returns the latest independent exact-family Plot with its own callbacks and
-dual themes; `replace_panel(path, plot)` replaces only that original key,
-returns the same `Faceted`, and keeps old snapshots and callback roots isolated.
-Full recipes keep acquisition order and `Recipe.build` returns a `Faceted`
-through the native `RecipeFigure::Faceted` route. Shared scale conflicts are
-checked at preparation; choosing `free_y` before retrying shares only the
-compatible axes. Guides, annotations, `axis_in`, ordering and Canvas/element
-access are deferred to the next slice.
+"free_y" | "free")`, `facet_order(*, rows=None, columns=None)`, `preflight`,
+`layout_report`, `render`, `render_for_picking`, `render_with_results`, the
+standard file/bytes/stream/pixel publication methods, `compose`, and Full
+`get_recipe`/`recipe`. `facet_order` takes complete permutations of original
+keys for each axis, applies both sides atomically, and leaves the receiver
+unchanged on invalid keys or reentrant edits; scale changes preserve order and
+panel themes. `get_panel(PanelPath)` returns the latest independent exact-family
+Plot with its own callbacks and dual themes; `replace_panel(path, plot)` replaces
+only that original key, returns the same `Faceted`, and keeps old snapshots and
+callback roots isolated. Full recipes keep acquisition order and `Recipe.build`
+returns a `Faceted` through the native `RecipeFigure::Faceted` route. Shared
+scale conflicts are checked at preparation; choosing `free_y` before retrying
+shares only the compatible axes.
+
+`Canvas.grid` and `Canvas.free` accept a `Faceted` as a native panel,
+including nested Canvas mounts and repeated mounts of the same root. Mounts own
+snapshots of each panel's callback and GC roots without retaining the source
+Plot or table. `CompositionPlan(faceted, ...)`, `compose(faceted, ...)` and
+`faceted.compose(...)` use the Faceted root as the native base, retain its
+callback roots, and round-trip through the native composition recipe with
+`Recipe.build`/`Recipe.composition`. Faceted is not a typed `Placement` asset;
+embedded mounted or placement recipes that are unsupported report the core
+embedded-recipe error.
+
+On a row-faceted Plot, `theme_in(theme, facet=... | target=...)` and
+`get_theme_in(path)` call the native panel-theme slots directly. Only explicit
+slots are stored: the root's own theme/default and inherited effective theme do
+not become panel slots, and `target="all"` writes explicit slots for every
+occupied cell. `theme_in` accepts `None` to clear a slot, validates all targets
+atomically, and preserves the receiver on failure or stale reentry. Faceted
+whole-root elements and `data_roles`, `axis_in`, guides, text annotations,
+`facet_space` and `facet_empty` remain for the next slices.
 
 `Element.group(children).layout(layout)` attaches a responsive component layout
 to a standalone local `Canvas` group (in a grid, split or free panel) or to a

@@ -15,7 +15,7 @@ use pyo3::{
     PyTraverseError, PyVisit,
 };
 
-use super::{native_snapshot, NativePlot, PlotRoots, PyPlotOwner};
+use super::{native_snapshot, NativePlot, PlotRoots, PyPlotOwner, RootCapture};
 use crate::{
     callbacks::{self, CallbackRoots},
     input,
@@ -177,7 +177,7 @@ impl PyFacetedOwner {
             .unbind())
     }
 
-    fn current_native(&self) -> PyResult<Arc<Faceted>> {
+    pub(super) fn current_native(&self) -> PyResult<Arc<Faceted>> {
         native_snapshot(self.native.as_ref())
     }
 
@@ -224,6 +224,46 @@ impl PyFacetedOwner {
 
     pub(super) fn snapshot(&self, py: Python<'_>) -> PyResult<(Arc<Faceted>, CallbackRoots)> {
         Ok((self.current_native()?, self.all_pins(py)?))
+    }
+
+    pub(super) fn snapshot_embed(&self, py: Python<'_>) -> PyResult<(Arc<Faceted>, RootCapture)> {
+        let native = self.current_native()?;
+        let mut capture = RootCapture::plain(Vec::new(), Vec::new());
+        for (panel, entry) in &self.panels {
+            let child = entry.roots.capture_for_canvas(py)?;
+            capture
+                .scoped
+                .try_reserve(child.scoped.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            for (relative, slot, roots) in child.scoped {
+                capture
+                    .scoped
+                    .push((panel.prefixed(&relative), slot, roots));
+            }
+        }
+        Ok((native, capture))
+    }
+
+    pub(super) fn snapshot_split(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(Arc<Faceted>, CallbackRoots, CallbackRoots)> {
+        let native = self.current_native()?;
+        let mut non_projection = Vec::new();
+        let mut projection = Vec::new();
+        for entry in self.panels.values() {
+            let pins = entry.roots.non_projection_pins(py)?;
+            non_projection
+                .try_reserve(pins.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            non_projection.extend(pins);
+            let pins = entry.roots.projection_pins(py)?;
+            projection
+                .try_reserve(pins.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            projection.extend(pins);
+        }
+        Ok((native, non_projection, projection))
     }
 
     fn with_snapshot<T: Send>(
@@ -465,6 +505,37 @@ impl PyFacetedOwner {
                 _ => return Err(PyValueError::new_err("invalid facet scales")),
             };
             native.facet_scales(scales).map_err(crate::native_error)
+        })
+    }
+
+    #[pyo3(signature = (*, rows = None, columns = None))]
+    fn facet_order(
+        slf: &Bound<'_, Self>,
+        rows: Option<&Bound<'_, PyAny>>,
+        columns: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        if rows.is_none() && columns.is_none() {
+            return Ok(());
+        }
+        Self::update(slf, |native| {
+            let rows = rows
+                .map(values::data::access::parse_facet_order)
+                .transpose()?;
+            let columns = columns
+                .map(values::data::access::parse_facet_order)
+                .transpose()?;
+            let mut native = native;
+            if let Some(keys) = &rows {
+                native = native
+                    .row_order(keys.iter().cloned())
+                    .map_err(crate::native_error)?;
+            }
+            if let Some(keys) = &columns {
+                native = native
+                    .column_order(keys.iter().cloned())
+                    .map_err(crate::native_error)?;
+            }
+            Ok(native)
         })
     }
 
