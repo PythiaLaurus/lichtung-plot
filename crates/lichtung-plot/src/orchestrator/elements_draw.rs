@@ -407,7 +407,7 @@ impl AuthoredElementsSnapshot {
             let effective_layer = fitted.as_ref().unwrap_or(layer);
             let emit_res = if capturing_drawn || capturing_picks {
                 emit_authored_layer_captured(
-                    ElementMount::Scientific(LayerSlot::Added(entry.slot)),
+                    source.layer_mount(LayerSlot::Added(entry.slot)),
                     effective_layer,
                     Some(&layer_scales),
                     &layer_frame,
@@ -3133,7 +3133,7 @@ fn emit_authored_layer_captured(
         emit_element_captured(
             mount,
             &layer.id,
-            if matches!(mount, ElementMount::Scientific(_)) {
+            if layer_scales.is_some_and(|s| !s.source.has_element_root()) {
                 std::slice::from_ref(&el_idx)
             } else {
                 &[]
@@ -3207,9 +3207,8 @@ fn record_authored_layer_drawn(
     ops: &[DrawOp],
     drawn_entries: Vec<crate::elements::drawn::DrawnEntry>,
 ) -> Result<()> {
-    // Local panels use the layer only for transform and clip emission.
-    // Their root is already the first actual Element in drawn_entries.
-    let ElementMount::Scientific(slot) = mount else {
+    // A bare Element owns the first entry, even when it needed training.
+    let Some(scales) = layer_scales.filter(|s| !s.source.has_element_root()) else {
         if let Ok(mut guard) = op.drawn_collector.lock() {
             for entry in drawn_entries {
                 guard.push(entry);
@@ -3246,12 +3245,11 @@ fn record_authored_layer_drawn(
         ancestors,
         placement_id,
         &layer.id,
-        slot,
+        mount,
         panel_path,
         decl_panel,
     )
     .with_domain_revision(Some(layer.id.clone()));
-    let scales = layer_scales.expect("scientific layer capture has a source");
     let layer_ref = layer_ref.with_authored_layer(scales.source, Some(layer));
     if let Ok(mut guard) = op.drawn_collector.lock() {
         guard.push(crate::elements::drawn::DrawnEntry::indexed(
@@ -3281,10 +3279,7 @@ fn captured_reference(
     scales: Option<&AuthoredLayerScaleContext<'_>>,
 ) -> crate::elements::ElementRef {
     match scales {
-        Some(scales) => context
-            .element(mount, Some(parent), el)
-            .with_domain_revision(Some(layer.id.clone()))
-            .with_authored_leaf(scales.source, layer, el),
+        Some(scales) => context.authored_element(scales.source, mount, layer, parent, el),
         None => context.element(mount, (parent != &layer.id).then_some(parent), el),
     }
 }

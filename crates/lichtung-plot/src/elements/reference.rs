@@ -112,6 +112,42 @@ pub(crate) enum ElementMount {
     Component,
 }
 
+/// The sole public declaration prepared by a Canvas training host.
+/// A normal Plot (including an explicitly supplied Drawing) has no such root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PanelRoot {
+    Layer,
+    Element,
+}
+
+impl PlotDescription {
+    pub(crate) fn layer_mount(&self, slot: LayerSlot) -> ElementMount {
+        match self.panel_root {
+            None => ElementMount::Scientific(slot),
+            Some(_) => ElementMount::Panel,
+        }
+    }
+
+    pub(crate) fn has_element_root(&self) -> bool {
+        self.panel_root == Some(PanelRoot::Element)
+    }
+}
+
+impl From<LayerSlot> for ElementMount {
+    fn from(slot: LayerSlot) -> Self {
+        Self::Scientific(slot)
+    }
+}
+
+impl ElementMount {
+    pub(crate) const fn layer_slot(self) -> Option<LayerSlot> {
+        match self {
+            Self::Scientific(slot) => Some(slot),
+            Self::Panel | Self::Component => None,
+        }
+    }
+}
+
 /// Borrowed occurrence shared by declaration queries and same-pass capture.
 #[derive(Clone, Copy)]
 pub(crate) struct ElementScope<'a> {
@@ -130,6 +166,20 @@ impl ElementScope<'_> {
         el: &super::Element,
     ) -> ElementRef {
         self.declaration(mount, parent, &el.id, el.role(), None, None)
+    }
+
+    pub(crate) fn authored_element(
+        self,
+        desc: &PlotDescription,
+        mount: ElementMount,
+        layer: &super::AuthoredLayer,
+        parent: &InstanceId,
+        element: &super::Element,
+    ) -> ElementRef {
+        let parent = (!desc.has_element_root() || parent != &layer.id).then_some(parent);
+        self.element(mount, parent, element)
+            .with_domain_revision(Some(layer.id.clone()))
+            .with_authored_leaf(desc, layer, element)
     }
 
     fn declaration(
@@ -224,7 +274,7 @@ impl ElementRef {
         ancestors: &AncestorChain,
         placement: &InstanceId,
         instance: &InstanceId,
-        slot: LayerSlot,
+        mount: impl Into<ElementMount>,
         panel: &PanelPath,
         declaring_panel: &PanelPath,
     ) -> Self {
@@ -235,14 +285,7 @@ impl ElementRef {
             declaring_panel,
             active_panel: panel,
         }
-        .declaration(
-            ElementMount::Scientific(slot),
-            None,
-            instance,
-            ElementRole::Layer,
-            None,
-            None,
-        )
+        .declaration(mount.into(), None, instance, ElementRole::Layer, None, None)
     }
 
     #[expect(
@@ -255,7 +298,7 @@ impl ElementRef {
         placement: &InstanceId,
         parent: &InstanceId,
         instance: &InstanceId,
-        slot: LayerSlot,
+        mount: impl Into<ElementMount>,
         role: ElementRole,
         side: Option<ElementSide>,
         panel: &PanelPath,
@@ -270,7 +313,7 @@ impl ElementRef {
             active_panel: panel,
         }
         .declaration(
-            ElementMount::Scientific(slot),
+            mount.into(),
             Some(parent),
             instance,
             role,
@@ -422,10 +465,7 @@ impl ElementRef {
     /// Owning scientific layer slot, absent for layout roots and their descendants.
     #[must_use]
     pub const fn layer_slot(&self) -> Option<LayerSlot> {
-        match self.mount {
-            ElementMount::Scientific(slot) => Some(slot),
-            ElementMount::Panel | ElementMount::Component => None,
-        }
+        self.mount.layer_slot()
     }
 
     pub(crate) const fn attachment(&self) -> ElementAttachment {

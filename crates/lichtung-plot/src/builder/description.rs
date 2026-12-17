@@ -1360,6 +1360,7 @@ pub(crate) struct PlotGridLines {
 
 #[derive(Clone)]
 pub(crate) struct PlotDescription {
+    pub(crate) panel_root: Option<crate::elements::PanelRoot>,
     pub(crate) identity: crate::data::InstanceId,
     pub(crate) kind: PlotKind,
     pub(super) root_size: crate::layout::RootRequest,
@@ -1552,6 +1553,21 @@ impl SharedPayload {
 }
 
 impl PlotDescription {
+    /// Retain the standalone layer's projection without adopting the
+    /// source Plot's visible axes, tick callbacks, or layout components.
+    pub(crate) fn inherit_panel_projection(&mut self, source: &Self) {
+        let host = self.payload_mut();
+        host.coordinates.clone_from(&source.payload.coordinates);
+        host.aspect = source.payload.aspect;
+        for (axis, original) in host.axes.iter_mut().zip(&source.payload.axes) {
+            axis.window = original.window;
+            axis.temporal_window.clone_from(&original.temporal_window);
+            axis.scale.clone_from(&original.scale);
+            axis.reversed = original.reversed;
+            axis.breaks.clone_from(&original.breaks);
+        }
+    }
+
     pub(crate) fn into_payload(self) -> Arc<SharedPayload> {
         self.payload
     }
@@ -1567,6 +1583,7 @@ impl PlotDescription {
     pub(super) fn new(input: PlotInput, kind: PlotKind) -> Self {
         Self {
             identity: crate::data::InstanceId::new(),
+            panel_root: None,
             kind,
             root_size: crate::layout::RootRequest::Natural,
             title: crate::Text::UNSET,

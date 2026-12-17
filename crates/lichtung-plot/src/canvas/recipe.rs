@@ -755,6 +755,13 @@ impl Canvas {
                 return Err(unsupported_nested_canvas(&panel_path));
             }
             if let placement::Payload::Plot(plot) = payload {
+                if let Some(root) = plot.panel_root {
+                    if layout || self.placements.content_origin(index).is_none() {
+                        return Err(invalid(format!(
+                            "{panel_path}: direct Canvas {root:?} panels cannot be exported in a portable recipe"
+                        )));
+                    }
+                }
                 plot.validate_recipe_components(&panel_path)?;
             }
             let mut panel = capture_slot(&slot);

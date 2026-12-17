@@ -61,6 +61,9 @@ pub(crate) fn declares_projection(
         if present == [true, true] {
             break;
         }
+        if entry.as_scientific().is_some_and(|sci| sci.visible) {
+            return Ok(true);
+        }
         if let crate::builder::AddedLayerContent::Authored(layer) = &entry.content {
             let (mut x, mut y) = (None, None);
             layer.data_bounds(&mut x, &mut y);
