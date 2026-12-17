@@ -1933,8 +1933,8 @@ fn capture_element(
     match &el.kind {
         ElementKind::Guide { guide } => {
             // Never turn an unexportable facet selector into a broadcast.
-            if let Some(key) = guide.get_facet() {
-                crate::recipe::capture::portable_key(key).map_err(|e| e.with_prefix(path))?;
+            if let Some(cell) = guide.get_facet() {
+                cell.check_portable().map_err(|e| e.with_prefix(path))?;
             }
             t.insert("kind", Value::from("guide"));
             t.insert("guide", guide.encode());

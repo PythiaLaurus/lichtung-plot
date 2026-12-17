@@ -2337,6 +2337,44 @@ fn guide_ranges_visibility_and_facet_keys_survive_reuse() -> lichtung_plot::Resu
 }
 
 #[test]
+fn guide_remount_distinguishes_one_tuple_from_a_grid_pair() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        data::{KeyValues, RawKeyValues},
+        elements::{ElementQuery, GuideSpec},
+        layout::{FacetCell, FacetSpec},
+    };
+    let pair = ("N", "all");
+    let base = Plot::scatter(
+        NumericValues::new("x", [0., 1.]),
+        NumericValues::new("y", [0., 1.]),
+    );
+    let sites = CategoryValues::new("site", ["a", "a"])?.with_key_values(KeyValues::Raw(
+        RawKeyValues::new("site", [pair.into(), pair.into()])?,
+    ))?;
+    let line = GuideSpec::horizontal(0.5);
+    let single = base
+        .clone()
+        .facet(FacetSpec::column(sites))
+        .guide(line.clone().facet(FacetCell::single(pair)));
+    let grid = base
+        .facet(FacetSpec::grid(
+            CategoryValues::new("row", ["N"; 2])?,
+            CategoryValues::new("col", ["all"; 2])?,
+        )?)
+        .guide(line.facet(pair));
+    for (source, receiver) in [(&single, &grid), (&grid, &single)] {
+        let root = &source.elements(ElementQuery::root())?[1];
+        let leaf = source.element_ref(ElementQuery::children(root))?;
+        let remounted = receiver.clone().add(source.read_element(&leaf)?)?;
+        assert!(matches!(
+            remounted.render(),
+            Err(lichtung_plot::Error::Data(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn guide_uses_selected_axis_and_skips_perpendicular_callbacks() -> lichtung_plot::Result<()> {
     use lichtung_plot::{
         coordinates::{AxisRef, AxisSide, SecondaryAxis, UnitTransform},

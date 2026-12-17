@@ -238,7 +238,7 @@ A mounted guide declaration in an Added single-element layer retains that
 GuideSpec exactly through readback and re-adding. Readback/properties expose its
 explicit fields; edits update the native guide fields without freezing omitted
 receiver paint. The receiver's axes and theme supply projection and missing
-paint, while explicit overrides, range policy and the original raw facet key
+paint, while explicit overrides, range policy and the original `FacetCell` address
 stay with the declaration. Guide layers carry no scientific observation rows;
 guide picks report no source rows or member keys.
 

@@ -7,6 +7,7 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 use crate::{
     data::{EstimateStatus, EstimateStatusBinding},
     elements::{BarPointLayer, GuideGeometry, GuideSpec, PointLayer, SignificanceMarkStyle},
+    layout::FacetCell,
     plots::{HistogramComposite, HistogramKde, InteractionStyle},
     recipe::{
         capture::Capture,
@@ -619,14 +620,17 @@ const GUIDE_FIELDS: &[grammar::Field] = &[
         false,
         |_| serde_json::json!({ "type": "string", "enum": ["exclude", "include"] }),
     ),
-    grammar::optional::<crate::data::RawKey>("facet"),
+    grammar::optional::<FacetCell>("facet"),
     grammar::custom("target", false, |_| serde_json::json!({ "const": "all" })),
 ];
 
 impl Codec for GuideSpec {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::with(
-            grammar::record(ctx, GUIDE_FIELDS),
+            grammar::with(
+                grammar::record(ctx, GUIDE_FIELDS),
+                grammar::at_most_one(&["facet", "target"]),
+            ),
             grammar::exclusive(&[
                 "horizontal",
                 "vertical",
@@ -704,10 +708,8 @@ impl Codec for GuideSpec {
         if self.get_range_effect() == crate::elements::GuideRangeEffect::Include {
             fields.insert("range_effect", "include".into());
         }
-        if let Some(key) = self.get_facet() {
-            if let Ok(encoded) = crate::recipe::capture::portable_key(key) {
-                fields.insert("facet", encoded);
-            }
+        if let Some(cell) = self.get_facet() {
+            fields.insert("facet", cell.encode());
         } else if self.is_target_all() {
             fields.insert("target", "all".into());
         }
@@ -828,8 +830,7 @@ impl Codec for GuideSpec {
             return Err(invalid("guide cannot specify both facet and target"));
         }
         if let Some(facet_item) = fields.get("facet") {
-            let key: crate::data::RawKey = Codec::decode(facet_item, None)?;
-            value = value.facet(key);
+            value = value.facet(FacetCell::decode(facet_item, None)?);
         } else if let Some(target_item) = fields.get("target") {
             if target_item.as_str() != Some("all") {
                 return Err(invalid("guide target must be 'all'"));

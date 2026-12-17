@@ -8344,6 +8344,40 @@
       "additionalProperties": false,
       "allOf": [
         {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "facet"
+                  ]
+                },
+                {
+                  "required": [
+                    "target"
+                  ]
+                }
+              ]
+            },
+            {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "facet"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "target"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
           "oneOf": [
             {
               "required": [
@@ -8386,7 +8420,7 @@
           "$ref": "#/$defs/Color"
         },
         "facet": {
-          "$ref": "#/$defs/RawKey"
+          "$ref": "#/$defs/FacetCell"
         },
         "fill": {
           "$ref": "#/$defs/Color"

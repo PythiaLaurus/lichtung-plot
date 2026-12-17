@@ -334,8 +334,11 @@ wholly invisible guides produce no marks. Nonfinite coordinates, undefined log
 coordinates and degenerate authored segments remain data errors. Each guide is
 an authored `Element` (`ReferenceLine` or `ReferenceBand`) in an Added
 single-element layer. It retains its `GuideSpec` geometry, optional paint/alpha/
-range policy and original raw facet key; it creates no observation, source row
+range policy and original `FacetCell` address; it creates no observation, source row
 or member key, and picking reports none. Readback preserves this declaration.
+The [facet address](05_LAYOUT_SYSTEM.md#facet-addresses) is fixed at authorship:
+a crossed pair and a single tuple never substitute for each other on remount.
+`facet="all"` addresses a literal key; `target="all"` requests broadcast.
 Reattaching or placing it resolves geometry and omitted paint against the
 receiving axes and theme, rejects incompatible axes, and freezes that receiver's
 projected ink for extraction. Default layer order paints bands before lines

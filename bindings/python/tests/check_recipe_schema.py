@@ -523,7 +523,7 @@ axes.x.time_generation = {kind="calendar", unit="day", format={kind="concise"}}
         ("guide-conflicting-facet-and-target",
          NAMED + LINE
          + '[[plot.guides]]\nhorizontal = 3.0\nfacet = "A"\ntarget = "all"\n',
-         True, False, False),
+         False, False, False),
         ("secondary-axes-and-triangulated-coords",
          NAMED + '\n[plot]\nkind = "scatter"\ninput.xy = {binding="data", x="day", y="rain_mm"}\n'
          + '[[plot.secondary_axes]]\nside = "top"\nkind = "converted"\n'

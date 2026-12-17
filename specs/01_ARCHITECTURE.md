@@ -168,7 +168,7 @@ primary scientific layer while enabling direct authored layers and editing.
   follow declaration order, independent of added slots or moved paint order.
 - Scientific reference lines and bands are authored guide declarations in
   Added single-element layers retaining their original `GuideSpec` geometry,
-  optional paints, range policy and raw facet key. Readback and re-adding keep
+  optional paints, range policy and `FacetCell` address. Readback and re-adding keep
   that declaration; the receiver's axes and theme supply projection and omitted
   paint without creating observations or source rows. Bands paint before lines
   after primary marks; `move_elements` changes actual layer paint order while
