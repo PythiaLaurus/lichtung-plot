@@ -72,6 +72,17 @@ no plot area, scientific projection, borrowed axis, domain, span weight,
 sample preparation, statistics or zero-count observation. Changing back to
 `Drop` invalidates explicit targets there; report the stale declaration.
 
+To explain a retained cross, target `PlotTextAnnotation::at` explicitly
+by original `FacetCell` or local `PanelPath`. `TextPosition::axes(x, y)`
+is the pair of finite panel fractions measured from the lower left. Resolve
+it against the retained rectangle without consulting an axis. Data or figure
+coordinates, corner syntax and data-dependent directions are invalid there.
+An explicit list may also name occupied cells; resolve each once. Broadcast
+`Each` still visits only occupied cells. Use the local panel theme, normal
+text fitting and collision policy, declaration ordinal, mounted pick owner
+and frozen text metrics for each note. Its text has no source rows or data
+position.
+
 Fixed and free axes are trained by this partition on the selected rows of
 one source. A Canvas level with such a direct child cannot request
 `CanvasLegendPolicy::Shared` or `CanvasCategoryLabels::FirstColumnPerRow`.

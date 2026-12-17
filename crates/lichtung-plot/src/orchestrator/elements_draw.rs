@@ -7,6 +7,7 @@
 //! arrowhead generation, and canonical vector emission for authored `Layer`
 //! and `Element` declarations (`01` / `03` / `03a` / `04` / `27bk` / `27cb`).
 
+pub(crate) mod empty_notes;
 mod guide;
 pub(crate) mod panel_annotation;
 mod path_text;
@@ -444,7 +445,7 @@ impl AuthoredElementsSnapshot {
             let placed = if let Some(element) = annotation {
                 let index = note_index.expect("declaration is a panel note");
                 target_items.push(MeasuredAddedOp::PanelNote(index));
-                notes.select(index, layer, element, request, scope)?
+                notes.select(index, layer, element, request, scope, None)?
             } else {
                 None
             };

@@ -220,6 +220,25 @@ impl AddedLayerContent {
         el.get_guide()
     }
 
+    pub(crate) fn validate_note(
+        &self,
+        host: &PlotDescription,
+        mounted: Option<&crate::layout::FacetCell>,
+    ) -> crate::Result<()> {
+        if let Self::Authored(layer) = self {
+            if let Some(element) = layer.panel_annotation() {
+                crate::spec::validate_note_target(
+                    host,
+                    self.facet_target(),
+                    mounted,
+                    element.get_at().expect("panel annotation"),
+                    element.kind.declared_text().expect("panel annotation"),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn is_panel_note(&self) -> bool {
         matches!(self, Self::Authored(layer) if layer.panel_annotation().is_some())
     }
@@ -2363,14 +2382,8 @@ impl PlotDescription {
             )?;
         }
         // Standalone placement wrappers resolve the actual supplier later.
-        if self.panel_root.is_none() && content.is_panel_note() && content.facet_target().is_some()
-        {
-            crate::elements::overlay::validate_annotation_target(
-                self,
-                content.facet_target(),
-                mounted,
-                "panel annotation",
-            )?;
+        if self.panel_root.is_none() && content.facet_target().is_some() {
+            content.validate_note(self, mounted)?;
         }
         if let Some(name) = content.name() {
             if self

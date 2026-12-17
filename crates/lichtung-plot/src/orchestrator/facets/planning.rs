@@ -509,11 +509,21 @@ pub(super) fn native_parent(
     if let Some(failure) = child_miss {
         return Ok(FitOutcome::Miss(failure));
     }
-    let empty = match fit::outcome(inputs.topology.measure_empty(
-        plot,
-        &grid.cells[panels.len()..],
-        theme,
-    ))? {
+    let empty = match fit::outcome(
+        inputs.topology.measure_empty(
+            crate::orchestrator::elements_draw::empty_notes::Destination {
+                source: plot,
+                occurrence: &root
+                    .plot(&inputs.topology.shared_titles_from)?
+                    .scope
+                    .occurrence,
+                operation: &root.operation,
+                size: measurement.measurement_size.layout_dimensions()?,
+            },
+            &grid.cells[panels.len()..],
+            theme,
+        ),
+    )? {
         FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         FitOutcome::Measured(empty) => empty,
     };

@@ -183,6 +183,7 @@ fn selected_line<'a>(
 // Carrier ink and labels may occur in either order. Keep a single effective
 // layer and slot mask for each referenced native layer in this measurement:
 // copying an edited inline collection per label would be quadratic.
+#[derive(Default)]
 pub(super) struct NativeLayers<'a> {
     pub(super) views: std::collections::HashMap<crate::data::InstanceId, NativeView<'a>>,
     pub(super) gap_hosts: Vec<crate::data::InstanceId>,

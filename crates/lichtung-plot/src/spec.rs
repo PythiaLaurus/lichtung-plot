@@ -169,6 +169,53 @@ pub struct PlotTextAnnotation {
     text: crate::Text,
 }
 
+/// Only an explicitly addressed panel-relative note may use a layout-only cell.
+pub(crate) fn validate_note_target(
+    host: &crate::builder::PlotDescription,
+    target: Option<&crate::elements::ViewTarget>,
+    mounted: Option<&crate::layout::FacetCell>,
+    position: &crate::text::TextPosition,
+    text: &crate::Text,
+) -> crate::Result<()> {
+    use crate::elements::{overlay, ViewTarget};
+    const CONTEXT: &str = "panel annotation";
+    let ordinary = || overlay::validate_annotation_target(host, target, mounted, CONTEXT);
+    let Some(spec) = host
+        .facet_spec()
+        .filter(|spec| mounted.is_none() && spec.get_empty() == FacetEmpty::Keep)
+    else {
+        return ordinary();
+    };
+    let check = |cell: &crate::layout::FacetCell| {
+        if !spec.contains_panel(cell) {
+            return overlay::validate_facet_cell_exists(spec, cell, CONTEXT);
+        }
+        if (position.panel_fractions().is_none()
+            || text
+                .get_layout()
+                .and_then(crate::text::TextLayout::get_orientation)
+                .is_some_and(|orientation| orientation.get_data_direction().is_some()))
+            && !spec.contains_cell(cell)
+        {
+            return Err(crate::Error::Data(format!("panel annotation: empty facet {cell:?} has no scientific projection; use TextPosition::axes without a data direction").into()));
+        }
+        Ok(())
+    };
+    match target {
+        Some(ViewTarget::Facet(cell)) => check(cell),
+        Some(ViewTarget::Members(paths)) if !paths.is_empty() => {
+            for path in paths {
+                let [crate::layout::PanelStep::Facet(cell)] = path.steps() else {
+                    return ordinary();
+                };
+                check(cell)?;
+            }
+            Ok(())
+        }
+        _ => ordinary(),
+    }
+}
+
 impl PlotTextAnnotation {
     /// Construct one validated panel-corner annotation from plain or styled text.
     ///
@@ -220,11 +267,12 @@ impl PlotTextAnnotation {
         &self,
         host: &crate::Plot<K>,
     ) -> crate::Result<()> {
-        crate::elements::overlay::validate_annotation_target(
+        validate_note_target(
             host.description(),
             self.get_target(),
             None,
-            "panel annotation",
+            self.position(),
+            self.get_text(),
         )
     }
 

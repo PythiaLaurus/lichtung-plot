@@ -25,6 +25,9 @@ pub(super) fn observe_arranged_chrome(
     for cell in &plan.empty {
         crate::operation::check()?;
         round.observe_box(cell.rect)?;
+        if let Some(annotations) = &cell.annotations {
+            geometry.append(&annotations.geometry)?;
+        }
         for strip in &cell.strips {
             geometry.text(strip.text.placement, &strip.text.plan, None)?;
         }
@@ -120,6 +123,15 @@ pub(super) fn render_scene(
     }
     for cell in &plan.empty {
         crate::operation::check()?;
+        if let Some(annotations) = &cell.annotations {
+            with_paint(
+                backend,
+                &cell.path,
+                PaintRole::Annotation,
+                None,
+                |backend| annotations.draw_after(backend),
+            )?;
+        }
         with_paint(
             backend,
             &cell.path,

@@ -330,6 +330,24 @@ impl TextPosition {
     pub const fn new(x: TextCoordinate, y: TextCoordinate) -> Self {
         Self(Position::Coordinates(x, y))
     }
+    /// Place text at finite panel fractions, from the lower left, without a data domain.
+    pub fn axes(x: f64, y: f64) -> Result<Self> {
+        Ok(Self::new(
+            TextCoordinate::data_area_fraction(x)?,
+            TextCoordinate::data_area_fraction(y)?,
+        ))
+    }
+
+    pub(crate) fn panel_fractions(&self) -> Option<[f64; 2]> {
+        match &self.0 {
+            Position::Coordinates(
+                TextCoordinate(Coordinate::Panel(x)),
+                TextCoordinate(Coordinate::Panel(y)),
+            ) => Some([x.get(), y.get()]),
+            _ => None,
+        }
+    }
+
     /// Preserve the panel corner's ordinary inset and placement defaults.
     pub const fn corner(value: DataAreaCorner) -> Self {
         Self(Position::Corner(value))

@@ -5,6 +5,7 @@ use crate::data::source::{collect_source, copy_source_string, reserve_source};
 use crate::layout::{
     AddressRole, FacetCell, FacetEmpty, LayoutNode, LayoutRole, PanelPath, PixelRect, Rect, RectRef,
 };
+use crate::orchestrator::elements_draw::empty_notes;
 use crate::orchestrator::root::{FacetProducer, GridSlot, PreparedFacetTopology};
 use crate::text::TextRequestContext;
 use crate::theme::ResolvedTheme;
@@ -15,6 +16,7 @@ pub(crate) struct EmptyCell {
     key: FacetCell,
     pub(super) label: FacetCell,
     appearance: Option<Box<ResolvedTheme>>,
+    notes: Vec<empty_notes::Note>,
 }
 
 pub(super) struct MeasuredCell {
@@ -24,6 +26,7 @@ pub(super) struct MeasuredCell {
     pub surface: crate::Color,
     pub strips: Vec<rendering::FacetStripText>,
     pub layer: String,
+    pub annotations: Option<Box<crate::layout::interior::SelectedAnnotationPlan>>,
 }
 
 // The complete grid must fit physical addresses and the simultaneously
@@ -81,6 +84,7 @@ pub(super) fn prepare(
     let [ranks, columns] = spec.display_ranks();
     let rows = levels(row, ranks)?;
     let columns = levels(column, columns)?;
+    let mut explicit = empty_notes::Explicit::new(source)?;
     let mut occupied = producers.iter().peekable();
     for slot in 0..count {
         if slot.is_multiple_of(1024) {
@@ -97,11 +101,13 @@ pub(super) fn prepare(
             .remove(&key)
             .map(|theme| panel_appearance(source, parent, Some(theme)).map(Box::new))
             .transpose()?;
+        let notes = explicit.select(source, &key, appearance.as_deref().unwrap_or(parent))?;
         empty.push(EmptyCell {
             slot: GridSlot(slot),
             key,
             label: FacetCell::grid(copy_source_string(r_label)?, copy_source_string(c_label)?),
             appearance,
+            notes,
         });
     }
     Ok(empty)
@@ -149,6 +155,9 @@ impl PreparedFacetTopology {
             crate::operation::check()?;
             let address = self.empty_address(index)?;
             let local = TextRequestContext::new(cell.theme(self), theme.text);
+            for note in &cell.notes {
+                note.census(&address, local.theme, requirements, stage)?;
+            }
             for (part, label) in rendering::strip_sources(source, &cell.label, &local)?
                 .iter()
                 .enumerate()
@@ -173,7 +182,7 @@ impl PreparedFacetTopology {
 
     pub(super) fn measure_empty(
         &self,
-        plot: &PlotDescription,
+        destination: empty_notes::Destination<'_>,
         rects: &[PixelRect],
         theme: &TextRequestContext<'_, '_>,
     ) -> std::result::Result<Vec<MeasuredCell>, crate::layout::fit::PlanError> {
@@ -183,14 +192,30 @@ impl PreparedFacetTopology {
             crate::operation::check()?;
             let local = TextRequestContext::new(cell.theme(self), theme.text);
             let address = self.empty_address(index)?;
-            let strips = rendering::plan_facet_strip(plot, &cell.label, &address, rect, &local)?;
+            let strips = rendering::plan_facet_strip(
+                destination.source,
+                &cell.label,
+                &address,
+                rect,
+                &local,
+            )?;
+            let path = self.owner.clone().facet(cell.key.try_copy()?);
+            let annotations = destination.measure(
+                &cell.notes,
+                &cell.key,
+                &path,
+                rect,
+                &local,
+                &crate::layout::fit::FitScope::new(&address, 0),
+            )?;
             plans.push(MeasuredCell {
                 slot: cell.slot,
-                path: self.owner.clone().facet(cell.key.try_copy()?),
+                path,
                 rect,
                 surface: local.surfaces.plot_panel,
                 strips,
                 layer: format!("facet-strip-{}", cell.slot.0),
+                annotations,
             });
         }
         Ok(plans)
