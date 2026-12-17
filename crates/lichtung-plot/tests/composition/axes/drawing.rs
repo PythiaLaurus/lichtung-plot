@@ -143,6 +143,22 @@ fn drawing_undeclared_and_hidden_axes_have_distinct_component_contracts() -> Res
 }
 
 #[test]
+fn axisless_drawing_projects_into_the_body_below_its_title() -> Result<()> {
+    let drawing = Plot::drawing().x_limits(11., 17.).y_limits(-2., 6.);
+    let direct = drawing.clone().size(32, 16).render_for_picking()?;
+    assert_eq!(direct.project((11., 6.))?, Some((0., 0.)));
+    assert_eq!(direct.project((17., -2.))?, Some((32., 16.)));
+
+    let titled = drawing.title("Observations").render_for_picking()?;
+    let report = titled.output().layout_report()?;
+    let body = report.rect(&RectRef::panel(PanelPath::root()))?;
+    assert!(body.top() > 0.);
+    assert_eq!(report.rect(&RectRef::plot_area(PanelPath::root()))?, body);
+    assert_eq!(titled.project((11., 6.))?, Some((body.left(), body.top())));
+    Ok(())
+}
+
+#[test]
 fn drawing_pixel_extent_is_not_a_secondary_domain() -> Result<()> {
     use lichtung_plot::coordinates::UnitTransform;
 

@@ -660,6 +660,14 @@ pub(crate) fn plot_size(
 
     let plot = occurrence.source;
     let registered = Some(occurrence);
+    let viewport = crate::plots::drawing::axisless(plot);
+    // Keep natural outer preferences independent of the zero hard insets
+    // of a borderless Drawing. Only the root frame consumes actual padding.
+    let preferred = if crate::plots::drawing::borderless_root(occurrence) {
+        &occurrence.appearance
+    } else {
+        theme.theme
+    };
     let content_hard =
         plot.intrinsic_body_minimum(registered, intrinsic, operation, theme, None)?;
     let rails = crate::layout::rail::envelope(intrinsic.rail_set())?;
@@ -715,14 +723,14 @@ pub(crate) fn plot_size(
                 frame_min + guide_width
             };
             let total_pref = rails.left_right_pref_w + content_pref.max(rails.top_bottom_pref_w);
-            theme.root_outer_width(
+            preferred.root_outer_width(
                 total_pref.max(rails.left_right_hard_w + rails.top_bottom_hard_w),
             )?
         } else {
-            let mut width =
-                theme.root_outer_width(frame_min + if horizontal { 0.0 } else { guide_width })?;
+            let mut width = preferred
+                .root_outer_width(frame_min + if horizontal { 0.0 } else { guide_width })?;
             if horizontal {
-                width = width.max(theme.root_outer_width(guide_width)?);
+                width = width.max(preferred.root_outer_width(guide_width)?);
             }
             width
         };
@@ -733,7 +741,7 @@ pub(crate) fn plot_size(
             ),
         ) {
             if let Some(source) = source {
-                width = width.max(theme.root_outer_width(text_width(theme, source, role)?)?);
+                width = width.max(preferred.root_outer_width(text_width(theme, source, role)?)?);
             }
         }
         width
@@ -746,12 +754,12 @@ pub(crate) fn plot_size(
     let owner = ComponentAddress::root().child(crate::layout::AddressRole::PlotBody, 0)?;
     let gutters = round.assigned_axis_gutters(&owner);
     let ink = round.insets(&owner, FeedbackKind::OwnedInk);
-    let left = if gutters[0] > 0.0 {
+    let left = if viewport || gutters[0] > 0.0 {
         gutters[0]
     } else {
         initial_left
     };
-    let right = if gutters[1] > 0.0 {
+    let right = if viewport || gutters[1] > 0.0 {
         gutters[1]
     } else {
         initial_right
@@ -771,15 +779,30 @@ pub(crate) fn plot_size(
         fit::FitOutcome::Miss(failure) => return Err(failure.into_error()),
     };
     let body_width = (content_cell_width - left - right - ink[0] - ink[1]).max(content_hard.0);
-    let body_height = plot.natural_body_height(
-        registered,
-        intrinsic,
-        operation,
-        theme,
-        body_width,
-        preference.1,
-        None,
-    )?;
+    let body_height = if viewport {
+        let width = body_width.min(preferred.root_inner_width(width)?.max(content_hard.0));
+        guided_body_height(
+            plot,
+            registered,
+            intrinsic,
+            operation,
+            theme,
+            width,
+            guide.as_ref(),
+            &FitScope::root(),
+            None,
+        )?
+    } else {
+        plot.natural_body_height(
+            registered,
+            intrinsic,
+            operation,
+            theme,
+            body_width,
+            preference.1,
+            None,
+        )?
+    };
     let sources = plot.prose();
     let prose = crate::decorations::title_block::plan::RootTitleBlockPlan::content_reserves(
         theme,
@@ -793,7 +816,7 @@ pub(crate) fn plot_size(
         &FitScope::root(),
     )
     .map_err(fit::PlanError::into_error)?;
-    let bottom = if gutters[2] > 0.0 {
+    let bottom = if viewport || gutters[2] > 0.0 {
         gutters[2]
     } else {
         let exact =
@@ -818,7 +841,8 @@ pub(crate) fn plot_size(
     let content_height = body_height.max(guide_height) + bottom + gutters[3] + ink[2] + ink[3];
     let total_height =
         content_height.max(vertical_rails.left_right_pref_h) + vertical_rails.top_bottom_pref_h;
-    let height = root_dimension(theme.root_outer_height(&prose.height_with_body(total_height)?)?)?;
+    let height =
+        root_dimension(preferred.root_outer_height(&prose.height_with_body(total_height)?)?)?;
     Ok(RootSize::new(width, height))
 }
 

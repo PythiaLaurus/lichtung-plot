@@ -1750,25 +1750,34 @@ fn pixel_extent_trains_with_or_without_a_layer() -> lichtung_plot::Result<()> {
     let field =
         PixelData::rgba8(2, 2, [red, red, blue, [0; 4]].concat())?.extent(11., 17., -2., 6.)?;
     let mark = Element::image(field);
-    let frame = (10., 10., 400., 180.);
+    let frame = (10., 10., 32., 16.);
     let grid = Canvas::grid(1, 1)?
         .size(420, 200)
         .panel(0, 0, &mark)?
         .render()?;
+    assert_eq!(sample(&grid.pixels()?, 55., 145.), blue);
     let placed = Canvas::free()
         .size(420, 200)
-        .panel_placement(Placement::boxed(Layer::new([mark.clone()]), frame)?)?
+        .panel_placement((
+            "field",
+            Placement::boxed(Layer::new([mark.clone()]), frame)?,
+        ))?
         .render_for_picking()?;
     let paper = [17, 119, 65, 255];
     let copy = image(420, 200, paper).compose([Placement::boxed(mark, frame)?])?;
     let composite = copy.pixels()?;
-    assert_eq!(sample(&composite, 365., 145.), paper);
-    for pixels in [grid.pixels()?, placed.output().pixels()?, composite] {
-        assert_eq!(sample(&pixels, 55., 55.), red);
-        assert_eq!(sample(&pixels, 55., 145.), blue);
+    assert_eq!(sample(&composite, 38., 22.), paper);
+    let rect = placed
+        .output()
+        .layout_report()?
+        .rect(&RectRef::panel("field"))?;
+    let (x, y) = (rect.left(), rect.top());
+    for (pixels, left, top) in [(placed.output().pixels()?, x, y), (composite, 10., 10.)] {
+        assert_eq!(sample(&pixels, left + 2., top + 4.), red);
+        assert_eq!(sample(&pixels, left + 2., top + 12.), blue);
     }
-    assert!(!placed.hit_test((55., 145.))?.is_empty());
-    assert!(placed.hit_test((365., 145.))?.is_empty());
+    assert!(!placed.hit_test((x + 2., y + 12.))?.is_empty());
+    assert!(placed.hit_test((x + 28., y + 12.))?.is_empty());
     Ok(())
 }
 

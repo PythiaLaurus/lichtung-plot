@@ -454,10 +454,12 @@ HeaderSpacing and FacetStripSpacing. All relationships are nonnegative.
 | facet_strip.padding | facet_header em, four content edges, independent of content clearance | left/right 8/S, top/bottom 0 |
 | facet_strip.content_clearance | facet_header em, actual text occupancy separately | 8/S |
 
-Root padding applies to standalone/facet/Canvas root and embedded Plot prose under
-its own Theme. Embedded prose insets its horizontal text span; the scientific
-body retains the full cell horizontal span. Present prose constrains vertical
-body space; without prose its local span remains the whole cell.
+Root padding applies to standalone/facet/Canvas roots and embedded Plot prose
+under their own Theme. For the bare Drawing exception see
+[Root Sizing And Preferences](05_LAYOUT_SYSTEM.md#root-sizing-and-preferences).
+Embedded prose insets its horizontal text span; the scientific body retains the
+full cell horizontal span. Present prose constrains vertical body space;
+without prose its local span remains the whole cell.
 
 Insets owns the four physical edges, and GridGap owns the row and column gap
 separately. Each Length retains an exact coefficient and its em, CSS-pixel,
