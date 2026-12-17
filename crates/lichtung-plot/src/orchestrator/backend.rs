@@ -19,8 +19,8 @@ use crate::render::primitives::{
     CanonicalPlannedText, CanonicalScatter, PathKind,
 };
 
-mod guide;
 mod paint;
+mod viewport;
 
 pub(crate) struct TextReplayPlan {
     pub(crate) layout_texts: std::sync::Arc<LayoutTexts>,
@@ -146,8 +146,8 @@ impl TextReplayPlan {
                 backend.draw_canonical_bracket(&call.canonical)?;
             }
             PlannedCall::Fixed(content) => backend.draw_fixed_content(content)?,
-            PlannedCall::BeginGuideView(view) => backend.begin_guide_view(*view)?,
-            PlannedCall::Guide(calls) => Self::replay_calls(calls, backend)?,
+            PlannedCall::BeginNativeView(view) => backend.begin_native_view(*view)?,
+            PlannedCall::Viewport(calls) => Self::replay_calls(calls, backend)?,
             PlannedCall::Noop => {}
             PlannedCall::DeferredPlacement => unreachable!("deferred call in frozen plan"),
             PlannedCall::BeginCompositeGroup {
@@ -176,7 +176,7 @@ impl TextReplayPlan {
                 }
                 PlannedCall::BeginLayer(_)
                 | PlannedCall::BeginLayerWithRole(_, _)
-                | PlannedCall::BeginGuideView(_) => {
+                | PlannedCall::BeginNativeView(_) => {
                     if closed_depth == 0 {
                         backend.end_layer()?;
                     } else {
@@ -238,8 +238,8 @@ enum PlannedCall {
     PlannedBracket(PlannedBracketCall),
     Fixed(crate::composition::PlacedContent),
     DeferredPlacement,
-    Guide(Vec<PlannedCall>),
-    BeginGuideView(crate::composition::GuideViewport),
+    Viewport(Vec<PlannedCall>),
+    BeginNativeView(crate::composition::NativeViewport),
     Noop,
     BeginCompositeGroup {
         opacity: f64,
@@ -295,8 +295,8 @@ impl PlannedCall {
             Self::RoundedRect(rounded) => serializer.draw_canonical_rounded_rect(*rounded)?,
             Self::PlannedBracket(call) => serializer.draw_canonical_bracket(&call.canonical)?,
             Self::Fixed(content) => serializer.draw_fixed_content(content)?,
-            Self::BeginGuideView(view) => serializer.begin_guide_view(*view)?,
-            Self::Guide(calls) => {
+            Self::BeginNativeView(view) => serializer.begin_native_view(*view)?,
+            Self::Viewport(calls) => {
                 for call in calls {
                     crate::operation::check()?;
                     call.emit_svg(serializer)?;
@@ -360,7 +360,7 @@ fn layout_scope_kind(calls: &[PlannedCall], scope: &OpenLayoutScope) -> Result<S
 pub(super) struct TextPlanningBackend<'v, 'env, 'a, 'b> {
     height: f64,
     verifier: &'v SealedTextVerifier<'env>,
-    guide_fonts: Option<std::sync::Arc<crate::font::canonical::FrozenFontRegistry>>,
+    view_fonts: Option<std::sync::Arc<crate::font::canonical::FrozenFontRegistry>>,
     calls: Vec<PlannedCall>,
     layout_texts: LayoutTexts,
     layout_scopes: Vec<ScopeNode>,
@@ -380,7 +380,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         Self {
             height,
             verifier,
-            guide_fonts: None,
+            view_fonts: None,
             calls: Vec::new(),
             layout_texts: LayoutTexts::default(),
             layout_scopes: Vec::new(),
@@ -478,7 +478,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             plan,
             self.height,
             Some(self.final_stage),
-            self.guide_fonts.clone(),
+            self.view_fonts.clone(),
         )?;
         self.calls.push(PlannedCall::PlannedText(PlannedTextCall {
             canonical: canonical.clone(),
@@ -509,7 +509,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
                     return Err(Error::Render("unresolved deferred placement".into()))
                 }
                 PlannedCall::BeginLayer(_)
-                | PlannedCall::BeginGuideView(_)
+                | PlannedCall::BeginNativeView(_)
                 | PlannedCall::BeginLayerWithRole(_, _)
                 | PlannedCall::BeginCompositeGroup { .. }
                 | PlannedCall::BeginClip(_)
@@ -668,14 +668,14 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         *self.deferred_call(token)? = PlannedCall::Fixed(content.clone());
         Ok(())
     }
-    fn complete_guide(
+    fn complete_view(
         &mut self,
         token: usize,
-        view: crate::composition::GuideViewport,
-        verifier: &SealedTextVerifier<'_>,
+        view: crate::composition::NativeViewport,
+        verifier: Option<&SealedTextVerifier<'_>>,
         paint: &mut dyn FnMut(&mut dyn Backend) -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        self.capture_guide(token, view, verifier, paint)
+    ) -> Result<crate::composition::ClippedView, Error> {
+        self.capture_view(token, view, verifier, paint)
     }
 
     fn cancel_placement(&mut self, token: usize) -> Result<(), Error> {

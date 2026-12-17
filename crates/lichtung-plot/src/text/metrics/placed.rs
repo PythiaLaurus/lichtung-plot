@@ -20,17 +20,17 @@ impl TextMetrics {
         scene: &RenderedScene,
         offset: (f64, f64),
         scopes: &[&ScopeKind],
-        guide: Option<crate::text::target::GuideTextView>,
+        placement: Option<crate::composition::ClippedView>,
     ) -> Result<Self> {
         let text = &command.0;
         let mut metrics = Self::from_lines(&text.text, &text.text.paths)?;
         let viewport = scene.viewport()?;
-        let mut clip = match guide {
-            Some(guide) => guide.visible(viewport)?,
+        let mut clip = match placement {
+            Some(placement) => placement.visible(viewport)?,
             None => Some(viewport),
         };
         let mut rect_clip = clip;
-        let height = guide.map_or(viewport.height(), |guide| guide.view.layout_height);
+        let height = placement.map_or(viewport.height(), |placement| placement.view.layout_height);
         let fonts = command
             .retained_fonts()
             .cloned()
@@ -43,17 +43,17 @@ impl TextMetrics {
         let ink = PageInk::measure(command, fonts.as_deref(), clips, &mut paths, false)?;
         for (index, local) in metrics.lines.iter_mut().enumerate() {
             place_logical(local, &mut metrics.page_logical, text, index, offset)?;
-            if let (Some(guide), Some(points)) = (guide, &mut local.page_baseline) {
-                let (sx, sy) = guide.view.scale();
+            if let (Some(placement), Some(points)) = (placement, &mut local.page_baseline) {
+                let (sx, sy) = placement.view.scale();
                 for (x, y) in points {
-                    *x = (*x - offset.0) * sx + guide.view.object.left() + offset.0;
-                    *y = (*y - offset.1) * sy + guide.view.object.top() + offset.1;
+                    *x = (*x - offset.0) * sx + placement.view.object.left() + offset.0;
+                    *y = (*y - offset.1) * sy + placement.view.object.top() + offset.1;
                 }
             }
         }
         let shift = |r: Rect| {
-            let r = if let Some(guide) = guide {
-                guide.view.page(r)?
+            let r = if let Some(placement) = placement {
+                placement.view.page(r)?
             } else {
                 r
             };

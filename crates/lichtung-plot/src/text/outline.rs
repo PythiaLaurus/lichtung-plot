@@ -99,7 +99,7 @@ pub(crate) fn extract_outline(
     scene: &RenderedScene,
     origin: (f64, f64),
     scopes: &[&ScopeKind],
-    guide: Option<crate::text::target::GuideTextView>,
+    placement: Option<crate::composition::ClippedView>,
     space: OutlineSpace,
 ) -> Result<Path2D> {
     let text = &command.0;
@@ -107,14 +107,14 @@ pub(crate) fn extract_outline(
     if text.lines.is_empty() || text.suppressed {
         return Ok(Path2D::new());
     }
-    let Some(clips) = collect_clips(text, scene, scopes, guide)? else {
+    let Some(clips) = collect_clips(text, scene, scopes, placement)? else {
         return Ok(Path2D::new());
     };
     let mut transform = SpaceTransform::from_command(text, origin, space)?;
-    if let (Some(guide), SpaceTransform::Page { origin, scale }) = (guide, &mut transform) {
-        origin.0 += guide.view.object.left();
-        origin.1 += guide.view.object.top();
-        *scale = guide.view.scale();
+    if let (Some(placement), SpaceTransform::Page { origin, scale }) = (placement, &mut transform) {
+        origin.0 += placement.view.object.left();
+        origin.1 += placement.view.object.top();
+        *scale = placement.view.scale();
     }
     let fonts = command
         .retained_fonts()
@@ -153,15 +153,15 @@ fn collect_clips(
     text: &CanonicalTextPayload,
     scene: &RenderedScene,
     scopes: &[&ScopeKind],
-    guide: Option<crate::text::target::GuideTextView>,
+    placement: Option<crate::composition::ClippedView>,
 ) -> Result<Option<(Rect, Rect, Vec<ClipPath>)>> {
     let viewport = scene.viewport()?;
-    let mut hard_rect = match guide {
-        Some(guide) => guide.visible(viewport)?,
+    let mut hard_rect = match placement {
+        Some(placement) => placement.visible(viewport)?,
         None => Some(viewport),
     };
     let mut cull_rect = hard_rect;
-    let height = guide.map_or(viewport.height(), |guide| guide.view.layout_height);
+    let height = placement.map_or(viewport.height(), |placement| placement.view.layout_height);
     let mut ancestor_clips: Vec<ClipPath> = Vec::new();
     for scope in scopes {
         operation::check()?;

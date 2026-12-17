@@ -1843,7 +1843,7 @@ pub(crate) struct PickSceneBuilder {
 }
 
 enum OpenGroupKind {
-    Guide(kurbo::Affine),
+    Viewport(kurbo::Affine),
     Grid,
     Layer,
     Clip,
@@ -1921,7 +1921,7 @@ impl PickSceneBuilder {
 
     fn pop_group(&mut self) {
         if let Some(mut open) = self.group_stack.pop() {
-            if let OpenGroupKind::Guide(transform) = open.kind {
+            if let OpenGroupKind::Viewport(transform) = open.kind {
                 open.group.place(transform);
             }
             let was_grid = matches!(open.kind, OpenGroupKind::Grid);
@@ -2355,11 +2355,11 @@ impl Backend for PickSceneBuilder {
         let _ = self.owner_stack.pop();
     }
 
-    fn begin_guide_view(&mut self, view: crate::composition::GuideViewport) -> Result<()> {
+    fn begin_native_view(&mut self, view: crate::composition::NativeViewport) -> Result<()> {
         let (sx, sy) = view.scale();
         let transform = kurbo::Affine::new([sx, 0., 0., sy, view.object.left(), view.object.top()]);
         self.push_group(
-            OpenGroupKind::Guide(transform),
+            OpenGroupKind::Viewport(transform),
             PickGroup {
                 opacity: 1.,
                 blend: BlendMode::Normal,

@@ -480,24 +480,27 @@ pub trait Backend {
         ))
     }
 
-    /// Complete a deferred live guide with its assigned native paint commands.
+    /// Complete a live native placement and return its effective page clip.
     #[doc(hidden)]
-    fn complete_guide(
+    fn complete_view(
         &mut self,
         _token: usize,
-        _view: crate::composition::GuideViewport,
-        _verifier: &crate::font::canonical::SealedTextVerifier<'_>,
+        _view: crate::composition::NativeViewport,
+        _verifier: Option<&crate::font::canonical::SealedTextVerifier<'_>>,
         _paint: &mut dyn FnMut(&mut dyn Backend) -> Result<(), Error>,
-    ) -> Result<(), Error> {
+    ) -> Result<crate::composition::ClippedView, Error> {
         Err(Error::Render(
-            "backend does not capture guide placements".into(),
+            "backend does not capture native placements".into(),
         ))
     }
 
     /// Open a top-down local viewport transform; closed by `end_layer`.
     #[doc(hidden)]
-    fn begin_guide_view(&mut self, _view: crate::composition::GuideViewport) -> Result<(), Error> {
-        self.begin_layer("guide-viewport")
+    fn begin_native_view(
+        &mut self,
+        _view: crate::composition::NativeViewport,
+    ) -> Result<(), Error> {
+        self.begin_layer("native-viewport")
     }
 
     /// Discard a placement position reserved by [`Self::defer_placement`].

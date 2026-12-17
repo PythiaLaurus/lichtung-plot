@@ -1,6 +1,6 @@
 //! Declaration access for mounted plots and native layout content.
 
-use super::{placement::Payload, Canvas};
+use super::Canvas;
 use crate::elements::ops::{local::LocalTree, stale_ref_error};
 use crate::{
     builder::{data_access::unique_element, PlotDescription},
@@ -59,7 +59,7 @@ impl Canvas {
         use crate::plots::PlotKind;
         let mut unique = None;
         self.walk_owners(|payload, _, _, declaring_steps| {
-            let Payload::Plot(plot) = payload else {
+            let Some(plot) = payload else {
                 return Ok(true);
             };
             let mut pending = Vec::new();
@@ -205,13 +205,16 @@ impl Canvas {
                     .clone(),
                 declaring_panel: PanelPath::from_steps_owned(declaring_steps),
             };
-            let plot = match current.placements.payload(idx) {
-                Some(Payload::Plot(plot)) => plot,
-                Some(Payload::Element(source)) if tail.is_empty() => {
+            if tail.is_empty() {
+                if let Some(source) = current.placements.local_element(idx) {
                     return Ok(ResolvedPanel::Element(source.tree(base, 0)));
                 }
-                _ if tail.is_empty() => return Ok(ResolvedPanel::Empty),
-                _ => return Err(Error::Data(format!("no child panel at {panel:?}").into())),
+            }
+            let Some(plot) = current.placements.plot(idx) else {
+                if tail.is_empty() {
+                    return Ok(ResolvedPanel::Empty);
+                }
+                return Err(Error::Data(format!("no child panel at {panel:?}").into()));
             };
             let resolved = plot.resolve_inset_path(&base, tail)?;
             return Ok(ResolvedPanel::Plot(ResolvedPlot {
@@ -349,7 +352,12 @@ impl Canvas {
 
     fn walk_owners(
         &self,
-        mut visit: impl FnMut(&Payload, &InstanceId, &[InstanceId], &[PanelStep]) -> Result<bool>,
+        mut visit: impl FnMut(
+            Option<&PlotDescription>,
+            &InstanceId,
+            &[InstanceId],
+            &[PanelStep],
+        ) -> Result<bool>,
     ) -> Result<()> {
         let mut stack = Vec::new();
         reserve_growth(&mut stack, 1, "Canvas plot traversal stack")?;
@@ -375,9 +383,8 @@ impl Canvas {
             }
             let index = frame.next;
             frame.next += 1;
-            if let Some(payload @ (Payload::Plot(_) | Payload::Element(_))) =
-                canvas.placements.payload(index)
-            {
+            let plot = canvas.placements.plot(index);
+            if plot.is_some() || canvas.placements.local_element(index).is_some() {
                 let identity = canvas
                     .placements
                     .owner_identity(index)
@@ -390,7 +397,7 @@ impl Canvas {
                     "Canvas plot traversal panel path",
                 )?;
                 prefix_steps.extend_from_slice(owner_path.steps());
-                let keep_going = visit(payload, identity, &ancestor_ids, &prefix_steps)?;
+                let keep_going = visit(plot, identity, &ancestor_ids, &prefix_steps)?;
                 prefix_steps.truncate(prefix_len);
                 if !keep_going {
                     return Ok(());
@@ -442,7 +449,7 @@ impl Canvas {
         // Direct Element roots can own inputs. Ordinary Plot rails cannot.
         let layers = query.clone().role(crate::elements::ElementRole::Layer);
         self.walk_owners(|payload, identity, ancestor_ids, declaring_steps| {
-            let Payload::Plot(plot) = payload else {
+            let Some(plot) = payload else {
                 return Ok(true);
             };
             let base = OccurrenceIdentity {

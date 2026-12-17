@@ -343,9 +343,9 @@ fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, V
             crate::operation::checkpoint()?;
         }
         match call {
-            PlannedCall::Guide(calls) => {
-                let Some(PlannedCall::BeginGuideView(view)) = calls.first() else {
-                    return Err(Error::Render("missing guide viewport".into()));
+            PlannedCall::Viewport(calls) => {
+                let Some(PlannedCall::BeginNativeView(view)) = calls.first() else {
+                    return Err(Error::Render("missing native viewport".into()));
                 };
                 if let Some(local) = stack
                     .last()
