@@ -2805,10 +2805,15 @@ replacement a fresh occurrence identity; references to the previous mount
 become stale. Targeted overlays retain their independent source and removed
 layers stay removed. As an overlay source, Top supplies the actual drawing.
 
-The child needs one plotting area and a linear numeric x mapping compatible
-with Joint. Reconcile automatic x extents by union, prefer a common explicit
-window, and diagnose unequal explicit windows. Allocate the child's own
-measured title, axes, guide and decoration bands around its plotting area.
+Top and Joint share one unbroken linear numeric x mapping. Top inherits
+Joint's direction; reject a conflicting direction or incompatible transform.
+Reconcile automatic x extents by union, prefer a common explicit window,
+and diagnose unequal explicit windows. When Joint belongs to a Canvas x
+range group, include Top's effective window and trained extent in that
+group's resolution. Top contributes automatic clearance through Joint and,
+for `RangeShare::Ticks`, contributes tick policy on their common span.
+Allocate the child's own measured title, axes, guide and decoration bands
+around its plotting area.
 The winning x span and window equal Joint's; the statistic axis belongs to
 the child. Retain the actual occurrence, including Canvas prefixes, in
 scientific results, clipping, layout reports and picking. Right retains the
