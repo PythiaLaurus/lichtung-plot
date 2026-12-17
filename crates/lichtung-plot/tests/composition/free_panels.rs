@@ -700,12 +700,19 @@ fn bound_layer_slot_does_not_hold_an_unrelated_free_panel() -> lichtung_plot::Re
         .render()?;
     local.remove_free_panels(["chart"])?.render()?;
 
-    let single = Pin::in_slot(layer.clone().y_axis(AxisRef::Y)?, 0, 0)?;
+    let single = Pin::in_slot(
+        layer
+            .clone()
+            .source_rows(lichtung_plot::data::SourceRows::new([904, 17])?)?
+            .y_axis(AxisRef::Y)?,
+        0,
+        0,
+    )?;
     let dependent = page.clone().panel_placement(("data", single))?;
     let root = dependent.element_ref(ElementQuery::root().panel("data".into()))?;
     let mark = dependent
         .element_ref(ElementQuery::children(&root))?
-        .row_id(0);
+        .row_id(904);
     let frame = dependent.render_for_picking()?;
     assert!(frame
         .elements()
