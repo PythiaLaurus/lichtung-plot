@@ -581,6 +581,7 @@ impl AxisSource {
         let built = self.build_borrowed_axis(
             BorrowedBuild {
                 axis: source_axis,
+                panel,
                 capture: source_capture,
                 major_scaled: source_capture.and_then(|capture| capture.major_scaled.as_deref()),
                 minor_scaled: source_capture.and_then(|capture| capture.minor_scaled.as_deref()),
@@ -637,6 +638,7 @@ impl AxisSource {
         let built = self.build_borrowed_axis(
             BorrowedBuild {
                 axis: &source.axis,
+                panel,
                 capture: None,
                 major_scaled: source.major_scaled.as_deref(),
                 minor_scaled: source.minor_scaled.as_deref(),
@@ -708,6 +710,7 @@ impl AxisSource {
         let built = self.build_borrowed_axis(
             BorrowedBuild {
                 axis: &source.axis.axis,
+                panel,
                 capture: None,
                 major_scaled: None,
                 minor_scaled: source.axis.minor_scaled.as_deref(),
@@ -799,6 +802,7 @@ impl AxisSource {
     ) -> Result<BuiltBorrowedAxis<'a>> {
         let BorrowedBuild {
             axis: source_axis,
+            panel,
             capture: source_capture,
             major_scaled: source_major_scaled,
             minor_scaled: source_minor_scaled,
@@ -890,7 +894,10 @@ impl AxisSource {
             category_labels: source_axis.category_labels.clone(),
             explicit_ticks: source_axis.explicit_ticks,
             assigned_tick_width: None,
-            assigned_cells: None,
+            assigned_cells: source_axis
+                .reproject_cells(panel, side)
+                .map(|cells| crate::data::source::collect_source(cells.map(Ok)))
+                .transpose()?,
             source: source_axis.source,
             numeric,
             temporal_context,
@@ -1146,6 +1153,7 @@ impl AxisSource {
 #[derive(Clone, Copy)]
 struct BorrowedBuild<'a> {
     axis: &'a Axis,
+    panel: PixelRect,
     capture: Option<&'a crate::layout::panel::BorrowedAxisSource>,
     major_scaled: Option<&'a [f64]>,
     minor_scaled: Option<&'a [f64]>,

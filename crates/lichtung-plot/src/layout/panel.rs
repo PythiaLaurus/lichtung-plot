@@ -196,7 +196,11 @@ impl Axis {
             category_labels: self.category_labels.clone(),
             explicit_ticks: self.explicit_ticks,
             assigned_tick_width: None,
-            assigned_cells: None,
+            assigned_cells: self
+                .assigned_cells
+                .as_ref()
+                .map(|cells| crate::data::source::collect_source(cells.iter().copied().map(Ok)))
+                .transpose()?,
             source: self.source,
             numeric: self
                 .numeric

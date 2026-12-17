@@ -157,11 +157,12 @@ impl Axis {
         count: usize,
         labels: &[(usize, &crate::Text)],
         selection: &crate::coordinates::CategoryLabelSelection,
+        assigned: Option<&[(f64, f64)]>,
         side: AxisSide,
     ) -> Result<f64, Error> {
         let role = theme.tick_text_appearance(side);
         let mut visible = labels.iter().copied().peekable();
-        cells::category_label_span(selection, count, |index| {
+        let extent = |index| {
             let Some((_, text)) = visible.next_if(|&(slot, _)| slot == index) else {
                 return Ok(0.);
             };
@@ -172,7 +173,11 @@ impl Axis {
                 usize::from(side == AxisSide::Left),
                 index,
             )
-        })
+        };
+        match assigned {
+            Some(cells) => cells::assigned_label_span(selection, cells, extent),
+            None => cells::category_label_span(selection, count, extent),
+        }
     }
 
     fn tick_minimum(

@@ -317,6 +317,11 @@ fn append_borrowed_grid_lines(
             }
             push_grid_line(lines, horizontal, coord, bounds)?;
         }
+    } else if let Some(tracks) = source_axis.reproject_cells(target_panel, dest_axis_side) {
+        for (start, end) in tracks {
+            crate::operation::check()?;
+            push_grid_line(lines, horizontal, f64::midpoint(start, end), bounds)?;
+        }
     } else {
         let major_scaled = super::independent::validated_scaled(
             source_capture.and_then(|capture| capture.major_scaled.as_deref()),

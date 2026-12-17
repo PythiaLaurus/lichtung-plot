@@ -304,6 +304,17 @@ fn finish_selected_interior(
                 } else {
                     &result.layout.y_axis.ticks
                 };
+                if context.registered.policy.borrowed_axes[side]
+                    && context.operation.pick_collector.is_some()
+                    && !measured_ticks.is_empty()
+                {
+                    let keys =
+                        crate::data::source::collect_source(cats.keys.iter().cloned().map(Ok))?;
+                    let captures = result.borrowed_axes.get_or_insert_with(Default::default);
+                    captures[side]
+                        .get_or_insert_with(Default::default)
+                        .category_keys = Some(keys);
+                }
                 let pairs = if measured_ticks.len() == cats.raw.len() {
                     cats.keys
                         .iter()

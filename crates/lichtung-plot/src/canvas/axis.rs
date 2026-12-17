@@ -388,6 +388,7 @@ impl AxisSource {
                         source.axis.ticks.len(),
                         &labels,
                         &source.axis.category_labels,
+                        source.axis.assigned_cells.as_deref(),
                         self.orientation(),
                     )?);
                 }
@@ -490,6 +491,7 @@ impl AxisSource {
                 categories.len(),
                 &category_labels,
                 &spec.category_labels,
+                None,
                 self.orientation(),
             )?;
             hard = hard.max(span).max(intrinsic.range.1 / 1024.);
@@ -1262,7 +1264,9 @@ fn validate_borrowed_axis_source(
             plot.coordinates_spec().kind_name()
         )));
     }
-    if !crate::layout::interior::InteriorRoute::classify(plot.kind()).is_coordinate() {
+    let route = crate::layout::interior::InteriorRoute::classify(plot.kind());
+    if !route.supports_primary_axis_components() || (secondary.is_some() && !route.is_coordinate())
+    {
         return Err(fail(&format!(
             "requires a single-panel Cartesian coordinate Plot, not {:?}",
             plot.kind()

@@ -418,7 +418,7 @@ impl PanelProjectionMetadata {
         let capture_primary = !registered.source.has_facets()
             && registered.source.coordinates_spec().is_cartesian()
             && crate::layout::interior::InteriorRoute::classify(registered.source.kind())
-                .is_coordinate()
+                .supports_primary_axis_components()
             && !layout.projection.has_custom_coordinates();
         if capture_primary {
             for (side, scaled) in primary_scaled.iter().enumerate() {
