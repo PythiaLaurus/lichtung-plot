@@ -497,6 +497,23 @@ pub(crate) fn natural_body_height(
     Ok(height.max(hard.1).max(3.0 * width / 4.0))
 }
 
+pub(crate) fn local_colorbar(
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    use_kind: crate::decorations::legend::discrete::scoped::GuideUse,
+) -> Result<Option<std::sync::Arc<crate::decorations::legend::discrete::PreparedGuide>>, Error> {
+    use crate::decorations::legend::discrete::scoped::GuideUse;
+    use crate::orchestrator::registration;
+    if use_kind == GuideUse::Local
+        && !registration::continuous_guide_suppressed(Some(registered))
+        && registration::continuous_guide_use(registered.source, Some(registered))
+            == GuideUse::Local
+    {
+        registration::guide_descriptor(Some(registered))
+    } else {
+        Ok(None)
+    }
+}
+
 pub(crate) fn measure(
     chart: &PlotDescription,
     context: &PlotMeasureContext<'_, '_>,
@@ -512,19 +529,7 @@ pub(crate) fn measure(
         context.operation,
         theme,
     )?;
-    let descriptor =
-        if crate::orchestrator::registration::continuous_guide_suppressed(Some(context.registered))
-            || crate::orchestrator::registration::continuous_guide_use(
-                chart,
-                Some(context.registered),
-            ) != crate::decorations::legend::discrete::scoped::GuideUse::Local
-            || context.guides.use_kind
-                != crate::decorations::legend::discrete::scoped::GuideUse::Local
-        {
-            None
-        } else {
-            crate::orchestrator::registration::guide_descriptor(Some(context.registered))?
-        };
+    let descriptor = local_colorbar(context.registered, context.guides.use_kind)?;
     let (panel, colorbar) = if let Some(descriptor) = descriptor {
         let guide_scope = context
             .fit_scope()

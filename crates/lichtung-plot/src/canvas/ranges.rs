@@ -1,15 +1,16 @@
 //! Current-level scientific domains. The panel owns its scale-aware seed;
 //! the parent selects the window before any dependent tick or mark layout.
 
-use super::{Canvas, CanvasAnchor, PlotOccurrenceId, ReconciledCanvasRanges, SharedTickGroupSpec};
+use super::{Canvas, CanvasAnchor, PlotOccurrenceId, ReconciledCanvasRanges};
 use crate::coordinates::{AxisRef, SecondaryAxisKind};
 use crate::layout::{fit, Axis, RangeProvenance};
 use crate::orchestrator::registration::{
     DisplayExtent, PlotRegistrationBuild, PlotRegistryBuilder,
 };
-use crate::orchestrator::shared_ticks::SharedTickPolicy;
+use crate::orchestrator::shared_ticks::{CanvasSharedTickGroup, SharedTickPolicy};
 use crate::scales::RangeShare;
 use crate::{Error, Result};
+use std::sync::Arc;
 
 impl Canvas {
     pub(super) fn reconcile_ranges(
@@ -35,7 +36,7 @@ impl Canvas {
                 0,
                 share,
                 ordinal,
-                &mut resolved.x_ticks,
+                &mut resolved.ticks,
             )?;
             fit::reserve_growth(&mut resolved.x_ranges, 1, "Canvas x range groups")?;
             resolved.x_ranges.push(members);
@@ -56,7 +57,7 @@ impl Canvas {
                 1,
                 *share,
                 ordinal,
-                &mut resolved.y_ticks,
+                &mut resolved.ticks,
             )?;
             fit::reserve_growth(&mut resolved.y_ranges, 1, "Canvas y range groups")?;
             resolved.y_ranges.push(members);
@@ -71,7 +72,7 @@ impl Canvas {
                         axis,
                         *share,
                         ordinal,
-                        &mut resolved.secondary_ticks,
+                        &mut resolved.ticks,
                     )?;
                 }
             }
@@ -140,7 +141,7 @@ fn reconcile_primary(
     side: usize,
     share: RangeShare,
     ordinal: usize,
-    ticks: &mut Vec<SharedTickGroupSpec>,
+    ticks: &mut Vec<Arc<CanvasSharedTickGroup>>,
 ) -> Result<()> {
     let label = ["x", "y"][side];
     let name = ["x-axis", "y-axis"][side];
@@ -220,12 +221,13 @@ fn reconcile_primary(
         let context = format!("canvas {label}-range group with mode='ticks'");
         let policy = primary_policy(panels, members, side, &specs, &context)?;
         fit::reserve_growth(ticks, 1, "Canvas primary tick groups")?;
-        ticks.push(SharedTickGroupSpec {
-            axis: [AxisRef::X, AxisRef::Y][side].clone(),
-            members: super::copy_occurrence_members(members, "Canvas tick group members")?,
+        ticks.push(CanvasSharedTickGroup::new(
+            [AxisRef::X, AxisRef::Y][side].clone(),
+            super::copy_occurrence_members(members, "Canvas tick group members")?,
             ordinal,
             policy,
-        });
+            panels,
+        )?);
     }
     install_primary(panels, members, side, &window, configured, name)
 }
@@ -322,7 +324,7 @@ fn reconcile_secondary(
     axis: &AxisRef,
     share: RangeShare,
     ordinal: usize,
-    ticks: &mut Vec<SharedTickGroupSpec>,
+    ticks: &mut Vec<Arc<CanvasSharedTickGroup>>,
 ) -> Result<()> {
     let AxisRef::Secondary { side, index } = axis else {
         unreachable!()
@@ -405,12 +407,13 @@ fn reconcile_secondary(
     }
     if let Some(policy) = policy {
         fit::reserve_growth(ticks, 1, "Canvas secondary tick groups")?;
-        ticks.push(SharedTickGroupSpec {
-            axis: axis.clone(),
-            ordinal,
+        ticks.push(CanvasSharedTickGroup::new(
+            axis.clone(),
             members,
+            ordinal,
             policy,
-        });
+            panels,
+        )?);
     }
     Ok(())
 }

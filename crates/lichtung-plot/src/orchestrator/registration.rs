@@ -577,6 +577,9 @@ impl<'src> PlotRegistration<'src> {
         if let Some([x_window, y_window]) = &self.fixed_raw_windows {
             return [Some(x_window), Some(y_window)];
         }
+        if let Some(axes) = self.axes.coordinate() {
+            return [0, 1].map(|side| axes.axis(self.source, side).raw_window());
+        }
         [self.source.x_axis_spec(), self.source.y_axis_spec()].map(|axis| axis.window.as_ref())
     }
 

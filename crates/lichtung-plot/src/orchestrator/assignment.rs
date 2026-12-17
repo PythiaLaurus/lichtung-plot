@@ -682,9 +682,10 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 ) {
                     domains[1].extent = self.window_extent(1, range)?;
                 }
-                if let Ok(spans) = topology.tick_spans.lock() {
-                    domains[0].shared_tick_span = spans.get(&(slot, 0)).copied();
-                    domains[1].shared_tick_span = spans.get(&(slot, 1)).copied();
+                for (domain, source) in domains.iter_mut().zip(self.registered.axes.sources()) {
+                    if let Some(group) = source.tick_group() {
+                        domain.shared_tick_span = group.span()?;
+                    }
                 }
             }
         }
@@ -700,17 +701,9 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
     ) -> Result<std::collections::HashMap<crate::coordinates::AxisRef, SharedSecondaryRange>, Error>
     {
         let mut out = copy_shared_secondary_ranges(&self.registered.shared_secondary_ranges)?;
-        if !out.is_empty() {
-            let PreparedComposition::Canvas(topology) = self.composition else {
-                unreachable!("shared secondary ranges belong to a Canvas")
-            };
-            let spans = topology.secondary_tick_spans.lock().map_err(|_| {
-                Error::Render("Canvas secondary tick span cache synchronization failed".into())
-            })?;
-            for (axis, entry) in &mut out {
-                entry.tick_span = spans
-                    .get(&(self.registered.scope.id.slot, axis.clone()))
-                    .copied();
+        for entry in out.values_mut() {
+            if let Some(group) = entry.tick_group.as_ref() {
+                entry.tick_span = group.span()?;
             }
         }
         Ok(out)

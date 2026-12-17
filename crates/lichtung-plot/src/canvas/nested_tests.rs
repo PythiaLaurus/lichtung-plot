@@ -818,6 +818,7 @@ fn secondary_time_ticks_can_take_their_only_window_from_another_panel() -> crate
     );
     Ok(())
 }
+
 #[test]
 fn conflicting_shared_formats_reject_before_callbacks() -> crate::Result<()> {
     use crate::coordinates::AxisRef;
@@ -863,6 +864,7 @@ fn shared_category_domain_checks_original_order_even_with_equal_labels() -> crat
     assert!(matches!(result, Err(crate::Error::Data(_))));
     Ok(())
 }
+
 #[test]
 fn nested_canvas_scale_groups_prepare_and_isolate_each_level() -> crate::Result<()> {
     use crate::scales::{ColorChannel, ScaleChannel};

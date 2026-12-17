@@ -107,11 +107,7 @@ pub(crate) struct PreparedCanvasTopology {
     pub(crate) y_range_groups: Vec<Vec<PlotOccurrenceId>>,
     /// Merged direct-panel alignment equivalence classes, indexed by primary axis (X, Y).
     pub(crate) alignment_groups: [Vec<Vec<usize>>; 2],
-    pub(crate) x_tick_groups:
-        Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
-    pub(crate) y_tick_groups:
-        Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
-    pub(crate) secondary_tick_groups:
+    pub(crate) tick_groups:
         Vec<std::sync::Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
     /// Per-level shared range-group indices keyed by actual plot slot.
     pub(crate) x_group_index_by_slot: std::collections::HashMap<usize, usize>,
@@ -119,11 +115,6 @@ pub(crate) struct PreparedCanvasTopology {
     /// Once-per-round resolved shared destinations read by every member assignment.
     pub(crate) x_group_domains: std::sync::Mutex<Vec<Option<(f64, f64)>>>,
     pub(crate) y_group_domains: std::sync::Mutex<Vec<Option<(f64, f64)>>>,
-    /// Shortest available CSS pixel span per `(panel_slot, side)` (`0=X, 1=Y`) for `RangeShare::Ticks`.
-    pub(crate) tick_spans: std::sync::Mutex<std::collections::HashMap<(usize, usize), f64>>,
-    /// Shortest available CSS pixel span per `(panel_slot, AxisRef)` for secondary `RangeShare::Ticks`.
-    pub(crate) secondary_tick_spans:
-        std::sync::Mutex<std::collections::HashMap<(usize, crate::coordinates::AxisRef), f64>>,
     pub(crate) category_bands: Vec<Vec<PlotOccurrenceId>>,
     /// After the census, only the automatic outside track remains here.
     /// A routed guide moves into `slots` before sizing.

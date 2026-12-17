@@ -210,14 +210,10 @@ impl<K, V> SharedTickCache<K, V> {
     }
 }
 
-fn cache_lock<T>(
-    entries: &Mutex<Vec<T>>,
-) -> std::result::Result<MutexGuard<'_, Vec<T>>, PlanError> {
-    entries.lock().map_err(|_| {
-        PlanError::Fatal(Error::Render(
-            "shared tick cache synchronization failed".into(),
-        ))
-    })
+fn cache_lock<T>(entries: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
+    entries
+        .lock()
+        .map_err(|_| Error::Render("shared tick cache synchronization failed".into()))
 }
 
 impl<K: Copy + PartialEq, V: SharedCacheValue> SharedTickCache<K, V> {
@@ -626,6 +622,7 @@ impl SharedTickPolicy {
 
 #[derive(Debug)]
 pub(crate) struct CanvasSharedTickGroup {
+    span: Mutex<Option<f64>>,
     pub(crate) axis: AxisRef,
     pub(crate) members: Vec<PlotOccurrenceId>,
     pub(crate) owner: OwnerInfo,
@@ -636,6 +633,15 @@ pub(crate) struct CanvasSharedTickGroup {
 }
 
 impl CanvasSharedTickGroup {
+    pub(crate) fn set_span(&self, span: Option<f64>) -> Result<()> {
+        *cache_lock(&self.span)? = span;
+        Ok(())
+    }
+
+    pub(crate) fn span(&self) -> Result<Option<f64>> {
+        Ok(*cache_lock(&self.span)?)
+    }
+
     pub(crate) fn new(
         axis: AxisRef,
         members: Vec<PlotOccurrenceId>,
@@ -677,6 +683,7 @@ impl CanvasSharedTickGroup {
             members,
             owner,
             policy,
+            span: Mutex::default(),
             major: SharedTickCache::new(),
             minor: SharedTickCache::new(),
             secondary: SharedTickCache::new(),
