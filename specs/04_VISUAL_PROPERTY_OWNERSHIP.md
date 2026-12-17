@@ -131,6 +131,9 @@ font metric used by panel_text_padding. TextPosition owns its scientific/panel/r
 reference; TextLayout independently owns the measured block anchor, offset, bounds,
 wrapping, overflow, visibility and overlap. Alignment controls lines, not references.
 One common transform and actual logical/ink footprint serve measurement and output.
+A mounted note reads its stored TextPosition through `Element::get_at()`, never
+the measured placement, ink bounds or `.at`/`PlacePoint`/`BoxTarget` anchors. The
+authored note layer carries no scientific observation rows or synthetic source IDs.
 
 HeatmapNullRowAnnotation retains Text independently of its semantic row key.
 Local exact appearance replaces the selected missing-fill contrast role; omission

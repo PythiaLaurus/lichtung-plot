@@ -36,7 +36,7 @@ use super::numeric::coords::extract_axis_ref;
 use super::placement::parse_anchor;
 use super::policy::PyContinuousColorScale;
 use super::theme::{PyColor, PyOpaqueColor};
-use super::PyText;
+use super::{PyText, PyTextPosition};
 use crate::callbacks::{self, CallbackRoots};
 use crate::input::numeric_argument;
 use crate::native_error;
@@ -2510,6 +2510,14 @@ impl PyElement {
     fn get_point_labels(&self, py: Python<'_>) -> PyResult<Option<PyPointLabels>> {
         let (native, _) = self.snapshot(py)?;
         Ok(native.get_point_labels().cloned().map(PyPointLabels))
+    }
+
+    fn get_at(&self, py: Python<'_>) -> PyResult<Option<PyTextPosition>> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native
+            .get_at()
+            .cloned()
+            .map(|native| PyTextPosition { native }))
     }
 
     #[staticmethod]

@@ -161,7 +161,10 @@ primary scientific layer while enabling direct authored layers and editing.
   appearance owns its intrinsic measurement and font-relative axis clearances.
 - PlotTextAnnotation retains the same Text value over the owning Plot's complete
   panel-text role. Its corner places the block independently of line alignment;
-  selected local size also owns its annotation padding metric.
+  selected local size also owns its annotation padding metric. Mounted notes are
+  reusable authored text declarations with stored typed positions
+  (`Element::get_at()`), no observation rows, and one frozen measurement shared
+  by panel-annotation/element targets and extracted ink.
 - Each operation owns prepared sources, immutable font bytes, exact dependencies,
   caches and bounded root coordination. Clones of operation context share identity;
   a new operation has a new identity and fresh installed-font discovery.

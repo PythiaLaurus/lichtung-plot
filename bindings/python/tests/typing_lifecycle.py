@@ -187,6 +187,7 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(canvas.get_column_header(0), Text | None)
     note = PlotTextAnnotation(TextPosition.corner("top_left"), text)
     assert_type(sc.text_annotation(note), Scatter)
+    assert_type(Element.text("note").get_at(), TextPosition | None)
     assert_type(heat.heatmap_null_row_annotation(HeatmapNullRowAnnotation("x", text)), Heatmap)
     assert_type(waterfall.total_labels(WaterfallLabels(text, "end")), Waterfall)
     assert_type(sc.inset(line, rect=(0.0, 0.0, 0.5, 0.5)), Scatter)
