@@ -191,7 +191,7 @@ fn build_envelope(
                         .and_then(|widths| widths.get(index).copied())
                         .unwrap_or(req.pref_w)
                 };
-                let address = rail_address(measure.plot_address, index)?;
+                let address = rail_address(measure.plot_address, rail.index)?;
                 let scope = FitScope::new(&address, 0);
                 let measured =
                     match rail
@@ -399,6 +399,7 @@ fn shrink(
     desired: Vec<i64>,
     capacity: i128,
     indices: &[usize],
+    set: &PlotRailSet,
     plot_address: &ComponentAddress,
     label: &str,
 ) -> Result<FitOutcome<Vec<i64>>> {
@@ -418,7 +419,7 @@ fn shrink(
             }
             remaining -= i128::from(value);
         }
-        let index = indices.get(fail).copied().unwrap_or(0);
+        let index = indices.get(fail).map_or(0, |&slot| set.rails[slot].index);
         let address = rail_address(plot_address, index)?;
         let available = capacity.max(0);
         return Ok(FitOutcome::Miss(FitScope::new(&address, 0).failure(
@@ -534,7 +535,15 @@ fn allocate_horizontal(
     }
     let capacity =
         i128::from(total_width) - i128::from(effective_minimum) - i128::from(visible_gaps);
-    let widths = match shrink(hard, preferred, capacity, &indices, plot_address, "wide")? {
+    let widths = match shrink(
+        hard,
+        preferred,
+        capacity,
+        &indices,
+        set,
+        plot_address,
+        "wide",
+    )? {
         FitOutcome::Measured(widths) => widths,
         FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
     };
@@ -683,7 +692,7 @@ pub(crate) fn allocate_tracks(
         let rail = &rails.rails[index];
         let req = requirements[index];
         let desired = if rail.intrinsic.width_dependent() {
-            let address = rail_address(plot_address, index)?;
+            let address = rail_address(plot_address, rail.index)?;
             let scope = FitScope::new(&address, 0);
             let measured = match rail.intrinsic.natural_height(
                 css(horizontal.content_width),
@@ -708,6 +717,7 @@ pub(crate) fn allocate_tracks(
         desired_heights,
         vertical_capacity,
         &tb_indices,
+        rails,
         plot_address,
         "tall",
     )? {

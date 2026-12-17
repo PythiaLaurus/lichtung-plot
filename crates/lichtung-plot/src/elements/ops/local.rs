@@ -114,9 +114,6 @@ impl<'a> LocalTree<'a> {
             return Ok(None);
         };
         super::check_reference_owner(root, ancestors, placement, declaring_panel, reference)?;
-        if reference.is_occurrence_restricted() {
-            return Err(stale_ref_error(reference));
-        }
         if desc.component_birth() == Some(id) {
             // Already routed to the installed scientific host.
             return Ok(None);
@@ -124,6 +121,22 @@ impl<'a> LocalTree<'a> {
         let (order, source) = desc
             .element_component(id)
             .ok_or_else(|| stale_ref_error(reference))?;
+        if reference.is_occurrence_restricted() {
+            let steps = reference
+                .panel()
+                .steps()
+                .strip_prefix(declaring_panel.steps())
+                .ok_or_else(|| stale_ref_error(reference))?;
+            if desc.check_panel(steps).is_err()
+                || !desc.rail_at_panel(
+                    desc.component_order_spec()[order],
+                    reference.panel(),
+                    declaring_panel,
+                )
+            {
+                return Err(stale_ref_error(reference));
+            }
+        }
         let owner = OccurrenceIdentity {
             root: root.clone(),
             ancestors: ancestors.clone(),
@@ -143,9 +156,17 @@ impl<'a> LocalTree<'a> {
         }
     }
 
-    fn reference(&self, el: &Element, parent: Option<&Element>) -> ElementRef {
-        self.scope()
-            .element(self.mount.clone(), parent.map(|p| &p.id), el)
+    fn reference(
+        &self,
+        el: &Element,
+        parent: Option<&Element>,
+        active_panel: &crate::layout::PanelPath,
+    ) -> ElementRef {
+        ElementScope {
+            active_panel,
+            ..self.scope()
+        }
+        .element(self.mount.clone(), parent.map(|p| &p.id), el)
     }
 
     pub(crate) fn query(&self, query: &ElementQuery) -> Result<Vec<ElementRef>> {
@@ -169,7 +190,11 @@ impl<'a> LocalTree<'a> {
         let mut out = Vec::new();
         for el in nodes {
             crate::operation::check()?;
-            let reference = self.reference(el, parent);
+            let panel = query
+                .parent
+                .as_ref()
+                .map_or(&self.owner.declaring_panel, ElementRef::panel);
+            let reference = self.reference(el, parent, panel);
             if query.matches(&reference, el.name.as_deref()) {
                 reserve_growth(&mut out, 1, "local Element query results")?;
                 out.push(reference);
@@ -223,7 +248,10 @@ impl<'a> LocalTree<'a> {
             }
         }
         // A position locates a candidate, never establishes its identity.
-        if !self.reference(element, parent).same_declaration(r) || r.is_occurrence_restricted() {
+        if !self
+            .reference(element, parent, r.panel())
+            .same_declaration(r)
+        {
             return Err(stale());
         }
         if let Some(selection) = r.selection() {
@@ -240,7 +268,7 @@ impl<'a> LocalTree<'a> {
         }
         Ok(LocalNode {
             element,
-            parent: parent.map(|p| self.reference(p, grandparent)),
+            parent: parent.map(|p| self.reference(p, grandparent, r.panel())),
             order,
         })
     }
@@ -270,7 +298,9 @@ impl LocalNode<'_> {
             name: self.element.name.clone(),
             order: self.order,
             panel: reference.declaring_panel().clone(),
-            occurrence: None,
+            occurrence: reference
+                .is_occurrence_restricted()
+                .then(|| reference.panel().clone()),
             geometry_kinds: geometry_kinds_for_role(reference.role()),
             axis: None,
             side: None,

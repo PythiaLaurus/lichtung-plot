@@ -4557,6 +4557,29 @@ Attach a supported local `Element` outside the plot body through
 optional `.gap(css_pixels)?` specifying an exact finite nonnegative CSS-pixel
 clearance. All four physical `coordinates::AxisSide` edges are supported.
 `layout::ComponentOptions::get_side()` and `get_gap()` read back the options.
+
+On a row-faceted Plot, every outside rail requires an explicit destination.
+Pass `ComponentOptions::side(side).gap(px)?.target(target)` to `component_with`;
+an axis or tick band retaining its own side also accepts `target` directly.
+`layout::ComponentSelection` is the conversion type for these options.
+A `ViewTarget::facet(key)` or Plot-local `PanelPath::root().facet(key)`
+selects an occupied original level or pair. `ViewTarget::each()` and
+`ViewTarget::members(paths)?` select sets of occupied panels. Validate all
+members before attachment and recheck against the current partition before
+preparing the Plot. Kept empty intersections have no rail or supplier identity.
+`PlotComponentRef::get_target()` returns the declared target, if any;
+reattaching a view preserves its target unless explicitly replaced.
+
+Each selected occurrence measures and paints its rails under its resolved
+theme. The facet grid includes the rails' hard and preferred sizes, measures
+wrapping at the assigned width, and leaves the host axis gutters inside
+the rails. `ComponentRail(index)` follows the complete mounted panel path;
+the index counts outside rails in declaration order **before** selection.
+Layout reports, text metrics and picks refer to that occurrence. A panel
+`ElementQuery` selects only matching Element rail occurrences; an unscoped
+Plot query still lists each declaration once. Local tree mutations require
+the declaration rather than an individual facet occurrence.
+
 `Plot::get_components()` returns a genuinely O(1) borrowed ordered
 `layout::PlotComponents<'_>` view over the unique stored declarations and
 compact declaration-order indices: `len()`, `is_empty()`, `get(i)`,
@@ -4661,9 +4684,8 @@ ndarray and Polars adapters accept owned or borrowed geometries through their
 existing forwarding. An image or frozen fragment wrapped as an Element
 keeps its editable local attachment, viewport, offset and group membership.
 Its source stays immutable. Scientific pixel grids, markers, host-dependent
-path labels, custom scientific callbacks and faceted target plots are
-rejected explicitly. Nested scientific Canvas boards (including ordinary
-nested plot panels, not faceted plots) are supported without an added rail
+path labels and custom scientific callbacks are rejected explicitly.
+Nested scientific Canvas boards are supported without an added rail
 depth limit. Portable recipe capture (Full, Style, and Canvas Layout scopes)
 rejects Plot elements as unsupported.
 
@@ -4858,8 +4880,7 @@ width-dependent wrapping and relayout, feedback, report nodes, text targets and
 failure addresses; each rail owns a distinct rail `PanelPath`, so repeated
 attachments do not alias layout text or paint batches. Layout-text queries resolve
 only the exact owner path rather than scanning for descendant rail owners. Plot
-text component rails remain unsupported in portable recipes and on faceted
-plots.
+text component rails remain unsupported in portable recipes.
 
 Independent authored `Legend::groups` (including colorbar groups),
 `LegendGroup`, `LegendEntry` and `LegendSymbol` declarations also attach
@@ -4906,12 +4927,14 @@ axis text targets, `Axes` paint and guide hits. Its report contains an
 `AxisPanel` with the selected `AxisSpine` geometry, including for tick bands
 whose spine ink is hidden. Encoding replays the selected plan. A rail
 requires a single host plot area: Matrix and Marginal have multiple regions.
-Existing facet and recipe restrictions on Plot component rails apply.
+The targeting rules above apply to each row-facet panel.
 
 `Plot::component(Axis::from_panel(path, reference))?` and the corresponding
 `Ticks::major` and `Ticks::minor` bands borrow the effective axis using the
 Canvas borrowed-axis rules above. The empty path selects the host itself,
-including on a standalone Plot. Other paths require a Canvas and start at
+including on a standalone Plot. On a row-faceted Plot it selects the receiving
+cell's own axis. A path consisting of one facet step selects that occupied
+sibling within the same mount. Other paths require a Canvas and start at
 the host's containing Canvas level, also for hosts inside insets. Each
 mount resolves independently. Missing or ineligible suppliers fail during
 preparation. A surviving rail reference protects its free-panel target

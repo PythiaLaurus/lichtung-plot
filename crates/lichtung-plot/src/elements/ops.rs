@@ -1947,7 +1947,10 @@ pub(crate) fn query_elements(
 
     candidates.retain(|(r, name)| query.matches(r, name.as_deref()));
     let mut out = candidates.into_iter().map(|(r, _)| r).collect::<Vec<_>>();
-    if query.parent.is_none() && query.slot.is_none() && panel == declaring_panel {
+    if query.parent.is_none()
+        && query.slot.is_none()
+        && (panel == declaring_panel || desc.has_facets())
+    {
         let scope = crate::elements::ElementScope {
             root,
             ancestors,
@@ -1973,6 +1976,9 @@ pub(crate) fn query_elements(
                     }
                     continue;
                 }
+            }
+            if !desc.rail_at_panel(entry, panel, declaring_panel) {
+                continue;
             }
             let Some(source) = desc.component_source(entry) else {
                 continue;

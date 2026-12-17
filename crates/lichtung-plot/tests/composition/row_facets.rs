@@ -755,3 +755,151 @@ fn explicit_empty_notes_freeze_at_each_mount_without_broadcast_or_data() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn facet_component_rails_bind_only_selected_original_pairs() -> Result<()> {
+    use super::canvases::nodes_by_role;
+    use lichtung_plot::{
+        coordinates::AxisSide,
+        layout::{ComponentOptions, FacetEmpty, LayoutRole},
+        Element,
+    };
+    let plot = Plot::scatter(N::new("x", [1., 2., 3., 4.]), N::new("y", [2., 3., 4., 5.]));
+    let fixed = plot.clone().size(260, 210).render()?;
+    let tags = C::new("tag", ["a", "a", "b", "b"])?.with_key_values(KeyValues::Raw(
+        RawKeyValues::new("tag", [1.into(), 1.into(), "1".into(), "1".into()])?,
+    ))?;
+    let host = plot.facet(
+        FacetSpec::grid(tags, C::new("col", ["A", "A", "B", "B"])?)?
+            .column_order(["B", "A"])?
+            .empty(FacetEmpty::Keep),
+    );
+    let a = PanelPath::root().facet((1, "A"));
+    let b = PanelPath::root().facet(("1", "B"));
+    let right = ComponentOptions::side(AxisSide::Right).gap(4.)?;
+    assert!(host.clone().component_with(&fixed, right).is_err());
+    assert!(host
+        .clone()
+        .component_with(&fixed, right.target(ViewTarget::facet((1, "B"))))
+        .is_err());
+    let target = ViewTarget::members([a.clone(), b.clone()])?;
+    let with_text = host
+        .clone()
+        .component_with(Text::new("Selected"), right.target(target.clone()))?;
+    let view = with_text.get_components().get(0).unwrap();
+    assert_eq!(view.get_target(), Some(&target));
+    let plot = host
+        .component(view)?
+        .component_with(&fixed, right.target(a.clone()))?
+        .component_with(Element::text(Text::new("OnlyB")), right.target(b.clone()))?;
+    let query = || ElementQuery::root().role(ElementRole::Text);
+    assert!(plot.elements(query().panel(a.clone()))?.is_empty());
+    let element = plot.element_ref(query().panel(b.clone()))?;
+    assert_eq!(plot.element_info(&element)?.occurrence(), Some(&b));
+    let frame = plot.render_for_picking()?;
+    assert!(frame
+        .elements()
+        .iter()
+        .any(|e| e.reference() == Some(&element)));
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let rails = nodes_by_role(report, LayoutRole::ComponentRail);
+    assert_eq!(rails.len(), 4);
+    for panel in [a, b] {
+        let area = report.rect(&RectRef::plot_area(panel))?;
+        assert_eq!(
+            rails
+                .iter()
+                .filter(|node| {
+                    let track = node.allocated();
+                    track.left() >= area.left() + area.width()
+                        && track.top() < area.top() + area.height()
+                        && track.top() + track.height() > area.top()
+                })
+                .count(),
+            2
+        );
+    }
+    let text = nodes_by_role(report, LayoutRole::TextPanel);
+    assert_eq!(text.len(), 2);
+    for node in text {
+        assert!(out
+            .text_metrics_in(node.owner(), TextTarget::text_panel_body())?
+            .page_ink_bounds()
+            .is_some());
+    }
+    let svg = out.encode(Format::svg().preserve_text(true))?;
+    assert_eq!(String::from_utf8_lossy(&svg).matches("Selected").count(), 2);
+    Ok(())
+}
+
+#[test]
+fn facet_component_ticks_borrow_the_selected_sibling_at_each_mount() -> Result<()> {
+    use super::canvases::{nodes_by_role, rail_tick};
+    use lichtung_plot::{
+        coordinates::{Axis, AxisValue, TickGeneration, Ticks},
+        layout::{FacetCell, LayoutRole},
+    };
+    let supplier = PanelPath::root().facet("later");
+    let plot = Plot::scatter(
+        N::new("x", [0., 100., 0., 100.]),
+        N::new("y", [1., 2., 1., 2.]),
+    )
+    .facet(
+        FacetSpec::column(C::new("site", ["host", "host", "later", "later"])?)
+            .scales(FacetScales::FreeX),
+    )
+    .x_limits(0., 100.)
+    .x_tick_generation(TickGeneration::function(|ctx| {
+        let value = if ctx.owner().facet_cell() == Some(&FacetCell::single("later")) {
+            75.
+        } else {
+            25.
+        };
+        Ok(vec![value].into())
+    }))
+    .component_with(
+        Ticks::major(&Axis::from_panel(supplier, AxisRef::X)),
+        ViewTarget::facet("host"),
+    )?
+    .component_with(
+        Ticks::major(&Axis::from_panel(PanelPath::root(), AxisRef::X)),
+        ViewTarget::each(),
+    )?;
+    let chart = Canvas::grid(1, 1)?.panel(0, 0, &plot)?;
+    let frame = Canvas::grid(1, 2)?
+        .size(1860, 650)
+        .subgrid(0, 0, &chart)?
+        .subgrid(0, 1, &chart)?
+        .render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let spines = nodes_by_role(report, LayoutRole::AxisSpine);
+    assert_eq!(spines.len(), 6);
+    let mut values = Vec::new();
+    for spine in spines {
+        let s = spine.allocated();
+        let ink = frame
+            .output()
+            .text_metrics_in(spine.owner(), TextTarget::tick_label(AxisRef::X, 0))?
+            .page_ink_bounds()
+            .unwrap();
+        let x = ink.left() + ink.width() / 2.;
+        let tick = rail_tick(&frame, spine.owner(), (x, s.top() + 2.))?;
+        values.push(tick.value().cloned());
+    }
+    assert_eq!(
+        values
+            .iter()
+            .filter(|v| **v == Some(AxisValue::Numeric(75.)))
+            .count(),
+        4
+    );
+    assert_eq!(
+        values
+            .iter()
+            .filter(|v| **v == Some(AxisValue::Numeric(25.)))
+            .count(),
+        2
+    );
+    Ok(())
+}

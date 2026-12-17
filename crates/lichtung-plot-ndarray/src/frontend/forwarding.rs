@@ -208,7 +208,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     pub fn component_with(
         mut self,
         item: impl TryInto<lichtung_plot::layout::PlotComponent, Error: Into<lichtung_plot::Error>>,
-        options: lichtung_plot::layout::ComponentOptions,
+        options: impl Into<lichtung_plot::layout::ComponentSelection>,
     ) -> crate::Result<Self> {
         self.plot = self.plot.component_with(item, options)?;
         Ok(self)

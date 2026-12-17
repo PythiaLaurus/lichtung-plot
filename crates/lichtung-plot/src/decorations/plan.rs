@@ -1963,7 +1963,7 @@ fn plan_plot_attempt(
                 if rail.intrinsic.width_dependent() {
                     let rail_address = address.child(
                         AddressRole::ComponentRail,
-                        u32::try_from(track.index).map_err(|_| {
+                        u32::try_from(rail.index).map_err(|_| {
                             Error::Render("component rail address overflowed".into())
                         })?,
                     )?;
@@ -2012,14 +2012,14 @@ fn plan_plot_attempt(
             let rail = &set.rails[track.index];
             let rail_address = address.child(
                 AddressRole::ComponentRail,
-                u32::try_from(track.index)
+                u32::try_from(rail.index)
                     .map_err(|_| Error::Render("component rail address overflowed".into()))?,
             )?;
             let rail_scope = FitScope::new(&rail_address, scope_ordinal);
             let layer_name =
                 match crate::orchestrator::registration::render_name(Some(factory.registered)) {
-                    Some(name) => format!("{name}-component-{}", track.index),
-                    None => format!("component-{}", track.index),
+                    Some(name) => format!("{name}-component-{}", rail.index),
+                    None => format!("component-{}", rail.index),
                 };
             let owner = rail.owner_panel(&panel_path);
             let track = track.at_content_height_change(rail_height_change);

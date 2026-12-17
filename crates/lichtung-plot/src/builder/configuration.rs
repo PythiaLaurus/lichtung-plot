@@ -1542,7 +1542,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     ///
     /// An [`crate::coordinates::Axis`] or [`crate::coordinates::Ticks`] uses
     /// its own physical side and a zero gap. Use [`Self::component_with`]
-    /// to set a gap. The host must have a single plot area.
+    /// to set a gap or select a facet. Each host panel must have a single plot area.
     /// [`Axis::from_panel`](crate::coordinates::Axis::from_panel) borrows
     /// the selected ticks of another Plot in the enclosing Canvas, or this
     /// Plot's own axis for [`PanelPath::root()`](crate::layout::PanelPath::root).
@@ -1563,51 +1563,29 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// # }
     /// ```
     pub fn component(
-        mut self,
+        self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
     ) -> crate::Result<Self> {
         let component = item.try_into().map_err(Into::into)?;
+        let target = component.target;
+        if !matches!(
+            component.kind,
+            super::description::PlotComponentKind::GridLines { .. }
+                | super::description::PlotComponentKind::Placement(_)
+        ) {
+            self.description.validate_rail_target(target.as_ref())?;
+        }
         match component.kind {
             super::description::PlotComponentKind::GridLines {
                 declaration,
                 input,
             } => {
-                let payload = self.description.payload_mut();
-                let grid_lines = payload
-                    .grid_lines
-                    .get_or_insert_with(|| Box::new(super::description::PlotGridLines::default()));
-                if grid_lines.declarations.len() == grid_lines.declarations.capacity() {
-                    let additional = grid_lines.declarations.capacity().max(4);
-                    crate::data::source::reserve_source(
-                        &mut grid_lines.declarations,
-                        additional,
-                    )?;
-                }
-                let index = grid_lines.declarations.len();
-                if let Some(input) = input {
-                    if grid_lines.inputs.len() == grid_lines.inputs.capacity() {
-                        let additional = grid_lines.inputs.capacity().max(4);
-                        crate::data::source::reserve_source(&mut grid_lines.inputs, additional)?;
-                    }
-                    grid_lines.inputs.push((index, input));
-                }
-                if payload.component_order.len() == payload.component_order.capacity() {
-                    let additional = payload.component_order.capacity().max(4);
-                    crate::data::source::reserve_source(
-                        &mut payload.component_order,
-                        additional,
-                    )?;
-                }
-                grid_lines.declarations.push(declaration);
-                payload
-                    .component_order
-                    .push(super::description::ComponentOrder::GridLines(index));
-                Ok(self)
+                self.attach_grid_lines(declaration, input)
             }
             super::description::PlotComponentKind::Element {
                 declaration,
                 options: Some(options),
-            } => self.attach_element_rail(*declaration, options),
+            } => self.attach_element_rail(*declaration, options, target),
             super::description::PlotComponentKind::Element {
                 options: None, ..
             } => Err(crate::Error::Data(
@@ -1618,7 +1596,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             super::description::PlotComponentKind::Fixed {
                 declaration,
                 options: Some(options),
-            } => self.attach_fixed_rail(*declaration, options),
+            } => self.attach_fixed_rail(*declaration, options, target),
             super::description::PlotComponentKind::Fixed {
                 options: None, ..
             } => Err(crate::Error::Data(
@@ -1631,6 +1609,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             } => self.attach_text_rail(
                 super::description::PlotTextDeclaration::Text(declaration),
                 options,
+                target,
             ),
             super::description::PlotComponentKind::Text {
                 options: None, ..
@@ -1644,6 +1623,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             } => self.attach_text_rail(
                 super::description::PlotTextDeclaration::Panel(declaration),
                 options,
+                target,
             ),
             super::description::PlotComponentKind::TextPanel {
                 options: None, ..
@@ -1654,7 +1634,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             super::description::PlotComponentKind::Guide {
                 declaration,
                 options: Some(options),
-            } => self.attach_guide_rail(declaration, options),
+            } => self.attach_guide_rail(declaration, options, target),
             super::description::PlotComponentKind::Guide {
                 options: None, ..
             } => Err(crate::Error::Data(
@@ -1679,42 +1659,70 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// rail must match its declared side. A borrowed axis or tick band can
     /// use either parallel edge (top/bottom or left/right). Its spine follows
     /// the final host plot area, retaining the supplier's axis reference.
+    /// On a row-faceted Plot, select occupied cells with
+    /// `ComponentOptions::side(side).target(target)` or supply the target alone
+    /// for an axis using its own side. Targets use original, Plot-local keys.
     /// Gridlines have no side option and keep their default data-area behavior
     /// through [`Self::component`]. Floating placements reject side and gap options.
     pub fn component_with(
         self,
         item: impl TryInto<crate::layout::PlotComponent, Error: Into<crate::Error>>,
-        options: crate::layout::ComponentOptions,
+        options: impl Into<crate::layout::ComponentSelection>,
     ) -> crate::Result<Self> {
-        let component = item.try_into().map_err(Into::into)?;
-        match component.kind {
-            super::description::PlotComponentKind::GridLines { .. } => Err(crate::Error::Data(
-                "GridLines components do not accept side or gap options; use Plot::component(item)"
-                    .into(),
+        use super::description::PlotComponentKind;
+        let mut component = item.try_into().map_err(Into::into)?;
+        let selection = options.into();
+        match &mut component.kind {
+            PlotComponentKind::GridLines { .. } => return Err(crate::Error::Data(
+                "GridLines components do not accept side or gap options; use Plot::component(item)".into(),
             )),
-            super::description::PlotComponentKind::Element { declaration, .. } => {
-                self.attach_element_rail(*declaration, options)
-            }
-            super::description::PlotComponentKind::Placement(_) => Err(crate::Error::Data(
+            PlotComponentKind::Placement(_) => return Err(crate::Error::Data(
                 "Plot floating placements do not accept side or gap options; pass Placement::at or Placement::boxed directly to Plot::component".into(),
             )),
-            super::description::PlotComponentKind::Fixed { declaration, .. } => {
-                self.attach_fixed_rail(*declaration, options)
-            }
-            super::description::PlotComponentKind::Text { declaration, .. } => self
-                .attach_text_rail(
-                    super::description::PlotTextDeclaration::Text(declaration),
-                    options,
-                ),
-            super::description::PlotComponentKind::TextPanel { declaration, .. } => self
-                .attach_text_rail(
-                    super::description::PlotTextDeclaration::Panel(declaration),
-                    options,
-                ),
-            super::description::PlotComponentKind::Guide { declaration, .. } => {
-                self.attach_guide_rail(declaration, options)
+            PlotComponentKind::Element { options, .. }
+            | PlotComponentKind::Fixed { options, .. }
+            | PlotComponentKind::Text { options, .. }
+            | PlotComponentKind::TextPanel { options, .. }
+            | PlotComponentKind::Guide { options, .. } => {
+                if let Some(rail) = selection.rail {
+                    *options = Some(rail);
+                }
             }
         }
+        component.target = selection.target.or(component.target);
+        self.component(component)
+    }
+
+    fn attach_grid_lines(
+        mut self,
+        declaration: crate::coordinates::GridLines,
+        input: Option<crate::coordinates::GridInput>,
+    ) -> crate::Result<Self> {
+        let payload = self.description.payload_mut();
+        let grid_lines = payload
+            .grid_lines
+            .get_or_insert_with(|| Box::new(super::description::PlotGridLines::default()));
+        if grid_lines.declarations.len() == grid_lines.declarations.capacity() {
+            let additional = grid_lines.declarations.capacity().max(4);
+            crate::data::source::reserve_source(&mut grid_lines.declarations, additional)?;
+        }
+        let index = grid_lines.declarations.len();
+        if let Some(input) = input {
+            if grid_lines.inputs.len() == grid_lines.inputs.capacity() {
+                let additional = grid_lines.inputs.capacity().max(4);
+                crate::data::source::reserve_source(&mut grid_lines.inputs, additional)?;
+            }
+            grid_lines.inputs.push((index, input));
+        }
+        if payload.component_order.len() == payload.component_order.capacity() {
+            let additional = payload.component_order.capacity().max(4);
+            crate::data::source::reserve_source(&mut payload.component_order, additional)?;
+        }
+        grid_lines.declarations.push(declaration);
+        payload
+            .component_order
+            .push(super::description::ComponentOrder::GridLines(index));
+        Ok(self)
     }
 
     fn attach_floating_component(
@@ -1743,6 +1751,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         declaration: crate::Element,
         options: crate::layout::ComponentOptions,
+        target: Option<crate::elements::ViewTarget>,
     ) -> crate::Result<Self> {
         let source = crate::data::source::source_arc(
             crate::canvas::element_panel::ElementPanelSource::from_component(declaration),
@@ -1758,6 +1767,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             .element_components
             .push(super::description::PlotElementComponent {
                 source,
+                target,
                 side: options.get_side(),
                 gap: options.get_gap(),
             });
@@ -1771,6 +1781,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         declaration: crate::composition::PlotFixedSource,
         options: crate::layout::ComponentOptions,
+        target: Option<crate::elements::ViewTarget>,
     ) -> crate::Result<Self> {
         let payload = self.description.payload_mut();
         reserve_components(&mut payload.fixed_components, &mut payload.component_order)?;
@@ -1779,6 +1790,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             .fixed_components
             .push(super::description::PlotFixedComponent {
                 source: declaration,
+                target,
                 side: options.get_side(),
                 gap: options.get_gap(),
             });
@@ -1792,6 +1804,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         declaration: super::description::PlotTextDeclaration,
         options: crate::layout::ComponentOptions,
+        target: Option<crate::elements::ViewTarget>,
     ) -> crate::Result<Self> {
         let source =
             crate::data::source::source_arc(super::description::PlotTextSource::new(declaration))?;
@@ -1802,6 +1815,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             .text_components
             .push(super::description::PlotTextComponent {
                 source,
+                target,
                 side: options.get_side(),
                 gap: options.get_gap(),
             });
@@ -1814,8 +1828,14 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         mut declaration: super::description::PlotGuideDeclaration,
         options: crate::layout::ComponentOptions,
+        target: Option<crate::elements::ViewTarget>,
     ) -> crate::Result<Self> {
         if let Some(axis) = declaration.axis_source_mut() {
+            if let Some(reference) = axis.borrowed_ref() {
+                if let [crate::layout::PanelStep::Facet(_)] = reference.path.steps() {
+                    self.description.check_panel(reference.path.steps())?;
+                }
+            }
             let side = options.get_side();
             if axis.side != side
                 && axis.is_borrowed()
@@ -1851,6 +1871,7 @@ impl<K: crate::kind::Marker> Plot<K> {
             .guide_components
             .push(super::description::PlotGuideComponent {
                 source,
+                target,
                 side: options.get_side(),
                 gap: options.get_gap(),
             });

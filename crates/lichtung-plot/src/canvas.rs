@@ -7163,6 +7163,13 @@ impl Canvas {
                     Some(prepared_stage),
                     None,
                 )?;
+                topology.append_rail_requirements(
+                    plots,
+                    plot_intrinsics,
+                    theme,
+                    requirements,
+                    prepared_stage,
+                )?;
                 topology.append_empty_requirements(plot, theme, requirements, prepared_stage)?;
                 crate::layout::PreparedTextRequirement::append_preference_metrics(
                     requirements,
@@ -7580,6 +7587,11 @@ impl Canvas {
                 round,
                 content_sizing,
             ))?;
+        }
+        for facet in &mut content.facets {
+            facet
+                .grid
+                .finish_borrowed(scope.root, supplier, round, content_sizing)?;
         }
         for inset in new_insets {
             inset.borrowed_rails = select(plot_rail::select_borrowed(

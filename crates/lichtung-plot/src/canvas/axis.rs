@@ -1680,9 +1680,10 @@ fn resolve_ruler<'src>(
     Ok(target)
 }
 
-fn self_ruler(
+fn local_ruler(
     plots: &mut [PlotRegistration<'_>],
     slot: usize,
+    siblings: std::ops::Range<usize>,
     axis: &AxisSource,
 ) -> Result<BorrowedAxisTarget> {
     let reference = axis.borrowed_ref().expect("borrowed ruler");
@@ -1698,20 +1699,26 @@ fn self_ruler(
             .into(),
         )
     };
-    if !reference.path.is_root() {
-        return Err(fail("non-root panel paths require a Canvas"));
-    }
+    let source_slot = match reference.path.steps() {
+        [] => slot,
+        [crate::layout::PanelStep::Facet(cell)] if host.source.has_facets() => {
+            cell.require_raw_levels("Plot rail")?;
+            let mut siblings = siblings;
+            siblings
+                .find(|&i| plots[i].scope.numeric_owner.original_facet.as_ref() == Some(cell))
+                .ok_or_else(|| fail("no occupied facet panel for this original key"))?
+        }
+        _ => return Err(fail("non-root panel paths require a Canvas")),
+    };
+    let supplier = &plots[source_slot];
     let side = crate::layout::panel::validate_borrowed_axis_source(
-        host.source,
-        host,
+        supplier.source,
+        supplier,
         &reference.axis,
         axis.minor_only.then_some("Ticks::minor"),
         &fail,
     )?;
-    let target = BorrowedAxisTarget {
-        source_slot: slot,
-        side,
-    };
+    let target = BorrowedAxisTarget { source_slot, side };
     capture_ruler(plots, axis, target)?;
     Ok(target)
 }
@@ -1722,8 +1729,15 @@ pub(crate) fn resolve_standalone_rails(plots: &mut [PlotRegistration<'_>]) -> Re
         if source.borrowed_rulers().next().is_some() {
             let targets = crate::data::source::collect_source(
                 source
-                    .borrowed_rulers()
-                    .map(|axis| self_ruler(plots, slot, axis)),
+                    .selected_rulers(
+                        plots[slot]
+                            .scope
+                            .numeric_owner
+                            .original_facet
+                            .clone()
+                            .as_ref(),
+                    )
+                    .map(|axis| local_ruler(plots, slot, 0..plots.len(), axis)),
             )?;
             plots[slot].policy.rail_targets = targets.into_boxed_slice();
         }
@@ -1742,68 +1756,80 @@ fn resolve_level_rails<'src>(
     named_indices: &mut [Option<std::collections::HashMap<&'src str, usize>>],
 ) -> Result<()> {
     let mut stack = Vec::new();
-    for n in 0..topologies[level].producers.len() {
-        let index = topologies[level].producers[n].0;
-        let Some(slots) = topologies[level].slots[index]
-            .as_ref()
-            .and_then(CanvasAnchor::plot_slots)
-        else {
+    for anchor in 0..topologies[level].slots.len() {
+        let Some(entry) = &topologies[level].slots[anchor] else {
             continue;
         };
-        for parent in slots {
-            let id = &plots[parent].scope.id;
+        let Some(siblings) = entry.plot_slots() else {
+            continue;
+        };
+        for slot in siblings.clone() {
+            let id = &plots[slot].scope.id;
             let roots = insets.roots_for(id);
             crate::layout::fit::reserve_growth(&mut stack, roots.len(), "rail inset roots")?;
             stack.extend(roots.iter().map(|&root| (root, root)));
-            let mut current = Some((id.slot, None));
-            while let Some((slot, inset_root)) = current {
-                crate::operation::check()?;
-                let source = plots[slot].source;
-                let mut targets = Vec::new();
-                for axis in source.borrowed_rulers() {
-                    let reference = axis.borrowed_ref().expect("borrowed ruler");
-                    let target = if reference.path.is_root() {
-                        self_ruler(plots, slot, axis)?
-                    } else {
-                        let owner = plots[slot].scope.panel_path();
-                        resolve_ruler(
-                            nodes,
-                            level,
-                            plots,
-                            topologies,
-                            insets,
-                            named_indices,
-                            axis,
-                            || {
-                                format!(
-                                    "Plot rail Axis::from_panel({:?}, {:?}) at {owner:?}",
-                                    reference.path, reference.axis
-                                )
-                            },
-                        )?
-                    };
-                    if let Some(root) = inset_root.filter(|_| slot != target.source_slot) {
-                        // Inset hosts must finish inside this level's rollback boundary.
-                        insets.require_inset_root(root);
-                        topologies[level].cross_level_borrows = true;
-                    }
-                    crate::layout::fit::reserve_growth(&mut targets, 1, "borrowed rail targets")?;
-                    targets.push(target);
-                }
-                plots[slot].policy.rail_targets = targets.into_boxed_slice();
-                current = if let Some((child, root)) = stack.pop() {
-                    let child = &insets.levels[child];
-                    crate::layout::fit::reserve_growth(
-                        &mut stack,
-                        child.children.len(),
-                        "rail inset children",
-                    )?;
-                    stack.extend(child.children.iter().map(|&entry| (entry, root)));
-                    Some((child.plot_id.slot, Some(root)))
+        }
+        let mut hosts = siblings.clone();
+        let mut current = hosts.next().map(|slot| (slot, None));
+        while let Some((slot, inset_root)) = current {
+            crate::operation::check()?;
+            let source = plots[slot].source;
+            let mut targets = Vec::new();
+            let key = plots[slot]
+                .scope
+                .numeric_owner
+                .original_facet
+                .clone()
+                .filter(|_| source.has_facets());
+            for axis in source.selected_rulers(key.as_ref()) {
+                let reference = axis.borrowed_ref().expect("borrowed ruler");
+                let target = if matches!(
+                    reference.path.steps(),
+                    [] | [crate::layout::PanelStep::Facet(_)]
+                ) {
+                    local_ruler(plots, slot, siblings.clone(), axis)?
                 } else {
-                    None
+                    let owner = plots[slot].scope.panel_path();
+                    resolve_ruler(
+                        nodes,
+                        level,
+                        plots,
+                        topologies,
+                        insets,
+                        named_indices,
+                        axis,
+                        || {
+                            format!(
+                                "Plot rail Axis::from_panel({:?}, {:?}) at {owner:?}",
+                                reference.path, reference.axis
+                            )
+                        },
+                    )?
                 };
+                if source.has_facets() && target.source_slot != slot {
+                    topologies[level].cross_level_borrows = true;
+                }
+                if let Some(root) = inset_root.filter(|_| slot != target.source_slot) {
+                    // Inset hosts must finish inside this level's rollback boundary.
+                    insets.require_inset_root(root);
+                    topologies[level].cross_level_borrows = true;
+                }
+                crate::layout::fit::reserve_growth(&mut targets, 1, "borrowed rail targets")?;
+                targets.push(target);
             }
+            plots[slot].policy.rail_targets = targets.into_boxed_slice();
+            current = if let Some((child, root)) = stack.pop() {
+                let child = &insets.levels[child];
+                crate::layout::fit::reserve_growth(
+                    &mut stack,
+                    child.children.len(),
+                    "rail inset children",
+                )?;
+                stack.extend(child.children.iter().map(|&entry| (entry, root)));
+                Some((child.plot_id.slot, Some(root)))
+            } else {
+                hosts.next().map(|slot| (slot, None))
+            };
         }
     }
     Ok(())

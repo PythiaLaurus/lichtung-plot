@@ -98,6 +98,11 @@ pub(super) fn render_scene(
             panel_plan,
             backend,
         )?;
+        let mut borrowed = child.borrowed_rails.iter();
+        for rail in &panel_plan.rails {
+            rail.panel(&mut borrowed)?
+                .paint(backend, &rail.owner, plan.picking.as_deref())?;
+        }
         let legend = if index == 0 {
             parent_guide.or(child.legend.as_ref())
         } else {
@@ -415,14 +420,20 @@ pub(super) fn strip_widths(
 
 pub(super) fn strip_requirement(
     axes: &crate::layout::AxisSystemPlan,
-    plot: &PlotDescription,
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
     cell: &FacetCell,
     theme: &crate::text::TextRequestContext<'_, '_>,
     panel: PixelRect,
     scope: &crate::layout::fit::FitScope,
 ) -> Result<crate::layout::canvas::EdgeSpaceRequirements, crate::layout::fit::PlanError> {
-    let mut requirement =
-        crate::layout::canvas::EdgeSpaceRequirements::measure_header(axes, theme)?;
+    let plot = registered.source;
+    let mut requirement = if registered.policy.gutter_owner
+        == crate::orchestrator::registration::GutterOwner::LocalPanel
+    {
+        crate::layout::canvas::EdgeSpaceRequirements::default()
+    } else {
+        crate::layout::canvas::EdgeSpaceRequirements::measure_header(axes, theme)?
+    };
     requirement.top = requirement
         .top
         .max(strip_height(plot, cell, theme, panel.width(), scope)?);
