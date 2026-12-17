@@ -104,7 +104,7 @@ pub(super) fn read(
     item: Option<&Item>,
     fallback: Option<&str>,
     inputs: &mut Inputs,
-    domain: PanelDomain,
+    domain: PanelDomain<'_>,
 ) -> Result<Vec<Edit>> {
     let Some(item) = item else {
         return Ok(Vec::new());

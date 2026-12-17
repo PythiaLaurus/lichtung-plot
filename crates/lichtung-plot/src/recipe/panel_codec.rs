@@ -34,17 +34,17 @@ choice!(PanelRole {X=>"x", Y=>"y", Value=>"value", Data=>"data"});
 
 /// Scope all external projections of a mapped root to the same input domain.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PanelDomain {
-    Rows,
+pub(crate) enum PanelDomain<'a> {
+    Rows(&'a str),
     Wide,
 }
 
-impl PanelDomain {
+impl<'a> PanelDomain<'a> {
     pub(crate) fn read(item: &Item) -> Result<Self> {
         let Some(fields) = item.get("fields") else {
-            return Ok(Self::Rows);
+            return Ok(Self::Rows("faceted.rows"));
         };
-        let mut domain = Self::Rows;
+        let mut domain = Self::Rows("faceted.rows");
         for field in array_items(fields)? {
             crate::operation::check()?;
             if field.get("column_identity").is_some() {
@@ -57,16 +57,16 @@ impl PanelDomain {
         Ok(domain)
     }
 
-    pub(crate) fn observations(self) -> &'static str {
+    pub(crate) fn observations(self) -> &'a str {
         match self {
-            Self::Rows => "faceted.rows",
+            Self::Rows(domain) => domain,
             Self::Wide => "faceted.cells",
         }
     }
 
-    pub(crate) fn scope<'a, 'r>(self, group: Group<'a, 'r>) -> Group<'a, 'r> {
+    pub(crate) fn scope<'g, 'r>(self, group: Group<'g, 'r>) -> Group<'g, 'r> {
         match self {
-            Self::Rows => group,
+            Self::Rows(_) => group,
             Self::Wide => group.rectangular("faceted").with_generated_columns(true),
         }
     }
@@ -114,7 +114,7 @@ impl InputsBlueprint {
         path: &str,
         fallback: Option<&str>,
         inputs: &mut Inputs,
-        domain: PanelDomain,
+        domain: PanelDomain<'_>,
     ) -> Result<Self> {
         let group = Group::new(
             item,
@@ -216,7 +216,7 @@ impl DrawBlueprint {
         path: &str,
         fallback: Option<&str>,
         inputs: &mut Inputs,
-        domain: PanelDomain,
+        domain: PanelDomain<'_>,
     ) -> Result<Self> {
         if let Some(plot) = item.get("plot") {
             grammar::record_fields(item, INDEPENDENT).map_err(|e| e.with_prefix(path))?;
@@ -531,7 +531,7 @@ fn read_fields(
     path: &str,
     fallback: Option<&str>,
     inputs: &mut Inputs,
-    domain: PanelDomain,
+    domain: PanelDomain<'_>,
     attached: bool,
 ) -> Result<Vec<Scalar>> {
     let Some(fields) = owner.get("fields") else {
@@ -829,7 +829,7 @@ mod tests {
             "root.draw",
             None,
             &mut Inputs::default(),
-            PanelDomain::Rows,
+            PanelDomain::Rows("root.rows"),
         )
         .err()
         .expect("reject file assets before reading Plot configuration");
@@ -844,10 +844,15 @@ mod tests {
             "root.inputs",
             None,
             &mut inputs,
-            PanelDomain::Rows,
+            PanelDomain::Rows("root.rows"),
         )?;
-        let draw =
-            DrawBlueprint::read(&captured, "root.draw", None, &mut inputs, PanelDomain::Rows)?;
+        let draw = DrawBlueprint::read(
+            &captured,
+            "root.draw",
+            None,
+            &mut inputs,
+            PanelDomain::Rows("root.rows"),
+        )?;
         assert_eq!(inputs.bindings[1].role(), "root.draw.fields[1].values");
         let registry = Registry::read(Some(&Item::Table(ctx.bindings())))?;
         let ids = IntegerValues::nullable(

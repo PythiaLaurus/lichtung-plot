@@ -9,13 +9,14 @@ use crate::{
 };
 
 macro_rules! families {
-    ($($family:ident => $name:literal),+ $(,)?) => {
+    ($($family:ident => $name:literal $([$mapped:ident])?),+ $(,)?) => {
         pub(crate) const FAMILIES: &[(PlotKind,&str)] = &[$((PlotKind::$family,$name),)+];
         /// A rebuilt, editable native figure retains its exact family.
         #[derive(Clone)]
         #[non_exhaustive]
         pub enum RecipeFigure {
             $(#[doc=concat!("A native ",$name," plot.")] $family(Plot<kind::$family>),)+
+            $($(#[doc=concat!("A native ",$name," plot with mounted drawings.")] $mapped(Plot<kind::$mapped>),)?)+
             /// A rebuilt editable Canvas grid.
             Canvas(crate::Canvas),
             /// An ordered collection of independently editable scientific panels.
@@ -27,10 +28,24 @@ macro_rules! families {
         impl RecipeFigure {
             pub(crate) fn from_description(description:crate::builder::PlotDescription) -> Self {
                 match description.kind() {
-                    $(PlotKind::$family=>Self::$family(Plot::from_recipe_description(description)),)+
+                    $($(PlotKind::$family if description.payload.has_mounted_strips() =>
+                        Self::$mapped(Plot::from_recipe_description(description)),)?
+                      PlotKind::$family=>Self::$family(Plot::from_recipe_description(description)),)+
                 }
             }
+        }
 
+        pub(crate) fn plot_kind(name:&str)->Result<PlotKind> {
+            match name {
+                $($name=>Ok(PlotKind::$family),)+
+                _=>Err(Error::Data(format!("unknown plot kind {name:?}").into())),
+            }
+        }
+
+        families!(@dispatch $($family, $($mapped,)?)+);
+    };
+    (@dispatch $($family:ident,)+) => {
+        impl RecipeFigure {
             pub(super) fn into_panel_plot(self) -> Result<Plot> {
                 match self {
                     $(Self::$family(plot)=>Ok(plot.erase()),)+
@@ -41,7 +56,7 @@ macro_rules! families {
             /// Inspect the actual plot family, if this declaration is a plot.
             pub const fn kind(&self)->Option<PlotKind> {
                 match self {
-                    $(Self::$family(_)=>Some(PlotKind::$family),)+
+                    $(Self::$family(_)=>Some(<kind::$family as kind::ExactFamily>::KIND),)+
                     Self::Canvas(_)|Self::Faceted(_)|Self::Theme(_)=>None,
                 }
             }
@@ -205,13 +220,6 @@ macro_rules! families {
                 }
             }
         }
-
-        pub(crate) fn plot_kind(name:&str)->Result<PlotKind> {
-            match name {
-                $($name=>Ok(PlotKind::$family),)+
-                _=>Err(Error::Data(format!("unknown plot kind {name:?}").into())),
-            }
-        }
     }
 }
 
@@ -249,6 +257,6 @@ families! {
     Interaction=>"interaction", Coefficient=>"coefficient", Forest=>"forest", Dumbbell=>"dumbbell",
     Heatmap=>"heatmap", Bar=>"bar", HorizontalBar=>"horizontal_bar", StackedBar=>"stacked_bar",
     StackedHorizontalBar=>"stacked_horizontal_bar", Boxplot=>"boxplot", Violin=>"violin", Raincloud=>"raincloud",
-    Regression=>"regression", Marginal=>"marginal", Matrix=>"matrix", Beeswarm=>"beeswarm", Waterfall=>"waterfall",
+    Regression=>"regression", Marginal=>"marginal" [MappedMarginal], Matrix=>"matrix", Beeswarm=>"beeswarm", Waterfall=>"waterfall",
     Drawing=>"drawing",
 }
