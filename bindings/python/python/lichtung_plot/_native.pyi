@@ -148,6 +148,8 @@ __all__: list[str] = [
     "PaintBatch",
     "BoundaryRef",
     "LayoutReport",
+    "FacetKey",
+    "FacetMargin",
     "FacetCell",
     "ElementRef",
     "Layer",
@@ -1087,14 +1089,39 @@ class FacetBinding:
     def sources(self) -> tuple[DataSourceInfo, ...]: ...
 
 @final
+class FacetKey:
+    def __new__(cls, _unavailable: NoReturn, /) -> FacetKey: ...
+    @staticmethod
+    def raw(key: RawKey) -> FacetKey: ...
+    @staticmethod
+    def nested(*levels: FacetKey | RawKey) -> FacetKey: ...
+    @property
+    def kind(self) -> Literal["raw", "total", "nested"]: ...
+    def get_raw(self) -> RawKey | None: ...
+    def get_nested(self) -> tuple[FacetKey, ...] | None: ...
+    def is_total(self) -> bool: ...
+
+@final
+class FacetMargin:
+    def __new__(cls, _unavailable: NoReturn, /) -> FacetMargin: ...
+    @staticmethod
+    def total() -> FacetKey: ...
+
+_FacetLevel: TypeAlias = RawKey | FacetKey
+
+@final
 class FacetCell:
     def __new__(cls, _unavailable: NoReturn, /) -> FacetCell: ...
     @staticmethod
-    def single(key: RawKey) -> FacetCell: ...
+    def single(level: _FacetLevel) -> FacetCell: ...
     @staticmethod
-    def grid(row: RawKey, column: RawKey) -> FacetCell: ...
-    def get_single(self) -> RawKey | None: ...
-    def get_grid(self) -> tuple[RawKey, RawKey] | None: ...
+    def grid(row: _FacetLevel, column: _FacetLevel) -> FacetCell: ...
+    @property
+    def single_level(self) -> FacetKey | None: ...
+    @property
+    def grid_levels(self) -> tuple[FacetKey, FacetKey] | None: ...
+
+_FacetAddress: TypeAlias = _FacetLevel | FacetCell | tuple[_FacetLevel] | tuple[_FacetLevel, _FacetLevel]
 
 @final
 class PanelPath:
@@ -1106,7 +1133,10 @@ class PanelPath:
     def panel(self, row: int, column: int) -> PanelPath: ...
     @overload
     def panel(self, row: str) -> PanelPath: ...
-    def facet(self, key: RawKey | FacetCell) -> PanelPath: ...
+    @overload
+    def facet(self, level: _FacetLevel | FacetCell | tuple[_FacetLevel] | tuple[_FacetLevel, _FacetLevel]) -> PanelPath: ...
+    @overload
+    def facet(self, row: _FacetLevel, column: _FacetLevel) -> PanelPath: ...
     def matrix(self, x: RawKey, y: RawKey) -> PanelPath: ...
     def marginal(self, region: MarginalRegion) -> PanelPath: ...
     def inset(self, index: SupportsIndex) -> PanelPath: ...
@@ -6072,9 +6102,9 @@ class NumericOwner:
 class FacetCellView:
     def __new__(cls, _unavailable: NoReturn, /) -> FacetCellView: ...
     @property
-    def single_level(self) -> _RawKey | None: ...
+    def single_level(self) -> FacetKey | None: ...
     @property
-    def grid_levels(self) -> tuple[_RawKey, _RawKey] | None: ...
+    def grid_levels(self) -> tuple[FacetKey, FacetKey] | None: ...
 
 @final
 class NumericValue:
@@ -7260,12 +7290,12 @@ class _PlotOwner:
         self,
         prepare: Callable[[], Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement],
         *,
-        facet: object | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
         split: object | None = None,
         split_row: object | None = None,
         split_column: object | None = None,
-        source_view: object | None = None,
+        source_view: _FacetAddress | PanelPath | None = None,
         x_axis: Literal["x", "top", "bottom"] | AxisRef | None = None,
         y_axis: Literal["y", "left", "right"] | AxisRef | None = None,
         order: Literal["above", "below"] | None = None,
@@ -7282,12 +7312,12 @@ class _PlotOwner:
         self,
         other: _PlotOwner,
         *,
-        facet: object | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
         split: object | None = None,
         split_row: object | None = None,
         split_column: object | None = None,
-        source_view: object | None = None,
+        source_view: _FacetAddress | PanelPath | None = None,
         x_axis: Literal["x", "top", "bottom"] | AxisRef | None = None,
         y_axis: Literal["y", "left", "right"] | AxisRef | None = None,
         order: Literal["above", "below"] | None = None,
@@ -7302,7 +7332,7 @@ class _PlotOwner:
         self,
         axis: Literal["x", "y", "top", "bottom", "left", "right"] | AxisRef,
         *,
-        facet: object | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
         window: tuple[object, object] | Literal["auto"] | None = None,
         scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
@@ -7717,14 +7747,14 @@ class _PlotOwner:
         self, y: float, color: Color | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
-        facet: RawKey | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | None = None,
     ) -> None: ...
     def guide_vertical(
         self, x: float, color: Color | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
-        facet: RawKey | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | None = None,
     ) -> None: ...
     def guide_segment(
@@ -7732,7 +7762,7 @@ class _PlotOwner:
         color: Color | None, width: float | None, pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
-        facet: RawKey | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | None = None,
     ) -> None: ...
     def guide_line(
@@ -7747,7 +7777,7 @@ class _PlotOwner:
         pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
-        facet: RawKey | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | None = None,
     ) -> None: ...
     def guide_x_band(
@@ -7760,7 +7790,7 @@ class _PlotOwner:
         pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
-        facet: RawKey | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | None = None,
     ) -> None: ...
     def guide_y_band(
@@ -7773,7 +7803,7 @@ class _PlotOwner:
         pattern: _LinePattern | None,
         alpha: float | None = None,
         range_effect: Literal["exclude", "include"] | None = None,
-        facet: RawKey | None = None,
+        facet: _FacetAddress | None = None,
         target: Literal["all"] | None = None,
     ) -> None: ...
     def text_annotation(

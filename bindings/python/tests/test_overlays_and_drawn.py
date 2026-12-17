@@ -19,7 +19,7 @@ import lichtung_plot as lp
 from lichtung_plot import Color, DataError, Drawing, Element, Layer
 from lichtung_plot.coordinates import AxisRef, SecondaryAxis, UnitTransform
 from lichtung_plot.elements import DrawnElement, ElementRole
-from lichtung_plot.layout import FacetCell, PanelPath
+from lichtung_plot.layout import FacetCell, FacetKey, FacetMargin, PanelPath
 from lichtung_plot.style import Paint, Stroke
 
 
@@ -175,6 +175,11 @@ def test_b04_overlays_raw_key_targeting_split_and_secondary_axes(tmp_path: Path)
     # Literal facet="all" fails with UnknownKey (mapped to KeyError in Python; never broadcasts!)
     with pytest.raises(KeyError, match="all"):
         p.copy().overlay(q, facet="all")
+    with pytest.raises(KeyError) as missing:
+        p.copy().overlay(q, facet=FacetKey.raw(("N", "all")))
+    assert missing.value.args == (("N", "all"),)
+    with pytest.raises((DataError, KeyError)):
+        p.copy().overlay(q, facet=FacetMargin.total())
 
     # Working overlay split by obs's own column "obs_site" + horizontal guide on facet "B"
     combined = (

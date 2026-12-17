@@ -89,7 +89,7 @@ def test_original_significance_declarations_keep_result_sources_and_mapping():
     plot.significance_pairwise(results, left_value="A", right=["B"], mark="*", split="panel")
     literal.preflight()
     bound, = plot.get_significance()
-    assert literal.get_significance()[0].facet_cell.get_single() == bound.facet_cell.get_single() == b
+    assert literal.get_significance()[0].facet_cell.single_level.get_raw() == bound.facet_cell.single_level.get_raw() == b
     assert list(bound.get_significance_split().get_wrap()) == [b]
     plot.preflight()
 
@@ -104,7 +104,7 @@ def test_scientific_results_and_callbacks_use_original_facet_cells():
     import pandas as pd
     from lichtung_plot.data import DataRole as R, Wide
     from lichtung_plot.elements import LayerSlot
-    from lichtung_plot.layout import FacetCell, PanelPath
+    from lichtung_plot.layout import FacetCell, FacetKey, PanelPath
 
     a, b = 2**80 + 1, ("sample", 2)
     table = pd.DataFrame({"category": ["A", "B"], a: [1., 2.], b: [3., 4.]})
@@ -120,7 +120,7 @@ def test_scientific_results_and_callbacks_use_original_facet_cells():
     formatter = lp.NumericFormat.set_function(format_ticks)
     entries = plot.y_tick_format(formatter).render_with_results().results
     assert [entry.panel for entry in entries] == [PanelPath.root().facet(FacetCell.single(key)) for key in (a, b)]
-    assert seen == {(a, None), (b, None)}
+    assert seen == {(FacetKey.raw(a), None), (FacetKey.raw(b), None)}
     for entry, key in zip(entries, (a, b)):
         assert entry.layers == (plot.element_ref(LayerSlot.PRIMARY, panel=entry.panel),)
         independent = plot.stat_result(panel=entry.panel)
@@ -136,7 +136,7 @@ def test_scientific_results_and_callbacks_use_original_facet_cells():
     paths = [PanelPath.root().facet(FacetCell.grid(a, "left")), PanelPath.root().facet(FacetCell.grid(b, "right"))]
     seen.clear()
     entries = crossed.y_tick_format(formatter).render_with_results().results
-    assert seen == {(None, (a, "left")), (None, (b, "right"))}
+    assert seen == {(None, (FacetKey.raw(a), FacetKey.raw("left"))), (None, (FacetKey.raw(b), FacetKey.raw("right")))}
     assert [entry.panel for entry in entries] == paths
     for entry, expected in zip(entries, (11, 21)):
         for result in (entry.value, crossed.stat_result(panel=entry.panel)):
@@ -144,6 +144,37 @@ def test_scientific_results_and_callbacks_use_original_facet_cells():
             assert relation.members[0].row_id == expected
     with pytest.raises(lp.DataError, match="no actual panel"):
         crossed.element_ref(LayerSlot.PRIMARY, panel=PanelPath.root().facet(FacetCell.grid(a, "right")))
+
+
+def test_facet_keys_preserve_native_level_identity_and_panel_path_forms():
+    from lichtung_plot.layout import FacetCell, FacetKey, FacetMargin, PanelPath
+
+    total = FacetMargin.total()
+    raw = FacetKey.raw(("N", "all"))
+    nested = FacetKey.nested("N", total)
+    assert (raw.kind, total.kind, nested.kind) == ("raw", "total", "nested")
+    assert raw.get_raw() == ("N", "all") and raw.get_nested() is None and not raw.is_total()
+    assert nested.get_nested() == (FacetKey.raw("N"), total) and nested.get_raw() is None
+    assert total.is_total()
+    assert len({FacetKey.raw(True), FacetKey.raw(1), FacetKey.raw(1.0),
+                FacetKey.raw(-0.0), FacetKey.raw(0.0), FacetKey.raw(("N", "all")),
+                FacetKey.raw("all"), total, nested, FacetKey.nested("N", "all")}) == 10
+    assert FacetCell.single(raw).single_level == raw and FacetCell.single(raw).grid_levels is None
+    assert FacetCell.grid(raw, nested).grid_levels == (raw, nested)
+    single = PanelPath.root().facet(FacetCell.single(("N", "all")))
+    grid = PanelPath.root().facet(("N", "all"))
+    assert single != grid
+    assert PanelPath.root().facet(raw) == single
+    assert PanelPath.root().facet(level=raw) == single
+    assert PanelPath.root().facet((raw,)) == single
+    assert (PanelPath.root().facet("N", total)
+            == PanelPath.root().facet(row="N", column=total)
+            == PanelPath.root().facet(FacetCell.grid("N", total))
+            != grid)
+    assert PanelPath.root().facet((nested, total)) == PanelPath.root().facet(FacetCell.grid(nested, total))
+    for values in [(), (2,), ("S", nested)]:
+        with pytest.raises((TypeError, ValueError, lp.DataError)):
+            FacetKey.nested(*values)
 
 
 def test_raincloud_native_geometry_preserves_captured_temporal_and_unavailable_labels():

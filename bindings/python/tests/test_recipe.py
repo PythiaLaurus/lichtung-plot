@@ -83,7 +83,7 @@ value="value"
     annotations = Recipe.read(path).build(inputs).get_significance()
     assert list(annotations[0].binding.marks.get_values()) == ["**", 0.04]
     assert [a.at_target().get_category() for a in annotations] == ["A", "B"]
-    assert [a.facet_cell.get_single() for a in annotations] == ["north", "south"]
+    assert [a.facet_cell.single_level.get_raw() for a in annotations] == ["north", "south"]
 
 
 def test_generated_column_selector_keeps_exact_integer_supply_and_new_named_keys():
