@@ -1074,7 +1074,7 @@ impl PyLayer {
         Ok(slf.clone())
     }
 
-    #[getter]
+    #[getter(get_name)]
     fn get_name(&self) -> PyResult<Option<String>> {
         Ok(self
             .native

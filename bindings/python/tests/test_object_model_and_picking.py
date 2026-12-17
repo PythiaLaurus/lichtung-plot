@@ -127,8 +127,11 @@ def test_replace_move_remove_and_drawing_primary_protection():
     with pytest.raises(lp.DataError, match="into_drawing|as_drawing"):
         p.replace_element(primary, lp.Layer([lp.Element.rect(0.0, 0.0, 1.0, 1.0)]))
 
-    p.add(lp.Layer([lp.Element.rect(0.0, 0.0, 1.0, 1.0)], name="a"))
-    p.add(lp.Layer([lp.Element.rect(1.0, 1.0, 1.0, 1.0)], name="b"))
+    layer_a = lp.Layer([lp.Element.rect(0.0, 0.0, 1.0, 1.0)], name="a")
+    layer_b = lp.Layer([lp.Element.rect(1.0, 1.0, 1.0, 1.0)], name="b")
+    assert layer_a.get_name == "a" and layer_b.get_name == "b"
+    p.add(layer_a)
+    p.add(layer_b)
     ra = p.element_ref("a")
     rb = p.element_ref("b")
     assert ra.layer_slot == 0
@@ -148,7 +151,9 @@ def test_replace_move_remove_and_drawing_primary_protection():
         p.move_elements([ra, rb], before=rb)
 
     # Replace invalidates old ref AND old descendant ref while preserving slot & draw order.
-    p.replace_element(ra, lp.Layer([lp.Element.point(x=0.5, y=0.5)], name="a2"))
+    replacement = lp.Layer([lp.Element.point(x=0.5, y=0.5)], name="a2")
+    assert replacement.get_name == "a2"
+    p.replace_element(ra, replacement)
     with pytest.raises(lp.DataError):
         p.element_info(ra)
     with pytest.raises(lp.DataError):
@@ -156,6 +161,8 @@ def test_replace_move_remove_and_drawing_primary_protection():
     ra2 = p.element_ref("a2")
     assert ra2.layer_slot == 0
     assert p.element_info(ra2).order == 2
+    read_replacement = p.read_element(ra2)
+    assert isinstance(read_replacement, lp.Layer) and read_replacement.get_name == "a2"
 
     # Cannot remove last child inside authored layer.
     only_child = p.element_ref(parent=ra2)
