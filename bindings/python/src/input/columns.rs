@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use lichtung_plot::{
-    data::{AxisValues, DataSourceInfo, RawKey},
+    data::{AxisValues, DataSourceInfo, KeyValues, RawKey, RawKeyValues},
     CategoryValues, NumericValues,
 };
 use lichtung_plot_ndarray as nd;
@@ -478,6 +478,106 @@ impl Scalar {
         })?;
         self.retain_numeric(values, copies)
             .map_err(crate::native_error)
+    }
+}
+
+pub(super) fn point_split_keys<'py>(
+    py: Python<'py>,
+    source: Option<&Source<'py>>,
+    value: &Bound<'py, PyAny>,
+    role: &'static str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<KeyValues> {
+    use crate::values::data::{capture_key, PyCategoryValues, PyRawKeyValues};
+    if let Ok(values) = value.extract::<PyRef<'_, PyCategoryValues>>() {
+        return Ok(values.native.key_values());
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+        return Ok(KeyValues::Raw(values.native.clone()));
+    }
+    let selected = source
+        .map(|source| source.resolve(value))
+        .transpose()?
+        .flatten();
+    let (cells, name, origin) = if let Some(selected) = selected {
+        if selected.collection {
+            return Err(PyTypeError::new_err(format!(
+                "{role} requires one variable"
+            )));
+        }
+        let source = source.expect("selected source");
+        let index = selected.indices[0];
+        let cells = match source {
+            Source::Pandas(table) => table.raw_key_column(index)?,
+            _ => array::raw_key_cells(py, &source.numpy_column(index, Role::Category)?)?,
+        };
+        let (names, origin) = source.capture_selection(&selected, roots, aliases)?;
+        let name = origin
+            .field(0)
+            .map_or_else(|| names[0].clone(), |(_, name)| name);
+        (cells, name, origin)
+    } else if super::native_sequence(value) {
+        let cells = super::entries(value, role)?;
+        let origin = DataSourceInfo::direct(vec![cells.len()]);
+        (cells, role.to_owned(), origin)
+    } else if super::instance(value, "pandas", "Series")? {
+        let cells = pandas::series_keys(value)?;
+        let name = value.getattr("name")?;
+        let (keys, names, label) = if name.is_none() {
+            (None, Vec::new(), role.to_owned())
+        } else {
+            let label = name.str()?.extract::<String>()?;
+            (Some(vec![capture_key(&name)?]), vec![label.clone()], label)
+        };
+        let mut origin = DataSourceInfo::direct_fields(vec![cells.len()], keys);
+        if !names.is_empty() {
+            origin = origin
+                .with_selected_names(names)
+                .map_err(crate::native_error)?;
+        }
+        (cells, label, origin)
+    } else {
+        let scalar = Scalar::prepare(None, value, Role::Category, role, roots, aliases)?;
+        let name = scalar
+            .field
+            .as_deref()
+            .map_or_else(|| scalar.name.clone(), |(_, label)| label.clone());
+        (scalar.raw_key_cells(py)?, name, scalar.source)
+    };
+    let keys = cells
+        .iter()
+        .map(|cell| {
+            if cell.is_none() {
+                Ok(None)
+            } else {
+                capture_key(cell).map(Some)
+            }
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    if keys
+        .iter()
+        .all(|key| matches!(key, None | Some(RawKey::String(_))))
+    {
+        Ok(KeyValues::Strings(
+            CategoryValues::nullable(
+                name,
+                keys.into_iter().map(|key| {
+                    key.map(|key| match key {
+                        RawKey::String(value) => value,
+                        _ => unreachable!("string key"),
+                    })
+                }),
+            )
+            .and_then(|values| values.with_source(origin))
+            .map_err(crate::native_error)?,
+        ))
+    } else {
+        Ok(KeyValues::Raw(
+            RawKeyValues::nullable(name, keys)
+                .and_then(|values| values.with_source(origin))
+                .map_err(crate::native_error)?,
+        ))
     }
 }
 

@@ -398,6 +398,18 @@ Bar／HorizontalBar 则要求 category／value，可选完整 Color、正半径�
 省略柱点颜色／半径时由有效主题决定。数值参考线的 color／width／pattern 也可独立省略；
 有限窗外几何只裁剪，不扩大数据窗。
 
+在有分面的宿主上，`point_layer` 接受与 overlay 相同的互斥路由关键字：
+`facet=` 选择一个原始板或有类型交叉地址（单侧 tuple 键用 `FacetKey.raw(...)`／
+`FacetCell.single(...)`），`target="all"` 明确广播，`target=path` 或非空路径序列
+选择实际板。`split="site"` 从本点层自己的源列逐点绑定，`split=["A", "B", "A"]`
+直接给键；`split_row=` 与 `split_column=` 必须成对，使用交叉形式。split 绝不查询宿主图的字段。
+`facet`／`target`、`split` 与成对的 `split_row`／`split_column` 互斥。绑定时会在追加前用
+原生验证检查宿主路由；错键、错维、错行数、空值和空交集都不会更改原图。
+`layer.get_point_target()` 读回 `None`、`"all"`、`FacetCell` 或 `PanelPath` 元组，
+`layer.get_point_split()` 复用 `FacetBinding.get_wrap()`／`get_grid()`；
+`DataRole.SPLIT`／`FACET_COLUMN` 暴露同一原始来源，Full 配方会为点层自己的
+目标与 split 字段换绑。
+
 给定直方图使用 `histogram(data, bin_lower=..., bin_upper=..., bin_height=...,
 bin_stat="density")`。可选的 KDE／rug 列分别用自己的 `kde_data`／`rug_data`
 绑定，省略辅助源时只接直接值。`get_geometry()` 读取原箱高、统计口径、科学维名

@@ -152,6 +152,7 @@ def role_boundaries(
         frame, left_value="A", right="arm", marks="p", split_row="site", split_column="sex",
     )
     result_plot.significance_attached(data=None, target_value="A", mark="*", facet=("site", "sex"))
+    result_plot.point_layer(category="category", value="estimate", split_row="site", split_column="sex")
     result_plot.significance_attached(target_value="A", mark="*", facet=frame)  # type: ignore[call-overload]
     result_plot.significance_pairwise(
         left_value="A", right_value="B", marks=["significant"],  # type: ignore[arg-type]

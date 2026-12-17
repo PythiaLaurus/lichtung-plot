@@ -28,7 +28,7 @@ from lichtung_plot.text import (
     FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextCoordinate, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
-from lichtung_plot.layout import FacetCell, FacetKey, FacetMargin, TextPanel
+from lichtung_plot.layout import FacetBinding, FacetCell, FacetKey, FacetMargin, TextPanel
 from lichtung_plot.layout import AlignmentGroup, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, TrackSize
 
 
@@ -846,8 +846,15 @@ def point_label_contract(sc: Scatter, line: Line, terms: list[str | Text | None]
         assert_type(raw[0], Text | None)
         assert_type(line.point_layer(x=[0], y=[1], labels_at=raw, label_alpha=.5), Line)
         raw[0] = Text("new")  # type: ignore[index]
+    assert_type(line.point_layer(x=[0], y=[1], facet="B"), Line)
+    assert_type(line.point_layer(x=[0], y=[1], target="all"), Line)
+    assert_type(line.point_layer(x=[0], y=[1], split=["A"]), Line)
+    assert_type(line.point_layer(x=[0], y=[1], split_row="r", split_column="c"), Line)
     layer = line.read_element(line.element_ref(0))
     assert_type(layer.get_point_labels(), PointLabels | None)
+    if isinstance(layer, Layer):
+        assert_type(layer.get_point_target(), FacetCell | Literal["all"] | tuple[PanelPath, ...] | None)
+        assert_type(layer.get_point_split(), FacetBinding | None)
     sc.labels_at(["x"], syntax="auto")  # type: ignore[arg-type]
     sc.labels_at([12])  # type: ignore[arg-type]
     line.labels_at(terms)  # type: ignore[attr-defined]

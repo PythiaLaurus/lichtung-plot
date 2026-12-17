@@ -2276,8 +2276,16 @@ class _BarPointLayer(_Handle):
         category: _CategoryInput, value: _NumericInput,
         color: Color | None = None, radius: int | None = None,
         series: _CategoryInput | None = None,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        split: _ResultKeys | None = None,
+        split_row: _ResultKeys | None = None,
+        split_column: _ResultKeys | None = None,
     ) -> _H:
-        self._owner.bar_point_layer(data, category, value, color, radius, series)
+        self._owner.bar_point_layer(
+            data, category, value, color, radius, series,
+            facet, target, split, split_row, split_column,
+        )
         return self
 
 
@@ -2692,6 +2700,10 @@ class Line(
         labels: _CategoryInput | None = None, color: Color | None = None,
         radius: int | None = None, alpha: float | None = None,
         legend_label: None = None, label_text_layout: TextLayout | None = None,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        split: _ResultKeys | None = None, split_row: _ResultKeys | None = None,
+        split_column: _ResultKeys | None = None,
     ) -> Line: ...
 
     @overload
@@ -2703,6 +2715,10 @@ class Line(
         legend_label_style: TextTheme | None = ...,
         legend_label_layout: TextLayout | None = ...,
         label_text_layout: TextLayout | None = None,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        split: _ResultKeys | None = None, split_row: _ResultKeys | None = None,
+        split_column: _ResultKeys | None = None,
     ) -> Line: ...
 
     @overload
@@ -2713,6 +2729,10 @@ class Line(
         legend_label: None = None, label_text_layout: TextLayout | None = None,
         label_layout: TextLayout | None = None, label_color: Color | None = None,
         label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        split: _ResultKeys | None = None, split_row: _ResultKeys | None = None,
+        split_column: _ResultKeys | None = None,
     ) -> Line: ...
 
     @overload
@@ -2726,6 +2746,10 @@ class Line(
         label_text_layout: TextLayout | None = None,
         label_layout: TextLayout | None = None, label_color: Color | None = None,
         label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        split: _ResultKeys | None = None, split_row: _ResultKeys | None = None,
+        split_column: _ResultKeys | None = None,
     ) -> Line: ...
 
     def point_layer(
@@ -2739,11 +2763,17 @@ class Line(
         labels_at: _LabelInput | None = None,
         label_layout: TextLayout | None = None, label_color: Color | None = None,
         label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        split: _ResultKeys | None = None,
+        split_row: _ResultKeys | None = None,
+        split_column: _ResultKeys | None = None,
     ) -> Line:
         self._owner.line_point_layer(
             data, x, y, labels, color, radius, alpha, legend_label,
             legend_label_style, legend_label_layout, label_text_layout, _UNSET,
             labels_at, label_layout, label_color, label_alpha, label_syntax,
+            facet, target, split, split_row, split_column,
         )
         return self
 

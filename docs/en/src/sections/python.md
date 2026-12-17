@@ -539,6 +539,22 @@ Their omitted point paint/radius follow the effective theme. Numeric reference
 guides also allow independent optional color, width and pattern overrides;
 off-window finite geometry is clipped without changing the data window.
 
+On a faceted host, `point_layer` accepts the same mutually exclusive routing
+keywords as overlays: `facet=` selects one original panel or typed crossed
+address (with `FacetKey.raw(...)` / `FacetCell.single(...)` for one tuple key),
+`target="all"` broadcasts, and `target=path` or a non-empty path sequence
+selects actual panels. `split="site"` binds each point from this point layer's
+own source column, `split=["A", "B", "A"]` supplies direct keys, and
+`split_row=` with `split_column=` (both required) does the crossed form; split
+never reads the host plot's fields. `facet`/`target`, `split`, and paired
+`split_row`/`split_column` are mutually exclusive. Binding validates the
+route against the live host before appending, so wrong keys, dimensions,
+lengths, nulls or empty intersections leave the plot unchanged. Read the
+route through `layer.get_point_target()` (`None`, `"all"`, a `FacetCell` or a
+tuple of `PanelPath`s) and `layer.get_point_split()` (`FacetBinding.get_wrap()`
+or `get_grid()`); `DataRole.SPLIT`/`FACET_COLUMN` expose the same sources, and
+Full recipes rebind the point layer's own target/split fields.
+
 For supplied histograms use `histogram(data, bin_lower=..., bin_upper=...,
 bin_height=..., bin_stat="density")`. Optional KDE and rug columns have their
 own `kde_data` and `rug_data` source arguments; without a source they take

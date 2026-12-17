@@ -55,7 +55,11 @@ invalid ID diagnostics name logical slots, not guessed original IDs.
 All 25 families support direct/source bindings, supplied intervals, distinct bar
 sample/estimate modes and flat supplied geometry. Independent `PointLayerAdapter`
 and `BarPointLayerAdapter` use their own sources and counts: a fitted line/band
-never inherits observation-layer labels, hue or facets.
+never inherits observation-layer labels, hue or facets. They add `.facet(cell)` /
+`.target(target)` whole-layer routing, `.split(field)` or `.split_grid(row, column)`
+per-observation original keys from the point layer's own source or direct values,
+and `get_target()` / `get_split()` readback, checking their own lengths and
+preserving field and source identity.
 
 Histogram `geometry(lower, upper, height, stat)` accepts supplied bins alone.
 Use `geometry_from_data(source, lower, upper, height, stat)` for source columns.

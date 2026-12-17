@@ -552,6 +552,14 @@ its optional series, color and radius edits preserve independent source scope
 and explicit presence. Layer conversion ends lookup and moves the native
 layer; PlotAdapter `point_layer(impl Into<NativeLayer>)` also accepts native layers.
 Native Plot setters keep their original exact native arguments and family bounds.
+Both point-layer adapters also expose independent routing: `.facet(cell)`,
+`.target(target)`, `.split(field)` and `.split_grid(row, column)` replace the
+native route; `split` and `split_grid` bind only that layer's own source or
+direct values, validate length against the layer's own points, and preserve the
+original field, selector and source identity. `get_target()` and `get_split()`
+read the native declaration back. Routing agrees with the host's original
+line or ordinary bar panels; it never resolves from the parent plot's fields.
+
 
 Scatter and PointLayerAdapter bind `labels_at(values, PointLabels)` against
 the receiving owner's original rows. `binding::LabelInput` admits category
@@ -571,6 +579,23 @@ require `labels_at`; the literal `labels=` slot is mutually exclusive and
 retains its category contract. `label_text_layout` is the layer fallback.
 `PointLayerAdapter.get_point_labels()` and Python `get_point_labels()` on
 the supplemental Layer or data-label Element return the bound requests.
+
+Python ordinary Line and Bar/HorizontalBar `point_layer` also accept keyword-only
+`facet=`, `target=`, `split=`, `split_row=` and `split_column=`. `facet` uses
+the shared typed address parser (single raw key, crossed/typed address or
+one/two-level address tuple); `target` accepts `"all"`, one `PanelPath` or a
+non-empty sequence of paths. At most one of `facet`/`target`, `split`, or the
+paired `split_row`/`split_column` may be supplied. Both split forms read only
+the supplemental layer's own data or direct values, with the same original
+source selection and row order; they never query the host plot's fields.
+Binding finishes with native `layer.validate_route(&plot)` before commit: bad
+keys, dimensions, lengths, nulls or empty intersections leave the host
+unchanged, original Python exceptions propagate, and a reentrant host change
+fails the stale preparation. `Layer.get_point_target()` reads `None`, `"all"`,
+a `FacetCell` or a tuple of `PanelPath`s; `Layer.get_point_split()` reuses the
+`FacetBinding` `get_wrap()`/`get_grid()` readback. `DataRole.SPLIT` (and
+`FACET_COLUMN` for the second grid side) expose the same original selections,
+and Full recipes save/rebind the point layer's own target or split bindings.
 
 A selector uses the receiving source. A Python list or tuple admits `str`,
 `Text` and `None`. A string-only input stays a string column. If any item is

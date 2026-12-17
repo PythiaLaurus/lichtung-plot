@@ -4,7 +4,8 @@ use crate::error::{length, BindingResult};
 use crate::frontend::{context, Context};
 use crate::{
     binding::{ArraySource, CategoryInput, NumericInput},
-    elements::{BarPointLayer, PointLayer},
+    elements::{BarPointLayer, PointLayer, ViewTarget},
+    layout::{FacetBinding, FacetCell},
     text::TextLayout,
     AdapterError, CategoryValues, Color, NumericValues, Text,
 };
@@ -82,6 +83,70 @@ impl<'source> PointLayerAdapter<'source> {
         length("point layer labels", labels.name(), self.len, labels.len())?;
         self.layer = self.layer.labels(labels);
         Ok(self)
+    }
+
+    /// Route the whole layer to one original facet cell.
+    #[must_use]
+    pub fn facet(mut self, cell: impl Into<FacetCell>) -> Self {
+        self.layer = self.layer.facet(cell);
+        self
+    }
+
+    /// Route the whole layer through an explicit native target or broadcast.
+    #[must_use]
+    pub fn target(mut self, target: impl Into<ViewTarget>) -> Self {
+        self.layer = self.layer.target(target);
+        self
+    }
+
+    /// Assign each point by one categorical field from this layer's own source or direct values.
+    pub fn split(mut self, field: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
+        let field = capture.bind(field, 1, |input, source| {
+            input.bind_category(source, "point layer split")
+        })?;
+        self.source_ref = capture.reference();
+        length("point layer split", field.name(), self.len, field.len())?;
+        self.layer = self.layer.split(FacetBinding::Wrap(field.key_values()));
+        Ok(self)
+    }
+
+    /// Assign each point by a crossed pair of categorical fields from this layer's own source or direct values.
+    pub fn split_grid(
+        mut self,
+        row: impl CategoryInput,
+        column: impl CategoryInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
+        let row = capture.bind(row, 1, |input, source| {
+            input.bind_category(source, "point layer split row")
+        })?;
+        let column = capture.bind(column, 1, |input, source| {
+            input.bind_category(source, "point layer split column")
+        })?;
+        self.source_ref = capture.reference();
+        length("point layer split row", row.name(), self.len, row.len())?;
+        length(
+            "point layer split column",
+            column.name(),
+            self.len,
+            column.len(),
+        )?;
+        self.layer = self.layer.split(FacetBinding::Grid {
+            row: row.key_values(),
+            column: column.key_values(),
+        });
+        Ok(self)
+    }
+
+    /// Inspect the explicit whole-layer target, if any.
+    pub fn get_target(&self) -> Option<&ViewTarget> {
+        self.layer.get_target()
+    }
+
+    /// Inspect the original per-observation split fields, if any.
+    pub fn get_split(&self) -> Option<&FacetBinding> {
+        self.layer.get_split()
     }
     /// Replace the native exact-paint override.
     #[must_use]
@@ -204,6 +269,80 @@ impl<'source> BarPointLayerAdapter<'source> {
         )?;
         self.layer = self.layer.series(series);
         Ok(self)
+    }
+
+    /// Route the whole layer to one original facet cell.
+    #[must_use]
+    pub fn facet(mut self, cell: impl Into<FacetCell>) -> Self {
+        self.layer = self.layer.facet(cell);
+        self
+    }
+
+    /// Route the whole layer through an explicit native target or broadcast.
+    #[must_use]
+    pub fn target(mut self, target: impl Into<ViewTarget>) -> Self {
+        self.layer = self.layer.target(target);
+        self
+    }
+
+    /// Assign each bar point by one categorical field from this layer's own source or direct values.
+    pub fn split(mut self, field: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
+        let field = capture.bind(field, 1, |input, source| {
+            input.bind_category(source, "bar point layer split")
+        })?;
+        self.source_ref = capture.reference();
+        length(
+            "bar point layer split",
+            field.name(),
+            self.layer.values().len(),
+            field.len(),
+        )?;
+        self.layer = self.layer.split(FacetBinding::Wrap(field.key_values()));
+        Ok(self)
+    }
+
+    /// Assign each bar point by a crossed pair of categorical fields from this layer's own source or direct values.
+    pub fn split_grid(
+        mut self,
+        row: impl CategoryInput,
+        column: impl CategoryInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let capture = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
+        let row = capture.bind(row, 1, |input, source| {
+            input.bind_category(source, "bar point layer split row")
+        })?;
+        let column = capture.bind(column, 1, |input, source| {
+            input.bind_category(source, "bar point layer split column")
+        })?;
+        self.source_ref = capture.reference();
+        length(
+            "bar point layer split row",
+            row.name(),
+            self.layer.values().len(),
+            row.len(),
+        )?;
+        length(
+            "bar point layer split column",
+            column.name(),
+            self.layer.values().len(),
+            column.len(),
+        )?;
+        self.layer = self.layer.split(FacetBinding::Grid {
+            row: row.key_values(),
+            column: column.key_values(),
+        });
+        Ok(self)
+    }
+
+    /// Inspect the explicit whole-layer target, if any.
+    pub fn get_target(&self) -> Option<&ViewTarget> {
+        self.layer.get_target()
+    }
+
+    /// Inspect the original per-observation split fields, if any.
+    pub fn get_split(&self) -> Option<&FacetBinding> {
+        self.layer.get_split()
     }
     /// Inspect native categories.
     pub fn category_values(&self) -> &CategoryValues {

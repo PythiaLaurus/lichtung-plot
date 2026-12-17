@@ -2276,6 +2276,8 @@ class Element:
 @final
 class Layer:
     def get_point_labels(self) -> PointLabels | None: ...
+    def get_point_target(self) -> FacetCell | Literal["all"] | tuple[PanelPath, ...] | None: ...
+    def get_point_split(self) -> FacetBinding | None: ...
     def __new__(
         cls,
         elements: Element | Sequence[Element],
@@ -7818,10 +7820,12 @@ class _PlotOwner:
         radius: object, alpha: object, legend_label: object, legend_label_style: object,
         legend_label_layout: object, label_text_layout: object, unset: object,
         labels_at: object, label_layout: object, label_color: object, label_alpha: object, label_syntax: object,
+        facet: object, target: object, split: object, split_row: object, split_column: object,
     ) -> None: ...
     def bar_point_layer(
         self, data: object, category: object, value: object, color: object,
-        radius: object, series: object,
+        radius: object, series: object, facet: object, target: object, split: object,
+        split_row: object, split_column: object,
     ) -> None: ...
     def significance_attached(
         self, data: object, target: object, target_value: object, target_series: object,
