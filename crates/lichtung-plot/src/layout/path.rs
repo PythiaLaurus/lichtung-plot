@@ -158,6 +158,16 @@ impl PanelPath {
         Ok(Self(steps))
     }
 
+    /// Separate an independent panel's mount from its local child path.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn split_facet(&self) -> Option<(Self, Self)> {
+        let [PanelStep::Facet(cell), rest @ ..] = self.steps() else {
+            return None;
+        };
+        Some((Self::root().facet(cell.clone()), Self::from_steps(rest)))
+    }
+
     /// Concatenate this path with a suffix.
     #[doc(hidden)]
     #[must_use]

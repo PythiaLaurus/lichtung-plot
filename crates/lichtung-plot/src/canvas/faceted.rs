@@ -496,28 +496,28 @@ impl Faceted {
 
     /// Install a native guide in the addressed scientific occurrences.
     #[must_use]
-    pub fn guide(mut self, mut guide: GuideSpec) -> Self {
-        // Resolve every destination before installing any copies. Like other
-        // infallible guide builders, report declaration errors at preparation.
-        let indices = self.annotation_targets(guide.take_target());
-        match indices {
-            Ok(indices) => {
-                for index in indices {
-                    let cell = self.positions().cells[index].cell.as_ref().clone();
-                    self.edit_at(index, |plot, edits| {
-                        edits.annotation_slots.push(plot.payload.next_added_slot);
-                        plot.push_guide(guide.clone().facet(cell));
-                    });
-                }
-            }
-            Err(error) => {
-                let placements = Arc::make_mut(&mut self.canvas.placements);
-                Arc::make_mut(placements.facets.as_mut().expect("facet root"))
-                    .guide_error
-                    .get_or_insert_with(|| format!("guide: {error}"));
-            }
+    pub fn guide(mut self, guide: GuideSpec) -> Self {
+        if let Err(error) = self.install_guide(guide) {
+            let placements = Arc::make_mut(&mut self.canvas.placements);
+            Arc::make_mut(placements.facets.as_mut().expect("facet root"))
+                .guide_error
+                .get_or_insert_with(|| format!("guide: {error}"));
         }
         self
+    }
+
+    /// Stage a guide for an owner that must reject invalid targets on mutation.
+    /// Resolve the entire selection before changing any panel.
+    #[doc(hidden)]
+    pub fn install_guide(&mut self, mut guide: GuideSpec) -> Result<()> {
+        for index in self.annotation_targets(guide.take_target())? {
+            let cell = self.positions().cells[index].cell.as_ref().clone();
+            self.edit_at(index, |plot, edits| {
+                edits.annotation_slots.push(plot.payload.next_added_slot);
+                plot.push_guide(guide.clone().facet(cell));
+            });
+        }
+        Ok(())
     }
 
     fn annotation_targets(&self, target: Option<ViewTarget>) -> Result<Vec<usize>> {
@@ -742,6 +742,16 @@ impl Faceted {
     ) -> Result<Output> {
         self.canvas
             .png_with_options_with_operation(path, options, operation)
+    }
+
+    /// Borrow the original floating placement at a panel or nested inset.
+    #[doc(hidden)]
+    pub fn component_placement(
+        &self,
+        panel: &PanelPath,
+        order: usize,
+    ) -> Result<Option<&crate::composition::Placement>> {
+        self.canvas.component_placement(panel, order)
     }
 
     /// Resolve declarations in the mounted tree.
