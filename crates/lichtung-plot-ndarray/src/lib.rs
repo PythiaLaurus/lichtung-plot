@@ -61,7 +61,7 @@ pub use layers::LayerAdapter;
 pub use lichtung_plot::{
     composition, coordinates, data, errors, formatting, guides, kind, layout, operation, output,
     plots, recipe, scales, stats, style, text, theme, BooleanValues, Canvas, CategoryValues, Color,
-    Drawing, Element, Error, FormulaBox, Layer, MathBreaks, MathDirection, MathStyle,
+    Drawing, Element, Error, FormulaBox, InsetOptions, Layer, MathBreaks, MathDirection, MathStyle,
     NumericFormat, NumericValues, Output, Plot, Result, Text, TextLineMetrics, TextMetrics,
     TextRun, TextRunKind, TextRunSize, TextRunStyle, TextSyntax, TextTarget, Theme,
 };

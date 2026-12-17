@@ -238,3 +238,46 @@ fn original_data_roles_retain_adapter_lookup_and_own_values() {
     drop(frame);
     assert_eq!(layer.numeric(DataRole::Y).unwrap().get(1), Some(Some(4.)));
 }
+#[test]
+fn inset_with_forwards_options_and_preserves_lookup_and_family() {
+    use crate::{coordinates::AxisWindow2D, layout::LayoutRect, layout::PaintRole, InsetOptions};
+    let frame =
+        df!("x" => [0., 1., 2.], "y" => [1., 2., 1.], "quality" => [0.25, 0.5, 0.75]).unwrap();
+    let parent = crate::Scatter::from_data(&frame, "x", "y").unwrap();
+    let x = Series::new("x".into(), [0., 1., 2.]);
+    let y = Series::new("y".into(), [0., 1., 0.]);
+    let child = crate::Line::new(&x, &y).unwrap();
+    let rect = LayoutRect::fraction(0.55, 0.1, 0.35, 0.35).unwrap();
+    let plain = parent
+        .clone()
+        .inset(&child, rect)
+        .unwrap()
+        .render()
+        .unwrap();
+    assert!(!plain
+        .layout_report()
+        .unwrap()
+        .paint_order()
+        .iter()
+        .any(|batch| batch.role() == PaintRole::Annotation));
+    let window = AxisWindow2D::new((0.0, 1.0), (0.0, 2.0)).unwrap();
+    let marked = parent
+        .inset_with(
+            &child,
+            rect,
+            InsetOptions::default()
+                .source_window(window)
+                .connectors(true),
+        )
+        .unwrap()
+        .point_alpha("quality")
+        .unwrap();
+    assert_eq!(marked.kind(), crate::plots::PlotKind::Scatter);
+    let output = marked.render().unwrap();
+    assert!(output
+        .layout_report()
+        .unwrap()
+        .paint_order()
+        .iter()
+        .any(|batch| batch.role() == PaintRole::Annotation));
+}
