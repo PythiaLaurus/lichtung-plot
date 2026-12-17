@@ -3821,7 +3821,15 @@ errors unchanged and reading back as `Element`. Independent authored
 `LegendSymbol` declarations, including colorbar, alpha and `LegendSymbol.build`
 callback roots, follow the same side/gap options and native rail validation;
 `Legend::shared()`, `Legend::from_panel(...)` and native `LegendRef`
-declarations report their native rejection rather than routing. `gap` is an
+declarations report their native rejection rather than routing. Fixed
+`composition.ImageAsset`, frozen `Output`, `composition.Composite` and
+`elements.DrawnElement` declarations attach through the same side/gap options
+and native fixed rail path; they preserve the exact fixed source and its report
+and paint behavior without a Python fixed-source implementation, and
+Output/Composite readback retains only selected declaration projection roots so
+the returned native source remains reusable (including its actual projection
+callbacks) after the source is released while host-rendered frozen outputs keep
+only their own effective projection roots. `gap` is an
 exact finite nonnegative CSS-pixel clearance defaulting to zero, and invalid
 sides or gaps report the shared native diagnostics. Explicit rail options
 follow native `ComponentOptions` semantics: overriding one field on a readback
@@ -3847,7 +3855,8 @@ isolation.
 readback views in native declaration order. Each view owns an isolated native
 snapshot and its cloned callback roots, exposes read-only `side` (`AxisSide`
 or `None` for GridLines) and `gap` (zero for GridLines), and the matching
-`get_element()`, `get_text()`, `get_text_panel()`, `get_legend()`,
+`get_element()`, `get_image_asset()`, `get_output()`, `get_composite()`,
+`get_drawn_element()`, `get_text()`, `get_text_panel()`, `get_legend()`,
 `get_legend_group()`, `get_legend_entry()`, `get_legend_symbol()` and
 `get_grid_lines()` accessors return only their selected declaration snapshot or
 `None`; title/body text targets render and resolve under the rail's own
@@ -3863,8 +3872,8 @@ and the text/guide getters), selected views retain only their own roots, and
 they traverse and clear for GC cycles and retire when those owners are replaced
 or collected. Native callback execution keeps the existing synchronous context
 expiry, re-entrancy snapshot isolation and original Python exception identity;
-Plot rail Python bindings add no floating `at`/`box` targets, fixed media or
-axis rails, and no recipes.
+Plot rail Python bindings add no floating `at`/`box` targets or axis rails, and
+no recipes.
 
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
@@ -3982,8 +3991,12 @@ axes or Plot-attached `GridLines`.
 `ImageAsset` owns one local PNG or SVG and its sealed drawing resources.
 Rust accepts a local path, ImageAsset, Output or Composite directly, with `PanelImage`
 for placement-specific options. Python passes the same sources to `panel`
-and supplies the optional fixed-image keywords there. Strings and PathLike
-values are paths; encoded memory inputs use the explicit PNG/SVG byte factories.
+and supplies the optional fixed-image keywords there, and also attaches
+`ImageAsset`, `Output`, `Composite` and `DrawnElement` through
+`plot.component(item, side=..., gap=...)` as fixed Plot component rails with
+matching readback getters and source-release-safe projection roots. Strings and
+PathLike values are paths; encoded memory inputs use the explicit PNG/SVG byte
+factories.
 
 A supplied pair of positive finite CSS-pixel dimensions is a hard frame
 requirement. One supplied dimension uses the intrinsic aspect ratio to

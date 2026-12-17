@@ -112,6 +112,16 @@ impl PyOutput {
         }
     }
 
+    pub(crate) fn component_snapshot(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(Output, crate::callbacks::CallbackRoots)> {
+        Ok((
+            self.native.clone(),
+            crate::callbacks::clone_live_roots(py, &self.roots)?,
+        ))
+    }
+
     pub(crate) fn projection_roots<'a>(
         &self,
         py: Python<'_>,
