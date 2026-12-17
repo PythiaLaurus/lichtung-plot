@@ -2668,6 +2668,7 @@ removals retire superseded holders after committing the native edit; row
 overrides preserve the underlying mapping. Frozen outputs retain only
 callbacks for transforms present in their projections.
 
+Editable Canvas placements of local `Element` content also retain this tree.
 `Canvas::elements` and `element_ref` select the root at the canonical panel
 anchor or its name; `ElementQuery::children` returns only immediate layer or
 group children, including hidden declarations. `ElementInfo` reports
@@ -2763,7 +2764,7 @@ Children are measured in declaration order without scanning all siblings per
 child.
 
 For an unhosted standalone local `Element` panel in a Canvas Grid, split cell
-or free panel, `intrinsic` runs during post-census preparation and `measure`
+or `LayoutRect`, `intrinsic` runs during post-census preparation and `measure`
 runs in native layout and height measurement under the actual owner
 width/height constraints and canonical owner address. Width-dependent height
 participates in track and root sizing; explicit height and width limits produce
@@ -5162,6 +5163,23 @@ otherwise dangling target or content dependencies reject before commit.
 Filling or removing a reserved target requires the author to resolve the
 remaining placement's target at the next preflight. A final composition never
 supplies the base's theme as an independent item's parent.
+
+For `Placement::at`, `boxed` and `in_slot` on an editable Canvas, a standalone
+local `Element` installs the same declaration tree as a direct panel. The
+declaring free item owns the tree, even when another grid supplies the slot.
+The free item contributes no track requirement. A responsive group without
+a root viewport measures once per mount against the requested point
+dimensions or assigned box. Explicit object fit uses its natural plan
+instead. Static geometry retains its local ink origin, and a root viewport
+retains its declared origin and clip.
+
+The accepted plan paints at the reserved position as a native `Annotation`.
+Picking, text metrics and outlines, and drawn fragments use its actual
+page transform and enclosing clips, including non-uniform scaling. A live
+`ElementRef` supplier must finish capture before its consumer, independently
+of paint order. The consumer replays the fragment without installing a second
+tree. Placing an `Output`, `Composite` or `DrawnElement` likewise exposes no
+declarations from the frozen source.
 
 ### Root Coordination
 

@@ -1,6 +1,6 @@
 //! Stage paths against the original installations, then detach only the
 //! affected Canvas branches and local declarations.
-use super::{Canvas, ElementEdit, ElementRef, LocalTree, Payload, Result};
+use super::{Canvas, ElementEdit, ElementRef, LocalTree, Result};
 use crate::canvas::element_panel::ElementPanelSource;
 use crate::elements::ops::local;
 use std::{collections::BTreeMap, sync::Arc};
@@ -58,11 +58,8 @@ impl Canvas {
                 .canvas_mut(idx)
                 .expect("resolved Canvas");
         }
-        let Some(Payload::Element(source)) =
-            Arc::make_mut(&mut current.placements).payload_mut(leaf)
-        else {
-            unreachable!("resolved local Element panel")
-        };
-        Arc::make_mut(source)
+        Arc::make_mut(&mut current.placements)
+            .local_element_mut(leaf)
+            .expect("resolved local Element panel")
     }
 }

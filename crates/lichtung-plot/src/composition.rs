@@ -7,7 +7,7 @@ mod formula;
 mod guide;
 pub use formula::FormulaBox;
 pub(crate) use formula::{FormulaSizing, PreparedImage};
-pub(crate) use guide::{GuideViewport, LiveGuide};
+pub(crate) use guide::LiveGuide;
 mod ink;
 mod placement;
 mod plan;
@@ -18,7 +18,9 @@ pub(crate) mod style;
 mod text;
 pub use composite::{compose, ComposeOptions, Composite};
 pub(crate) use composite::{FrozenBase, FrozenComposition, FrozenPlacement};
-pub(crate) use placement::{project_placement_point, PlotFloatingOccurrence};
+pub(crate) use placement::{
+    project_placement_point, ClippedView, NativeViewport, PlotFloatingOccurrence,
+};
 pub use placement::{CompositionSource, Placement, ProjectionFrom};
 pub use plan::CompositionPlan;
 

@@ -67,6 +67,7 @@ pub(crate) enum DrawOp {
     EndGroup,
     Path(CanonicalVectorPath),
     Image(CanonicalInlineImage),
+    Frozen(Arc<crate::composition::PlacedContent>),
     Text {
         placed: PlacedText,
         capture: Option<Arc<crate::text::target::TextCapture>>,
@@ -714,35 +715,7 @@ impl AuthoredElementsSnapshot {
             None => crate::Theme::publication().resolve()?,
         };
 
-        let prepared = crate::layout::kernel::prepare_only(|prepared_stage| {
-            let text = crate::text::TextService::default();
-            let operation = prepared_stage.operation();
-            let mut requirements = Vec::new();
-            let body_address = crate::layout::ComponentAddress::root()
-                .child(crate::layout::AddressRole::SpecializedInterior, 0)?;
-            collect_local_authored_layer_text_requirements(
-                &source.layer,
-                &resolved_theme,
-                &body_address,
-                &mut requirements,
-                prepared_stage,
-            )?;
-            let census = if requirements.is_empty() {
-                None
-            } else {
-                Some(text.prepare_font_environment_from_requirements(
-                    requirements,
-                    prepared_stage,
-                    "prepared standalone responsive text census",
-                )?)
-            };
-            Ok(PreparedStandaloneContent {
-                operation,
-                text,
-                census,
-            })
-        })?;
-
+        let prepared = prepare_local_element(&source, &resolved_theme)?;
         crate::operation::phase(crate::errors::OperationPhase::Layout)?;
         let request = TextRequestContext::new(&resolved_theme, &prepared.text);
         let intrinsic = crate::canvas::element_panel::ElementPanelIntrinsics::prepare(
@@ -750,17 +723,11 @@ impl AuthoredElementsSnapshot {
             &request,
             &prepared.operation,
         )?;
-        if !intrinsic.is_responsive() {
-            return Ok(FixedSource::Empty);
-        }
-        let viewport = intrinsic.responsive_viewport();
-        let local_origin = viewport.map_or((0.0, 0.0), |vp| (vp.left(), vp.top()));
-        let constraints = standalone_responsive_constraints(constraint, viewport)?;
         let scope = fit::FitScope::root();
-        let plan = match intrinsic.measure_plan(constraints, &scope, &request)? {
-            fit::FitOutcome::Measured(plan) => plan,
-            fit::FitOutcome::Miss(failure) => return Err(failure.into_error()),
+        let (bounds, Some(plan)) = intrinsic.placement_plan(constraint, &scope, &request)? else {
+            return Ok(FixedSource::Empty);
         };
+        let local_origin = (bounds.left(), bounds.top());
         let mut ops = Vec::new();
         let size = intrinsic.emit_standalone(
             &source,
@@ -798,7 +765,41 @@ impl AuthoredElementsSnapshot {
     }
 }
 
-fn standalone_responsive_constraints(
+pub(crate) fn prepare_local_element(
+    source: &crate::canvas::element_panel::ElementPanelSource,
+    resolved_theme: &ResolvedTheme,
+) -> Result<PreparedStandaloneContent> {
+    crate::layout::kernel::prepare_only(|prepared_stage| {
+        let text = crate::text::TextService::default();
+        let operation = prepared_stage.operation();
+        let mut requirements = Vec::new();
+        let body_address = crate::layout::ComponentAddress::root()
+            .child(crate::layout::AddressRole::SpecializedInterior, 0)?;
+        collect_local_authored_layer_text_requirements(
+            &source.layer,
+            resolved_theme,
+            &body_address,
+            &mut requirements,
+            prepared_stage,
+        )?;
+        let census = if requirements.is_empty() {
+            None
+        } else {
+            Some(text.prepare_font_environment_from_requirements(
+                requirements,
+                prepared_stage,
+                "standalone local Element text census",
+            )?)
+        };
+        Ok(PreparedStandaloneContent {
+            operation,
+            text,
+            census,
+        })
+    })
+}
+
+pub(crate) fn standalone_responsive_constraints(
     constraint: Option<crate::layout::RootRequest>,
     viewport: Option<crate::layout::Rect>,
 ) -> Result<crate::layout::Constraints> {
@@ -2236,10 +2237,10 @@ enum StandaloneViewport {
     TightInk,
 }
 
-struct PreparedStandaloneContent {
-    operation: crate::font::canonical::OperationContext,
-    text: crate::text::TextService,
-    census: Option<crate::layout::PreparedTextCensus>,
+pub(crate) struct PreparedStandaloneContent {
+    pub(crate) operation: crate::font::canonical::OperationContext,
+    pub(crate) text: crate::text::TextService,
+    pub(crate) census: Option<crate::layout::PreparedTextCensus>,
 }
 
 #[derive(Default)]
@@ -2761,6 +2762,7 @@ pub(crate) fn replay_draw_ops(ops: &[DrawOp], backend: &mut dyn Backend) -> Resu
             DrawOp::EndGroup => backend.end_composite_group()?,
             DrawOp::Path(path) => backend.draw_vector_path(path)?,
             DrawOp::Image(img) => backend.draw_inline_image(img)?,
+            DrawOp::Frozen(placed) => backend.draw_fixed_content(placed)?,
             DrawOp::Text {
                 placed,
                 fonts,
@@ -5659,78 +5661,87 @@ fn emit_leaf_element(
                 };
                 if let Some((dx, dy)) = shift {
                     let y_shift = frame.figure_height - fragment.source_root_height;
-                    for fop in fragment.ops.iter() {
-                        match fop {
-                            DrawOp::BeginRectClip(r) => {
-                                ops.push(DrawOp::BeginRectClip(PixelRect::new(
-                                    r.x0 + dx,
-                                    r.x1 + dx,
-                                    r.y0 + y_shift - dy,
-                                    r.y1 + y_shift - dy,
-                                )));
-                            }
-                            DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                                let shifted = if dx == 0.0 && dy == 0.0 {
-                                    svg_d.clone()
-                                } else {
-                                    Path2D::from_svg_d(svg_d, *fill_rule).map_or_else(
-                                        || svg_d.clone(),
-                                        |p| p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d(),
-                                    )
-                                };
-                                ops.push(DrawOp::BeginPathClip {
-                                    svg_d: shifted,
-                                    fill_rule: *fill_rule,
-                                });
-                            }
-                            DrawOp::Path(vp) => {
-                                let mut next = vp.clone();
-                                if dx != 0.0 || dy != 0.0 {
-                                    if let Some(p) = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule) {
-                                        next.svg_d =
-                                            p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d();
-                                    }
-                                    if let Some(ref mut f) = next.fill {
-                                        translate_canonical_paint(f, dx, dy);
-                                    }
-                                    if let Some(ref mut st) = next.stroke {
-                                        translate_canonical_paint(&mut st.paint, dx, dy);
-                                        if let Some(ref mut gp) = st.gap_paint {
-                                            translate_canonical_paint(gp, dx, dy);
+                    if let Some(placed) = fragment.placed_fragment(dx, dy)? {
+                        ops.push(DrawOp::Frozen(Arc::new(placed)));
+                    } else {
+                        for fop in fragment.ops.iter() {
+                            match fop {
+                                DrawOp::BeginRectClip(r) => {
+                                    ops.push(DrawOp::BeginRectClip(PixelRect::new(
+                                        r.x0 + dx,
+                                        r.x1 + dx,
+                                        r.y0 + y_shift - dy,
+                                        r.y1 + y_shift - dy,
+                                    )));
+                                }
+                                DrawOp::BeginPathClip { svg_d, fill_rule } => {
+                                    let shifted = if dx == 0.0 && dy == 0.0 {
+                                        svg_d.clone()
+                                    } else {
+                                        Path2D::from_svg_d(svg_d, *fill_rule).map_or_else(
+                                            || svg_d.clone(),
+                                            |p| p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d(),
+                                        )
+                                    };
+                                    ops.push(DrawOp::BeginPathClip {
+                                        svg_d: shifted,
+                                        fill_rule: *fill_rule,
+                                    });
+                                }
+                                DrawOp::Path(vp) => {
+                                    let mut next = vp.clone();
+                                    if dx != 0.0 || dy != 0.0 {
+                                        if let Some(p) = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule)
+                                        {
+                                            next.svg_d =
+                                                p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d();
+                                        }
+                                        if let Some(ref mut f) = next.fill {
+                                            translate_canonical_paint(f, dx, dy);
+                                        }
+                                        if let Some(ref mut st) = next.stroke {
+                                            translate_canonical_paint(&mut st.paint, dx, dy);
+                                            if let Some(ref mut gp) = st.gap_paint {
+                                                translate_canonical_paint(gp, dx, dy);
+                                            }
                                         }
                                     }
+                                    ops.push(DrawOp::Path(next));
                                 }
-                                ops.push(DrawOp::Path(next));
-                            }
-                            DrawOp::Image(img) => {
-                                let mut next = img.clone();
-                                if let Some(mat) = next.transform {
-                                    if let Ok(tr) = crate::coordinates::Affine2D::translate(dx, dy)
-                                    {
-                                        if let Ok(shifted) = mat.then(tr) {
-                                            next.transform = Some(shifted);
+                                DrawOp::Image(img) => {
+                                    let mut next = img.clone();
+                                    if let Some(mat) = next.transform {
+                                        if let Ok(tr) =
+                                            crate::coordinates::Affine2D::translate(dx, dy)
+                                        {
+                                            if let Ok(shifted) = mat.then(tr) {
+                                                next.transform = Some(shifted);
+                                            }
                                         }
+                                    } else {
+                                        next.x += dx;
+                                        next.y += dy;
                                     }
-                                } else {
-                                    next.x += dx;
-                                    next.y += dy;
+                                    ops.push(DrawOp::Image(next));
                                 }
-                                ops.push(DrawOp::Image(next));
-                            }
-                            DrawOp::Text { placed, fonts, .. } => {
-                                let source_fonts = fonts.clone().ok_or_else(|| {
+                                DrawOp::Text { placed, fonts, .. } => {
+                                    let source_fonts = fonts.clone().ok_or_else(|| {
                                     Error::Render(
                                         "frozen text capture: frozen text fragment is missing its retained font registry"
                                             .into(),
                                     )
                                 })?;
-                                ops.push(DrawOp::Text {
-                                    placed: placed.shifted(dx, y_shift - dy),
-                                    capture: None,
-                                    fonts: Some(source_fonts),
-                                });
+                                    ops.push(DrawOp::Text {
+                                        placed: placed.shifted(dx, y_shift - dy),
+                                        capture: None,
+                                        fonts: Some(source_fonts),
+                                    });
+                                }
+                                DrawOp::Frozen(placed) => {
+                                    ops.push(DrawOp::Frozen(Arc::new(placed.shifted(dx, dy)?)));
+                                }
+                                other => ops.push(other.clone()),
                             }
-                            other => ops.push(other.clone()),
                         }
                     }
                 }
@@ -6918,7 +6929,7 @@ pub(crate) fn translate_legend_draw_ops(ops: &[DrawOp], dx: f64, dy: f64) -> Res
                 out.push(DrawOp::Image(next));
             }
             DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner => {}
-            DrawOp::BeginRectClip(_) | DrawOp::Text { .. } => {
+            DrawOp::BeginRectClip(_) | DrawOp::Text { .. } | DrawOp::Frozen(_) => {
                 return Err(Error::Render(
                     "legend build draw ops do not support this recorded operation".into(),
                 ))
