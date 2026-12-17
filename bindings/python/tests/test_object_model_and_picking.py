@@ -116,6 +116,23 @@ def test_birth_identity_copy_fork_and_atomic_batch_rollback():
     assert p.element_properties(pt).point_size == 5.0
     assert p.element_properties(pt.row_id(10)).point_size == 7.0
     assert p.element_properties(pt.row_id(20)).point_size == 7.0
+    # One-shot iterables materialize once; iteration failures stay atomic.
+    p.edit_elements((ref for ref in (pt,)), point_size=6.0)
+    assert p.element_properties(pt).point_size == 6.0
+    failure = LookupError("target iteration failed")
+
+    def failing_targets():
+        yield pt
+        raise failure
+
+    with pytest.raises(LookupError) as caught:
+        p.edit_elements(failing_targets(), point_size=11.0)
+    assert caught.value is failure
+    assert p.element_properties(pt).point_size == 6.0
+    with pytest.raises(TypeError, match="ElementRef or iterable of ElementRef"):
+        p.edit_elements("box", point_size=11.0)
+    with pytest.raises(TypeError, match="ElementRef or iterable of ElementRef"):
+        p.edit_elements((item for item in ("box",)), point_size=11.0)
 
 
 def test_replace_move_remove_and_drawing_primary_protection():
@@ -167,7 +184,7 @@ def test_replace_move_remove_and_drawing_primary_protection():
     # Cannot remove last child inside authored layer.
     only_child = p.element_ref(parent=ra2)
     with pytest.raises(lp.DataError, match="last element"):
-        p.remove_elements(only_child)
+        p.remove_elements(ref for ref in (only_child,))
 
     # Removing Primary IS allowed after as_drawing().
     d = p.as_drawing()
