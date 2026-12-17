@@ -15,12 +15,59 @@ use pyo3::{
 };
 
 use super::{CallbackRoots, ComponentRoots, NativePlot, PlotRoots};
-use crate::callbacks::ElementCallbacks;
+use crate::callbacks::{self, CallbackHolder, ElementCallbacks};
+use crate::values::{elements::PyElement, object_model::snapshot_to_py_with_roots};
 
 pub(super) trait Owner {
     fn info(&self, reference: &ElementRef) -> lichtung_plot::Result<ElementInfo>;
     fn roots(&self, panel: &PanelPath) -> lichtung_plot::Result<Vec<ElementRef>>;
     fn snapshot(&self, reference: &ElementRef) -> lichtung_plot::Result<ElementSnapshot>;
+
+    /// Local layouts pin their own weak cells, so reading a leaf needs
+    /// neither the whole component's pins nor its ancestors' snapshots.
+    fn read_declaration<'a, I>(
+        &self,
+        py: Python<'_>,
+        reference: &ElementRef,
+        sources: impl FnOnce(Option<usize>) -> PyResult<I>,
+    ) -> PyResult<Py<PyAny>>
+    where
+        I: IntoIterator<Item = &'a Py<CallbackHolder>>,
+    {
+        let snapshot = self.snapshot(reference).map_err(crate::native_error)?;
+        let (snapshot, component) = match snapshot {
+            ElementSnapshot::Element(element) if reference.layer_slot().is_none() => {
+                if self
+                    .info(reference)
+                    .map_err(crate::native_error)?
+                    .attachment()
+                    == ElementAttachment::Component
+                {
+                    let selected = PyElement::local_snapshot(py, element)?;
+                    return Ok(Py::new(py, selected)?.into_any());
+                }
+                (ElementSnapshot::Element(element), None)
+            }
+            other => (other, self.component_order(reference)?),
+        };
+        snapshot_to_py_with_roots(py, snapshot, sources(component)?)
+    }
+
+    /// A child's order is relative to its parent, never the mixed component
+    /// list. Resolve just its ancestry, not the other roots on this panel.
+    fn component_order(&self, reference: &ElementRef) -> PyResult<Option<usize>> {
+        if reference.layer_slot().is_some() {
+            return Ok(None);
+        }
+        let mut info = self.info(reference).map_err(crate::native_error)?;
+        if info.attachment() != ElementAttachment::Component {
+            return Ok(None);
+        }
+        while let Some(parent) = info.parent() {
+            info = self.info(parent).map_err(crate::native_error)?;
+        }
+        Ok(Some(info.order()))
+    }
 }
 
 impl Owner for NativePlot {
@@ -59,6 +106,8 @@ pub(super) struct Changes {
 
 #[derive(Default)]
 pub(super) struct Scope {
+    // Whole attachments move. A content edit only changes the layout pins.
+    pub(super) moves: BTreeMap<usize, usize>,
     pub(super) writes: BTreeMap<usize, CallbackRoots>,
     pub(super) removed: Vec<usize>,
     visited: HashSet<ElementRef>,
@@ -69,7 +118,7 @@ fn memory(error: &std::collections::TryReserveError) -> PyErr {
 }
 
 fn mismatch() -> PyErr {
-    PyRuntimeError::new_err("Plot Element rail has no matching callback slot")
+    PyRuntimeError::new_err("Plot Element component has no matching callback slot")
 }
 
 impl Changes {
@@ -80,7 +129,7 @@ impl Changes {
 
     /// Return false for a Canvas panel (also slotless). A root replacement
     /// takes the supplied pins. For child edits pin the surviving native
-    /// tree once per affected rail, including repeated uses of one holder.
+    /// tree once per affected component, including repeated uses of one holder.
     pub(super) fn change(
         &mut self,
         py: Python<'_>,
@@ -128,7 +177,6 @@ impl Changes {
         before: &impl Owner,
         after: &impl Owner,
         first: Option<&ElementRef>,
-        mut pins: impl FnMut(&PanelPath, usize) -> PyResult<CallbackRoots>,
     ) -> PyResult<Self> {
         let mut changes = Self::default();
         let Some(first) = first.filter(|r| r.layer_slot().is_none()) else {
@@ -147,7 +195,7 @@ impl Changes {
             let from = before.info(&root).map_err(crate::native_error)?.order();
             let to = after.info(&root).map_err(crate::native_error)?.order();
             if from != to {
-                scope.writes.insert(to, pins(panel, from)?);
+                scope.moves.insert(from, to);
             }
         }
         Ok(changes)
@@ -155,20 +203,32 @@ impl Changes {
 
     /// Check all destinations and reserve retirement space before changing
     /// any edge. Drop returned groups only outside the mutable owner borrow.
-    pub(super) fn apply_plot(&mut self, roots: &mut PlotRoots) -> PyResult<Vec<CallbackRoots>> {
+    pub(super) fn apply_plot(
+        &mut self,
+        py: Python<'_>,
+        roots: &mut PlotRoots,
+    ) -> PyResult<Vec<CallbackRoots>> {
         let mut retired = Vec::new();
         let mut count = 0;
         for (panel, changes) in &self.scopes {
             let scope = roots.roots_at(panel)?.ok_or_else(mismatch)?;
-            for &order in changes.writes.keys().chain(&changes.removed) {
-                if !matches!(
-                    scope.components.get(order),
-                    Some(ComponentRoots::Element(_))
-                ) {
-                    return Err(mismatch());
+            let slot = |order: &usize| {
+                scope
+                    .components
+                    .get(*order)
+                    .filter(|slot| slot.content().is_some())
+                    .ok_or_else(mismatch)
+            };
+            for order in changes.moves.keys() {
+                for group in slot(order)?.root_groups() {
+                    callbacks::ensure_live(py, group)?;
                 }
             }
-            count += changes.writes.len() + changes.removed.len();
+            for order in changes.writes.keys().chain(&changes.removed) {
+                slot(order)?;
+            }
+            // A removed Placement may own both kinds of projection pins.
+            count += changes.writes.len() + 3 * changes.removed.len();
         }
         retired.try_reserve(count).map_err(|e| memory(&e))?;
         for (panel, changes) in &mut self.scopes {
@@ -176,10 +236,19 @@ impl Changes {
                 .roots_at_mut(panel)?
                 .expect("validated Plot scope")
                 .components;
+            // The native permutation is a union of cycles. Rotate whole
+            // attachments, including both projection groups, without cloning.
+            while let Some((start, mut next)) = changes.moves.pop_first() {
+                while next != start {
+                    slots.swap(start, next);
+                    next = changes
+                        .moves
+                        .remove(&next)
+                        .expect("complete movement cycle");
+                }
+            }
             for (&order, incoming) in &mut changes.writes {
-                let ComponentRoots::Element(pins) = &mut slots[order] else {
-                    unreachable!()
-                };
+                let pins = slots[order].content_mut();
                 retired.push(std::mem::replace(pins, std::mem::take(incoming)));
             }
             if !changes.removed.is_empty() {
@@ -190,10 +259,11 @@ impl Changes {
                     let keep = removed.next_if_eq(&order).is_none();
                     order += 1;
                     if !keep {
-                        let ComponentRoots::Element(pins) = slot else {
-                            unreachable!()
-                        };
-                        retired.push(std::mem::take(pins));
+                        retired.push(std::mem::take(slot.content_mut()));
+                        if let ComponentRoots::Placement(pins) = slot {
+                            retired.push(std::mem::take(&mut pins.projection_roots));
+                            retired.push(std::mem::take(&mut pins.supplier_projection_roots));
+                        }
                     }
                     keep
                 });
@@ -203,19 +273,20 @@ impl Changes {
     }
 }
 
-impl PlotRoots {
-    pub(super) fn rail_pins(
-        &self,
-        py: Python<'_>,
-        panel: &PanelPath,
-        order: usize,
-    ) -> PyResult<CallbackRoots> {
-        let Some(ComponentRoots::Element(pins)) = self
-            .roots_at(panel)?
-            .and_then(|scope| scope.components.get(order))
-        else {
-            return Err(mismatch());
-        };
-        crate::callbacks::clone_live_roots(py, pins)
+impl ComponentRoots {
+    pub(super) fn content(&self) -> Option<&CallbackRoots> {
+        match self {
+            Self::Element(pins) => Some(pins),
+            Self::Placement(pins) => Some(&pins.roots),
+            _ => None,
+        }
+    }
+
+    fn content_mut(&mut self) -> &mut CallbackRoots {
+        match self {
+            Self::Element(pins) => pins,
+            Self::Placement(pins) => &mut pins.roots,
+            _ => unreachable!("validated component content"),
+        }
     }
 }

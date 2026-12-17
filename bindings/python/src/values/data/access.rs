@@ -1086,7 +1086,7 @@ impl PyLayer {
     ) -> PyResult<crate::values::object_model::PyElementProperties> {
         let native = self.native.as_ref().ok_or_else(Self::cleared)?;
         let props = native.properties();
-        let kept = crate::callbacks::ElementCallbacks::properties(py, &self.roots, &props)?;
+        let kept = crate::callbacks::ElementCallbacks::properties(py, &props, || Ok(&self.roots))?;
         Ok(crate::values::object_model::PyElementProperties::from_parts(props, kept))
     }
 

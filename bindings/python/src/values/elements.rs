@@ -3244,7 +3244,7 @@ impl PyElement {
 
     fn properties(&self, py: Python<'_>) -> PyResult<super::object_model::PyElementProperties> {
         let props = self.ensure_live_native(py)?.properties();
-        let kept = callbacks::ElementCallbacks::properties(py, &self.roots, &props)?;
+        let kept = callbacks::ElementCallbacks::properties(py, &props, || Ok(&self.roots))?;
         Ok(super::object_model::PyElementProperties::from_parts(
             props, kept,
         ))

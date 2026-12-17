@@ -44,23 +44,18 @@ def test_readback_keeps_only_selected_rail_callback_across_reattach_and_gc() -> 
     assert named.get_name == "selected"
     origin = (
         chart()
-        .component(named, side="right", gap=5.0)
         .component(rail(sibling_callback), side="top", gap=9.0)
+        .component(named, side="right", gap=5.0)
     )
-    selected = origin.get_components()[0]
     root = origin.element_ref("selected")
+    origin.move_elements(root, to="below")
+    selected = origin.get_components()[0]
     assert origin.element_info(root).attachment == ElementAttachment.COMPONENT
-    read = origin.read_element(root)
-    assert isinstance(read, Element) and read.get_name == "selected"
-    assert read.name("renamed").get_name == "renamed" and read.get_name == "selected"
     del origin, named, selected_callback, sibling_callback
     gc.collect()
     assert selected_ref() is not None and sibling_ref() is None
 
     attached = chart().component(selected)
-    attached_read = attached.read_element(attached.element_ref("selected"))
-    assert isinstance(attached_read, Element) and attached_read.get_name == "selected"
-    del attached_read
     side_only = chart().component(selected, side="left")
     gap_only = chart().component(selected, gap=8.0)
     chosen, moved, spaced = (item.get_components()[0] for item in (attached, side_only, gap_only))
@@ -73,6 +68,9 @@ def test_readback_keeps_only_selected_rail_callback_across_reattach_and_gc() -> 
 
     attached.preflight()
     assert "measure" in selected_ref().calls
+    read = attached.read_element(attached.element_ref("selected"))
+    assert isinstance(read, Element) and read.get_name == "selected"
+    assert read.name("renamed").get_name == "renamed" and read.get_name == "selected"
     del attached
     gc.collect()
     assert selected_ref() is not None
@@ -193,7 +191,13 @@ def test_floating_placement_readback_keeps_effective_supplier_roots_and_reattach
         projection_from=(source, PanelPath.root()),
         x_axis=AxisRef.secondary("top", 0), fit="fill",
     )
-    host = chart().x_tick_generation(TickGeneration.function(locate)).component(placement)
+    host = (chart().x_tick_generation(TickGeneration.function(locate))
+            .component(Element.text("rail").name("rail"), side="right")
+            .component(Element.text("a").name("a"), at=(1., 2.))
+            .component(placement)
+            .component(Element.text("b").name("b"), at=(2., 3.)))
+    host.move_elements(host.element_ref("b"), before=host.element_ref("a"))
+    host.remove_elements([host.element_ref("rail"), host.element_ref("b")])
     view = host.get_components()[0]
     exported = view.get_placement()
     assert isinstance(exported, Placement)
@@ -205,10 +209,15 @@ def test_floating_placement_readback_keeps_effective_supplier_roots_and_reattach
     assert unused_fwd() is None and unused_inv() is None
 
     rebound = chart().component(view)
-    shifted = chart().component(exported)
+    shifted = chart().component(Element.text("leading").name("leading"), at=(1., 2.)).component(exported)
+    page = Canvas.grid(1, 1).size(700, 500).panel(0, 0, shifted)
     rebound.preflight()
-    shifted.preflight()
     del view, exported, rebound, shifted
+    page.remove_elements(page.element_ref("leading"))
+    gc.collect()
+    assert selected_fwd() and selected_inv()
+    page.preflight()
+    del page
     gc.collect()
     assert selected_fwd() is None and selected_inv() is None
 
@@ -349,62 +358,73 @@ def test_fixed_composite_readback_selective_roots_and_reattach() -> None:
     assert frozen_host.width == 640.0
 
 
-def tracked_rail(name):
+def tracked_group(name):
     callback = Tracker()
     return rail(callback).name(name), weakref.ref(callback)
 
 
-def test_edited_rail_views_follow_moved_births_and_release_retired_layouts():
-    first, a = tracked_rail("first")
-    second, b = tracked_rail("second")
-    replacement, c = tracked_rail("incoming")
-    host = (chart().component(first, side="right", gap=5.)
-            .component(Text("caption"), side="top")
-            .component(second, side="left"))
-    del first, second
-    left, right = host.element_ref("first"), host.element_ref("second")
-    host.move_elements(right, before=left)
-    host.replace_element(left, replacement)
+def test_float_and_rail_moves_keep_their_attachments_through_compaction() -> None:
+    first, a = tracked_group("first")
+    second, b = tracked_group("second")
+    badge, old = tracked_group("badge")
+    host = (chart().component(badge, side="right", gap=5.)
+            .component(first, at=(20., 30.))
+            .component(Text("caption"), at=(90., 90.))
+            .component(second, box=(130., 90., 100., 80.), fit="fill")
+            .component(Element.text("left").name("left"), side="left"))
+    del first, second, badge
+    point, box = host.element_ref("first"), host.element_ref("second")
+    right, left = host.element_ref("badge"), host.element_ref("left")
+    host.move_elements(box, before=point)
+    host.move_elements(left, before=right)
+    host.edit_elements(point, opacity=.5)
+    host.remove_elements(left)
+    replacement, fresh = tracked_group("incoming")
+    host.replace_element(right, replacement)
     del replacement
     gc.collect()
-    assert a() is None and b() is not None and c() is not None
-    chosen, caption, fresh = host.get_components()
-    assert (chosen.side, caption.side, fresh.side, fresh.gap) == ("left", "top", "right", 5.)
-    host.remove_elements(right)
-    assert len(host.get_components()) == 2
-    rebound = chart().component(host.get_components()[1])
-    del chosen, caption, fresh, host
+    assert old() is None and fresh()
+    assert (host.element_info(box).order, host.element_info(point).order) == (0, 2)
+    boxed, caption, placed, side = host.get_components()
+    assert (side.side, side.gap) == ("right", 5.)
+    assert caption.get_placement() is not None
+    rebound = chart().component(boxed.get_placement()).component(placed).component(side)
+    del host, boxed, caption, placed, side
     gc.collect()
-    assert b() is None and c() is not None
-    rebound.render()
-    assert "measure" in c().calls
-    rebound.remove_elements(rebound.element_ref("first"))
+    assert a() and b() and fresh()
+    point, box = rebound.element_ref("first"), rebound.element_ref("second")
+    assert rebound.element_properties(point).opacity == .5
+    out = rebound.render()
+    p, q = (out.drawn_element(r).ink_bounds for r in (point, box))
+    assert (q.left - p.left, q.top - p.top, q.width, q.height) == pytest.approx((110., 60., 100., 80.))
+    rebound.remove_elements(box)
     gc.collect()
-    assert c() is None and not rebound.get_components()
-
-
-def test_moved_rail_view_alone_owns_the_selected_layout():
-    first, a = tracked_rail("first")
-    second, b = tracked_rail("second")
-    host = chart().component(first, side="top").component(second, side="right")
-    host.move_elements(host.element_ref("second"), before=host.element_ref("first"))
-    carried = host.get_components()[0]
-    del host, first, second
+    assert b() is None and a()
+    assert rebound.element_info(rebound.element_ref("badge")).order == 1
+    replacement, new = tracked_group("new")
+    rebound.replace_element(point, replacement)
+    del replacement
     gc.collect()
-    assert a() is None and b() is not None
-    chart().component(carried).preflight()
-    assert "measure" in b().calls
+    assert a() is None and fresh() and new()
+    carried = rebound.get_components()[0].get_placement()
+    del rebound
+    gc.collect()
+    assert fresh() is None and new()
+    final = chart().component(carried)
+    assert final.element_info(final.element_ref("first")).order == 0
+    final.preflight()
+    assert "measure" in new().calls
 
 
 @pytest.mark.parametrize("mounted", [False, True])
-def test_rail_subtree_changes_keep_only_effective_layouts_through_insets(mounted):
-    first, a = tracked_rail("first")
-    second, b = tracked_rail("second")
-    replacement, c = tracked_rail("replacement")
+def test_float_subtree_changes_keep_only_effective_layouts_through_insets(mounted):
+    first, a = tracked_group("first")
+    second, b = tracked_group("second")
+    replacement, c = tracked_group("replacement")
     outer = Tracker()
     kept = weakref.ref(outer)
     badge = Element.group([first, second]).layout(outer).name("badge")
-    root = chart().component(badge, side="right")
+    root = chart().component(badge, box=(10., 10., 120., 80.))
     host = chart().size(800, 600).inset(root, rect=(.1, .1, .8, .8))
     path = PanelPath.root().inset(0)
     if mounted:
@@ -423,30 +443,42 @@ def test_rail_subtree_changes_keep_only_effective_layouts_through_insets(mounted
     assert b() is None
     host.render()
     assert "measure" in c().calls and "measure" in kept().calls
-    selected = host.read_element(host.element_ref(parent=group))
+    child = host.element_ref(parent=group)
+    host.edit_elements(child, opacity=.6)
+    assert host.element_properties(child).opacity == .6
+    selected = host.read_element(child)
     host.remove_elements(group)
     gc.collect()
     assert kept() is None and c() is not None
-    chart().component(selected, side="left").render()
-    del selected
+    rebound = chart().component(selected, at=(10., 10.))
+    assert rebound.element_properties(rebound.element_ref("first")).opacity == .6
+    rebound.render()
+    del rebound, selected
     gc.collect()
     assert c() is None
 
 
-def test_rail_replacement_on_one_mount_preserves_sibling_and_projection():
+def test_float_replacement_on_one_mount_preserves_sibling_and_projection() -> None:
     def forward(value):
         return value
 
-    projection = weakref.ref(forward)
-    original, a = tracked_rail("a")
-    sibling, b = tracked_rail("b")
-    incoming, c = tracked_rail("c")
+    def build(ctx):
+        return Element.point(x=ctx.x[0], y=ctx.y[0])
+
+    projection, extra = weakref.ref(forward), weakref.ref(build)
+    original, a = tracked_group("a")
+    sibling, b = tracked_group("b")
+    incoming, c = tracked_group("c")
+    rail_item, rail_ref = tracked_group("rail")
     plot = (chart().x_scale(AxisScale.function(forward, lambda x: x))
-            .component(original, side="top").component(sibling, side="right"))
+            .add(Layer([Element.custom(build=build)], x=[.5], y=[.5]))
+            .component(original, at=(5., 10.)).component(rail_item, side="top")
+            .component(sibling, at=(45., 10.)))
     child = Canvas.grid(1, 1).panel(0, 0, plot)
     page = Canvas.grid(1, 2).size(1400, 600).panel(0, 0, child).panel(0, 1, child)
-    del forward, plot, child, original, sibling
+    del forward, build, plot, child, original, sibling, rail_item
     left, right = (PanelPath.root().panel(0, i).panel(0, 0) for i in range(2))
+    page.remove_elements(page.element_ref(panel=left, name="rail"))
     page.replace_element(page.element_ref(panel=left, name="a"), incoming)
     del incoming
     gc.collect()
@@ -456,12 +488,17 @@ def test_rail_replacement_on_one_mount_preserves_sibling_and_projection():
     page.remove_elements([page.element_ref(panel=right, name="a"),
                           page.element_ref(panel=left, name="b")])
     gc.collect()
-    assert a() is None and b() and c() and projection()
+    assert a() is None and b() and c() and projection() and extra()
+    # Removing the first float on the right shifted the last mounted rail.
+    assert rail_ref()
+    page.remove_elements(page.element_ref(panel=right, name="rail"))
+    gc.collect()
+    assert rail_ref() is None
     frozen = page.render()
     assert "measure" in c().calls and "measure" in b().calls
     del page
     gc.collect()
-    assert c() is b() is None and projection()
+    assert c() is b() is extra() is None and projection()
     del frozen
     gc.collect()
     assert projection() is None
@@ -470,8 +507,8 @@ def test_rail_replacement_on_one_mount_preserves_sibling_and_projection():
 @pytest.mark.parametrize("canvas", [False, True])
 @pytest.mark.parametrize("operation", ["move", "remove"])
 def test_structural_batch_reentry_keeps_inner_edit_and_original_exception(canvas, operation):
-    first, a = tracked_rail("a")
-    second, b = tracked_rail("b")
+    first, a = tracked_group("a")
+    second, b = tracked_group("b")
     host = chart().component(first, side="top").component(second, side="right")
     if canvas:
         host = Canvas.grid(1, 1).panel(0, 0, host)
@@ -505,7 +542,7 @@ def test_structural_batch_reentry_keeps_inner_edit_and_original_exception(canvas
 def test_rail_finalizer_reenters_after_commit_and_cycles_are_collectible():
     seen = []
     host = chart()
-    old, old_ref = tracked_rail("old")
+    old, old_ref = tracked_group("old")
     host.component(old, side="left")
     del old
 
@@ -517,7 +554,7 @@ def test_rail_finalizer_reenters_after_commit_and_cycles_are_collectible():
     host.remove_elements(host.element_ref("old"))
     gc.collect()
     assert observer() is None and seen == [0] and len(host.get_components()) == 1
-    cyclic, ref = tracked_rail("cycle")
+    cyclic, ref = tracked_group("cycle")
     host.component(Element.text("target").name("target"), side="right")
     host.replace_element(host.element_ref("target"), cyclic)
     ref().owner = host
@@ -527,37 +564,33 @@ def test_rail_finalizer_reenters_after_commit_and_cycles_are_collectible():
 
 
 def test_rail_subtree_view_and_axis_survive_mixed_compaction_and_reattach():
-    first, a = tracked_rail("first")
-    shared, b = tracked_rail("shared")
-    replacement, c = tracked_rail("replacement")
-    outer = Element.group([first, shared, shared]).layout(BadgeLayout()).name("outer")
+    shared, callback = tracked_group("shared")
+    outer = Element.group([shared, shared, Element.text("slot")]).layout(BadgeLayout()).name("outer")
 
     def locate(_ctx):
         return [0., 5., 10.]
 
     locator = weakref.ref(locate)
     axis = Axis.top(window=(0., 10.), major=TickGeneration.function(locate))
-    host = (chart().component(Element.text("zero").name("zero"), side="bottom")
+    host = (chart().component(Element.text("zero").name("zero"), at=(1., 2.))
             .component(axis).component(outer, side="right"))
-    del first, shared, outer, axis, locate
-    root = host.element_ref("outer")
-    old, one, two = host.elements(parent=root)
-    host.replace_element(old, replacement)
-    del replacement
+    del shared, outer, axis, locate
+    one, two, slot = host.elements(parent=host.element_ref("outer"))
     host.remove_elements([host.element_ref("zero"), one])
-    gc.collect()
-    assert a() is None and b() and c() and locator()
-    assert host.element_info(two).order == 1
+    assert host.element_info(two).order == 0
+    child, inserted = tracked_group("new")
+    host.replace_element(slot, child)
+    del child
     guide, selected = host.copy().get_components()
     del host
     rebound = chart().component(guide).component(selected)
     del guide, selected
     gc.collect()
     rebound.render()
-    assert locator() and "measure" in b().calls and "measure" in c().calls
+    assert locator() and "measure" in callback().calls and "measure" in inserted().calls
     rebound.remove_elements(rebound.element_ref("outer"))
     gc.collect()
-    assert b() is c() is None and locator()
+    assert callback() is inserted() is None and locator()
     del rebound
     gc.collect()
     assert locator() is None
@@ -567,7 +600,7 @@ def test_callback_free_inset_accepts_its_first_layout_after_copy():
     inset = chart().component(Element.text("before").name("slot"), side="top")
     host = chart().size(850, 600).inset(inset, rect=(.1, .1, .8, .8)).copy()
     panel = PanelPath.root().inset(0)
-    replacement, callback = tracked_rail("replacement")
+    replacement, callback = tracked_group("replacement")
     host.replace_element(host.element_ref(panel=panel, name="slot"), replacement)
     page = Canvas.grid(1, 1).size(1000, 720).panel(0, 0, host)
     del host, replacement

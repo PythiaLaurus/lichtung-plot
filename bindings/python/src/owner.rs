@@ -53,11 +53,11 @@ mod dispatch;
 #[macro_use]
 mod methods;
 mod canvas;
+mod components;
 pub(crate) mod composition;
 mod plot;
 mod policy;
 pub(crate) mod publication;
-mod rails;
 
 pub(crate) use canvas::PyCanvasOwner;
 pub(crate) use plot::PyPlotOwner;
@@ -80,6 +80,7 @@ impl NativePlot {
 pub(crate) enum ElementRootSlot {
     Direct,
     Component(usize),
+    ComponentProjection(usize),
     PointColor(LayerSlot),
     LayerExtra(usize),
     Extra(LayerSlot),
@@ -101,7 +102,10 @@ impl ElementRootSlot {
     fn is_projection(self) -> bool {
         matches!(
             self,
-            Self::PrimaryProjection | Self::Projection | Self::PlacementSupplier
+            Self::PrimaryProjection
+                | Self::Projection
+                | Self::PlacementSupplier
+                | Self::ComponentProjection(_)
         )
     }
 }
@@ -941,17 +945,17 @@ impl PlotScopeRoots {
     fn extra_projection_groups(&self) -> impl Iterator<Item = &CallbackRoots> {
         std::iter::once(&self.projection_extra)
             .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
-            .chain(
-                self.components
-                    .iter()
-                    .flat_map(ComponentRoots::projection_root_groups),
-            )
     }
 
     fn projection_groups(&self) -> impl Iterator<Item = &CallbackRoots> {
         self.fixed_groups()
             .filter_map(|(slot, roots)| slot.is_projection().then_some(roots))
             .chain(self.extra_projection_groups())
+            .chain(
+                self.components
+                    .iter()
+                    .flat_map(ComponentRoots::projection_root_groups),
+            )
     }
 
     fn non_projection_iter(&self) -> impl Iterator<Item = &CallbackRoots> {
@@ -979,7 +983,7 @@ impl PlotScopeRoots {
             .chain(
                 self.components
                     .iter()
-                    .filter(|component| !matches!(component, ComponentRoots::Element(_)))
+                    .filter(|component| component.content().is_none())
                     .flat_map(ComponentRoots::non_projection_root_groups),
             )
             .chain(self.legend_content.iter())
@@ -1046,7 +1050,7 @@ impl PlotScopeRoots {
             }
         }
         for (order, component) in self.components.iter().enumerate() {
-            if let ComponentRoots::Element(pins) = component {
+            if let Some(pins) = component.content() {
                 Self::push_capture(
                     scoped,
                     panel,
@@ -1054,6 +1058,13 @@ impl PlotScopeRoots {
                     clone_roots(py, pins)?,
                 )?;
             }
+            let projections = component.projection_root_groups();
+            Self::push_capture(
+                scoped,
+                panel,
+                ElementRootSlot::ComponentProjection(order),
+                Self::collect_iter(py, projections, component.projection_root_groups())?,
+            )?;
         }
         let roots =
             Self::collect_iter(py, self.canvas_unscoped_iter(), self.canvas_unscoped_iter())?;
@@ -1140,6 +1151,7 @@ impl PlotScopeRoots {
     fn declaration_groups(
         &self,
         reference: &lichtung_plot::elements::ElementRef,
+        component: Option<usize>,
     ) -> impl Iterator<Item = &CallbackRoots> {
         let slot = reference.layer_slot();
         let primary = slot == Some(LayerSlot::Primary)
@@ -1152,6 +1164,7 @@ impl PlotScopeRoots {
             .filter_map(move |(key, roots)| {
                 (primary && ElementRootSlot::PRIMARY.contains(&key)).then_some(roots)
             })
+            .chain(component.and_then(|order| self.components.get(order)?.content()))
             .chain(added.and_then(|id| self.layer_extra.get(&id)))
             .chain(added.and_then(|id| self.layer_point_color.get(&id)))
             .chain(
