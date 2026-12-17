@@ -29,7 +29,7 @@ pub(super) enum Payload {
     Text(PanelProse),
     Legend(crate::guides::Legend),
     Symbol(Arc<crate::guides::LegendSymbol>),
-    Element(Box<super::element_panel::ElementPanelSource>),
+    Element(Arc<super::element_panel::ElementPanelSource>),
     Fixed(crate::composition::FixedPanel),
     Canvas(Arc<Canvas>),
     Reserved((f64, f64)),
@@ -248,7 +248,7 @@ impl TryFrom<&crate::elements::DrawnElement> for PanelContent {
 fn panel_content_from_snapshot(snapshot: ElementSnapshot) -> crate::Result<PanelContent> {
     match snapshot {
         ElementSnapshot::Element(el) if crate::orchestrator::elements_draw::element_is_standalone_local(&el) => {
-            Ok(PanelContent(Payload::Element(Box::new(
+            Ok(PanelContent(Payload::Element(Arc::new(
                 super::element_panel::ElementPanelSource::new(el)?,
             ))))
         }

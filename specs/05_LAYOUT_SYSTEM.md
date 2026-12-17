@@ -2680,6 +2680,47 @@ gives every node a fresh identity, including repeated copies of one child.
 Canvas clones preserve installed identities. Replacement retires the whole
 subtree in that branch; existing frozen outputs still resolve its references.
 
+Native `Canvas::edit_elements` uses the same authored field ownership and
+clear rules for these declarations as for authored geometry. The fields in
+`ElementInfo` describe the actual role or selected inline row. Local panels
+accept fixed directives, not mapped channels or host coordinates. A group
+edit changes the group itself. Independent subfields and row overrides travel
+with a read-back declaration; clearing a subfield reveals the current base
+request. Text overrides resolve against the receiving theme during preparation,
+not during editing. No layout or paint callback runs to validate an edit.
+A single batch can include local and scientific targets. Duplicate targets,
+overlapping scopes, an invalid field or a stale reference fail the entire
+batch. A successful property edit preserves every birth and sibling position,
+including those in an independently mounted copy.
+
+A local root occupies its grid anchor (including its span) or free
+`LayoutRect` address. It is not a sibling of the other panels.
+`Canvas::move_elements` and `remove_elements` therefore act only on group
+children in this domain. Use the grid placement/overwrite or free-panel
+move, remove and replacement APIs for the enclosing panels, with their
+normal address and dependency checks. A move requires a single actual
+parent and a sibling reference for `Before` or `After`; `Above` and `Below`
+mean the end and beginning of that group. Selected siblings move in their
+existing order. Removal may compact several groups and scientific panels in
+one transaction. Member selections are not structural targets.
+
+`Canvas::replace_element` accepts another standalone local `Element` at a
+root or child, subject to the full enclosing component's constraints. The
+panel address, external placement, sibling position and attachment name stay
+with the slot. The replacement supplies its own local geometry, viewport and
+layout. Reordering keeps births; removal retires the selected subtrees;
+replacement gives every inserted node a fresh birth. Only a structurally
+changed installation drops its derived index. Frozen outputs still address
+the original declarations.
+
+Before publishing a replacement or removal, check live `Placement` sources
+on each affected Canvas ancestor, including the Canvas that owns the panel.
+Resolve the original reference relative to the Canvas where the placement
+was declared. A valid local or scientific dependency cannot become stale,
+including a reference to a descendant of the replaced or removed node.
+Another occurrence, a pre-existing invalid link, and an order change that
+preserves the referenced birth do not veto the transaction.
+
 Root queries do not index descendants. The first descendant lookup may build
 a shared index linear in the actual declarations. Each edge records the parent
 birth and a sibling position, never a full path or a copy of the subtree.

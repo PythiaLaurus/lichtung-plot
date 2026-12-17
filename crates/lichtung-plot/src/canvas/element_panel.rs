@@ -49,7 +49,7 @@ fn check_component_stack() -> Result<()> {
 pub(crate) struct ElementPanelSource {
     pub(crate) layer: AuthoredLayer,
     pub(crate) mount: ElementMount,
-    index: LocalIndex,
+    pub(super) index: LocalIndex,
     viewport: Option<Rect>,
 }
 
@@ -187,6 +187,18 @@ pub(crate) fn validate_plot_rail_element(el: &Element) -> Result<()> {
 impl ElementPanelSource {
     pub(crate) fn root(&self) -> &Element {
         &self.layer.elements[0]
+    }
+
+    pub(super) fn replace(
+        &mut self,
+        target: &crate::elements::ops::local::Target,
+        replacement: crate::elements::ElementSnapshot,
+    ) -> Result<()> {
+        target.replace(&mut self.layer.elements[0], replacement)?;
+        validate_component_declaration(self.root())?;
+        self.viewport = self.root().viewport;
+        self.index = LocalIndex::default();
+        Ok(())
     }
 
     pub(super) fn can_have_baseline(&self) -> bool {
@@ -1227,7 +1239,10 @@ fn prepare_leaf_responsive_child(
     request: &TextRequestContext<'_, '_>,
     operation: &OperationContext,
 ) -> Result<(ResponsiveChild, Requirements)> {
-    let (measured, kind, requirements) = if let ElementKind::Text { text } = &child.kind {
+    let (measured, kind, requirements) = if matches!(child.kind, ElementKind::Text { .. }) {
+        let resolved = crate::orchestrator::elements_draw::local_leaf(child, request.theme);
+        let child = resolved.as_ref();
+        let text = child.kind.declared_text().expect("text child");
         let appearance = text.appearance(&request.typography.axes.tick_label);
         if child.visible != Some(false) && !appearance.hidden() && !is_text_template(text) {
             let (text, measured, requirements) =
@@ -1488,7 +1503,10 @@ impl ElementPanelIntrinsics {
         if root.has_component_layout() {
             return prepare_responsive(source, root, request, operation);
         }
-        if let ElementKind::Text { text } = &root.kind {
+        if matches!(root.kind, ElementKind::Text { .. }) {
+            let resolved = crate::orchestrator::elements_draw::local_leaf(root, request.theme);
+            let root = resolved.as_ref();
+            let text = root.kind.declared_text().expect("text root");
             let appearance = text.appearance(&request.typography.axes.tick_label);
             if source.layer.visible
                 && root.visible != Some(false)
