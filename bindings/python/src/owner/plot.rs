@@ -4216,8 +4216,7 @@ owner_api! {
                 facet,
                 target,
             )?;
-            try_map_capability!(Guides, native, plot =>
-                guide.validate_target(&plot).map(|()| plot.guide(guide)))
+            append_guide(native, guide)
         })
     }
 
@@ -4246,8 +4245,7 @@ owner_api! {
                 facet,
                 target,
             )?;
-            try_map_capability!(Guides, native, plot =>
-                guide.validate_target(&plot).map(|()| plot.guide(guide)))
+            append_guide(native, guide)
         })
     }
 
@@ -4282,8 +4280,7 @@ owner_api! {
                 facet,
                 target,
             )?;
-            try_map_capability!(Guides, native, plot =>
-                guide.validate_target(&plot).map(|()| plot.guide(guide)))
+            append_guide(native, guide)
         })
     }
 
@@ -4305,18 +4302,9 @@ owner_api! {
     ) -> PyResult<()> {
         Self::update(slf, |native| {
             let anchor = anchor.extract::<(f64, f64)>()?;
-            let second = match second {
-                Some(value) => Some(value.extract::<(f64, f64)>()?),
-                None => None,
-            };
-            let slope = match slope {
-                Some(value) => Some(value.extract::<f64>()?),
-                None => None,
-            };
-            let direction = match direction {
-                Some(value) => Some(value.extract::<(f64, f64)>()?),
-                None => None,
-            };
+            let second = second.map(extract_pair).transpose()?;
+            let slope = slope.map(extract_f64).transpose()?;
+            let direction = direction.map(extract_pair).transpose()?;
             let definition = match (second, slope, direction) {
                 (Some(pt), None, None) => core::elements::InfiniteLineSpec::Through(pt),
                 (None, Some(m), None) => core::elements::InfiniteLineSpec::Slope(m),
@@ -4342,8 +4330,7 @@ owner_api! {
                 });
             }
             let guide = guide_style(spec, color, None, width, pattern, alpha, range_effect, facet, target)?;
-            try_map_capability!(Guides, native, plot =>
-                guide.validate_target(&plot).map(|()| plot.guide(guide)))
+            append_guide(native, guide)
         })
     }
 
@@ -4366,8 +4353,7 @@ owner_api! {
             let upper = crate::input::numeric_argument::<f64>(upper)?;
             let spec = core::elements::GuideSpec::x_band(lower, upper).map_err(crate::native_error)?;
             let guide = guide_style(spec, color, fill, width, pattern, alpha, range_effect, facet, target)?;
-            try_map_capability!(Guides, native, plot =>
-                guide.validate_target(&plot).map(|()| plot.guide(guide)))
+            append_guide(native, guide)
         })
     }
 
@@ -4390,8 +4376,7 @@ owner_api! {
             let upper = crate::input::numeric_argument::<f64>(upper)?;
             let spec = core::elements::GuideSpec::y_band(lower, upper).map_err(crate::native_error)?;
             let guide = guide_style(spec, color, fill, width, pattern, alpha, range_effect, facet, target)?;
-            try_map_capability!(Guides, native, plot =>
-                guide.validate_target(&plot).map(|()| plot.guide(guide)))
+            append_guide(native, guide)
         })
     }
 
@@ -4633,6 +4618,19 @@ owner_api! {
         Ok(())
     }
     }
+}
+
+fn extract_pair(value: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {
+    value.extract()
+}
+
+fn extract_f64(value: &Bound<'_, PyAny>) -> PyResult<f64> {
+    value.extract()
+}
+
+fn append_guide(native: NativePlot, guide: core::elements::GuideSpec) -> PyResult<NativePlot> {
+    try_map_capability!(Guides, native, plot =>
+        guide.validate_target(&plot).map(|()| plot.guide(guide)))
 }
 
 #[allow(

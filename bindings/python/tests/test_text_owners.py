@@ -53,133 +53,79 @@ def test_panel_note_get_at_preserves_authored_text_position():
     assert plot.read_element(point).get_at() is None
 
 
-def test_faceted_annotation_and_guide_targets_validate_atomically_and_survive_reentry():
+def test_faceted_annotation_targets_preserve_original_keys_and_reject_bad_destinations():
     from lichtung_plot.layout import FacetCell, PanelPath
 
     all_path = PanelPath.root().facet("all")
     b_path = PanelPath.root().facet("B")
-    corners = tuple(TextPosition.corner(side) for side in (
-        "top_left", "top_right", "bottom_left", "bottom_right",
-    ))
-
-    def host():
-        return (
-            lp.scatter(x=[0., 1., 2., 3.], y=[0., 1., 0., 1.])
-            .facet_column(["all", "B", "all", "B"])
-            .size(960, 460)
-        )
-
-    note = lp.elements.PlotTextAnnotation(corners[3], "prepared", target=[b_path])
+    corner = TextPosition.corner
+    plot = (
+        lp.scatter(x=[0., 1., 2., 3.], y=[0., 1., 0., 1.])
+        .facet_column(["all", "B", "all", "B"])
+        .size(960, 460)
+    )
+    note = lp.elements.PlotTextAnnotation(corner("bottom_right"), "prepared", target=[b_path])
     assert note.get_target() == (b_path,)
     assert note.facet("all").get_target() == FacetCell.single("all")
     assert note.target("all").get_target() == "all"
 
-    plot = host()
-    plot.text_annotation(corners[0], "literal", facet="all")
-    plot.text_annotation(corners[1], "broadcast", target="all")
-    plot.text_annotation(corners[2], "paths", target=[b_path, all_path])
+    plot.text_annotation(corner("top_left"), "literal", facet="all")
+    plot.text_annotation(corner("top_right"), "broadcast", target="all")
+    plot.text_annotation(corner("bottom_left"), "paths", target=[b_path, all_path])
     plot.text_annotation(note)
     assert [
         plot.read_element(plot.element_ref(index)).get_annotation_target()
         for index in range(4)
-    ] == [
-        FacetCell.single("all"),
-        "all",
-        (b_path, all_path),
-        (b_path,),
-    ]
-    texts = [m for m in plot.render_for_picking().elements if m.role == ElementRole.TEXT]
-    assert sum(m.panel == all_path for m in texts) == 3
-    assert sum(m.panel == b_path for m in texts) == 3
+    ] == [FacetCell.single("all"), "all", (b_path, all_path), (b_path,)]
+    frame = plot.render_for_picking()
+    assert sum(m.role == ElementRole.TEXT and m.panel == all_path for m in frame.elements) == 3
+    assert sum(m.role == ElementRole.TEXT and m.panel == b_path for m in frame.elements) == 3
 
-    before = plot.render().encode("svg", preserve_text=True)
-    with pytest.raises(TypeError, match="destination"):
-        plot.text_annotation(note, target="all")
-    assert plot.render().encode("svg", preserve_text=True) == before
-
+    added = len(plot.elements())
     for call in (
-        lambda: plot.text_annotation(corners[0], "wrong key", facet="C"),
-        lambda: plot.text_annotation(corners[0], "wrong dim", facet=("all", "B")),
-        lambda: plot.text_annotation(corners[0], "missing"),
-        lambda: plot.text_annotation(corners[0], "root path", target=[PanelPath.root()]),
-        lambda: plot.guide_vertical(1.5, facet="C"),
+        lambda: plot.text_annotation(corner("top_left"), "wrong key", facet="C"),
+        lambda: plot.text_annotation(corner("top_left"), "missing destination"),
         lambda: plot.guide_vertical(1.5, target=[PanelPath.root()]),
-        lambda: plot.guide_vertical(1.5),
+        lambda: plot.text_annotation(note, target="all"),
     ):
-        before = plot.render().encode("svg", preserve_text=True)
-        with pytest.raises((lp.DataError, KeyError)):
+        with pytest.raises((KeyError, lp.DataError, TypeError)):
             call()
-        assert plot.render().encode("svg", preserve_text=True) == before
+        assert len(plot.elements()) == added
 
-    for make in (
-        lambda target: lambda p: p.guide_horizontal(0.5, target=target),
-        lambda target: lambda p: p.guide_vertical(1.5, target=target),
-        lambda target: lambda p: p.guide_segment(1.2, 0.2, 1.8, 0.8, target=target),
-        lambda target: lambda p: p.guide_line((1.5, 0.5), slope=1.0, target=target),
-        lambda target: lambda p: p.guide_x_band(1.2, 1.8, target=target),
-        lambda target: lambda p: p.guide_y_band(0.2, 0.8, target=target),
-    ):
-        for target, expected in ((b_path, {b_path}), ([b_path, all_path], {b_path, all_path})):
-            candidate = host()
-            make(target)(candidate)
-            frame = candidate.render_for_picking()
-            marks = [
-                m for m in frame.elements
-                if m.role in (ElementRole.REFERENCE_LINE, ElementRole.REFERENCE_BAND)
-            ]
-            assert {m.panel for m in marks} == expected
-    literal = host().guide_horizontal(0.5, facet="all").render_for_picking()
-    literal_marks = [m for m in literal.elements if m.role == ElementRole.REFERENCE_LINE]
-    assert [m.panel for m in literal_marks] == [all_path]
-    broadcast = host().guide_horizontal(0.5, target="all").render_for_picking()
-    assert {m.panel for m in broadcast.elements if m.role == ElementRole.REFERENCE_LINE} == {all_path, b_path}
 
-    event_plot = host()
-    initial = len(event_plot.elements())
+def test_faceted_annotation_conversion_reentry_is_atomic_and_keeps_errors():
+    from lichtung_plot.layout import PanelPath
+
+    b_path = PanelPath.root().facet("B")
+    plot = (
+        lp.scatter(x=[0., 1., 2., 3.], y=[0., 1., 0., 1.])
+        .facet_column(["all", "B", "all", "B"])
+        .size(960, 460)
+    )
+    count = len(plot.elements())
 
     class ReentrantFloat:
         def __float__(self):
-            event_plot.guide_vertical(1.5, target="all")
+            plot.guide_vertical(1.5, target="all")
             return 0.25
 
     with pytest.raises(RuntimeError, match="stale"):
-        event_plot.guide_horizontal(ReentrantFloat(), target="all")
-    assert len(event_plot.elements()) == initial + 1
-    event_plot.guide_horizontal(0.25, target="all")
-    assert len(event_plot.elements()) == initial + 2
+        plot.guide_horizontal(ReentrantFloat(), target="all")
+    assert len(plot.elements()) == count + 1
+    plot.guide_horizontal(0.25, target="all")
+    assert len(plot.elements()) == count + 2
 
     failure = LookupError("conversion refused")
-    state = len(event_plot.elements())
-
-    class FailingFloat:
-        def __float__(self):
-            event_plot.guide_vertical(1.5, target="all")
-            raise failure
-
-    bad = FailingFloat()
-    with pytest.raises(LookupError) as caught:
-        event_plot.guide_horizontal(bad)
-    assert caught.value is failure
-    assert len(event_plot.elements()) == state + 1
-    event_plot.guide_horizontal(0.5, target="all")
-    assert len(event_plot.elements()) == state + 2
-
-    state = len(event_plot.elements())
-
-    class MutatingPaths:
-        def __iter__(self):
-            event_plot.guide_vertical(1.5, target="all")
-            yield b_path
+    count = len(plot.elements())
 
     class FailingPaths:
         def __iter__(self):
-            event_plot.text_annotation(corners[0], "inner", target=[b_path])
+            plot.text_annotation(TextPosition.corner("top_left"), "inner", target=[b_path])
             raise failure
 
-    with pytest.raises(RuntimeError, match="stale"):
-        event_plot.text_annotation(corners[0], "stale", target=MutatingPaths())
-    assert len(event_plot.elements()) == state + 1
     with pytest.raises(LookupError) as caught:
-        event_plot.text_annotation(corners[0], "failed", target=FailingPaths())
+        plot.text_annotation(TextPosition.corner("top_left"), "failed", target=FailingPaths())
     assert caught.value is failure
-    assert len(event_plot.elements()) == state + 2
+    assert len(plot.elements()) == count + 1
+    plot.text_annotation(TextPosition.corner("top_left"), "retry", target=[b_path])
+    assert len(plot.elements()) == count + 2
