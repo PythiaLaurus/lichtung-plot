@@ -4502,86 +4502,6 @@ impl Canvas {
             }
             slots.push(Some(crate::orchestrator::root::CanvasAnchor::Plot(id)));
         }
-        let groups = self.declare_windows(&mut registry.panels, &slots)?;
-        crate::orchestrator::scientific_overlay::unify_canvas_temporal_axes(
-            &mut registry.panels,
-            &slots,
-            &self.range_groups.x_groups,
-            &self.range_groups.extra_groups,
-        )?;
-        for (index, plot) in self.placements.plots().enumerate() {
-            let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
-                continue;
-            };
-            let plot = plot.expect("configured Canvas source");
-            let panel = &mut registry.panels[id.slot];
-            let local_panel = panel.scope.local_panel_path();
-            let (reconciled_scales, occurrence) = scale_plan.node_scales(level, index)?;
-            panel.scope.scales =
-                crate::orchestrator::registration::EffectiveScaleOverrides::from_reconciled(
-                    reconciled_scales,
-                    occurrence,
-                    &local_panel,
-                    plot,
-                );
-            let shared_cat = panel.scope.scales.primary_categorical_scale_arc().cloned();
-            let shared_order = panel.scope.scales.primary_categorical_order().cloned();
-            if let Some(binding) = panel.categorical.as_mut() {
-                binding.install_shared(shared_cat, shared_order);
-            }
-            crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
-                panel, &resources,
-            )?;
-            let family = match plot.kind() {
-                PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
-                    plot.configured_source_rows()?;
-                    let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
-                        plot,
-                        panel.data(&resources)?,
-                        None,
-                        panel
-                            .parent_orders
-                            .collectives
-                            .as_deref()
-                            .map(Vec::as_slice),
-                    )?;
-                    panel
-                        .categorical
-                        .as_mut()
-                        .expect("prepared color binding")
-                        .set_local_keys(hues)?;
-                    panel.axes = Some(crate::plots::shared_x::prepare_pair_axes(
-                        panel,
-                        ranges.map(Some),
-                        [conditions, None],
-                    )?);
-                    crate::orchestrator::registration::PreparedFamily::Line {
-                        kind: plot.kind(),
-                        marks,
-                    }
-                }
-                PlotKind::Scatter => {
-                    plot.configured_source_rows()?;
-                    let (marks, ranges) =
-                        crate::plots::scatter::PreparedScatter::new(plot, panel.data(&resources)?)?;
-                    panel.axes = Some(crate::plots::shared_x::prepare_pair_axes(
-                        panel,
-                        ranges.map(Some),
-                        [None, None],
-                    )?);
-                    crate::orchestrator::registration::PreparedFamily::Scatter(marks)
-                }
-                _ => {
-                    plot.configured_source_rows()?;
-                    crate::plots::shared_x::prepare_plot_registration(panel, &resources)?;
-                    panel.family.take().expect("prepared reference family")
-                }
-            };
-            panel.family = Some(family);
-        }
-        crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(
-            &mut registry.panels[panel_start..],
-        )?;
         let producers = crate::data::source::collect_source(
             slots
                 .iter()
@@ -4607,11 +4527,121 @@ impl Canvas {
             plot_grid_lines: Vec::new(),
             cross_level_borrows: false,
         };
-        for (index, slot) in topology.slots.iter().enumerate() {
-            let Some(CanvasAnchor::Plot(id)) = slot else {
-                continue;
+        let groups = self.declare_windows(&mut registry.panels, &topology.slots)?;
+        Self::prepare_science(
+            &mut registry.panels[panel_start..],
+            &groups,
+            scale_plan,
+            &resources,
+            |_| self.labels.is_some(),
+        )?;
+        let reconciled = ranges::reconcile_ranges(&mut registry.panels, groups)?;
+        install_shared_range_topology(&mut topology, reconciled, &mut registry.panels)?;
+        Self::finish_science(&mut registry.panels[panel_start..], &resources)?;
+        topology.alignment_groups = self.prepared_alignment_groups(&topology.slots)?;
+        Ok(PreparedCanvasInteriors {
+            topology,
+            borrowed_axes,
+            grid_plots,
+            inset_parents,
+        })
+    }
+
+    /// A batch contains complete Canvas levels, with windows already declared.
+    /// Its slice can begin at a nonzero registry slot.
+    fn prepare_science(
+        panels: &mut [crate::orchestrator::registration::PlotRegistrationBuild<'_>],
+        groups: &[ranges::RangeGroup<'_>],
+        scale_plan: &scale::CanvasScalePlan,
+        resources: &crate::font::canonical::OperationContext,
+        has_labels: impl Fn(usize) -> bool,
+    ) -> Result<(), Error> {
+        crate::orchestrator::scientific_overlay::unify_canvas_temporal_axes(
+            panels,
+            groups
+                .iter()
+                .map(|group| (&group.axis, group.members.as_slice())),
+        )?;
+        for panel in panels.iter_mut() {
+            let plot = panel.source;
+            let level = panel
+                .scope
+                .numeric_owner
+                .canvas_occurrence
+                .expect("Canvas level");
+            let index = panel.scope.canvas_slot.expect("Canvas placement");
+            let local_panel = panel.scope.local_panel_path();
+            let (reconciled_scales, occurrence) = scale_plan.node_scales(level, index)?;
+            panel.scope.scales =
+                crate::orchestrator::registration::EffectiveScaleOverrides::from_reconciled(
+                    reconciled_scales,
+                    occurrence,
+                    &local_panel,
+                    plot,
+                );
+            let shared_cat = panel.scope.scales.primary_categorical_scale_arc().cloned();
+            let shared_order = panel.scope.scales.primary_categorical_order().cloned();
+            if let Some(binding) = panel.categorical.as_mut() {
+                binding.install_shared(shared_cat, shared_order);
+            }
+            crate::orchestrator::scientific_overlay::prepare_panel_scientific_overlays(
+                panel, resources,
+            )?;
+            let family = match plot.kind() {
+                PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath => {
+                    plot.configured_source_rows()?;
+                    let (marks, ranges, conditions, hues) = crate::plots::line::PreparedLine::new(
+                        plot,
+                        panel.data(resources)?,
+                        None,
+                        panel
+                            .parent_orders
+                            .collectives
+                            .as_deref()
+                            .map(Vec::as_slice),
+                    )?;
+                    panel
+                        .categorical
+                        .as_mut()
+                        .expect("prepared color binding")
+                        .set_local_keys(hues)?;
+                    panel.axes = Some(crate::plots::shared_x::prepare_pair_axes(
+                        panel,
+                        ranges.map(Some),
+                        [conditions, None],
+                    )?);
+                    crate::orchestrator::registration::PreparedFamily::Line {
+                        kind: plot.kind(),
+                        marks,
+                    }
+                }
+                PlotKind::Scatter => {
+                    plot.configured_source_rows()?;
+                    let (marks, ranges) =
+                        crate::plots::scatter::PreparedScatter::new(plot, panel.data(resources)?)?;
+                    panel.axes = Some(crate::plots::shared_x::prepare_pair_axes(
+                        panel,
+                        ranges.map(Some),
+                        [None, None],
+                    )?);
+                    crate::orchestrator::registration::PreparedFamily::Scatter(marks)
+                }
+                _ => {
+                    plot.configured_source_rows()?;
+                    crate::plots::shared_x::prepare_plot_registration(panel, resources)?;
+                    panel.family.take().expect("prepared reference family")
+                }
             };
-            let panel = &mut registry.panels[id.slot];
+            panel.family = Some(family);
+        }
+        crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(panels)?;
+        for panel in panels {
+            let level = panel
+                .scope
+                .numeric_owner
+                .canvas_occurrence
+                .expect("Canvas level");
+            let index = panel.scope.canvas_slot.expect("Canvas placement");
             let mut scope = String::new();
             crate::data::source::reserve_source_string(&mut scope, 64)?;
             if level == 0 {
@@ -4621,22 +4651,19 @@ impl Canvas {
             }
             panel.scope.set_render_name(scope)?;
             crate::orchestrator::scientific_overlay::sync_overlay_render_name(panel)?;
-            crate::plots::shared_x::prepare_panel_axes(panel, self.labels.is_some())?;
+            crate::plots::shared_x::prepare_panel_axes(panel, has_labels(level))?;
         }
-        let reconciled = ranges::reconcile_ranges(&mut registry.panels, groups)?;
-        install_shared_range_topology(&mut topology, reconciled, &mut registry.panels)?;
-        for slot in &topology.slots {
-            if let Some(CanvasAnchor::Plot(id)) = slot {
-                crate::plots::shared_x::finish_panel(&mut registry.panels[id.slot], &resources)?;
-            }
+        Ok(())
+    }
+
+    fn finish_science(
+        panels: &mut [crate::orchestrator::registration::PlotRegistrationBuild<'_>],
+        resources: &crate::font::canonical::OperationContext,
+    ) -> Result<(), Error> {
+        for panel in panels {
+            crate::plots::shared_x::finish_panel(panel, resources)?;
         }
-        topology.alignment_groups = self.prepared_alignment_groups(&topology.slots)?;
-        Ok(PreparedCanvasInteriors {
-            topology,
-            borrowed_axes,
-            grid_plots,
-            inset_parents,
-        })
+        Ok(())
     }
 
     fn preflight_plan(

@@ -1,4 +1,4 @@
-//! Current-level scientific domains. Explicit windows precede family preparation;
+//! Scientific domains of registered Canvas occurrences. Explicit windows precede family preparation;
 //! fully automatic groups combine the scale-aware seeds it produces.
 
 use super::{Canvas, CanvasAnchor, PlotOccurrenceId, ReconciledCanvasRanges};
@@ -15,8 +15,8 @@ use std::sync::Arc;
 /// invoking scale functions. Automatic seeds are only available afterwards.
 pub(super) struct RangeGroup<'src> {
     secondary: Vec<Cow<'src, crate::coordinates::SecondaryAxis>>,
-    members: Vec<PlotOccurrenceId>,
-    axis: AxisRef,
+    pub(super) members: Vec<PlotOccurrenceId>,
+    pub(super) axis: AxisRef,
     share: RangeShare,
     ordinal: usize,
     explicit: Option<(f64, f64)>,
