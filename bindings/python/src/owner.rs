@@ -77,6 +77,7 @@ impl NativePlot {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ElementRootSlot {
+    Direct,
     PointColor(LayerSlot),
     LayerExtra(usize),
     Extra(LayerSlot),
@@ -1056,10 +1057,6 @@ impl PlotScopeRoots {
         }
     }
 
-    fn own_non_projection_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
-        Self::collect_iter(py, self.non_projection_iter(), self.non_projection_iter())
-    }
-
     fn all_count(&self) -> PyResult<usize> {
         self.all().try_fold(0_usize, |count, roots| {
             count
@@ -1076,13 +1073,27 @@ impl PlotScopeRoots {
         pins.extend(self.all().flatten().map(|root| root.clone_ref(py)));
     }
 
-    fn own_pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
-        let count = self.all_count()?;
-        let mut pins = Vec::new();
-        pins.try_reserve(count)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        pins.extend(self.all().flatten().map(|root| root.clone_ref(py)));
-        Ok(pins)
+    fn declaration_groups(
+        &self,
+        reference: &lichtung_plot::elements::ElementRef,
+    ) -> impl Iterator<Item = &CallbackRoots> {
+        let slot = reference.layer_slot();
+        let primary = slot == Some(LayerSlot::Primary)
+            && reference.role() == lichtung_plot::elements::ElementRole::Layer;
+        let added = match slot {
+            Some(LayerSlot::Added(id)) => Some(id),
+            _ => None,
+        };
+        primary
+            .then(|| self.all())
+            .into_iter()
+            .flatten()
+            .chain(added.and_then(|id| self.layer_extra.get(&id)))
+            .chain(added.and_then(|id| self.layer_point_color.get(&id)))
+            .chain(
+                (!primary && slot == Some(LayerSlot::Primary))
+                    .then(|| &self.slots[CallbackSlot::PointColor.index()]),
+            )
     }
 
     fn prepare_slot(&mut self, slot: &CallbackSlot, incoming: &CallbackRoots) -> PyResult<()> {

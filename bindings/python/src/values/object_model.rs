@@ -1472,17 +1472,28 @@ pub(crate) fn extended_query(
     Ok(q)
 }
 
-pub(crate) fn snapshot_to_py_with_roots(
+pub(crate) fn snapshot_to_py_with_roots<'a>(
     py: Python<'_>,
     snapshot: ElementSnapshot,
-    roots: callbacks::CallbackRoots,
+    roots: impl IntoIterator<Item = &'a Py<callbacks::CallbackHolder>>,
 ) -> PyResult<Py<PyAny>> {
     match snapshot {
         ElementSnapshot::Layer(layer) => {
-            Ok(Py::new(py, PyLayer::from_native_with_roots(layer, roots))?.into_any())
+            let pins = if layer.get_elements().is_some() {
+                callbacks::ElementCallbacks::index(py, roots)?.layer(py, &layer)?
+            } else {
+                // An independent primary layer can also be composed as a
+                // standalone plot, with its own axes and formatting.
+                roots
+                    .into_iter()
+                    .map(|holder| holder.clone_ref(py))
+                    .collect()
+            };
+            Ok(Py::new(py, PyLayer::from_native_with_roots(layer, pins))?.into_any())
         }
         ElementSnapshot::Element(el) => {
-            Ok(Py::new(py, PyElement::with_roots(el, roots))?.into_any())
+            let index = callbacks::ElementCallbacks::index(py, roots)?;
+            Ok(Py::new(py, PyElement::selected(py, el, &index)?)?.into_any())
         }
         _ => Err(PyTypeError::new_err("unsupported native ElementSnapshot")),
     }

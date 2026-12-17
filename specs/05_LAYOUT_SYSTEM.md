@@ -2655,6 +2655,16 @@ Full, Style and Layout recipes reject direct declarations without a
 portable representation; Full scope can retain an unchanged explicit
 `native` content binding.
 
+Python retains callback holders by canonical panel path through copies and
+nested mounts. Reading an Element subtree keeps its own producers and the
+upstream color mappings needed by its closed bindings. A template returned
+by `Layer.get_elements()` keeps only its own subtree. Neither selection
+pins sibling builders or the donor Plot's projection. Property readback
+owns only the returned channel's callbacks. Successful replacements and
+removals retire superseded holders after committing the native edit; row
+overrides preserve the underlying mapping. Frozen outputs retain only
+callbacks for transforms present in their projections.
+
 `Canvas::elements` and `element_ref` select the root at the canonical panel
 anchor or its name; `ElementQuery::children` returns only immediate layer or
 group children, including hidden declarations. `ElementInfo` reports

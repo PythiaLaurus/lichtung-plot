@@ -2417,40 +2417,10 @@ owner_api! {
     ) -> PyResult<values::object_model::PyElementProperties> {
         let native = native_snapshot(self.native.as_ref())?;
         let props = all_families!(call_configs, native.as_ref(), config => config.native.element_properties(&reference.native)).map_err(crate::native_error)?;
-        let kept = if matches!(
-            props.point_color(),
-            Ok(Some(core::scales::ColorChannel::Components { .. }))
-        ) {
-            let declaration = reference.native.declaration();
-            let panel = declaration.panel();
-            if let Some(roots) = self.roots.roots_at(panel)? {
-                match reference.native.layer_slot() {
-                    Some(core::elements::LayerSlot::Primary) => {
-                        crate::callbacks::clone_roots(
-                            py,
-                            roots.for_slot(&CallbackSlot::PointColor),
-                        )?
-                    }
-                    Some(core::elements::LayerSlot::Added(slot_id)) => {
-                        let mut out = crate::callbacks::clone_roots(
-                            py,
-                            roots.for_slot(&CallbackSlot::LayerPointColor(slot_id)),
-                        )?;
-                        out.extend(crate::callbacks::clone_roots(
-                            py,
-                            roots.for_slot(&CallbackSlot::LayerExtra(slot_id)),
-                        )?);
-                        out
-                    }
-                    None => Vec::new(),
-                    Some(_) => roots.own_non_projection_pins(py)?,
-                }
-            } else {
-                Vec::new()
-            }
-        } else {
-            Vec::new()
-        };
+        let declaration = reference.native.declaration();
+        let sources = self.roots.roots_at(declaration.panel())?.into_iter()
+            .flat_map(|scope| scope.declaration_groups(&reference.native)).flatten();
+        let kept = callbacks::ElementCallbacks::properties(py, sources, &props)?;
         Ok(values::object_model::PyElementProperties::from_parts(
             props, kept,
         ))
@@ -2461,10 +2431,8 @@ owner_api! {
         let snap = all_families!(call_configs, native.as_ref(), config => config.native.read_element(&reference.native)).map_err(crate::native_error)?;
         let declaration = reference.native.declaration();
         let panel = declaration.panel();
-        let roots = match self.roots.roots_at(panel)? {
-            Some(scope) => scope.own_pins(py)?,
-            None => Vec::new(),
-        };
+        let roots = self.roots.roots_at(panel)?.into_iter()
+            .flat_map(|scope| scope.declaration_groups(&reference.native)).flatten();
         values::object_model::snapshot_to_py_with_roots(py, snap, roots)
     }
 

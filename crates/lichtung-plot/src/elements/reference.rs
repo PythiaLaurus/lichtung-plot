@@ -668,6 +668,46 @@ impl Layer {
         }
     }
 
+    /// Upstream color producers, independent of field delegation or ambiguity.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn binding_colors(
+        &self,
+    ) -> (
+        Option<&crate::scales::ColorChannel>,
+        Option<&crate::scales::ContinuousColorScale>,
+    ) {
+        match &self.declaration {
+            LayerDeclaration::Primary(desc) => {
+                (desc.point_color_spec(), desc.continuous_color_scale_spec())
+            }
+            LayerDeclaration::Authored(layer) => (
+                layer.point_color.as_ref(),
+                layer.continuous_color_scale.as_ref(),
+            ),
+            _ => (None, None),
+        }
+    }
+
+    /// Transforms inherited when this layer supplies a direct Canvas panel.
+    #[doc(hidden)]
+    pub fn panel_projection_ids(
+        &self,
+    ) -> impl Iterator<Item = &crate::coordinates::ProjectionTransformId> {
+        let desc = match &self.declaration {
+            LayerDeclaration::Primary(desc) => Some(desc),
+            _ => None,
+        };
+        desc.into_iter().flat_map(|source| {
+            source
+                .payload
+                .axes
+                .iter()
+                .filter_map(|axis| axis.scale.transform_identity())
+                .chain(source.coordinates_spec().transform_identity())
+        })
+    }
+
     /// Assign an authored sibling name to this layer.
     pub fn name(mut self, name: impl Into<String>) -> Result<Self> {
         let name = name.into();
