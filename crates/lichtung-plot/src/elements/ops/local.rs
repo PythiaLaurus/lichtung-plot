@@ -98,7 +98,7 @@ impl<'a> LocalTree<'a> {
         if reference.is_occurrence_restricted() {
             return Err(stale_ref_error(reference));
         }
-        let (order, rail) = desc
+        let (order, source) = desc
             .element_component(id)
             .ok_or_else(|| stale_ref_error(reference))?;
         let owner = OccurrenceIdentity {
@@ -107,7 +107,7 @@ impl<'a> LocalTree<'a> {
             placement: placement.clone(),
             declaring_panel: declaring_panel.clone(),
         };
-        Ok(Some(rail.source.tree(owner, order)))
+        Ok(Some(source.tree(owner, order)))
     }
 
     fn scope(&self) -> ElementScope<'_> {

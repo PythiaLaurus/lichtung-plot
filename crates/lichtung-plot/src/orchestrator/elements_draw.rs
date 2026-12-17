@@ -13,7 +13,7 @@ mod record;
 mod standalone;
 pub(crate) use polyline::Partitions as NativePartitions;
 mod text;
-pub(crate) use text::{capture_empty_local_text, component_baseline};
+pub(crate) use text::{capture_empty_local_tree, component_baseline};
 
 use std::sync::Arc;
 

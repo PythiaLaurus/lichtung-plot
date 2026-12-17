@@ -448,14 +448,30 @@ impl<'a> HiddenCapture<'a> {
         path: &[usize],
         entries: &mut Vec<DrawnEntry>,
     ) -> Result<()> {
-        // A local panel can have no measurable ink at all. Scan only
-        // suppressed text in that case; never infer visibility from bounds.
+        // A suppressed subtree retains only hidden text metadata. In a
+        // known-empty local tree, visible geometry still has an extractable
+        // zero-size fragment. No additional emission or pick owner is needed.
         let mut path = path.to_vec();
         let mut stack = Vec::new();
         let mut current = Some((element, parent, !self.layer.visible));
         while let Some((el, parent, hidden)) = current.take() {
             crate::operation::check()?;
             let hidden = hidden || el.visible == Some(false);
+            if !hidden && self.scales.is_none() && el.kind.declared_text().is_none() {
+                let reference = super::captured_reference(
+                    self.context,
+                    self.mount.clone(),
+                    parent,
+                    el,
+                    self.layer,
+                    None,
+                );
+                let mut entry = self.entry(reference, &path);
+                entry.metadata_only = false;
+                entry.name = el.name.as_deref().map(Into::into);
+                fit::reserve_growth(entries, 1, "empty local geometry")?;
+                entries.push(entry);
+            }
             if let Some(children) = el.get_elements() {
                 stack.push((&el.id, hidden, children.iter().enumerate(), path.len()));
             } else if el.kind.declared_text().is_some() {
@@ -622,7 +638,7 @@ pub(super) fn hidden_layer(
     Ok(entries)
 }
 
-pub(crate) fn capture_empty_local_text(
+pub(crate) fn capture_empty_local_tree(
     mount: ElementMount,
     layer: &AuthoredLayer,
     context: ElementScope<'_>,

@@ -1,4 +1,4 @@
-//! Native Canvas and rail placement for standalone local elements.
+//! Native Canvas and Plot placement for standalone local elements.
 
 mod placement;
 
@@ -21,7 +21,7 @@ use crate::layout::{
     Requirements, ResolvedTextPlan, SharedComponentLayout,
 };
 use crate::orchestrator::elements_draw::{
-    authored_text_alignment, capture_empty_local_text, emit_local_authored_layer,
+    authored_text_alignment, capture_empty_local_tree, emit_local_authored_layer,
     emit_local_authored_layer_captured, is_text_template, local_element_clip_rect, replay_draw_ops,
     DrawOp, LocalElementClip,
 };
@@ -126,6 +126,7 @@ fn validate_responsive_children(root: &Element) -> Result<()> {
 }
 
 fn validate_component_declaration(el: &Element) -> Result<()> {
+    el.visit_text(&mut crate::Text::validate_content)?;
     if el.has_component_layout() {
         if !matches!(el.kind, ElementKind::Group { .. }) {
             return Err(Error::Data(
@@ -153,7 +154,6 @@ pub(crate) fn local_element_layer(el: Element) -> AuthoredLayer {
 }
 
 pub(crate) fn validate_plot_rail_element(el: &Element) -> Result<()> {
-    el.visit_text(&mut crate::Text::validate_content)?;
     validate_component_declaration(el)?;
     validate_rail_kinds(el)
 }
@@ -195,7 +195,7 @@ impl ElementPanelSource {
         let local = crate::orchestrator::elements_draw::element_is_standalone_local(el);
         if !local && el.has_component_layout_in_tree() {
             return Err(Error::Data(
-                "responsive Element group layout requires an unhosted standalone local Canvas Element group".into(),
+                "responsive Element group layout requires an unhosted standalone local Element group".into(),
             ));
         }
         Ok(local)
@@ -249,13 +249,17 @@ impl ElementPanelSource {
     }
 
     pub(crate) fn new(el: Element) -> Result<Self> {
-        el.visit_text(&mut crate::Text::validate_content)?;
         validate_component_declaration(&el)?;
         Ok(Self::from_validated(el, |_| ElementMount::Panel))
     }
 
-    /// Wrap one already validated Plot rail declaration with fresh attachment identity.
-    pub(crate) fn from_attached_rail(el: Element) -> Self {
+    pub(crate) fn floating(el: Element) -> Result<Self> {
+        validate_component_declaration(&el)?;
+        Ok(Self::from_component(el))
+    }
+
+    /// Wrap one already validated Plot declaration with fresh attachment identity.
+    pub(crate) fn from_component(el: Element) -> Self {
         Self::from_validated(el, |root| ElementMount::Component(root.id.clone()))
     }
 }
@@ -1856,9 +1860,9 @@ fn emit_responsive_panel_plan(
     capturing_picks: bool,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
-    if matches!(plan.ink(), InkExtent::Empty) {
+    if matches!(plan.ink(), InkExtent::Empty) || logical_size.0 <= 0. || logical_size.1 <= 0. {
         if let Some(context) = pick_ref {
-            capture_empty_local_text(
+            capture_empty_local_tree(
                 source.mount.clone(),
                 &source.layer,
                 context,
@@ -1910,34 +1914,36 @@ pub(crate) struct ElementPanelPlan {
     ops: Vec<DrawOp>,
 }
 
-impl ElementPanelPlan {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "emits one allocated local element into DrawOps, DrawnRegistry, and PickCollector through its fitted frame, clip and capture lifecycle"
-    )]
-    pub(crate) fn select(
-        anchor: usize,
-        source: &ElementPanelSource,
-        intrinsic: &ElementPanelIntrinsics,
-        cell: PixelRect,
-        root_size: (f64, f64),
-        canvas: super::CanvasScope<'_, '_>,
-        panel_path: &PanelPath,
-        request: &TextRequestContext<'_, '_>,
-        operation: &OperationContext,
-        scope: &FitScope,
-        owner_address: &crate::layout::ComponentAddress,
-        round: Option<&mut FeedbackRound>,
-        selected: Option<ComponentPlan>,
-        automatic_height: bool,
-    ) -> Result<FitOutcome<Self>> {
-        use std::fmt::Write;
-        // Only allocation feedback revisits a panel. A deferred placement
-        // binds once and must not scan the existing root capture for a reset.
-        let reset = round.is_some();
-        if let Some(round) = round {
-            round.observe_box(cell)?;
+/// The real declaration scope and paint layer for one selected local tree.
+pub(super) struct LocalMount<'a> {
+    pub(super) scope: ElementScope<'a>,
+    pub(super) layer: String,
+}
+
+impl<'a> LocalMount<'a> {
+    pub(super) fn plot(
+        owner: &'a crate::elements::OccurrenceIdentity,
+        panel_path: &'a PanelPath,
+        layer: String,
+    ) -> Self {
+        Self {
+            scope: ElementScope {
+                root: &owner.root,
+                ancestors: &owner.ancestors,
+                placement: &owner.placement,
+                declaring_panel: &owner.declaring_panel,
+                active_panel: panel_path,
+            },
+            layer,
         }
+    }
+
+    pub(super) fn canvas(
+        canvas: super::CanvasScope<'a, '_>,
+        anchor: usize,
+        panel_path: &'a PanelPath,
+    ) -> Result<Self> {
+        use std::fmt::Write;
         let placement_id = canvas
             .canvas()
             .placements
@@ -1950,101 +1956,52 @@ impl ElementPanelPlan {
                 .expect("admitted nested Canvas element layer");
         }
         write!(layer, "panel-{anchor}-element").expect("admitted Canvas element layer");
-        Self::select_inner(
-            anchor,
-            source,
-            intrinsic,
-            cell,
-            root_size,
-            canvas.canvas_root_id(),
-            canvas.ancestors(),
-            placement_id,
-            panel_path,
-            panel_path,
+        Ok(Self {
+            scope: ElementScope {
+                root: canvas.canvas_root_id(),
+                ancestors: canvas.ancestors(),
+                placement: placement_id,
+                declaring_panel: panel_path,
+                active_panel: panel_path,
+            },
             layer,
-            request,
-            operation,
-            scope,
-            owner_address,
-            selected,
-            automatic_height,
-            reset,
-            false,
-        )
+        })
     }
+}
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "rail selection carries the exact plot owner, ancestry, layer and strict ink containment"
-    )]
-    pub(crate) fn select_rail(
-        source: &ElementPanelSource,
-        intrinsic: &ElementPanelIntrinsics,
-        cell: PixelRect,
-        root_size: (f64, f64),
-        root_id: &InstanceId,
-        ancestors: &crate::elements::AncestorChain,
-        placement_id: &InstanceId,
-        panel_path: &PanelPath,
-        declaring_panel: &PanelPath,
-        layer: String,
-        request: &TextRequestContext<'_, '_>,
-        operation: &OperationContext,
-        scope: &FitScope,
-        owner_address: &crate::layout::ComponentAddress,
-        round: &mut FeedbackRound,
-        automatic_height: bool,
-    ) -> Result<FitOutcome<Self>> {
-        round.observe_box(cell)?;
-        Self::select_inner(
-            0,
-            source,
-            intrinsic,
-            cell,
-            root_size,
-            root_id,
-            ancestors,
-            placement_id,
-            panel_path,
-            declaring_panel,
-            layer,
-            request,
-            operation,
-            scope,
-            owner_address,
-            None,
-            automatic_height,
-            false,
-            true,
-        )
-    }
-
+impl ElementPanelPlan {
     #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "one local element selection keeps allocation, clipping, picking and strict ink validation explicit"
     )]
-    fn select_inner(
+    pub(super) fn select(
         anchor: usize,
         source: &ElementPanelSource,
         intrinsic: &ElementPanelIntrinsics,
         cell: PixelRect,
         root_size: (f64, f64),
-        root_id: &InstanceId,
-        ancestors: &crate::elements::AncestorChain,
-        placement_id: &InstanceId,
-        panel_path: &PanelPath,
-        declaring_panel: &PanelPath,
-        layer: String,
+        mount: LocalMount<'_>,
         request: &TextRequestContext<'_, '_>,
         operation: &OperationContext,
         scope: &FitScope,
         owner_address: &crate::layout::ComponentAddress,
         selected: Option<ComponentPlan>,
         automatic_height: bool,
-        reset_authored: bool,
+        round: Option<&mut FeedbackRound>,
         strict_ink: bool,
     ) -> Result<FitOutcome<Self>> {
+        let LocalMount {
+            scope: pick_ref,
+            layer,
+        } = mount;
+        let panel_path = pick_ref.active_panel;
+        // Only a direct Canvas allocation revisits the entire panel. Plot
+        // components share their host with scientific and sibling captures.
+        let reset_authored = round.is_some() && matches!(source.mount, ElementMount::Panel);
+        if let Some(round) = round {
+            round.observe_box(cell)?;
+        }
         if reset_authored {
             if let Ok(mut guard) = operation.drawn_collector.lock() {
                 guard.reset_panel_authored(panel_path);
@@ -2055,14 +2012,6 @@ impl ElementPanelPlan {
                 }
             }
         }
-        let pick_ref = ElementScope {
-            root: root_id,
-            ancestors,
-            placement: placement_id,
-            declaring_panel,
-            active_panel: panel_path,
-        };
-
         if let ElementPanelIntrinsics::Responsive(panel) = intrinsic {
             let cell_scope = FitScope::new(owner_address, scope.ordinal);
             let plan = if let Some(plan) = selected {
@@ -2158,7 +2107,7 @@ impl ElementPanelPlan {
             ));
         };
         let Some(bounds) = bounds_opt else {
-            capture_empty_local_text(
+            capture_empty_local_tree(
                 source.mount.clone(),
                 &source.layer,
                 pick_ref,

@@ -1038,7 +1038,7 @@ fn resolve_plot_reference<'a>(
 
 impl<K: crate::kind::Marker> Plot<K> {
     /// Discover declaration roots or direct children without rendering (`02`).
-    /// Scientific layers precede directly attached Element rails in component order.
+    /// Scientific layers precede local Element rails and floats in component order.
     #[allow(
         clippy::needless_pass_by_value,
         reason = "stable public builder query signature accepts ElementQuery by value"

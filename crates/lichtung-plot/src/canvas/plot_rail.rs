@@ -691,11 +691,8 @@ pub(crate) fn select_plot_rail(
     area: PixelRect,
     host: &crate::spec::PlotRenderResult,
     root_size: (f64, f64),
-    root_id: &crate::data::InstanceId,
-    ancestors: &crate::elements::AncestorChain,
-    placement_id: &crate::data::InstanceId,
+    owner: &crate::elements::OccurrenceIdentity,
     panel_path: &PanelPath,
-    declaring_panel: &PanelPath,
     layer: String,
     request: &TextRequestContext<'_, '_>,
     operation: &OperationContext,
@@ -727,23 +724,21 @@ pub(crate) fn select_plot_rail(
             let intrinsic = prepared
                 .get()
                 .expect("Plot rail intrinsics are finalized before layout");
-            let plan = ElementPanelPlan::select_rail(
+            let plan = ElementPanelPlan::select(
+                0,
                 source.as_ref(),
                 intrinsic,
                 cell,
                 root_size,
-                root_id,
-                ancestors,
-                placement_id,
-                panel_path,
-                declaring_panel,
-                layer,
+                super::element_panel::LocalMount::plot(owner, panel_path, layer),
                 request,
                 operation,
                 scope,
                 owner_address,
-                round,
+                None,
                 automatic_height,
+                Some(round),
+                true,
             )?;
             Ok(match plan {
                 FitOutcome::Measured(plan) => FitOutcome::Measured(PlotRailPlan::Element(plan)),

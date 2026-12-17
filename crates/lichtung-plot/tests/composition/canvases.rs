@@ -365,10 +365,14 @@ fn standalone_local_evenodd_fill_uses_actual_ink_for_sizing_and_fragments(
         .clone()
         .extend_path(&repeated)
         .fill_rule(FillRule::EvenOdd);
-    let empty = Canvas::grid(1, 1)?
-        .theme(theme)
-        .panel(0, 0, Element::path(duplicate).fill_paint(red).no_stroke())?
-        .render_for_picking()?;
+    let empty = Canvas::grid(1, 1)?.theme(theme).panel(
+        0,
+        0,
+        Element::path(duplicate).fill_paint(red).no_stroke(),
+    )?;
+    let mark = empty.element_ref(lichtung_plot::elements::ElementQuery::root())?;
+    let empty = empty.render_for_picking()?;
+    assert!(empty.output().drawn_element(&mark)?.is_empty());
     let empty_report = empty.output().layout_report()?;
     let empty_panel = &empty_report.nodes()[0].children()[0].children()[0];
     assert_eq!(empty_panel.ink(), InkExtent::Empty);
@@ -1132,9 +1136,10 @@ fn plot_component_rail_preserves_authored_element_identity() -> lichtung_plot::R
 }
 
 #[test]
-fn plot_rail_members_follow_the_inset_mount_through_ancestor_replacement(
+fn plot_component_members_follow_the_inset_mount_through_ancestor_replacement(
 ) -> lichtung_plot::Result<()> {
     use lichtung_plot::{
+        composition::{ObjectFit, Placement},
         elements::{ElementAttachment, ElementQuery, ElementRole},
         layout::{BadgeLayout, LayoutRect},
     };
@@ -1146,6 +1151,7 @@ fn plot_rail_members_follow_the_inset_mount_through_ancestor_replacement(
     let inset = rail_plot()
         .component_with(&badge, ComponentOptions::side(AxisSide::Right))?
         .component_with(Text::new("caption"), ComponentOptions::side(AxisSide::Left))?
+        .component(Placement::boxed(&badge, (20., 24., 142., 58.))?.fit(ObjectFit::Fill))?
         .component_with(&badge, ComponentOptions::side(AxisSide::Top))?;
     let host = rail_plot().inset(inset, LayoutRect::fraction(0.08, 0.08, 0.86, 0.86)?)?;
     let child = Canvas::grid(1, 1)?.panel(0, 0, host)?;
@@ -1159,10 +1165,11 @@ fn plot_rail_members_follow_the_inset_mount_through_ancestor_replacement(
     for column in 0..2 {
         let path = PanelPath::from((0, column)).panel(0, 0).inset(0);
         let roots = page.elements(ElementQuery::root().panel(path.clone()))?;
-        assert_eq!(roots.len(), 3);
+        assert_eq!(roots.len(), 4);
         assert_ne!(roots[1], roots[2]);
-        for (group, order) in [(&roots[1], 0), (&roots[2], 2)] {
+        for (group, order) in [(&roots[1], 0), (&roots[2], 2), (&roots[3], 3)] {
             assert_eq!(page.element_info(group)?.order(), order);
+            assert!(page.read_element(group)?.get_element().is_some());
             let text = page.element_ref(ElementQuery::children(group).name("reading"))?;
             assert_eq!(text.panel(), &path);
             let info = page.element_info(&text)?;
@@ -1182,11 +1189,14 @@ fn plot_rail_members_follow_the_inset_mount_through_ancestor_replacement(
                 assert_eq!(replaced.element_info(r).is_ok(), column == 1);
                 assert_eq!(output.drawn_element(r).is_ok(), column == 1);
             }
-            assert!(frame
+            let ink = frame
                 .output()
                 .text_metrics(&text)?
                 .visible_bounds()
-                .is_some());
+                .unwrap();
+            let outline = frame.output().text_outline(&text)?.bounds().unwrap();
+            assert!((outline.0 - ink.left()).abs() < 0.01);
+            assert!((frame.output().drawn_element(&text)?.width() - ink.width()).abs() < 0.01);
             assert_eq!(output.text_metrics(&text).is_ok(), column == 1);
         }
     }

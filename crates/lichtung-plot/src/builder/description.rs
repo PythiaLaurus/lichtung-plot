@@ -1307,6 +1307,15 @@ pub(crate) struct PlotGuideComponent {
 }
 
 impl SharedPayload {
+    pub(super) fn index_component(&mut self, root: &crate::Element) -> crate::Result<()> {
+        self.element_component_orders.try_reserve(1).map_err(|e| {
+            crate::Error::Render(format!("Plot Element component index allocation: {e}").into())
+        })?;
+        self.element_component_orders
+            .insert(root.id.clone(), self.component_order.len());
+        Ok(())
+    }
+
     fn component_ref(&self, index: usize) -> Option<PlotComponentRef<'_>> {
         let order = *self.component_order.get(index)?;
         match order {
@@ -2618,16 +2627,28 @@ impl PlotDescription {
         &self.payload.element_components
     }
 
+    pub(crate) fn component_source(
+        &self,
+        entry: ComponentOrder,
+    ) -> Option<&crate::canvas::element_panel::ElementPanelSource> {
+        match entry {
+            ComponentOrder::Element(index) => {
+                Some(&self.element_components_spec().get(index)?.source)
+            }
+            ComponentOrder::Placement(index) => {
+                self.floating_components_spec().get(index)?.local_source()
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn element_component(
         &self,
         root: &crate::data::InstanceId,
-    ) -> Option<(usize, &PlotElementComponent)> {
+    ) -> Option<(usize, &crate::canvas::element_panel::ElementPanelSource)> {
         let &order = self.payload.element_component_orders.get(root)?;
-        let &ComponentOrder::Element(index) = self.component_order_spec().get(order)? else {
-            return None;
-        };
-        let component = self.element_components_spec().get(index)?;
-        (&component.declaration().id == root).then_some((order, component))
+        let source = self.component_source(*self.component_order_spec().get(order)?)?;
+        (&source.root().id == root).then_some((order, source))
     }
 
     pub(crate) fn floating_components_spec(&self) -> &[crate::composition::Placement] {
