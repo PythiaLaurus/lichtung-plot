@@ -1,7 +1,7 @@
 //! Typed supplemental geometry for numeric charts.
 
 mod points;
-pub(crate) use points::PointRoute;
+pub(crate) use points::{PointRoute, SupplementalLayer};
 
 use crate::Error;
 

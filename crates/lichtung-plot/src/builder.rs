@@ -996,8 +996,7 @@ impl<K: crate::kind::Marker> Plot<K> {
                 ..
             }) = content
             {
-                snapshot.layer.validate_route(&self)?;
-                let layer = snapshot.attach(&mut self.description);
+                let layer = snapshot.attach(&mut self.description)?;
                 self.description.push_point_layer(layer);
                 return Ok(self);
             }
@@ -1007,12 +1006,11 @@ impl<K: crate::kind::Marker> Plot<K> {
             PlotKind::Bar | PlotKind::HorizontalBar
         ) {
             if let crate::elements::ElementSnapshot::Layer(crate::elements::Layer {
-                declaration: crate::elements::LayerDeclaration::BarPoints(mut layer),
+                declaration: crate::elements::LayerDeclaration::BarPoints(snapshot),
                 ..
             }) = content
             {
-                layer.validate_route(&self)?;
-                layer.identity = crate::data::InstanceId::new();
+                let layer = snapshot.attach(&mut self.description)?;
                 self.description.push_bar_point_layer(layer);
                 return Ok(self);
             }

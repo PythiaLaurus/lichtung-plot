@@ -4,6 +4,7 @@ use crate::builder::PlotDescription;
 use crate::coordinates::scale::{split_segment_by_breaks, PiecewiseBreakMap, SegmentPiece};
 use crate::coordinates::AxisScale;
 use crate::elements::{GuideGeometry, GuideSpec, InfiniteLineSpec, LineSpace};
+use crate::layers::SupplementalLayer;
 use crate::layout::{FacetCell, Projection};
 use crate::numeric::binary::SegmentParameter;
 use crate::render::backend::{FillStyle, LineStyle, Point2D};
@@ -18,10 +19,10 @@ impl PlotDescription {
 
     pub(crate) fn validate_supplemental_configuration(&self, kind: PlotKind) -> Result<(), Error> {
         for layer in self.point_layers() {
-            layer.route.validate(self, layer.x_values().len())?;
+            layer.check_route(self)?;
         }
         for layer in self.bar_point_layers() {
-            layer.route.validate(self, layer.values().len())?;
+            layer.check_route(self)?;
         }
         let [numeric_x, numeric_y] = numeric_axes(self, kind);
         if self.explicit_x_ticks().is_some() && !numeric_x {

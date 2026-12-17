@@ -181,8 +181,22 @@ impl PointRoute {
     }
 }
 
+pub(crate) trait SupplementalLayer {
+    fn identity_mut(&mut self) -> &mut crate::data::InstanceId;
+    fn check_route(&self, host: &PlotDescription) -> Result<()>;
+}
+
 macro_rules! point_routes {
     ($layer:ty, $values:ident) => {
+        impl SupplementalLayer for $layer {
+            fn identity_mut(&mut self) -> &mut crate::data::InstanceId {
+                &mut self.identity
+            }
+            fn check_route(&self, host: &PlotDescription) -> Result<()> {
+                self.route.validate(host, self.$values().len())
+            }
+        }
+
         impl $layer {
             /// Place the whole independent layer on one original facet cell.
             #[must_use]
@@ -210,8 +224,7 @@ macro_rules! point_routes {
                 &self,
                 host: &crate::Plot<K>,
             ) -> Result<()> {
-                self.route
-                    .validate(host.description(), self.$values().len())
+                self.check_route(host.description())
             }
 
             /// Explicit whole-layer destination, if any.

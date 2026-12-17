@@ -683,20 +683,42 @@ pub struct Layer {
 
 /// An independent point layer closes over its own edits, not over its host.
 #[derive(Clone)]
-pub(crate) struct PointLayerSnapshot {
-    pub(crate) layer: super::PointLayer,
-    pub(crate) overrides: Vec<(super::model::OverrideKey, super::model::LocalEditRecord)>,
+pub(crate) struct PointLayerSnapshot<T> {
+    pub(crate) layer: T,
+    overrides: Vec<(super::model::OverrideKey, super::model::LocalEditRecord)>,
 }
 
-impl PointLayerSnapshot {
-    pub(crate) fn attach(mut self, host: &mut PlotDescription) -> super::PointLayer {
-        self.layer.identity = InstanceId::new();
+impl<T: crate::layers::SupplementalLayer> PointLayerSnapshot<T> {
+    pub(crate) fn capture(mut layer: T, source: &PlotDescription) -> Result<Self> {
+        let id = layer.identity_mut();
+        let overrides = crate::data::source::collect_source(
+            source
+                .payload
+                .element_overrides
+                .iter()
+                .filter(|(key, _)| &key.instance == id)
+                .map(|(key, record)| Ok((key.clone(), record.clone()))),
+        )?;
+        Ok(Self { layer, overrides })
+    }
+
+    pub(crate) fn shared(&self) -> Option<&super::model::LocalEditRecord> {
+        self.overrides
+            .iter()
+            .find(|(key, _)| key.occurrence.is_none() && key.selection.is_none())
+            .map(|(_, rec)| rec)
+    }
+
+    pub(crate) fn attach(mut self, host: &mut PlotDescription) -> Result<T> {
+        self.layer.check_route(host)?;
+        let id = self.layer.identity_mut();
+        *id = InstanceId::new();
         let map = &mut host.payload_mut().element_overrides;
         for (mut key, record) in self.overrides {
-            key.instance = self.layer.identity.clone();
+            key.instance = id.clone();
             map.insert(key, record);
         }
-        self.layer
+        Ok(self.layer)
     }
 }
 
@@ -704,8 +726,8 @@ impl PointLayerSnapshot {
 pub(crate) enum LayerDeclaration {
     // An attached primary snapshot can have a name independent of the source Plot.
     Primary(PlotDescription, Option<String>),
-    Points(PointLayerSnapshot),
-    BarPoints(crate::elements::BarPointLayer),
+    Points(PointLayerSnapshot<super::PointLayer>),
+    BarPoints(PointLayerSnapshot<super::BarPointLayer>),
     Authored(Box<super::AuthoredLayer>),
 }
 
@@ -1207,7 +1229,7 @@ impl Layer {
     pub fn get_point_target(&self) -> Option<&super::ViewTarget> {
         match &self.declaration {
             LayerDeclaration::Points(snapshot) => snapshot.layer.get_target(),
-            LayerDeclaration::BarPoints(layer) => layer.get_target(),
+            LayerDeclaration::BarPoints(snapshot) => snapshot.layer.get_target(),
             _ => None,
         }
     }
@@ -1216,7 +1238,7 @@ impl Layer {
     pub fn get_point_split(&self) -> Option<&crate::layout::FacetBinding> {
         match &self.declaration {
             LayerDeclaration::Points(snapshot) => snapshot.layer.get_split(),
-            LayerDeclaration::BarPoints(layer) => layer.get_split(),
+            LayerDeclaration::BarPoints(snapshot) => snapshot.layer.get_split(),
             _ => None,
         }
     }
@@ -1253,8 +1275,8 @@ impl Layer {
             LayerDeclaration::Points(snapshot) => {
                 crate::builder::data_access::point_layer_data(&snapshot.layer, &owner)
             }
-            LayerDeclaration::BarPoints(layer) => {
-                crate::builder::data_access::bar_point_layer_data(layer, &owner)
+            LayerDeclaration::BarPoints(snapshot) => {
+                crate::builder::data_access::bar_point_layer_data(&snapshot.layer, &owner)
             }
             LayerDeclaration::Authored(layer) => super::ops::authored_layer_data(layer, &owner),
         }

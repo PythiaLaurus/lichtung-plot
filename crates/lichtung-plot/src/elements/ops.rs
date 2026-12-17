@@ -2769,13 +2769,11 @@ pub(crate) fn layer_properties(layer: &Layer) -> ElementProperties {
             primary_root_properties(desc, layer.reference.placement_id())
         }
         LayerDeclaration::Points(snapshot) => {
-            let shared = snapshot
-                .overrides
-                .iter()
-                .find(|(key, _)| key.selection.is_none() && key.occurrence.is_none());
-            point_layer_properties(&snapshot.layer, shared.map(|(_, rec)| rec))
+            point_layer_properties(&snapshot.layer, snapshot.shared())
         }
-        LayerDeclaration::BarPoints(bpl) => bar_point_layer_properties(bpl, None),
+        LayerDeclaration::BarPoints(snapshot) => {
+            bar_point_layer_properties(&snapshot.layer, snapshot.shared())
+        }
         LayerDeclaration::Authored(al) => authored_root_properties(al, None),
     }
 }
@@ -3152,16 +3150,11 @@ pub(crate) fn element_info(
             vec_index, order, ..
         } => {
             let layer = &desc.payload.point_layers[*vec_index];
-            let vis = desc
-                .payload
-                .element_overrides
-                .get(&OverrideKey {
-                    instance: layer.identity.clone(),
-                    occurrence: None,
-                    selection: None,
-                })
-                .and_then(|r| r.visible)
-                .unwrap_or(true);
+            let vis = super::primary_emit::resolve_aux_layer_visible(
+                desc,
+                &layer.identity,
+                occurrence.as_ref(),
+            );
             let roles = crate::builder::data_access::point_layer_data(layer, &decl_ref)
                 .into_iter()
                 .map(|v| v.info().clone())
@@ -3187,16 +3180,11 @@ pub(crate) fn element_info(
         } => {
             let layer = &desc.payload.bar_point_layers[*vec_index];
             let (dims, keys) = collect_group_keys(None, None, layer.series_values());
-            let vis = desc
-                .payload
-                .element_overrides
-                .get(&OverrideKey {
-                    instance: layer.identity.clone(),
-                    occurrence: None,
-                    selection: None,
-                })
-                .and_then(|r| r.visible)
-                .unwrap_or(true);
+            let vis = super::primary_emit::resolve_aux_layer_visible(
+                desc,
+                &layer.identity,
+                occurrence.as_ref(),
+            );
             let roles = crate::builder::data_access::bar_point_layer_data(layer, &decl_ref)
                 .into_iter()
                 .map(|v| v.info().clone())
@@ -4233,22 +4221,18 @@ pub(crate) fn read_element(
                 }
             }
             Ok(ElementSnapshot::Layer(Layer {
-                declaration: LayerDeclaration::Points(super::reference::PointLayerSnapshot {
-                    overrides: crate::data::source::collect_source(
-                        desc.payload
-                            .element_overrides
-                            .iter()
-                            .filter(|(key, _)| key.instance == pl.identity)
-                            .map(|(key, record)| Ok((key.clone(), record.clone()))),
-                    )?,
-                    layer: pl,
-                }),
+                declaration: LayerDeclaration::Points(
+                    super::reference::PointLayerSnapshot::capture(pl, desc)?,
+                ),
                 reference: canonical,
             }))
         }
         ResolvedTarget::BarPointLayer { vec_index, .. } => Ok(ElementSnapshot::Layer(Layer {
             declaration: LayerDeclaration::BarPoints(
-                desc.payload.bar_point_layers[vec_index].clone(),
+                super::reference::PointLayerSnapshot::capture(
+                    desc.payload.bar_point_layers[vec_index].clone(),
+                    desc,
+                )?,
             ),
             reference: canonical,
         })),
@@ -6754,7 +6738,7 @@ pub(crate) fn replace_element(
             };
             dead_ids.insert(staged.payload.point_layers[vec_index].identity.clone());
             if let LayerDeclaration::Points(snapshot) = new_layer.declaration {
-                let pl = snapshot.attach(&mut staged);
+                let pl = snapshot.attach(&mut staged)?;
                 let new_id = pl.identity.clone();
                 staged.payload_mut().point_layers[vec_index] = pl;
                 ElementRef::layer(
@@ -6806,8 +6790,8 @@ pub(crate) fn replace_element(
             };
             dead_ids.insert(staged.payload.bar_point_layers[vec_index].identity.clone());
             match new_layer.declaration {
-                LayerDeclaration::BarPoints(mut bpl) => {
-                    bpl.identity = InstanceId::new();
+                LayerDeclaration::BarPoints(snapshot) => {
+                    let bpl = snapshot.attach(&mut staged)?;
                     let new_id = bpl.identity.clone();
                     staged.payload_mut().bar_point_layers[vec_index] = bpl;
                     ElementRef::layer(

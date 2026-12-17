@@ -426,4 +426,54 @@ mod tests {
         assert!(slot1_high.top() + slot1_high.height() < slot1_low.top());
         Ok(())
     }
+
+    #[test]
+    fn reattached_bar_points_keep_panel_visibility_and_recheck_crossed_cells() -> Result<()> {
+        use crate::{
+            elements::{ElementEdit, ElementQuery},
+            layout::{FacetScales, FacetSpec, PanelPath},
+        };
+        let sites = CategoryValues::new("site", ["N", "S"])?;
+        let make = |cols| -> Result<_> {
+            Ok(Plot::bar(
+                CategoryValues::new("category", ["a", "b"])?,
+                BarInput::estimates(NumericValues::new("mean", [4., 8.])),
+            )
+            .facet(
+                FacetSpec::grid(sites.clone(), CategoryValues::new("arm", cols)?)?
+                    .scales(FacetScales::Free),
+            )
+            .size(940, 700))
+        };
+        let host = make(["left", "right"])?;
+        let plot = host.clone().point_layer(
+            BarPointLayer::new(
+                CategoryValues::new("category", ["b", "a"])?,
+                NumericValues::new("reading", [7., 3.]),
+            )
+            .split((
+                CategoryValues::new("site", ["S", "N"])?,
+                CategoryValues::new("arm", ["right", "left"])?,
+            )),
+        );
+        let slot = LayerSlot::Added(0);
+        let n = plot.element_ref(
+            ElementQuery::root()
+                .slot(slot)
+                .panel(PanelPath::root().facet(("N", "left"))),
+        )?;
+        let hidden = plot.edit_elements([n.clone()], [ElementEdit::visible(false)])?;
+        let snapshot = hidden.read_element(&n)?;
+        // Same individual keys, neither original intersection.
+        assert!(make(["right", "left"])?.add(snapshot.clone()).is_err());
+        let frame = host.add(snapshot)?.render_for_picking()?;
+        let mut marks = frame
+            .elements()
+            .iter()
+            .filter(|m| m.layer_slot() == Some(slot));
+        let only = marks.next().unwrap();
+        assert_eq!(only.panel(), &PanelPath::root().facet(("S", "right")));
+        assert!(marks.next().is_none());
+        Ok(())
+    }
 }
