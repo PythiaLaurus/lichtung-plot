@@ -233,6 +233,29 @@ comp = compose(out, [
 comp.svg("plate")
 ```
 
+同一个点在图中出现多次时，把图本身作为基图，调用 `render_for_picking()`，
+就能分辨点中了哪一份。用 `frame.output` 保存所查询的同一张图版。这里把原行
+904 的点另放一份在左上角：
+
+```python
+from lichtung_plot import scatter
+from lichtung_plot.composition import CompositionPlan, Placement
+
+chart = scatter(x=[1., 2., 3.], y=[1., 2., 3.]).source_rows([17, 904, 23])
+point = chart.element_ref().row_id(904)
+plan = CompositionPlan(chart, [Placement(point, box=(8., 8., 24., 24.))])
+frame = plan.render_for_picking()
+original = frame.hit_test(*frame.project(2., 2.))[0]
+copy = frame.hit_test(20., 20.)[0]
+assert original.source_rows == copy.source_rows == (904,)
+assert original.placement_index is None and copy.placement_index == 0
+```
+
+基图的放置编号为 `None`。新增项按声明顺序从零开始编号，跨 `then` 步骤连续计数，
+即使插到先前某项的背后也不改编号。命中顺序取决于实际可见的画序。整张冻结输出
+能遮住下层的点，但不提供原行身份。要保留某个点的身份，请放置它的引用或已捕获的
+`DrawnElement`。Rust 使用 `plan.render_for_picking()?` 和 `hit.placement_index()`。
+
 `Text` 和 `TextPanel` 也可直接放置，无需内部包装 Canvas。
 `Text` 只使用正文角色，`TextPanel` 保留标题和正文两部分。
 独立的单段文字只保留 TextPanel 自身正文内边距（body padding），不借用 Canvas
