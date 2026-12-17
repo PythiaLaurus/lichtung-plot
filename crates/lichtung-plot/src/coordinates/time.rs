@@ -2198,14 +2198,37 @@ impl PreparedTemporalAxis {
         bounds: (i128, i128),
         axis: &str,
     ) -> Result<Vec<crate::layout::DisplayTick>> {
+        let mut projected = Vec::new();
+        crate::data::source::reserve_source(&mut projected, ticks.len())?;
+        self.visit_exact_ticks(ticks, bounds, axis, |position, label| {
+            projected.push(crate::layout::DisplayTick::new(position, label.try_copy()?));
+            Ok(())
+        })?;
+        Ok(projected)
+    }
+
+    pub(crate) fn check_exact_ticks(
+        &self,
+        ticks: &[TemporalExactTick],
+        bounds: (i128, i128),
+        axis: &str,
+    ) -> Result<()> {
+        self.visit_exact_ticks(ticks, bounds, axis, |_, _| Ok(()))
+    }
+
+    fn visit_exact_ticks(
+        &self,
+        ticks: &[TemporalExactTick],
+        bounds: (i128, i128),
+        axis: &str,
+        mut visit: impl FnMut(f64, &crate::Text) -> Result<()>,
+    ) -> Result<()> {
         if ticks.is_empty() {
             return Err(Error::Data(
                 format!("{axis} exact ticks must not be empty").into(),
             ));
         }
         let mut previous: Option<i128> = None;
-        let mut projected = Vec::new();
-        crate::data::source::reserve_source(&mut projected, ticks.len())?;
         for (index, tick) in ticks.iter().enumerate() {
             crate::operation::check()?;
             let actual_kind = tick.position.temporal_kind();
@@ -2240,13 +2263,9 @@ impl PreparedTemporalAxis {
             previous = Some(raw);
             tick.label
                 .validate_content(&format!("{axis} tick label {index}"))?;
-            let label = tick.label.try_copy()?;
-            projected.push(crate::layout::DisplayTick::new(
-                self.to_display(raw)?,
-                label,
-            ));
+            visit(self.to_display(raw)?, &tick.label)?;
         }
-        Ok(projected)
+        Ok(())
     }
 
     pub(crate) const fn kind(&self) -> TemporalKind {

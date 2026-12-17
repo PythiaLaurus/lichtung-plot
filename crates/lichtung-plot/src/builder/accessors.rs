@@ -1460,13 +1460,6 @@ impl PlotDescription {
             .copied()
     }
 
-    pub(crate) fn shared_secondary_range(
-        &self,
-        axis: &crate::coordinates::AxisRef,
-    ) -> Option<((f64, f64), Option<f64>)> {
-        self.payload.shared_secondary_ranges.get(axis).copied()
-    }
-
     pub(crate) fn effective_scale_domain(
         &self,
         reference: &crate::scales::ScaleRef,

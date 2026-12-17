@@ -786,6 +786,39 @@ fn shared_y_ticks_use_raw_positions_in_the_group_window() -> crate::Result<()> {
 }
 
 #[test]
+fn secondary_time_ticks_can_take_their_only_window_from_another_panel() -> crate::Result<()> {
+    use crate::coordinates::{AxisOptions, AxisSide, MajorTicks, SecondaryAxis};
+    use crate::data::Timestamp;
+    let at = |ns: i128| Timestamp::from_unix_ns(1_844_993_112_999_999_993 + ns);
+    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let plot = |options| {
+        scatter().secondary_axis(SecondaryAxis::independent(AxisSide::Top).options(options)?)
+    };
+    let limits = AxisOptions::new().axis_limits(at(0)?.into(), at(13)?.into())?;
+    let ticks =
+        AxisOptions::new().major(MajorTicks::exact([(at(2)?, crate::Text::new("early"))]))?;
+    let out = Canvas::grid(2, 1)?
+        .size(900, 600)
+        .panel(0, 0, plot(ticks)?)?
+        .panel(1, 0, plot(limits)?)?
+        .range_group_with(
+            top.clone(),
+            crate::scales::RangeShare::Ticks,
+            [(0, 0), (1, 0)],
+        )?
+        .render()?;
+    let path = PanelPath::from((1, 0));
+    let area = out.layout_report()?.rect(&RectRef::plot_area(&path))?;
+    let ink = out
+        .text_metrics_in(&path, TextTarget::tick_label(top, 0))?
+        .page_logical_bounds()
+        .unwrap();
+    assert!(
+        ((ink.left() + ink.width() / 2. - area.left()) / area.width() - 2. / 13.).abs() < 0.002
+    );
+    Ok(())
+}
+#[test]
 fn conflicting_shared_formats_reject_before_callbacks() -> crate::Result<()> {
     use crate::coordinates::AxisRef;
     let calls = Arc::new(AtomicUsize::new(0));

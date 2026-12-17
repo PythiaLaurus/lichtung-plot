@@ -1300,6 +1300,26 @@ impl SecondaryAxis {
         &mut self.options
     }
 
+    pub(crate) fn validate_numeric_ticks(&self, range: (f64, f64), context: &str) -> Result<()> {
+        if let Some(ticks) = &self.options.exact_ticks {
+            validate_exact_numeric_ticks(ticks, range, context)?;
+            if let SecondaryAxisKind::Converted(transform) = self.kind() {
+                for tick in ticks {
+                    transform.validate_inverse_points(&[tick.position])?;
+                }
+            }
+        }
+        if let Some(ticks) = &self.options.inherited_ticks {
+            crate::layout::Axis::validate_ticks(ticks, range, context)?;
+            if let SecondaryAxisKind::Converted(transform) = self.kind() {
+                for tick in ticks {
+                    transform.validate_inverse_points(&[tick.position])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Validate internal consistency of this secondary axis declaration.
     pub fn validate(&self) -> Result<()> {
         match &self.kind {

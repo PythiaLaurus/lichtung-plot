@@ -1598,22 +1598,6 @@ pub(crate) fn validate_secondary_axes_compatible(
                         .into(),
                 ));
             }
-            check_optional_unit_compat(
-                oa.result_unit.as_deref(),
-                ob.result_unit.as_deref(),
-                "canvas secondary range group",
-            )?;
-            if let (Some(wa), Some(wb)) = (oa.window, ob.window) {
-                if !pair_numeric_eq(wa, wb) {
-                    return Err(Error::Data(
-                        format!(
-                            "canvas secondary range group declares conflicting explicit windows ({}, {}) and ({}, {})",
-                            wa.0, wa.1, wb.0, wb.1
-                        )
-                        .into(),
-                    ));
-                }
-            }
             if share_ticks {
                 validate_secondary_options_ticks(oa, ob)?;
             }
@@ -1628,11 +1612,6 @@ pub(crate) fn validate_secondary_axes_compatible(
             }
             let oa = a.get_options();
             let ob = b.get_options();
-            check_optional_unit_compat(
-                oa.result_unit.as_deref(),
-                ob.result_unit.as_deref(),
-                "canvas secondary range group",
-            )?;
             if share_ticks {
                 validate_secondary_options_ticks(oa, ob)?;
             }

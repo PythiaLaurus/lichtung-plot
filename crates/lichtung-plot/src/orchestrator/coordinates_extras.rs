@@ -2317,9 +2317,7 @@ fn emit_secondary_axis(
         .contains(&(sec.side(), axis_index));
     let capture_picking = capture && binding.operation.pick_collector.is_some();
     let shared_entry = shared_secondary.get(&sec_axis_ref);
-    let shared_sec = shared_entry
-        .map(|entry| (entry.range, entry.tick_span))
-        .or_else(|| source.shared_secondary_range(&sec_axis_ref));
+    let shared_sec = shared_entry.map(|entry| (entry.range, entry.tick_span));
     let shared_group = shared_entry.and_then(|entry| entry.tick_group.as_ref());
     let merged_opts = shared_group.map(|group| group.policy.apply_to_secondary(opts));
     let opts = merged_opts.as_ref().unwrap_or(opts);
@@ -2413,20 +2411,8 @@ fn emit_secondary_axis(
     });
 
     let ctx_name = format!("secondary axis {:?}[{axis_index}]", sec.side());
-    if let Some(exact) = &opts.exact_ticks {
-        crate::coordinates::secondary::validate_exact_numeric_ticks(exact, sec_range, &ctx_name)?;
-        if let SecondaryAxisKind::Converted(transform) = sec.kind() {
-            let vals: Vec<f64> = exact.iter().map(|t| t.position).collect();
-            transform.validate_inverse_points(&vals)?;
-        }
-    }
-
-    if let Some(ticks) = &opts.inherited_ticks {
-        crate::layout::Axis::validate_ticks(ticks, sec_range, &ctx_name)?;
-        if let SecondaryAxisKind::Converted(transform) = sec.kind() {
-            let vals: Vec<f64> = ticks.iter().map(|t| t.position).collect();
-            transform.validate_inverse_points(&vals)?;
-        }
+    if shared_entry.is_none() {
+        sec.validate_numeric_ticks(sec_range, &ctx_name)?;
     }
     let temporal_axis: Option<&crate::coordinates::time::PreparedTemporalAxis> =
         if matches!(sec.kind(), SecondaryAxisKind::Independent) {

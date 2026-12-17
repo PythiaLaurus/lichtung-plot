@@ -717,9 +717,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         let mut out = std::collections::HashMap::new();
         if let PreparedComposition::Canvas(topology) = self.composition {
             let slot = self.registered.scope.id.slot;
-            let Some(ranges) = topology.secondary_ranges.get(&slot) else {
-                return Ok(out);
-            };
+            let ranges = &self.registered.shared_secondary_ranges;
             if ranges.is_empty() {
                 return Ok(out);
             }

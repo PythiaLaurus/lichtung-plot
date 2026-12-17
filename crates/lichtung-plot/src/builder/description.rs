@@ -1353,8 +1353,6 @@ pub(crate) struct SharedPayload {
     pub(crate) scale_groups: Vec<crate::scales::ScaleGroup>,
     pub(crate) shared_channel_domains:
         std::collections::HashMap<crate::scales::resolve::SharedScaleKey, (f64, f64)>,
-    pub(crate) shared_secondary_ranges:
-        std::collections::HashMap<crate::coordinates::AxisRef, ((f64, f64), Option<f64>)>,
     pub(super) facet: Option<FacetSpec>,
     pub(super) interaction_styles: Option<Vec<crate::plots::InteractionStyle>>,
     pub(super) categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
@@ -1502,7 +1500,6 @@ impl PlotDescription {
                 scale_color_formats: std::collections::HashMap::new(),
                 scale_groups: Vec::new(),
                 shared_channel_domains: std::collections::HashMap::new(),
-                shared_secondary_ranges: std::collections::HashMap::new(),
                 facet: None,
                 interaction_styles: None,
                 categorical_color_scale: None,
