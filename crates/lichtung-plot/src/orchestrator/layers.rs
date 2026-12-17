@@ -17,14 +17,11 @@ impl PlotDescription {
     }
 
     pub(crate) fn validate_supplemental_configuration(&self, kind: PlotKind) -> Result<(), Error> {
-        let non_guide_configured = self.explicit_x_ticks().is_some()
-            || self.explicit_y_ticks().is_some()
-            || !self.point_layers().is_empty()
-            || !self.bar_point_layers().is_empty();
-        if non_guide_configured && self.has_facets() {
+        if self.has_facets()
+            && (!self.point_layers().is_empty() || !self.bar_point_layers().is_empty())
+        {
             return Err(Error::Data(
-                "explicit numeric ticks and point layers are not supported with faceting in this focused phase"
-                    .into(),
+                "independent point layers require a facet assignment".into(),
             ));
         }
 

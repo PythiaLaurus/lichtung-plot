@@ -616,6 +616,11 @@ exact positions to satisfy a generated maximum. Exact labels use their axis
 TextLayout: omission keeps complete strict fit, while explicit rotation, fitting,
 overflow or visibility may adapt text without moving/removing positions or
 reformatting the supplied strings. Actual-axis semantic validation still applies.
+On a row-partitioned plot the axis declaration applies to every occupied
+facet. Validate exact positions against each panel's resolved window, including
+shared windows. A free axis whose window excludes an exact position fails
+rather than dropping the position or training on it. Tick metrics use the
+original tick index under that panel's facet path.
 Forest exact positions are supplied in raw data space and projected by the
 scientific transform; generated operands follow their locator's Data/Scale semantics.
 
