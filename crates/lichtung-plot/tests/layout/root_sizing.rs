@@ -3,7 +3,7 @@ use lichtung_plot::{
     errors::{AddressRole, DiagnosticKind},
     guides::CanvasLegendPolicy,
     kind,
-    layout::{GridGap, Insets, ReservedSlot, SizeUnit, TextPanel, TrackSize},
+    layout::{GridGap, Insets, RectRef, ReservedSlot, SizeUnit, TextPanel, TrackSize},
     output::Format,
     Canvas, CategoryValues, NumericFormat, NumericValues, Output, Plot, Text, Theme,
 };
@@ -279,6 +279,84 @@ fn fixed_track_failures_keep_header_and_nested_owners() {
         .subgrid(0, 0, child)
         .unwrap();
     assert!((parent.render().unwrap().width() - 200.0).abs() < 0.001);
+}
+
+#[test]
+fn aspect_track_uses_settled_opposite_and_rejects_content_hard_conflict(
+) -> lichtung_plot::Result<()> {
+    let base = Canvas::grid(1, 1)?
+        .theme(compact_theme())
+        .row_track(0, TrackSize::fixed(100.0)?)?
+        .column_track(0, TrackSize::aspect(0, 2.0)?)?;
+    let forward = base.clone().reserve(0, 0, (10.0, 10.0))?.render()?;
+    assert_eq!(cell_widths(&forward), vec![200.0]);
+
+    let err = base.reserve(0, 0, (250.0, 10.0))?.render().unwrap_err();
+    let DiagnosticKind::LayoutConflict { reason } = err.diagnostic().unwrap().kind() else {
+        panic!("expected layout conflict");
+    };
+    assert_eq!(
+        reason.address.segments().last().unwrap().role,
+        AddressRole::CanvasCell
+    );
+    Ok(())
+}
+
+#[test]
+fn aspect_rows_share_one_provider_in_a_natural_span() -> lichtung_plot::Result<()> {
+    let span = Canvas::grid(2, 1)?
+        .theme(compact_theme())
+        .row_track(0, TrackSize::aspect(0, 2.0)?)?
+        .row_track(1, TrackSize::aspect(0, 2.0)?)?
+        .reserve(0, 0, ReservedSlot::at_least(1.0, 100.0)?.span(2, 1)?)?;
+    let natural = span.clone().render()?;
+    assert_eq!((natural.width(), natural.height()), (100.0, 100.0));
+    span.size(110, 120).render()?;
+    Ok(())
+}
+
+#[test]
+fn aspect_span_preserves_total_height_at_the_rounding_boundary() -> lichtung_plot::Result<()> {
+    // A+B=110, so the remaining row round(A/2) must fit exactly 20.
+    let page = Canvas::grid(3, 2)?
+        .theme(compact_theme())
+        .size(110, 130)
+        .column_track(0, TrackSize::weight(5.0)?)?
+        .column_track(1, TrackSize::weight(1.0)?)?
+        .row_track(0, TrackSize::aspect(0, 1.0)?)?
+        .row_track(1, TrackSize::aspect(0, 2.0)?)?
+        .row_track(2, TrackSize::aspect(1, 1.0)?)?
+        .reserve(0, 0, ReservedSlot::at_least(110.0, 1.0)?.span(1, 2)?)?
+        .reserve(2, 1, (50.0, 50.0))?;
+    let quantum = 1.0 / 1024.0;
+    let report = page
+        .clone()
+        .reserve(1, 0, (40.0 + quantum, 20.0))?
+        .layout_report()?;
+    let middle = report.rect(&RectRef::slot(1, 0))?;
+    assert_eq!((middle.width(), middle.height()), (40.0 + quantum, 20.0));
+    assert!(page
+        .reserve(1, 0, (40.0 + 2.0 * quantum, 20.0))?
+        .layout_report()
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn overlapping_aspect_spans_can_share_the_middle_column() -> lichtung_plot::Result<()> {
+    let mut page = Canvas::grid(3, 3)?.theme(compact_theme()).size(130, 190);
+    for i in 0..3 {
+        page = page
+            .row_track(i, TrackSize::aspect(i, 1.0)?)?
+            .column_track(i, TrackSize::weight(1.0)?)?;
+    }
+    let report = page
+        .reserve(0, 0, ReservedSlot::at_least(1.0, 100.0)?.span(2, 1)?)?
+        .reserve(1, 1, ReservedSlot::at_least(1.0, 100.0)?.span(2, 1)?)?
+        .layout_report()?;
+    assert!(report.rect(&RectRef::slot(0, 0))?.height() >= 100.0);
+    assert!(report.rect(&RectRef::slot(1, 1))?.height() >= 100.0);
+    Ok(())
 }
 
 #[test]

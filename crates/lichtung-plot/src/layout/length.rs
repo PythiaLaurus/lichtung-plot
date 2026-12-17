@@ -185,8 +185,9 @@ impl Insets {
 
 /// Authored sizing policy for one grid track.
 ///
-/// Construct values with [Self::natural], [Self::fixed], [Self::weight] or
-/// [Self::minmax]; invalid payloads cannot be attached to a Canvas.
+/// Construct values with [Self::natural], [Self::fixed], [Self::weight],
+/// [Self::minmax] or [Self::aspect]; invalid payloads cannot be attached to a
+/// Canvas.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackSize {
     kind: TrackSizeKind,
@@ -197,7 +198,14 @@ pub(crate) enum TrackSizeKind {
     Natural,
     Fixed(f64),
     Weight(f64),
-    MinMax { minimum: f64, maximum: f64 },
+    MinMax {
+        minimum: f64,
+        maximum: f64,
+    },
+    Aspect {
+        opposite_index: usize,
+        width_per_height: f64,
+    },
 }
 
 fn track_pixels(value: f64, owner: &str) -> Result<f64> {
@@ -252,6 +260,31 @@ impl TrackSize {
         }
         Ok(Self {
             kind: TrackSizeKind::MinMax { minimum, maximum },
+        })
+    }
+
+    /// Exact layout aspect-ratio track derived from one opposite-axis track.
+    ///
+    /// On a column track the width is the settled height of `opposite_index`
+    /// on the row axis times `width_per_height`; on a row track the height is
+    /// the settled width of `opposite_index` on the column axis divided by
+    /// `width_per_height`. Only the single opposite track participates; gaps
+    /// and gutters are excluded. The opposite index is checked against the
+    /// Canvas shape when the declaration is attached.
+    pub fn aspect(opposite_index: usize, width_per_height: f64) -> Result<Self> {
+        if !width_per_height.is_finite() || width_per_height <= 0.0 {
+            return Err(Error::Data(
+                format!(
+                    "TrackSize::aspect requires a finite positive width_per_height; got {width_per_height}"
+                )
+                .into(),
+            ));
+        }
+        Ok(Self {
+            kind: TrackSizeKind::Aspect {
+                opposite_index,
+                width_per_height,
+            },
         })
     }
 

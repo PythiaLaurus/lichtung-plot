@@ -6,9 +6,9 @@ use crate::decorations::legend::discrete::scoped::{GuideAllocation, GuideUse};
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::{
-    allocate_cut_axis, allocate_free_axis, allocate_grid_axis, nearest_spatial_quanta,
-    normalize_local_tracks, CutAxisKind, CutRequirement, FeedbackKind, FitKind,
-    FreeAxisRequirement, GridRequirement, OriginParity, TrackSizing, TrackSpec,
+    allocate_cut_axis, allocate_free_axis, allocate_grid_axis, grid_hard_minima,
+    nearest_spatial_quanta, normalize_local_tracks, CutAxisKind, CutRequirement, FeedbackKind,
+    FitKind, FreeAxisRequirement, GridRequirement, OriginParity, TrackSizing, TrackSpec,
 };
 use crate::layout::text::placement;
 use crate::layout::{AddressRole, ComponentAddress, PixelRect, PositionComponent, TrackSizeKind};
@@ -16,6 +16,8 @@ use crate::orchestrator::registration::PlotRegistration;
 use crate::orchestrator::root::CanvasHeaderRole;
 use crate::render::backend::PlacedText;
 use crate::Error;
+
+mod joint;
 
 #[expect(
     clippy::cast_precision_loss,
@@ -55,10 +57,293 @@ fn check_cancellation(index: usize) -> Result<(), Error> {
     crate::operation::check()
 }
 
+const AXIS_COLUMNS: u8 = 0;
+const AXIS_ROWS: u8 = 1;
+
+#[derive(Clone, Copy)]
+enum AspectState {
+    Pending,
+    Visiting,
+    Resolved(i64),
+}
+
+#[derive(Clone, Copy)]
+struct AspectNode {
+    axis: u8,
+    index: usize,
+    opposite_index: usize,
+    width_per_height: f64,
+    state: AspectState,
+}
+
+struct AspectResolution {
+    nodes: Vec<AspectNode>,
+}
+
+impl AspectResolution {
+    fn column_size(&self, index: usize, owner: &str) -> Result<i64, Error> {
+        let key = (AXIS_COLUMNS, index);
+        let node = self
+            .nodes
+            .binary_search_by_key(&key, |node| (node.axis, node.index))
+            .ok()
+            .map(|position| self.nodes[position])
+            .ok_or_else(|| Error::Render(format!("{owner}: missing aspect track").into()))?;
+        match node.state {
+            AspectState::Resolved(size) => Ok(size),
+            _ => Err(Error::Data(
+                format!("{owner}: aspect track is underdetermined").into(),
+            )),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ResolvedAspects<'a> {
+    PendingRows,
+    None,
+    EarlyColumns(&'a AspectResolution),
+    FromColumns(&'a [i64]),
+}
+
+fn aspect_name(axis: u8, index: usize) -> String {
+    format!(
+        "{}_track {index}",
+        if axis == AXIS_COLUMNS {
+            "column"
+        } else {
+            "row"
+        }
+    )
+}
+
+fn aspect_overflow(axis: &str, index: usize, what: &str) -> Error {
+    Error::Data(
+        format!("Canvas {axis}_track {index} aspect {what} overflowed layout quanta").into(),
+    )
+}
+
+fn declaration_kind(
+    declarations: &super::TrackDeclarations,
+    index: usize,
+) -> Option<TrackSizeKind> {
+    let entries = declarations.entries();
+    entries
+        .binary_search_by_key(&index, |&(entry, _)| entry)
+        .ok()
+        .map(|position| entries[position].1.kind())
+}
+
+fn has_aspect_declaration(declarations: &super::TrackDeclarations) -> Result<bool, Error> {
+    for (position, &(_, size)) in declarations.entries().iter().enumerate() {
+        check_cancellation(position)?;
+        if matches!(size.kind(), TrackSizeKind::Aspect { .. }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn exact_track_quanta(kind: TrackSizeKind) -> Result<Option<i64>, Error> {
+    match kind {
+        TrackSizeKind::Fixed(css_px) => Ok(Some(nearest_spatial_quanta(css_px)?)),
+        TrackSizeKind::MinMax { minimum, maximum } => {
+            let min = nearest_spatial_quanta(minimum)?;
+            let max = nearest_spatial_quanta(maximum)?;
+            if min > max {
+                return Err(Error::Render(
+                    "Canvas aspect track has invalid minmax".into(),
+                ));
+            }
+            Ok((min == max).then_some(min))
+        }
+        _ => Ok(None),
+    }
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Canvas track quanta are bounded by exact public dimensions before ratio conversion"
+)]
+fn aspect_quanta(
+    opposite_quanta: i64,
+    width_per_height: f64,
+    column: bool,
+    axis: &str,
+    index: usize,
+) -> Result<i64, Error> {
+    if opposite_quanta < 0 {
+        return Err(Error::Render(
+            "Canvas aspect opposite track size must be nonnegative".into(),
+        ));
+    }
+    let raw = if column {
+        (opposite_quanta as f64) * width_per_height
+    } else {
+        (opposite_quanta as f64) / width_per_height
+    };
+    if !raw.is_finite() {
+        return Err(aspect_overflow(axis, index, "ratio"));
+    }
+    nearest_spatial_quanta(raw / 1024.0).map_err(|_| aspect_overflow(axis, index, "ratio"))
+}
+
+fn unwind_aspect_path(
+    nodes: &mut [AspectNode],
+    path: &[usize],
+    mut size: i64,
+) -> Result<(), Error> {
+    for &position in path.iter().rev() {
+        crate::operation::check()?;
+        let node = nodes[position];
+        let column = node.axis == AXIS_COLUMNS;
+        size = aspect_quanta(
+            size,
+            node.width_per_height,
+            column,
+            if column { "column" } else { "row" },
+            node.index,
+        )?;
+        nodes[position].state = AspectState::Resolved(size);
+    }
+    Ok(())
+}
+
+fn collect_aspect_nodes(
+    column_declarations: &super::TrackDeclarations,
+    row_declarations: &super::TrackDeclarations,
+    columns: usize,
+    rows: usize,
+) -> Result<Option<Vec<AspectNode>>, Error> {
+    let mut nodes = Vec::new();
+    for (axis, declarations, tracks, opposites) in [
+        (AXIS_COLUMNS, column_declarations, columns, rows),
+        (AXIS_ROWS, row_declarations, rows, columns),
+    ] {
+        for (position, &(index, size)) in declarations.entries().iter().enumerate() {
+            check_cancellation(position)?;
+            let TrackSizeKind::Aspect {
+                opposite_index,
+                width_per_height,
+            } = size.kind()
+            else {
+                continue;
+            };
+            if index >= tracks || opposite_index >= opposites {
+                return Err(Error::Data(
+                    "Canvas aspect track index is out of bounds".into(),
+                ));
+            }
+            fit::reserve_growth(&mut nodes, 1, "Canvas aspect track declarations")?;
+            nodes.push(AspectNode {
+                axis,
+                index,
+                opposite_index,
+                width_per_height,
+                state: AspectState::Pending,
+            });
+        }
+        if axis == AXIS_COLUMNS && nodes.is_empty() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(nodes))
+}
+
+fn resolve_early_aspects(
+    column_declarations: &super::TrackDeclarations,
+    row_declarations: &super::TrackDeclarations,
+    columns: usize,
+    rows: usize,
+) -> Result<Option<AspectResolution>, Error> {
+    let Some(mut nodes) =
+        collect_aspect_nodes(column_declarations, row_declarations, columns, rows)?
+    else {
+        return Ok(None);
+    };
+    let capacity = nodes
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| Error::Render("Canvas aspect dependency count overflowed".into()))?;
+    let mut path = Vec::new();
+    fit::reserve(&mut path, capacity, "Canvas aspect dependency path")?;
+    let starts = nodes
+        .iter()
+        .take_while(|node| node.axis == AXIS_COLUMNS)
+        .count();
+    for start in 0..starts {
+        check_cancellation(start)?;
+        if matches!(nodes[start].state, AspectState::Resolved(_)) {
+            continue;
+        }
+        path.clear();
+        let mut current = start;
+        loop {
+            crate::operation::check()?;
+            match nodes[current].state {
+                AspectState::Resolved(size) => {
+                    unwind_aspect_path(&mut nodes, &path, size)?;
+                    break;
+                }
+                AspectState::Visiting => {
+                    return Err(Error::Data("Canvas track aspect cycle detected".into()));
+                }
+                AspectState::Pending => {
+                    let node = nodes[current];
+                    nodes[current].state = AspectState::Visiting;
+                    path.push(current);
+                    let opposite_axis = if node.axis == AXIS_COLUMNS {
+                        AXIS_ROWS
+                    } else {
+                        AXIS_COLUMNS
+                    };
+                    let declarations = if opposite_axis == AXIS_COLUMNS {
+                        column_declarations
+                    } else {
+                        row_declarations
+                    };
+                    let kind = declaration_kind(declarations, node.opposite_index);
+                    if let Some(TrackSizeKind::Aspect { .. }) = kind {
+                        let key = (opposite_axis, node.opposite_index);
+                        current = nodes
+                            .binary_search_by_key(&key, |value| (value.axis, value.index))
+                            .map_err(|_| Error::Render("Canvas aspect node is missing".into()))?;
+                        continue;
+                    }
+                    let Some(size) = kind.map(exact_track_quanta).transpose()?.flatten() else {
+                        return Err(Error::Data(
+                            format!(
+                                "Canvas track aspect is underdetermined before columns: {} depends on {}",
+                                aspect_name(nodes[start].axis, nodes[start].index),
+                                aspect_name(opposite_axis, node.opposite_index)
+                            )
+                            .into(),
+                        ));
+                    };
+                    unwind_aspect_path(&mut nodes, &path, size)?;
+                    break;
+                }
+            }
+        }
+    }
+    Ok(Some(AspectResolution { nodes }))
+}
+
+fn fixed_spec(base: TrackSpec, size: i64) -> TrackSpec {
+    TrackSpec {
+        min: size,
+        preferred: size,
+        max: Some(size),
+        sizing: TrackSizing::Fixed,
+        ..base
+    }
+}
+
 fn base_track_specs(
     declarations: &super::TrackDeclarations,
     count: usize,
     owner: &str,
+    aspects: ResolvedAspects<'_>,
 ) -> Result<Vec<TrackSpec>, Error> {
     let legacy = TrackSpec {
         min: 0,
@@ -86,16 +371,7 @@ fn base_track_specs(
                 sizing: TrackSizing::Natural,
                 ..legacy
             },
-            TrackSizeKind::Fixed(css_px) => {
-                let size = nearest_spatial_quanta(css_px)?;
-                TrackSpec {
-                    min: size,
-                    preferred: size,
-                    max: Some(size),
-                    sizing: TrackSizing::Fixed,
-                    ..legacy
-                }
-            }
+            TrackSizeKind::Fixed(css_px) => fixed_spec(legacy, nearest_spatial_quanta(css_px)?),
             TrackSizeKind::Weight(weight) => TrackSpec {
                 sizing: TrackSizing::Weight,
                 weight,
@@ -116,6 +392,40 @@ fn base_track_specs(
                     sizing: TrackSizing::MinMax,
                     ..legacy
                 }
+            }
+            TrackSizeKind::Aspect {
+                opposite_index,
+                width_per_height,
+            } => {
+                let size = match aspects {
+                    ResolvedAspects::PendingRows => {
+                        specs[index].sizing = TrackSizing::Natural;
+                        continue;
+                    }
+                    ResolvedAspects::None => {
+                        return Err(Error::Data(
+                            format!(
+                                "{owner}: aspect track {index} requires a determined opposite track size"
+                            )
+                            .into(),
+                        ));
+                    }
+                    ResolvedAspects::EarlyColumns(resolution) => {
+                        resolution.column_size(index, owner)?
+                    }
+                    ResolvedAspects::FromColumns(columns) => {
+                        let opposite = columns.get(opposite_index).copied().ok_or_else(|| {
+                            Error::Data(
+                                format!(
+                                    "{owner}: aspect track {index} opposite column {opposite_index} is out of bounds"
+                                )
+                                .into(),
+                            )
+                        })?;
+                        aspect_quanta(opposite, width_per_height, false, "row", index)?
+                    }
+                };
+                fixed_spec(legacy, size)
             }
         };
         specs[index] = spec;
@@ -230,6 +540,24 @@ fn measure_row_headers(
         plans.push((plan, padding));
     }
     Ok((plans, width))
+}
+
+struct HeaderBands {
+    column_plans: Vec<(
+        crate::layout::ResolvedTextPlan,
+        f64,
+        f64,
+        crate::layout::ResolvedInsets,
+    )>,
+    row_title_plans: Vec<(
+        crate::layout::ResolvedTextPlan,
+        crate::layout::ResolvedInsets,
+    )>,
+    title_left: f64,
+    title_right: f64,
+    row_title_heights: Vec<i64>,
+    title_gutters: i128,
+    header_quanta: i64,
 }
 
 struct MinimumHeader {
@@ -410,6 +738,11 @@ fn minimum_headers(
     Ok(summary)
 }
 
+struct MinimumAxis {
+    span: f64,
+    sizes: Vec<i64>,
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "resolving one axis minimum shares ordinary track and cut-axis inputs"
@@ -426,7 +759,7 @@ fn minimum_axis_span(
     cut_requirements: &[CutRequirement<'_>],
     scope: &FitScope,
     parity: &mut OriginParity,
-) -> Result<FitOutcome<f64>, Error> {
+) -> Result<FitOutcome<MinimumAxis>, Error> {
     if !axis_cuts.is_empty() {
         let mut owned_insets = Vec::new();
         let active_insets = if let Some(insets) = insets {
@@ -450,7 +783,10 @@ fn minimum_axis_span(
                 scope,
                 parity,
             )? {
-                FitOutcome::Measured(assignment) => FitOutcome::Measured(pixels(assignment.total)),
+                FitOutcome::Measured(assignment) => FitOutcome::Measured(MinimumAxis {
+                    span: pixels(assignment.total),
+                    sizes: assignment.inner_sizes,
+                }),
                 FitOutcome::Miss(failure) => FitOutcome::Miss(failure),
             },
         );
@@ -483,7 +819,10 @@ fn minimum_axis_span(
                     + i128::from(gap)
                         * i128::try_from(count.saturating_sub(1))
                             .map_err(|_| Error::Render("Canvas minimum gap overflow".into()))?;
-                FitOutcome::Measured(pixels(checked(sum)?))
+                FitOutcome::Measured(MinimumAxis {
+                    span: pixels(checked(sum)?),
+                    sizes: assignment.sizes,
+                })
             }
             FitOutcome::Miss(failure) => FitOutcome::Miss(failure),
         },
@@ -1196,59 +1535,112 @@ pub(super) fn minimum(
         let row_origin = checked(i128::from(origin.1) + i128::from(col_header_q))?;
         let row_insets = (!header_min.row_title_insets.is_empty())
             .then_some(header_min.row_title_insets.as_slice());
-        let column_base = base_track_specs(
+        let gaps = request.canvas_gaps()?;
+        let column_gap = required(gaps.column)?;
+        let row_gap = required(gaps.row)?;
+        let column_aspects = resolve_early_aspects(
+            &root.canvas().column_tracks,
+            &root.canvas().row_tracks,
+            columns,
+            rows,
+        )?;
+        let mut column_base = base_track_specs(
             &root.canvas().column_tracks,
             columns,
             "Canvas column minimum tracks",
+            column_aspects
+                .as_ref()
+                .map_or(ResolvedAspects::None, ResolvedAspects::EarlyColumns),
         )?;
-        let row_base =
-            base_track_specs(&root.canvas().row_tracks, rows, "Canvas row minimum tracks")?;
-        let gaps = request.canvas_gaps()?;
-        for (axis, ((count, axis_cuts), (kind, origin_q, extra_q, insets, base))) in [columns, rows]
-            .into_iter()
-            .zip([cuts.0, cuts.1])
-            .zip([
-                (
-                    CutAxisKind::Columns,
-                    col_origin,
-                    row_header_q,
-                    None,
-                    column_base.as_slice(),
-                ),
-                (
-                    CutAxisKind::Rows,
-                    row_origin,
-                    col_header_q,
-                    row_insets,
-                    row_base.as_slice(),
-                ),
-            ])
-            .enumerate()
-        {
-            let gap = required([gaps.column, gaps.row][axis])?;
-            match minimum_axis_span(
-                count,
-                gap,
-                axis_cuts,
-                kind,
-                origin_q,
-                insets,
-                base,
-                &requirements[axis],
-                &cut_requirements[axis],
+        let row_floor = if cuts.0.is_empty() {
+            match joint::settle(
+                &column_base,
+                joint::Axis {
+                    requests: &requirements[0],
+                    gap: column_gap,
+                    total: None,
+                },
+                joint::Axis {
+                    requests: &requirements[1],
+                    gap: row_gap,
+                    total: None,
+                },
+                rows,
+                &root.canvas().row_tracks,
+                None,
+                &[],
+                false,
                 scope,
-                parity,
             )? {
-                FitOutcome::Measured(span) => {
-                    result[axis] = if extra_q > 0 {
-                        pixels(checked(i128::from(extra_q) + i128::from(required(span)?))?)
-                    } else {
-                        span
-                    };
-                }
-                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+                FitOutcome::Measured(value) => value.map(|solution| {
+                    joint::apply_floors(&mut column_base, &solution.columns);
+                    solution.rows
+                }),
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             }
+        } else {
+            None
+        };
+        let column_min = match minimum_axis_span(
+            columns,
+            column_gap,
+            cuts.0,
+            CutAxisKind::Columns,
+            col_origin,
+            None,
+            &column_base,
+            &requirements[0],
+            &cut_requirements[0],
+            scope,
+            parity,
+        )? {
+            FitOutcome::Measured(value) => value,
+            FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+        };
+        result[0] = if row_header_q > 0 {
+            pixels(checked(
+                i128::from(row_header_q) + i128::from(required(column_min.span)?),
+            )?)
+        } else {
+            column_min.span
+        };
+        let row_has_aspect = has_aspect_declaration(&root.canvas().row_tracks)?;
+        let mut row_base = base_track_specs(
+            &root.canvas().row_tracks,
+            rows,
+            "Canvas row minimum tracks",
+            if row_has_aspect {
+                ResolvedAspects::FromColumns(&column_min.sizes)
+            } else {
+                ResolvedAspects::None
+            },
+        )?;
+        if let Some(sizes) = row_floor {
+            joint::apply_floors(&mut row_base, &sizes);
         }
+        let row_min = match minimum_axis_span(
+            rows,
+            row_gap,
+            cuts.1,
+            CutAxisKind::Rows,
+            row_origin,
+            row_insets,
+            &row_base,
+            &requirements[1],
+            &cut_requirements[1],
+            scope,
+            parity,
+        )? {
+            FitOutcome::Measured(value) => value,
+            FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+        };
+        result[1] = if col_header_q > 0 {
+            pixels(checked(
+                i128::from(col_header_q) + i128::from(required(row_min.span)?),
+            )?)
+        } else {
+            row_min.span
+        };
     }
     if placements.has_free_panels() {
         let grid_len = placements.grid_len();
@@ -2321,14 +2713,27 @@ fn measure(
             "Canvas measured gutters leave no cell tracks",
         )));
     }
+    let column_aspects = resolve_early_aspects(
+        &root.canvas().column_tracks,
+        &root.canvas().row_tracks,
+        columns,
+        rows,
+    )?;
     let column_base = base_track_specs(
         &root.canvas().column_tracks,
         columns,
         "Canvas column tracks",
+        column_aspects
+            .as_ref()
+            .map_or(ResolvedAspects::None, ResolvedAspects::EarlyColumns),
     )?;
-    let row_base = base_track_specs(&root.canvas().row_tracks, rows, "Canvas row tracks")?;
     let column_require_full = root.canvas().column_tracks.is_empty();
-    let row_require_full = root.canvas().row_tracks.is_empty();
+    let natural_height = content.is_some_and(|value| value.natural_height);
+    let column_total = if content.is_some_and(|value| value.width.is_natural()) {
+        None
+    } else {
+        Some(checked(width)?)
+    };
     // A single ruler may already exceed the entire available track span.
     // Keep that miss at the offending declaration; joint shortages remain
     // grid conflicts.
@@ -2389,75 +2794,242 @@ fn measure(
             }
             Ok(reason)
         };
-    let (columns, x_positions, grid_width_q, x_upper_max_q) = if cuts.0.is_empty() {
-        let columns = match allocate_grid_axis(
-            &column_base,
-            &widths,
-            if content.is_some_and(|value| value.width.is_natural()) {
-                None
-            } else {
-                Some(checked(width)?)
-            },
-            [0, 0],
-            column_gap,
-            Some(em),
-            &local_columns,
-            column_require_full,
-            scope,
-        )? {
-            FitOutcome::Measured(value) => value.sizes,
-            FitOutcome::Miss(reason) => {
-                return Ok(FitOutcome::Miss(diagnose(&widths, width, reason)?))
-            }
-        };
-        let mut x_positions = Vec::new();
-        crate::layout::fit::reserve(&mut x_positions, columns.len(), "Canvas x positions")?;
-        let mut cursor = i128::from(x0);
-        for (index, &width) in columns.iter().enumerate() {
-            cursor += i128::from(column_insets[index][0]);
-            x_positions.push(checked(cursor)?);
-            cursor += i128::from(width) + i128::from(column_insets[index][1]);
-            if index + 1 < columns.len() {
-                cursor += i128::from(column_gap);
-            }
-        }
-        let grid_width_q = checked(cursor - i128::from(nearest_spatial_quanta(header_outer.x0)?))?;
-        (columns, x_positions, grid_width_q, None)
-    } else {
-        let alloc = match allocate_cut_axis(
-            CutAxisKind::Columns,
-            cuts.0,
-            x0,
-            if content.is_some_and(|value| value.width.is_natural()) {
-                None
-            } else {
-                Some(checked(i128::from(x1) - i128::from(x0))?)
-            },
-            column_gap,
-            &column_insets,
-            &cut_widths,
-            Some(em),
-            &local_columns,
-            scope,
-            parity,
-        )? {
-            FitOutcome::Measured(value) => value,
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
-        let mut x_positions = Vec::new();
-        crate::layout::fit::reserve(&mut x_positions, alloc.tracks.len(), "Canvas x positions")?;
-        for (index, &(start, _)) in alloc.tracks.iter().enumerate() {
-            x_positions.push(checked(
-                i128::from(x0) + i128::from(start) + i128::from(column_insets[index][0]),
+    let measure_bands = |columns: &[i64], x_positions: &[i64]| -> Result<FitOutcome<_>, Error> {
+        let mut column_plans = Vec::new();
+        crate::layout::fit::reserve(
+            &mut column_plans,
+            column_headers.len(),
+            "Canvas measured column headers",
+        )?;
+        let mut header_height = 0.0_f64;
+        for (index, header) in
+            declared_headers(root, CanvasHeaderRole::Column, column_headers).enumerate()
+        {
+            let end = header.start + header.span - 1;
+            let left = pixels(x_positions[header.start]);
+            let right = pixels(checked(
+                i128::from(x_positions[end]) + i128::from(columns[end]),
             )?);
+            let appearance = header.text.appearance(header_role);
+            let mut assigned = *theme;
+            assigned.trial.padding =
+                Some(theme.composition.get_headers().get_column_header_padding());
+            let plan = match fit::single_authored(
+                &assigned,
+                &header.text,
+                appearance,
+                right - left,
+                header
+                    .text
+                    .resolved_alignment(crate::text::TextAlignment::Center)
+                    .into(),
+                "Canvas column header",
+                &FitScope::new(&header_owners[index], 0),
+            )? {
+                FitOutcome::Measured(plan) => placement::reserve_rotation(plan)?,
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            };
+            let padding = theme.header_lengths(plan.style.font_size)?.column_header;
+            header_height = header_height.max(crate::theme::composition::hard(
+                &padding.vertical().add_pixels(plan.occupied_size().1)?,
+            )?);
+            column_plans.push((plan, left, right, padding));
         }
-        let header_x0 = i128::from(nearest_spatial_quanta(header_outer.x0)?);
-        let grid_width_q = checked(i128::from(x0) + i128::from(alloc.total) - header_x0)?;
-        let x_upper_max_q = alloc
-            .upper_bound
-            .map(|limit| checked(i128::from(x0) + i128::from(limit) - header_x0))
-            .transpose()?;
-        (alloc.inner_sizes, x_positions, grid_width_q, x_upper_max_q)
+        let mut row_title_plans = Vec::new();
+        crate::layout::fit::reserve(
+            &mut row_title_plans,
+            row_titles.len(),
+            "Canvas measured row titles",
+        )?;
+        let title_left = pixels(x_positions[0]);
+        let last = columns.len() - 1;
+        let title_right = pixels(checked(
+            i128::from(x_positions[last]) + i128::from(columns[last]),
+        )?);
+        let mut row_title_heights = Vec::new();
+        crate::layout::fit::reserve(&mut row_title_heights, rows, "Canvas row-title heights")?;
+        row_title_heights.resize(rows, 0_i64);
+        for (index, title) in
+            declared_headers(root, CanvasHeaderRole::RowTitle, row_titles).enumerate()
+        {
+            let appearance = title.text.appearance(header_role);
+            let mut assigned = *theme;
+            assigned.trial.padding = Some(theme.composition.get_headers().get_row_title_padding());
+            let plan = match fit::single_authored(
+                &assigned,
+                &title.text,
+                appearance,
+                title_right - title_left,
+                title
+                    .text
+                    .resolved_alignment(crate::text::TextAlignment::Center)
+                    .into(),
+                "Canvas row title",
+                &FitScope::new(&row_title_owners[index], 0),
+            )? {
+                FitOutcome::Measured(plan) => placement::reserve_rotation(plan)?,
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            };
+            let padding = theme.header_lengths(plan.style.font_size)?.row_title;
+            let reserve = required(crate::theme::composition::hard(
+                &padding.vertical().add_pixels(plan.occupied_size().1)?,
+            )?)?;
+            row_title_heights[title.start] = reserve;
+            row_title_plans.push((plan, padding));
+        }
+        let title_gutters = row_title_heights
+            .iter()
+            .map(|&height| i128::from(height))
+            .sum::<i128>();
+        Ok(FitOutcome::Measured(HeaderBands {
+            column_plans,
+            row_title_plans,
+            title_left,
+            title_right,
+            row_title_heights,
+            title_gutters,
+            header_quanta: required(header_height)?,
+        }))
+    };
+    // Headers are width-dependent. Charge the measured bands to this
+    // assignment before accepting the row cover. A retry strictly decreases
+    // the integer track budget; it never remeasures children or resizes a root.
+    let mut reserved = 0;
+    let (columns, x_positions, grid_width_q, x_upper_max_q, row_floor, header_bands) = loop {
+        let joint = if cuts.0.is_empty() {
+            match joint::settle(
+                &column_base,
+                joint::Axis {
+                    requests: &widths,
+                    gap: column_gap,
+                    total: column_total,
+                },
+                joint::Axis {
+                    requests: &heights,
+                    gap: row_gap,
+                    total: if natural_height {
+                        None
+                    } else {
+                        Some(checked(height - reserved)?)
+                    },
+                },
+                rows,
+                &root.canvas().row_tracks,
+                Some(em),
+                &local_columns,
+                column_require_full,
+                scope,
+            )? {
+                FitOutcome::Measured(value) => value,
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            }
+        } else {
+            None
+        };
+        let mut row_floor = None;
+        let (columns, x_positions, grid_width_q, x_upper_max_q) = if cuts.0.is_empty() {
+            let columns = if let Some(solution) = joint {
+                row_floor = Some(solution.rows);
+                solution.columns
+            } else {
+                match allocate_grid_axis(
+                    &column_base,
+                    &widths,
+                    column_total,
+                    [0, 0],
+                    column_gap,
+                    Some(em),
+                    &local_columns,
+                    column_require_full,
+                    scope,
+                )? {
+                    FitOutcome::Measured(value) => value.sizes,
+                    FitOutcome::Miss(reason) => {
+                        return Ok(FitOutcome::Miss(diagnose(&widths, width, reason)?))
+                    }
+                }
+            };
+            let mut x_positions = Vec::new();
+            crate::layout::fit::reserve(&mut x_positions, columns.len(), "Canvas x positions")?;
+            let mut cursor = i128::from(x0);
+            for (index, &width) in columns.iter().enumerate() {
+                cursor += i128::from(column_insets[index][0]);
+                x_positions.push(checked(cursor)?);
+                cursor += i128::from(width) + i128::from(column_insets[index][1]);
+                if index + 1 < columns.len() {
+                    cursor += i128::from(column_gap);
+                }
+            }
+            let grid_width_q =
+                checked(cursor - i128::from(nearest_spatial_quanta(header_outer.x0)?))?;
+            (columns, x_positions, grid_width_q, None)
+        } else {
+            let alloc = match allocate_cut_axis(
+                CutAxisKind::Columns,
+                cuts.0,
+                x0,
+                if content.is_some_and(|value| value.width.is_natural()) {
+                    None
+                } else {
+                    Some(checked(i128::from(x1) - i128::from(x0))?)
+                },
+                column_gap,
+                &column_insets,
+                &cut_widths,
+                Some(em),
+                &local_columns,
+                scope,
+                parity,
+            )? {
+                FitOutcome::Measured(value) => value,
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            };
+            let mut x_positions = Vec::new();
+            crate::layout::fit::reserve(
+                &mut x_positions,
+                alloc.tracks.len(),
+                "Canvas x positions",
+            )?;
+            for (index, &(start, _)) in alloc.tracks.iter().enumerate() {
+                x_positions.push(checked(
+                    i128::from(x0) + i128::from(start) + i128::from(column_insets[index][0]),
+                )?);
+            }
+            let header_x0 = i128::from(nearest_spatial_quanta(header_outer.x0)?);
+            let grid_width_q = checked(i128::from(x0) + i128::from(alloc.total) - header_x0)?;
+            let x_upper_max_q = alloc
+                .upper_bound
+                .map(|limit| checked(i128::from(x0) + i128::from(limit) - header_x0))
+                .transpose()?;
+            (alloc.inner_sizes, x_positions, grid_width_q, x_upper_max_q)
+        };
+        let bands = if phase == Phase::Columns {
+            None
+        } else {
+            let bands = match measure_bands(&columns, &x_positions)? {
+                FitOutcome::Measured(value) => value,
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            };
+            if let Some(sizes) = row_floor.as_ref().filter(|_| !natural_height) {
+                let consumed = bands.title_gutters + i128::from(bands.header_quanta);
+                let needed = sizes.iter().map(|&v| i128::from(v)).sum::<i128>()
+                    + i128::from(row_gap) * (rows - 1) as i128;
+                if consumed > reserved && needed + consumed > height {
+                    crate::operation::checkpoint()?;
+                    reserved = consumed;
+                    continue;
+                }
+            }
+            Some(bands)
+        };
+        break (
+            columns,
+            x_positions,
+            grid_width_q,
+            x_upper_max_q,
+            row_floor,
+            bands,
+        );
     };
     let content_left_q = nearest_spatial_quanta(header_outer.x0)?;
     let (prepared_free, free_x_alloc, grid_width, x_upper_max) = if placements.has_free_panels() {
@@ -2537,97 +3109,21 @@ fn measure(
             x_upper_max,
         )));
     }
-    let mut column_plans = Vec::new();
-    crate::layout::fit::reserve(
-        &mut column_plans,
-        column_headers.len(),
-        "Canvas measured column headers",
-    )?;
-    let mut header_height = 0.0_f64;
-    for (index, header) in
-        declared_headers(root, CanvasHeaderRole::Column, column_headers).enumerate()
-    {
-        let end = header.start + header.span - 1;
-        let left = pixels(x_positions[header.start]);
-        let right = pixels(checked(
-            i128::from(x_positions[end]) + i128::from(columns[end]),
-        )?);
-        let appearance = header.text.appearance(header_role);
-        let mut assigned = *theme;
-        assigned.trial.padding = Some(theme.composition.get_headers().get_column_header_padding());
-        let plan = match fit::single_authored(
-            &assigned,
-            &header.text,
-            appearance,
-            right - left,
-            header
-                .text
-                .resolved_alignment(crate::text::TextAlignment::Center)
-                .into(),
-            "Canvas column header",
-            &FitScope::new(&header_owners[index], 0),
-        )? {
-            FitOutcome::Measured(plan) => placement::reserve_rotation(plan)?,
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
-        let padding = theme.header_lengths(plan.style.font_size)?.column_header;
-        header_height = header_height.max(crate::theme::composition::hard(
-            &padding.vertical().add_pixels(plan.occupied_size().1)?,
-        )?);
-        column_plans.push((plan, left, right, padding));
-    }
-    let mut row_title_plans = Vec::new();
-    crate::layout::fit::reserve(
-        &mut row_title_plans,
-        row_titles.len(),
-        "Canvas measured row titles",
-    )?;
-    let title_left = pixels(x_positions[0]);
-    let last = columns.len() - 1;
-    let title_right = pixels(checked(
-        i128::from(x_positions[last]) + i128::from(columns[last]),
-    )?);
-    let mut row_title_heights = Vec::new();
-    crate::layout::fit::reserve(&mut row_title_heights, rows, "Canvas row-title heights")?;
-    row_title_heights.resize(rows, 0_i64);
-    for (index, title) in declared_headers(root, CanvasHeaderRole::RowTitle, row_titles).enumerate()
-    {
-        let appearance = title.text.appearance(header_role);
-        let mut assigned = *theme;
-        assigned.trial.padding = Some(theme.composition.get_headers().get_row_title_padding());
-        let plan = match fit::single_authored(
-            &assigned,
-            &title.text,
-            appearance,
-            title_right - title_left,
-            title
-                .text
-                .resolved_alignment(crate::text::TextAlignment::Center)
-                .into(),
-            "Canvas row title",
-            &FitScope::new(&row_title_owners[index], 0),
-        )? {
-            FitOutcome::Measured(plan) => placement::reserve_rotation(plan)?,
-            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
-        };
-        let padding = theme.header_lengths(plan.style.font_size)?.row_title;
-        let reserve = required(crate::theme::composition::hard(
-            &padding.vertical().add_pixels(plan.occupied_size().1)?,
-        )?)?;
-        row_title_heights[title.start] = reserve;
-        row_title_plans.push((plan, padding));
-    }
-    let title_gutters = row_title_heights
-        .iter()
-        .map(|&height| i128::from(height))
-        .sum::<i128>();
+    let HeaderBands {
+        column_plans,
+        row_title_plans,
+        title_left,
+        title_right,
+        row_title_heights,
+        title_gutters,
+        header_quanta,
+    } = header_bands.expect("complete grid measures its headers");
     let mut axis_row_tops = Vec::new();
     crate::layout::fit::reserve(&mut axis_row_tops, rows, "Canvas row axis tops")?;
     axis_row_tops.extend(row_insets.iter().map(|insets| insets[1]));
     for (insets, &title_height) in row_insets.iter_mut().zip(&row_title_heights) {
         insets[1] = checked(i128::from(insets[1]) + i128::from(title_height))?;
     }
-    let header_quanta = required(header_height)?;
     if content.is_some() || has_guide_panels {
         for (req_index, child) in heights.iter_mut().enumerate() {
             if child.address.leaf_role() != AddressRole::CanvasCell {
@@ -2728,7 +3224,18 @@ fn measure(
     }
     let mut y1 = checked(i128::from(y1) - i128::from(header_quanta))?;
     let height = height - i128::from(header_quanta) - title_gutters;
-    let natural_height = content.is_some_and(|value| value.natural_height);
+    let row_has_aspect = has_aspect_declaration(&root.canvas().row_tracks)?;
+    let mut row_base = base_track_specs(
+        &root.canvas().row_tracks,
+        rows,
+        "Canvas row tracks",
+        if row_has_aspect {
+            ResolvedAspects::FromColumns(&columns)
+        } else {
+            ResolvedAspects::None
+        },
+    )?;
+    let row_require_full = root.canvas().row_tracks.is_empty();
     let (rows, grid_height_q, y_positions, y_upper_clamped, y_upper_max_q) = if cuts.1.is_empty() {
         if height <= 0 && !natural_height {
             return Ok(FitOutcome::Miss(scope.failure(
@@ -2736,21 +3243,30 @@ fn measure(
                 "Canvas measured headers and row titles leave no row tracks",
             )));
         }
-        let rows = match allocate_grid_axis(
-            &row_base,
-            &heights,
-            if natural_height {
-                None
-            } else {
-                Some(checked(height)?)
-            },
-            [0, 0],
-            row_gap,
-            Some(em),
-            &local_rows,
-            row_require_full,
-            scope,
-        )? {
+        let allocate_rows = |base: &[TrackSpec]| {
+            allocate_grid_axis(
+                base,
+                &heights,
+                if natural_height {
+                    None
+                } else {
+                    Some(checked(height)?)
+                },
+                [0, 0],
+                row_gap,
+                Some(em),
+                &local_rows,
+                row_require_full,
+                scope,
+            )
+        };
+        let mut assigned = allocate_rows(&row_base)?;
+        if let (FitOutcome::Miss(_), Some(sizes)) = (&assigned, row_floor) {
+            // Equal span raising can overspend on overlapping ordinary rows.
+            joint::apply_floors(&mut row_base, &sizes);
+            assigned = allocate_rows(&row_base)?;
+        }
+        let rows = match assigned {
             FitOutcome::Measured(value) => value.sizes,
             FitOutcome::Miss(reason) => {
                 return Ok(FitOutcome::Miss(diagnose(&heights, height, reason)?))

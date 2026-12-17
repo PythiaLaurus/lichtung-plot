@@ -227,6 +227,76 @@ Canvas, while `get_row_track/get_column_track` return an immutable native TrackS
 None. Python declarations retain native values across snapshots and copies and
 follow the same numeric, index and error contracts.
 
+`TrackSize::aspect(opposite_index, width_per_height)` is an exact Rust-only
+layout ratio independent of `Plot.aspect` and data units. It forms a column
+track whose width is the settled actual height of row track `opposite_index`
+multiplied by `width_per_height`, or a row track whose height is the settled
+actual width of column track `opposite_index` divided by `width_per_height`.
+Only that opposite single-track size participates; gaps and gutters are excluded.
+The ratio must be finite and positive, and the opposite index must lie in the
+opposite axis. Fixed declarations and equal-bounded `minmax(h,h)` declarations determine
+columns/rows before the normal columns-first allocation, including chains of
+aspect declarations that close on them, so a column aspect can resolve against
+a fixed row even for a natural root. Row aspects resolve after columns settle,
+using actual natural, weighted, minmax, legacy, aspect, or split-cut column
+track sizes. Aspect tracks are exact like fixed tracks: they neither grow with
+soft content preferences nor absorb surplus. Content hard minima must fit the
+derived track.
+
+For a Grid with row aspects and freely allocated columns, solve the two
+**hard track covers together**. Variables are integer column widths and the
+independent row heights. Each aspect row contributes the nearest-even height
+from the actual binary64 division by its own ratio. Rows sharing a column
+therefore all move with that one variable, rounding separately. A horizontal
+or vertical span bounds the sum of its tracks from below after crediting its
+internal gaps and gutters once. Both totals use the assigned inner extents
+after subtracting gaps and external bands, including measured headers and row
+titles. If a width-dependent header makes the selected cover too tall, retain
+the larger measured reserve and solve with the strictly smaller row budget
+before measuring cell content. This is local to the current assignment. A
+natural axis has no assigned surplus. A split column axis supplies the actual
+cut widths directly; the joint allocator never moves a cut.
+
+Retain ordinary equal capped hard raising whenever feasible after propagation
+of necessary bounds. If it misses, use a minimum-width joint hard cover.
+Apply ordinary preferences, shrink and weighted surplus to that cover. If
+the resulting height would overflow, redistribute to preserve the greatest
+feasible occupied width, requiring full width on an undeclared axis. Natural
+and minmax tracks stay capped by their content allocation. At that occupancy
+prefer retaining the hard vector and the largest common fraction of the
+ordinary rounded grants above it, before shared height limits clip individual
+shares (componentwise floors, in steps of one quantum of the largest grant).
+A hard split can itself move if keeping it prevents coverage.
+Each proposal is checked against the actual rounded rows. Ordinary row
+allocation uses those exact aspect heights; if equal raising overspends on
+overlapping row spans, seed it with the minimum interval cover instead.
+
+For independent tracks, processing intervals by increasing end and granting
+rightmost headroom first gives a minimum total: moving a grant right within
+the current interval cannot hurt a later interval using that grant. Project
+aspect bounds in both directions by monotone evaluation, including grouped
+single-provider spans. Additional necessary interval and total bounds use
+outward fixed-point envelopes for the reciprocal and rounding error. At
+renderable sizes division errs by less than 2^-10 quantum before nearest-even;
+where the exact quotient lattice separates non-ties from half steps, use its
+tighter error and the parity of attainable ties. These bounds never decide
+acceptance. Resolve remaining disagreement by partitioning only provider
+intervals with varying heights. Once all heights are fixed the independent
+interval covers are exact. The search is finite but can be exponential for
+coupled discrete constraints. It uses fallible linear storage for tracks,
+spans, links and a stack of individual decisions, with cancellation checks;
+there is no dense tableau, depth/iteration budget or root-width search.
+
+Residual hard requirements that cannot fit a fixed or capped aspect column
+are fit misses. Cycles, aspect columns whose
+opposite row is not determined before columns (including reverse dependencies
+through non-fixed or split rows), and out-of-range or invalid declarations are
+rejected without guessing. Early dependency resolution uses an explicit
+iterative path with per-node state so each sparse aspect declaration is visited
+once with logarithmic lookups; no repeated full scans, recursive layout
+rounds, or arbitrary nesting depth are introduced. Python and recipe round
+trips do not yet expose aspect tracks.
+
 Grid edges cumulatively add insets/tracks/gaps. Spans include internal gaps.
 Declared Canvas/facet tracks have hard 1 quantum and preferred one
 owner-local font-size em: Canvas `composition_header`, Plot `facet_header`;
