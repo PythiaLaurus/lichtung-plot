@@ -28,6 +28,7 @@ pub(crate) enum RenderStack {
     NativeRoot,
     CanvasPlots,
     CanvasChild,
+    ElementExpansion,
 }
 
 impl RenderStack {
@@ -37,6 +38,9 @@ impl RenderStack {
                 Self::NativeRoot => 640,
                 Self::CanvasPlots => 704,
                 Self::CanvasChild => 384,
+                // A marker or custom unit retains the current emitter
+                // while preparing and painting its returned elements.
+                Self::ElementExpansion => 192,
             }
         } else {
             192

@@ -2240,6 +2240,7 @@ fn collect_leaf_text_requirements(
                         continue;
                     };
                     let sym_frame = f.with_local_origin(origin);
+                    super::RenderStack::ElementExpansion.check()?;
                     collect_element_text_requirements(
                         symbol,
                         None,
@@ -2255,6 +2256,7 @@ fn collect_leaf_text_requirements(
             } else if (0..n)
                 .any(|i| row_allowed(i) && axis_value_present(x, i) && axis_value_present(y, i))
             {
+                super::RenderStack::ElementExpansion.check()?;
                 collect_element_text_requirements(
                     symbol,
                     None,
@@ -2272,6 +2274,7 @@ fn collect_leaf_text_requirements(
             callback,
         } => {
             if let Some(layer) = layer {
+                super::RenderStack::ElementExpansion.check()?;
                 let expanded = expand_custom_element(
                     layer,
                     *custom_scope,
@@ -5683,6 +5686,7 @@ fn emit_leaf_element(
             symbol,
         } => {
             let n = x.len().min(y.len());
+            let mut checked_stack = false;
             for i in 0..n {
                 if !row_allowed(i) {
                     continue;
@@ -5708,6 +5712,10 @@ fn emit_leaf_element(
                     Transform2D::local()
                 };
                 let m_start = ops.len();
+                if !checked_stack {
+                    super::RenderStack::ElementExpansion.check()?;
+                    checked_stack = true;
+                }
                 emit_element(
                     symbol,
                     None,
@@ -5745,6 +5753,7 @@ fn emit_leaf_element(
             ..
         } => {
             if let Some(layer) = layer {
+                super::RenderStack::ElementExpansion.check()?;
                 let expanded = expand_custom_element(
                     layer,
                     *custom_scope,
@@ -6718,10 +6727,6 @@ pub(crate) fn resolve_tile_element_paths(
     out
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "handles all vector ElementKind variants inside Paint::Tile patterns"
-)]
 fn collect_tile_paths(
     el: &Element,
     tile_frame: &FrameContext<'_>,
@@ -6729,14 +6734,31 @@ fn collect_tile_paths(
     theme: &ResolvedTheme,
     out: &mut Vec<CanonicalVectorPath>,
 ) -> Result<()> {
-    if el.visible == Some(false) {
-        return Ok(());
-    }
-    let eff_tf = el.transform.clone().unwrap_or_else(|| inherited_tf.clone());
+    crate::elements::ops::visit_authored(std::slice::from_ref(el), inherited_tf, |el, parent| {
+        if el.visible == Some(false) || el.opacity == Some(0.) {
+            return Ok(None);
+        }
+        let transform = el.transform.as_ref().unwrap_or(parent);
+        if el.get_elements().is_some() {
+            return Ok(Some(transform));
+        }
+        collect_tile_leaf(el, tile_frame, transform, theme, out)?;
+        Ok(None)
+    })
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles all vector ElementKind variants inside Paint::Tile patterns"
+)]
+fn collect_tile_leaf(
+    el: &Element,
+    tile_frame: &FrameContext<'_>,
+    eff_tf: &Transform2D,
+    theme: &ResolvedTheme,
+    out: &mut Vec<CanonicalVectorPath>,
+) -> Result<()> {
     let opacity_mul = el.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
-    if opacity_mul <= 0.0 {
-        return Ok(());
-    }
     let apply_opacity = |paint: &mut CanonicalSvgPaint| {
         if opacity_mul < 1.0 {
             if let CanonicalSvgPaint::Solid(c) = paint {
@@ -6754,7 +6776,7 @@ fn collect_tile_paths(
             return Ok(());
         }
         let mut f = match &el.fill {
-            StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, tile_frame, theme)?),
+            StyleOverride::Set(p) => Some(resolve_paint(p, eff_tf, tile_frame, theme)?),
             StyleOverride::Inherited if default_fill => {
                 Some(CanonicalSvgPaint::Solid(Color::rgb(40, 40, 40)))
             }
@@ -6766,7 +6788,7 @@ fn collect_tile_paths(
         let def_st = default_stroke
             .then(|| Stroke::new(Color::rgb(40, 40, 40), 1.0))
             .transpose()?;
-        let mut st = resolve_style_stroke(&el.stroke, def_st.as_ref(), &eff_tf, tile_frame, theme)?;
+        let mut st = resolve_style_stroke(&el.stroke, def_st.as_ref(), eff_tf, tile_frame, theme)?;
         if let Some(ref mut s) = st {
             apply_opacity(&mut s.paint);
             if let Some(ref mut gp) = s.gap_paint {
@@ -6783,7 +6805,7 @@ fn collect_tile_paths(
     };
     let push_path = |raw: &Path2D, fill, stroke, rule, out: &mut Vec<CanonicalVectorPath>| {
         push_mapped(
-            project_path(raw, &eff_tf, tile_frame),
+            project_path(raw, eff_tf, tile_frame),
             fill,
             stroke,
             rule,
@@ -6831,9 +6853,7 @@ fn collect_tile_paths(
                     let marker = build_marker_path_css(&shape, cx, cy, r, false, el.rotation)?;
                     let closed = marker.has_closed_contour();
                     let mut f = match &el.fill {
-                        StyleOverride::Set(p) => {
-                            Some(resolve_paint(p, &eff_tf, tile_frame, theme)?)
-                        }
+                        StyleOverride::Set(p) => Some(resolve_paint(p, eff_tf, tile_frame, theme)?),
                         StyleOverride::Inherited if closed => {
                             Some(CanonicalSvgPaint::Solid(Color::rgb(40, 40, 40)))
                         }
@@ -6842,8 +6862,7 @@ fn collect_tile_paths(
                     if let Some(ref mut fp) = f {
                         apply_opacity(fp);
                     }
-                    let mut st =
-                        resolve_style_stroke(&el.stroke, None, &eff_tf, tile_frame, theme)?;
+                    let mut st = resolve_style_stroke(&el.stroke, None, eff_tf, tile_frame, theme)?;
                     if let Some(ref mut s) = st {
                         apply_opacity(&mut s.paint);
                     }
@@ -6909,11 +6928,11 @@ fn collect_tile_paths(
         ElementKind::Curve { .. } => {
             for slot in 0..record::count(el, None).unwrap_or(0) {
                 crate::operation::check()?;
-                if let Some(path) = record::source(el, None, tile_frame, &eff_tf, slot, None)? {
+                if let Some(path) = record::source(el, None, tile_frame, eff_tf, slot, None)? {
                     let mapped = if record::in_css(el) {
                         path.into_owned()
                     } else {
-                        project_path(&path, &eff_tf, tile_frame)
+                        project_path(&path, eff_tf, tile_frame)
                     };
                     push_mapped(mapped, false, true, FillRule::NonZero, out)?;
                 }
@@ -6942,11 +6961,6 @@ fn collect_tile_paths(
                 }
                 let path = Path2D::from_points(ring, true)?;
                 push_path(&path, true, false, FillRule::NonZero, out)?;
-            }
-        }
-        ElementKind::Group { children } => {
-            for c in children {
-                collect_tile_paths(c, tile_frame, &eff_tf, theme, out)?;
             }
         }
         _ => {}

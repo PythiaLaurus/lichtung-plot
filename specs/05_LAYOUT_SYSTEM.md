@@ -4957,6 +4957,10 @@ prepares in its own borderless drawing. This includes typed x/y observations,
 endpoint pairs, ribbon limits and marker coordinates carried by the layer.
 Row and group custom builders use the same declared training coordinates as
 other marks. Selecting a domain never invokes the builder or inspects its output.
+Nested custom builds and marker stamps check actual thread stack headroom
+before synchronous descent during text preparation and paint. Insufficient
+space yields a render error on the calling thread. Ordinary visual groups,
+including those in vector tiles, do not consume that recursion budget.
 Only the data sides of effective transforms require domains. Style columns,
 row identities and grouping alone do not provide them. Neither the number of
 nearby panels nor the target point, box or slot chooses a content projection.
