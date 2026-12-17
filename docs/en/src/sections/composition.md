@@ -283,6 +283,32 @@ comp = compose(out, [
 comp.svg("plate")
 ```
 
+To find which copy of a point was clicked, pass the chart itself as the
+base and call `render_for_picking()`. Use `frame.output` to save the same
+page you queried. Here the point for observation 904 also appears in the
+upper left corner:
+
+```python
+from lichtung_plot import scatter
+from lichtung_plot.composition import CompositionPlan, Placement
+
+chart = scatter(x=[1., 2., 3.], y=[1., 2., 3.]).source_rows([17, 904, 23])
+point = chart.element_ref().row_id(904)
+plan = CompositionPlan(chart, [Placement(point, box=(8., 8., 24., 24.))])
+frame = plan.render_for_picking()
+original = frame.hit_test(*frame.project(2., 2.))[0]
+copy = frame.hit_test(20., 20.)[0]
+assert original.source_rows == copy.source_rows == (904,)
+assert original.placement_index is None and copy.placement_index == 0
+```
+
+The base has no placement index. New items are numbered from zero across
+all `then` steps in declaration order, even when you insert them behind
+an earlier item. Hits follow visible paint order. A whole frozen output
+can cover a point but does not supply observation identities. To retain
+a particular point, place its reference or its captured `DrawnElement`.
+Rust uses `plan.render_for_picking()?` and `hit.placement_index()`.
+
 `Text` and `TextPanel` can also be placed directly without a wrapper Canvas.
 A `Text` supplies only the body role, while `TextPanel` keeps both title and
 body. Standalone prose keeps the TextPanel body's own padding and does not add
