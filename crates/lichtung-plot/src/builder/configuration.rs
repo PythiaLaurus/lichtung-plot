@@ -1538,9 +1538,12 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// [`Self::get_components`] carries its original side and gap and may be
     /// reattached directly.
     ///
-    /// An independent [`crate::coordinates::Axis`] or [`crate::coordinates::Ticks`]
-    /// uses its own physical side and a zero gap. Use [`Self::component_with`]
-    /// to set a gap on that side. The host must have a single plot area.
+    /// An [`crate::coordinates::Axis`] or [`crate::coordinates::Ticks`] uses
+    /// its own physical side and a zero gap. Use [`Self::component_with`]
+    /// to set a gap. The host must have a single plot area.
+    /// [`Axis::from_panel`](crate::coordinates::Axis::from_panel) borrows
+    /// the selected ticks of another Plot in the enclosing Canvas, or this
+    /// Plot's own axis for [`PanelPath::root()`](crate::layout::PanelPath::root).
     ///
     /// ```
     /// use lichtung_plot::{NumericValues, Plot, coordinates::{Axis, AxisSide, Ticks},
@@ -1670,8 +1673,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// rails accept one of the four physical sides and an exact CSS-pixel gap.
     /// Explicit options override any side or gap carried by a reattached view.
     /// An independent [`crate::coordinates::Axis`] or [`crate::coordinates::Ticks`]
-    /// rail must match its declared side. Its spine follows the final plot area;
-    /// `Axis::from_panel` suppliers are not supported here.
+    /// rail must match its declared side. A borrowed axis or tick band can
+    /// use either parallel edge (top/bottom or left/right). Its spine follows
+    /// the final host plot area, retaining the supplier's axis reference.
     /// Gridlines have no side option and keep their default data-area behavior
     /// through [`Self::component`].
     pub fn component_with(
@@ -1779,11 +1783,19 @@ impl<K: crate::kind::Marker> Plot<K> {
     }
     fn attach_guide_rail(
         mut self,
-        declaration: super::description::PlotGuideDeclaration,
+        mut declaration: super::description::PlotGuideDeclaration,
         options: crate::layout::ComponentOptions,
     ) -> crate::Result<Self> {
-        if let Some(axis) = declaration.axis() {
-            if axis.side != options.get_side() {
+        if let Some(axis) = declaration.axis_source_mut() {
+            let side = options.get_side();
+            if axis.side != side
+                && axis.is_borrowed()
+                && axis.side.is_horizontal() == side.is_horizontal()
+            {
+                // Change only the receiving edge, never the supplier's AxisRef.
+                std::sync::Arc::make_mut(axis).side = side;
+            }
+            if axis.side != side {
                 return Err(crate::Error::Data(
                     format!(
                         "Plot component side {:?} conflicts with declared axis side {:?}",

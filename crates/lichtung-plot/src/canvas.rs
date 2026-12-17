@@ -41,7 +41,7 @@ use crate::{
 };
 
 mod alignment;
-mod axis;
+pub(crate) mod axis;
 mod data_access;
 pub(crate) mod element_panel;
 pub(crate) mod guide_panel;
@@ -81,6 +81,7 @@ struct OwnedCanvasPlot {
     anchor: crate::orchestrator::root::GridSlot,
     plot: Arc<crate::decorations::plan::MeasuredPlotPlan>,
     extra_grid: Option<crate::layout::panel::GridPlan>,
+    borrowed_rails: Box<[plot_rail::PlotRailPlan]>,
     prose: crate::decorations::title_block::plan::RootTitleBlockPlan,
     prose_layer: String,
     legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
@@ -3209,6 +3210,35 @@ impl Canvas {
             };
             match payload {
                 placement::Payload::Plot(plot) => {
+                    let mut stack = Vec::new();
+                    let mut current = Some(plot);
+                    while let Some(host) = current {
+                        crate::operation::check()?;
+                        for axis in host.borrowed_rulers() {
+                            let reference = axis.borrowed_ref().expect("borrowed ruler");
+                            if let Some(target) =
+                                self.free_reference_target(&reference.path, &targets)
+                            {
+                                return Err(fail(
+                                    target,
+                                    format!(
+                                        "Plot rail Axis::from_panel({:?}, {:?}) at {}",
+                                        reference.path,
+                                        reference.axis,
+                                        self.placements.owner_label(index)
+                                    ),
+                                ));
+                            }
+                        }
+                        let children = host.insets_spec();
+                        crate::layout::fit::reserve_growth(
+                            &mut stack,
+                            children.len(),
+                            "inset rail references",
+                        )?;
+                        stack.extend(children.iter().map(|child| &child.child));
+                        current = stack.pop();
+                    }
                     for (grid_index, grid) in plot.grid_lines_spec().iter().enumerate() {
                         let Some(reference) = grid.get_axis().borrowed_ref() else {
                             continue;
@@ -5849,6 +5879,7 @@ impl Canvas {
             let rails = crate::canvas::plot_rail::PlotRailSet::prepare(
                 self.root_size,
                 registered,
+                &plots,
                 &operation,
             )?;
             intrinsic.set_rails(rails)?;
@@ -6080,6 +6111,7 @@ impl Canvas {
                 };
                 crate::orchestrator::root::prepare_plot_rail_intrinsics(
                     &intrinsics[registered.scope.id.slot].1,
+                    plots,
                     &inputs,
                 )?;
                 if registered.axes.coordinate().is_none() {
@@ -6353,7 +6385,7 @@ impl Canvas {
                 filter_point_label_x_to_limits,
                 true,
                 Some(prepared_stage),
-                Some(rails),
+                Some((rails, plots)),
             )?;
         }
         crate::layout::PreparedTextRequirement::append_preference_metrics(
@@ -6665,6 +6697,64 @@ impl Canvas {
                 measured_plots[slot] = previous;
             }
         }
+    }
+
+    fn finish_borrowed_components(
+        scope: CanvasScope<'_, '_>,
+        content: &mut OwnedCanvasPlan,
+        measured: &[Option<Arc<crate::decorations::plan::MeasuredPlotPlan>>],
+        insets: &mut crate::orchestrator::insets::MeasuredInsets,
+        inset_start: usize,
+        round: &mut crate::layout::kernel::FeedbackRound,
+        content_sizing: bool,
+    ) -> Result<(), crate::layout::fit::PlanError> {
+        use crate::layout::fit::measured as select;
+        let (new_insets, inset_suppliers) = insets.borrowed_trial(inset_start);
+        let supplier = |slot: usize| {
+            measured
+                .get(slot)
+                .and_then(Option::as_deref)
+                .or_else(|| inset_suppliers.get(slot).and_then(Option::as_deref))
+                .map(|plan| &plan.result)
+        };
+        let cells = content.grid.all_owners()?;
+        content.axes = select(scope.canvas().measure_axes(
+            scope,
+            cells.as_ref(),
+            supplier,
+            round,
+            content_sizing,
+        ))?;
+        for (anchor, grid) in select(scope.canvas().measure_plot_grid_lines(scope, supplier))? {
+            let pos = content
+                .plots
+                .binary_search_by_key(&anchor, |panel| panel.anchor.0)
+                .map_err(|_| {
+                    Error::Render(
+                        "Canvas GridLines target Plot missing from measured Canvas content".into(),
+                    )
+                })?;
+            content.plots[pos].extra_grid = grid;
+        }
+        for panel in &mut content.plots {
+            panel.borrowed_rails = select(plot_rail::select_borrowed(
+                scope.root,
+                &panel.plot,
+                supplier,
+                round,
+                content_sizing,
+            ))?;
+        }
+        for inset in new_insets {
+            inset.borrowed_rails = select(plot_rail::select_borrowed(
+                scope.root,
+                &inset.plot,
+                supplier,
+                round,
+                false,
+            ))?;
+        }
+        Ok(())
     }
 
     #[expect(
@@ -7185,6 +7275,7 @@ impl Canvas {
                 attempt.content.nested = std::mem::take(&mut frame.nested);
             }
             let scope_root = frame.scope.root;
+            let inset_start = insets.mark();
             if !scope_root.insets.is_empty() {
                 let full_root_size = frame
                     .dimensions
@@ -7203,84 +7294,31 @@ impl Canvas {
                 }
             }
             if frame.scope.canvas_topology().cross_level_borrows {
-                let all_cells = attempt.content.grid.all_owners()?;
-                attempt.content.axes = match frame.scope.canvas().measure_axes(
+                let resolved = Self::finish_borrowed_components(
                     frame.scope,
-                    all_cells.as_ref(),
-                    |source_slot: usize| {
-                        measured_plots
-                            .get(source_slot)
-                            .and_then(Option::as_deref)
-                            .map(|plan| &plan.result)
-                            .or_else(|| insets.plot_result(source_slot))
-                    },
+                    &mut attempt.content,
+                    &measured_plots,
+                    insets,
+                    inset_start,
                     round,
                     frame.content_sizing,
-                )? {
-                    FitOutcome::Measured(plans) => plans,
-                    FitOutcome::Miss(reason) => {
-                        match Self::fail_canvas_attempt_frame(
-                            &mut frame,
-                            reason,
-                            None,
-                            round,
-                            children,
-                            measurements.as_deref_mut(),
-                            &mut measured_plots,
-                            &mut measured_log,
-                            insets,
-                        )? {
-                            None => Self::push_pending_canvas(&mut stack, frame)?,
-                            Some((failure, parity)) => pending_failure = Some((failure, parity)),
-                        }
-                        continue 'layout;
-                    }
-                };
-                if !frame.scope.canvas_topology().plot_grid_lines.is_empty() {
-                    let extra_grids = match frame.scope.canvas().measure_plot_grid_lines(
-                        frame.scope,
-                        |source_slot: usize| {
-                            measured_plots
-                                .get(source_slot)
-                                .and_then(Option::as_deref)
-                                .map(|plan| &plan.result)
-                                .or_else(|| insets.plot_result(source_slot))
-                        },
+                );
+                if let FitOutcome::Miss(reason) = crate::layout::fit::outcome(resolved)? {
+                    match Self::fail_canvas_attempt_frame(
+                        &mut frame,
+                        reason,
+                        None,
+                        round,
+                        children,
+                        measurements.as_deref_mut(),
+                        &mut measured_plots,
+                        &mut measured_log,
+                        insets,
                     )? {
-                        FitOutcome::Measured(plans) => plans,
-                        FitOutcome::Miss(reason) => {
-                            match Self::fail_canvas_attempt_frame(
-                                &mut frame,
-                                reason,
-                                None,
-                                round,
-                                children,
-                                measurements.as_deref_mut(),
-                                &mut measured_plots,
-                                &mut measured_log,
-                                insets,
-                            )? {
-                                None => Self::push_pending_canvas(&mut stack, frame)?,
-                                Some((failure, parity)) => {
-                                    pending_failure = Some((failure, parity));
-                                }
-                            }
-                            continue 'layout;
-                        }
-                    };
-                    for (dest_index, grid) in extra_grids {
-                        let pos = attempt
-                            .content
-                            .plots
-                            .binary_search_by_key(&dest_index, |panel| panel.anchor.0)
-                            .map_err(|_| {
-                                Error::Render(
-                                    "Canvas GridLines target Plot missing from measured Canvas content"
-                                        .into(),
-                                )
-                            })?;
-                        attempt.content.plots[pos].extra_grid = grid;
+                        None => Self::push_pending_canvas(&mut stack, frame)?,
+                        Some((failure, parity)) => pending_failure = Some((failure, parity)),
                     }
+                    continue 'layout;
                 }
             }
             Self::observe_arranged(&attempt.content, round)?;
@@ -8220,10 +8258,33 @@ impl Canvas {
                 anchor: crate::orchestrator::root::GridSlot(index),
                 plot: panel_plan,
                 extra_grid,
+                borrowed_rails: Box::default(),
                 prose: local.text,
                 prose_layer: header_layer,
                 legend,
             });
+        }
+        if !root.canvas_topology().cross_level_borrows {
+            // All siblings are now measured, including forward references.
+            // Keep local-only canvases off the global supplier/rollback table.
+            for i in 0..panels.len() {
+                let lookup = |slot| {
+                    panels
+                        .binary_search_by_key(&slot, |panel| panel.plot.plot_id.slot)
+                        .ok()
+                        .map(|pos| &panels[pos].plot.result)
+                };
+                panels[i].borrowed_rails = match plot_rail::select_borrowed(
+                    root.root,
+                    &panels[i].plot,
+                    lookup,
+                    round,
+                    content_sizing,
+                )? {
+                    FitOutcome::Measured(plans) => plans,
+                    FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+                };
+            }
         }
         let (width, height) = dimensions.canvas_size().layout_dimensions()?;
         let element_count = self.placements.elements().flatten().count();
@@ -8812,8 +8873,10 @@ impl Canvas {
                 with_layer(backend, layer, |backend| legend.draw(backend))
             })?;
         }
+        let mut borrowed = panel.borrowed_rails.iter();
         for rail in &panel.plot.rails {
-            rail.panel.paint(backend, &rail.owner, picking)?;
+            rail.panel(&mut borrowed)?
+                .paint(backend, &rail.owner, picking)?;
         }
         with_paint(backend, owner, PaintRole::Prose, None, |backend| {
             with_layer(backend, &panel.prose_layer, |backend| {
