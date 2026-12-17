@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::panel_selection::PanelTarget;
 use super::{
     Arc, AuthoredAxisSpec, BarPointLayer, BarSpacing, BooleanValues, Bounds, CategoryOrders,
     CategoryValues, FacetSpec, GuideSpec, HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins,
@@ -1284,7 +1285,7 @@ impl TryFrom<&PlotComponentRef<'_>> for PlotComponent {
 
 #[derive(Clone)]
 pub(crate) struct PlotElementComponent {
-    pub(crate) target: Option<crate::elements::ViewTarget>,
+    pub(crate) target: Option<PanelTarget>,
     pub(crate) source: std::sync::Arc<crate::canvas::element_panel::ElementPanelSource>,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
@@ -1292,7 +1293,7 @@ pub(crate) struct PlotElementComponent {
 
 #[derive(Clone)]
 pub(crate) struct PlotFixedComponent {
-    pub(crate) target: Option<crate::elements::ViewTarget>,
+    pub(crate) target: Option<PanelTarget>,
     pub(crate) source: crate::composition::PlotFixedSource,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
@@ -1336,7 +1337,7 @@ impl PlotTextSource {
 
 #[derive(Clone)]
 pub(crate) struct PlotTextComponent {
-    pub(crate) target: Option<crate::elements::ViewTarget>,
+    pub(crate) target: Option<PanelTarget>,
     pub(crate) source: std::sync::Arc<PlotTextSource>,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
@@ -1385,7 +1386,7 @@ impl PlotGuideDeclaration {
 
 #[derive(Clone)]
 pub(crate) struct PlotGuideComponent {
-    pub(crate) target: Option<crate::elements::ViewTarget>,
+    pub(crate) target: Option<PanelTarget>,
     pub(crate) source: Arc<PlotGuideDeclaration>,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
@@ -1491,7 +1492,7 @@ impl SharedPayload {
             ComponentOrder::Element(index) => {
                 let component = self.element_components.get(index)?;
                 Some(PlotComponentRef {
-                    target: component.target.as_ref(),
+                    target: component.target.as_ref().map(PanelTarget::declaration),
                     kind: PlotComponentRefKind::Element {
                         declaration: component.declaration(),
                         side: component.side,
@@ -1506,7 +1507,7 @@ impl SharedPayload {
             ComponentOrder::Fixed(index) => {
                 let component = self.fixed_components.get(index)?;
                 Some(PlotComponentRef {
-                    target: component.target.as_ref(),
+                    target: component.target.as_ref().map(PanelTarget::declaration),
                     kind: PlotComponentRefKind::Fixed {
                         declaration: component,
                     },
@@ -1527,14 +1528,14 @@ impl SharedPayload {
                     },
                 };
                 Some(PlotComponentRef {
-                    target: component.target.as_ref(),
+                    target: component.target.as_ref().map(PanelTarget::declaration),
                     kind,
                 })
             }
             ComponentOrder::Guide(index) => {
                 let component = self.guide_components.get(index)?;
                 Some(PlotComponentRef {
-                    target: component.target.as_ref(),
+                    target: component.target.as_ref().map(PanelTarget::declaration),
                     kind: PlotComponentRefKind::Guide {
                         declaration: &component.source,
                         side: component.side,
@@ -2936,10 +2937,7 @@ impl PlotDescription {
         &self.payload.component_order
     }
 
-    pub(crate) fn rail_target(
-        &self,
-        entry: ComponentOrder,
-    ) -> Option<&crate::elements::ViewTarget> {
+    pub(crate) fn rail_target(&self, entry: ComponentOrder) -> Option<&PanelTarget> {
         match entry {
             ComponentOrder::Element(index) => {
                 self.payload.element_components[index].target.as_ref()
@@ -2969,16 +2967,18 @@ impl PlotDescription {
             .is_some_and(|target| target.matches_plot_panel(Some(cell)))
     }
 
-    pub(crate) fn validate_rail_target(
-        &self,
-        target: Option<&crate::elements::ViewTarget>,
-    ) -> crate::Result<()> {
-        crate::elements::overlay::validate_annotation_target(
-            self,
-            target,
-            None,
-            "Plot component rail",
-        )
+    pub(crate) fn validate_rail_target(&self, target: Option<&PanelTarget>) -> crate::Result<()> {
+        match target {
+            Some(target) => {
+                self.validate_component_target(target.declaration(), "Plot component rail")
+            }
+            None => crate::elements::overlay::validate_annotation_target(
+                self,
+                None,
+                None,
+                "Plot component rail",
+            ),
+        }
     }
 
     pub(crate) fn selected_rails<'a>(
