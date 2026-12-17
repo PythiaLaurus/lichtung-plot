@@ -567,6 +567,7 @@ impl LayoutNode {
 
     pub(crate) fn from_plot(
         plot: &crate::decorations::plan::MeasuredPlotPlan,
+        borrowed_rails: &[crate::canvas::plot_rail::PlotRailPlan],
         source: &crate::builder::PlotDescription,
         allocated: Rect,
         root_height: f64,
@@ -629,10 +630,11 @@ impl LayoutNode {
             node.children
                 .push(guide.report_node(&owner, root_height, false)?);
         }
+        let mut borrowed = borrowed_rails.iter();
         for rail in &plot.rails {
-            let child = rail
-                .panel
-                .report_node(&rail.owner, rail.track, root_height)?;
+            let child =
+                rail.panel(&mut borrowed)?
+                    .report_node(&rail.owner, rail.track, root_height)?;
             node.children.push(child);
         }
         Ok(node)
@@ -732,6 +734,7 @@ pub(crate) fn append_inset_report_children(
         let registered = root.plot(&inset.plot.plot_id)?;
         let mut node = LayoutNode::from_plot(
             &inset.plot,
+            &inset.borrowed_rails,
             registered.source,
             Rect::from_panel(inset.outer, height)?,
             height,
@@ -1199,6 +1202,7 @@ impl LayoutReport {
             (MeasuredRootContent::Single { plot, legend }, RootSource::Plot(source)) => {
                 let mut panel = LayoutNode::from_plot(
                     plot,
+                    &[],
                     source,
                     Rect::from_panel(plot.selected.cell, height)?,
                     height,

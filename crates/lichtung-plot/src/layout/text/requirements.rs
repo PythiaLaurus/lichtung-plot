@@ -761,7 +761,10 @@ pub(crate) fn foundational_plot_requirements(
     filter_point_label_x_to_limits: bool,
     filter_point_label_y_to_limits: bool,
     prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
-    rails: Option<&crate::canvas::plot_rail::PlotRailSet>,
+    rails: Option<(
+        &crate::canvas::plot_rail::PlotRailSet,
+        &[crate::orchestrator::registration::PlotRegistration<'_>],
+    )>,
 ) -> Result<Vec<PreparedTextRequirement>, Error> {
     let mut requirements = Vec::new();
     PreparedTextRequirement::append_plot(
@@ -800,7 +803,10 @@ impl PreparedTextRequirement {
         filter_point_label_x_to_limits: bool,
         filter_point_label_y_to_limits: bool,
         mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
-        rails: Option<&crate::canvas::plot_rail::PlotRailSet>,
+        rails: Option<(
+            &crate::canvas::plot_rail::PlotRailSet,
+            &[crate::orchestrator::registration::PlotRegistration<'_>],
+        )>,
     ) -> Result<(), Error> {
         use crate::layout::kernel::AddressRole;
 
@@ -1042,11 +1048,12 @@ impl PreparedTextRequirement {
             filter_point_label_y_to_limits,
             prepared_stage.as_deref_mut(),
         )?;
-        if let Some(rails) = rails {
+        if let Some((rails, registrations)) = rails {
             let rail_base = plots
                 .and_then(|plots| plots.first())
                 .map_or(base, |registered| &registered.scope.address);
             rails.append_requirements(
+                registrations,
                 theme,
                 rail_base,
                 requirements,

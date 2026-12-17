@@ -114,6 +114,7 @@ pub(crate) struct MeasuredInsetPlan {
     pub(crate) slot: usize,
     pub(crate) outer: PixelRect,
     pub(crate) plot: Arc<crate::decorations::plan::MeasuredPlotPlan>,
+    pub(crate) borrowed_rails: Box<[crate::canvas::plot_rail::PlotRailPlan]>,
     pub(crate) frame: Arc<RootFramePlan>,
     pub(crate) legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
     pub(crate) source_mark: Option<source::MeasuredSourceMark>,
@@ -166,11 +167,17 @@ impl MeasuredInsets {
             .is_some()
     }
 
-    pub(crate) fn plot_result(&self, slot: usize) -> Option<&crate::spec::PlotRenderResult> {
-        self.suppliers
-            .get(slot)
-            .and_then(Option::as_deref)
-            .map(|plan| &plan.result)
+    /// A trial may read all captured suppliers, but only finish rails on
+    /// the inset trees it added. Earlier levels may already be frozen.
+    pub(crate) fn borrowed_trial(
+        &mut self,
+        mark: usize,
+    ) -> (&mut [MeasuredInsetPlan], &[Option<Arc<MeasuredPlotPlan>>]) {
+        let start = self
+            .log
+            .get(mark)
+            .map_or(self.levels.len(), |entry| entry.levels_start);
+        (&mut self.levels[start..], &self.suppliers)
     }
 
     pub(crate) fn measure_parent(
@@ -552,7 +559,7 @@ pub(crate) fn append_text_requirements(
             true,
             true,
             Some(&mut *stage),
-            Some(rails),
+            Some((rails, plots)),
         )?;
         crate::layout::PreparedTextRequirement::append_preference_metrics(
             requirements,
@@ -611,7 +618,7 @@ pub(crate) fn prepare_plot_intrinsics_for_insets(
             diagnostic_scope: registered.scope.render_name.as_deref(),
             y_visible: registered.policy.axis_text.tick_labels[1],
         };
-        crate::orchestrator::root::prepare_plot_rail_intrinsics(intrinsic, &inputs)?;
+        crate::orchestrator::root::prepare_plot_rail_intrinsics(intrinsic, plots, &inputs)?;
         if registered.axes.coordinate().is_none() {
             continue;
         }
@@ -776,6 +783,7 @@ pub(crate) fn render_parent_insets(
                 registered.source,
                 registered.kind(),
                 &node.plot,
+                &node.borrowed_rails,
                 node.legend.as_ref(),
                 &node.frame,
                 &node.plot.panel_path,
@@ -984,6 +992,7 @@ fn measure_inset_node(
         slot: 0,
         outer,
         plot: panel_plan,
+        borrowed_rails: Box::default(),
         frame: frame.into_shared(),
         legend,
         source_mark: None,

@@ -18,6 +18,7 @@ use crate::layout::{
 };
 use crate::orchestrator::elements_draw::collect_local_authored_layer_text_requirements;
 use crate::orchestrator::registration::PlotRegistration;
+use crate::orchestrator::root::BorrowedAxisTarget;
 use crate::render::backend::Backend;
 use crate::render::geometry::GeometrySnapshot;
 use crate::text::TextRequestContext;
@@ -136,6 +137,7 @@ impl PlotRailIntrinsic {
 
     fn prepare(
         &self,
+        plots: &[PlotRegistration<'_>],
         request: &TextRequestContext<'_, '_>,
         operation: &OperationContext,
     ) -> crate::Result<()> {
@@ -164,7 +166,7 @@ impl PlotRailIntrinsic {
                     })
                     .map_err(|_| Error::Render("Plot rail intrinsics were already prepared".into()))
             }
-            Self::Axis(axis) => axis.prepare(request, operation),
+            Self::Axis(axis) => axis.prepare(plots, request, operation),
             Self::Fixed { .. } => Ok(()),
             Self::Guide { panel, prepared } => {
                 let ((hard_width, hard_height), preferred_width) = panel.intrinsics(request)?;
@@ -186,6 +188,7 @@ impl PlotRailIntrinsic {
 
     fn append_requirements(
         &self,
+        plots: &[PlotRegistration<'_>],
         request: &TextRequestContext<'_, '_>,
         address: &ComponentAddress,
         requirements: &mut Vec<PreparedTextRequirement>,
@@ -204,10 +207,7 @@ impl PlotRailIntrinsic {
                     .prose()
                     .append_census_requirements(request, address, 0, requirements, stage)
             }
-            Self::Axis(axis) => {
-                axis.source
-                    .census(address, request, &axis.categories, requirements, stage)
-            }
+            Self::Axis(axis) => axis.census(plots, address, request, requirements, stage),
             Self::Guide { panel, .. } => panel.append_requirements(requirements, request, stage),
             Self::Fixed { .. } => Ok(()),
         }
@@ -222,6 +222,15 @@ pub(crate) struct PreparedPlotRail {
 }
 
 impl PreparedPlotRail {
+    pub(crate) fn external_target(&self, host: usize) -> Option<BorrowedAxisTarget> {
+        match &self.intrinsic {
+            PlotRailIntrinsic::Axis(axis) => {
+                axis.target.filter(|target| target.source_slot != host)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn owner_panel(&self, plot_panel: &PanelPath) -> PanelPath {
         plot_panel.clone().component_rail(self.index)
     }
@@ -269,6 +278,7 @@ impl PlotRailSet {
     pub(crate) fn prepare(
         sizing: crate::layout::RootRequest,
         registered: &PlotRegistration<'_>,
+        plots: &[PlotRegistration<'_>],
         operation: &OperationContext,
     ) -> crate::Result<Self> {
         let plot = registered.source;
@@ -289,6 +299,12 @@ impl PlotRailSet {
         }
         let mut rails = Vec::new();
         fit::reserve(&mut rails, count, "prepared Plot component rails")?;
+        let mut targets = registered
+            .policy
+            .rail_targets
+            .iter()
+            .copied()
+            .map(|target| (target, &plots[target.source_slot]));
         let mut index = 0usize;
         for entry in plot.component_order_spec() {
             crate::operation::check()?;
@@ -355,6 +371,7 @@ impl PlotRailSet {
                         registered,
                         operation,
                         sizing,
+                        &mut targets,
                     )?;
                     rails.push(PreparedPlotRail {
                         index,
@@ -376,6 +393,7 @@ impl PlotRailSet {
 
     pub(crate) fn prepare_intrinsics(
         &self,
+        plots: &[PlotRegistration<'_>],
         request: &TextRequestContext<'_, '_>,
         operation: &OperationContext,
     ) -> crate::Result<()> {
@@ -384,7 +402,7 @@ impl PlotRailSet {
         }
         for rail in &self.rails {
             crate::operation::check()?;
-            rail.intrinsic.prepare(request, operation)?;
+            rail.intrinsic.prepare(plots, request, operation)?;
         }
         self.finalized
             .set(())
@@ -393,6 +411,7 @@ impl PlotRailSet {
 
     pub(crate) fn append_requirements(
         &self,
+        plots: &[PlotRegistration<'_>],
         request: &TextRequestContext<'_, '_>,
         rail_base: &ComponentAddress,
         requirements: &mut Vec<PreparedTextRequirement>,
@@ -402,7 +421,7 @@ impl PlotRailSet {
             crate::operation::check()?;
             let address = rail_address(rail_base, rail.index)?;
             rail.intrinsic
-                .append_requirements(request, &address, requirements, stage)?;
+                .append_requirements(plots, request, &address, requirements, stage)?;
         }
         Ok(())
     }
@@ -444,21 +463,31 @@ pub(crate) fn rail_address(
     )
 }
 
-fn prepare_guide_rail(
+fn prepare_guide_rail<'a, 'src: 'a>(
     declaration: &PlotGuideDeclaration,
     owner: ComponentAddress,
     rail: usize,
     registered: &PlotRegistration<'_>,
     operation: &OperationContext,
     sizing: crate::layout::RootRequest,
+    targets: &mut impl Iterator<Item = (BorrowedAxisTarget, &'a PlotRegistration<'src>)>,
 ) -> crate::Result<PlotRailIntrinsic> {
     let theme = &registered.appearance;
     let labels = Some(&registered.policy.labels);
     let panel = match declaration {
         PlotGuideDeclaration::Axis(PlotRuler { source, .. })
         | PlotGuideDeclaration::Ticks(PlotRuler { source, .. }) => {
+            let target = if source.is_borrowed() {
+                Some(
+                    targets
+                        .next()
+                        .ok_or_else(|| Error::Render("missing borrowed Plot rail target".into()))?,
+                )
+            } else {
+                None
+            };
             return Ok(PlotRailIntrinsic::Axis(Box::new(axis::AxisRail::new(
-                source, registered, rail, &owner, sizing,
+                source, registered, rail, &owner, sizing, target,
             )?)));
         }
         PlotGuideDeclaration::Legend(legend) => match legend.source() {
@@ -501,6 +530,59 @@ pub(crate) enum PlotRailPlan {
     Fixed(crate::composition::PlacedContent),
     Text(TextPanelPlan),
     Guide(GuidePanelPlan),
+}
+
+/// Resolve only the external rails of a measured child. A cached host may
+/// be reused while a sibling changes its selection in this layout attempt.
+pub(crate) fn select_borrowed<'a>(
+    root: &crate::orchestrator::root::Root<'_>,
+    host: &crate::decorations::plan::MeasuredPlotPlan,
+    supplier: impl Fn(usize) -> Option<&'a crate::spec::PlotRenderResult>,
+    round: &mut FeedbackRound,
+    automatic_height: bool,
+) -> crate::Result<FitOutcome<Box<[PlotRailPlan]>>> {
+    if host.rails.is_empty() || root.plots[host.plot_id.slot].policy.rail_targets.is_empty() {
+        return Ok(FitOutcome::Measured(Box::default()));
+    }
+    let mut plans = Vec::new();
+    let registered = root.plot(&host.plot_id)?;
+    let set = root
+        .plot_intrinsic(&host.plot_id)?
+        .rail_set()
+        .expect("prepared Plot rails");
+    for (rail, measured) in set.rails.iter().zip(&host.rails) {
+        let Some(target) = rail.external_target(host.plot_id.slot) else {
+            continue;
+        };
+        let PlotRailIntrinsic::Axis(axis) = &rail.intrinsic else {
+            unreachable!()
+        };
+        crate::operation::check()?;
+        let result = supplier(target.source_slot)
+            .ok_or_else(|| Error::Render("borrowed Plot rail supplier was not measured".into()))?;
+        let request =
+            TextRequestContext::new(&root.plots[target.source_slot].appearance, &root.text);
+        let address = rail_address(&registered.scope.address, rail.index)?;
+        let outcome = axis.select(
+            measured.track,
+            host.result.layout.projection.panel_box(),
+            &measured.owner,
+            result,
+            &request,
+            &root.operation,
+            &FitScope::new(&address, 0),
+            round,
+            automatic_height,
+        )?;
+        match outcome {
+            FitOutcome::Measured(plan) => {
+                fit::reserve_growth(&mut plans, 1, "borrowed Plot rails")?;
+                plans.push(PlotRailPlan::Axis(plan));
+            }
+            FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+        }
+    }
+    Ok(FitOutcome::Measured(plans.into_boxed_slice()))
 }
 
 impl PlotRailPlan {
@@ -606,6 +688,7 @@ pub(crate) fn select_plot_rail(
     rail: &PreparedPlotRail,
     cell: PixelRect,
     area: PixelRect,
+    host: &crate::spec::PlotRenderResult,
     root_size: (f64, f64),
     root_id: &crate::data::InstanceId,
     ancestors: &crate::elements::AncestorChain,
@@ -627,6 +710,7 @@ pub(crate) fn select_plot_rail(
                 cell,
                 area,
                 &rail.owner_panel(panel_path),
+                host,
                 request,
                 operation,
                 scope,

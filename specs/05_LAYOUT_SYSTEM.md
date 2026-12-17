@@ -3857,9 +3857,30 @@ axis text targets, `Axes` paint and guide hits. Its report contains an
 `AxisPanel` with the selected `AxisSpine` geometry, including for tick bands
 whose spine ink is hidden. Encoding replays the selected plan. A rail
 requires a single host plot area: Matrix and Marginal have multiple regions.
-`Axis::from_panel` and bands derived from it require supplier resolution
-and are rejected at attachment. Existing facet and recipe restrictions on
-Plot component rails apply.
+Existing facet and recipe restrictions on Plot component rails apply.
+
+`Plot::component(Axis::from_panel(path, reference))?` and the corresponding
+`Ticks::major` and `Ticks::minor` bands borrow the effective axis using the
+Canvas borrowed-axis rules above. The empty path selects the host itself,
+including on a standalone Plot. Other paths require a Canvas and start at
+the host's containing Canvas level, also for hosts inside insets. Each
+mount resolves independently. Missing or ineligible suppliers fail during
+preparation. A surviving rail reference protects its free-panel target
+against removal or replacement, including paths through that panel.
+
+Bare borrowed rails use zero gap and the source orientation (bottom for X,
+left for Y, declared side for a secondary). Explicit placement may choose
+either parallel edge and a gap; perpendicular edges are errors. Readback
+keeps the original declaration and selected placement. The receiving edge
+does not change the source `AxisRef`, tick slots, text targets or hit values.
+
+A borrowed rail reprojects the supplier's same-attempt mapping and selected
+ticks onto the final host `plot_area`, using the supplier's text roles.
+It does not select ticks at the host span or invoke supplier callbacks.
+Sibling order is immaterial. Cross-level and inset references use the same
+trial and rollback boundary as Canvas axes and GridLines. The host retains
+its own track, gutter and endpoint feedback; a reused host plan cannot
+freeze a sibling's selection across attempts.
 
 ##### Python axis windows
 

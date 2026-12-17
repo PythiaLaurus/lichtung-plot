@@ -109,7 +109,12 @@ impl AxisSource {
     fn borrowed_secondary<'src>(
         &self,
         supplier: &PlotRegistration<'src>,
-    ) -> Result<Option<std::borrow::Cow<'src, crate::coordinates::SecondaryAxis>>> {
+    ) -> Result<
+        Option<(
+            usize,
+            std::borrow::Cow<'src, crate::coordinates::SecondaryAxis>,
+        )>,
+    > {
         let Some(reference) = self.borrowed_ref() else {
             return Ok(None);
         };
@@ -135,6 +140,18 @@ impl AxisSource {
         let panel_path = supplier.scope.panel_path();
         source
             .effective_secondary_axis_cow(declaration, *index, None, &panel_path)
+            .map(|axis| Some((*index, axis)))
+    }
+
+    pub(super) fn secondary_rail_theme(
+        &self,
+        supplier: &PlotRegistration<'_>,
+    ) -> Result<Option<Box<crate::theme::ResolvedTheme>>> {
+        let Some((index, secondary)) = self.borrowed_secondary(supplier)? else {
+            return Ok(None);
+        };
+        crate::orchestrator::coordinates_extras::secondary_rail_theme(supplier, &secondary, index)
+            .map(Box::new)
             .map(Some)
     }
 
@@ -217,7 +234,7 @@ impl AxisSource {
             return Ok(());
         }
         let owner = self.address(cell)?;
-        if let Some(secondary) = self.borrowed_secondary(supplier)? {
+        if let Some((_, secondary)) = self.borrowed_secondary(supplier)? {
             let options = secondary.get_options();
             if !options.visible {
                 return Ok(());
@@ -568,7 +585,7 @@ impl AxisSource {
         if !self.visible {
             return Ok(intrinsic);
         }
-        if let Some(secondary) = self.borrowed_secondary(supplier)? {
+        if let Some((_, secondary)) = self.borrowed_secondary(supplier)? {
             return self.borrowed_secondary_intrinsics(theme, secondary.as_ref(), root_request);
         }
         let vertical = !self.side.is_horizontal();
@@ -1005,10 +1022,10 @@ impl AxisSource {
         clippy::too_many_arguments,
         reason = "borrowed axis planning carries the destination owner path and supplier measurement together"
     )]
-    fn plan_borrowed(
+    pub(super) fn plan_borrowed(
         &self,
-        root: CanvasScope<'_, '_>,
-        label: &str,
+        request: &TextRequestContext<'_, '_>,
+        operation: &crate::font::canonical::OperationContext,
         owner_path: &crate::layout::PanelPath,
         panel: PixelRect,
         supplier: &crate::spec::PlotRenderResult,
@@ -1021,13 +1038,7 @@ impl AxisSource {
             .filter(|reference| matches!(reference, AxisRef::Secondary { .. }));
         let geometry = if let Some(reference) = secondary_reference {
             self.measure_borrowed_secondary(
-                panel,
-                supplier,
-                reference,
-                &root.request(),
-                &root.operation,
-                owner_path,
-                scope,
+                panel, supplier, reference, request, operation, owner_path, scope,
             )
         } else {
             let source_capture = supplier
@@ -1039,15 +1050,13 @@ impl AxisSource {
                 &supplier.layout,
                 source_side,
                 source_capture,
-                &root.request(),
-                &root.operation,
+                request,
+                operation,
                 owner_path,
                 scope,
             )
         };
-        fit::outcome(geometry).map_err(|error| {
-            error.with_prefix(&format!("Canvas {label} {} axis", self.side.as_str()))
-        })
+        fit::outcome(geometry)
     }
 
     pub(super) fn minimum(
@@ -1511,15 +1520,22 @@ impl Canvas {
                     let measured = supplier(target.source_slot).ok_or_else(|| {
                         Error::Render("borrowed axis source Plot was not measured".into())
                     })?;
-                    source.plan_borrowed(
-                        root,
-                        &label,
-                        &owner_path,
-                        inset,
-                        measured,
-                        target.side,
-                        &scope,
-                    )?
+                    source
+                        .plan_borrowed(
+                            &root.request(),
+                            &root.operation,
+                            &owner_path,
+                            inset,
+                            measured,
+                            target.side,
+                            &scope,
+                        )
+                        .map_err(|error| {
+                            error.with_prefix(&format!(
+                                "Canvas {label} {} axis",
+                                source.side.as_str()
+                            ))
+                        })?
                 }
             };
             let plan = match outcome {
@@ -1556,9 +1572,13 @@ pub(super) fn resolve_all_borrowed_references<'src>(
     insets: &mut crate::orchestrator::insets::PreparedInsets,
     pending_refs: &[(Vec<usize>, Vec<usize>)],
 ) -> Result<()> {
-    if pending_refs
+    let has_rails = plots
         .iter()
-        .all(|(borrowed, grids)| borrowed.is_empty() && grids.is_empty())
+        .any(|plot| plot.source.borrowed_rulers().next().is_some());
+    if !has_rails
+        && pending_refs
+            .iter()
+            .all(|(borrowed, grids)| borrowed.is_empty() && grids.is_empty())
     {
         return Ok(());
     }
@@ -1566,6 +1586,9 @@ pub(super) fn resolve_all_borrowed_references<'src>(
     crate::data::source::reserve_source(&mut named_indices, nodes.len())?;
     named_indices.resize_with(nodes.len(), || None);
     for (level, (borrowed_axes, grid_plots)) in pending_refs.iter().enumerate() {
+        if has_rails {
+            resolve_level_rails(nodes, level, plots, topologies, insets, &mut named_indices)?;
+        }
         if !borrowed_axes.is_empty() {
             resolve_level_borrowed_axes(
                 nodes,
@@ -1587,6 +1610,190 @@ pub(super) fn resolve_all_borrowed_references<'src>(
                 grid_plots,
                 &mut named_indices,
             )?;
+        }
+    }
+    Ok(())
+}
+
+fn capture_ruler(
+    plots: &mut [PlotRegistration<'_>],
+    axis: &AxisSource,
+    target: BorrowedAxisTarget,
+) -> Result<()> {
+    if axis.visible {
+        let reference = &axis.borrowed_ref().expect("borrowed ruler").axis;
+        if matches!(reference, AxisRef::Secondary { .. }) {
+            request_borrowed_secondary(plots, target.source_slot, reference)?;
+        } else {
+            plots[target.source_slot].policy.borrowed_axes[target.side] = true;
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Canvas slots and Plot rails resolve against the same nested topology and inset forest"
+)]
+fn resolve_ruler<'src>(
+    nodes: &[super::CanvasNodeMeta<'src>],
+    level: usize,
+    plots: &mut [PlotRegistration<'_>],
+    topologies: &mut [crate::orchestrator::root::PreparedCanvasTopology],
+    insets: &mut crate::orchestrator::insets::PreparedInsets,
+    named_indices: &mut [Option<std::collections::HashMap<&'src str, usize>>],
+    axis: &AxisSource,
+    prefix: impl Fn() -> String,
+) -> Result<BorrowedAxisTarget> {
+    let reference = axis.borrowed_ref().expect("borrowed ruler");
+    let fail = |message: &str| Error::Data(format!("{}: {message}", prefix()).into());
+    let steps = reference.path.steps();
+    if steps.is_empty() {
+        return Err(fail("requires a Canvas panel anchor, not root"));
+    }
+    let resolved = resolve_borrowed_path(nodes, topologies, insets, level, steps, named_indices)
+        .map_err(|error| match error {
+            Error::Data(diagnostic) => Error::Data(diagnostic.with_prefix(&prefix())),
+            other => other,
+        })?;
+    let (source_slot, side, source_level, inset_root) = validate_resolved_borrowed_source(
+        nodes,
+        plots,
+        topologies,
+        resolved,
+        &reference.axis,
+        axis.minor_only.then_some("Ticks::minor"),
+        &fail,
+    )?;
+    if let Some(root_level) = inset_root {
+        insets.require_inset_root(root_level);
+    }
+    if inset_root.is_some() || source_level.is_some_and(|source_level| source_level != level) {
+        topologies[level].cross_level_borrows = true;
+    }
+    let target = BorrowedAxisTarget { source_slot, side };
+    capture_ruler(plots, axis, target)?;
+    Ok(target)
+}
+
+fn self_ruler(
+    plots: &mut [PlotRegistration<'_>],
+    slot: usize,
+    axis: &AxisSource,
+) -> Result<BorrowedAxisTarget> {
+    let reference = axis.borrowed_ref().expect("borrowed ruler");
+    let host = &plots[slot];
+    let fail = |message: &str| {
+        Error::Data(
+            format!(
+                "Plot rail Axis::from_panel({:?}, {:?}) at {:?}: {message}",
+                reference.path,
+                reference.axis,
+                host.scope.panel_path()
+            )
+            .into(),
+        )
+    };
+    if !reference.path.is_root() {
+        return Err(fail("non-root panel paths require a Canvas"));
+    }
+    let side = validate_borrowed_axis_source(
+        host.source,
+        host,
+        &reference.axis,
+        axis.minor_only.then_some("Ticks::minor"),
+        &fail,
+    )?;
+    let target = BorrowedAxisTarget {
+        source_slot: slot,
+        side,
+    };
+    capture_ruler(plots, axis, target)?;
+    Ok(target)
+}
+
+pub(crate) fn resolve_standalone_rails(plots: &mut [PlotRegistration<'_>]) -> Result<()> {
+    for slot in 0..plots.len() {
+        let source = plots[slot].source;
+        if source.borrowed_rulers().next().is_some() {
+            let targets = crate::data::source::collect_source(
+                source
+                    .borrowed_rulers()
+                    .map(|axis| self_ruler(plots, slot, axis)),
+            )?;
+            plots[slot].policy.rail_targets = targets.into_boxed_slice();
+        }
+    }
+    Ok(())
+}
+
+/// A rail on an inset uses the namespace of its containing Canvas, while
+/// the empty path always identifies the plot that declares the rail.
+fn resolve_level_rails<'src>(
+    nodes: &[super::CanvasNodeMeta<'src>],
+    level: usize,
+    plots: &mut [PlotRegistration<'_>],
+    topologies: &mut [crate::orchestrator::root::PreparedCanvasTopology],
+    insets: &mut crate::orchestrator::insets::PreparedInsets,
+    named_indices: &mut [Option<std::collections::HashMap<&'src str, usize>>],
+) -> Result<()> {
+    let mut stack = Vec::new();
+    for n in 0..topologies[level].producers.len() {
+        let index = topologies[level].producers[n].0;
+        let Some(CanvasAnchor::Plot(id)) = &topologies[level].slots[index] else {
+            continue;
+        };
+        let roots = insets.roots_for(id);
+        crate::layout::fit::reserve_growth(&mut stack, roots.len(), "rail inset roots")?;
+        stack.extend(roots.iter().map(|&root| (root, root)));
+        let mut current = Some((id.slot, None));
+        while let Some((slot, inset_root)) = current {
+            crate::operation::check()?;
+            let source = plots[slot].source;
+            let mut targets = Vec::new();
+            for axis in source.borrowed_rulers() {
+                let reference = axis.borrowed_ref().expect("borrowed ruler");
+                let target = if reference.path.is_root() {
+                    self_ruler(plots, slot, axis)?
+                } else {
+                    let owner = plots[slot].scope.panel_path();
+                    resolve_ruler(
+                        nodes,
+                        level,
+                        plots,
+                        topologies,
+                        insets,
+                        named_indices,
+                        axis,
+                        || {
+                            format!(
+                                "Plot rail Axis::from_panel({:?}, {:?}) at {owner:?}",
+                                reference.path, reference.axis
+                            )
+                        },
+                    )?
+                };
+                if let Some(root) = inset_root.filter(|_| slot != target.source_slot) {
+                    // Inset hosts must finish inside this level's rollback boundary.
+                    insets.require_inset_root(root);
+                    topologies[level].cross_level_borrows = true;
+                }
+                crate::data::source::reserve_source(&mut targets, 1)?;
+                targets.push(target);
+            }
+            plots[slot].policy.rail_targets = targets.into_boxed_slice();
+            current = if let Some((child, root)) = stack.pop() {
+                let child = &insets.levels[child];
+                crate::layout::fit::reserve_growth(
+                    &mut stack,
+                    child.children.len(),
+                    "rail inset children",
+                )?;
+                stack.extend(child.children.iter().map(|&entry| (entry, root)));
+                Some((child.plot_id.slot, Some(root)))
+            } else {
+                None
+            };
         }
     }
     Ok(())
@@ -1624,44 +1831,18 @@ fn resolve_level_borrowed_axes<'src>(
                     .owner_label_prefixed(&node.prefix_path, destination),
             )
         };
-        let fail = |message: &str| Error::Data(format!("{}: {message}", prefix()).into());
-        let steps = reference.path.steps();
-        if steps.is_empty() {
-            return Err(fail("requires a Canvas panel anchor, not root"));
-        }
-        let resolved =
-            resolve_borrowed_path(nodes, topologies, insets, level, steps, named_indices).map_err(
-                |error| match error {
-                    Error::Data(diagnostic) => Error::Data(diagnostic.with_prefix(&prefix())),
-                    other => other,
-                },
-            )?;
-        let (source_slot, side, source_level, inset_root) = validate_resolved_borrowed_source(
+        let target = resolve_ruler(
             nodes,
+            level,
             plots,
             topologies,
-            resolved,
-            &reference.axis,
-            axis_source.minor_only.then_some("Ticks::minor"),
-            &fail,
+            insets,
+            named_indices,
+            axis_source,
+            prefix,
         )?;
-        if axis_source.visible {
-            if matches!(reference.axis, AxisRef::Secondary { .. }) {
-                request_borrowed_secondary(plots, source_slot, &reference.axis)?;
-            } else {
-                plots[source_slot].policy.borrowed_axes[side] = true;
-            }
-        }
-        if let Some(root_level) = inset_root {
-            insets.require_inset_root(root_level);
-        }
-        let topology = &mut topologies[level];
-        if inset_root.is_some() || source_level.is_some_and(|source_level| source_level != level) {
-            topology.cross_level_borrows = true;
-        }
-        topology.slots[destination] = Some(CanvasAnchor::Axis(PreparedAxisAnchor::Borrowed(
-            BorrowedAxisTarget { source_slot, side },
-        )));
+        topologies[level].slots[destination] =
+            Some(CanvasAnchor::Axis(PreparedAxisAnchor::Borrowed(target)));
     }
     Ok(())
 }

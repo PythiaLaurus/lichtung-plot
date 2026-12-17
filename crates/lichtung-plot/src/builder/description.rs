@@ -395,7 +395,7 @@ pub(crate) enum PlotComponentRefKind<'a> {
 }
 
 impl PlotComponentRef<'_> {
-    /// The stored independent axis, only for a complete axis rail.
+    /// The stored axis, only for a complete axis rail.
     #[must_use]
     pub fn get_axis(&self) -> Option<&crate::coordinates::Axis> {
         match self.kind {
@@ -926,20 +926,18 @@ fn validate_plot_guide_declaration(declaration: &PlotGuideDeclaration) -> crate:
 }
 
 macro_rules! ruler_component {
-    ($item:ident $(, $accessor:ident)?) => {
+    ($item:ident) => {
         impl TryFrom<crate::coordinates::$item> for PlotComponent {
             type Error = crate::Error;
             fn try_from(value: crate::coordinates::$item) -> crate::Result<Self> {
-                if value$(.$accessor())?.get_source().is_some() {
-                    return Err(crate::Error::Data(
-                        "Plot axis and tick rails require an independent Axis; Axis::from_panel needs a resolved supplier and is not supported on Plot rails".into(),
-                    ));
-                }
                 let source = crate::data::source::source_arc(value.clone().admit()?)?;
                 let options = crate::layout::ComponentOptions::side(source.side);
                 Ok(Self {
                     kind: PlotComponentKind::Guide {
-                        declaration: PlotGuideDeclaration::$item(PlotRuler { item: value, source }),
+                        declaration: PlotGuideDeclaration::$item(PlotRuler {
+                            item: value,
+                            source,
+                        }),
                         options: Some(options),
                     },
                 })
@@ -955,7 +953,7 @@ macro_rules! ruler_component {
     };
 }
 ruler_component!(Axis);
-ruler_component!(Ticks, get_axis);
+ruler_component!(Ticks);
 
 impl TryFrom<crate::guides::Legend> for PlotComponent {
     type Error = crate::Error;
@@ -1215,6 +1213,14 @@ impl<T: std::fmt::Debug> std::fmt::Debug for PlotRuler<T> {
 }
 
 impl PlotGuideDeclaration {
+    pub(crate) fn axis_source_mut(&mut self) -> Option<&mut Arc<crate::coordinates::AxisSource>> {
+        match self {
+            Self::Axis(axis) => Some(&mut axis.source),
+            Self::Ticks(ticks) => Some(&mut ticks.source),
+            _ => None,
+        }
+    }
+
     pub(crate) fn axis(&self) -> Option<&crate::coordinates::AxisSource> {
         match self {
             Self::Axis(axis) => Some(&axis.source),
@@ -2395,6 +2401,13 @@ impl PlotDescription {
 
     pub(crate) fn component_order_spec(&self) -> &[ComponentOrder] {
         &self.payload.component_order
+    }
+
+    pub(crate) fn borrowed_rulers(&self) -> impl Iterator<Item = &crate::coordinates::AxisSource> {
+        self.guide_components_spec()
+            .iter()
+            .filter_map(|component| component.source.axis())
+            .filter(|axis| axis.is_borrowed())
     }
 
     pub(crate) fn has_axis_rails(&self) -> bool {

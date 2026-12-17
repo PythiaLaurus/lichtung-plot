@@ -383,12 +383,13 @@ pub(crate) fn coordinate_intrinsic<'a>(
 
 pub(crate) fn prepare_plot_rail_intrinsics(
     slot: &PlotIntrinsics,
+    plots: &[crate::orchestrator::registration::PlotRegistration<'_>],
     input: &PlotIntrinsicInputs<'_, '_>,
 ) -> Result<(), crate::Error> {
     let rails = slot.rail_set().ok_or_else(|| {
         crate::Error::Render("Plot component rail declarations were not prepared".into())
     })?;
-    rails.prepare_intrinsics(&input.request, input.operation)
+    rails.prepare_intrinsics(plots, &input.request, input.operation)
 }
 
 pub(crate) fn prepare_plot_intrinsics(

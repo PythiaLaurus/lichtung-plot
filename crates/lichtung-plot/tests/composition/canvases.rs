@@ -1209,11 +1209,7 @@ fn plot_component_top_axis_picks_reversed_tick_on_final_span() -> lichtung_plot:
         area.left() + 0.8 * area.width(),
         ink.top() + ink.height() / 2.,
     );
-    let hits = frame.hit_test_with_radius(point, 2.)?;
-    let hit = hits.iter().find(|h| h.panel() == spine.owner()).unwrap();
-    let Some(GuideHit::AxisTick(tick)) = hit.guide() else {
-        panic!("missing tick")
-    };
+    let tick = rail_tick(&frame, spine.owner(), point)?;
     assert!(!tick.is_minor() && tick.source_index() == 1);
     assert_eq!(tick.value(), Some(&AxisValue::Numeric(2.)));
     Ok(())
@@ -1256,5 +1252,136 @@ fn plot_component_axis_rails_share_both_endpoint_margins() -> lichtung_plot::Res
         assert!(ink.left() >= track.left());
         assert!(ink.left() + ink.width() <= track.left() + track.width());
     }
+    Ok(())
+}
+
+fn rail_tick(
+    frame: &lichtung_plot::elements::PickFrame,
+    owner: &PanelPath,
+    point: (f64, f64),
+) -> lichtung_plot::Result<lichtung_plot::guides::AxisTickHit> {
+    let hits = frame.hit_test_with_radius(point, 2.)?;
+    let hit = hits.iter().find(|hit| hit.panel() == owner).unwrap();
+    let Some(GuideHit::AxisTick(tick)) = hit.guide() else {
+        panic!("missing rail tick at {point:?}")
+    };
+    Ok(tick.clone())
+}
+
+#[test]
+fn plot_component_borrows_later_plot_once_for_both_tick_levels() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{MinorTicks, TickGeneration},
+        layout::LayoutRect,
+    };
+    use std::sync::{Arc, Mutex};
+
+    let spans = Arc::new(Mutex::new(Vec::new()));
+    let calls = spans.clone();
+    let source = rail_plot()
+        .x_limits(100., 110.)
+        .x_reversed(true)
+        .x_tick_generation(TickGeneration::function(move |ctx| {
+            let mut selected = calls.lock().unwrap();
+            assert!(
+                !selected.contains(&ctx.span()),
+                "repeated supplier selection"
+            );
+            selected.push(ctx.span());
+            Ok(vec![100., 102., 110.].into())
+        }))
+        .x_minor_ticks(MinorTicks::positions([99., 103.])?);
+    let axis = Axis::from_panel("source", AxisRef::X);
+    let host = rail_plot()
+        .component_with(&axis, ComponentOptions::side(AxisSide::Top).gap(5.)?)?
+        .component(Ticks::minor(&axis))?;
+    let page = Canvas::free()
+        .size(1600, 700)
+        .panel_at(host, ("host", LayoutRect::pixels(0., 0., 550., 560.)?))?
+        .panel_at(
+            source,
+            ("source", LayoutRect::pixels(600., 0., 900., 560.)?),
+        )?;
+    assert!(page.clone().remove_free_panels(["source"]).is_err());
+    assert!(page
+        .clone()
+        .replace_free_panel("source", rail_plot())
+        .is_err());
+
+    let frame = page.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let host = report.rect(&RectRef::plot_area("host"))?;
+    let source = report.rect(&RectRef::plot_area("source"))?;
+    let calls = spans.lock().unwrap();
+    assert!(calls.contains(&source.width()) && !calls.contains(&host.width()));
+    let spines = nodes_by_role(report, LayoutRole::AxisSpine);
+    let [major, minor] = spines.as_slice() else {
+        panic!("expected both borrowed rails")
+    };
+    for (spine, fraction, value, offset) in [(*major, 0.8, 102., -2.), (*minor, 0.7, 103., 2.)] {
+        let pt = (
+            host.left() + host.width() * fraction,
+            spine.allocated().top() + offset,
+        );
+        let tick = rail_tick(&frame, spine.owner(), pt)?;
+        assert_eq!(tick.is_minor(), offset > 0.);
+        assert_eq!(tick.source_index(), 1);
+        assert_eq!(tick.value(), Some(&AxisValue::Numeric(value)));
+    }
+    Ok(())
+}
+
+#[test]
+fn plot_component_borrows_inset_secondary_text_and_instant() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        data::{TimeValues, Timestamp},
+        elements::Overlay,
+        layout::LayoutRect,
+    };
+
+    let at = |offset| Timestamp::from_unix_ns(1_830_000_000_000_000_000_i128 + offset);
+    let top = AxisRef::secondary(AxisSide::Top, 0);
+    let clock = Plot::line(
+        TimeValues::new("time", [at(0)?, at(13)?])?,
+        NumericValues::new("y", [1., 4.]),
+    )
+    .x_limits(at(0)?, at(13)?)
+    .x_reversed(true)
+    .x_ticks(vec![
+        (at(0)?, Text::new("start")),
+        (at(2)?, Text::math("t_2")),
+    ]);
+    let source = rail_plot().overlay_with(clock, Overlay::default().x_axis(top.clone()))?;
+    let inner = Canvas::grid(1, 1)?.panel(
+        0,
+        0,
+        rail_plot().inset(source, LayoutRect::fraction(0.02, 0.02, 0.96, 0.96)?)?,
+    )?;
+    let path = PanelPath::from("inner").panel(0, 0).inset(0);
+    let axis = Axis::from_panel(&path, top.clone());
+    let frame = Canvas::grid(1, 2)?
+        .size(1600, 660)
+        .panel(0, 0, inner)?
+        .name_panel(0, 0, "inner")?
+        .panel(0, 1, rail_plot().component(Ticks::major(&axis))?)?
+        .render_for_picking()?;
+    let out = frame.output();
+    let report = out.layout_report()?;
+    let host = report.rect(&RectRef::plot_area((0, 1)))?;
+    let owner = component_rails(report)[0].owner();
+    let target = TextTarget::tick_label(top.clone(), 1);
+    let label = out.text_metrics_in(owner, target.clone())?;
+    assert_eq!(
+        label.logical_bounds(),
+        out.text_metrics_in(&path, target)?.logical_bounds()
+    );
+    let ink = label.page_ink_bounds().unwrap();
+    let pt = (
+        host.left() + host.width() * 11. / 13.,
+        ink.top() + ink.height() / 2.,
+    );
+    let tick = rail_tick(&frame, owner, pt)?;
+    assert_eq!(tick.axis(), &top);
+    assert_eq!(tick.value(), Some(&AxisValue::Instant(at(2)?)));
     Ok(())
 }

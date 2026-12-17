@@ -200,7 +200,21 @@ impl ResolvedLegend {
 pub(crate) struct MeasuredPlotRail {
     pub(crate) track: PixelRect,
     pub(crate) owner: crate::layout::PanelPath,
-    pub(crate) panel: crate::canvas::plot_rail::PlotRailPlan,
+    /// External axes are selected by the enclosing Canvas after all suppliers
+    /// have measured. Their plans belong to the trial, not this cached child.
+    panel: Option<crate::canvas::plot_rail::PlotRailPlan>,
+}
+
+impl MeasuredPlotRail {
+    pub(crate) fn panel<'a>(
+        &'a self,
+        borrowed: &mut std::slice::Iter<'a, crate::canvas::plot_rail::PlotRailPlan>,
+    ) -> Result<&'a crate::canvas::plot_rail::PlotRailPlan, Error> {
+        self.panel
+            .as_ref()
+            .or_else(|| borrowed.next())
+            .ok_or_else(|| Error::Render("missing resolved borrowed Plot rail".into()))
+    }
 }
 
 pub(crate) struct MeasuredPlotPlan {
@@ -1801,10 +1815,19 @@ fn plan_plot_attempt(
                 };
             let owner = rail.owner_panel(&panel_path);
             let track = track.at_content_height_change(rail_height_change);
+            if rail.external_target(selected.plot_id.slot).is_some() {
+                rails.push(MeasuredPlotRail {
+                    track,
+                    owner,
+                    panel: None,
+                });
+                continue;
+            }
             let plan = match crate::canvas::plot_rail::select_plot_rail(
                 rail,
                 track,
                 axes,
+                &result,
                 (root_w, root_h),
                 &root_id,
                 &ancestors,
@@ -1825,12 +1848,14 @@ fn plan_plot_attempt(
             rails.push(MeasuredPlotRail {
                 track,
                 owner,
-                panel: plan,
+                panel: Some(plan),
             });
         }
         let mut rail_geometry = GeometrySnapshot::new();
         for rail in &rails {
-            rail.panel.observe_geometry(&mut rail_geometry)?;
+            if let Some(panel) = &rail.panel {
+                panel.observe_geometry(&mut rail_geometry)?;
+            }
         }
         rail_geometry.observe_feedback(round)?;
     }

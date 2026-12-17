@@ -293,6 +293,7 @@ impl OwnedFacetPlan {
             let registered = root.plot(&child.plot.plot_id)?;
             let mut node = LayoutNode::from_plot(
                 &child.plot,
+                &[],
                 registered.source,
                 Rect::from_panel(self.cells[child.slot.0], height)?,
                 height,

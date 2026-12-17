@@ -731,6 +731,7 @@ pub(super) fn complete_plot_root<'src>(
         }
     }
     let mut plots = registry.finish()?;
+    crate::canvas::axis::resolve_standalone_rails(&mut plots)?;
     crate::layout::panel::validate_standalone_plot_grid_lines(source, &mut plots[..parent_count])?;
     super::insets::validate_standalone_inset_grid_lines(&insets, &mut plots)?;
     let scientific_results = super::science::collect(&plots, &prepared_stage.operation())?;
@@ -747,6 +748,7 @@ pub(super) fn complete_plot_root<'src>(
             let rails = crate::canvas::plot_rail::PlotRailSet::prepare(
                 source.sizing_request(),
                 registered,
+                &plots,
                 &operation,
             )?;
             intrinsic.set_rails(rails)?;
@@ -776,7 +778,7 @@ pub(super) fn complete_plot_root<'src>(
         true,
         true,
         Some(prepared_stage),
-        rails,
+        rails.map(|rails| (rails, plots.as_slice())),
     )?;
     crate::layout::PreparedTextRequirement::append_preference_metrics(
         &mut requirements,
@@ -811,7 +813,7 @@ pub(super) fn complete_plot_root<'src>(
             diagnostic_scope: registered.scope.render_name.as_deref(),
             y_visible: registered.policy.axis_text.tick_labels[1],
         };
-        super::root::prepare_plot_rail_intrinsics(intrinsic, &inputs)?;
+        super::root::prepare_plot_rail_intrinsics(intrinsic, &plots, &inputs)?;
         if registered.axes.coordinate().is_none() {
             continue;
         }
@@ -1146,6 +1148,7 @@ fn render_plot_scene(
                 source,
                 kind,
                 plot,
+                &[],
                 legend.as_ref(),
                 &layout.frame,
                 &PanelPath::root(),
@@ -1355,6 +1358,7 @@ pub(crate) fn render_single_plot_owned(
     source: &PlotDescription,
     kind: PlotKind,
     plot: &MeasuredPlotPlan,
+    borrowed_rails: &[crate::canvas::plot_rail::PlotRailPlan],
     legend: Option<&(String, crate::decorations::legend::LegendDrawPlan)>,
     frame: &crate::layout::RootFramePlan,
     prose_owner: &PanelPath,
@@ -1396,8 +1400,10 @@ pub(crate) fn render_single_plot_owned(
         }
         DecorationMode::SelfManaged => {}
     }
+    let mut borrowed = borrowed_rails.iter();
     for rail in &plot.rails {
-        rail.panel.paint(backend, &rail.owner, picking)?;
+        rail.panel(&mut borrowed)?
+            .paint(backend, &rail.owner, picking)?;
     }
     with_paint(
         backend,
