@@ -1,7 +1,9 @@
 //! Scientific domains of registered Canvas occurrences. Explicit windows precede family preparation;
 //! fully automatic groups combine the scale-aware seeds it produces.
 
-use super::{Canvas, CanvasAnchor, PlotOccurrenceId, ReconciledCanvasRanges};
+use super::{
+    row_facets::FacetCells, Canvas, CanvasAnchor, PlotOccurrenceId, ReconciledCanvasRanges,
+};
 use crate::coordinates::{AxisRef, SecondaryAxisKind};
 use crate::layout::{fit, AuthoredAxisSpec, Axis, PanelPath, PanelStep, RangeProvenance};
 use crate::orchestrator::registration::{CanvasAxisMember, DisplayExtent, PlotRegistrationBuild};
@@ -181,35 +183,6 @@ pub(super) fn facet_required(path: &PanelPath) -> Error {
         )
         .into(),
     )
-}
-
-/// One scan per source in a declaration batch, independent of grid area.
-/// This cache validates keys only; it never identifies mounted occurrences.
-#[derive(Default)]
-struct FacetCells(HashMap<*const crate::layout::FacetSpec, HashSet<crate::layout::FacetCell>>);
-
-impl FacetCells {
-    fn occupied(
-        &mut self,
-        spec: &crate::layout::FacetSpec,
-    ) -> Result<&HashSet<crate::layout::FacetCell>> {
-        let id = std::ptr::from_ref(spec);
-        if !self.0.contains_key(&id) {
-            let mut cells = HashSet::new();
-            for row in 0..spec.values().next().expect("facet values").len() {
-                crate::operation::check()?;
-                if let Some(cell) = spec.original_cell_at(row) {
-                    cells.try_reserve(1).map_err(|e| {
-                        Error::Render(format!("Canvas range facet keys: {e}").into())
-                    })?;
-                    cells.insert(cell);
-                }
-            }
-            super::reserve_canvas_range_map(&mut self.0, 1, "Canvas range partitions")?;
-            self.0.insert(id, cells);
-        }
-        Ok(&self.0[&id])
-    }
 }
 
 impl Canvas {

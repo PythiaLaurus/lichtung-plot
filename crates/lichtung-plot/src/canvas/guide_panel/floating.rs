@@ -19,6 +19,7 @@ pub(crate) struct Claims {
 }
 
 struct Pin {
+    anchor: Option<Source>,
     source: PanelPath,
     shared: Option<usize>,
     host: PanelPath,
@@ -64,7 +65,7 @@ impl Claims {
 
     pub(crate) fn standalone(plot: &PlotDescription) -> Result<Self> {
         let mut claims = Self::default();
-        claims.collect(plot, None, &[], &mut [])?;
+        claims.collect(plot, None, &[], &mut super::SourceIndex::default())?;
         Ok(claims)
     }
 
@@ -73,7 +74,7 @@ impl Claims {
         plot: &'src PlotDescription,
         mount: Option<(usize, usize)>,
         nodes: &[CanvasNodeMeta<'src>],
-        names: &mut [Option<HashMap<&'src str, usize>>],
+        names: &mut super::SourceIndex<'src>,
     ) -> Result<()> {
         if plot.insets_spec().is_empty() && plot.floating_components_spec().is_empty() {
             return Ok(());
@@ -135,6 +136,7 @@ impl Claims {
                     .map(|(level, _)| level);
                 crate::layout::fit::reserve_growth(&mut self.pins, 1, "floating legend claims")?;
                 self.pins.push(Pin {
+                    anchor,
                     source,
                     shared,
                     host: host.clone(),
@@ -184,6 +186,7 @@ impl Claims {
                 *slot = Some(entry.scope.id.slot);
             }
         }
+        let mut facets = super::FacetGuides::default();
         let lookup = |path: &PanelPath| {
             registered[path]
                 .ok_or_else(|| Error::Data(format!("no actual Plot at {path:?}").into()))
@@ -194,6 +197,7 @@ impl Claims {
         for pin in &self.pins {
             crate::operation::check()?;
             let Pin {
+                anchor,
                 ref host,
                 ref source,
                 shared,
@@ -204,7 +208,24 @@ impl Claims {
                 && !self.locations.contains_key(host)
                 && (plots[host_id].guide.descriptor.is_none()
                     || plots[host_id].policy.discrete_guide_use != GuideUse::Local);
-            let (slot, source_slot) = if let Some(level) = shared {
+            let partition = match anchor {
+                Some(Source::Plot { level, index }) => levels[level].slots[index]
+                    .as_mut()
+                    .filter(|v| matches!(v, super::CanvasAnchor::Facets(_))),
+                _ => None,
+            };
+            let no_legend = || {
+                Error::Data(
+                    format!(
+                        "Legend::from_panel({source:?}): no effective PerPlot legend for {}",
+                        self.locations[source]
+                    )
+                    .into(),
+                )
+            };
+            let panel = if let Some(anchor) = partition {
+                facets.take(anchor, source, plots)?.ok_or_else(no_legend)?
+            } else if let Some(level) = shared {
                 let slot = levels[level].shared_guide.take().ok_or_else(|| {
                     Error::Data(
                         format!(
@@ -214,30 +235,22 @@ impl Claims {
                         .into(),
                     )
                 })?;
-                (slot, None)
+                GuidePanel::routed(slot, None)
             } else {
                 let index = lookup(source)?;
                 let plot = &mut plots[index];
                 let slot = plot
                     .local_guide_slot()?
                     .filter(|_| plot.policy.discrete_guide_use == GuideUse::Local)
-                    .ok_or_else(|| {
-                        Error::Data(
-                            format!(
-                            "Legend::from_panel({source:?}): no effective PerPlot legend for {}",
-                            self.locations[source]
-                        )
-                            .into(),
-                        )
-                    })?;
+                    .ok_or_else(no_legend)?;
                 plot.policy.discrete_guide_use = GuideUse::SharedSuppressed;
                 plot.policy.continuous_guide_use = GuideUse::SharedSuppressed;
-                (slot, Some(index))
+                GuidePanel::routed(slot, Some(index))
             };
             guides.insert(
                 (host_id, ordinal),
                 FloatingGuide {
-                    panel: GuidePanel::routed(slot, source_slot),
+                    panel,
                     source: source.clone(),
                     shared,
                     alias_host,
@@ -260,21 +273,19 @@ fn mounted_source<'src>(
     nodes: &[CanvasNodeMeta<'src>],
     level: usize,
     path: &PanelPath,
-    names: &mut [Option<HashMap<&'src str, usize>>],
+    names: &mut super::SourceIndex<'src>,
 ) -> Result<(PanelPath, Option<Source>)> {
     let Some(cut) = path
         .steps()
         .iter()
         .position(|step| matches!(step, PanelStep::Inset(_)))
     else {
-        let (level, index) = resolve_source_path(nodes, level, path, names)?;
-        return Ok((
-            panel_path(nodes, level, index),
-            Some(Source::Plot { level, index }),
-        ));
+        let (level, index, owner) = resolve_source_path(nodes, level, path, names)?;
+        return Ok((owner, Some(Source::Plot { level, index })));
     };
     let (prefix, steps) = path.steps().split_at(cut);
-    let (level, index) = resolve_source_path(nodes, level, &PanelPath::from_steps(prefix), names)?;
+    let (level, index, _) =
+        resolve_source_path(nodes, level, &PanelPath::from_steps(prefix), names)?;
     let parent = nodes[level]
         .canvas
         .placements
@@ -307,19 +318,8 @@ impl FloatingGuide {
     pub(crate) fn visit_sources(
         &self,
         root: &super::Root<'_>,
-        mut visit: impl FnMut(PanelPath) -> Result<()>,
+        visit: impl FnMut(PanelPath) -> Result<()>,
     ) -> Result<()> {
-        visit(self.source.clone())?;
-        if self
-            .panel
-            .source_slot
-            .is_some_and(|id| root.plots[id].kind() == crate::plots::PlotKind::Marginal)
-        {
-            use crate::layout::MarginalRegion::{Joint, Right, Top};
-            for region in [Joint, Top, Right] {
-                visit(self.source.clone().marginal(region))?;
-            }
-        }
-        Ok(())
+        self.panel.visit_sources(root, &self.source, visit)
     }
 }

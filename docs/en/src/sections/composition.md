@@ -483,6 +483,13 @@ forged subpaths, and absent or hidden legends. The new
 placement reflows through native guide measurement/fit and fails on hard fit
 misses.
 
+For a row-faceted Plot, use the Plot path or any occupied facet to move or
+copy its entire merged legend. These are aliases: two moves would claim
+the same legend. Heatmap and Beeswarm have a separate legend per occupied
+facet, so specify the exact path, for example
+`Legend::from_panel(PanelPath::from("temperatures").facet(("N", "wet")))`.
+An empty intersection never supplies a legend.
+
 On an editable Canvas, move the whole guide with Rust `panel_at` or
 `panel_placement`, or Python `Canvas.panel(Placement(...))` (`at`, `box`,
 reserved `slot`) and the `at=`/`box=` shorthands. This releases the automatic

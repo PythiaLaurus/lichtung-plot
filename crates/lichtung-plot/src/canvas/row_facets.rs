@@ -5,7 +5,39 @@ use crate::layout::kernel::FeedbackRound;
 use crate::layout::{PixelRect, RootFramePlan, RootRequest};
 use crate::orchestrator::facets::{self, OwnedFacetPlan};
 use crate::orchestrator::root::PreparedFacetTopology;
-use crate::Result;
+use crate::{Error, Result};
+use std::collections::{HashMap, HashSet};
+
+/// One scan per source in a declaration batch, independent of grid area.
+/// This cache validates keys only; it never identifies mounted occurrences.
+#[derive(Default)]
+pub(super) struct FacetCells(
+    HashMap<*const crate::layout::FacetSpec, HashSet<crate::layout::FacetCell>>,
+);
+
+impl FacetCells {
+    pub(super) fn occupied(
+        &mut self,
+        spec: &crate::layout::FacetSpec,
+    ) -> Result<&HashSet<crate::layout::FacetCell>> {
+        let id = std::ptr::from_ref(spec);
+        if !self.0.contains_key(&id) {
+            let mut cells = HashSet::new();
+            for row in 0..spec.values().next().expect("facet values").len() {
+                crate::operation::check()?;
+                if let Some(cell) = spec.original_cell_at(row) {
+                    cells
+                        .try_reserve(1)
+                        .map_err(|e| Error::Render(format!("Canvas facet keys: {e}").into()))?;
+                    cells.insert(cell);
+                }
+            }
+            super::reserve_canvas_range_map(&mut self.0, 1, "Canvas facet partitions")?;
+            self.0.insert(id, cells);
+        }
+        Ok(&self.0[&id])
+    }
+}
 
 pub(super) fn topology(anchor: Option<&CanvasAnchor>) -> Option<&PreparedFacetTopology> {
     let Some(CanvasAnchor::Facets(content)) = anchor else {

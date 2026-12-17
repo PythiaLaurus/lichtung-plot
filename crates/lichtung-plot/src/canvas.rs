@@ -319,7 +319,7 @@ impl<'a> CanvasPlacementContext<'a> {
                     let theme = if let Some(level) = guide.shared {
                         canvas_scope_for_level(root, level)?.theme()
                     } else {
-                        &root.plots[guide.panel.source_slot.expect("PerPlot guide")].appearance
+                        guide.panel.source_theme(root).expect("PerPlot guide")
                     };
                     let source = crate::composition::LiveGuide {
                         panel: &guide.panel,
@@ -1046,9 +1046,7 @@ impl<'a, 'src> CanvasScope<'a, 'src> {
         let CanvasAnchor::Guide(panel) = self.canvas_topology().slots[index].as_ref()? else {
             return None;
         };
-        let theme = panel
-            .source_slot
-            .map_or(self.theme(), |slot| &self.root.plots[slot].appearance);
+        let theme = panel.source_theme(self.root).unwrap_or(self.theme());
         Some((
             panel,
             crate::text::TextRequestContext::new(theme, &self.root.text),
@@ -6728,7 +6726,7 @@ impl Canvas {
             &operation,
         )?;
         crate::orchestrator::insets::prepare_root_text_intrinsics(&mut insets, &plots, &text)?;
-        guide_panel::install_legend_routes(level_routes, &mut topologies, &plots, &nodes)?;
+        guide_panel::install_legend_routes(level_routes, &mut topologies, &mut plots, &nodes)?;
         let floating_guides = claims.install(&mut plots, &mut topologies)?;
         let mut nodes_iter = nodes.into_iter();
         let mut themes_iter = themes.into_iter();
@@ -10783,23 +10781,6 @@ fn capture_plot_insets(
     Ok(())
 }
 
-fn source_canvas_plot<'a>(
-    contents: &[Option<&'a OwnedCanvasPlan>],
-    level: usize,
-    index: usize,
-) -> crate::Result<Option<&'a OwnedCanvasPlot>> {
-    let Some(Some(content)) = contents.get(level).copied() else {
-        return Err(Error::Render(
-            "routed Canvas legend source level is missing".into(),
-        ));
-    };
-    Ok(content
-        .plots
-        .binary_search_by_key(&index, |panel| panel.anchor.0)
-        .ok()
-        .map(|position| &content.plots[position]))
-}
-
 fn capture_shared_legend(
     topology: &PreparedCanvasTopology,
     content: &OwnedCanvasPlan,
@@ -10808,8 +10789,9 @@ fn capture_shared_legend(
     let routed = topology
         .legend_routes
         .destinations
-        .get(&guide_panel::Source::Shared)
-        .and_then(|&index| topology.slots.get(index))
+        .iter()
+        .find(|route| route.source == guide_panel::Source::Shared)
+        .and_then(|route| topology.slots.get(route.destination))
         .and_then(Option::as_ref);
     if let Some(CanvasAnchor::Guide(panel)) = routed {
         if topology.shared_guide.is_some() {
@@ -10831,41 +10813,26 @@ fn capture_shared_legend(
         .transpose()
 }
 
-fn capture_route_legends(
-    contents: &[Option<&OwnedCanvasPlan>],
-    topology: &PreparedCanvasTopology,
-    panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
-) -> crate::Result<()> {
-    use crate::decorations::legend::FrozenLegend;
-    for (&source, &destination) in &topology.legend_routes.destinations {
-        crate::operation::checkpoint()?;
-        if let guide_panel::Source::Plot { level, index } = source {
-            let Some(source_plot) = source_canvas_plot(contents, level, index)? else {
-                return Err(Error::Render(
-                    "routed Canvas legend source Plot is missing".into(),
-                ));
-            };
-            let Some(CanvasAnchor::Guide(guide)) =
-                topology.slots.get(destination).and_then(Option::as_ref)
-            else {
-                continue;
-            };
-            let legend = FrozenLegend::from_live(guide.descriptor(), guide.placement())?;
-            push_plot_captured_legend(panels, &source_plot.plot, &legend)?;
-        }
-    }
-    Ok(())
-}
-
 fn capture_level_legends(
+    root: &Root<'_>,
     plan: &MeasuredOwnedPlan,
-    contents: &[Option<&OwnedCanvasPlan>],
     level_content: &OwnedCanvasPlan,
     topology: &PreparedCanvasTopology,
     panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
 ) -> crate::Result<()> {
     use crate::decorations::legend::FrozenLegend;
-    capture_route_legends(contents, topology, panels)?;
+    for route in &topology.legend_routes.destinations {
+        crate::operation::checkpoint()?;
+        if let guide_panel::Source::Plot { .. } = route.source {
+            let Some(CanvasAnchor::Guide(guide)) = &topology.slots[route.destination] else {
+                continue;
+            };
+            let legend = FrozenLegend::from_live(guide.descriptor(), guide.placement())?;
+            guide.visit_sources(root, &route.owner, |path| {
+                reserve_captured_legend(panels, path, &legend)
+            })?;
+        }
+    }
     for mount in &level_content.facets {
         let partition = row_facets::topology(topology.slots[mount.slot].as_ref())
             .expect("measured row partition");
@@ -10983,7 +10950,7 @@ pub(crate) fn captured_legends(
                     };
                     topology
                 };
-                capture_level_legends(plan, &contents, level_content, topology, &mut panels)?;
+                capture_level_legends(root, plan, level_content, topology, &mut panels)?;
             }
         }
         (MeasuredRootContent::Facets(grid), RootSource::Plot(_)) => {

@@ -62,8 +62,10 @@ impl Legend {
     ///
     /// Pass an anchor name, a zero-based `(row, column)`, or an actual
     /// [`PanelPath`](crate::layout::PanelPath). The path is resolved on each
-    /// layout, so the source may be declared later or replaced. Two claims
-    /// on the same Plot are an error. A hidden or absent legend leaves this
+    /// layout, so the source may be declared later or replaced. A row-faceted
+    /// Plot and its occupied facets share one legend, except Heatmap and
+    /// Beeswarm, which require a specific occupied facet for its own guide.
+    /// Two claims on the same legend are an error. A hidden or absent legend leaves this
     /// panel empty. Shared and Hidden policies leave the request dormant.
     #[must_use]
     pub fn from_panel(path: impl Into<crate::layout::PanelPath>) -> Self {

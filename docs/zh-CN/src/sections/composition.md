@@ -388,6 +388,12 @@ plate = out.compose([
 非 Plot 拥有者、伪造子路径以及缺失或隐藏的图例。新放置复用原生指南测量与
 `fit` 重排，在硬性适配失败时报错。
 
+按行分面的 Plot 可用整图路径或任一实板路径移位或复制整份合并图例。
+这些路径是别名，不能据此将同一份图例移到两处。热图和蜂群图则每个实板
+各有一份，须指定实板，例如
+`Legend::from_panel(PanelPath::from("temperatures").facet(("N", "wet")))`。
+空交叉不提供图例。
+
 在可编辑 Canvas 上，用 Rust `panel_at`、`panel_placement` 或 Python
 `Canvas.panel(Placement(...))`（`at`、`box`、预留 `slot`）及 `at=`／`box=`
 简写移动整份图例。移动会释放原自动位置，保留源主题、文字角色、回调和科学域。

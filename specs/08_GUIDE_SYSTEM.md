@@ -174,10 +174,13 @@ Resolve the current mounts on each operation. `"profile"`, `(0, 1)` and
 `PanelPath::root().panel(0, 1)` select the same Plot occurrence here.
 An actual Marginal Joint, Top or Right path selects its owning Plot's one
 legend. Reject missing or covered anchors, non-Plots (including other
-routes), the Canvas root and invalid descendants. A row-faceted Plot owns its
-guide inside its mounted frame. Neither that anchor nor a cell within it
-supplies a routed `Legend::from_panel`. Matrix remains standalone.
-Claiming one Plot by two paths fails before scientific preparation and
+routes), the Canvas root and invalid descendants. For a row-faceted Plot,
+its anchor and each occupied child are aliases of one merged legend. Move
+it as a whole with the partition theme. Heatmap and Beeswarm instead have
+separate native legends: require a terminal occupied facet and move only
+its own guide, using that child's theme. Empty intersections never supply
+a legend. Matrix remains standalone.
+Claiming one effective legend by two paths fails before scientific preparation and
 identifies the source and both destinations by coordinates and any names.
 Two placements of identical Plot data are distinct sources.
 

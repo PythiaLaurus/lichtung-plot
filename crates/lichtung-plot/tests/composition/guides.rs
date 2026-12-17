@@ -478,3 +478,41 @@ fn standalone_component_hits_follow_frozen_ticks_keys_and_glyphs() -> lichtung_p
     );
     Ok(())
 }
+
+#[test]
+fn facet_legend_claims_follow_the_merged_or_cell_owner() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        guides::Legend,
+        layout::{FacetSpec, PanelPath},
+        Canvas, CategoryValues as C, NumericValues as N, Plot, TextTarget,
+    };
+    let split = FacetSpec::column(C::new("site", ["a", "a", "b", "b"])?);
+    let a = PanelPath::from("data").facet("a");
+    let b = PanelPath::from((0, 0)).facet("b");
+    let page = Canvas::grid(1, 3)?
+        .size(1800, 600)
+        .panel(0, 1, Legend::from_panel(&a))?
+        .panel(0, 2, Legend::from_panel(&b))?;
+    let series = Plot::scatter(N::new("x", [0., 1., 2., 3.]), N::new("y", [1., 2., 3., 4.]))
+        .hue(C::new("group", ["dry", "dry", "wet", "wet"])?)
+        .facet(split.clone());
+    let err = page
+        .clone()
+        .panel(0, 0, series)?
+        .name_panel(0, 0, "data")?
+        .render()
+        .unwrap_err();
+    assert!(err.to_string().contains("claimed by both"));
+    let heat = Plot::heatmap(
+        C::new("x", ["x", "y", "x", "y"])?,
+        C::new("y", ["row"; 4])?,
+        N::new("value", [1., 2., 30., 40.]),
+    )
+    .facet(split);
+    let out = page.panel(0, 0, heat)?.name_panel(0, 0, "data")?.render()?;
+    let label = |path: &PanelPath| out.text_metrics_in(path, TextTarget::guide_number(0, 0));
+    assert_eq!(label(&a)?, label(&PanelPath::from((0, 1)))?);
+    assert_eq!(label(&b)?, label(&PanelPath::from((0, 2)))?);
+    assert_ne!(label(&a)?, label(&b)?);
+    Ok(())
+}
