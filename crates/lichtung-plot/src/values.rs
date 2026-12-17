@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::data::binding::repeat_source_values;
 use crate::data::source::{collect_source, copy_source_string, reserve_source};
-use crate::data::{binding::VectorSource, DataSourceInfo, RawKey};
+use crate::data::{binding::VectorSource, DataSourceInfo, RawKey, TextValues};
 use crate::Error;
 
 /// Original source-row identities attached once to a plot's aligned values.
@@ -1101,14 +1101,6 @@ impl ProjectedValue for SourceRows {
     }
 }
 
-impl ProjectedValue for crate::data::TextValues {
-    fn projected(self, _: &VectorSource, _: (RawKey, String)) -> crate::Result<Self> {
-        Err(Error::Data(
-            "panel inputs do not supply native TextValues".into(),
-        ))
-    }
-}
-
 macro_rules! panel_values {
     ($($ty:ident),+) => {$(
         impl ProjectedValue for $ty {
@@ -1132,4 +1124,4 @@ macro_rules! panel_values {
     )+};
 }
 
-panel_values!(NumericValues, CategoryValues, BooleanValues);
+panel_values!(NumericValues, CategoryValues, BooleanValues, TextValues);

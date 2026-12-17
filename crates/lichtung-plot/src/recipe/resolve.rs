@@ -784,10 +784,13 @@ impl<'a> Resolver<'a> {
         &mut self,
         reference: &DataReference,
     ) -> Result<crate::data::TextValues> {
-        self.vector(reference, |column, name, _| match column {
-            super::bindings::Column::TextValues(values) => Ok(values.clone().with_value_name(name)),
-            _ => Err(invalid("native text_values requires a TextValues binding")),
-        })
+        if reference.scope == Some(ValueScope::Cells) {
+            let (rectangle, object) = self.selected_rectangle(reference, false)?;
+            return rectangle
+                .text_values(&object, reference.value_name.as_deref().unwrap_or("labels"));
+        }
+        let values = self.vector(reference, |column, name, _| column.text_values(name))?;
+        self.project_rows(reference, values)
     }
 
     pub(crate) fn key_category(&mut self, reference: &DataReference) -> Result<CategoryValues> {

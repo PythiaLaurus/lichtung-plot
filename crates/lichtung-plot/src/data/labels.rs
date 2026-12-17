@@ -98,7 +98,22 @@ impl TextValues {
         self
     }
 
-    pub(super) fn with_field_key(mut self, field: super::RawKey, name: String) -> Self {
+    pub(super) fn project(&self, indices: &[usize], rows: &Arc<super::PanelRows>) -> Result<Self> {
+        let values = collect_source(
+            indices
+                .iter()
+                .map(|&i| self.values[i].as_ref().map(Text::try_copy).transpose()),
+        )?;
+        let mut selected = Self {
+            values: values.into(),
+            source: self.source.select(indices)?,
+            ..self.clone()
+        };
+        selected.bind_panel(rows);
+        Ok(selected)
+    }
+
+    pub(crate) fn with_field_key(mut self, field: super::RawKey, name: String) -> Self {
         self.field = Some(Arc::new(field));
         self.name = name.into();
         self

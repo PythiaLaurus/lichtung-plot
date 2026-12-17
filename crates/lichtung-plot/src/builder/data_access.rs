@@ -101,12 +101,14 @@ impl PlotDescription {
         if let Some((v, _)) = self.line_width_spec() {
             columns.push(DataColumn::Numeric(v));
         }
-        if let Some(labels) = &self.payload.point_labels {
-            let data::LabelValues::Strings(values) = &labels.original else {
-                return None;
-            };
-            columns.push(DataColumn::Category(values));
-        }
+        let labels = self
+            .payload
+            .point_labels
+            .iter()
+            .map(|labels| match &labels.original {
+                data::LabelValues::Strings(values) => values.vector_source().panel(),
+                data::LabelValues::Text(values) => values.source.panel(),
+            });
         let channels = columns.into_iter().map(|column| match column {
             DataColumn::Numeric(v) => v.vector_source().panel(),
             DataColumn::Category(v) => v.vector_source().panel(),
@@ -132,7 +134,7 @@ impl PlotDescription {
                     KeyValues::Raw(keys) => keys.vector_source().panel(),
                 }
             });
-        data::PanelRows::common(channels.chain(statuses).chain(alpha))
+        data::PanelRows::common(channels.chain(labels).chain(statuses).chain(alpha))
     }
 
     pub(super) fn refresh_panel_rows(&mut self) {
@@ -1108,6 +1110,7 @@ impl<'a> RoleInventory<'a> {
                 DataPayload::Instant(v) => PanelColumn::Instant(v.clone()),
                 DataPayload::Duration(v) => PanelColumn::Duration(v.clone()),
                 DataPayload::Category(v) => PanelColumn::Category(v.clone()),
+                DataPayload::TextValues(v) => PanelColumn::TextValues(v.clone()),
                 DataPayload::Boolean(v) => PanelColumn::Boolean(v.clone()),
                 DataPayload::RawKeys(v) => PanelColumn::Category(category_from_raw_keys(v)?),
                 DataPayload::AlphaEncoding(encoding) => {

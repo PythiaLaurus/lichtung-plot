@@ -166,7 +166,8 @@ impl PanelRecipe {
                     | (Column::Category(_), Type::Category | Type::EstimateStatus)
                     | (Column::Boolean(_), Type::Boolean)
                     | (Column::Integer(_), Type::RecordId)
-                    | (_, Type::Key) => Ok(()),
+                    | (Column::TextValues(_), Type::TextValues) => Ok(()),
+                    (column, Type::Key) if !matches!(column, Column::TextValues(_)) => Ok(()),
                     (column, expected) => Err(invalid(format!(
                         "panel field {:?} cannot supply {expected:?}",
                         column.name()
@@ -196,7 +197,12 @@ fn check_selection(role: PanelRole, requirement: &BindingRequirement) -> Result<
     let mut vector = role != PanelRole::Data;
     match requirement.value_type() {
         Type::Numeric | Type::Key => {}
-        Type::Category | Type::Boolean | Type::EstimateStatus | Type::RecordId if !vector => {}
+        Type::Category
+        | Type::Boolean
+        | Type::TextValues
+        | Type::EstimateStatus
+        | Type::RecordId
+            if !vector => {}
         expected => {
             return Err(invalid(format!(
                 "panel role {role:?} cannot supply {expected:?}"
@@ -267,6 +273,7 @@ impl Column {
             Self::Instant(v) => (v.vector_source(), v.field_key()),
             Self::Duration(v) => (v.vector_source(), v.field_key()),
             Self::Category(v) => (v.vector_source(), v.field_key()),
+            Self::TextValues(v) => (&v.source, v.field_key()),
             Self::Boolean(v) => (v.vector_source(), v.field_key()),
             Self::Integer(v) => (v.vector_source(), v.field_key()),
             _ => return Err(invalid("expected a projected panel column")),

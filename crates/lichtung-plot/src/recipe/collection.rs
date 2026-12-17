@@ -240,6 +240,18 @@ impl Rectangle {
         BooleanValues::nullable(name, values).with_source(self.origin.clone())
     }
 
+    pub(super) fn text_values(
+        &self,
+        object: &BindingObject<'_>,
+        name: &str,
+    ) -> Result<crate::data::TextValues> {
+        let columns = self.columns(object, super::bindings::Column::text_values)?;
+        let values = self.flatten(&columns, |column, row| {
+            column.get(row).expect("validated rectangular row").cloned()
+        })?;
+        crate::data::TextValues::nullable(name, values)?.with_source(self.origin.clone())
+    }
+
     pub(super) fn integer(
         &self,
         object: &BindingObject<'_>,

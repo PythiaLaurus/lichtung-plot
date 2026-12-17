@@ -390,7 +390,7 @@ fn check_assets(plot: &Item) -> Result<()> {
 
 choice!(Kind {
     Numeric=>"numeric", Category=>"category", Boolean=>"boolean", Id=>"id",
-    Date=>"date", Instant=>"instant", Duration=>"duration"
+    Date=>"date", Instant=>"instant", Duration=>"duration", TextValues=>"text_values"
 });
 
 const WIDE_ROLES: [DataRole; 2] = [DataRole::Y, DataRole::Value];
@@ -436,6 +436,7 @@ fn fields_schema(ctx: &mut Schema, attached: bool) -> serde_json::Value {
             Kind::Date,
             Kind::Instant,
             Kind::Duration,
+            Kind::TextValues,
         ] {
             if !kind.roles().is_empty() {
                 alternatives.push(kind.role_schema());
@@ -510,6 +511,7 @@ enum Supply {
     Numeric(Box<BindingRequirement>),
     Temporal(Box<BindingRequirement>, String, DurationUnit),
     Category(CategoryRequest),
+    TextValues(Box<BindingRequirement>),
     Boolean(Box<BindingRequirement>),
     Id(Box<BindingRequirement>),
 }
@@ -623,6 +625,9 @@ impl Supply {
                 group.panel_field("values", BindingValueType::Boolean)?,
             )),
             Kind::Category => Self::Category(CategoryRequest::panel(group, "values")?),
+            Kind::TextValues => Self::TextValues(Box::new(
+                group.panel_field("values", BindingValueType::TextValues)?,
+            )),
             Kind::Id => Self::Id(Box::new(
                 group.panel_field("values", BindingValueType::Key)?,
             )),
@@ -658,6 +663,13 @@ impl Scalar {
                     AxisValues::Duration(v) => PanelColumn::Duration(v.with_field_key(key)),
                     _ => unreachable!("temporal declaration"),
                 }
+            }
+            Supply::TextValues(binding) => {
+                let v = resolver
+                    .text_values(&binding.reference)
+                    .map_err(|e| binding.context(e))?;
+                let name = v.name().to_owned();
+                PanelColumn::TextValues(v.with_field_key(key, name))
             }
             Supply::Boolean(binding) => {
                 let v = binding.boolean(resolver)?;
@@ -719,6 +731,9 @@ fn capture_fields<'a>(
                 ctx.category(v, role, &path)?,
             ),
             PanelColumn::Boolean(v) => (Kind::Boolean, v.name(), ctx.boolean(v, role, &path)?),
+            PanelColumn::TextValues(v) => {
+                (Kind::TextValues, v.name(), ctx.text_values(v, role, &path)?)
+            }
             PanelColumn::Date(v) => (Kind::Date, v.name(), ctx.temporal_dates(v, role, &path)?),
             PanelColumn::Instant(v) => (
                 Kind::Instant,

@@ -14024,7 +14024,8 @@
         "id",
         "date",
         "instant",
-        "duration"
+        "duration",
+        "text_values"
       ]
     },
     "PanelDraw": {
@@ -14545,6 +14546,26 @@
                         "enum": [
                           "x",
                           "y"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ]
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "alias"
+                      ]
+                    },
+                    "properties": {
+                      "kind": {
+                        "const": "text_values"
+                      },
+                      "role": {
+                        "enum": [
+                          "labels"
                         ]
                       }
                     },

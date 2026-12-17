@@ -451,7 +451,11 @@ impl<'a, 'r> Group<'a, 'r> {
             )));
         }
         if matches!(reference.scope, Some(ValueScope::Rows))
-            && !(panel && value_type == BindingValueType::Boolean)
+            && !(panel
+                && matches!(
+                    value_type,
+                    BindingValueType::Boolean | BindingValueType::TextValues
+                ))
             && !matches!(
                 value_type,
                 BindingValueType::Numeric | BindingValueType::Category | BindingValueType::Key

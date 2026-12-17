@@ -441,6 +441,44 @@ fn row_faceted_plot_maps_original_roles_slots_ids_and_controls() -> Result<()> {
 }
 
 #[test]
+fn mapped_scatter_keeps_native_label_trees_and_their_observations() -> Result<()> {
+    use lichtung_plot::{
+        data::{DataPayload, TextValues},
+        elements::PointLabels,
+        Text, TextSyntax,
+    };
+    let label = Text::from_markup("rate $x_2$", TextSyntax::Mathtext)?.alt_text("second");
+    let labels = TextValues::nullable("note", [None, Some(Text::new("")), Some(label.clone())])?;
+    let parent = Plot::scatter(
+        NumericValues::new("x", [1., 2., 3.]),
+        NumericValues::new("y", [4., 5., 6.]),
+    )
+    .labels_at(labels, PointLabels::default())?
+    .facet(FacetSpec::row(CategoryValues::new(
+        "site",
+        ["N", "S", "N"],
+    )?))
+    .source_rows(SourceRows::new([20, 21, 22])?);
+    let root = parent.map_facets(|panel: &PanelData| {
+        let data = panel.values(DataRole::Labels)?;
+        let DataPayload::TextValues(notes) = data.value() else {
+            panic!("native trees")
+        };
+        Plot::scatter(panel.x()?, panel.y()?).labels_at(notes, PointLabels::default())
+    })?;
+    let notes = root
+        .get_panel(&PanelPath::root().facet("N"))?
+        .data(DataRole::Labels)?;
+    let DataPayload::TextValues(values) = notes.value() else {
+        panic!("native trees")
+    };
+    assert_eq!(values.iter().collect::<Vec<_>>(), [None, Some(&label)]);
+    assert_eq!(values.row_slot(1), Some(2));
+    assert_eq!(notes.source_rows().unwrap().as_slice(), [20, 22]);
+    Ok(())
+}
+
+#[test]
 fn mapped_dates_keep_missing_slots_and_pick_the_original_record() -> Result<()> {
     use lichtung_plot::data::{Date, DateValues};
 

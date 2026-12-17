@@ -822,6 +822,7 @@ impl<'a> BindingObject<'a> {
             PanelColumn::Duration(v) => Self(Rc::new(Object::Column(Column::Duration(v.clone())))),
             PanelColumn::Numeric(v) => Self::numeric(v.clone()),
             PanelColumn::Category(v) => Self::category(v.clone()),
+            PanelColumn::TextValues(v) => Self::text_values(v.clone()),
             PanelColumn::Boolean(v) => Self::boolean(v.clone()),
             PanelColumn::Id(v) => Self(Rc::new(Object::Column(Column::Integer(v.clone())))),
         }
@@ -1577,6 +1578,13 @@ impl Column {
             Self::Keys { dtype, .. } => *dtype == BindingColumnType::Numeric,
             Self::Text { numeric, .. } => *numeric,
             _ => false,
+        }
+    }
+
+    pub(super) fn text_values(&self, name: &str) -> Result<TextValues> {
+        match self {
+            Self::TextValues(values) => Ok(values.clone().with_value_name(name)),
+            _ => Err(invalid("native text_values requires a TextValues binding")),
         }
     }
 

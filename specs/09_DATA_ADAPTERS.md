@@ -1646,13 +1646,18 @@ crossings and original-key edits. Never serialize generated child data.
 `inputs` declares the common observation projection. It may be empty;
 the dimensions determine its length. `source_rows` binds exact observation
 identities. Its `fields` and the separate `draw.fields` arrays bind each
-`numeric`, `category`, `boolean`, `id`, `date`, `instant` or `duration` column by `values`, with a stable
+`numeric`, `category`, `boolean`, `id`, `date`, `instant`, `duration` or
+`text_values` column by `values`, with a stable
 original `key` and a local `alias`. The common inputs also accept a compatible
 `role` instead of an alias. For example `faceted.map.draw.fields[0].values`
 may select a replacement measurement without changing its inner Plot key.
 Temporal fields accept original roles `x` and `y` and use the same exact
 keys as the corresponding Plot axes. Only `kind="duration"` accepts
 `duration_unit` (default `ns`), using the Plot elapsed-unit vocabulary.
+The Scatter `labels` role preserves its actual category or native
+`text_values` input. A Full Plot selects the latter through `Data` with
+`labels_at.value_type="text_values"`. Rebind native declarations in memory;
+missing labels and present empty trees remain distinct.
 
 When converting a wide row split, the primary numeric `y` or `value` entry
 in `inputs.fields` carries the original `column_identity` policy and an
