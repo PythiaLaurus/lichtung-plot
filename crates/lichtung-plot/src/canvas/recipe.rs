@@ -419,7 +419,7 @@ impl Blueprint {
             );
         }
         for placement in self.floating {
-            canvas.place_panel_placement(placement.build(resolver)?)?;
+            let _ = canvas.place_panel_placement(placement.build(resolver)?)?;
         }
         for sg in self.scale_groups {
             canvas = canvas.scale_group_with(sg.share, sg.members)?;
@@ -677,10 +677,26 @@ impl Canvas {
     }
 
     fn validate_recipe_canvas(&self, path: &str) -> Result<()> {
-        if !self.placements.is_grid() || self.placements.has_free_panels() {
+        if !self.placements.is_grid() || self.placements.has_layout_free_panels() {
             return Err(invalid(format!(
                 "{path}: Canvas::free() and free LayoutRect panels are not supported in recipes"
             )));
+        }
+        for (_, owner, placement) in self.placements.free_placements() {
+            crate::operation::check()?;
+            if owner.name.is_some() {
+                return Err(invalid(format!(
+                    "{path}: named free placement panels are not supported in recipes"
+                )));
+            }
+            let borrow = placement
+                .editable_target_borrow()
+                .map_err(|error| invalid(format!("{path}: {error}")))?;
+            if borrow.is_none() {
+                return Err(invalid(format!(
+                    "{path}: at/box free placements are not supported in recipes; only reserved-slot placements can round-trip"
+                )));
+            }
         }
         if !self.x_cuts.is_empty() || !self.y_cuts.is_empty() {
             return Err(invalid(format!(
@@ -701,7 +717,7 @@ impl Canvas {
         path: &str,
         panels: &mut toml_edit::Array,
     ) -> Result<()> {
-        for (index, placement) in self.slot_placements.iter().enumerate() {
+        for (index, (_, _, placement)) in self.placements.free_placements().enumerate() {
             let panel_path = format!("{path}.panels[{}]", panels.len());
             let value = context.owner(&format!("placement_{index}"), |context| {
                 placement.capture_recipe(context, &panel_path)

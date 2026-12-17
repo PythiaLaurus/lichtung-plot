@@ -44,10 +44,11 @@ fn collect_canvas_subtree<'a, 'src>(
         let canvas = current.canvas();
         for index in 0..canvas.placements.len() {
             if fractional_free_only
-                && canvas
-                    .placements
-                    .free_order(index)
-                    .is_some_and(|order| !canvas.placements.free_owners()[order].rect.is_fraction())
+                && canvas.placements.free_order(index).is_some_and(|order| {
+                    canvas.placements.free_owners()[order]
+                        .rect()
+                        .is_some_and(|rect| !rect.is_fraction())
+                })
             {
                 continue;
             }
@@ -894,6 +895,9 @@ pub(super) fn nested_preferred_height(
     measurements: Option<&HeightMeasurements>,
     parity: &mut crate::layout::kernel::OriginParity,
 ) -> Result<f64, Error> {
+    // Unlike bottom-up minima/widths, height depends on the actual width
+    // just assigned by the parent's still-active track solver.
+    crate::orchestrator::RenderStack::CanvasChild.check()?;
     if let Some(measurements) = measurements {
         height_for_width(scope, width, round, measurements, parity)
     } else {

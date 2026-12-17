@@ -42,21 +42,45 @@ fn reserve_growth<T>(values: &mut Vec<T>, additional: usize, owner: &str) -> Res
 }
 
 impl Canvas {
-    pub(super) fn unique_plot_panel_path(&self) -> Result<Option<PanelPath>> {
+    // Content providers include all captured panels. Projected targets use
+    // only scientific panels, including eligible insets of a Drawing.
+    pub(super) fn unique_plot_panel_path(
+        &self,
+        scientific_only: bool,
+    ) -> Result<Option<PanelPath>> {
         let mut unique = None;
         self.walk_plots_in_tree(|plot, _, _, declaring_steps| {
-            crate::operation::check()?;
-            let special = plot.has_facets()
-                || matches!(
-                    plot.kind(),
-                    crate::plots::PlotKind::Matrix | crate::plots::PlotKind::Marginal
-                )
-                || !plot.insets_spec().is_empty();
-            if special || unique.is_some() {
-                unique = None;
-                return Ok(false);
+            use crate::plots::PlotKind;
+            let mut pending = Vec::new();
+            let mut current = Some((plot, PanelPath::from_steps(declaring_steps)));
+            while let Some((desc, path)) = current {
+                crate::operation::check()?;
+                if desc.has_facets() || matches!(desc.kind(), PlotKind::Matrix | PlotKind::Marginal)
+                {
+                    unique = None;
+                    return Ok(false);
+                }
+                let scientific = !scientific_only
+                    || desc.kind() != PlotKind::Drawing
+                    || crate::plots::drawing::declares_projection(desc, &path)?;
+                if scientific && unique.is_some() {
+                    unique = None;
+                    return Ok(false);
+                }
+                let insets = desc.insets_spec();
+                reserve_growth(
+                    &mut pending,
+                    insets.len(),
+                    "Canvas projection dependency stack",
+                )?;
+                for (slot, inset) in insets.iter().enumerate().rev() {
+                    pending.push((&inset.child, path.clone().inset(slot)));
+                }
+                if scientific {
+                    unique = Some(path);
+                }
+                current = pending.pop();
             }
-            unique = Some(PanelPath::from_steps(declaring_steps));
             Ok(true)
         })?;
         Ok(unique)

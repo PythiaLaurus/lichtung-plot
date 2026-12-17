@@ -258,6 +258,14 @@ impl PanelImage {
         self
     }
 
+    // For source-only edits the destination placement owns sizing and fit.
+    pub(crate) fn into_placement_source(self) -> Result<super::CompositionSource> {
+        Ok(super::CompositionSource(
+            super::DeclaredContent::Fixed(self.admit()?.source),
+            None,
+        ))
+    }
+
     pub(crate) fn admit(self) -> Result<FixedPanel> {
         let source = match self.source {
             PanelSource::Path(path) => FixedSource::Image(ImageAsset::read_path(&path)?),

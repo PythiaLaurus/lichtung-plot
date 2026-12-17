@@ -22,6 +22,34 @@ use crate::spec::{DecorationMode, PlotKind};
 use crate::text::{TextRequestContext, TextService};
 use crate::theme::ResolvedTheme;
 
+// Budget the next synchronous descent, including error unwinding. Debug
+// builds retain large layout and font-shaping frames across nested calls.
+pub(crate) enum RenderStack {
+    NativeRoot,
+    CanvasPlots,
+    CanvasChild,
+}
+
+impl RenderStack {
+    pub(crate) fn check(self) -> Result<(), Error> {
+        let kib = if cfg!(debug_assertions) {
+            match self {
+                Self::NativeRoot => 640,
+                Self::CanvasPlots => 704,
+                Self::CanvasChild => 384,
+            }
+        } else {
+            192
+        };
+        if stacker::remaining_stack().is_some_and(|remaining| remaining < kib * 1024) {
+            return Err(Error::Render(
+                "insufficient thread stack space for nested native rendering".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn plan_scene(
     source: RootSource<'_>,
 ) -> Result<crate::layout::FrozenRoot<TextReplayPlan>, Error> {
@@ -61,6 +89,8 @@ fn plan_scene_captured(
     capture_picking: bool,
     builds: &crate::decorations::legend::build::SharedLegendBuilds,
 ) -> Result<PlannedSceneCapture, Error> {
+    // Preflight and layout readback enter here too, including callback reentry.
+    RenderStack::NativeRoot.check()?;
     let mut results = std::sync::Arc::from([]);
     let (frozen, collector, drawn) = crate::layout::kernel::plan_root_with_shared_builds(
         source.request(),
@@ -173,7 +203,7 @@ fn render_scene_captured(
         .with_captured_legends(frozen.plan().captured_legends.clone());
     let frozen_fonts = scene.native_frozen_fonts();
     scene = scene.with_drawn_registry(drawn.finish(frozen_fonts.clone()));
-    let mut pick_builder = if capture_picking {
+    let pick_builder = if capture_picking {
         let mut pb = crate::elements::picking_scene::PickSceneBuilder::new(frozen_fonts);
         frozen.plan().replay(
             width,
@@ -188,44 +218,6 @@ fn render_scene_captured(
     } else {
         None
     };
-    if let RootSource::Canvas(canvas) = source {
-        if !canvas.slot_placements().is_empty() {
-            let mut resolved = Vec::new();
-            crate::data::source::reserve_source(&mut resolved, canvas.slot_placements().len())?;
-            let mut needs_fallback = false;
-            for placement in canvas.slot_placements() {
-                let theme = canvas.resolve_slot_placement_theme(placement)?;
-                needs_fallback |= theme.is_none();
-                resolved.push((placement.clone(), theme));
-            }
-            let fallback = needs_fallback.then(crate::Theme::publication);
-            let themed = resolved.into_iter().map(|(placement, theme)| {
-                let theme = theme
-                    .or(fallback.as_ref())
-                    .expect("resolved slot placement parent theme");
-                (placement, theme)
-            });
-            scene = crate::composition::append_slot_placements(
-                crate::Output::new(scene),
-                themed,
-                builds,
-            )?;
-            if let (Some(pb), Some(comp)) = (pick_builder.as_mut(), scene.composition()) {
-                use crate::render::backend::Backend as _;
-                for placement in &comp.placements {
-                    let clip_up = crate::layout::PixelRect {
-                        x0: placement.clip.left(),
-                        x1: placement.clip.left() + placement.clip.width(),
-                        y0: height - (placement.clip.top() + placement.clip.height()),
-                        y1: height - placement.clip.top(),
-                    };
-                    pb.begin_clip(clip_up)?;
-                    pb.draw_fixed_content(&placement.content)?;
-                    pb.end_clip()?;
-                }
-            }
-        }
-    }
     if let (Some(pb), Some(col)) = (pick_builder, collector.as_mut()) {
         col.set_scene(pb.finish());
     }
@@ -243,12 +235,18 @@ pub(crate) fn capture_selected(
     verifier: &crate::font::canonical::SealedTextVerifier<'_>,
     stage: &mut crate::layout::kernel::FinalStage<'_>,
 ) -> Result<TextReplayPlan, Error> {
-    let has_nested_slot_placements = root
-        .nested_canvases
-        .iter()
-        .any(|level| !level.canvas.slot_placements().is_empty());
+    let canvases = || {
+        let outer = match root.source {
+            RootSource::Canvas(canvas) => Some(canvas),
+            RootSource::Plot(_) => None,
+        };
+        outer
+            .into_iter()
+            .chain(root.nested_canvases.iter().map(|level| level.canvas))
+    };
+    let has_placements = canvases().any(crate::Canvas::has_free_placements);
     let (winning_panels, projection_index) =
-        capture_winning_panel_projections(root, &plan, has_nested_slot_placements)?;
+        capture_winning_panel_projections(root, &plan, has_placements)?;
     {
         let mut guard = root
             .operation
@@ -257,49 +255,48 @@ pub(crate) fn capture_selected(
             .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?;
         guard.set_panels(std::sync::Arc::clone(&winning_panels));
     }
-    let report = crate::layout::LayoutReport::capture(root, &plan)?;
-    let render_report = report.clone();
-    let needs_drawn_entries = has_nested_slot_placements
-        && root.nested_canvases.iter().any(|level| {
-            level
-                .canvas
-                .slot_placements()
-                .iter()
-                .any(|placement| placement.live_element_ref().is_some())
-        });
+    let provisional_report = if has_placements {
+        Some(crate::layout::LayoutReport::capture(root, &plan, &[])?)
+    } else {
+        None
+    };
+    let needs_drawn_entries = has_placements && canvases().any(crate::Canvas::has_live_placements);
     let retained_fonts = if needs_drawn_entries {
         Some(verifier.retain_fonts().map_err(Error::from)?)
     } else {
         None
     };
-    let placement_context = crate::canvas::CapturedSlotPlacementContext::new(
-        &render_report,
+    let placement_context = crate::canvas::CanvasPlacementContext::new(
+        provisional_report.as_ref(),
         &winning_panels,
         projection_index.as_ref(),
         retained_fonts.as_ref(),
     );
     let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
-    let captured_legends = crate::canvas::captured_legends(root, &plan)?.map(std::sync::Arc::new);
-    let capture = Some((report, texts, captured_legends));
     capture_calls(
         plan.size,
         verifier,
         stage,
         retained_fonts.clone(),
-        capture,
+        texts,
+        crate::canvas::captured_legends(root, &plan)?.map(std::sync::Arc::new),
         |backend| {
             let (width, height) = plan.size.layout_dimensions()?;
-            match root.source {
-                RootSource::Plot(source) => render_plot_scene(
-                    root,
-                    source,
-                    source.kind(),
-                    width,
-                    height,
-                    &plan,
-                    backend,
-                    root.operation.pick_collector.as_deref(),
-                ),
+            let picking = root.operation.pick_collector.as_deref();
+            let captured_free_nodes = match root.source {
+                RootSource::Plot(source) => {
+                    render_plot_scene(
+                        root,
+                        source,
+                        source.kind(),
+                        width,
+                        height,
+                        &plan,
+                        backend,
+                        picking,
+                    )?;
+                    Vec::new()
+                }
                 RootSource::Canvas(source) => source.render_planned_canvas(
                     root,
                     &plan,
@@ -307,9 +304,14 @@ pub(crate) fn capture_selected(
                     height,
                     &placement_context,
                     backend,
-                    root.operation.pick_collector.as_deref(),
-                ),
-            }
+                    picking,
+                )?,
+            };
+            Ok(Some(crate::layout::LayoutReport::capture(
+                root,
+                &plan,
+                &captured_free_nodes,
+            )?))
         },
     )
 }

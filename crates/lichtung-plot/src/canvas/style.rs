@@ -433,10 +433,31 @@ impl CanvasStyle {
         floating: Vec<PlacementStyle>,
         canvas: &mut Canvas,
     ) -> Result<()> {
-        if !canvas.placements.is_grid() || canvas.placements.has_free_panels() {
+        if !canvas.placements.is_grid() || canvas.placements.has_layout_free_panels() {
             return Err(invalid(
                 "Canvas styles do not support Canvas::free() or free LayoutRect panels",
             ));
+        }
+        if canvas.placements.free_count() != floating.len() {
+            return Err(invalid(
+                "Canvas style requires the corresponding ordered reservation placements",
+            ));
+        }
+        for (_, owner, placement) in canvas.placements.free_placements() {
+            if owner.name.is_some() {
+                return Err(invalid(
+                    "Canvas styles do not support named free placement panels",
+                ));
+            }
+            if placement
+                .editable_target_borrow()
+                .map_err(|error| invalid(format!("Canvas style placement: {error}")))?
+                .is_none()
+            {
+                return Err(invalid(
+                    "Canvas styles only support reserved-slot placements",
+                ));
+            }
         }
         let placements = Arc::make_mut(&mut canvas.placements);
         if placements
@@ -486,13 +507,22 @@ impl CanvasStyle {
                 }
             }
         }
-        let slots = Arc::make_mut(&mut canvas.slot_placements);
-        if floating.len() != slots.len() {
+        let placements = Arc::make_mut(&mut canvas.placements);
+        if floating.len() != placements.free_count() {
             return Err(invalid(
                 "Canvas style requires the corresponding ordered reservation placements",
             ));
         }
-        for (index, (style, placement)) in floating.into_iter().zip(slots).enumerate() {
+        for (index, (style, owner)) in floating
+            .into_iter()
+            .zip(placements.free_owners_mut().iter_mut())
+            .enumerate()
+        {
+            let Some(placement) = owner.placement_mut() else {
+                return Err(invalid(
+                    "Canvas style requires reserved-slot placement free items",
+                ));
+            };
             style
                 .apply(placement)
                 .map_err(|error| error.with_prefix(&format!("slot_placements[{index}]")))?;
@@ -502,11 +532,31 @@ impl CanvasStyle {
 }
 
 impl Canvas {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "style capture retains grid panels, headers, prose, guides and reserved-slot placement requests in one ordered declaration"
+    )]
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
-        if !self.placements.is_grid() || self.placements.has_free_panels() {
+        if !self.placements.is_grid() || self.placements.has_layout_free_panels() {
             return Err(invalid(
                 "Canvas style recipes do not support Canvas::free() or free LayoutRect panels",
             ));
+        }
+        for (_, owner, placement) in self.placements.free_placements() {
+            if owner.name.is_some() {
+                return Err(invalid(
+                    "Canvas style recipes do not support named free placement panels",
+                ));
+            }
+            if placement
+                .editable_target_borrow()
+                .map_err(|error| invalid(format!("Canvas style placement: {error}")))?
+                .is_none()
+            {
+                return Err(invalid(
+                    "Canvas style recipes only support reserved-slot placements",
+                ));
+            }
         }
         let mut fields = InlineTable::new();
         fields.insert("scope", "style".into());
@@ -590,12 +640,12 @@ impl Canvas {
             panels.push(Value::from(fields));
         }
         fields.insert("panels", panels.into());
-        if !self.slot_placements.is_empty() {
+        if self.placements.has_free_placements() {
             let placements = self
-                .slot_placements
-                .iter()
+                .placements
+                .free_placements()
                 .enumerate()
-                .map(|(index, placement)| {
+                .map(|(index, (_, _, placement))| {
                     PlacementStyle::capture(placement)
                         .map_err(|e| e.with_prefix(&format!("slot_placements[{index}]")))
                 })

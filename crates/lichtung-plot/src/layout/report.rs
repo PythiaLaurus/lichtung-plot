@@ -232,6 +232,44 @@ impl RectRef {
     pub(crate) fn decoration(path: &PanelPath, role: LayoutRole, index: usize) -> Self {
         Self(RefKind::Decoration(path.clone(), role, index))
     }
+
+    /// The panel path when this selector addresses an actual panel rectangle.
+    pub(crate) fn panel_path(&self) -> Option<&PanelPath> {
+        match &self.0 {
+            RefKind::Panel(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    /// Visit every panel path referenced by this rectangle selector.
+    pub(crate) fn visit_panel_paths(&self, visit: &mut impl FnMut(&PanelPath)) {
+        match &self.0 {
+            RefKind::Viewport => {}
+            RefKind::Slot { owner, .. } => visit(owner),
+            RefKind::Panel(path) | RefKind::PlotArea(path) | RefKind::Decoration(path, ..) => {
+                visit(path);
+            }
+        }
+    }
+
+    pub(crate) fn prefixed(&self, prefix: &PanelPath) -> Self {
+        if prefix.is_root() {
+            return self.clone();
+        }
+        match &self.0 {
+            RefKind::Viewport => self.clone(),
+            RefKind::Slot { owner, row, column } => Self(RefKind::Slot {
+                owner: prefix.prefixed(owner),
+                row: *row,
+                column: *column,
+            }),
+            RefKind::Panel(path) => Self(RefKind::Panel(prefix.prefixed(path))),
+            RefKind::PlotArea(path) => Self(RefKind::PlotArea(prefix.prefixed(path))),
+            RefKind::Decoration(path, role, index) => {
+                Self(RefKind::Decoration(prefix.prefixed(path), *role, *index))
+            }
+        }
+    }
 }
 
 /// Semantic role of a retained layout node.
@@ -844,6 +882,16 @@ impl GridCellReport {
     }
 }
 
+/// One captured placement free-item report node supplied by the lifecycle.
+#[derive(Debug, Clone)]
+pub(crate) struct CapturedCanvasFreeNode {
+    pub(crate) level_id: usize,
+    pub(crate) order: usize,
+    pub(crate) owner: PanelPath,
+    pub(crate) role: LayoutRole,
+    pub(crate) frame: Rect,
+}
+
 /// Frozen canonical topology of one Canvas level for path resolution.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FrozenCanvasLevelInfo {
@@ -1181,6 +1229,7 @@ impl LayoutReport {
     pub(crate) fn capture(
         root: &crate::orchestrator::root::Root<'_>,
         plan: &crate::orchestrator::plan::MeasuredOwnedPlan,
+        captured_free_nodes: &[CapturedCanvasFreeNode],
     ) -> Result<Self> {
         use crate::orchestrator::{plan::MeasuredRootContent, root::RootSource};
         let (width, viewport_height) = plan.size.dimensions()?;
@@ -1219,7 +1268,7 @@ impl LayoutReport {
             (MeasuredRootContent::Canvas(canvas_plan), RootSource::Canvas(source)) => {
                 let scope = crate::canvas::CanvasScope::root(root);
                 let (grid, free_nodes, grid_cells, levels) =
-                    source.report_layout(scope, canvas_plan, height, plan)?;
+                    source.report_layout(scope, canvas_plan, height, plan, captured_free_nodes)?;
                 if let Some(grid) = grid {
                     node.children.push(grid);
                 }

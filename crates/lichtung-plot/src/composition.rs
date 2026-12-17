@@ -11,13 +11,12 @@ mod ink;
 mod placement;
 mod plan;
 pub(crate) mod recipe;
+pub(crate) mod release;
 pub(crate) mod standalone;
 pub(crate) mod style;
 mod text;
-pub(crate) use composite::{
-    append_slot_placements, FrozenBase, FrozenComposition, FrozenPlacement,
-};
 pub use composite::{compose, ComposeOptions, Composite};
+pub(crate) use composite::{FrozenBase, FrozenComposition, FrozenPlacement};
 pub use placement::{CompositionSource, Placement, ProjectionFrom};
 pub use plan::CompositionPlan;
 

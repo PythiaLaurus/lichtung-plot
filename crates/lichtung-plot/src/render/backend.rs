@@ -421,6 +421,34 @@ pub trait Backend {
         ))
     }
 
+    /// Reserve a fixed-content call position in the current paint batch.
+    #[doc(hidden)]
+    fn defer_fixed_content(&mut self) -> Result<usize, Error> {
+        Err(Error::Render(
+            "backend does not support deferred fixed content".into(),
+        ))
+    }
+
+    /// Fill a fixed-content call position reserved by [`Self::defer_fixed_content`].
+    #[doc(hidden)]
+    fn complete_fixed_content(
+        &mut self,
+        _token: usize,
+        _content: &crate::composition::PlacedContent,
+    ) -> Result<(), Error> {
+        Err(Error::Render(
+            "backend does not support deferred fixed content".into(),
+        ))
+    }
+
+    /// Discard a deferred fixed-content call position reserved by [`Self::defer_fixed_content`].
+    #[doc(hidden)]
+    fn cancel_fixed_content(&mut self, _token: usize) -> Result<(), Error> {
+        Err(Error::Render(
+            "backend does not support deferred fixed content".into(),
+        ))
+    }
+
     /// Draw fixed content whose stored frame uses the legend's y-up flip around zero.
     #[doc(hidden)]
     fn draw_fixed_content_math(

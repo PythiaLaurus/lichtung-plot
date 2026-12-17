@@ -325,7 +325,10 @@ Rust 可用 `out.compose([Placement::in_slot(&photo,0,1)?])?` 或
 
 已有 Composite 可直接作为 Canvas 固定内容。若要在可编辑版面借预留框浮放，
 用 `page.panel(Placement(photo, slot=(0,1)))`（Rust `panel_placement`），
-它不会填入该槽。定稿合成中新加入的独立 Plot 不继承定稿基图主题，编辑期借框
+它不会填入该槽。可编辑自由项也接受原生 Placement 简写
+`page.panel(item, at=… | box=…, name=…)`，或完整的
+`page.panel(Placement(...), name=…)`；各目标互斥，每项按规范自由板身份与回调根登记。
+定稿合成中新加入的独立 Plot 不继承定稿基图主题，编辑期借框
 则遵守正常 Canvas 主题继承。
 
 Composite 的 PNG 出版按链首类型选择默认值：扁平成品底图为 1×，原生基图为

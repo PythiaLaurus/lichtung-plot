@@ -3,8 +3,8 @@
 //!
 //! Shares the exact same frozen primitives, dash / `gap_paint` cycle split, `FrozenFontRegistry`
 //! glyph outlines, `FrozenPixelImage` single-stage pixel sampling, `close_for_fill`, and 4-buffer
-//! SVG emission order (`root_surfaces`, `panel_surfaces`, `grid_buf`, `body`, plus any
-//! `Canvas::slot_placements`), evaluated bottom-to-top under W3C Compositing Level 1.
+//! SVG emission order (`root_surfaces`, `panel_surfaces`, `grid_buf`, `body`), with editable
+//! Canvas placements emitted inline and evaluated bottom-to-top under W3C Compositing Level 1.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
