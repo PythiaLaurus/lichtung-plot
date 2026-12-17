@@ -86,12 +86,13 @@ pub(super) fn projected(
 
 #[derive(Debug, Default)]
 pub(crate) struct Batch {
-    entries: Vec<(usize, Option<PlotTextAnnotationPlan>, Command)>,
+    entries: Vec<(Option<PlotTextAnnotationPlan>, Command)>,
     pub(crate) figure_clip: bool,
 }
 
 #[derive(Debug)]
 pub(crate) struct Command {
+    pub(crate) slot: usize,
     ops: Vec<DrawOp>,
     size: f64,
 }
@@ -141,19 +142,19 @@ impl Batch {
         };
         fit::reserve_growth(&mut self.entries, 1, "panel annotations")?;
         self.entries.push((
-            slot,
             plan,
             Command {
+                slot,
                 ops: Vec::new(),
                 size,
             },
         ));
-        Ok(self.entries.last().expect("selected annotation").1.as_ref())
+        Ok(self.entries.last().expect("selected annotation").0.as_ref())
     }
 
     pub(super) fn record(&mut self, slot: usize, ops: Vec<DrawOp>) {
-        let (current, _, command) = self.entries.last_mut().expect("selected annotation");
-        debug_assert_eq!(*current, slot);
+        let (_, command) = self.entries.last_mut().expect("selected annotation");
+        debug_assert_eq!(command.slot, slot);
         command.ops = ops;
     }
 
@@ -164,7 +165,9 @@ impl Batch {
         clip: PixelRect,
         geometry: &mut crate::render::geometry::GeometrySnapshot,
     ) -> Result<Vec<Command>, PlanError> {
-        self.entries.sort_unstable_by_key(|entry| entry.0);
+        // Metric targets use the original declaration index, even after moves.
+        self.entries
+            .sort_unstable_by_key(|(_, command)| command.slot);
         fit::reserve(plans, self.entries.len(), "panel annotation geometry")?;
         let mut commands = Vec::new();
         fit::reserve(
@@ -172,7 +175,7 @@ impl Batch {
             self.entries.len(),
             "panel annotation commands",
         )?;
-        for (_, plan, command) in self.entries {
+        for (plan, command) in self.entries {
             if let Some(plan) = plan {
                 geometry.text(plan.placement, &plan.text_plan, Some(clip))?;
                 plans.push(plan);

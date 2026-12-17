@@ -276,7 +276,13 @@ fn panel_note_hidden_slot_does_not_collide_or_renumber_the_next_note() -> Result
     let first = plot.element_ref(LayerSlot::Added(0))?;
     let second = plot.element_ref(LayerSlot::Added(1))?;
     let hidden = plot.edit_elements([first], [ElementEdit::visible(false)])?;
-    let out = hidden.render()?;
+    let moved = hidden.move_elements(
+        [second.clone()],
+        lichtung_plot::elements::LayerOrder::before(LayerSlot::Primary),
+    )?;
+    let frame = moved.render_for_picking()?;
+    assert_eq!(frame.elements()[0].role(), ElementRole::Text);
+    let out = frame.output();
     assert!(out
         .text_metrics(TextTarget::panel_annotation(0))?
         .is_hidden());

@@ -210,6 +210,10 @@ pub(crate) enum AddedLayerContent {
 }
 
 impl AddedLayerContent {
+    fn is_panel_note(&self) -> bool {
+        matches!(self, Self::Authored(layer) if layer.panel_annotation().is_some())
+    }
+
     pub(crate) fn with_fresh_identity(mut self) -> Self {
         self.refresh_identity();
         self
@@ -1326,6 +1330,26 @@ pub(crate) struct PlotGuideComponent {
 }
 
 impl SharedPayload {
+    /// The default panel-text pass follows scientific content, including
+    /// content attached later. An explicit sibling order always wins.
+    fn content_position(&self) -> usize {
+        use crate::elements::LayerSlot;
+        self.layer_draw_order
+            .iter()
+            .rposition(|slot| {
+                let LayerSlot::Added(id) = slot else {
+                    return true;
+                };
+                !self
+                    .added_layers
+                    .iter()
+                    .rev()
+                    .find(|e| e.slot == *id)
+                    .is_some_and(|e| e.content.is_panel_note())
+            })
+            .map_or(0, |pos| pos + 1)
+    }
+
     fn remap_overrides(
         &mut self,
         births: &std::collections::HashMap<crate::data::InstanceId, crate::data::InstanceId>,
@@ -2196,8 +2220,10 @@ impl PlotDescription {
                         + 1
                 }
             }
-        } else {
+        } else if matches!(items.as_slice(), [(content, _)] if content.is_panel_note()) {
             self.payload.layer_draw_order.len()
+        } else {
+            self.payload.content_position()
         };
 
         // Rebinding can still reject a filtered or invalid dependency after
@@ -2284,10 +2310,15 @@ impl PlotDescription {
         payload.next_added_slot = slot
             .checked_add(1)
             .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
+        let position = if content.is_panel_note() {
+            payload.layer_draw_order.len()
+        } else {
+            payload.content_position()
+        };
         payload.added_layers.push(AddedLayerEntry { slot, content });
         payload
             .layer_draw_order
-            .push(crate::elements::LayerSlot::Added(slot));
+            .insert(position, crate::elements::LayerSlot::Added(slot));
         Ok(slot)
     }
 
@@ -2313,9 +2344,10 @@ impl PlotDescription {
         payload.next_added_slot = slot.saturating_add(1);
         payload.point_layers.push(layer);
         payload.point_layer_slots.push(slot);
+        let position = payload.content_position();
         payload
             .layer_draw_order
-            .push(crate::elements::LayerSlot::Added(slot));
+            .insert(position, crate::elements::LayerSlot::Added(slot));
     }
 
     pub(crate) fn push_bar_point_layer(&mut self, layer: BarPointLayer) {
@@ -2324,9 +2356,10 @@ impl PlotDescription {
         payload.next_added_slot = slot.saturating_add(1);
         payload.bar_point_layers.push(layer);
         payload.bar_point_layer_slots.push(slot);
+        let position = payload.content_position();
         payload
             .layer_draw_order
-            .push(crate::elements::LayerSlot::Added(slot));
+            .insert(position, crate::elements::LayerSlot::Added(slot));
     }
 
     pub(crate) fn primary_present_spec(&self) -> bool {

@@ -784,11 +784,21 @@ impl SelectedAnnotationPlan {
         &self,
         backend: &mut dyn crate::render::backend::Backend,
     ) -> Result<(), Error> {
+        use crate::orchestrator::elements_draw::replay_added_ops;
         use crate::{numeric::values::ValueExplanation, text::target::LayoutTextSlot};
         self.guides.draw(backend)?;
-        if let Some(authored) = &self.authored {
-            authored.draw_after(backend)?;
-        }
+        // Only trailing notes follow the value explanation. Notes moved among
+        // the scientific layers paint at their actual sibling positions.
+        let items = self
+            .authored
+            .as_ref()
+            .map_or(&[][..], |a| a.after_primary.as_slice());
+        let split = items
+            .iter()
+            .rposition(|op| !op.is_note())
+            .map_or(0, |i| i + 1);
+        let (layers, notes) = items.split_at(split);
+        replay_added_ops(layers, backend, self)?;
         if let Some(extras) = &self.extras {
             extras.draw_decorations(backend)?;
         }
@@ -803,14 +813,10 @@ impl SelectedAnnotationPlan {
             }
             None => {}
         }
-        if let Some(layer) = &self.panel_layer {
+        if !notes.is_empty() {
+            let layer = self.panel_layer.as_deref().expect("selected panel notes");
             crate::render::backend::with_layer(backend, layer, |backend| {
-                crate::render::backend::with_clip(backend, self.panel_clip, |backend| {
-                    for (index, text) in self.text.iter().enumerate() {
-                        text.draw(index, backend)?;
-                    }
-                    Ok(())
-                })
+                replay_added_ops(notes, backend, self)
             })?;
         }
         Ok(())

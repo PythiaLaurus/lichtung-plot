@@ -94,6 +94,13 @@ pub(crate) enum DrawOp {
 pub(crate) enum MeasuredAddedOp {
     Authored(Vec<DrawOp>),
     Scientific(Arc<MeasuredScientificDraw>, Option<LineGaps>),
+    PanelNote(usize),
+}
+
+impl MeasuredAddedOp {
+    pub(crate) fn is_note(&self) -> bool {
+        matches!(self, Self::PanelNote(_))
+    }
 }
 
 /// Frozen authored and native scientific attached-layer content ready for deterministic replay
@@ -414,6 +421,7 @@ impl AuthoredElementsSnapshot {
                 pick_ref
             };
             let placed = if let Some(element) = annotation {
+                target_items.push(MeasuredAddedOp::PanelNote(entry.slot));
                 notes.select(entry.slot, layer.visible, element, request, scope)?
             } else {
                 None
@@ -865,16 +873,6 @@ impl AuthoredElementsSnapshot {
             picks,
         )?;
         Ok(FixedSource::frozen_with_local_origin(output, local_origin))
-    }
-
-    /// Replay added layers ordered behind `LayerSlot::Primary`.
-    pub(crate) fn draw_before(&self, backend: &mut dyn Backend) -> Result<()> {
-        replay_added_ops(&self.before_primary, backend)
-    }
-
-    /// Replay added layers ordered after `LayerSlot::Primary` (or all in a `Drawing`).
-    pub(crate) fn draw_after(&self, backend: &mut dyn Backend) -> Result<()> {
-        replay_added_ops(&self.after_primary, backend)
     }
 }
 
@@ -3077,11 +3075,32 @@ fn prepare_standalone_authored_layer(
     Ok(frozen.plan().clone())
 }
 
-fn replay_added_ops(items: &[MeasuredAddedOp], backend: &mut dyn Backend) -> Result<()> {
-    for item in items {
-        match item {
+pub(crate) fn replay_added_ops(
+    items: &[MeasuredAddedOp],
+    backend: &mut dyn Backend,
+    annotations: &crate::layout::interior::SelectedAnnotationPlan,
+) -> Result<()> {
+    // Consecutive notes share the original panel/figure clip. Moving one
+    // across a scientific layer splits the run but not its metric identity.
+    for run in items.chunk_by(|a, b| a.is_note() && b.is_note()) {
+        match &run[0] {
             MeasuredAddedOp::Authored(ops) => replay_draw_ops(ops, backend)?,
             MeasuredAddedOp::Scientific(sci, gaps) => sci.draw(backend, gaps.as_ref())?,
+            MeasuredAddedOp::PanelNote(_) => {
+                crate::render::backend::with_clip(backend, annotations.panel_clip, |backend| {
+                    for op in run {
+                        let MeasuredAddedOp::PanelNote(slot) = op else {
+                            unreachable!()
+                        };
+                        let index = annotations
+                            .text
+                            .binary_search_by_key(slot, |c| c.slot)
+                            .expect("measured panel annotation");
+                        annotations.text[index].draw(index, backend)?;
+                    }
+                    Ok(())
+                })?;
+            }
         }
     }
     Ok(())

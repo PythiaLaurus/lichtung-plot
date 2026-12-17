@@ -944,7 +944,13 @@ impl PlotRenderResult {
                     owner,
                     crate::layout::PaintRole::Annotation,
                     None,
-                    |backend| authored.draw_before(backend),
+                    |backend| {
+                        crate::orchestrator::elements_draw::replay_added_ops(
+                            &authored.before_primary,
+                            backend,
+                            annotations,
+                        )
+                    },
                 )?;
             }
         }
