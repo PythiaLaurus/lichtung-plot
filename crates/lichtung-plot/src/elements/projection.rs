@@ -132,50 +132,57 @@ impl<'a> SelectedPanelAxes<'a> {
             }),
             SelectedAxisBehavior::Converted { transform, domain } => {
                 let base = primary.frozen_axis_input(primary_side);
-                let mut transformed = Vec::new();
-                reserve_source(&mut transformed, base.breaks.len())?;
-                for interval in &base.breaks {
-                    crate::operation::check()?;
-                    let a = transform.forward(interval.lower())?;
-                    let b = transform.forward(interval.upper())?;
-                    let (lower, upper) = if a <= b { (a, b) } else { (b, a) };
-                    transformed.push(AxisInterval::open(lower, upper)?);
-                }
-                let transformed =
-                    crate::coordinates::scale::normalize_breaks(&transformed, "converted axis")?;
-                let FrozenProjectionAxis {
-                    scaled_range,
-                    reversed,
-                    break_map,
-                    scale: primary_scale,
-                    ..
-                } = base;
-                let inv_transform = transform.clone();
-                let fwd_transform = transform.clone();
-                let primary_fwd = primary_scale.clone();
-                let primary_inv = primary_scale;
-                let scale = AxisScale::function(
-                    move |value| {
-                        let primary = inv_transform.inverse(value)?;
-                        primary_fwd.forward(primary)
-                    },
-                    move |scaled| {
-                        let primary = primary_inv.inverse(scaled)?;
-                        fwd_transform.forward(primary)
-                    },
-                );
-                Ok(FrozenProjectionAxis {
-                    range: domain,
-                    scale,
-                    scaled_range,
-                    reversed,
-                    breaks: transformed,
-                    break_map,
-                    category_count: None,
-                })
+                converted_axis_input(base, transform, domain)
             }
         }
     }
+}
+
+pub(crate) fn converted_axis_input(
+    base: FrozenProjectionAxis,
+    transform: &UnitTransform,
+    domain: (f64, f64),
+) -> Result<FrozenProjectionAxis> {
+    let mut transformed = Vec::new();
+    reserve_source(&mut transformed, base.breaks.len())?;
+    for interval in &base.breaks {
+        crate::operation::check()?;
+        let a = transform.forward(interval.lower())?;
+        let b = transform.forward(interval.upper())?;
+        let (lower, upper) = if a <= b { (a, b) } else { (b, a) };
+        transformed.push(AxisInterval::open(lower, upper)?);
+    }
+    let transformed = crate::coordinates::scale::normalize_breaks(&transformed, "converted axis")?;
+    let FrozenProjectionAxis {
+        scaled_range,
+        reversed,
+        break_map,
+        scale: primary_scale,
+        ..
+    } = base;
+    let inv_transform = transform.clone();
+    let fwd_transform = transform.clone();
+    let primary_fwd = primary_scale.clone();
+    let primary_inv = primary_scale;
+    let scale = AxisScale::function(
+        move |value| {
+            let primary = inv_transform.inverse(value)?;
+            primary_fwd.forward(primary)
+        },
+        move |scaled| {
+            let primary = primary_inv.inverse(scaled)?;
+            fwd_transform.forward(primary)
+        },
+    );
+    Ok(FrozenProjectionAxis {
+        range: domain,
+        scale,
+        scaled_range,
+        reversed,
+        breaks: transformed,
+        break_map,
+        category_count: None,
+    })
 }
 
 impl CapturedPanelProjection {
