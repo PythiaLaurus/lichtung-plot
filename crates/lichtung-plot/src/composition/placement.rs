@@ -9,6 +9,7 @@ use crate::decorations::legend::build::SharedLegendBuilds;
 use crate::layout::{
     Anchor, BoundaryRef, BoxTarget, PlacePoint, Rect, RectRef, RootRequest, TextPanel,
 };
+use crate::orchestrator::elements_draw::StandaloneDomain;
 use crate::{Canvas, Error, Output, Plot, Result};
 
 /// A source accepted by final composition. Native declarations, retained
@@ -121,6 +122,13 @@ impl ContentAxes {
     pub(crate) const fn is_empty(&self) -> bool {
         self.x.is_none() && self.y.is_none()
     }
+}
+
+#[derive(Clone, Copy)]
+struct ContentProjection<'a> {
+    from: Option<&'a ProjectionFrom>,
+    axes: &'a ContentAxes,
+    domain: StandaloneDomain,
 }
 
 /// Root-level base view shared by final composition and editable Canvas placements.
@@ -757,23 +765,42 @@ impl CompositionSource {
         Err(Error::Data(message.into()))
     }
 
-    pub(super) fn prepare(
+    fn content_projection<'a>(
+        &self,
+        from: Option<&'a ProjectionFrom>,
+        axes: &'a ContentAxes,
+    ) -> Result<ContentProjection<'a>> {
+        let domain = match &self.0 {
+            Source::Element(_) if from.is_some() || !axes.is_empty() => StandaloneDomain::Provider,
+            Source::Element(snapshot) => StandaloneDomain::declaration(snapshot)?,
+            _ => StandaloneDomain::Local,
+        };
+        Ok(ContentProjection { from, axes, domain })
+    }
+
+    pub(super) fn prepare_base(self, builds: &SharedLegendBuilds) -> Result<FixedSource> {
+        let axes = ContentAxes::default();
+        let projection = self.content_projection(None, &axes)?;
+        self.prepare(None, None, projection, None, builds)
+    }
+
+    fn prepare(
         self,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
-        projection_from: Option<&ProjectionFrom>,
-        axes: &ContentAxes,
+        projection: ContentProjection<'_>,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         builds: &SharedLegendBuilds,
     ) -> Result<FixedSource> {
         use crate::orchestrator::root::RootSource;
-        if !axes.is_empty() && !matches!(self.0, Source::Element(_)) {
+        if !projection.axes.is_empty() && !matches!(self.0, Source::Element(_)) {
             return Err(Error::Data(
                 "Placement::x_axis/y_axis requires native scientific Element/Layer content".into(),
             ));
         }
         let canonical_projection_from = || {
-            projection_from
+            projection
+                .from
                 .map(|projection| match base {
                     Some(base) => base.canonical_panel(projection.panel()),
                     None => Ok(projection.panel().clone()),
@@ -800,14 +827,9 @@ impl CompositionSource {
                     None => FixedSource::Empty,
                 })
             }
-            Source::Element(snapshot) => Self::prepare_element(
-                *snapshot,
-                projection_from,
-                axes,
-                base,
-                constraint,
-                parent_theme,
-            ),
+            Source::Element(snapshot) => {
+                Self::prepare_element(*snapshot, projection, base, constraint, parent_theme)
+            }
             Source::Plot(plot) => {
                 let mut plot = *plot;
                 if let Some(request) = constraint {
@@ -868,13 +890,13 @@ impl CompositionSource {
 
     fn prepare_authored_snapshot(
         snapshot: crate::elements::ElementSnapshot,
-        projection_from: Option<&ProjectionFrom>,
-        axes: &ContentAxes,
+        projection: ContentProjection<'_>,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
     ) -> Result<FixedSource> {
-        let supplier_base = projection_from
+        let supplier_base = projection
+            .from
             .and_then(ProjectionFrom::output)
             .map(FullPlacementBase::for_output)
             .transpose()?;
@@ -882,16 +904,18 @@ impl CompositionSource {
             Some(base) => Some(base as &dyn crate::elements::drawn::PlacementBase),
             None => base,
         };
-        let canonical = projection_from
+        let canonical = projection
+            .from
             .map(|projection| match content_base {
                 Some(base) => base.canonical_panel(projection.panel()),
                 None => Ok(projection.panel().clone()),
             })
             .transpose()?;
         crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
+            projection.domain,
             snapshot,
             canonical.as_ref(),
-            axes,
+            projection.axes,
             content_base,
             constraint,
             parent_theme,
@@ -900,8 +924,7 @@ impl CompositionSource {
 
     fn prepare_element(
         snapshot: crate::elements::ElementSnapshot,
-        projection_from: Option<&ProjectionFrom>,
-        axes: &ContentAxes,
+        projection: ContentProjection<'_>,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
@@ -923,8 +946,7 @@ impl CompositionSource {
                 }
                 Self::prepare_authored_snapshot(
                     crate::elements::ElementSnapshot::Element(el),
-                    projection_from,
-                    axes,
+                    projection,
                     base,
                     constraint,
                     parent_theme,
@@ -947,8 +969,7 @@ impl CompositionSource {
                 }
                 Self::prepare_authored_snapshot(
                     crate::elements::ElementSnapshot::Layer(layer),
-                    projection_from,
-                    axes,
+                    projection,
                     base,
                     constraint,
                     parent_theme,
@@ -964,23 +985,26 @@ impl CompositionSource {
         )
     }
 
-    fn is_projected_primary_layer(
+    fn takes_allocation(
         &self,
-        projection_from: Option<&ProjectionFrom>,
+        projection: ContentProjection<'_>,
         base: Option<&dyn crate::elements::drawn::PlacementBase>,
     ) -> bool {
         let Source::Element(snapshot) = &self.0 else {
-            return false;
+            return !self.is_fixed();
         };
-        let primary = matches!(
-            snapshot.as_ref(),
-            crate::elements::ElementSnapshot::Layer(layer)
-                if matches!(
-                    layer.declaration,
-                    crate::elements::LayerDeclaration::Primary(_)
-                )
-        );
-        primary && (projection_from.is_some() || base.is_some_and(|base| base.panel_count() > 0))
+        if self.has_explicit_viewport() {
+            return false;
+        }
+        match snapshot.as_ref() {
+            crate::elements::ElementSnapshot::Element(el) => el.has_component_layout(),
+            crate::elements::ElementSnapshot::Layer(layer) => match layer.declaration {
+                crate::elements::LayerDeclaration::Primary(_) => {
+                    projection.from.is_none() && base.is_none_or(|base| base.panel_count() == 0)
+                }
+                _ => projection.domain == StandaloneDomain::BoundLayer,
+            },
+        }
     }
 
     fn has_explicit_viewport(&self) -> bool {
@@ -1432,37 +1456,15 @@ impl Placement {
         }
     }
 
-    pub(crate) fn content_borrows_unique_base_projection(&self) -> bool {
+    pub(crate) fn content_borrows_unique_base_projection(&self) -> Result<bool> {
         if self.projection_from.is_some() {
-            return false;
+            return Ok(false);
         }
-        let Source::Element(snapshot) = &self.source.0 else {
-            return false;
-        };
-        match snapshot.as_ref() {
-            crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
-                crate::elements::LayerDeclaration::Primary(desc) => desc.primary_visible_spec(),
-                crate::elements::LayerDeclaration::Points(_) => true,
-                crate::elements::LayerDeclaration::BarPoints(_) => false,
-                crate::elements::LayerDeclaration::Authored(authored) => {
-                    !authored
-                        .elements
-                        .iter()
-                        .any(crate::Element::has_component_layout_in_tree)
-                        && (authored.from_read_element
-                            || crate::orchestrator::elements_draw::layer_uses_data_bindings(
-                                authored,
-                            ))
-                }
-            },
-            crate::elements::ElementSnapshot::Element(el) => {
-                !el.has_component_layout()
-                    && !el.has_component_layout_in_tree()
-                    && (el.closed_env.is_some()
-                        || el.has_custom_callback()
-                        || crate::orchestrator::elements_draw::element_uses_data_space(el))
-            }
-        }
+        Ok(self
+            .source
+            .content_projection(None, &self.content_axes)?
+            .domain
+            .uses_provider())
     }
 
     /// Resolve custom projection transform identities required by this
@@ -1625,37 +1627,20 @@ impl Placement {
         builds: &SharedLegendBuilds,
     ) -> Result<PlacedContent> {
         self.validate()?;
-        let fixed = self.source.is_fixed()
-            || self.source.has_explicit_viewport()
-            || self
-                .source
-                .is_projected_primary_layer(self.projection_from.as_ref(), base);
+        let projection = self
+            .source
+            .content_projection(self.projection_from.as_ref(), &self.content_axes)?;
+        let allocated = self.source.takes_allocation(projection, base);
         let responsive = self.source.is_responsive_element() || self.source.is_standalone_axis();
         let rendering = self.rendering.unwrap_or_default();
-        let proj_from = self.projection_from.as_ref();
-        let content_axes = &self.content_axes;
         let placed = match self.resolve_target(&resolve, base, raw_origin)? {
             ResolvedTarget::Box(frame) => {
-                let is_bare_element = matches!(
-                    &self.source.0,
-                    Source::Element(snap)
-                        if !matches!(
-                            snap.as_ref(),
-                            crate::elements::ElementSnapshot::Layer(layer)
-                                if matches!(layer.declaration, crate::elements::LayerDeclaration::Primary(_))
-                        )
-                );
-                let request = (!fixed && (responsive || !is_bare_element) && self.fit.is_none())
+                let request = (allocated && self.fit.is_none())
                     .then(|| RootRequest::size(frame.width(), frame.height()));
-                let source = self.source.prepare(
-                    request,
-                    parent_theme,
-                    proj_from,
-                    content_axes,
-                    base,
-                    builds,
-                )?;
-                let fit = if responsive && !fixed {
+                let source =
+                    self.source
+                        .prepare(request, parent_theme, projection, base, builds)?;
+                let fit = if responsive && allocated {
                     self.fit.unwrap_or(ObjectFit::None)
                 } else if request.is_some() {
                     ObjectFit::Fill
@@ -1671,23 +1656,14 @@ impl Placement {
                 )?
             }
             ResolvedTarget::At(point) => {
-                let request = self.point_request();
-                let is_element = matches!(self.source.0, Source::Element(_));
-                let (request, placed_requested) = if responsive && !fixed {
-                    (request, [None, None])
-                } else if fixed || is_element {
-                    (None, self.requested)
+                let (request, placed_requested) = if allocated {
+                    (self.point_request(), [None, None])
                 } else {
-                    (request, [None, None])
+                    (None, self.requested)
                 };
-                let source = self.source.prepare(
-                    request,
-                    parent_theme,
-                    proj_from,
-                    content_axes,
-                    base,
-                    builds,
-                )?;
+                let source =
+                    self.source
+                        .prepare(request, parent_theme, projection, base, builds)?;
                 PlacedContent::at(
                     source,
                     point,

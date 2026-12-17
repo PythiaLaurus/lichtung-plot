@@ -4092,8 +4092,9 @@ or point may mix actual rectangle/axis components, projected data positions on
 the plot's real reversed/log/temporal axes, corner targets and source-local
 anchors. Every mounted Plot occurrence resolves its own plot area and relative
 panel paths independently, including nested equal names, repeated mounts of
-one cloned Plot and inset children. The implicit projection and `PanelPath::root()`
-select the host itself. Explicit local targets and `projection_from` suppliers
+one cloned Plot and inset children. Implicit projection requests and
+`PanelPath::root()` select the host itself. A self-contained bound layer makes
+no implicit projection request. Explicit local targets and `projection_from` suppliers
 resolve relative to its containing occurrence; a supplier does not change the
 host clip or train its axes. A `RectRef::panel` may refer to an editable
 placement whose final frame becomes known later. Its frame is resolved before
@@ -4690,6 +4691,37 @@ still reject automatic routes.
 `CompositionSource`, `Placement`, `compose` and receiver compose also accept
 owned or borrowed `Path2D`, `Polygon`, `MultiPolygon` and `Geometry2D`,
 capturing a fresh declaration at placement without retaining the reference.
+
+An independently authored `Layer` with complete trainable coordinate roles
+prepares in its own borderless drawing. This includes typed x/y observations,
+endpoint pairs, ribbon limits and marker coordinates carried by the layer.
+Row and group custom builders use the same declared training coordinates as
+other marks. Selecting a domain never invokes the builder or inspects its output.
+Only the data sides of effective transforms require domains. Style columns,
+row identities and grouping alone do not provide them. Neither the number of
+nearby panels nor the target point, box or slot chooses a content projection.
+A box or slot without `fit` supplies the actual width and height to layout;
+dimensions on `at` constrain the new layout. Explicit `fit` instead freezes
+the natural viewport and scales the whole result, including marks and strokes.
+An authored local viewport retains its own origin and dimensions.
+
+Determine this from the source declaration before converting a bare `Element`
+to a layer for rendering. Scientific `read_element` snapshots, data-space
+primitives and declarations needing a source axis retain unique-panel
+resolution. This includes bare custom elements and custom layers with only
+grouping keys. A reference line excluded from domain training
+cannot supply its own missing window. Ambiguous native suppliers require
+`projection_from`; on a flat base only self-contained data or local content
+can prepare without a supplier. Explicit `projection_from` or placement
+`x_axis`/`y_axis` selection always requests native provider axes, including
+for otherwise independent layers. A missing or incompatible selection fails
+without retrying on a locally trained domain.
+
+Final composition, editable Canvas placements and Plot floating components
+use this same choice. An independent layer neither trains the host nor keeps
+an unrelated free panel alive. Target dependencies remain separate: moving
+the item to a panel-relative anchor can still protect that panel. An external
+projection retains only its required supplier transforms.
 
 `Placement::projection_from(path)` resolves the named frozen panel against the
 composition's first base. Passing an explicit `(output, PanelPath)` — Python
