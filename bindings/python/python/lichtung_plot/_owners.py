@@ -1772,6 +1772,9 @@ class _Facet(_Handle):
         self._owner.facet_empty(mode)
         return self
 
+    def get_facet_empty(self) -> Literal["drop", "keep"]:
+        return self._owner.get_facet_empty()
+
     def facet_scales(self: _H, scales: Literal["fixed", "free_x", "free_y", "free"]) -> _H:
         self._owner.facet_scales(scales)
         return self
@@ -4908,6 +4911,13 @@ class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
         margins: bool = True,
     ) -> PanelSelection:
         return self._owner.select_panels(row=row, column=column, margins=margins)
+
+    def facet_empty(self, mode: Literal["drop", "keep"]) -> Faceted:
+        self._owner.facet_empty(mode)
+        return self
+
+    def get_facet_empty(self) -> Literal["drop", "keep"]:
+        return self._owner.get_facet_empty()
 
     def facet_axes(
         self,

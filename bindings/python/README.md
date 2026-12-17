@@ -91,7 +91,10 @@ they cannot be nested inside Canvas.
 Faceted controls are live on both `Plot` and `Faceted`:
 `facet_space("equal" | "by_x_span" | "by_y_span" | "by_both")` updates track
 sizing and returns the same receiver, while `get_facet_space()` reads the
-current mode back. `Plot.facet_shrink(bool)` selects output/geometry or
+current mode back. `facet_empty("drop" | "keep")` retains or omits unobserved
+grid crossings and returns the same receiver; `get_facet_empty()` reads the
+current `"drop"` or `"keep"` mode back. `Plot.facet_shrink(bool)` selects
+output/geometry or
 raw-sample position training using strict Python `bool` values only (ints,
 `None`, strings and arbitrary truthy objects raise `TypeError` without changing
 state); `get_facet_shrink()` returns `None` until declared, then `True` or

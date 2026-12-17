@@ -1648,6 +1648,18 @@ impl PyFacetedOwner {
         })
     }
 
+    fn facet_empty(slf: &Bound<'_, Self>, mode: &str) -> PyResult<()> {
+        let mode = input::facet_empty_mode(mode)?;
+        Self::update(slf, |native| {
+            native.facet_empty(mode).map_err(crate::native_error)
+        })
+    }
+
+    fn get_facet_empty(&self) -> PyResult<String> {
+        let native = self.current_native()?;
+        Ok(input::facet_empty_name(native.get_facet_empty()).to_owned())
+    }
+
     fn facet_space(slf: &Bound<'_, Self>, space: &str) -> PyResult<()> {
         let space = input::facet_space_mode(space)?;
         Self::update(slf, |native| Ok(native.facet_space(space)))

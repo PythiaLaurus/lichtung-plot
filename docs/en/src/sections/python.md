@@ -143,7 +143,10 @@ Use `p.facet_grid("site", "season").facet_empty("keep")` to show missing
 combinations of observed levels. Place an explanation with
 `p.text_annotation(TextPosition.axes(0.5, 0.5), "No sample", facet=("S", "dry"))`.
 Fractions start at the lower left. A retained empty panel accepts a theme
-and explicit relative text but has no data axes. `"drop"` is the default.
+and explicit relative text but has no data axes. `"drop"` is the default;
+`get_facet_empty()` reads that policy on both `Plot` and `Faceted`, and
+independent roots use `Faceted.facet_empty("drop" | "keep")` to return the same
+receiver.
 
 ### Independent heterogeneous faceted roots
 

@@ -2,7 +2,7 @@
 
 use lichtung_plot::{
     kind,
-    layout::{FacetAxes, FacetKey, FacetScales, FacetSpace, FacetSpec},
+    layout::{FacetAxes, FacetEmpty, FacetKey, FacetScales, FacetSpace, FacetSpec},
     Plot,
 };
 use lichtung_plot_ndarray as nd;
@@ -382,6 +382,23 @@ pub(crate) const fn facet_space_name(space: FacetSpace) -> &'static str {
         FacetSpace::ByXSpan => "by_x_span",
         FacetSpace::ByYSpan => "by_y_span",
         FacetSpace::ByBoth => "by_both",
+    }
+}
+
+pub(crate) fn facet_empty_mode(mode: &str) -> PyResult<FacetEmpty> {
+    match mode {
+        "drop" => Ok(FacetEmpty::Drop),
+        "keep" => Ok(FacetEmpty::Keep),
+        _ => Err(PyValueError::new_err(
+            "facet_empty expects 'drop' or 'keep'",
+        )),
+    }
+}
+
+pub(crate) const fn facet_empty_name(empty: FacetEmpty) -> &'static str {
+    match empty {
+        FacetEmpty::Drop => "drop",
+        FacetEmpty::Keep => "keep",
     }
 }
 

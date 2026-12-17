@@ -112,7 +112,8 @@ Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与�
 用 `p.facet_grid("site", "season").facet_empty("keep")` 保留已有层级之间的空交叉，
 例如用 `p.text_annotation(TextPosition.axes(0.5, 0.5), "无样本", facet=("S", "dry"))`
 在板心标注。比例坐标从左下角起算。空板可以设主题、明确放置相对文字，但没有数据轴。
-默认策略为 `"drop"`。
+默认策略为 `"drop"`；`Plot` 与 `Faceted` 均以 `get_facet_empty()` 读回该策略，
+独立根通过 `Faceted.facet_empty("drop" | "keep")` 设置并返回同一接收者。
 
 ### 独立异类分面根
 

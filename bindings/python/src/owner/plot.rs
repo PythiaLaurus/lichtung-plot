@@ -3456,17 +3456,26 @@ owner_api! {
     }
 
     fn facet_empty(slf: &Bound<'_, Self>, mode: &str) -> PyResult<()> {
-        let mode = match mode {
-            "drop" => core::layout::FacetEmpty::Drop,
-            "keep" => core::layout::FacetEmpty::Keep,
-            _ => return Err(PyValueError::new_err("facet_empty expects 'drop' or 'keep'")),
-        };
+        let mode = input::facet_empty_mode(mode)?;
         Self::update(slf, |native| {
             try_map_capability!(Facet, native, plot =>
                 plot.get_facet().cloned()
                     .ok_or_else(|| core::Error::Data("select a facet layout before setting its empty-panel policy".into()))
                     .map(|spec|plot.facet(spec.empty(mode))))
         })
+    }
+
+    fn get_facet_empty(&self) -> PyResult<String> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let empty = facet_kinds!(read_generation, native.as_ref(), get_facet)
+        .ok_or_else(|| {
+            PyTypeError::new_err("this exact plot family does not support that operation")
+        })?
+        .ok_or_else(|| {
+            crate::data_error("select a facet layout before reading its empty-panel policy")
+        })?
+        .get_empty();
+        Ok(input::facet_empty_name(empty).to_owned())
     }
 
     fn facet_scales(slf: &Bound<'_, Self>, scales: &str) -> PyResult<()> {
@@ -3492,14 +3501,7 @@ owner_api! {
 
     fn get_facet_space(&self) -> PyResult<String> {
         let native = native_snapshot(self.native.as_ref())?;
-        let space = read_generation!(
-            native.as_ref(),
-            [Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath,
-             Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar,
-             StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression,
-             Beeswarm, Waterfall, Drawing],
-            get_facet
-        )
+        let space = facet_kinds!(read_generation, native.as_ref(), get_facet)
         .ok_or_else(|| {
             PyTypeError::new_err("this exact plot family does not support that operation")
         })?

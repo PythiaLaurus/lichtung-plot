@@ -8,7 +8,7 @@ import pytest
 import lichtung_plot as lp
 from lichtung_plot.coordinates import AxisRef, AxisScale, SecondaryAxis
 from lichtung_plot.layout import FacetLayout, PanelPath, PanelSelection, RectRef
-from lichtung_plot.text import TextTarget
+from lichtung_plot.text import TextPosition, TextTarget
 
 
 def _line(title="A"):
@@ -100,6 +100,31 @@ def test_facet_space_and_axes_combined_semantics():
         plot.facet_space("invalid")
     with pytest.raises(lp.DataError):
         lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).facet_space("equal")
+
+
+def test_faceted_empty_cross_keep_binding_roundtrip_and_mounts():
+    hole = PanelPath.root().facet(("N", 2))
+    root = lp.facet_series(
+        [(("N", 1), _line()), (("S", 2), _line())], layout=FacetLayout.grid(),
+    ).facet_empty("keep")
+    root.text_annotation(TextPosition.axes(0.5, 0.5), "no sample", target=hole)
+    with pytest.raises(lp.DataError):
+        root.facet_empty("drop")
+    assert root.get_facet_empty() == "keep"
+
+    rebuilt = root.get_recipe().build({
+        "facet_0_x": [0., 1.], "facet_0_y": [1., 2.],
+        "facet_1_x": [0., 1.], "facet_1_y": [2., 3.],
+    })
+    assert rebuilt.get_facet_empty() == "keep"
+    frame = (lp.Canvas.grid(1, 2).size(2600, 1020)
+             .panel(0, 0, rebuilt).panel(0, 1, rebuilt).render_for_picking())
+    for column in range(2):
+        path = PanelPath.root().panel(0, column).facet(("N", 2))
+        note, = [mark for mark in frame.elements if mark.panel == path]
+        assert note.source_rows is None
+        with pytest.raises(lp.DataError):
+            frame.output.layout_report().rect(RectRef.plot_area(path))
 
 
 def test_faceted_facet_space_and_plot_getter_readback():

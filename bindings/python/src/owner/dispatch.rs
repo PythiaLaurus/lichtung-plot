@@ -89,6 +89,15 @@ macro_rules! read_generation {
     };
 }
 
+macro_rules! facet_kinds {
+    ($consumer:ident, $native:expr, $($args:tt)*) => {
+        $consumer!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
+            Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
+            Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
+            Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $($args)*)
+    };
+}
+
 macro_rules! continuous_color {
     ($consumer:ident, $native:expr, $($args:tt)*) => {
         $consumer!($native, [Heatmap, Beeswarm, Scatter, Drawing], $($args)*)
@@ -138,10 +147,7 @@ macro_rules! map_capability {
         continuous_color!(map_kinds, $native, $plot => $body)
     };
     (Facet, $native:expr, $plot:ident => $body:expr) => {
-        map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
-            Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
-            Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
-            Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $plot => $body)
+        facet_kinds!(map_kinds, $native, $plot => $body)
     };
     (EstimateDetailText, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [PointInterval, Coefficient, Forest], $plot => $body)
@@ -210,10 +216,7 @@ macro_rules! try_map_capability {
         all_families!(try_map_all, $native, $plot => $body)
     };
     (Facet, $native:expr, $plot:ident => $body:expr) => {
-        try_map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
-            Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
-            Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
-            Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $plot => $body)
+        facet_kinds!(try_map_kinds, $native, $plot => $body)
     };
     (Guides, $native:expr, $plot:ident => $body:expr) => {
         try_map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
