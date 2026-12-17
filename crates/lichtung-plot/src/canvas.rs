@@ -2949,11 +2949,12 @@ impl Canvas {
         mut self,
         placement: impl Into<crate::layout::PanelPlacement>,
     ) -> Result<Self, Error> {
-        self.place_panel_placement(placement)?;
+        let _ = self.place_panel_placement(placement)?;
         Ok(self)
     }
 
-    /// Failure-safe registration of an editable floating [`crate::composition::Placement`].
+    /// Failure-safe registration of an editable floating [`crate::composition::Placement`],
+    /// returning the new declaration's stable canonical [`PanelPath`].
     ///
     /// Validates the placement options, rejects a non-empty paint boundary,
     /// and validates an actual reserved-slot borrower atomically before
@@ -2963,7 +2964,7 @@ impl Canvas {
     pub fn place_panel_placement(
         &mut self,
         placement: impl Into<crate::layout::PanelPlacement>,
-    ) -> Result<(), Error> {
+    ) -> Result<PanelPath, Error> {
         let (name, placement) = placement.into().into_parts();
         if let Some(name) = name.as_deref() {
             self.placements.validate_new_free_name(name)?;
@@ -2971,8 +2972,7 @@ impl Canvas {
         if let Some((owner, row, column)) = placement.editable_target_borrow()? {
             self.resolve_reserved_slot(owner, row, column)?;
         }
-        let _ = Arc::make_mut(&mut self.placements).insert_free_placement(name, placement)?;
-        Ok(())
+        Arc::make_mut(&mut self.placements).insert_free_placement(name, placement)
     }
 
     fn resolve_canvas_owner_with_theme(

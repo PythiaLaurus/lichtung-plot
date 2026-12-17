@@ -484,6 +484,15 @@ def owner_contract(destination: str) -> None:
     assert_type(fraction.is_pixels, bool)
     assert_type(free.panel(plot, rect=fraction, name="free"), Canvas)
     assert_type(free.panel(plot, rect=(0.0, 0.0, 0.5, 1.0)), Canvas)
+    assert_type(free.panel(plot, at=(12.0, 8.0), anchor="center", name="at-free"), Canvas)
+    assert_type(
+        free.panel(
+            plot, box=(0.0, 0.0, 40.0, 20.0), name="box-free",
+            projection_from=PanelPath.root(), x_axis="x", y_axis="y",
+        ),
+        Canvas,
+    )
+    assert_type(free.panel(Placement(plot, at=(0.0, 0.0)), name="handed"), Canvas)
     assert_type(
         free.panel(ImageAsset.from_svg_bytes(b"<svg/>"), rect=fraction, width=20.0),
         Canvas,
@@ -506,6 +515,10 @@ def owner_contract(destination: str) -> None:
     assert_type(free.remove_free_panels((panels[0].path, "free")), Canvas)
     assert_type(free.replace_free_panel("free", plot), Canvas)
     assert_type(free.replace_free_panel("free", ImageAsset.from_svg_bytes(b"<svg/>")), Canvas)
+    assert_type(
+        free.replace_free_panel(panels[0].path, Placement(plot, at=(0.0, 0.0))),
+        Canvas,
+    )
     free.move_free_panels("free", to="top")  # type: ignore[arg-type]
     free.move_free_panels("free", before=["free"])  # type: ignore[arg-type]
     free.remove_free_panels("free", 1)  # type: ignore[call-arg]
@@ -513,6 +526,9 @@ def owner_contract(destination: str) -> None:
     free.replace_free_panel("free", 1)  # type: ignore[arg-type]
     free.panel(plot, rect=fraction, overwrite=True)  # type: ignore[call-overload]
     free.panel("free", plot, rect=fraction)  # type: ignore[call-overload]
+    free.panel(plot, at=(0.0, 0.0), box=(0.0, 0.0, 1.0, 1.0))  # type: ignore[call-overload]
+    free.panel(Placement(plot, at=(0.0, 0.0)), fit="contain")  # type: ignore[call-overload]
+    free.panel(Placement(plot, at=(0.0, 0.0)), rect=fraction)  # type: ignore[call-overload]
     split = Canvas.split(
         x_cuts=[120.0, PositionComponent.fraction(0.5)],
         y_cuts=(PositionComponent(0.25, 8.0),),

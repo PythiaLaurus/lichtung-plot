@@ -421,7 +421,7 @@ impl Blueprint {
             );
         }
         for placement in self.floating {
-            canvas.place_panel_placement(placement.build(resolver)?)?;
+            let _ = canvas.place_panel_placement(placement.build(resolver)?)?;
         }
         for sg in self.scale_groups {
             canvas = canvas.scale_group_with(sg.share, sg.members)?;

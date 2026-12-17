@@ -400,7 +400,11 @@ to translate between the frames. The original layout report stays fixed.
 Existing Composite values are accepted as fixed Canvas panels. To float
 content over a still-editable reservation instead, use
 `page.panel(Placement(photo, slot=(0,1)))` (Rust `panel_placement`).
-It does not fill the reserved slot. Composing a new independent native
+It does not fill the reserved slot. Editable free items also accept the native
+Placement shorthand `page.panel(item, at=… | box=…, name=…)`, or a complete
+`page.panel(Placement(...), name=…)`; targets are mutually exclusive and each
+placement registers with its canonical free-panel identity and callback roots.
+Composing a new independent native
 Plot does not inherit the frozen base's theme; borrowing an editable slot
 follows normal Canvas theme inheritance.
 

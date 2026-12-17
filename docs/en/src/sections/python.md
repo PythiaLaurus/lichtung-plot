@@ -71,19 +71,28 @@ cuts.
 `Canvas.free()` creates a gridless canvas; place panels with
 `canvas.panel(item, *, rect, name=None)` using a bare fractional
 `(left, top, width, height)` tuple or `layout.LayoutRect.fraction(...)` /
-`.pixels(...)`. `free_panels()` returns declared free items in current paint
-order with their canonical `PanelPath`, optional name and optional declared
-`LayoutRect` (`None` for placement free items); `get_rect(path)` reads a
-declaration and `set_rect(path, new_rect)` returns the same canvas for LayoutRect
-declarations. `move_free_panels(targets, /, *, before=None, after=None, to=None)` reorders direct
+`.pixels(...)`, or use the native `Placement` shorthand
+`canvas.panel(item, *, at=… | box=…, name=None)`. `at` accepts a bare CSS-pixel
+point or `PlacePoint`; `box` accepts a CSS-pixel `(left, top, width, height)`
+rectangle, `RectRef` or `BoxTarget`. Both shorthands reuse `Placement`'s real
+placement options (`fit`, `position`, `anchor`, `width`, `height`, `boundary`,
+`projection_from`, `x_axis`, `y_axis` and `image_rendering`). Send a complete
+`Placement` with `canvas.panel(placement, name=...)`; `rect`, `at`, `box` and
+a complete `Placement` are mutually exclusive, and duplicate targets or
+conflicting options reject even when explicitly given a default value.
+`free_panels()` returns declared free items in current paint order with their
+canonical `PanelPath`, optional name and optional declared `LayoutRect` (`None`
+for placement free items); `get_rect(path)` reads a declaration and
+`set_rect(path, new_rect)` returns the same canvas for LayoutRect declarations.
+`move_free_panels(targets, /, *, before=None, after=None, to=None)` reorders direct
 free panels in stable paint order, `remove_free_panels(targets, /)` removes them
 atomically without reusing canonical identities, and `replace_free_panel(path, item, /)`
-replaces one panel's content while preserving its canonical path, name and
-declaration and invalidating old element references. Targets accept one
-`PanelPath`/name or an iterable of them; `before`/`after` name a free panel and
-`to` is `"above"` or `"below"`. All three return the same canvas; duplicate,
-cross-level, dependency or stale failures commit nothing, and callback roots
-follow canonical owner paths so affected roots retire immediately while
+replaces one panel's content or complete `Placement` declaration while preserving
+its canonical path, name and declaration and invalidating old element references.
+Targets accept one `PanelPath`/name or an iterable of them; `before`/`after` name
+a free panel and `to` is `"above"` or `"below"`. All three return the same canvas;
+duplicate, cross-level, dependency or stale failures commit nothing, and callback
+roots follow canonical owner paths so affected roots retire immediately while
 untouched siblings and retained snapshots stay alive. Named and unnamed free
 panels work alongside grid/split panels; `RectRef.panel(path)` in
 `Output.layout_report()` reports the frozen measured `Rect`, not the authored
@@ -93,9 +102,11 @@ while mixed or invalid forms fail explicitly.
 ```python
 board = (Canvas.free().size(1280, 720)
     .panel(left, rect=LayoutRect.fraction(0.0, 0.0, 0.55, 1.0), name="left")
-    .panel(right, rect=LayoutRect.fraction(0.55, 0.0, 0.45, 1.0), name="right"))
+    .panel(right, rect=LayoutRect.fraction(0.55, 0.0, 0.45, 1.0), name="right")
+    .panel(badge, at=PlacePoint.on(RectRef.viewport(), "top_left"), anchor="center", name="mark"))
 assert board.move_free_panels("right", before="left") is board
 board.replace_free_panel("left", updated_plot)  # keeps path, name and rect
+board.replace_free_panel("mark", Placement(badge, box=(20, 20, 80, 40)))
 board.remove_free_panels("right")                # retires right's callback roots
 ```
 
