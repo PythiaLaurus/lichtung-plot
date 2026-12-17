@@ -74,6 +74,8 @@ pub(crate) struct PrimaryMarkTag {
     connector: Option<usize>,
     pub(crate) row_slot: Option<usize>,
     pub(crate) row_id: Option<usize>,
+    /// Original IDs of one aggregate. Its declaration remains member-keyed.
+    pub(crate) member_rows: Option<std::sync::Arc<SourceRows>>,
     pub(crate) group_key: Option<GroupKey>,
     pub(crate) member_key: Option<MemberKey>,
     pub(crate) data_pos: Option<DataPosition>,
@@ -154,6 +156,7 @@ impl PrimaryMarkTag {
             connector: None,
             row_slot: None,
             row_id: None,
+            member_rows: None,
             group_key: None,
             member_key: None,
             data_pos: None,
@@ -228,6 +231,7 @@ impl PrimaryMarkTag {
             connector: None,
             row_slot: None,
             row_id: None,
+            member_rows: None,
             group_key: None,
             member_key: None,
             data_pos: None,
@@ -246,6 +250,7 @@ impl PrimaryMarkTag {
             connector: None,
             row_slot: None,
             row_id: None,
+            member_rows: None,
             group_key: None,
             member_key: None,
             data_pos: None,
@@ -1304,7 +1309,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 d.clone()
             }
         });
-        let source_rows = tag.row_id.and_then(|id| SourceRows::new([id]).ok());
+        let source_rows = tag
+            .member_rows
+            .as_deref()
+            .cloned()
+            .or_else(|| tag.row_id.and_then(|id| SourceRows::new([id]).ok()));
         let data_position = if tag.auxiliary_layer.is_some() {
             tag.data_pos.clone()
         } else {

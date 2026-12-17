@@ -49,6 +49,8 @@ struct RugSegment {
     top: f64,
 }
 
+type BinRows = std::sync::Arc<[Option<std::sync::Arc<crate::data::SourceRows>>]>;
+
 #[derive(Debug)]
 pub(crate) struct HistogramSemantics {
     pub(crate) source_ranges: [(f64, f64); 2],
@@ -58,6 +60,7 @@ pub(crate) struct HistogramSemantics {
     curve_alpha: Option<ResolvedAlpha>,
     rugs: Vec<RugSegment>,
     contributions: Option<HistogramContributions>,
+    bin_rows: Option<BinRows>,
     kde_bandwidth: Option<f64>,
 }
 
@@ -177,6 +180,7 @@ impl HistogramSemantics {
             .prepare_alpha(AlphaTarget::Line, AlphaUnitKind::Single, &[])?
             .single()?;
         let mut contributions = None;
+        let mut bin_rows = None;
         let mut kde_bandwidth = None;
         let (range, bins, curve, rugs) = if let Some(input) = source.histogram_geometry_input() {
             let range = input.validate()?;
@@ -202,13 +206,36 @@ impl HistogramSemantics {
                 .x_col()
                 .ok_or_else(|| Error::Data("histogram: value column not set".into()))?;
             let values = crate::data::strict_finite_f64(data, column, "histogram")?;
+            let pick_ids = source
+                .source_row_map()
+                .filter(|_| data.source_resources().pick_collector.is_some());
             let prepared = prepare_histogram(
                 &values,
                 source.histogram_bins_spec(),
                 source.histogram_stat_spec(),
-                data.source_resources().captures_results(),
+                data.source_resources().captures_results() || pick_ids.is_some(),
             )?;
-            contributions = prepared.contributions;
+            if let (Some(ids), Some(membership)) = (pick_ids, &prepared.contributions) {
+                // Consume the actual bin reducer's row partition, before display
+                // clipping. A bin ordinal is not a source observation slot.
+                bin_rows = Some(
+                    crate::data::source::collect_source(membership.members.iter().map(
+                        |members| {
+                            if members.is_empty() {
+                                return Ok(None);
+                            }
+                            let slots = crate::data::source::collect_source(
+                                members.iter().map(|&i| Ok(data.row_index(i))),
+                            )?;
+                            crate::data::source::source_arc(ids.select(&slots)?).map(Some)
+                        },
+                    ))?
+                    .into(),
+                );
+            }
+            if data.source_resources().captures_results() {
+                contributions = prepared.contributions;
+            }
             let range = (prepared.edges[0], prepared.edges[prepared.edges.len() - 1]);
             let (curve, bandwidth) =
                 prepare_density_curve(source.histogram_composite_spec(), &values, range)?;
@@ -294,6 +321,7 @@ impl HistogramSemantics {
                 curve_alpha,
                 rugs,
                 contributions,
+                bin_rows,
                 kde_bandwidth,
             },
             ranges,
@@ -306,6 +334,7 @@ pub(crate) struct HistogramPayload {
     clip: crate::layout::PixelRect,
     pub(crate) bins: Vec<([Point2D; 4], FillStyle)>,
     bin_bounds: Vec<(f64, f64)>,
+    bin_rows: Option<BinRows>,
     curve: Option<Vec<Point2D>>,
     rugs: Vec<[Point2D; 2]>,
     curve_style: LineStyle,
@@ -340,9 +369,8 @@ impl HistogramPayload {
                     Some(&(lower, upper)) => MemberKey::bin(lower, upper)?,
                     None => MemberKey::index(vec![idx])?,
                 };
-                let tag = PrimaryMarkTag::role(ElementRole::Bin)
-                    .with_row(idx, None)
-                    .with_member(member);
+                let mut tag = PrimaryMarkTag::role(ElementRole::Bin).with_member(member);
+                tag.member_rows = self.bin_rows.as_ref().and_then(|rows| rows[idx].clone());
                 with_mark_tag(backend, &tag, |b| b.draw_polygon(bin, fill))?;
             }
             if let Some(curve) = &self.curve {
@@ -459,6 +487,7 @@ pub(crate) fn project(
                     ))
                 }),
         )?,
+        bin_rows: prepared.bin_rows.clone(),
         bin_bounds: crate::data::source::collect_source(
             prepared.bins.iter().map(|bin| Ok((bin.lower, bin.upper))),
         )?,

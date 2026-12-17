@@ -259,11 +259,31 @@ fn histogram_top_draws_and_picks_in_its_shared_window() -> crate::Result<()> {
     let point = frame.project_in(&top, (1., 1.))?.unwrap();
     let hits = frame.hit_test(point)?;
     assert!(
-        hits.iter()
-            .any(|h| h.panel() == &top
-                && h.layer_slot() == Some(crate::elements::LayerSlot::Primary)),
+        hits.iter().any(|h| h.panel() == &top
+            && h.layer_slot() == Some(crate::elements::LayerSlot::Primary)
+            && h.source_rows()
+                .is_some_and(|ids| ids.as_slice() == [10, 11])),
         "{hits:?}"
     );
+    let rendered = plot.render_with_results()?;
+    let histogram = rendered
+        .results()
+        .iter()
+        .find(|entry| entry.panel() == &top)
+        .unwrap();
+    let crate::stats::ScientificResult::Histogram(bins) = histogram.value() else {
+        panic!("Top is not a histogram")
+    };
+    let members = bins.bins().get_members(crate::stats::BinField::Count)?;
+    let upper = members[1].as_ref().unwrap().entries()[0].members().unwrap();
+    assert_eq!(
+        upper
+            .iter()
+            .map(crate::data::SourceMember::row_id)
+            .collect::<Vec<_>>(),
+        [Some(13), Some(14)]
+    );
+    assert_eq!(upper[0].address(), &crate::data::MemberAddress::Slot(3));
     let report = frame.output().layout_report()?;
     let area = |panel| report.rect(&layout::RectRef::plot_area(panel));
     let top_box = area(top)?;
