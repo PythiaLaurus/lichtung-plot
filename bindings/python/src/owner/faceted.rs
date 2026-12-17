@@ -1,6 +1,9 @@
 //! Independent heterogeneous faceted roots with per-panel Python GC roots.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use lichtung_plot::{
     self as core,
@@ -207,32 +210,39 @@ fn prepare_panel<'py>(
 }
 
 fn selected_panel_paths(native: &Faceted, target: &ViewTarget) -> PyResult<Vec<PanelPath>> {
-    let raw = match target {
+    match target {
         ViewTarget::Each => match native
             .select_panels(&core::layout::PanelSelection::new())
             .map_err(crate::native_error)?
         {
-            ViewTarget::Members(paths) => paths,
-            _ => return Ok(Vec::new()),
+            ViewTarget::Members(paths) => Ok(paths),
+            _ => Ok(Vec::new()),
         },
-        ViewTarget::Facet(cell) => vec![PanelPath::root().facet(cell.clone())],
-        ViewTarget::Members(paths) => paths.clone(),
-        _ => return Err(crate::data_error("unsupported faceted axis target")),
-    };
-    let mut selected = Vec::new();
-    for path in raw {
-        if selected
-            .iter()
-            .any(|existing: &PanelPath| existing == &path)
-        {
-            continue;
+        ViewTarget::Facet(cell) => {
+            let mut selected = Vec::new();
+            selected
+                .try_reserve(1)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            selected.push(PanelPath::root().facet(cell.clone()));
+            Ok(selected)
         }
-        selected
-            .try_reserve(1)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        selected.push(path);
+        ViewTarget::Members(paths) => {
+            let mut seen = HashSet::new();
+            seen.try_reserve(paths.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            let mut selected = Vec::new();
+            selected
+                .try_reserve(paths.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            for path in paths {
+                if seen.insert(path) {
+                    selected.push(path.clone());
+                }
+            }
+            Ok(selected)
+        }
+        _ => Err(crate::data_error("unsupported faceted axis target")),
     }
-    Ok(selected)
 }
 
 impl PyFacetedOwner {
@@ -926,9 +936,16 @@ impl PyFacetedOwner {
             .clone()
             .axis_in(target.clone(), axis_ref.clone(), edit)
             .map_err(crate::native_error)?;
-        let selected = selected_panel_paths(expected.as_ref(), &target)?;
+        let (extra, projection) = roots.into_split_roots();
+        let extra_present = !extra.is_empty();
+        let needs_selection = bare_side.is_some() || extra_present || scale_present;
+        let selected = if needs_selection {
+            Some(selected_panel_paths(expected.as_ref(), &target)?)
+        } else {
+            None
+        };
         if let Some(side) = bare_side {
-            for path in &selected {
+            for path in selected.as_deref().expect("selected panels for bare side") {
                 let panel = expected
                     .as_ref()
                     .get_panel(path)
@@ -946,14 +963,17 @@ impl PyFacetedOwner {
                 }
             }
         }
-        let (extra, projection) = roots.into_split_roots();
-        let updates = Self::prepare_axis_root_updates(
-            slf.py(),
-            selected,
-            &extra,
-            &projection,
-            scale_present,
-        )?;
+        let updates = if extra_present || scale_present {
+            Self::prepare_axis_root_updates(
+                slf.py(),
+                selected.expect("selected panels for axis roots"),
+                &extra,
+                &projection,
+                scale_present,
+            )?
+        } else {
+            Vec::new()
+        };
         Self::commit_axis_in(slf, &expected, candidate, &axis_ref, updates)
     }
 
