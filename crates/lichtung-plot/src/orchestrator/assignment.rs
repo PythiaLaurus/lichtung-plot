@@ -464,8 +464,8 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 self.registered.initial_axis(&sources[0], 0, preflight)?,
                 self.registered.initial_axis(&sources[1], 1, preflight)?,
             ];
-            if coordinate {
-                self.coordinate_pair(&mut domains, consumed)?;
+            if coordinate || preflight {
+                self.coordinate_pair(&mut domains, consumed, preflight)?;
             }
             Ok::<_, Error>(domains)
         };
@@ -646,26 +646,46 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         &self,
         domains: &mut [AxisDomainAssignment; 2],
         consumed: &FeedbackRound,
+        preflight: bool,
     ) -> Result<(), Error> {
-        match self.composition {
-            PreparedComposition::Single { .. } => {}
-            PreparedComposition::Facets(topology) => {
-                for (side, kind) in [
-                    FeedbackKind::AutomaticDomainX,
-                    FeedbackKind::AutomaticDomainY,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let fixed = match self.registered.policy.facet_scales {
-                        Some(FacetScales::Fixed) => true,
-                        Some(FacetScales::FreeY) => side == 0,
-                        Some(FacetScales::FreeX) => side == 1,
-                        _ => false,
-                    };
+        let plot = self.registered;
+        for (side, kind) in [
+            FeedbackKind::AutomaticDomainX,
+            FeedbackKind::AutomaticDomainY,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let source = &plot.axes.sources()[side];
+            let domain = &mut domains[side];
+            if source.canvas.is_some() {
+                let groups = match self.composition {
+                    PreparedComposition::Canvas(canvas) => canvas.domains(),
+                    PreparedComposition::Facets(topology) => topology
+                        .canvas_domains
+                        .as_deref()
+                        .expect("mounted range member"),
+                    PreparedComposition::Single { .. } => unreachable!("Canvas range member"),
+                };
+                let (lower, upper) = groups.extent(plot, side)?;
+                domain.extent = DisplayExtent { lower, upper };
+                if let Some(group) = source.tick_group() {
+                    domain.shared_tick_span = group.span()?;
+                }
+                continue;
+            }
+            if preflight {
+                continue;
+            }
+            match self.composition {
+                PreparedComposition::Single { .. } => {}
+                PreparedComposition::Facets(topology) => {
+                    let members = &topology.shared_axis_members[side];
                     let mut shared = None;
-                    if fixed {
-                        for id in &topology.shared_axis_members[side] {
+                    if members.is_empty() {
+                        shared = consumed.feedback_domain(&plot.scope.address, kind);
+                    } else {
+                        for id in members {
                             let registered = self.registration(id);
                             if let Some(range) =
                                 consumed.feedback_domain(&registered.scope.address, kind)
@@ -673,62 +693,18 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                                 shared = Some(union(shared, range));
                             }
                         }
-                    } else {
-                        shared = consumed.feedback_domain(&self.registered.scope.address, kind);
                     }
-                    self.registered
-                        .coordinate_facet_axis(side, shared, &mut domains[side])?;
+                    plot.coordinate_facet_axis(side, shared, domain)?;
                 }
-            }
-            PreparedComposition::Canvas(topology) => {
-                let topology = topology.domains();
-                let slot = self.registered.scope.id.slot;
-                if let Some(&group_index) = topology.x_group_index_by_slot.get(&slot) {
-                    let range = {
-                        let cached = topology.x_group_domains.lock().map_err(|_| {
-                            Error::Render(
-                                "Canvas shared x domain cache synchronization failed".into(),
-                            )
-                        })?;
-                        *cached.get(group_index).ok_or_else(|| {
-                            Error::Render("Canvas shared x domain cache is missing".into())
-                        })?
-                    };
-                    if let Some((lower, upper)) = range {
-                        domains[0].extent = DisplayExtent { lower, upper };
-                    }
-                } else if let Some(range) = consumed.feedback_domain(
-                    &self.registered.scope.address,
-                    FeedbackKind::AutomaticDomainX,
-                ) {
-                    domains[0].extent = self.registered.window_extent(0, range)?;
-                }
-                if let Some(&group_index) = topology.y_group_index_by_slot.get(&slot) {
-                    let range = {
-                        let cached = topology.y_group_domains.lock().map_err(|_| {
-                            Error::Render(
-                                "Canvas shared y domain cache synchronization failed".into(),
-                            )
-                        })?;
-                        *cached.get(group_index).ok_or_else(|| {
-                            Error::Render("Canvas shared y domain cache is missing".into())
-                        })?
-                    };
-                    if let Some((lower, upper)) = range {
-                        domains[1].extent = DisplayExtent { lower, upper };
-                    }
-                } else if let Some(range) = consumed.feedback_domain(
-                    &self.registered.scope.address,
-                    FeedbackKind::AutomaticDomainY,
-                ) {
-                    domains[1].extent = self.registered.window_extent(1, range)?;
-                }
-                for (domain, source) in domains.iter_mut().zip(self.registered.axes.sources()) {
-                    if let Some(group) = source.tick_group() {
-                        domain.shared_tick_span = group.span()?;
+                PreparedComposition::Canvas(_) => {
+                    if let Some(range) = consumed.feedback_domain(&plot.scope.address, kind) {
+                        domain.extent = plot.window_extent(side, range)?;
                     }
                 }
             }
+        }
+        if preflight {
+            return Ok(());
         }
         // Apply explicit per-panel `axis_in` local window overrides (`B04` / `B08`).
         let sources = self.registered.axes.sources();
@@ -776,22 +752,19 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         .into_iter()
         .enumerate()
         {
+            if self.registered.axes.sources()[side].canvas.is_some() {
+                // The entry already consumed all members' feedback for this round.
+                continue;
+            }
             let Some(range) = consumed.feedback_domain(&self.registered.scope.address, kind) else {
                 continue;
             };
             let forest = self.registered.resolved_forest_x(side);
             let resolved = forest
-                && match self.composition {
-                    PreparedComposition::Single { .. } => false,
-                    PreparedComposition::Facets(_) => matches!(
-                        self.registered.policy.facet_scales,
-                        Some(FacetScales::Fixed | FacetScales::FreeY)
-                    ),
-                    PreparedComposition::Canvas(topology) => topology
-                        .domains()
-                        .x_group_index_by_slot
-                        .contains_key(&self.registered.scope.id.slot),
-                };
+                && matches!(
+                    self.registered.policy.facet_scales,
+                    Some(FacetScales::Fixed | FacetScales::FreeY)
+                );
             let working = match self.composition {
                 PreparedComposition::Single { .. } => {
                     let source = self.registered.source;
@@ -849,14 +822,8 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             AxisDomainAssignments::Matrix { .. } => return None,
         };
         Some(std::array::from_fn(|side| {
-            if let PreparedComposition::Canvas(topology) = self.composition {
-                let groups = [
-                    &topology.domains().x_group_index_by_slot,
-                    &topology.domains().y_group_index_by_slot,
-                ];
-                if groups[side].contains_key(&self.registered.scope.id.slot) {
-                    return pair[side].extent.pair();
-                }
+            if self.registered.axes.sources()[side].canvas.is_some() {
+                return pair[side].extent.pair();
             }
             consumed
                 .feedback_domain(

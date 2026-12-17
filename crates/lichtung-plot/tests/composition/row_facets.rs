@@ -140,6 +140,124 @@ fn mounted_axes_use_local_targets_and_the_partition_domain() -> Result<()> {
 }
 
 #[test]
+fn range_claims_require_occupied_unclaimed_facet_axes() -> Result<()> {
+    use lichtung_plot::{layout::FacetEmpty, scales::RangeShare::Domain};
+    let split = FacetSpec::grid(C::new("site", ["N", "S"])?, C::new("run", ["a", "b"])?)?;
+    let plot = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [3., 4.]));
+    let anchor = PanelPath::from((0, 0));
+    let a = anchor.clone().facet(("N", "a"));
+    let alias = PanelPath::from("study").facet(("N", "a"));
+    let hole = anchor.clone().facet(("N", "b"));
+    for empty in [FacetEmpty::Drop, FacetEmpty::Keep] {
+        let mut child = Canvas::grid(1, 1)?
+            .panel(
+                0,
+                0,
+                plot.clone()
+                    .facet(split.clone().empty(empty).scales(FacetScales::FreeX)),
+            )?
+            .name_panel(0, 0, "study")?;
+        assert!(child
+            .declare_range_group(AxisRef::X, Domain, [anchor.clone()])
+            .is_err());
+        assert!(child
+            .declare_range_group(AxisRef::X, Domain, [hole.clone()])
+            .is_err());
+        let err = child
+            .declare_range_group(AxisRef::Y, Domain, [a.clone()])
+            .unwrap_err();
+        assert!(err.to_string().contains("FreeY"), "{err}");
+        assert!(child
+            .declare_range_group(AxisRef::X, Domain, [a.clone(), alias.clone()])
+            .is_err());
+        child.declare_range_group(AxisRef::X, Domain, [alias.clone()])?;
+        assert!(child.place_panel(0, 0, 1, 1, &plot, true).is_err());
+        let mut parent = Canvas::grid(1, 1)?.panel(0, 0, &child)?;
+        let claimed = anchor.clone().panel(0, 0).facet(("N", "a"));
+        let free = anchor.clone().panel_named("study").facet(("S", "b"));
+        assert!(parent
+            .declare_range_group(AxisRef::X, Domain, [free.clone(), claimed])
+            .is_err());
+        parent.declare_range_group(AxisRef::X, Domain, [free])?;
+        child.clear_range_group_in_place(&AxisRef::X)?;
+        child.place_panel(0, 0, 1, 1, &plot, true)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn mounted_facet_ranges_share_the_selected_domain_and_tightest_tick_view() -> Result<()> {
+    use lichtung_plot::{coordinates::TickGeneration, scales::RangeShare};
+    let split = FacetSpec::column(C::new("site", ["a", "a", "b", "b"])?)
+        .column_order(["b", "a"])?
+        .scales(FacetScales::Free);
+    let plot = Plot::scatter(
+        N::new("x", [1., 2., 11., 12.]),
+        N::new("y", [1., 2., 10., 11.]),
+    )
+    .facet(split)
+    .axis_in(
+        ViewTarget::facet("a"),
+        AxisRef::X,
+        AxisOptions::new().limits(0., 4.)?,
+    )?;
+    let child = Canvas::grid(1, 1)?
+        .panel(0, 0, &plot)?
+        .name_panel(0, 0, "study")?;
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let events = calls.clone();
+    let peer = Plot::scatter(N::new("x", [1., 3.]), N::new("y", [1., 2.])).x_tick_generation(
+        TickGeneration::function(move |view| {
+            assert!(view.owner().is_shared());
+            events.lock().unwrap().push(view.span());
+            Ok(vec![1.].into())
+        }),
+    );
+    let a = PanelPath::from((0, 0)).facet("a");
+    let other = PanelPath::from((0, 1)).panel_named("study");
+    let b = other.clone().facet("b");
+    let direct = PanelPath::from((0, 2));
+    let frame = Canvas::grid(1, 3)?
+        .size(2200, 620)
+        .panel(0, 0, plot)?
+        .panel(0, 1, child)?
+        .panel(0, 2, peer)?
+        .range_group_with(AxisRef::X, RangeShare::Ticks, [direct.clone(), a.clone()])?
+        .range_group(AxisRef::Y, [a.clone(), b.clone()])?
+        .render_for_picking()?;
+    let out = frame.output();
+    let area = |p: &PanelPath| out.layout_report()?.rect(&RectRef::plot_area(p));
+    let tight = area(&a)?.width();
+    assert!(tight < area(&direct)?.width());
+    for path in [&a, &direct] {
+        let r = area(path)?;
+        let x = frame.project_in(path, (1., 1.5))?.unwrap().0;
+        assert!(((x - r.left()) / r.width() - 0.25).abs() < 0.001);
+        let label = out
+            .text_metrics_in(path, TextTarget::tick_label(AxisRef::X, 0))?
+            .page_ink_bounds()
+            .unwrap();
+        assert!((label.left() + label.width() / 2. - x).abs() < 0.01);
+    }
+    let y = |p: &PanelPath, x| -> Result<f64> {
+        let r = area(p)?;
+        Ok((frame.project_in(p, (x, 1.5))?.unwrap().1 - r.top()) / r.height())
+    };
+    assert!((y(&a, 1.)? - y(&b, 11.)?).abs() < 0.001);
+    assert!((y(&a, 1.)? - y(&other.facet("a"), 1.)?).abs() > 0.2);
+    assert_eq!(
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| (**s - tight).abs() < 0.001)
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
 fn split_layer_edits_keep_the_source_facet_relative_to_each_mount() -> Result<()> {
     let plot = Plot::line(N::new("t", [0., 5., 0., 5.]), N::new("y", [1., 2., 1., 2.]))
         .facet(

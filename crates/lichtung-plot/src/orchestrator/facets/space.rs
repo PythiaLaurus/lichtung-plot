@@ -24,10 +24,9 @@ enum Units {
 fn span(
     plot: &PlotRegistration<'_>,
     side: usize,
-    feedback: Option<(f64, f64)>,
+    window: (f64, f64),
     axis: &str,
 ) -> Result<(Units, f64), Error> {
-    let window = plot.facet_extent(side, feedback)?;
     let (options, _) = plot.local_ticks(side);
     let source = &plot.axes.sources()[side];
     if let Some(time) = &source.temporal {
@@ -163,7 +162,16 @@ fn axis(
         } else {
             round.feedback_domain(&plot.scope.address, kind)
         };
-        let (unit, length) = span(plot, side, feedback, name)?;
+        let window = if plot.axes.sources()[side].canvas.is_some() {
+            topology
+                .canvas_domains
+                .as_deref()
+                .expect("mounted range member")
+                .extent(plot, side)?
+        } else {
+            plot.facet_extent(side, feedback)?
+        };
+        let (unit, length) = span(plot, side, window, name)?;
         if units.as_ref().is_some_and(|prior| *prior != unit) {
             return Err(Error::Data(format!(
                 "FacetSpace {name} requires comparable axis kinds and scales; incompatible panel {:?}",

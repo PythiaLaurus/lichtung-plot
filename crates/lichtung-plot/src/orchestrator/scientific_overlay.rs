@@ -644,146 +644,65 @@ fn visit_secondary_temporal(
     }
     Ok(())
 }
-fn populate_panel_secondary_temporal(panels: &mut [PlotRegistrationBuild<'_>]) -> Result<()> {
-    let indices: Vec<usize> = (0..panels.len()).collect();
-    populate_panel_secondary_temporal_indices(panels, &indices)
-}
-
-fn populate_panel_secondary_temporal_indices(
-    panels: &mut [PlotRegistrationBuild<'_>],
-    indices: &[usize],
-) -> Result<()> {
-    if indices
-        .iter()
-        .all(|&idx| panels[idx].source.secondary_axes_spec().is_empty())
-    {
-        return Ok(());
-    }
-    let mut per_panel: Vec<std::collections::HashMap<AxisRef, CollectedTemporal>> =
-        Vec::with_capacity(indices.len());
-    for &idx in indices {
-        let panel = &panels[idx];
-        let mut map = std::collections::HashMap::new();
-        visit_secondary_temporal(panel, |axis, domain| {
-            map.try_reserve(1).map_err(|error| {
-                Error::Render(format!("secondary temporal sources: {error}").into())
-            })?;
-            map.insert(axis, domain);
-            Ok(())
-        })?;
-        per_panel.push(map);
-    }
-    let mut resolved = Vec::with_capacity(indices.len());
-    for (pos, &idx) in indices.iter().enumerate() {
-        let panel = &panels[idx];
-        let mut out = std::collections::HashMap::new();
-        let source = panel.source;
-        let is_faceted = panel.scope.numeric_owner.original_facet.is_some();
-        for (axis_ref, (local_col, local_win)) in &per_panel[pos] {
-            let AxisRef::Secondary { side, .. } = axis_ref else {
-                continue;
-            };
-            let horiz = side.is_horizontal();
-            let is_fixed_facet = is_faceted
-                && source.facet_spec().is_some_and(|spec| {
-                    use crate::spec::FacetScales;
-                    match spec.scale_policy() {
-                        FacetScales::Fixed => true,
-                        FacetScales::Free => false,
-                        FacetScales::FreeX => !horiz,
-                        FacetScales::FreeY => horiz,
-                    }
-                });
-            let mut merged = local_col.clone();
-            if is_fixed_facet || (merged.bounds.is_none() && local_win.is_none()) {
-                let axis_name = format!("secondary axis {axis_ref:?}");
-                for (other_pos, &other_idx) in indices.iter().enumerate() {
-                    if other_pos == pos || !std::ptr::eq(panels[other_idx].source, source) {
-                        continue;
-                    }
-                    if let Some((other_col, _)) = per_panel[other_pos].get(axis_ref) {
-                        merged.merge_from(other_col, true, &axis_name)?;
-                    }
-                }
-            }
-            if let Some(prepared) = merged.build(*local_win)? {
-                out.insert(axis_ref.clone(), prepared);
-            }
-        }
-        resolved.push(out);
-    }
-    for (&idx, map) in indices.iter().zip(resolved) {
-        panels[idx].secondary_temporal = map;
-    }
-    Ok(())
-}
-
 pub(crate) fn unify_plot_temporal_axes(
     panels: &mut [PlotRegistrationBuild<'_>],
     composition: &crate::orchestrator::root::PreparedComposition,
 ) -> Result<()> {
-    use crate::coordinates::time::TemporalDomainCollector;
-    if panels.is_empty() {
-        return Ok(());
-    }
-    let shared_sides = match composition {
-        crate::orchestrator::root::PreparedComposition::Facets(topo) => [
-            !topo.shared_axis_members[0].is_empty(),
-            !topo.shared_axis_members[1].is_empty(),
-        ],
-        _ => [false, false],
+    let partition = 0..panels.len();
+    let partitions = if matches!(
+        composition,
+        crate::orchestrator::root::PreparedComposition::Facets(_)
+    ) {
+        std::slice::from_ref(&partition)
+    } else {
+        &[]
     };
-    let mut per_panel: Vec<[CollectedTemporal; 2]> = Vec::with_capacity(panels.len());
-    for panel in panels.iter() {
-        let facet_cell = panel.scope.numeric_owner.original_facet.as_ref();
-        let panel_path = panel.scope.local_panel_path();
-        let x = collect_primary_temporal_domain(
-            panel.source,
-            0,
-            Some(&panel.scope.rows),
-            facet_cell,
-            Some(&panel_path),
-        )?;
-        let y = collect_primary_temporal_domain(
-            panel.source,
-            1,
-            Some(&panel.scope.rows),
-            facet_cell,
-            Some(&panel_path),
-        )?;
-        per_panel.push([x, y]);
-    }
-    for side in 0..2 {
-        let axis_name = if side == 0 { "x-axis" } else { "y-axis" };
-        let mut pooled = TemporalDomainCollector::default();
-        for entry in &per_panel {
-            pooled.merge_from(&entry[side].0, true, axis_name)?;
+    unify_temporal_axes(panels, std::iter::empty(), partitions)
+}
+
+/// Apply the partition's fixed axes and empty-domain fallback before
+/// combining the resulting local observations across Canvas mounts.
+fn pool_partition(
+    collected: &mut CanvasTemporal,
+    panels: &[PlotRegistrationBuild<'_>],
+) -> Result<()> {
+    let source = panels[0].source;
+    let shared = source.facet_scales_spec().shared();
+    for axis in [AxisRef::X, AxisRef::Y]
+        .into_iter()
+        .chain(secondary_refs(source))
+    {
+        let (side, primary) = match &axis {
+            AxisRef::X => (0, true),
+            AxisRef::Y => (1, true),
+            AxisRef::Secondary { side, .. } => (usize::from(!side.is_horizontal()), false),
+            AxisRef::Floating(_) => unreachable!(),
+        };
+        let mut pooled = crate::coordinates::time::TemporalDomainCollector::default();
+        for panel in panels {
+            crate::operation::check()?;
+            if let Some((local, _)) = collected.get(&(panel.scope.id.slot, axis.clone())) {
+                pooled.merge_from(local, true, ["x-axis", "y-axis"][side])?;
+            }
         }
         if pooled.kind.is_none() {
             continue;
         }
-        for (idx, panel) in panels.iter_mut().enumerate() {
-            let (local_col, local_win) = &per_panel[idx][side];
-            let effective_col = if shared_sides[side] || local_col.bounds.is_none() {
-                &pooled
-            } else {
-                local_col
-            };
-            let prepared = effective_col.build(*local_win)?;
-            if let Some(ref temp) = prepared {
-                let spec = if side == 0 {
-                    panel.source.x_axis_spec()
-                } else {
-                    panel.source.y_axis_spec()
-                };
-                if let Some(exact) = &spec.temporal_exact_ticks {
-                    temp.check_exact_ticks(exact, (temp.lower, temp.upper), axis_name)?;
+        for panel in panels {
+            crate::operation::check()?;
+            let key = (panel.scope.id.slot, axis.clone());
+            if let Some((local, window)) = collected.get_mut(&key) {
+                if shared[side] || local.bounds.is_none() && (primary || window.is_none()) {
+                    local.clone_from(&pooled);
                 }
+            } else if primary {
+                collected.try_reserve(1).map_err(|error| {
+                    Error::Render(format!("facet temporal sources: {error}").into())
+                })?;
+                collected.insert(key, (pooled.clone(), None));
             }
-            panel.scope.temporal_axes[side] = prepared;
         }
     }
-    populate_panel_secondary_temporal(panels)?;
     Ok(())
 }
 
@@ -792,9 +711,10 @@ pub(crate) fn unify_plot_temporal_axes(
 // declarations keyed by the registered occurrence; numeric panels need no entries.
 type CanvasTemporal = std::collections::HashMap<(usize, AxisRef), CollectedTemporal>;
 
-pub(crate) fn unify_canvas_temporal_axes<'a>(
+pub(crate) fn unify_temporal_axes<'a>(
     panels: &mut [PlotRegistrationBuild<'_>],
     groups: impl Iterator<Item = (&'a AxisRef, &'a [PlotOccurrenceId])>,
+    partitions: &[std::ops::Range<usize>],
 ) -> Result<()> {
     let mut collected = CanvasTemporal::new();
     for panel in panels.iter() {
@@ -817,7 +737,7 @@ pub(crate) fn unify_canvas_temporal_axes<'a>(
                     panel.source,
                     side,
                     Some(&panel.scope.rows),
-                    None,
+                    panel.scope.numeric_owner.original_facet.as_ref(),
                     Some(&path),
                 )?,
             )?;
@@ -826,6 +746,9 @@ pub(crate) fn unify_canvas_temporal_axes<'a>(
     }
     if collected.is_empty() {
         return Ok(());
+    }
+    for partition in partitions {
+        pool_partition(&mut collected, &panels[partition.clone()])?;
     }
     for (axis, members) in groups {
         pool_temporal(&mut collected, axis, members)
@@ -839,7 +762,11 @@ pub(crate) fn unify_canvas_temporal_axes<'a>(
                 continue;
             };
             let prepared = domain.build(window)?.expect("temporal source");
-            let spec = [panel.source.x_axis_spec(), panel.source.y_axis_spec()][side];
+            let spec = crate::orchestrator::registration::PrimaryInput::new(
+                [panel.source.x_axis_spec(), panel.source.y_axis_spec()][side],
+                panel.canvas_axes[side].as_ref(),
+            )
+            .spec;
             if let Some(ticks) = spec.temporal_exact_ticks.as_deref() {
                 prepared.check_exact_ticks(
                     ticks,

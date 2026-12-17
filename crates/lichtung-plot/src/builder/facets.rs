@@ -5,7 +5,6 @@ use crate::decorations::legend::discrete::scoped::ScopedGuideInputs;
 use crate::decorations::plan::children::MeasurementPhase;
 use crate::layout::kernel::{FeedbackKind, FeedbackRound};
 use crate::layout::RangeProvenance;
-use crate::orchestrator::assignment::AxisDomainAssignments;
 use crate::spec::{AxisScale, FacetScales, FacetSpec, PlotKind, PlotMeasureContext};
 
 #[cfg(test)]
@@ -113,10 +112,6 @@ fn same_order(order: Option<CategoryOrderRef<'_>>, values: Option<&[String]>) ->
     clippy::type_complexity,
     reason = "three original narrow snapshot operands, without another owner"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "recovers authored, shared Canvas and feedback working windows in one resolution path"
-)]
 fn working_axes(
     context: &PlotMeasureContext<'_, '_>,
     round: &FeedbackRound,
@@ -139,102 +134,67 @@ fn working_axes(
     });
     let mut resolved_x = None;
     let forest = source.kind() == PlotKind::Forest && source.axis_scale_spec() == AxisScale::Log10;
-    if let Some(scales) = registered.policy.facet_scales {
-        // Probes precede facet domain coordination even when their diagnostics
-        // are attributed to the actual cell.
-        if matches!(
+    if context.canvas.is_none() && registered.policy.facet_scales.is_none() {
+        return (windows, provenance, resolved_x);
+    }
+    let Some(ranges) = context.assignment.local.ranges() else {
+        return (windows, provenance, resolved_x);
+    };
+    let preflight = registered.policy.facet_scales.is_some()
+        && matches!(
             measurement_phase,
             Some(MeasurementPhase::Probe | MeasurementPhase::Hue)
-        ) {
-            return (windows, provenance, resolved_x);
-        }
-        for (side, kind) in [
-            FeedbackKind::AutomaticDomainX,
-            FeedbackKind::AutomaticDomainY,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let fixed = matches!(scales, FacetScales::Fixed)
-                || side == 0 && scales == FacetScales::FreeY
-                || side == 1 && scales == FacetScales::FreeX;
-            if fixed && registered.axes.categories(side).is_none() {
-                let shared = registered.axes.sources()[side]
-                    .base_seed
-                    .expect("prepared shared facet seed")
-                    .pair();
-                if authored[side].window.is_none() {
-                    provenance[side] = RangeProvenance::Shared;
-                }
-                if side == 0 && forest {
-                    resolved_x = Some(shared);
-                } else {
-                    windows[side] = Some(shared);
-                }
-            }
-            let feedback = if fixed {
-                round.facet_feedback_domain(&registered.scope.address, kind)
-            } else {
-                round.feedback_domain(&registered.scope.address, kind)
-            };
-            if let Some(range) = feedback {
-                windows[side] = Some(range);
-            }
-        }
-    } else if context.canvas.is_some() {
-        let initial =
-            measurement_phase == Some(MeasurementPhase::Legend) && !registered.has_tree_ticks();
-        let grouped = registered.axes.sources()[0].canvas.is_some();
-        let pair = match &context.assignment.local.domains {
-            AxisDomainAssignments::Pair(pair) => pair,
-            AxisDomainAssignments::Marginal { central, .. } => central,
-            AxisDomainAssignments::Matrix { .. } => return (windows, provenance, resolved_x),
-        };
-        let grouped_y = registered.axes.sources()[1].canvas.is_some();
-        if grouped {
+        );
+    let initial = registered.policy.facet_scales.is_none()
+        && measurement_phase == Some(MeasurementPhase::Legend)
+        && !registered.has_tree_ticks();
+    for (side, kind) in [
+        FeedbackKind::AutomaticDomainX,
+        FeedbackKind::AutomaticDomainY,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let axis = &registered.axes.sources()[side];
+        if axis.canvas.is_some() {
+            provenance[side] = axis.base_provenance;
             let shared = if initial {
-                registered.axes.sources()[0]
-                    .base_seed
-                    .expect("prepared shared Canvas seed")
-                    .pair()
+                axis.base_seed.expect("prepared shared Canvas seed").pair()
             } else {
-                pair[0].extent.pair()
+                ranges[side]
             };
-            provenance[0] = registered.axes.sources()[0].base_provenance;
-            if forest {
+            if side == 0 && forest {
                 resolved_x = Some(shared);
             } else {
-                windows[0] = Some(shared);
+                windows[side] = Some(shared);
             }
+            continue;
         }
-        if grouped_y {
-            let shared = if initial {
-                registered.axes.sources()[1]
-                    .base_seed
-                    .expect("prepared shared Canvas seed")
-                    .pair()
+        if initial || preflight {
+            continue;
+        }
+        let fixed = registered
+            .policy
+            .facet_scales
+            .is_some_and(|scales| scales.shared()[side]);
+        if fixed && registered.axes.categories(side).is_none() {
+            let shared = axis.base_seed.expect("prepared shared facet seed").pair();
+            if authored[side].window.is_none() {
+                provenance[side] = RangeProvenance::Shared;
+            }
+            if side == 0 && forest {
+                resolved_x = Some(shared);
             } else {
-                pair[1].extent.pair()
-            };
-            provenance[1] = registered.axes.sources()[1].base_provenance;
-            windows[1] = Some(shared);
-        }
-        if initial {
-            return (windows, provenance, resolved_x);
-        }
-        if !grouped {
-            if let Some(range) =
-                round.feedback_domain(&registered.scope.address, FeedbackKind::AutomaticDomainX)
-            {
-                windows[0] = Some(range);
+                windows[side] = Some(shared);
             }
         }
-        if !grouped_y {
-            if let Some(range) =
-                round.feedback_domain(&registered.scope.address, FeedbackKind::AutomaticDomainY)
-            {
-                windows[1] = Some(range);
-            }
+        let feedback = if fixed {
+            round.facet_feedback_domain(&registered.scope.address, kind)
+        } else {
+            round.feedback_domain(&registered.scope.address, kind)
+        };
+        if let Some(range) = feedback {
+            windows[side] = Some(range);
         }
     }
     (windows, provenance, resolved_x)

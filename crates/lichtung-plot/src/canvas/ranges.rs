@@ -74,7 +74,7 @@ impl PartialEq for TreeMember<'_> {
 
 impl Eq for TreeMember<'_> {}
 
-/// Only present for declarations descending into another Canvas. Roots
+/// Declarations descending into another Canvas or a row partition. Roots
 /// identify the first dependent declaration for placement edits, across axes.
 #[derive(Default)]
 pub(super) struct TreeRanges {
@@ -162,6 +162,44 @@ impl super::CanvasRangeGroups {
     }
 }
 
+pub(super) fn facet_required(path: &PanelPath) -> Error {
+    Error::Data(
+        format!(
+            "Canvas range group: a row-faceted Plot requires one terminal facet key at {path:?}"
+        )
+        .into(),
+    )
+}
+
+/// One scan per source in a declaration batch, independent of grid area.
+/// This cache validates keys only; it never identifies mounted occurrences.
+#[derive(Default)]
+struct FacetCells(HashMap<*const crate::layout::FacetSpec, HashSet<crate::layout::FacetCell>>);
+
+impl FacetCells {
+    fn occupied(
+        &mut self,
+        spec: &crate::layout::FacetSpec,
+    ) -> Result<&HashSet<crate::layout::FacetCell>> {
+        let id = std::ptr::from_ref(spec);
+        if !self.0.contains_key(&id) {
+            let mut cells = HashSet::new();
+            for row in 0..spec.values().next().expect("facet values").len() {
+                crate::operation::check()?;
+                if let Some(cell) = spec.original_cell_at(row) {
+                    cells.try_reserve(1).map_err(|e| {
+                        Error::Render(format!("Canvas range facet keys: {e}").into())
+                    })?;
+                    cells.insert(cell);
+                }
+            }
+            super::reserve_canvas_range_map(&mut self.0, 1, "Canvas range partitions")?;
+            self.0.insert(id, cells);
+        }
+        Ok(&self.0[&id])
+    }
+}
+
 impl Canvas {
     fn range_step(&self, index: usize) -> PanelStep {
         if let Some(cell) = self.placements.facet_cell(index) {
@@ -236,7 +274,12 @@ impl Canvas {
         Ok(())
     }
 
-    fn canonical_range_path(&self, axis: &AxisRef, path: &PanelPath) -> Result<CanonicalPath> {
+    fn canonical_range_path(
+        &self,
+        axis: &AxisRef,
+        path: &PanelPath,
+        cells: &mut FacetCells,
+    ) -> Result<CanonicalPath> {
         let invalid = || {
             Error::Data(format!("Canvas range group requires a configured Plot at {path:?}").into())
         };
@@ -261,10 +304,34 @@ impl Canvas {
                 }
             }
             steps.push(step);
-            if depth + 1 == path.steps().len() {
-                let plot = canvas.placements.plot(index).ok_or_else(invalid)?;
+            if let Some(plot) = canvas.placements.plot(index) {
                 crate::layout::interior::CompositionChildPolicy::Canvas.validate_child(plot)?;
-                if plot.has_facets() {
+                let tail = &path.steps()[depth + 1..];
+                if let Some(spec) = plot.facet_spec() {
+                    let [PanelStep::Facet(key)] = tail else {
+                        return Err(facet_required(path));
+                    };
+                    let occupied = cells.occupied(spec)?;
+                    if !occupied.contains(key) {
+                        return Err(Error::Data(
+                            format!(
+                                "Canvas range group requires an occupied facet panel at {path:?}"
+                            )
+                            .into(),
+                        ));
+                    }
+                    let side = match axis {
+                        AxisRef::X => 0,
+                        AxisRef::Y => 1,
+                        AxisRef::Secondary { side, .. } => usize::from(!side.is_horizontal()),
+                        AxisRef::Floating(_) => unreachable!("validated range axis"),
+                    };
+                    if occupied.len() > 1 && plot.facet_scales_spec().shared()[side] {
+                        let free = ["FreeX", "FreeY"][side];
+                        return Err(Error::Data(format!("Canvas range group at {path:?}: {axis:?} already shares a fixed facet domain; use FacetScales::{free} or FacetScales::Free to select an individual panel").into()));
+                    }
+                    steps.push(tail[0].try_clone()?);
+                } else if !tail.is_empty() {
                     return Err(invalid());
                 }
                 if canvas.range_group_member_exists(axis, index) {
@@ -299,8 +366,9 @@ impl Canvas {
         share: RangeShare,
         paths: impl Iterator<Item = PanelPath>,
     ) -> Result<()> {
+        let mut cells = FacetCells::default();
         let paths = crate::data::source::collect_source(
-            paths.map(|path| self.canonical_range_path(&axis, &path)),
+            paths.map(|path| self.canonical_range_path(&axis, &path, &mut cells)),
         )?;
         let paths = crate::data::source::source_arc(paths)?;
         let group = TreeDeclaration { axis, share, paths };
@@ -339,15 +407,16 @@ fn primary_override(
     if edits.is_empty() {
         return None;
     }
-    let path = panel.scope.panel_path();
+    let path = panel.scope.local_panel_path();
+    let facet = panel.scope.numeric_owner.original_facet.as_ref();
     let axis = [AxisRef::X, AxisRef::Y][side].clone();
     if !edits
         .iter()
-        .any(|(target, edited, _)| *edited == axis && target.matches_panel(None, &path))
+        .any(|(target, edited, _)| *edited == axis && target.matches_panel(facet, &path))
     {
         return None;
     }
-    let (spec, _, visible, _) = panel.source.effective_primary_axis_spec(side, None, &path);
+    let (spec, _, visible, _) = panel.source.effective_primary_axis_spec(side, facet, &path);
     Some((spec, visible))
 }
 
@@ -513,6 +582,8 @@ pub(super) fn declare_tree<'src>(
     topologies: &[super::PreparedCanvasTopology],
 ) -> Result<Vec<RangeGroup<'src>>> {
     let mut groups = Vec::new();
+    // A producer's compact registry slot is unrelated to its grid position.
+    let mut mounts = HashMap::new();
     for (level, node) in nodes.iter().enumerate() {
         node.canvas
             .declare_windows(panels, &topologies[level].slots, level, &mut groups)?;
@@ -522,13 +593,42 @@ pub(super) fn declare_tree<'src>(
         for group in &tree.groups {
             let members = crate::data::source::collect_source(group.paths.iter().map(|member| {
                 let path = &member.panel;
-                let (owner, index) = super::scale::resolve_plot_path(nodes, level, path)?;
-                let Some(CanvasAnchor::Plot(id)) = &topologies[owner].slots[index] else {
-                    return Err(Error::Data(
-                        format!("Canvas range group requires a Plot at {path:?}").into(),
-                    ));
-                };
-                Ok(id.clone())
+                let (owner, index, tail) = super::scale::resolve_plot_path(nodes, level, path)?;
+                let anchor = topologies[owner].slots[index].as_ref();
+                if let (Some(CanvasAnchor::Plot(id)), []) = (anchor, tail) {
+                    return Ok(id.clone());
+                }
+                if let (Some(topology), [PanelStep::Facet(key)]) =
+                    (super::row_facets::topology(anchor), tail)
+                {
+                    let mount = (owner, index);
+                    if !mounts.contains_key(&mount) {
+                        let mut producers = HashMap::new();
+                        super::reserve_canvas_range_map(
+                            &mut producers,
+                            topology.producers.len(),
+                            "Canvas range producers",
+                        )?;
+                        for (_, id) in &topology.producers {
+                            crate::operation::check()?;
+                            let cell = panels[id.slot]
+                                .scope
+                                .numeric_owner
+                                .original_facet
+                                .as_ref()
+                                .expect("row partition key");
+                            producers.insert(cell.try_copy()?, id);
+                        }
+                        super::reserve_canvas_range_map(&mut mounts, 1, "Canvas range mounts")?;
+                        mounts.insert(mount, producers);
+                    }
+                    if let Some(id) = mounts[&mount].get(key) {
+                        return Ok((*id).clone());
+                    }
+                }
+                Err(Error::Data(
+                    format!("Canvas range group requires a configured Plot at {path:?}").into(),
+                ))
             }))?;
             declare_group(
                 panels,
@@ -648,7 +748,12 @@ fn effective_secondary<'a>(
             .into(),
         )
     })?;
-    source.effective_secondary_axis_cow(base, index, None, &panel.scope.panel_path())
+    source.effective_secondary_axis_cow(
+        base,
+        index,
+        panel.scope.numeric_owner.original_facet.as_ref(),
+        &panel.scope.local_panel_path(),
+    )
 }
 
 fn install_secondary(

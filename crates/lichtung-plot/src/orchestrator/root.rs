@@ -112,6 +112,29 @@ pub(crate) struct CanvasDomains {
     pub(crate) y_group_domains: std::sync::Mutex<Vec<Option<(f64, f64)>>>,
 }
 
+impl CanvasDomains {
+    /// The group cache is already in display coordinates, including Forest exponents.
+    pub(crate) fn extent(
+        &self,
+        plot: &PlotRegistration<'_>,
+        side: usize,
+    ) -> Result<(f64, f64), Error> {
+        let (indices, domains) = if side == 0 {
+            (&self.x_group_index_by_slot, &self.x_group_domains)
+        } else {
+            (&self.y_group_index_by_slot, &self.y_group_domains)
+        };
+        let index = indices[&plot.scope.id.slot];
+        let cache = domains.lock().map_err(|_| {
+            Error::Render("Canvas shared domain cache synchronization failed".into())
+        })?;
+        let range = cache
+            .get(index)
+            .ok_or_else(|| Error::Render("Canvas shared domain cache is missing".into()))?;
+        Ok(range.unwrap_or_else(|| plot.axes.ranges()[side]))
+    }
+}
+
 /// A local level retains its own domain table inline. Only declarations that
 /// descend into a child need a shared table and separate sibling gutter index.
 pub(crate) enum CanvasRanges {
@@ -170,6 +193,7 @@ pub(crate) struct PreparedCanvasTopology {
 pub(crate) type FacetProducer = (GridSlot, PlotOccurrenceId);
 
 pub(crate) struct PreparedFacetTopology {
+    pub(crate) canvas_domains: Option<std::sync::Arc<CanvasDomains>>,
     pub(crate) appearance: Box<crate::theme::ResolvedTheme>,
     pub(crate) address: crate::layout::ComponentAddress,
     pub(crate) owner: crate::layout::PanelPath,

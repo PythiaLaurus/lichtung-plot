@@ -165,7 +165,6 @@ pub(crate) struct FacetMount<'a> {
     pub(crate) address: crate::layout::ComponentAddress,
     pub(crate) prefix: &'a crate::layout::PanelPath,
     pub(crate) occurrence: crate::elements::OccurrenceIdentity,
-    pub(crate) scales: (&'a crate::scales::resolve::ReconciledScales, usize),
     pub(crate) origin: crate::numeric::context::CanvasPanelOrigin,
     pub(crate) level: usize,
     pub(crate) slot: usize,
@@ -303,6 +302,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
         ));
     }
     Ok(PreparedFacetTopology {
+        canvas_domains: None,
         appearance: Box::new(appearance.clone()),
         owner,
         address,

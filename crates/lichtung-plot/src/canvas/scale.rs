@@ -402,18 +402,12 @@ fn tree_plot<'p, T: ScaleTopology>(
     ))
 }
 
-pub(super) fn resolve_plot_path(
+pub(super) fn resolve_plot_path<'p>(
     nodes: &[CanvasNodeMeta<'_>],
     start: usize,
-    path: &PanelPath,
-) -> Result<(usize, usize), Error> {
-    let (node, index, rest) = tree_plot(&RenderScaleTopology::new(nodes), start, path)?;
-    if !rest.is_empty() {
-        return Err(Error::Data(
-            format!("expected a direct Plot at {path:?}").into(),
-        ));
-    }
-    Ok((node, index))
+    path: &'p PanelPath,
+) -> Result<(usize, usize, &'p [crate::layout::PanelStep]), Error> {
+    tree_plot(&RenderScaleTopology::new(nodes), start, path)
 }
 
 fn resolve_tree_canvas_scale_ref<T: ScaleTopology>(
