@@ -1,7 +1,12 @@
 //! Levels-only panel addresses. The receiving facet declaration owns the fields.
 
+use std::sync::Arc;
+
 use crate::{
-    data::{ExactInteger, RawKey},
+    data::{
+        source::{collect_source, copy_source_string, source_arc},
+        ExactInteger, RawKey,
+    },
     Error, Result,
 };
 
@@ -24,7 +29,8 @@ pub struct FacetKey(Level);
 enum Level {
     Raw(RawKey),
     Total,
-    Nested(Box<[FacetKey]>),
+    // Keep the checked buffer in place and share it across address snapshots.
+    Nested(Arc<Vec<FacetKey>>),
 }
 
 /// Constructors for aggregate facet levels.
@@ -47,13 +53,27 @@ impl FacetKey {
 
     /// Select ordered fields on one side. Each field must be raw or a total.
     pub fn nested(levels: impl IntoIterator<Item = Self>) -> Result<Self> {
-        let levels: Box<[_]> = levels.into_iter().collect();
-        if levels.len() < 2 || levels.iter().any(|level| level.get_nested().is_some()) {
+        Self::try_nested(levels.into_iter().map(Ok))
+    }
+
+    pub(super) fn try_nested(levels: impl Iterator<Item = Result<Self>>) -> Result<Self> {
+        let levels = collect_source(levels.enumerate().map(|(index, level)| {
+            let level = level?;
+            if level.get_nested().is_some() {
+                return Err(Error::Data("nesting cannot recurse".into()));
+            }
+            if index.is_multiple_of(1024) {
+                crate::operation::checkpoint()?;
+            }
+            Ok(level)
+        }))
+        .map_err(|error| error.with_prefix("nested facet key"))?;
+        if levels.len() < 2 {
             return Err(Error::Data(
-                "nested facet key requires at least two raw or total levels; nesting cannot recurse".into(),
+                "nested facet key requires at least two raw or total levels".into(),
             ));
         }
-        Ok(Self(Level::Nested(levels)))
+        Ok(Self(Level::Nested(source_arc(levels)?)))
     }
 
     /// Actual kind of this side.
@@ -87,10 +107,9 @@ impl FacetKey {
     }
 
     fn try_copy(&self) -> Result<Self> {
+        crate::operation::check()?;
         match &self.0 {
-            Level::Raw(RawKey::String(level)) => {
-                crate::data::source::copy_source_string(level).map(Self::raw)
-            }
+            Level::Raw(RawKey::String(level)) => copy_source_string(level).map(Self::raw),
             _ => Ok(self.clone()),
         }
     }
