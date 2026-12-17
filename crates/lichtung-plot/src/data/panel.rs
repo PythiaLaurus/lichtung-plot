@@ -70,6 +70,43 @@ enum Column {
     Id(IntegerValues),
 }
 
+/// One independent named field declared by a draw attachment.
+#[derive(Debug, Clone)]
+pub(crate) struct PanelField {
+    key: DataSelector,
+    column: Column,
+}
+
+impl PanelField {
+    pub(crate) fn numeric(key: impl Into<DataSelector>, values: NumericValues) -> Self {
+        Self {
+            key: key.into(),
+            column: Column::Numeric(values),
+        }
+    }
+
+    pub(crate) fn category(key: impl Into<DataSelector>, values: CategoryValues) -> Self {
+        Self {
+            key: key.into(),
+            column: Column::Category(values),
+        }
+    }
+
+    pub(crate) fn boolean(key: impl Into<DataSelector>, values: BooleanValues) -> Self {
+        Self {
+            key: key.into(),
+            column: Column::Boolean(values),
+        }
+    }
+
+    pub(crate) fn id(key: impl Into<DataSelector>, values: IntegerValues) -> Self {
+        Self {
+            key: key.into(),
+            column: Column::Id(values),
+        }
+    }
+}
+
 impl Column {
     fn source(&self) -> &VectorSource {
         match self {
@@ -216,6 +253,22 @@ impl PanelInputs {
         Ok(self)
     }
 
+    /// Bind draw-attached named fields on a copy of this base input, preserving
+    /// the base alignment and observation IDs.
+    pub(crate) fn bind_fields(&self, fields: &[PanelField]) -> Result<Self> {
+        let mut inputs = self.clone();
+        inputs.count = Some(self.len());
+        for field in fields {
+            if !matches!(field.key, DataSelector::Named(_)) {
+                return Err(Error::Data(
+                    format!("panel draw requires a named field, got {:?}", field.key).into(),
+                ));
+            }
+            inputs = inputs.bind(field.key.clone(), field.column.clone())?;
+        }
+        Ok(inputs)
+    }
+
     fn bind(mut self, key: DataSelector, column: Column) -> Result<Self> {
         let (role, alias) = match key {
             DataSelector::Named(name) if !name.trim().is_empty() => (None, Some(name)),
@@ -280,6 +333,17 @@ impl PanelInputs {
     /// Gather the specified logical slots once each, in the supplied order.
     /// Already projected columns retain their shared original row relation.
     pub fn project(&self, path: PanelPath, slots: &[usize]) -> Result<PanelData> {
+        self.project_on(self, path, slots)
+    }
+
+    // Draw-specific fields are aligned *to* the parent. Derive row identity
+    // from that parent only, including when it is itself a projection.
+    pub(crate) fn project_on(
+        &self,
+        base: &Self,
+        path: PanelPath,
+        slots: &[usize],
+    ) -> Result<PanelData> {
         let length = self.len();
         if let Some(&index) = slots.iter().find(|&&i| i >= length) {
             return Err(at_panel(
@@ -299,14 +363,14 @@ impl PanelInputs {
                 &path,
             ));
         }
-        let parent = PanelRows::common(self.columns.iter().map(|b| b.column.source().panel()));
-        let rows = match (parent, &self.ids) {
+        let parent = PanelRows::common(base.columns.iter().map(|b| b.column.source().panel()));
+        let rows = match (parent, &base.ids) {
             (Some(parent), None) => parent.select(slots)?,
             _ => source_arc(PanelRows {
-                alignment: self.alignment.clone(),
+                alignment: base.alignment.clone(),
                 slots: collect_source(slots.iter().map(|&i| Ok(parent.map_or(i, |p| p.slots[i]))))?
                     .into(),
-                ids: self.ids.as_ref().map(|ids| ids.select(slots)).transpose()?,
+                ids: base.ids.as_ref().map(|ids| ids.select(slots)).transpose()?,
             })?,
         };
         let domain = DataDomainRef::panel(&path);

@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use super::{PanelData, PanelInputs};
-use crate::{layout::FacetPlotSource, NumericValues, Plot, Result};
+use super::{panel::PanelField, DataSelector, IntegerValues, PanelData, PanelInputs};
+use crate::{layout::FacetPlotSource, BooleanValues, CategoryValues, NumericValues, Plot, Result};
 
 /// An explicit input set or numeric columns addressed by their native names.
 pub trait IntoPanelInputs {
@@ -33,6 +33,7 @@ type Factory = dyn Fn(&PanelData) -> Result<Plot> + Send + Sync;
 #[derive(Clone)]
 pub struct PanelDraw {
     factory: Arc<Factory>,
+    fields: Vec<PanelField>,
 }
 
 impl PanelDraw {
@@ -43,7 +44,43 @@ impl PanelDraw {
     ) -> Self {
         Self {
             factory: Arc::new(move |panel| f(panel)?.into_facet_plot()),
+            fields: Vec::new(),
         }
+    }
+
+    /// Attach an independent named numeric field, read as `s.numeric(alias)?`.
+    #[must_use]
+    pub fn numeric(mut self, alias: impl Into<DataSelector>, values: NumericValues) -> Self {
+        self.fields.push(PanelField::numeric(alias, values));
+        self
+    }
+
+    /// Attach an independent named categorical field, retaining its raw keys.
+    #[must_use]
+    pub fn category(mut self, alias: impl Into<DataSelector>, values: CategoryValues) -> Self {
+        self.fields.push(PanelField::category(alias, values));
+        self
+    }
+
+    /// Attach an independent nullable Boolean field.
+    #[must_use]
+    pub fn boolean(mut self, alias: impl Into<DataSelector>, values: BooleanValues) -> Self {
+        self.fields.push(PanelField::boolean(alias, values));
+        self
+    }
+
+    /// Attach an independent exact integer field without passing through `f64`.
+    #[must_use]
+    pub fn id(mut self, alias: impl Into<DataSelector>, values: IntegerValues) -> Self {
+        self.fields.push(PanelField::id(alias, values));
+        self
+    }
+
+    /// Bind all attached fields on the base input before projection. Validation
+    /// is uniform and deferred until this batch boundary; the base alignment and
+    /// observation IDs remain authoritative.
+    pub(crate) fn bind_inputs(&self, base: &PanelInputs) -> Result<PanelInputs> {
+        base.bind_fields(&self.fields)
     }
 
     pub(crate) fn generate(&self, panel: &PanelData) -> Result<Plot> {
@@ -84,5 +121,74 @@ where
 {
     fn into_panel_draw(self) -> PanelDraw {
         PanelDraw::function(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    use super::{PanelData, PanelDraw, PanelInputs};
+    use crate::{
+        data::{DataRole, DataSourceInfo, SourceRows},
+        kind::Scatter,
+        layout::{FacetSpec, PanelPath},
+        BooleanValues, CategoryValues, NumericValues, Plot, Result,
+    };
+
+    #[test]
+    fn attached_projection_keeps_base_ids_sources_and_alias_role_separation() -> Result<()> {
+        let base = PanelInputs::new()
+            .numeric(DataRole::X, NumericValues::new("day", [1., 2., 3.]))?
+            .source_rows(SourceRows::new([10, 11, 12])?)?;
+        let foreign = PanelInputs::new()
+            .numeric(
+                "mass",
+                NumericValues::new("mass", [4., 5., 6.])
+                    .with_source_slots(DataSourceInfo::direct(vec![3]), vec![2, 0, 1])?,
+            )?
+            .source_rows(SourceRows::new([90, 91, 92])?)?;
+        let attached = foreign
+            .project(PanelPath::root(), &[0, 1, 2])?
+            .numeric("mass")?;
+        let draw = PanelDraw::function(|s: &PanelData| -> Result<Plot<Scatter>> {
+            Ok(Plot::scatter(s.x()?, s.numeric("x")?))
+        })
+        .numeric("x", attached);
+        let panel = draw
+            .bind_inputs(&base)?
+            .project(PanelPath::root(), &[2, 0])?;
+        assert_eq!(panel.source_rows().unwrap().as_slice(), &[12, 10]);
+        assert_eq!(panel.x()?.iter().collect::<Vec<_>>(), [Some(3.), Some(1.)]);
+        let alias = panel.numeric("x")?;
+        assert_eq!(alias.iter().collect::<Vec<_>>(), [Some(6.), Some(4.)]);
+        assert_eq!(
+            (alias.source_slot(0), alias.source_slot(1)),
+            (Some(1), Some(2))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_attached_alias_conflict_stops_facet_map_before_factory() -> Result<()> {
+        let inputs = PanelInputs::new()
+            .numeric(DataRole::X, NumericValues::new("x", [1., 2., 3.]))?
+            .numeric(DataRole::Y, NumericValues::new("y", [4., 5., 6.]))?
+            .source_rows(SourceRows::new([10, 11, 12])?)?;
+        let spec = FacetSpec::column(CategoryValues::new("arm", ["a", "a", "a"])?);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&calls);
+        let draw = PanelDraw::function(move |s: &PanelData| -> Result<Plot<Scatter>> {
+            count.fetch_add(1, Ordering::Relaxed);
+            Ok(Plot::scatter(s.x()?, s.y()?))
+        })
+        .numeric("w", NumericValues::new("mass", [1., 2., 3.]))
+        .boolean("w", BooleanValues::new("flag", [true; 3]));
+        assert!(Plot::facet_map(spec, inputs, draw).is_err());
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        Ok(())
     }
 }

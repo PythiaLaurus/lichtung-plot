@@ -33,11 +33,25 @@ pub enum FacetMapMode {
 #[derive(Clone)]
 pub(super) struct Mapping {
     dimensions: Arc<FacetDimensions>,
-    draw: PanelDraw,
+    draw: Arc<BoundDraw>,
     shrink: Option<bool>,
     inputs: PanelInputs,
     // Indexed by the immutable acquisition ordinal, not a physical grid slot.
     members: Vec<Member>,
+}
+
+// One validated field set per attachment, shared by its actual members.
+// Rows and ID changes are projected from the current parent at execution.
+struct BoundDraw {
+    draw: PanelDraw,
+    fields: PanelInputs,
+}
+
+impl BoundDraw {
+    fn bind(draw: PanelDraw, base: &PanelInputs) -> Result<Arc<Self>> {
+        let fields = draw.bind_inputs(base)?;
+        source_arc(Self { draw, fields })
+    }
 }
 
 #[derive(Clone)]
@@ -45,18 +59,18 @@ struct Member {
     group: Arc<FacetMembers>,
     // A manually replaced child has independent rows. Later overlay draws
     // still use this original group's slots.
-    primary: Option<PanelDraw>,
+    primary: Option<Arc<BoundDraw>>,
     overlays: Vec<Append>,
 }
 
 #[derive(Clone)]
 struct Append {
-    draw: PanelDraw,
+    draw: Arc<BoundDraw>,
     slots: Vec<usize>,
 }
 
 impl Member {
-    fn new(group: FacetMembers, draw: &PanelDraw) -> Result<Self> {
+    fn new(group: FacetMembers, draw: &Arc<BoundDraw>) -> Result<Self> {
         Ok(Self {
             group: source_arc(group)?,
             primary: Some(draw.clone()),
@@ -67,7 +81,7 @@ impl Member {
     fn append(
         &mut self,
         host: &mut crate::builder::PlotDescription,
-        draw: &PanelDraw,
+        draw: &Arc<BoundDraw>,
         plot: Plot,
     ) -> Result<()> {
         let source = child_plot(&self.group.cell, plot)?;
@@ -98,10 +112,10 @@ impl Mapping {
         member.overlays.clear();
     }
 
-    fn draw(&self, group: &FacetMembers, draw: &PanelDraw) -> Result<Plot> {
+    fn draw(&self, group: &FacetMembers, bound: &BoundDraw) -> Result<Plot> {
         let path = PanelPath::root().facet(group.cell.try_copy()?);
-        let panel = self.inputs.project(path, &group.slots)?;
-        let plot = draw.generate(&panel)?;
+        let panel = bound.fields.project_on(&self.inputs, path, &group.slots)?;
+        let plot = bound.draw.generate(&panel)?;
         let shrink = self.shrink.or(plot.get_facet_shrink()).unwrap_or(true);
         Ok(plot.facet_shrink(shrink))
     }
@@ -133,7 +147,7 @@ impl Plot {
                 "facet_map: generated panels require occupied cells".into(),
             ));
         }
-        let draw = draw.into_panel_draw();
+        let draw = BoundDraw::bind(draw.into_panel_draw(), &inputs)?;
         let members = collect_source(
             dimensions
                 .ordinary()?
@@ -237,7 +251,7 @@ impl Faceted {
     ) -> Result<Self> {
         let mut mapping = self.take_mapping("map_facets")?;
         let indices = self.targets(target.into())?;
-        let draw = draw.into_panel_draw();
+        let draw = BoundDraw::bind(draw.into_panel_draw(), &mapping.inputs)?;
         let data = Arc::make_mut(&mut mapping);
         for index in indices {
             let ordinal = self.positions().cells[index].ordinal;
@@ -363,7 +377,10 @@ impl Faceted {
         let mut groups = mapping.dimensions.margins(over, mode)?;
         groups.retain(|group| !self.positions().slots.contains_key(&group.cell));
         if !groups.is_empty() {
-            let draw = draw.unwrap_or_else(|| mapping.draw.clone());
+            let draw = match draw {
+                Some(draw) => BoundDraw::bind(draw, &mapping.inputs)?,
+                None => mapping.draw.clone(),
+            };
             self.extend_members(Arc::make_mut(&mut mapping), groups, &draw)?;
             let scales = self.scales;
             self = self.facet_scales(scales)?;
@@ -376,7 +393,7 @@ impl Faceted {
         &mut self,
         mapping: &mut Mapping,
         groups: Vec<FacetMembers>,
-        draw: &PanelDraw,
+        draw: &Arc<BoundDraw>,
     ) -> Result<()> {
         // Existing physical coordinates, including explicit reorders, remain
         // fixed. A new side key starts one track, never a dense set of holes.

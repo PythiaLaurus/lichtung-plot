@@ -536,6 +536,30 @@ replaces the whole previous selection with native Fixed defaults. Capabilities
 and data-dependent native restrictions remain unchanged; Matrix/Marginal have no
 generic faceting.
 
+### Panel Draw Attached Fields
+
+`data::PanelDraw::function(f)` retains the direct function declaration when no
+extra input is required. A draw declaration may also attach independent named
+fields with chained `numeric(alias, NumericValues)`, `category(alias,
+CategoryValues)`, `boolean(alias, BooleanValues)` and `id(alias,
+IntegerValues)`; each returns the declaration and exposes the field through the
+ordinary named lookup (`s.numeric(alias)`, `s.category(alias)`,
+`s.boolean(alias)`, `s.id(alias)`). Adapter selectors resolve against their
+actual source before these core values are attached. Attached fields accept
+named aliases only: a string is always an independent alias rather than a
+fixed `DataRole`, and role selectors, blank aliases, duplicate aliases and
+wrong actual lengths are rejected by the existing panel input protocol before
+projection. The adapter or caller binds the declaration onto the base
+`PanelInputs` once per draw batch; binding uses a copy, preserves the base
+alignment and `SourceRows`, and never lets attached columns' internal
+observation IDs replace the base identities. Projection applies the base slots
+to all bound fields together, retaining each column's original source slots,
+aligned `row_slot`s, raw categorical keys, exact integer IDs and nullable
+Booleans. The projected `PanelData` then goes to the unchanged generation
+callback, which consumes only that projection and does not merge fields again.
+Binding shares the attached value handles rather than cloning observation
+buffers; projection selects the requested members.
+
 Core and adapter plots can reapply an ordered clone of `get_facet()` via
 `facet(spec)`. Full `plot.facet` declarations store explicit `row_order` and
 `column_order` as nonempty arrays of original raw keys, including e.g.
