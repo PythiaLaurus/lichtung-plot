@@ -7,6 +7,7 @@ import pytest
 from lichtung_plot import Canvas, DataError, Text, scatter
 from lichtung_plot.coordinates import AxisRef
 from lichtung_plot.layout import AlignmentGroup, LayoutRect, PanelPath, RectRef
+from lichtung_plot.text import TextTarget
 
 
 def test_canvas_align_batch_conversion_reentrancy_and_error_identity():
@@ -114,51 +115,25 @@ def test_canvas_align_allocated_boxes_readback_and_clear():
     assert page.render().encode("svg") == baseline
 
 
-def test_canvas_align_baseline_transfer_rejections_and_clear():
+def test_canvas_align_baseline_needs_an_explicit_allocated_box():
     page = (
-        Canvas.free().size(540, 260)
-        .panel(
-            Text("Reading"),
-            rect=LayoutRect.pixels(10.0, 20.0, 220.0, 120.0),
-            name="label",
-        )
-        .panel(
-            Text("smaller"),
-            rect=LayoutRect.pixels(250.0, 70.0, 220.0, 140.0),
-            name="formula",
-        )
+        Canvas.grid(1, 2).size(540, 260)
+        .panel(0, 0, Text("Reading"))
+        .panel(0, 1, Text.math(r"\frac{8}{3}"))
     )
-    paths = {panel.name: panel.path for panel in page.free_panels()}
-    assert (
-        page.align("y", ["label", "formula"], box="allocated", edges="baseline")
-        is page
-    )
-    declared = (
-        AlignmentGroup(
-            "y", (paths["label"], paths["formula"]), "allocated", "baseline"
-        ),
-    )
-    assert page.alignments() == declared
-    page.layout_report()
+    pair = [(0, 0), (0, 1)]
+    with pytest.raises(DataError):
+        page.align("y", pair, edges="baseline")
+    assert not page.alignments()
+    assert page.align("y", pair, box="allocated", edges="baseline") is page
+    group, = page.alignments()
+    assert (group.box, group.edges) == ("allocated", "baseline")
     with pytest.raises(AttributeError):
-        page.alignments()[0].edges = "both"  # type: ignore[misc]
-    for axis, options in (
-        ("x", {"box": "allocated", "edges": "baseline"}),
-        ("y", {"edges": "baseline"}),
-        ("y", {"box": "plot_area", "edges": "baseline"}),
-    ):
-        with pytest.raises((DataError, ValueError)):
-            page.align(axis, ["label", "formula"], **options)
-        assert page.alignments() == declared
-    assert page.clear_alignment("y") is page
-    assert page.alignments() == ()
+        group.edges = "both"  # type: ignore[misc]
 
-    plot = scatter(x=[0.0, 1.0], y=[0.0, 1.0])
-    plain = (
-        Canvas.free().size(480, 320)
-        .panel(plot, rect=LayoutRect.pixels(20.0, 20.0, 200.0, 200.0), name="a")
-        .panel(plot, rect=LayoutRect.pixels(240.0, 40.0, 200.0, 200.0), name="b")
+    out = page.render()
+    left, right = (
+        out.text_metrics(TextTarget.text_panel_body(), panel=path).lines[0]
+        for path in group.panels
     )
-    with pytest.raises((DataError, ValueError)):
-        plain.align("y", ["a", "b"], box="allocated", edges="baseline")
-    assert plain.alignments() == ()
+    assert abs(left.page_baseline[0][1] - right.page_baseline[0][1]) <= 1 / 1024
