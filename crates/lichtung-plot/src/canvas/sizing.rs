@@ -44,10 +44,11 @@ fn collect_canvas_subtree<'a, 'src>(
         let canvas = current.canvas();
         for index in 0..canvas.placements.len() {
             if fractional_free_only
-                && canvas
-                    .placements
-                    .free_order(index)
-                    .is_some_and(|order| !canvas.placements.free_owners()[order].rect.is_fraction())
+                && canvas.placements.free_order(index).is_some_and(|order| {
+                    canvas.placements.free_owners()[order]
+                        .rect()
+                        .is_some_and(|rect| !rect.is_fraction())
+                })
             {
                 continue;
             }

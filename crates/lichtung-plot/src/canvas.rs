@@ -52,6 +52,8 @@ pub(crate) mod standalone_axis;
 pub(crate) use alignment::PreparedAlignment;
 pub use alignment::{AlignmentEdges, AlignmentGroup, AlignmentOptions};
 pub(crate) use placement::Placements;
+#[doc(hidden)]
+pub use placement::{FreePanelReplacement, IntoFreePanelReplacement};
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
 pub(crate) mod recipe;
@@ -88,6 +90,7 @@ use crate::decorations::legend::discrete::{GuideSlot, PreparedGuide};
 
 pub(crate) struct OwnedCanvasPlan {
     level_id: usize,
+    content_box: PixelRect,
     grid: tracks::CanvasGridAssignment,
     axes: Vec<axis::AxisPanel>,
     plots: Vec<OwnedCanvasPlot>,
@@ -107,23 +110,68 @@ pub(crate) struct NestedCanvasPlan {
     pub(crate) content: Box<OwnedCanvasPlan>,
 }
 
-struct PreparedCanvasSlotPlacement {
+struct PreparedCanvasPlacement {
     owner: PanelPath,
-    role: PaintRole,
     content: crate::composition::PlacedContent,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum CapturedPlacementVisit {
+    #[default]
+    Pending,
+    Visiting,
+    Done,
+}
+
+struct CapturedCanvasPlacement {
+    level_id: usize,
+    order: usize,
+    ordinal: usize,
+    content_box: PixelRect,
+    token: usize,
+    dependencies: Vec<usize>,
+    visit: CapturedPlacementVisit,
+}
+
+#[derive(Default)]
+struct CapturedCanvasPlacements {
+    placements: Vec<CapturedCanvasPlacement>,
+}
+
+impl CapturedCanvasPlacements {
+    fn defer(
+        &mut self,
+        level_id: usize,
+        order: usize,
+        ordinal: usize,
+        content_box: PixelRect,
+        token: usize,
+    ) -> Result<(), Error> {
+        crate::layout::fit::reserve_growth(&mut self.placements, 1, "captured Canvas placements")?;
+        self.placements.push(CapturedCanvasPlacement {
+            level_id,
+            order,
+            ordinal,
+            content_box,
+            token,
+            dependencies: Vec::new(),
+            visit: CapturedPlacementVisit::Pending,
+        });
+        Ok(())
+    }
+}
+
 /// Frozen base views available while the accepted Canvas scene is captured.
-pub(crate) struct CapturedSlotPlacementContext<'a> {
-    pub(crate) report: &'a crate::layout::LayoutReport,
+pub(crate) struct CanvasPlacementContext<'a> {
+    pub(crate) report: Option<&'a crate::layout::LayoutReport>,
     pub(crate) panels: &'a [crate::elements::drawn::CapturedPanelProjection],
     pub(crate) projections: Option<&'a crate::elements::drawn::ProjectionIndex>,
     fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
 }
 
-impl<'a> CapturedSlotPlacementContext<'a> {
+impl<'a> CanvasPlacementContext<'a> {
     pub(crate) fn new(
-        report: &'a crate::layout::LayoutReport,
+        report: Option<&'a crate::layout::LayoutReport>,
         panels: &'a [crate::elements::drawn::CapturedPanelProjection],
         projections: Option<&'a crate::elements::drawn::ProjectionIndex>,
         fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
@@ -251,14 +299,14 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
     ) -> Result<crate::decorations::legend::FrozenLegend, Error> {
         match legend.source() {
             crate::guides::LegendSource::Shared => Err(Error::Data(
-                "editable Canvas slot placement cannot copy Legend::shared(); use Canvas panel routing or compose on a frozen Output"
+                "editable Canvas placement cannot copy Legend::shared(); use Canvas panel routing or compose on a frozen Output"
                     .into(),
             )),
             crate::guides::LegendSource::Panel(path) => Err(Error::Data(
-                format!("editable Canvas slot placement cannot copy Legend::from_panel({path:?}); use Canvas panel routing or compose on a frozen Output").into(),
+                format!("editable Canvas placement cannot copy Legend::from_panel({path:?}); use Canvas panel routing or compose on a frozen Output").into(),
             )),
             crate::guides::LegendSource::Groups(_) => Err(Error::Data(
-                "editable Canvas slot placement cannot use a routed legend source".into(),
+                "editable Canvas placement cannot use a routed legend source".into(),
             )),
         }
     }
@@ -1342,7 +1390,6 @@ pub struct Canvas {
     x_cuts: Vec<crate::layout::PositionComponent>,
     y_cuts: Vec<crate::layout::PositionComponent>,
     placements: Arc<placement::Placements>,
-    slot_placements: Arc<Vec<crate::composition::Placement>>,
     theme: Option<Arc<Theme>>,
     default_theme: Option<Arc<Theme>>,
     legend_policy: CanvasLegendPolicy,
@@ -1367,6 +1414,494 @@ pub struct Canvas {
     alignments: Option<Arc<Vec<AlignmentGroup>>>,
 }
 
+/// Built-in target dispatch used by [`Canvas::panel_at`].
+#[doc(hidden)]
+pub struct PanelAtTarget {
+    action: PanelAtAction,
+}
+
+enum PanelAtAction {
+    Free(crate::layout::FreePanelTarget, Box<PanelContent>),
+    Placement(Box<crate::layout::PanelPlacement>),
+}
+
+fn panel_at_free_target<I, T>(item: I, target: T) -> Result<PanelAtTarget, Error>
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+    T: TryInto<crate::layout::FreePanelTarget, Error: Into<Error>>,
+{
+    let target = target.try_into().map_err(Into::into)?;
+    let item = item.try_into().map_err(Into::into)?;
+    Ok(PanelAtTarget {
+        action: PanelAtAction::Free(target, Box::new(item)),
+    })
+}
+
+impl<I> TryFrom<(I, crate::layout::LayoutRect)> for PanelAtTarget
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+{
+    type Error = Error;
+    fn try_from((item, target): (I, crate::layout::LayoutRect)) -> Result<Self, Error> {
+        panel_at_free_target(item, target)
+    }
+}
+
+impl<I> TryFrom<(I, &crate::layout::LayoutRect)> for PanelAtTarget
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+{
+    type Error = Error;
+    fn try_from((item, target): (I, &crate::layout::LayoutRect)) -> Result<Self, Error> {
+        panel_at_free_target(item, *target)
+    }
+}
+
+impl<I> TryFrom<(I, crate::layout::FreePanelTarget)> for PanelAtTarget
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+{
+    type Error = Error;
+    fn try_from((item, target): (I, crate::layout::FreePanelTarget)) -> Result<Self, Error> {
+        panel_at_free_target(item, target)
+    }
+}
+
+impl<I> TryFrom<(I, (f64, f64, f64, f64))> for PanelAtTarget
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+{
+    type Error = Error;
+    fn try_from((item, target): (I, (f64, f64, f64, f64))) -> Result<Self, Error> {
+        panel_at_free_target(item, target)
+    }
+}
+
+impl<I, S> TryFrom<(I, (S, crate::layout::LayoutRect))> for PanelAtTarget
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+    S: AsRef<str>,
+{
+    type Error = Error;
+    fn try_from((item, (name, rect)): (I, (S, crate::layout::LayoutRect))) -> Result<Self, Error> {
+        let target = crate::layout::FreePanelTarget::named(name, rect)?;
+        panel_at_free_target(item, target)
+    }
+}
+
+impl<I, S> TryFrom<(I, (S, &crate::layout::LayoutRect))> for PanelAtTarget
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+    S: AsRef<str>,
+{
+    type Error = Error;
+    fn try_from((item, (name, rect)): (I, (S, &crate::layout::LayoutRect))) -> Result<Self, Error> {
+        let target = crate::layout::FreePanelTarget::named(name, *rect)?;
+        panel_at_free_target(item, target)
+    }
+}
+
+impl<I, S> TryFrom<(I, (S, (f64, f64, f64, f64)))> for PanelAtTarget
+where
+    I: TryInto<PanelContent, Error: Into<Error>>,
+    S: AsRef<str>,
+{
+    type Error = Error;
+    fn try_from((item, (name, rect)): (I, (S, (f64, f64, f64, f64)))) -> Result<Self, Error> {
+        let name = name.as_ref();
+        let target = crate::layout::FreePanelTarget::try_from((name, rect))?;
+        panel_at_free_target(item, target)
+    }
+}
+
+impl<I> TryFrom<(I, crate::layout::PlacePoint)> for PanelAtTarget
+where
+    I: TryInto<crate::composition::CompositionSource, Error: Into<Error>>,
+{
+    type Error = Error;
+    fn try_from((item, target): (I, crate::layout::PlacePoint)) -> Result<Self, Error> {
+        let placement = crate::composition::Placement::at(item, target)?;
+        Ok(PanelAtTarget {
+            action: PanelAtAction::Placement(Box::new(crate::layout::PanelPlacement::from(
+                placement,
+            ))),
+        })
+    }
+}
+
+impl<I, S> TryFrom<(I, (S, crate::layout::PlacePoint))> for PanelAtTarget
+where
+    I: TryInto<crate::composition::CompositionSource, Error: Into<Error>>,
+    S: AsRef<str>,
+{
+    type Error = Error;
+    fn try_from(
+        (item, (name, target)): (I, (S, crate::layout::PlacePoint)),
+    ) -> Result<Self, Error> {
+        let placement = crate::composition::Placement::at(item, target)?;
+        Ok(PanelAtTarget {
+            action: PanelAtAction::Placement(Box::new(crate::layout::PanelPlacement::from((
+                name, placement,
+            )))),
+        })
+    }
+}
+
+impl<I> TryFrom<(I, crate::layout::BoxTarget)> for PanelAtTarget
+where
+    I: TryInto<crate::composition::CompositionSource, Error: Into<Error>>,
+{
+    type Error = Error;
+    fn try_from((item, target): (I, crate::layout::BoxTarget)) -> Result<Self, Error> {
+        let placement = crate::composition::Placement::boxed(item, target)?;
+        Ok(PanelAtTarget {
+            action: PanelAtAction::Placement(Box::new(crate::layout::PanelPlacement::from(
+                placement,
+            ))),
+        })
+    }
+}
+
+impl<I, S> TryFrom<(I, (S, crate::layout::BoxTarget))> for PanelAtTarget
+where
+    I: TryInto<crate::composition::CompositionSource, Error: Into<Error>>,
+    S: AsRef<str>,
+{
+    type Error = Error;
+    fn try_from((item, (name, target)): (I, (S, crate::layout::BoxTarget))) -> Result<Self, Error> {
+        let placement = crate::composition::Placement::boxed(item, target)?;
+        Ok(PanelAtTarget {
+            action: PanelAtAction::Placement(Box::new(crate::layout::PanelPlacement::from((
+                name, placement,
+            )))),
+        })
+    }
+}
+
+fn canvas_scope_for_level<'a, 'src>(
+    root: &'a Root<'src>,
+    level_id: usize,
+) -> Result<CanvasScope<'a, 'src>, Error> {
+    if level_id == 0 {
+        return Ok(CanvasScope::root(root));
+    }
+    let index = level_id
+        .checked_sub(1)
+        .ok_or_else(|| Error::Render("captured Canvas level identity underflowed".into()))?;
+    let level = root.nested_canvases.get(index).ok_or_else(|| {
+        Error::Render(format!("captured Canvas level {level_id} is missing").into())
+    })?;
+    if level.id != level_id {
+        return Err(Error::Render(
+            format!("captured Canvas level {level_id} identity mismatch").into(),
+        ));
+    }
+    Ok(CanvasScope {
+        root,
+        level: Some(level),
+    })
+}
+
+fn captured_placement_index(
+    root: &Root<'_>,
+    placements: &[CapturedCanvasPlacement],
+    canonical: &PanelPath,
+) -> Option<usize> {
+    let (last, prefix_steps) = canonical.steps().split_last()?;
+    let crate::layout::PanelStep::Free(decl_id) = *last else {
+        return None;
+    };
+    let scope = if prefix_steps.is_empty() {
+        CanvasScope::root(root)
+    } else {
+        let level = root
+            .nested_canvases
+            .iter()
+            .find(|level| level.prefix_path.steps() == prefix_steps)?;
+        CanvasScope {
+            root,
+            level: Some(level),
+        }
+    };
+    let order = scope.canvas().placements.free_order_by_id(decl_id)?;
+    placements
+        .binary_search_by_key(&(scope.level_id(), order), |placement| {
+            (placement.level_id, placement.order)
+        })
+        .ok()
+}
+
+fn prefix_placement_error(error: Error, scope: CanvasScope<'_, '_>, ordinal: usize) -> Error {
+    if scope.is_root_level() {
+        error.with_prefix(&format!("placement {ordinal}"))
+    } else {
+        error.with_prefix(&format!(
+            "nested Canvas placement {ordinal} at {:?}",
+            scope.prefix_path()
+        ))
+    }
+}
+
+fn placement_identity(
+    root: &Root<'_>,
+    placement: &CapturedCanvasPlacement,
+) -> Result<(String, PanelPath), Error> {
+    let scope = canvas_scope_for_level(root, placement.level_id)?;
+    let grid_len = scope.canvas().placements.grid_len();
+    let owner_index = grid_len
+        .checked_add(placement.order)
+        .ok_or_else(|| Error::Render("Canvas free panel index overflowed".into()))?;
+    Ok((
+        scope
+            .canvas()
+            .placements
+            .owner_label_prefixed(&scope.prefix_path(), owner_index),
+        scope.owner_path(owner_index),
+    ))
+}
+
+fn validate_captured_placement_dependencies(
+    root: &Root<'_>,
+    state: &mut CapturedCanvasPlacements,
+    report: &crate::layout::LayoutReport,
+) -> Result<(), Error> {
+    state
+        .placements
+        .sort_unstable_by_key(|placement| (placement.level_id, placement.order));
+    let count = state.placements.len();
+    for index in 0..count {
+        crate::operation::check()?;
+        let (level_id, order, ordinal) = {
+            let placement = &state.placements[index];
+            (placement.level_id, placement.order, placement.ordinal)
+        };
+        let scope = canvas_scope_for_level(root, level_id)?;
+        let canvas = scope.canvas();
+        let placement = canvas
+            .placements
+            .free_owners()
+            .get(order)
+            .and_then(placement::FreeOwner::placement)
+            .ok_or_else(|| Error::Render("Canvas placement free item is missing".into()))?;
+        let prefix = scope.prefix_path();
+        let mut dependencies = Vec::new();
+        let mut error = None;
+        placement.visit_target_rect_refs(&mut |reference| {
+            if error.is_some() {
+                return;
+            }
+            if let Err(cancelled) = crate::operation::check() {
+                error = Some(cancelled);
+                return;
+            }
+            let full = reference.prefixed(&prefix);
+            if let Some(panel) = full.panel_path() {
+                match report.canonical_panel(panel) {
+                    Ok(canonical) => {
+                        if let Some(dependency) =
+                            captured_placement_index(root, &state.placements, &canonical)
+                        {
+                            if dependencies.len() == dependencies.capacity() {
+                                if let Err(allocation) = crate::layout::fit::reserve_growth(
+                                    &mut dependencies,
+                                    1,
+                                    "Canvas placement dependencies",
+                                ) {
+                                    error = Some(allocation);
+                                    return;
+                                }
+                            }
+                            dependencies.push(dependency);
+                            return;
+                        }
+                    }
+                    Err(problem) => {
+                        error = Some(prefix_placement_error(problem, scope, ordinal));
+                        return;
+                    }
+                }
+            }
+            if let Err(problem) = report.rect(&full) {
+                error = Some(prefix_placement_error(problem, scope, ordinal));
+            }
+        });
+        if let Some(error) = error {
+            return Err(error);
+        }
+        dependencies.sort_unstable();
+        dependencies.dedup();
+        state.placements[index].dependencies = dependencies;
+    }
+    Ok(())
+}
+
+fn placement_cycle_error(
+    root: &Root<'_>,
+    placements: &[CapturedCanvasPlacement],
+    stack: &[(usize, usize)],
+    dependency: usize,
+) -> Result<Error, Error> {
+    let cycle_start = stack
+        .iter()
+        .position(|&(index, _)| index == dependency)
+        .ok_or_else(|| {
+            Error::Render("Canvas placement cycle stack is missing its target".into())
+        })?;
+    let remaining = stack
+        .len()
+        .checked_sub(cycle_start)
+        .ok_or_else(|| Error::Render("Canvas placement cycle offset underflowed".into()))?;
+    let cycle_len = remaining
+        .checked_add(1)
+        .ok_or_else(|| Error::Render("Canvas placement cycle length overflowed".into()))?;
+    let mut cycle = Vec::new();
+    crate::layout::fit::reserve(&mut cycle, cycle_len, "Canvas placement cycle")?;
+    for &(index, _) in &stack[cycle_start..] {
+        cycle.push(index);
+    }
+    cycle.push(dependency);
+    let mut names = Vec::new();
+    crate::layout::fit::reserve(&mut names, cycle_len, "Canvas placement cycle names")?;
+    for &index in &cycle {
+        let (label, owner) = placement_identity(root, &placements[index])?;
+        names.push(format!("{label} ({owner:?})"));
+    }
+    Ok(Error::Data(
+        format!("cyclic placement target dependency: {}", names.join(" -> ")).into(),
+    ))
+}
+
+fn captured_placement_evaluation_order(
+    root: &Root<'_>,
+    state: &mut CapturedCanvasPlacements,
+) -> Result<Vec<usize>, Error> {
+    let count = state.placements.len();
+    let mut order = Vec::new();
+    crate::layout::fit::reserve(&mut order, count, "Canvas placement evaluation order")?;
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    for start in 0..count {
+        crate::operation::check()?;
+        if state.placements[start].visit == CapturedPlacementVisit::Done {
+            continue;
+        }
+        state.placements[start].visit = CapturedPlacementVisit::Visiting;
+        crate::layout::fit::reserve_growth(&mut stack, 1, "Canvas placement evaluation stack")?;
+        stack.push((start, 0));
+        while !stack.is_empty() {
+            crate::operation::check()?;
+            let depth = stack.len().checked_sub(1).ok_or_else(|| {
+                Error::Render("Canvas placement evaluation stack underflowed".into())
+            })?;
+            let (current, next_dependency) = stack[depth];
+            let dependency_count = state.placements[current].dependencies.len();
+            if next_dependency < dependency_count {
+                let dependency = state.placements[current].dependencies[next_dependency];
+                stack[depth].1 = next_dependency.checked_add(1).ok_or_else(|| {
+                    Error::Render("Canvas placement dependency cursor overflowed".into())
+                })?;
+                match state.placements[dependency].visit {
+                    CapturedPlacementVisit::Done => {}
+                    CapturedPlacementVisit::Visiting => {
+                        return Err(placement_cycle_error(
+                            root,
+                            &state.placements,
+                            &stack,
+                            dependency,
+                        )?);
+                    }
+                    CapturedPlacementVisit::Pending => {
+                        state.placements[dependency].visit = CapturedPlacementVisit::Visiting;
+                        crate::layout::fit::reserve_growth(
+                            &mut stack,
+                            1,
+                            "Canvas placement evaluation stack",
+                        )?;
+                        stack.push((dependency, 0));
+                    }
+                }
+            } else {
+                state.placements[current].visit = CapturedPlacementVisit::Done;
+                stack.pop().ok_or_else(|| {
+                    Error::Render("Canvas placement evaluation stack ended unexpectedly".into())
+                })?;
+                crate::layout::fit::reserve_growth(
+                    &mut order,
+                    1,
+                    "Canvas placement evaluation order",
+                )?;
+                order.push(current);
+            }
+        }
+    }
+    Ok(order)
+}
+
+fn prepare_deferred_canvas_placements(
+    root: &Root<'_>,
+    context: &CanvasPlacementContext<'_>,
+    state: &mut CapturedCanvasPlacements,
+    backend: &mut dyn Backend,
+) -> Result<Vec<crate::layout::CapturedCanvasFreeNode>, Error> {
+    if state.placements.is_empty() {
+        return Ok(Vec::new());
+    }
+    let report = context
+        .report
+        .ok_or_else(|| Error::Render("Canvas placement context is missing its report".into()))?;
+    crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+    validate_captured_placement_dependencies(root, state, report)?;
+    let evaluation_order = captured_placement_evaluation_order(root, state)?;
+    let mut frames = std::collections::HashMap::new();
+    frames
+        .try_reserve(state.placements.len())
+        .map_err(|error| Error::Render(format!("Canvas placement frame index: {error}").into()))?;
+    let mut nodes = Vec::new();
+    for &index in &evaluation_order {
+        crate::operation::check()?;
+        let (level_id, order, ordinal, content_box, token) = {
+            let placement = &state.placements[index];
+            (
+                placement.level_id,
+                placement.order,
+                placement.ordinal,
+                placement.content_box,
+                placement.token,
+            )
+        };
+        let scope = canvas_scope_for_level(root, level_id)?;
+        let Some(prepared) = scope.canvas().prepare_captured_placement(
+            scope,
+            context,
+            content_box,
+            &mut frames,
+            order,
+            ordinal,
+        )?
+        else {
+            backend.cancel_fixed_content(token)?;
+            continue;
+        };
+        let PreparedCanvasPlacement { owner, content } = prepared;
+        let role = if content.is_frozen() {
+            crate::layout::LayoutRole::FrozenPanel
+        } else {
+            crate::layout::LayoutRole::ImagePanel
+        };
+        crate::layout::fit::reserve_growth(&mut nodes, 1, "captured Canvas placement nodes")?;
+        nodes.push(crate::layout::CapturedCanvasFreeNode {
+            level_id,
+            order,
+            owner,
+            role,
+            frame: content.frame,
+        });
+        backend.complete_fixed_content(token, &content)?;
+    }
+    crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
+    nodes.sort_unstable_by_key(|node| (node.level_id, node.order));
+    Ok(nodes)
+}
+
 impl Canvas {
     /// Replace a guide role's layout default for Shared and independent Canvas guides.
     #[must_use]
@@ -1381,9 +1916,14 @@ impl Canvas {
     /// Construct a gridless canvas that places panels by explicit [`crate::layout::LayoutRect`].
     ///
     /// A free canvas owns no grid cells (`slots()` is empty and grid-only
-    /// operations reject explicitly). Panels are added with [`Self::panel_at`]
-    /// or [`Self::place_panel_at`] and paint in their current free-panel order
-    /// inside their declared rectangles (initially declaration order).
+    /// operations reject explicitly, including reserved-slot placement borrows).
+    /// Free panels are added with [`Self::panel_at`] or [`Self::place_panel_at`]
+    /// and paint in current free-panel order (initially declaration order). An
+    /// explicitly sized free canvas may also consist only of actual
+    /// point/box [`Self::panel_placement`] content; each placement declaration is
+    /// still a same-level free item with a canonical `Free(id)` identity, while
+    /// creating no grid cells or reservations. An empty free canvas without
+    /// panels, reservations, or placement content still fails layout.
     #[must_use]
     pub fn free() -> Self {
         Self {
@@ -1395,7 +1935,6 @@ impl Canvas {
             x_cuts: Vec::new(),
             y_cuts: Vec::new(),
             placements: Arc::new(placement::Placements::free()),
-            slot_placements: Arc::new(Vec::new()),
             theme: None,
             default_theme: Theme::captured_default(),
             legend_policy: CanvasLegendPolicy::PerPlot,
@@ -1437,7 +1976,6 @@ impl Canvas {
             x_cuts: Vec::new(),
             y_cuts: Vec::new(),
             placements,
-            slot_placements: Arc::new(Vec::new()),
             theme: None,
             default_theme: Theme::captured_default(),
             legend_policy: CanvasLegendPolicy::PerPlot,
@@ -1852,19 +2390,28 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Place native content at an explicit [`crate::layout::LayoutRect`].
+    /// Place native content at an explicit free-panel rectangle or as a
+    /// placement-target shorthand.
     ///
-    /// `target` accepts a [`crate::layout::LayoutRect`] directly or a
-    /// `(name, rect)` pair. Works on [`Self::free`], [`Self::grid`], and
-    /// [`Self::split`]; free panels paint in current free-panel order on top of
-    /// any grid content and clip to their assigned box.
-    pub fn panel_at(
-        mut self,
-        item: impl TryInto<PanelContent, Error: Into<Error>>,
-        target: impl TryInto<crate::layout::FreePanelTarget, Error: Into<Error>>,
-    ) -> Result<Self, Error> {
-        let _ = self.place_panel_at(item, target)?;
-        Ok(self)
+    /// A [`crate::layout::LayoutRect`], `(name, rect)` pair, or
+    /// [`crate::layout::FreePanelTarget`] retains its existing free-panel
+    /// meaning. A [`crate::layout::PlacePoint`] is shorthand for
+    /// [`Self::panel_placement`] with [`crate::composition::Placement::at`],
+    /// and a [`crate::layout::BoxTarget`] is shorthand for the same operation
+    /// with [`crate::composition::Placement::boxed`]. The shorthand shares
+    /// the complete placement validation, preparation, and paint-order model.
+    pub fn panel_at<I, T>(self, item: I, target: T) -> Result<Self, Error>
+    where
+        PanelAtTarget: TryFrom<(I, T), Error = Error>,
+    {
+        match PanelAtTarget::try_from((item, target))?.action {
+            PanelAtAction::Free(target, item) => {
+                let mut canvas = self;
+                let _ = canvas.place_panel_at(*item, target)?;
+                Ok(canvas)
+            }
+            PanelAtAction::Placement(placement) => self.panel_placement(*placement),
+        }
     }
 
     /// Place native content at an explicit [`crate::layout::LayoutRect`] without
@@ -1886,8 +2433,9 @@ impl Canvas {
         Arc::make_mut(&mut self.placements).insert_free(name, rect, payload)
     }
 
-    /// Read the declared [`crate::layout::LayoutRect`] of a free panel by canonical
-    /// [`PanelPath`] or unique panel name, if present.
+    /// Read the declared [`crate::layout::LayoutRect`] of a LayoutRect free panel
+    /// by canonical [`PanelPath`] or unique panel name; placement free items
+    /// return `None`.
     #[must_use]
     pub fn get_rect(&self, path: impl Into<PanelPath>) -> Option<crate::layout::LayoutRect> {
         let path = path.into();
@@ -1907,8 +2455,9 @@ impl Canvas {
         )
     }
 
-    /// Replace the declared [`crate::layout::LayoutRect`] of an existing free panel
-    /// without changing its content, identity, or current paint order.
+    /// Replace the declared [`crate::layout::LayoutRect`] of an existing LayoutRect
+    /// free panel without changing its content, identity, or current paint order.
+    /// Placement free items have no declared rectangle and reject.
     pub fn set_rect(
         mut self,
         path: impl Into<PanelPath>,
@@ -1918,8 +2467,8 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Replace the declared [`crate::layout::LayoutRect`] of an existing free panel
-    /// without consuming this Canvas on error.
+    /// Replace the declared [`crate::layout::LayoutRect`] of an existing LayoutRect
+    /// free panel without consuming this Canvas on error; placement free items reject.
     pub fn set_panel_rect(
         &mut self,
         path: impl Into<PanelPath>,
@@ -1979,26 +2528,71 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Replace one same-level free panel's content while preserving its canonical
-    /// path, name, rectangle, order, and untouched siblings.
+    /// Replace one same-level free panel in place while preserving its canonical
+    /// path, name, declaration order, and untouched siblings.
     ///
-    /// The replacement receives a new mount identity, so references to the old
-    /// content do not follow the new declaration. Replacing a panel that still
-    /// backs an explicit Canvas dependency is rejected before commit.
+    /// A LayoutRect free panel accepts replacement content through the same
+    /// conversions as other panel entries and keeps its declared rectangle. A
+    /// placement free panel accepts either a replacement complete [`Placement`]
+    /// declaration (or named [`PanelPlacement`]) or replacement content that
+    /// keeps its existing target and options. Every replacement receives a new
+    /// mount identity, so references to the old content do not follow the new
+    /// declaration. Replacing a panel that still backs an explicit Canvas
+    /// dependency is rejected before commit.
+    ///
+    /// [`Placement`]: crate::composition::Placement
+    /// [`PanelPlacement`]: crate::layout::PanelPlacement
     pub fn replace_free_panel(
         mut self,
         path: impl Into<PanelPath>,
-        item: impl TryInto<PanelContent, Error: Into<Error>>,
+        item: impl placement::IntoFreePanelReplacement,
     ) -> Result<Self, Error> {
         let path = path.into();
         let order = self.placements.resolve_free_order(&path)?;
-        self.validate_free_panel_dependents(&[order])?;
-        let payload = item.try_into().map_err(Into::into)?.0;
-        if let placement::Payload::Axis(axis) = &payload {
-            axis.category_ticks(self.labels.as_ref())?;
+        let replacement = item.into_free_panel_replacement()?;
+        let existing_layout = self.placements.free_owners()[order].is_layout();
+        match replacement {
+            placement::FreePanelReplacement::Content(content) => {
+                if let placement::Payload::Axis(axis) = &content.0 {
+                    axis.category_ticks(self.labels.as_ref())?;
+                }
+                if existing_layout {
+                    self.validate_free_panel_dependents(&[order])?;
+                    let placements = Arc::make_mut(&mut self.placements);
+                    placements.replace_free_order(order, (*content).0)?;
+                } else {
+                    let source = (*content).into_composition_source()?;
+                    let old = self.placements.free_owners()[order]
+                        .placement()
+                        .cloned()
+                        .ok_or_else(|| {
+                            Error::Data("Canvas has no such placement free panel".into())
+                        })?;
+                    let next = old.replaced_source(source)?;
+                    self.validate_free_panel_dependents(&[order])?;
+                    let placements = Arc::make_mut(&mut self.placements);
+                    placements.replace_placement_free_order(order, next)?;
+                }
+            }
+            placement::FreePanelReplacement::Placement(panel_placement) => {
+                let (name, placement) = (*panel_placement).into_parts();
+                let existing_name = self.placements.free_owners()[order].name.as_deref();
+                if let Some(name) = name.as_deref() {
+                    if existing_name != Some(name) {
+                        return Err(Error::Data(
+                            "replace_free_panel preserves the existing free panel name; replacement names must be omitted or match it"
+                                .into(),
+                        ));
+                    }
+                }
+                if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+                    self.resolve_reserved_slot(owner, row, column)?;
+                }
+                self.validate_free_panel_dependents(&[order])?;
+                let placements = Arc::make_mut(&mut self.placements);
+                placements.replace_placement_free_order(order, placement)?;
+            }
         }
-        let placements = Arc::make_mut(&mut self.placements);
-        placements.replace_free_order(order, payload)?;
         Ok(self)
     }
 
@@ -2076,7 +2670,7 @@ impl Canvas {
         let fail = |index: usize, dependency: String| {
             Error::Data(
                 format!(
-                    "cannot remove or replace free panel {}: it is required by {dependency}",
+                    "cannot remove or replace {}: it is required by {dependency}",
                     self.placements.owner_label(index)
                 )
                 .into(),
@@ -2130,19 +2724,45 @@ impl Canvas {
         if let Some(index) = legend_dependency {
             return Err(fail(index, "Canvas legend content native reference".into()));
         }
-        let mut implicit_unique_source = false;
-        for placement in self.slot_placements.iter() {
+        let mut implicit_target = false;
+        let mut implicit_content = false;
+        for (order, owner, placement) in self.placements.free_placements() {
             crate::operation::check()?;
-            if let Ok((owner, _, _)) = placement.slot_borrow() {
+            let index = grid_len
+                .checked_add(order)
+                .ok_or_else(|| Error::Render("Canvas free panel index overflowed".into()))?;
+            if targets.binary_search(&index).is_ok() {
+                continue;
+            }
+            if let Some((owner, _, _)) = placement.editable_target_borrow()? {
                 if let Some(index) = self.free_reference_target(owner, &targets) {
                     return Err(fail(index, "floating reserved-slot placement".into()));
                 }
+            }
+            let mut target_dependency = None;
+            let mut target_path = None;
+            let target_implicit = placement.visit_target_panel_paths(&mut |path| {
+                if target_dependency.is_none() {
+                    target_dependency = self.free_reference_target(path, &targets);
+                    if target_dependency.is_some() {
+                        target_path = Some(path.clone());
+                    }
+                }
+            });
+            if let Some(index) = target_dependency {
+                return Err(fail(
+                    index,
+                    format!(
+                        "placement target reference {target_path:?} at {}",
+                        owner.label()
+                    ),
+                ));
             }
             if let Some(path) = placement.projection_from_path() {
                 if let Some(index) = self.free_reference_target(path, &targets) {
                     return Err(fail(
                         index,
-                        format!("projection_from({path:?}) at floating reserved-slot placement"),
+                        format!("projection_from({path:?}) at placement {}", owner.label()),
                     ));
                 }
             }
@@ -2150,24 +2770,41 @@ impl Canvas {
                 if let Some(index) = self.element_reference_target(reference, &targets) {
                     return Err(fail(
                         index,
-                        "ElementRef at floating reserved-slot placement".into(),
+                        format!("ElementRef at placement {}", owner.label()),
                     ));
                 }
             }
-            if placement.projection_from_path().is_none()
-                && placement.borrows_unique_base_projection()
-            {
-                implicit_unique_source = true;
+            let mut source_dependency = None;
+            let mut source_path = None;
+            placement.visit_source_panel_paths(&mut |path| {
+                if source_dependency.is_none() {
+                    source_dependency = self.free_reference_target(path, &targets);
+                    if source_dependency.is_some() {
+                        source_path = Some(path.clone());
+                    }
+                }
+            });
+            if let Some(index) = source_dependency {
+                return Err(fail(
+                    index,
+                    format!(
+                        "source reference {source_path:?} at placement {}",
+                        owner.label()
+                    ),
+                ));
             }
+            implicit_target |= target_implicit;
+            implicit_content |= placement.content_borrows_unique_base_projection();
         }
-        if implicit_unique_source {
-            if let Some(path) = self.unique_plot_panel_path()? {
+        for (needed, scientific_only) in [(implicit_target, true), (implicit_content, false)] {
+            if !needed {
+                continue;
+            }
+            if let Some(path) = self.unique_plot_panel_path(scientific_only)? {
                 if let Some(index) = self.free_reference_target(&path, &targets) {
                     return Err(fail(
                         index,
-                        format!(
-                            "implicit unique-panel projection at floating reserved-slot placement ({path:?})"
-                        ),
+                        format!("implicit unique-panel projection at free placement ({path:?})"),
                     ));
                 }
             }
@@ -2238,7 +2875,8 @@ impl Canvas {
         Ok(())
     }
 
-    /// Read declared free panels in current paint and stacking order.
+    /// Read all same-level free items in current paint and stacking order,
+    /// including LayoutRect panels and placement declarations.
     #[must_use]
     pub fn free_panels(&self) -> Vec<crate::layout::FreePanel> {
         self.placements.free_panels().collect()
@@ -2262,32 +2900,48 @@ impl Canvas {
         Ok(self)
     }
 
-    /// Add a floating placement borrowing an actual reserved slot. It retains
-    /// the reservation's full footprint and leaves grid occupancy unchanged.
+    /// Register one editable floating [`crate::composition::Placement`].
+    ///
+    /// The placement target may borrow an actual reserved slot (retaining the
+    /// reservation's full footprint and leaving grid occupancy and `is_filled`
+    /// unchanged), or use a [`crate::layout::PlacePoint`] or
+    /// [`crate::layout::BoxTarget`]. Raw CSS fixed coordinates are resolved
+    /// relative to this declaring Canvas level's actual content box; layout
+    /// references, scientific projections, and drawn references resolve in
+    /// this level and its mounted subtree. Root and nested levels each use
+    /// their own content box, effective parent theme, and paint order. A
+    /// non-empty placement boundary is rejected before registration. Each
+    /// declaration is a same-level free item with canonical `Free(id)` identity
+    /// and paint order. A gridless Canvas with only at/box placements is valid
+    /// with an explicit root size or parent-assigned box, creating no grid cells
+    /// or reservations.
     pub fn panel_placement(
         mut self,
-        placement: crate::composition::Placement,
+        placement: impl Into<crate::layout::PanelPlacement>,
     ) -> Result<Self, Error> {
         self.place_panel_placement(placement)?;
         Ok(self)
     }
 
-    /// Borrowed, failure-safe registration of a floating reserved-slot item.
+    /// Failure-safe registration of an editable floating [`crate::composition::Placement`].
+    ///
+    /// Validates the placement options, rejects a non-empty paint boundary,
+    /// and validates an actual reserved-slot borrower atomically before
+    /// changing this Canvas. Pointer and box targets retain the placement for
+    /// resolution against this Canvas level's content box during the same
+    /// operation's layout and preparation.
     pub fn place_panel_placement(
         &mut self,
-        placement: crate::composition::Placement,
+        placement: impl Into<crate::layout::PanelPlacement>,
     ) -> Result<(), Error> {
-        if placement.has_owner_dependent_legend() {
-            return Err(Error::Data(
-                "editable Canvas panel_placement cannot copy Legend::from_panel(...) or Legend::shared(); use Canvas panel routing to move the actual legend or compose on a frozen Output"
-                    .into(),
-            ));
+        let (name, placement) = placement.into().into_parts();
+        if let Some(name) = name.as_deref() {
+            self.placements.validate_new_free_name(name)?;
         }
-        let (owner, row, column) = placement.slot_borrow()?;
-        self.resolve_reserved_slot(owner, row, column)?;
-        let items = Arc::make_mut(&mut self.slot_placements);
-        crate::data::source::reserve_source(items, 1)?;
-        items.push(placement);
+        if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+            self.resolve_reserved_slot(owner, row, column)?;
+        }
+        let _ = Arc::make_mut(&mut self.placements).insert_free_placement(name, placement)?;
         Ok(())
     }
 
@@ -2364,17 +3018,27 @@ impl Canvas {
         ))
     }
 
+    #[cfg(test)]
     pub(crate) fn resolve_slot_placement_theme(
         &self,
         placement: &crate::composition::Placement,
     ) -> Result<Option<&Theme>, Error> {
-        let (owner, row, column) = placement.slot_borrow()?;
-        self.resolve_reserved_slot(owner, row, column)
-            .map(|(_, theme)| theme)
+        if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+            self.resolve_reserved_slot(owner, row, column)
+                .map(|(_, theme)| theme)
+        } else {
+            Ok(self.get_theme().or(self.get_default_theme()))
+        }
     }
 
-    pub(crate) fn slot_placements(&self) -> &[crate::composition::Placement] {
-        &self.slot_placements
+    pub(crate) fn has_live_placements(&self) -> bool {
+        self.placements
+            .free_placements()
+            .any(|(_, _, placement)| placement.live_element_ref().is_some())
+    }
+
+    pub(crate) fn has_free_placements(&self) -> bool {
+        self.placements.has_free_placements()
     }
 
     /// Fill the entire footprint of a named empty slot.
@@ -3053,13 +3717,7 @@ impl Canvas {
         &self,
         options: &crate::operation::OperationOptions,
     ) -> Result<(), Error> {
-        crate::operation::run(options, || {
-            if self.slot_placements.is_empty() {
-                self.preflight_plan().map(drop)
-            } else {
-                self.freeze().map(drop)
-            }
-        })
+        crate::operation::run(options, || self.preflight_plan().map(drop))
     }
 
     /// Prepare this configuration and read its accepted native layout.
@@ -3076,15 +3734,7 @@ impl Canvas {
     }
 
     pub(crate) fn layout_report_inner(&self) -> Result<crate::layout::LayoutReport, Error> {
-        if !self.slot_placements.is_empty() {
-            return Ok(self.freeze()?.layout_report()?.clone());
-        }
-        Ok(self
-            .preflight_plan()?
-            .plan()
-            .layout_report
-            .clone()
-            .expect("native accepted layout"))
+        crate::orchestrator::layout_report(RootSource::Canvas(self))
     }
 
     /// Prepare and freeze one complete composed scene without creating a file.
@@ -3292,16 +3942,11 @@ impl Canvas {
             .map_err(|error| Self::prefer_text_diagnostic(error, self.placements.plots().flatten()))
     }
 
-    fn validate_slot_placements(&self) -> Result<(), Error> {
-        for placement in self.slot_placements.iter() {
-            if placement.has_owner_dependent_legend() {
-                return Err(Error::Data(
-                    "editable Canvas panel_placement cannot copy Legend::from_panel(...) or Legend::shared(); use Canvas panel routing to move the actual legend or compose on a frozen Output"
-                        .into(),
-                ));
+    fn validate_free_placements(&self) -> Result<(), Error> {
+        for (_, _, placement) in self.placements.free_placements() {
+            if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+                self.resolve_reserved_slot(owner, row, column)?;
             }
-            let (owner, row, column) = placement.slot_borrow()?;
-            self.resolve_reserved_slot(owner, row, column)?;
         }
         Ok(())
     }
@@ -3312,7 +3957,7 @@ impl Canvas {
         stack.push(self);
         while let Some(canvas) = stack.pop() {
             canvas.validate_alignments()?;
-            canvas.validate_slot_placements()?;
+            canvas.validate_free_placements()?;
             if !canvas.x_range_groups.is_empty() || !canvas.extra_range_groups.is_empty() {
                 return Err(Error::Data(
                     "nested Canvas does not support cross-panel range groups".into(),
@@ -3415,7 +4060,7 @@ impl Canvas {
         } else {
             Vec::new()
         };
-        if self.placements.slots().next().is_none() && !self.placements.has_free_panels() {
+        if self.placements.slots().next().is_none() && !self.placements.has_free_items() {
             return Err(Error::Data(
                 "canvas requires at least one configured panel or reservation".into(),
             ));
@@ -3491,7 +4136,7 @@ impl Canvas {
         }
         self.validate_track_constraints()?;
         self.validate_row_titles()?;
-        self.validate_slot_placements()?;
+        self.validate_free_placements()?;
         Ok(bands)
     }
 
@@ -4852,114 +5497,121 @@ impl Canvas {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "nested slot preparation combines the scoped base, shared callback cache and frozen paint context"
+        reason = "one placement combines the scoped base, shared callback cache and frozen paint context"
     )]
-    fn prepare_captured_slot_placements(
+    fn prepare_captured_placement(
         &self,
         scope: CanvasScope<'_, '_>,
-        context: &CapturedSlotPlacementContext<'_>,
-    ) -> Result<Vec<PreparedCanvasSlotPlacement>, Error> {
-        let mut prepared = Vec::new();
-        if self.slot_placements.is_empty() {
-            return Ok(prepared);
-        }
+        context: &CanvasPlacementContext<'_>,
+        content_box: PixelRect,
+        frames: &mut std::collections::HashMap<PanelPath, crate::layout::Rect>,
+        order: usize,
+        ordinal: usize,
+    ) -> Result<Option<PreparedCanvasPlacement>, Error> {
         let prefix = scope.prefix_path();
-        let projections = context.projections.ok_or_else(|| {
-            Error::Render("nested Canvas slot placement projections missing".into())
+        let report = context.report.ok_or_else(|| {
+            Error::Render("Canvas placement context is missing its report".into())
         })?;
+        let projections = context
+            .projections
+            .ok_or_else(|| Error::Render("Canvas placement projections missing".into()))?;
         let root_canvas = match scope.root.source {
             RootSource::Canvas(canvas) => canvas,
             RootSource::Plot(_) => unreachable!("Canvas scope on a Plot root"),
         };
-        let builds = scope.root.operation.legend_builds.clone();
-        for (index, placement) in self.slot_placements.iter().enumerate() {
-            crate::operation::checkpoint()?;
-            let (local_owner, row, column) = placement.slot_borrow()?;
-            let full_owner = prefix.prefixed(local_owner);
-            let (_, theme) = root_canvas.resolve_reserved_slot(&full_owner, row, column)?;
-            let fallback;
-            let parent_theme = if let Some(theme) = theme {
-                theme
-            } else {
+        crate::operation::checkpoint()?;
+        let raw_origin = (content_box.x0, report.viewport().height() - content_box.y1);
+        let grid_len = self.placements.grid_len();
+        let placement = self
+            .placements
+            .free_owners()
+            .get(order)
+            .and_then(placement::FreeOwner::placement)
+            .ok_or_else(|| Error::Render("Canvas placement free item is missing".into()))?;
+        let slot = placement.editable_target_borrow()?;
+        let full_owner = slot.map(|(owner, _, _)| prefix.prefixed(owner));
+        let slot_theme = match (&full_owner, slot) {
+            (Some(full_owner), Some((_, row, column))) => {
+                root_canvas
+                    .resolve_reserved_slot(full_owner, row, column)?
+                    .1
+            }
+            _ => None,
+        };
+        let fallback;
+        let parent_theme: &Theme = match slot_theme {
+            Some(theme) => theme,
+            None if slot.is_none() => scope.theme(),
+            None => {
                 fallback = Theme::publication();
                 &fallback
-            };
-            let prepare_with = |base: &ScopedPlacementBase<'_, '_>| -> Result<crate::composition::PlacedContent, Error> {
-                placement
-                    .clone()
-                    .prepare(
-                        |reference| {
-                            let (owner, row, column) = reference.reservation_slot().ok_or_else(|| {
-                                Error::Data(
-                                    "an editable Canvas placement must borrow a reserved slot"
-                                        .into(),
-                                )
-                            })?;
-                            let owner = prefix.prefixed(owner);
-                            let target = crate::layout::RectRef::slot(row, column)
-                                .slot_owner(owner)?;
-                            context.report.rect(&target)
-                        },
-                        Some(parent_theme),
-                        Some(base as &dyn crate::elements::drawn::PlacementBase),
-                        &builds,
-                    )
-                    .map_err(|error| {
-                        error.with_prefix(&format!(
-                            "nested Canvas slot placement {index} at {prefix:?}"
-                        ))
-                    })
-            };
-            let guard = if placement.live_element_ref().is_some() {
-                Some(
-                    scope
-                        .root
-                        .operation
-                        .drawn_collector
-                        .lock()
-                        .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?,
-                )
-            } else {
-                None
-            };
-            let entries = guard.as_ref().map(|guard| guard.entries());
-            let fonts = if entries.is_some() {
-                Some(context.fonts.ok_or_else(|| {
-                    Error::Render("nested drawn-ref placement is missing retained fonts".into())
-                })?)
-            } else {
-                None
-            };
+            }
+        };
+        let guard = if placement.live_element_ref().is_some() {
+            Some(
+                scope
+                    .root
+                    .operation
+                    .drawn_collector
+                    .lock()
+                    .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?,
+            )
+        } else {
+            None
+        };
+        let entries = guard.as_ref().map(|guard| guard.entries());
+        let fonts = if entries.is_some() {
+            Some(context.fonts.ok_or_else(|| {
+                Error::Render("drawn-ref placement is missing retained fonts".into())
+            })?)
+        } else {
+            None
+        };
+        let placed_content = {
             let base = ScopedPlacementBase {
                 scope,
-                report: context.report,
+                report,
                 prefix: &prefix,
                 panels: context.panels,
                 projections,
                 entries,
                 fonts,
             };
-            let placed_content = prepare_with(&base)?;
-            if placed_content.is_empty() {
-                continue;
-            }
-            let owner = context
-                .report
-                .canonical_panel(&full_owner)?
-                .panel(row, column);
-            let role = if placed_content.is_frozen() {
-                PaintRole::FrozenPanel
-            } else {
-                PaintRole::ImagePanel
-            };
-            crate::data::source::reserve_source(&mut prepared, 1)?;
-            prepared.push(PreparedCanvasSlotPlacement {
-                owner,
-                role,
-                content: placed_content,
-            });
+            placement
+                .clone()
+                .prepare(
+                    |reference| {
+                        let full = reference.prefixed(&prefix);
+                        if let Some(panel) = full.panel_path() {
+                            let canonical = report.canonical_panel(panel)?;
+                            if let Some(frame) = frames.get(&canonical) {
+                                return Ok(*frame);
+                            }
+                        }
+                        report.rect(&full)
+                    },
+                    Some(parent_theme),
+                    Some(&base as &dyn crate::elements::drawn::PlacementBase),
+                    raw_origin,
+                    &scope.root.operation.legend_builds,
+                )
+                .map_err(|error| prefix_placement_error(error, scope, ordinal))?
+        };
+        let owner_index = grid_len
+            .checked_add(order)
+            .ok_or_else(|| Error::Render("Canvas free panel index overflowed".into()))?;
+        let owner = scope.owner_path(owner_index);
+        if placed_content.is_empty() {
+            return Ok(None);
         }
-        Ok(prepared)
+        frames.try_reserve(1).map_err(|error| {
+            Error::Render(format!("Canvas placement frame index: {error}").into())
+        })?;
+        frames.insert(owner.clone(), placed_content.frame);
+        Ok(Some(PreparedCanvasPlacement {
+            owner,
+            content: placed_content,
+        }))
     }
 
     pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
@@ -4969,7 +5621,7 @@ impl Canvas {
             &self.placements,
             &self.guide_text_layouts,
         )?;
-        if self.placements.slots().next().is_some() || self.placements.has_free_panels() {
+        if self.placements.slots().next().is_some() || self.placements.has_layout_free_panels() {
             let nodes = collect_canvas_nodes(self)?;
             self.validate_structure_local()?;
             let mut scale_plan = scale::CanvasScalePlan::prepare(&nodes)?;
@@ -5018,10 +5670,13 @@ impl Canvas {
             })?;
         }
         let mut fallback = None;
-        for placement in self.slot_placements.iter() {
-            let (owner, row, column) = placement.slot_borrow()?;
-            let (_, effective) = self.resolve_reserved_slot(owner, row, column)?;
-            let parent = match effective {
+        for (_, _, placement) in self.placements.free_placements() {
+            let theme = if let Some((owner, row, column)) = placement.editable_target_borrow()? {
+                self.resolve_reserved_slot(owner, row, column)?.1
+            } else {
+                self.get_theme().or(self.get_default_theme())
+            };
+            let parent = match theme {
                 Some(theme) => theme,
                 None => fallback.get_or_insert_with(Theme::publication),
             };
@@ -5038,6 +5693,15 @@ impl Canvas {
         &'src self,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
     ) -> Result<Root<'src>, Error> {
+        if self.placements.slots().next().is_none()
+            && !self.placements.has_layout_free_panels()
+            && self.placements.has_free_placements()
+            && self.root_size.exact_size().is_none()
+        {
+            return Err(Error::Data(
+                "a Canvas with only point or box placements requires an explicit size".into(),
+            ));
+        }
         let nodes = collect_canvas_nodes(self)?;
         let mut themes = Vec::new();
         let mut appearances = Vec::new();
@@ -7162,7 +7826,11 @@ impl Canvas {
             let child_scope = FitScope::new(&registered.scope.address, scope.ordinal);
             let cell = cells[index].expect("configured owner assignment");
             if let Some(order) = is_free {
-                for word in self.placements.free_owners()[order].rect.bits() {
+                for word in self.placements.free_owners()[order]
+                    .rect()
+                    .expect("registered free Plot layout rect")
+                    .bits()
+                {
                     round.observe_count(usize::try_from(word & 0xffff_ffff).unwrap_or(0))?;
                     round.observe_count(usize::try_from(word >> 32).unwrap_or(0))?;
                 }
@@ -7192,7 +7860,10 @@ impl Canvas {
             let row_flexible = if let Some(order) = is_free {
                 !y_upper_clamped
                     && !grid.free_y_upper_clamped()
-                    && self.placements.free_owners()[order].rect.is_fraction()
+                    && self.placements.free_owners()[order]
+                        .rect()
+                        .expect("registered free Plot layout rect")
+                        .is_fraction()
             } else {
                 let footprint = self.placements.footprint(index).expect("Plot owner");
                 !y_upper_clamped
@@ -7653,6 +8324,7 @@ impl Canvas {
         drop(all_cells);
         let content = OwnedCanvasPlan {
             level_id: root.level_id(),
+            content_box: outer,
             grid,
             axes,
             plots: panels,
@@ -7734,13 +8406,14 @@ impl Canvas {
         plan: &MeasuredOwnedPlan,
         width: f64,
         height: f64,
-        placement_context: &CapturedSlotPlacementContext<'_>,
+        placement_context: &CanvasPlacementContext<'_>,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<crate::layout::CapturedCanvasFreeNode>, Error> {
         use crate::decorations::apply;
         let scope = CanvasScope::root(prepared_root);
         let root_path = PanelPath::root();
+        let mut placements = CapturedCanvasPlacements::default();
         apply::root_surface(
             backend,
             PixelRect::new(0.0, width, 0.0, height),
@@ -7754,7 +8427,8 @@ impl Canvas {
             content,
             prepared_root,
             plan,
-            placement_context,
+            &mut placements,
+            PixelRect::new(0.0, width, 0.0, height),
             backend,
             picking,
         )?;
@@ -7773,12 +8447,18 @@ impl Canvas {
         }
         with_paint(backend, &root_path, PaintRole::RootProse, None, |backend| {
             plan.frame.root_text.draw_retained(backend)
-        })
+        })?;
+        prepare_deferred_canvas_placements(
+            prepared_root,
+            placement_context,
+            &mut placements,
+            backend,
+        )
     }
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "nested rendering carries the frozen plan, slot placement context, clip and picker"
+        reason = "nested rendering carries the frozen plan, deferred placements, clip and picker"
     )]
     fn render_nested_canvas(
         &self,
@@ -7786,7 +8466,7 @@ impl Canvas {
         nested: &NestedCanvasPlan,
         root: &Root<'_>,
         measured: &MeasuredOwnedPlan,
-        placement_context: &CapturedSlotPlacementContext<'_>,
+        placements: &mut CapturedCanvasPlacements,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
@@ -7810,7 +8490,8 @@ impl Canvas {
             &nested.content,
             root,
             measured,
-            placement_context,
+            placements,
+            nested.outer,
             &mut clipped,
             picking,
         )?;
@@ -7831,20 +8512,6 @@ impl Canvas {
             None,
             |backend| nested.frame.root_text.draw_retained(backend),
         )?;
-        if !self.slot_placements.is_empty() {
-            crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
-            let placements = self.prepare_captured_slot_placements(scope, placement_context)?;
-            crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
-            for placement in placements {
-                with_paint(
-                    &mut clipped,
-                    &placement.owner,
-                    placement.role,
-                    None,
-                    |backend| backend.draw_fixed_content(&placement.content),
-                )?;
-            }
-        }
         Ok(())
     }
 
@@ -7854,7 +8521,7 @@ impl Canvas {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "Canvas paint preserves frozen plans, slot placement context, clip and picking"
+        reason = "Canvas paint preserves frozen plans, deferred placements, clip and picking"
     )]
     fn render_canvas_body(
         &self,
@@ -7862,7 +8529,8 @@ impl Canvas {
         content: &OwnedCanvasPlan,
         prepared_root: &Root<'_>,
         measured: &MeasuredOwnedPlan,
-        placement_context: &CapturedSlotPlacementContext<'_>,
+        placements: &mut CapturedCanvasPlacements,
+        level_clip: PixelRect,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
@@ -7955,7 +8623,7 @@ impl Canvas {
                         nested,
                         prepared_root,
                         measured,
-                        placement_context,
+                        placements,
                         backend,
                         picking,
                     )?;
@@ -7990,7 +8658,7 @@ impl Canvas {
                 })?;
             }
         }
-        if self.placements.has_free_panels() {
+        if self.placements.has_free_items() {
             let mut free_plots = content
                 .plots
                 .iter()
@@ -8021,10 +8689,38 @@ impl Canvas {
                 .iter()
                 .filter(|(index, _)| *index >= grid_len)
                 .peekable();
+            let mut placement_ordinal = 0usize;
             for order in 0..self.placements.free_count() {
                 let index = grid_len + order;
                 let owner = scope.owner_path(index);
-                let free_box = content.grid.free_owners()[order];
+                if let Some(placement) = self.placements.free_owners()[order].placement() {
+                    let role = if placement.paints_frozen() {
+                        PaintRole::FrozenPanel
+                    } else {
+                        PaintRole::ImagePanel
+                    };
+                    let mut clipped = FreePanelBackend::new(backend, level_clip);
+                    let token = with_paint(&mut clipped, &owner, role, None, |backend| {
+                        backend.defer_fixed_content()
+                    })?;
+                    placements.defer(
+                        scope.level_id(),
+                        order,
+                        placement_ordinal,
+                        content.content_box,
+                        token,
+                    )?;
+                    placement_ordinal = placement_ordinal.checked_add(1).ok_or_else(|| {
+                        Error::Render("Canvas placement ordinal overflowed".into())
+                    })?;
+                    continue;
+                }
+                let Some(free_box) = content.grid.free_owners().get(order).copied().flatten()
+                else {
+                    return Err(Error::Render(
+                        "accepted Canvas free panel is missing its allocated box".into(),
+                    ));
+                };
                 let mut clipped = FreePanelBackend::new(backend, free_box);
                 if let Some(nested) = content.nested.get(index).and_then(Option::as_ref) {
                     let child_scope = scope.child_scope(index).ok_or_else(|| {
@@ -8035,7 +8731,7 @@ impl Canvas {
                         nested,
                         prepared_root,
                         measured,
-                        placement_context,
+                        placements,
                         &mut clipped,
                         picking,
                     )?;
@@ -8376,6 +9072,22 @@ impl Backend for FreePanelBackend<'_> {
         content: &crate::composition::PlacedContent,
     ) -> Result<(), Error> {
         self.inner.draw_fixed_content(content)
+    }
+
+    fn defer_fixed_content(&mut self) -> Result<usize, Error> {
+        self.inner.defer_fixed_content()
+    }
+
+    fn complete_fixed_content(
+        &mut self,
+        token: usize,
+        content: &crate::composition::PlacedContent,
+    ) -> Result<(), Error> {
+        self.inner.complete_fixed_content(token, content)
+    }
+
+    fn cancel_fixed_content(&mut self, token: usize) -> Result<(), Error> {
+        self.inner.cancel_fixed_content(token)
     }
 
     fn draw_fixed_content_math(

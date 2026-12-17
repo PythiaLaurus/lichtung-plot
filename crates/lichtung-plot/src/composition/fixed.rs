@@ -487,6 +487,10 @@ pub(crate) struct FixedPanel {
 }
 
 impl FixedPanel {
+    pub(crate) fn into_source(self) -> FixedSource {
+        self.source
+    }
+
     pub(crate) fn is_frozen(&self) -> bool {
         self.source.is_frozen()
     }
