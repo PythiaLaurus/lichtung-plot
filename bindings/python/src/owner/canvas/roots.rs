@@ -8,7 +8,7 @@ use super::{
     ElementRootKey, ElementRootSlot, ElementSnapshot, LayerSlot, PanelPath, PanelRoots,
     PyCanvasOwner, PyMemoryError, PyResult, PyRuntimeError, Python, RootCapture,
 };
-use crate::owner::rails;
+use crate::owner::components;
 use lichtung_plot::elements::{ElementAttachment, ElementQuery};
 
 #[derive(Default)]
@@ -99,13 +99,17 @@ impl PanelStore {
     pub(super) fn declaration<'a>(
         &'a self,
         reference: &ElementRef,
+        component: Option<usize>,
     ) -> impl Iterator<Item = &'a pyo3::Py<callbacks::CallbackHolder>> {
         use ElementRootSlot as Key;
         // Resolve only the keys this declaration can own. Scanning every
         // callback-bearing sibling here makes reading a whole plot quadratic.
         let slots = self.by_panel.get(reference.declaration().panel());
         let keys = match reference.layer_slot() {
-            None => [Some(Key::Direct), Some(Key::Projection), None, None],
+            None => match component {
+                Some(order) => [Some(Key::Component(order)), None, None, None],
+                None => [Some(Key::Direct), Some(Key::Projection), None, None],
+            },
             Some(LayerSlot::Primary) if reference.role() == ElementRole::Layer => {
                 Key::PRIMARY.map(Some)
             }
@@ -301,7 +305,7 @@ impl Changes {
         refs: &[ElementRef],
     ) -> PyResult<Self> {
         let mut changes = Self::default();
-        let mut components = rails::Changes::default();
+        let mut components = components::Changes::default();
         for reference in refs {
             if let Some(slot) = reference.layer_slot() {
                 if reference.role() == ElementRole::Layer {
@@ -311,7 +315,7 @@ impl Changes {
                 changes.direct(py, canvas, Some(store), reference, &[])?;
             }
         }
-        changes.rails(py, canvas, store, components)?;
+        changes.components(py, canvas, store, components)?;
         changes.suppliers(py, canvas, store, refs)?;
         Ok(changes)
     }
@@ -326,9 +330,9 @@ impl Changes {
     ) -> PyResult<Self> {
         let mut changes = Self::default();
         let Some(slot) = target.layer_slot() else {
-            let mut components = rails::Changes::default();
+            let mut components = components::Changes::default();
             if components.change(py, before, canvas, target, Some(&mut incoming))? {
-                changes.rails(py, canvas, store, components)?;
+                changes.components(py, canvas, store, components)?;
                 return Ok(changes);
             }
             let previous = (target.role() != ElementRole::Layer).then_some(store);
@@ -359,62 +363,71 @@ impl Changes {
         store: &PanelStore,
         first: Option<&ElementRef>,
     ) -> PyResult<Self> {
-        let components = rails::Changes::movement(before, canvas, first, |panel, order| {
-            let Some(index) = store
-                .by_panel
-                .get(panel)
-                .and_then(|slots| slots.get(&ElementRootSlot::Component(order)))
-            else {
-                return Ok(Vec::new());
-            };
-            callbacks::clone_live_roots(py, &store[*index].roots)
-        })?;
+        let components = components::Changes::movement(before, canvas, first)?;
         let mut changes = Self::default();
-        changes.rails(py, canvas, store, components)?;
+        changes.components(py, canvas, store, components)?;
         Ok(changes)
     }
 
-    /// Canvas stores sparse pins. A root removal shifts even untouched
-    /// rails; rekey the affected panel once, without borrowing projection,
-    /// primary or other component roots.
-    fn rails(
+    /// Content and projection pins have separate freeze lifetimes but
+    /// follow the same mixed component order, including non-local floats.
+    fn components(
         &mut self,
         py: Python<'_>,
         canvas: &Canvas,
         store: &PanelStore,
-        components: rails::Changes,
+        components: components::Changes,
     ) -> PyResult<()> {
+        use ElementRootSlot::{Component, ComponentProjection};
         for (panel, mut scope) in components.scopes {
-            let key = |order| ElementRootKey {
+            let key = |slot| ElementRootKey {
                 panel: panel.clone(),
-                slot: ElementRootSlot::Component(order),
+                slot,
             };
             scope.removed.sort_unstable();
             let compact = |order: usize| order - scope.removed.partition_point(|&i| i < order);
-            if let (Some(first), Some(slots)) = (scope.removed.first(), store.by_panel.get(&panel))
-            {
-                for (&slot, &index) in slots {
-                    let ElementRootSlot::Component(order) = slot else {
-                        continue;
-                    };
-                    if order < *first {
-                        continue;
+            if let Some(slots) = store.by_panel.get(&panel) {
+                // Every moved destination is also a source in the permutation,
+                // even if its own group of callbacks is empty.
+                for (from, to) in scope.moves {
+                    for slot in [Component, ComponentProjection] {
+                        if let Some(&index) = slots.get(&slot(from)) {
+                            self.retire.try_reserve(1).map_err(|e| memory(&e))?;
+                            self.retire.insert(key(slot(from)));
+                            self.set(
+                                canvas,
+                                key(slot(to)),
+                                callbacks::clone_live_roots(py, &store[index].roots)?,
+                            )?;
+                        }
                     }
-                    self.retire.try_reserve(1).map_err(|e| memory(&e))?;
-                    self.retire.insert(key(order));
-                    if !scope.writes.contains_key(&order)
-                        && scope.removed.binary_search(&order).is_err()
-                    {
-                        self.set(
-                            canvas,
-                            key(compact(order)),
-                            clone_roots(py, &store[index].roots)?,
-                        )?;
+                }
+                if let Some(&first) = scope.removed.first() {
+                    for (&slot, &index) in slots {
+                        let (order, destination) = match slot {
+                            Component(i) => (i, Component(compact(i))),
+                            ComponentProjection(i) => (i, ComponentProjection(compact(i))),
+                            _ => continue,
+                        };
+                        if order < first {
+                            continue;
+                        }
+                        self.retire.try_reserve(1).map_err(|e| memory(&e))?;
+                        self.retire.insert(key(slot));
+                        if !(matches!(slot, Component(_)) && scope.writes.contains_key(&order))
+                            && scope.removed.binary_search(&order).is_err()
+                        {
+                            self.set(
+                                canvas,
+                                key(destination),
+                                clone_roots(py, &store[index].roots)?,
+                            )?;
+                        }
                     }
                 }
             }
             for (order, pins) in scope.writes {
-                self.set(canvas, key(compact(order)), pins)?;
+                self.set(canvas, key(Component(compact(order))), pins)?;
             }
         }
         Ok(())

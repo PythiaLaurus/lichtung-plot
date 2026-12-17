@@ -12,8 +12,9 @@ use pyo3::types::{PyList, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{
-    native_snapshot, policy, rails, CallbackSlot, ComponentRoots, NativePlot, PlacementRoots,
-    PlotRoots, RootCapture,
+    components::{self, Owner as _},
+    native_snapshot, policy, CallbackSlot, ComponentRoots, NativePlot, PlacementRoots, PlotRoots,
+    RootCapture,
 };
 use crate::callbacks::{self, CallbackRoots};
 use crate::input::{
@@ -829,7 +830,7 @@ impl PyPlotOwner {
         slf: &Bound<'_, Self>,
         expected: &Arc<NativePlot>,
         incoming: Arc<NativePlot>,
-        mut changes: rails::Changes,
+        mut changes: components::Changes,
         removed: &[core::elements::ElementRef],
     ) -> PyResult<()> {
         let mut layers: HashMap<core::layout::PanelPath, Vec<usize>> = HashMap::new();
@@ -858,7 +859,7 @@ impl PyPlotOwner {
             if !layers.is_empty() {
                 owner.roots.prepare_lookup()?;
             }
-            let mut retired = changes.apply_plot(&mut owner.roots)?;
+            let mut retired = changes.apply_plot(slf.py(), &mut owner.roots)?;
             if removed
                 .iter()
                 .any(|r| r.role() == core::elements::ElementRole::Layer && r.panel().is_root())
@@ -2485,10 +2486,12 @@ owner_api! {
     ) -> PyResult<values::object_model::PyElementProperties> {
         let native = native_snapshot(self.native.as_ref())?;
         let props = all_families!(call_configs, native.as_ref(), config => config.native.element_properties(&reference.native)).map_err(crate::native_error)?;
-        let declaration = reference.native.declaration();
-        let sources = self.roots.roots_at(declaration.panel())?.into_iter()
-            .flat_map(|scope| scope.declaration_groups(&reference.native)).flatten();
-        let kept = callbacks::ElementCallbacks::properties(py, sources, &props)?;
+        let kept = callbacks::ElementCallbacks::properties(py, &props, || {
+            let component = native.component_order(&reference.native)?;
+            let declaration = reference.native.declaration();
+            Ok(self.roots.roots_at(declaration.panel())?.into_iter()
+                .flat_map(move |scope| scope.declaration_groups(&reference.native, component)).flatten())
+        })?;
         Ok(values::object_model::PyElementProperties::from_parts(
             props, kept,
         ))
@@ -2496,29 +2499,11 @@ owner_api! {
 
     fn read_element(&self, py: Python<'_>, reference: &values::data::access::PyElementRef) -> PyResult<Py<PyAny>> {
         let native = native_snapshot(self.native.as_ref())?;
-        let snap = all_families!(call_configs, native.as_ref(), config => config.native.read_element(&reference.native)).map_err(crate::native_error)?;
-        let snap = match snap {
-            core::elements::ElementSnapshot::Element(element) if reference.native.layer_slot().is_none() => {
-                let attachment = all_families!(
-                    call_configs,
-                    native.as_ref(),
-                    config => config.native.element_info(&reference.native)
-                )
-                .map_err(crate::native_error)?
-                .attachment();
-                if attachment == core::elements::ElementAttachment::Component {
-                    let selected = PyElement::local_snapshot(py, element)?;
-                    return Ok(Py::new(py, selected)?.into_any());
-                }
-                core::elements::ElementSnapshot::Element(element)
-            }
-            snap => snap,
-        };
-        let declaration = reference.native.declaration();
-        let panel = declaration.panel();
-        let roots = self.roots.roots_at(panel)?.into_iter()
-            .flat_map(|scope| scope.declaration_groups(&reference.native)).flatten();
-        values::object_model::snapshot_to_py_with_roots(py, snap, roots)
+        native.read_declaration(py, &reference.native, |component| {
+            let declaration = reference.native.declaration();
+            Ok(self.roots.roots_at(declaration.panel())?.into_iter()
+                .flat_map(move |scope| scope.declaration_groups(&reference.native, component)).flatten())
+        })
     }
 
     fn edit_elements_dict(
@@ -2655,7 +2640,7 @@ owner_api! {
         }
         let incoming = Arc::new(all_families!(replace_all, expected.as_ref().clone())?);
         if slot_kind.is_none() {
-            let mut changes = rails::Changes::default();
+            let mut changes = components::Changes::default();
             changes.change(py, expected.as_ref(), incoming.as_ref(), &target, Some(&mut roots))?;
             return Self::commit_structure(slf, &expected, incoming, changes, &[]);
         }
@@ -2745,12 +2730,7 @@ owner_api! {
             config.native = config.native.move_elements(refs, order).map_err(crate::native_error)?;
             config
         }));
-        let changes = {
-            let owner = slf.try_borrow()?;
-            owner.check_structure_version(&expected)?;
-            rails::Changes::movement(expected.as_ref(), incoming.as_ref(), first.as_ref(),
-                |panel, order| owner.roots.rail_pins(slf.py(), panel, order))?
-        };
+        let changes = components::Changes::movement(expected.as_ref(), incoming.as_ref(), first.as_ref())?;
         Self::commit_structure(slf, &expected, incoming, changes, &[])
     }
 
@@ -2763,7 +2743,7 @@ owner_api! {
             config.native = config.native.remove_elements(refs.iter().cloned()).map_err(crate::native_error)?;
             config
         }));
-        let mut changes = rails::Changes::default();
+        let mut changes = components::Changes::default();
         for reference in &refs {
             if reference.layer_slot().is_none() {
                 changes.change(slf.py(), expected.as_ref(), incoming.as_ref(), reference, None)?;
@@ -2802,14 +2782,11 @@ owner_api! {
     }
 
     fn data(&self, value: &Bound<'_, PyAny>) -> PyResult<values::data::access::PyDataValue> {
-        use core::{data::DataSelector, elements::LayerSlot};
         let selector = values::data::access::selector(value)?;
         let native = native_snapshot(self.native.as_ref())?;
-        let snapshot = all_families!(call_configs, native.as_ref(), config => match &selector {
-            DataSelector::Reference(reference) => config.native.read_element(reference.owner().expect("actual bound role owner")),
-            _ => config.native.element_ref(LayerSlot::Primary).and_then(|reference| config.native.read_element(&reference)),
-        }).map_err(crate::native_error)?;
-        values::data::access::PyLayer::snapshot(snapshot)?.read(selector)
+        all_families!(call_configs, native.as_ref(), config => config.native.data(selector))
+            .map(|native| values::data::access::PyDataValue { native })
+            .map_err(crate::native_error)
     }
     fn get_significance<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py,PyTuple>>> {
         let native = native_snapshot(self.native.as_ref())?;

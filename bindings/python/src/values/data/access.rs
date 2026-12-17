@@ -7,7 +7,7 @@ use lichtung_plot::{
         MemberAddress, NamedNumericValues, SourceMember, SourceMembers, SourceMembersEntry,
         VariableValues,
     },
-    elements::{ElementRef, ElementSnapshot, Layer, LayerSlot},
+    elements::{ElementRef, Layer, LayerSlot},
     layout::{FacetCell, MarginalRegion, PanelPath, PanelSlot},
 };
 use pyo3::{
@@ -706,20 +706,7 @@ impl PyLayer {
         }
     }
 
-    pub(crate) fn snapshot(snapshot: ElementSnapshot) -> PyResult<Self> {
-        match snapshot {
-            ElementSnapshot::Layer(native) => Ok(Self {
-                native: Some(native),
-                roots: Vec::new(),
-                inputs: crate::input::InputRoots::default(),
-            }),
-            _ => Err(PyTypeError::new_err(
-                "unsupported native declaration snapshot",
-            )),
-        }
-    }
-
-    pub(crate) fn read(&self, selector: DataSelector) -> PyResult<PyDataValue> {
+    fn read(&self, selector: DataSelector) -> PyResult<PyDataValue> {
         self.native
             .as_ref()
             .ok_or_else(Self::cleared)?
@@ -1099,7 +1086,7 @@ impl PyLayer {
     ) -> PyResult<crate::values::object_model::PyElementProperties> {
         let native = self.native.as_ref().ok_or_else(Self::cleared)?;
         let props = native.properties();
-        let kept = crate::callbacks::ElementCallbacks::properties(py, &self.roots, &props)?;
+        let kept = crate::callbacks::ElementCallbacks::properties(py, &props, || Ok(&self.roots))?;
         Ok(crate::values::object_model::PyElementProperties::from_parts(props, kept))
     }
 

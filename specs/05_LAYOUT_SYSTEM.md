@@ -4568,14 +4568,18 @@ expiry, re-entrancy snapshot isolation and original Python exception identity;
 Plot rail Python bindings mirror the independent and borrowed axis rails above
 and add no recipes.
 
-For Python structural edits, retain Element layout callbacks at the actual
-Plot occurrence and rail position, including insets and repeated Canvas
-mounts. Move the callback groups with their declarations and compact them
-with the native component list on removal. A subtree edit retains exactly
-the surviving and inserted layouts, including repeated uses of one holder.
-A selected view or detached Element keeps its own layouts through readback
-and reattachment. Rail edits do not retire another component's callbacks,
-primary marks or projection suppliers.
+For Python structural edits, retain Element callbacks by actual Plot
+occurrence and mixed `get_components()` position, including insets and
+repeated Canvas mounts. Rails and local floating Elements move in their
+own sibling lists. Move all callback groups with the attachment; keep
+the placement's content and projection lifetimes distinct. Removing
+either kind compacts both kinds' positions. A subtree edit retains
+exactly the surviving and inserted layouts, including repeated uses of
+one holder. A selected view, `get_placement()` or detached Element keeps
+its own callbacks through readback and reattachment. Lookup uses the
+owning component's position, never a child ordinal or a direct Canvas
+panel. Edits do not retire another component's callbacks, primary marks,
+added layers or projection suppliers.
 
 `move_elements` and `remove_elements` snapshot the Plot or Canvas version
 before iterating Python targets or converting the order. A reentrant edit
