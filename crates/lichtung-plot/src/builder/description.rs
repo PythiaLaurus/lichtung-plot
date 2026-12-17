@@ -2358,10 +2358,7 @@ impl PlotDescription {
         Ok(slot)
     }
 
-    pub(crate) fn push_panel_annotation(
-        &mut self,
-        annotation: crate::elements::PlotTextAnnotation,
-    ) {
+    pub(crate) fn push_panel_annotation(&mut self, annotation: PlotTextAnnotation) {
         let mut layer =
             crate::elements::AuthoredLayer::new(vec![crate::elements::Element::panel_annotation(
                 annotation,
