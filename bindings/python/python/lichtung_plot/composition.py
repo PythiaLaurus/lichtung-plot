@@ -80,10 +80,10 @@ def compose(
     single_options = (slot, box, at, fit, position, anchor, width, height,
                       boundary, projection_from, x_axis, y_axis, image_rendering)
     items: _Sequence[Placement]
-    if isinstance(asset, Placement):
+    if type(asset) is Placement:
         items = (asset,)
     elif isinstance(asset, _Sequence) and not isinstance(asset, (str, bytes)):
-        if not all(isinstance(item, Placement) for item in asset):
+        if not all(type(item) is Placement for item in asset):
             raise TypeError("composition items must be Placement values")
         items = asset
     else:

@@ -974,7 +974,7 @@ class Plot(_Handle):
             anchor, width, height, fit, position, projection_from, x_axis, y_axis,
             image_rendering, boundary,
         )
-        if isinstance(item, Placement):
+        if type(item) is Placement:
             if (side is not None or gap is not None or at is not None or box is not None
                     or any(value is not None for value in placement_options)):
                 raise TypeError(
@@ -4261,7 +4261,7 @@ class Canvas:
         or guides.LegendEntry / guides.LegendSymbol for one authored key or
         symbol. A bare string names a local image when used as item content.
         """
-        if isinstance(row, Placement):
+        if type(row) is Placement:
             if (column is not None or plot is not None
                     or any(_is_set(value) for value in (
                         title, body, rect, at, box, width, height, fit, position,
@@ -4487,7 +4487,7 @@ class Canvas:
         /,
     ) -> Canvas:
         """Replace one free panel's content or complete placement, preserving path and name."""
-        if isinstance(item, Placement):
+        if type(item) is Placement:
             self._owner.replace_free_panel_placement(path, item)
         elif isinstance(item, Plot):
             self._owner.replace_free_panel_plot(path, item._owner)
