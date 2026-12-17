@@ -10,6 +10,7 @@ mod assets;
 mod axes;
 mod canvases;
 mod composites;
+mod facet_series;
 mod foundations;
 mod free_panels;
 mod guides;

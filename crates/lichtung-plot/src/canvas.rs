@@ -44,6 +44,8 @@ mod alignment;
 pub(crate) mod axis;
 mod data_access;
 pub(crate) mod element_panel;
+mod faceted;
+pub use faceted::{FacetLayout, FacetPlotSource, Faceted};
 pub(crate) mod guide_panel;
 mod placement;
 pub(crate) mod plot_rail;
@@ -56,6 +58,27 @@ pub use placement::{FreePanelReplacement, IntoFreePanelReplacement};
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
 mod ranges;
+
+pub(crate) fn range_context(
+    panels: &[crate::orchestrator::registration::PlotRegistrationBuild<'_>],
+    members: &[PlotOccurrenceId],
+    axis: &AxisRef,
+    error: Error,
+) -> Error {
+    if !members
+        .iter()
+        .any(|id| panels[id.slot].scope.numeric_owner.original_facet.is_some())
+    {
+        return error;
+    }
+    let mut label = format!("shared {axis:?}");
+    for id in members {
+        use std::fmt::Write;
+        let _ = write!(label, " {:?}", panels[id.slot].scope.panel_path());
+    }
+    error.with_prefix(&label)
+}
+
 pub(crate) mod recipe;
 mod report;
 mod scale;
@@ -5584,27 +5607,22 @@ impl Canvas {
                 None,
                 None,
             )?;
-            let origin = self.placements.owner_origin(index);
-            scope.numeric_owner.canvas = origin.grid_cell();
-            scope.numeric_owner.free_panel = origin.free_panel();
-            scope.numeric_owner.canvas_occurrence = Some(level);
-            scope.axis_numeric_owner.canvas = scope.numeric_owner.canvas;
-            scope.axis_numeric_owner.free_panel = scope.numeric_owner.free_panel;
-            scope.axis_numeric_owner.canvas_occurrence = Some(level);
+            let cell = self.placements.facet_cell(index);
+            for owner in [&mut scope.numeric_owner, &mut scope.axis_numeric_owner] {
+                if let Some(cell) = cell {
+                    owner.original_facet = Some(cell.try_copy()?);
+                } else {
+                    let origin = self.placements.owner_origin(index);
+                    owner.canvas = origin.grid_cell();
+                    owner.free_panel = origin.free_panel();
+                }
+                owner.canvas_occurrence = Some(level);
+            }
             if plot.kind() == PlotKind::Matrix {
                 slots.push(None);
                 continue;
             }
-            let local_panel = if let Some((row, column)) = scope.numeric_owner.canvas {
-                crate::layout::PanelPath::root().panel(row, column)
-            } else {
-                let decl_id = scope
-                    .numeric_owner
-                    .free_panel
-                    .expect("configured Canvas panel origin");
-                crate::layout::PanelPath::root().free_panel(decl_id)
-            };
-            let declaring_panel = prefix_path.prefixed(&local_panel);
+            let declaring_panel = self.placements.owner_path_prefixed(prefix_path, index);
             let placement = self
                 .placements
                 .plot_identity(index)

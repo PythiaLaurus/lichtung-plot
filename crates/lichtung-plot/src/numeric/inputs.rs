@@ -10,6 +10,7 @@ use crate::orchestrator::registration::PlotRegistration;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CanvasOwnerTopology {
     Grid([usize; 6]),
+    Facet(crate::layout::FacetCell, [usize; 6]),
     Free(usize, [u64; 5]),
 }
 
@@ -34,6 +35,13 @@ impl NumericInputs {
         canvas: Option<&crate::Canvas>,
     ) -> Option<CanvasOwnerTopology> {
         let canvas = canvas?;
+        if let Some(cell) = &registered.scope.numeric_owner.original_facet {
+            let slot = registered.scope.canvas_slot?;
+            return Some(CanvasOwnerTopology::Facet(
+                cell.clone(),
+                canvas.owner_topology(slot)?,
+            ));
+        }
         if let Some(cell) = registered.scope.numeric_owner.canvas {
             return canvas
                 .owner_topology_at(cell)

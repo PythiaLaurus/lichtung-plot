@@ -255,8 +255,11 @@ pub(crate) struct Scope {
 impl Scope {
     pub(crate) fn local_panel_path(&self) -> crate::layout::PanelPath {
         let mut panel = crate::layout::PanelPath::root();
-        if let Some(facet) = &self.numeric_owner.original_facet {
-            panel = panel.facet(facet.clone());
+        // Independent mounted plots own their declarations at their local root.
+        if self.canvas_slot.is_none() {
+            if let Some(facet) = &self.numeric_owner.original_facet {
+                panel = panel.facet(facet.clone());
+            }
         }
         panel
     }

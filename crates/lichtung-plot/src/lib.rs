@@ -141,7 +141,7 @@ pub type Drawing = Plot<kind::Drawing>;
 pub use builder::{InsetOptions, Plot};
 #[doc(hidden)]
 pub use canvas::PanelAtTarget;
-pub use canvas::{AlignmentBox, AlignmentEdges, AlignmentGroup, AlignmentOptions, Canvas};
+pub use canvas::{AlignmentBox, AlignmentEdges, AlignmentGroup, AlignmentOptions, Canvas, Faceted};
 #[doc(hidden)]
 pub use canvas::{FreePanelReplacement, IntoFreePanelReplacement};
 pub use elements::{Element, Layer};

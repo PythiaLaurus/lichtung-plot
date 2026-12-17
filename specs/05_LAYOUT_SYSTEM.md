@@ -37,10 +37,31 @@ key, even inside a nested side. `.facet(("N", "all"))` addresses a grid;
 one tuple. Literal `"all"` is neither a total nor a broadcast.
 
 The receiving declaration supplies fields and must resolve the exact address.
-Current row, column, wrap and grid declarations accept only one raw key per
+Row-partitioned row, column, wrap and grid declarations accept one raw key per
 side and require an observed cell. Prepared string levels serve row extraction
 and strips internally. Paths, selectors, overlay dispatch, significance,
 legend owners and formatter contexts use the original typed keys.
+
+`Plot::facet_series(panels, layout)` acquires a nonempty ordered series of
+independent scientific declarations, by move or by `layout::FacetPlotSource`
+snapshot. `layout::FacetLayout::{row,column,wrap}` take single keys; `grid`
+takes crossed cells, with each dimension ordered by first occurrence. Missing
+intersections have no owner. Duplicate cells and shape errors fail on acquisition,
+before scientific preparation, text measurement or numeric callbacks.
+
+The resulting `Faceted` is a scientific root and a mountable Canvas subtree.
+It uses Canvas grid allocation, but the occurrence step is always the original
+facet cell, never the physical grid coordinate. Mounts prefix the path and
+supply real ancestor identity and theme inheritance. `get_panel` snapshots
+the actual family as `Plot<kind::Any>`; `replace_panel` retires only that
+occurrence. Neither operation prepares the source or changes frozen output.
+
+`Fixed` requests both primary raw domains, `FreeX` only y, `FreeY` only x
+and `Free` neither. The normal Canvas Domain protocol checks participating
+axes during preparation, unions automatic bounds and honors a common explicit
+window. Conflicting explicit windows identify both owners and the axis.
+Local transformations, directions, tick formats and observations stay local.
+Failed preparation leaves the declarations available for editing and retry.
 
 Portable addresses use `facet="B"` for a simple single key,
 `facet={level={key=["N","all"]}}` for a single tuple and

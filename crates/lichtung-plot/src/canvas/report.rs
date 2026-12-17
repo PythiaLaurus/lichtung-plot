@@ -201,7 +201,7 @@ impl Canvas {
                 let Some(allocation) = plan.grid.owners[index] else {
                     continue;
                 };
-                let owner = prefix.clone().panel(row, column);
+                let owner = self.placements.owner_path_prefixed(&prefix, index);
                 let allocated = Rect::from_panel(allocation, root_height)?;
                 let mut node = match state {
                     GridCellState::Reserved | GridCellState::Vacant => {
