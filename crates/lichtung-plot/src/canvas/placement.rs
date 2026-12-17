@@ -807,6 +807,53 @@ impl Placements {
         Ok(placements)
     }
 
+    /// Move existing owners, including their instance IDs. Both anchor lookup
+    /// and scientific traversal require compact physical row-major slots.
+    pub(super) fn reorder_facets(
+        &mut self,
+        locate: impl Fn(usize, &mut Footprint),
+    ) -> crate::Result<()> {
+        use crate::data::source::{collect_source, sort_source_by};
+
+        let positions = Arc::make_mut(self.facets.as_mut().expect("facet root"));
+        let mut moves = collect_source(positions.authored.iter().enumerate().map(
+            |(ordinal, &old)| {
+                let mut footprint = self.owners[old].as_ref().expect("occupied facet").footprint;
+                locate(ordinal, &mut footprint);
+                Ok((footprint, old, ordinal))
+            },
+        ))?;
+        sort_source_by(&mut moves, |(a, ..), (b, ..)| {
+            (a.row, a.column).cmp(&(b.row, b.column))
+        })?;
+
+        let mut edits = std::collections::HashMap::new();
+        super::reserve_canvas_range_map(&mut edits, positions.edits.len(), "facet edits")?;
+        let cells = collect_source(
+            moves
+                .iter()
+                .map(|&(_, old, _)| Ok(Arc::clone(&positions.cells[old]))),
+        )?;
+        self.owners = collect_source(moves.into_iter().enumerate().map(
+            |(slot, (footprint, old, ordinal))| {
+                let mut owner = self.owners[old].take().expect("unique occupied facet");
+                owner.footprint = footprint;
+                positions.authored[ordinal] = slot;
+                *positions
+                    .slots
+                    .get_mut(&cells[slot].cell)
+                    .expect("original facet") = slot;
+                if let Some(edit) = positions.edits.remove(&old) {
+                    edits.insert(slot, edit);
+                }
+                Ok(Some(owner))
+            },
+        ))?;
+        positions.cells = cells;
+        positions.edits = edits;
+        Ok(())
+    }
+
     pub(super) fn replace_facet(
         &mut self,
         slot: usize,

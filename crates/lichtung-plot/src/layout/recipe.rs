@@ -183,21 +183,27 @@ const FACET_NESTED: &[grammar::Field] = &[grammar::custom("nested", true, |ctx| 
     items["minItems"] = 2.into();
     items
 })];
-const FACET_SINGLE: &[grammar::Field] = &[grammar::custom("level", true, facet_side_schema)];
+const FACET_SINGLE: &[grammar::Field] = &[grammar::mandatory::<FacetKey>("level")];
 const FACET_GRID: &[grammar::Field] = &[
-    grammar::custom("row", true, facet_side_schema),
-    grammar::custom("column", true, facet_side_schema),
+    grammar::mandatory::<FacetKey>("row"),
+    grammar::mandatory::<FacetKey>("column"),
 ];
 
-fn facet_side_schema(ctx: &mut Schema) -> serde_json::Value {
-    ctx.named("FacetKey", |ctx| {
+impl Codec for FacetKey {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::any_of([
             facet_raw_schema(ctx),
             grammar::record(ctx, FACET_RAW),
             grammar::record(ctx, FACET_TOTAL),
             grammar::record(ctx, FACET_NESTED),
         ])
-    })
+    }
+    fn encode(&self) -> Value {
+        encode_side(self)
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        facet_side(item)
+    }
 }
 
 fn facet_dimension(item: &Item) -> Result<FacetKey> {

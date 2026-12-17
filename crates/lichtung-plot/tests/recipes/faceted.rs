@@ -296,3 +296,86 @@ fn invalid_ownership_and_nonportable_children_cannot_silently_publish() -> Resul
     );
     Ok(())
 }
+
+#[test]
+fn sparse_display_orders_leave_recipe_roles_and_parent_notes_on_acquisition_keys() -> Result<()> {
+    let plot = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [1., 2.]));
+    let path = PanelPath::root().facet(("N", 1));
+    let source = Plot::facet_series(
+        [(("S", 2), &plot), (("N", 1), &plot), (("S", 3), &plot)],
+        FacetLayout::grid(),
+    )?
+    .size(1560, 810)
+    .text_annotation(
+        PlotTextAnnotation::new(DataAreaCorner::TopRight, "initial")?.facet(("N", 1)),
+    )?;
+    let layer = source.elements(ElementQuery::root().panel(path.clone()))?[1].clone();
+    let leaf = source.element_ref(ElementQuery::children(&layer))?;
+    let source = source.edit_elements([leaf.clone()], [ElementEdit::text("north")])?;
+    let names = |recipe: &Recipe| {
+        recipe
+            .bindings()
+            .iter()
+            .map(|b| (b.name().to_owned(), b.requirements()[0].role().to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let original = names(&source.get_recipe()?);
+    let reordered = source
+        .column_order([3, 2, 1])?
+        .row_order(["N", "S"])?
+        .column_order([1, 3, 2])?;
+    assert_eq!(
+        reordered.element_properties(&leaf)?.text()?,
+        Some(Text::new("north"))
+    );
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("sparse.toml");
+    let memory = reordered.recipe(&file)?;
+    for recipe in [memory, Recipe::read(&file)?] {
+        assert_eq!(names(&recipe), original);
+        let root = faceted(recipe.build_with(&inputs(&recipe, &[8., 11.])?)?);
+        assert_eq!(
+            root.get_panel(&path)?.data(DataRole::Y)?.numeric()?.get(1),
+            Some(Some(11.))
+        );
+        assert_eq!(
+            root.get_panel(&path)?.elements(ElementQuery::root())?.len(),
+            1
+        );
+        let report = root.layout_report()?;
+        assert_eq!(
+            report
+                .grid_cells()
+                .iter()
+                .map(|cell| (cell.row(), cell.column()))
+                .collect::<Vec<_>>(),
+            [(0, 0), (1, 1), (1, 2)]
+        );
+        assert!(root.get_panel(&PanelPath::root().facet(("N", 2))).is_err());
+        let again = dir.path().join("again.toml");
+        assert_eq!(names(&root.recipe(&again)?), original);
+        let toml = std::fs::read_to_string(again)?
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap();
+        assert_eq!(toml["faceted"]["row_order"][0].as_str(), Some("N"));
+        assert_eq!(toml["faceted"]["column_order"][1].as_integer(), Some(3));
+        let next = root.replace_panel(&path, &plot)?;
+        let layer = next.elements(ElementQuery::root().panel(path.clone()))?[1].clone();
+        let note = next.element_ref(ElementQuery::children(&layer))?;
+        assert_eq!(
+            next.element_properties(&note)?.text()?,
+            Some(Text::new("north"))
+        );
+    }
+    let mut doc = std::fs::read_to_string(&file)?
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    doc["faceted"]["column_order"][1] = toml_edit::value(1);
+    std::fs::write(&file, doc.to_string())?;
+    let err = Recipe::read(file).err().unwrap().to_string();
+    assert!(
+        err.contains("column_order") && err.contains("duplicate"),
+        "{err}"
+    );
+    Ok(())
+}

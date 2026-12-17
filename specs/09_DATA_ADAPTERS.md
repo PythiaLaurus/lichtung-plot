@@ -1382,6 +1382,14 @@ stores each occupied `facet` (the common `FacetCell` grammar) and its full
 cell. The native constructor checks shape and uniqueness, recovers each
 dimension's first-occurrence order and leaves missing intersections empty.
 
+Optional `row_order` and `column_order` arrays retain explicit display
+requests independently of `panels`. Each entry uses the same side grammar
+as a crossed cell: e.g. `{key=["N","all"]}` is a single tuple,
+`{nested=[{key="N"},{total=true}]}` is a nested side. The reader checks
+the exact permutations against the declarations before resolving inputs.
+Ordering never renumbers binding names, role paths or parent targets, even
+on recapture. See `05_LAYOUT_SYSTEM.md` for applicable sides and wrapping.
+
 Each Plot owns its input modes, theme slots and editable declarations.
 The path `faceted.panels[i].plot.input.xy.y`, for example, selects that
 occurrence's Y role. Unrelated sources are disambiguated by acquisition
