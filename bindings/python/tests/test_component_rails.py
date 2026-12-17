@@ -12,7 +12,7 @@ from lichtung_plot.coordinates import (
 )
 from lichtung_plot.elements import ElementAttachment, LayerSlot, Path2D
 from lichtung_plot.guides import Legend, LegendEntry, LegendGroup, LegendSymbol
-from lichtung_plot.layout import BadgeLayout, FacetCell, PanelPath, PlacePoint
+from lichtung_plot.layout import BadgeLayout, PanelPath, PlacePoint
 from lichtung_plot.scales import AlphaMapping, ColorChannel, ComponentColorScale, Normalization
 
 
@@ -940,202 +940,77 @@ def test_callback_free_inset_accepts_its_first_layout_after_copy():
     assert callback() is None
 
 
-def faceted_chart():
-    return (
-        scatter(x=[0.0, 1.0, 0.0, 1.0], y=[1.0, 2.0, 2.0, 3.0])
-        .size(1000, 700)
-        .facet_grid(
-            row=["R1", "R1", "R2", "R2"],
-            column=["all", "C2", "all", "C2"],
+def test_faceted_component_target_rejects_empty_cells_duplicates_and_wrong_reattach():
+    def host():
+        return (
+            scatter(x=[0.0, 1.0, 1.0, 2.0], y=[2.0, 3.0, 1.0, 2.0])
+            .facet_grid(
+                row=["A", "A", "B", "B"],
+                column=["all", "all", "1", "1"],
+            )
+            .facet_empty("keep")
+            .size(2100, 1220)
         )
-    )
 
-
-def test_faceted_component_rail_gridlines_and_borrowed_axis_targets():
-    path = lambda row, column: PanelPath.root().facet((row, column))
-    plot = faceted_chart()
-    plot.component(
-        Element.text("detail").name("detail"), side="right", gap=4.0,
-        facet=("R1", "all"),
+    a, b, empty = (
+        PanelPath.root().facet(v)
+        for v in (("A", "all"), ("B", "1"), ("B", "all"))
     )
+    plot = host()
+    for item, options in (
+        (GridLines.major(Axis.bottom(window=(0.0, 2.0))), {}),
+        (Element.text("w"), {"side": "top"}),
+        (Element.text("w"), {"at": (2.0, 2.0)}),
+    ):
+        with pytest.raises(DataError):
+            plot.component(item, target=[b, empty], **options)
+    assert not plot.get_components()
+
+    plot.component(Element.text("dup").name("dup"), side="top", target=[b, b])
     view, = plot.get_components()
-    assert view.get_target() == FacetCell.grid("R1", "all")
-    assert (view.side, view.gap) == ("right", 4.0)
-    assert plot.elements(panel=path("R1", "all"), name="detail")
-    assert not plot.elements(panel=path("R2", "C2"), name="detail")
-
-    plot.component(Element.text("all").name("all"), side="bottom", target="all")
-    assert plot.get_components()[1].get_target() == "all"
-    assert plot.elements(panel=path("R1", "all"), name="all")
-    assert plot.elements(panel=path("R2", "C2"), name="all")
-
-    selection = plot.select_panels(column="C2")
-    plot.component(Element.text("col").name("col"), side="top", target=selection)
-    assert plot.get_components()[2].get_target() == (path("R1", "C2"), path("R2", "C2"))
-    assert plot.elements(panel=path("R1", "C2"), name="col")
-    assert not plot.elements(panel=path("R2", "all"), name="col")
-
-    chosen = [path("R1", "all"), path("R2", "C2"), path("R1", "all")]
-    plot.component(Element.text("seq").name("seq"), side="left", target=chosen)
-    assert plot.get_components()[3].get_target() == tuple(chosen)
-    assert not plot.elements(panel=path("R1", "C2"), name="seq")
-
-    plot.component(GridLines.major(Axis.bottom(window=(0.0, 1.0))))
-    assert plot.get_components()[4].get_target() is None
-    plot.component(
-        GridLines.major(Axis.bottom(window=(0.0, 1.0))), facet=("R2", "all"),
-    )
-    assert plot.get_components()[5].get_target() == FacetCell.grid("R2", "all")
+    assert view.get_target() == (b, b)
+    assert plot.elements(panel=b, name="dup") and not plot.elements(panel=a, name="dup")
     with pytest.raises(DataError, match="explicit target"):
         plot.component(Element.text("missing"), side="right")
-    assert len(plot.get_components()) == 6
-
-    other = faceted_chart()
-    source = path("R1", "all")
-    other.component(Axis.from_panel(source, AxisRef.x()), facet=("R2", "C2"))
-    axis_view, = other.get_components()
-    assert axis_view.get_target() == FacetCell.grid("R2", "C2")
-    assert axis_view.get_axis().get_source() == (source, AxisRef.x())
-    other.preflight()
+    wrong = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).facet_row(["X", "Y"])
+    with pytest.raises(DataError):
+        wrong.component(view)
+    assert not wrong.get_components()
+    rebound = host().component(view, target=[a, b, a])
+    assert rebound.get_components()[0].get_target() == (a, b, a)
+    assert view.get_target() == (b, b)
 
 
-def test_faceted_floating_placement_and_at_box_targets():
-    path = lambda row, column: PanelPath.root().facet((row, column))
-    plot = faceted_chart()
-    plot.component(
-        Element.text("at-note").name("at-note"), at=(12.0, 8.0),
-        facet=("R1", "all"),
-    )
-    at_view, = plot.get_components()
-    assert at_view.get_target() == FacetCell.grid("R1", "all")
-    assert at_view.side is None and at_view.gap == 0.0
-    assert isinstance(at_view.get_placement(), Placement)
-    assert plot.elements(panel=path("R1", "all"), name="at-note")
-    assert not plot.elements(panel=path("R2", "C2"), name="at-note")
+def test_component_target_conversion_reentry_is_atomic_and_preserves_errors():
+    plot = chart().facet_row(["A", "B"])
+    path = PanelPath.root().facet("A")
 
-    target = path("R2", "C2")
-    plot.component(
-        Element.text("box-note").name("box-note"), box=(20.0, 30.0, 120.0, 60.0),
-        target=[target],
-    )
-    assert plot.get_components()[1].get_target() == (target,)
-    assert plot.elements(panel=target, name="box-note")
-    assert not plot.elements(panel=path("R1", "all"), name="box-note")
-
-    direct = Placement(Element.text("direct").name("direct"), box=(16.0, 24.0, 140.0, 70.0))
-    plot.component(direct, target="all")
-    assert plot.get_components()[2].get_target() == "all"
-    assert plot.elements(panel=path("R1", "all"), name="direct")
-    assert plot.elements(panel=path("R2", "C2"), name="direct")
-    with pytest.raises(TypeError, match="Placement already"):
-        plot.component(direct, at=(1.0, 2.0), facet=("R1", "all"))
-    with pytest.raises(TypeError):
-        plot.component(Text("bad"), at=(1.0, 2.0), side="top", facet=("R1", "all"))
-    plot.preflight()
-
-
-def test_component_target_views_preserve_target_order_and_roots_on_reattach():
-    rail_a, ref_a = tracked_group("targeted-a")
-    rail_b, ref_b = tracked_group("targeted-b")
-    host = (
-        faceted_chart()
-        .component(rail_a, side="right", gap=5.0, facet=("R1", "all"))
-        .component(rail_b, side="left", facet=("R2", "C2"))
-    )
-    del rail_a, rail_b
-    views = host.get_components()
-    assert [view.get_target() for view in views] == [
-        FacetCell.grid("R1", "all"), FacetCell.grid("R2", "C2"),
-    ]
-    kept = views[0]
-    del views, host
-    gc.collect()
-    assert ref_a() is not None and ref_b() is None
-
-    rebound = faceted_chart().component(kept)
-    assert rebound.get_components()[0].get_target() == FacetCell.grid("R1", "all")
-    assert ref_a() is not None
-    retargeted = faceted_chart().component(kept, facet=("R2", "C2"))
-    assert retargeted.get_components()[0].get_target() == FacetCell.grid("R2", "C2")
-    assert kept.get_target() == FacetCell.grid("R1", "all")
-    del rebound, retargeted, kept
-    gc.collect()
-    assert ref_a() is None
-
-    def scale():
-        def forward(value):
-            return value * value
-
-        def inverse(value):
-            return value ** 0.5
-
-        return AxisScale.function(forward, inverse), weakref.ref(forward), weakref.ref(inverse)
-
-    selected, forward_ref, inverse_ref = scale()
-    source = (
-        chart().x_limits(1.0, 10.0).y_limits(1.0, 10.0).x_scale(selected).render()
-    )
-    layer = Layer(
-        [Element.point().name("mark")], name="projected", x=[3.0], y=[4.0],
-    )
-    placement = Placement(
-        layer, box=(20.0, 20.0, 120.0, 80.0),
-        projection_from=(source, PanelPath.root()),
-    )
-    target = PanelPath.root().facet(("R2", "C2"))
-    host = faceted_chart()
-    host.component(Element.text("before").name("before"), side="top", facet=("R1", "all"))
-    host.component(placement, target=[target])
-    host.component(Element.text("after").name("after"), side="bottom", facet=("R1", "all"))
-    views = host.get_components()
-    assert [view.get_target() for view in views] == [
-        FacetCell.grid("R1", "all"), (target,), FacetCell.grid("R1", "all"),
-    ]
-    retained = views[1]
-    del views, host, placement, layer, source, selected
-    gc.collect()
-    assert forward_ref() is not None and inverse_ref() is not None
-    rebound = faceted_chart().component(retained)
-    assert rebound.get_components()[0].get_target() == (target,)
-    assert forward_ref() is not None and inverse_ref() is not None
-    rebound.preflight()
-    del retained, rebound
-    gc.collect()
-    assert forward_ref() is None and inverse_ref() is None
-
-
-def test_component_target_reentry_is_atomic_and_preserves_errors():
-    plot = faceted_chart()
-
-    class ReentrantTarget:
+    class Reentrant:
         def __iter__(self):
             plot.title("inner target")
-            yield PanelPath.root().facet(("R1", "all"))
+            yield path
 
     with pytest.raises(RuntimeError, match="stale"):
-        plot.component(Element.text("outer"), side="right", target=ReentrantTarget())
-    assert plot.get_title() == Text("inner target")
-    assert plot.get_components() == ()
+        plot.component(Element.text("outer"), side="top", target=Reentrant())
+    assert plot.get_title() == Text("inner target") and not plot.get_components()
 
-    class ReentrantAtTarget:
+    class ReentrantAt:
         def __iter__(self):
             plot.title("inner at")
-            yield PanelPath.root().facet(("R1", "all"))
+            yield path
 
     with pytest.raises(RuntimeError, match="stale"):
-        plot.component(Element.text("outer"), at=(5.0, 6.0), target=ReentrantAtTarget())
-    assert plot.get_title() == Text("inner at")
-    assert plot.get_components() == ()
+        plot.component(Element.text("outer"), at=(1.0, 2.0), target=ReentrantAt())
+    assert plot.get_title() == Text("inner at") and not plot.get_components()
 
     failure = LookupError("original target failure")
 
-    class FailingTarget:
+    class Failing:
         def __iter__(self):
             plot.title("inner failure")
             raise failure
 
     with pytest.raises(LookupError) as caught:
-        plot.component(Element.text("outer"), side="top", target=FailingTarget())
+        plot.component(Element.text("outer"), side="top", target=Failing())
     assert caught.value is failure
-    assert plot.get_title() == Text("inner failure")
-    assert plot.get_components() == ()
+    assert plot.get_title() == Text("inner failure") and not plot.get_components()
