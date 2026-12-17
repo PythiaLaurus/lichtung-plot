@@ -173,3 +173,21 @@ fn alpha_preserves_original_filtered_slots_coincident_points_paint_order_and_out
     )
     .unwrap();
 }
+
+#[test]
+fn reversed_auto_axis_preserves_the_outer_stroke_of_a_mapped_point() -> crate::Result<()> {
+    use crate::{layout::PanelPath, scales::SizeScale, NumericValues as N};
+
+    let frame = Plot::scatter(N::new("x", [0., 1., 2.]), N::new("y", [0.; 3]))
+        .size(600, 600)
+        .point_size(N::new("s", [1., 2., 3.]), SizeScale::area(2., 36.)?)
+        .point_size_legend(false)
+        .x_reversed(true)
+        .render_for_picking()?;
+    let path = PanelPath::root();
+    let (x, y) = frame.project_in(&path, (2., 0.))?.unwrap();
+    // One pixel beyond the fill is still inside the publication outline.
+    let hits = frame.hit_test((x - 37., y))?;
+    assert!(hits.iter().any(|hit| hit.panel() == &path));
+    Ok(())
+}

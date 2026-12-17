@@ -302,6 +302,32 @@ pub(crate) fn resolve_body_width_override(
     .body_width
 }
 
+/// The effective layer record also governs whether primary marks need ink clearance.
+pub(crate) fn primary_root_record(
+    source: &PlotDescription,
+    placement: &InstanceId,
+    panel: Option<&PanelPath>,
+) -> LocalEditRecord {
+    let mut rec = LocalEditRecord::default();
+    let map = &source.payload.element_overrides;
+    if !map.is_empty() {
+        for occurrence in std::iter::once(None).chain(panel.map(Some)) {
+            for instance in std::iter::once(placement)
+                .chain((placement != &source.identity).then_some(&source.identity))
+            {
+                if let Some(r) = map.get(&OverrideKey {
+                    instance: instance.clone(),
+                    occurrence: occurrence.cloned(),
+                    selection: None,
+                }) {
+                    rec.merge_from(r);
+                }
+            }
+        }
+    }
+    rec
+}
+
 /// Supplemental observations have local slots and never inherit primary IDs.
 pub(crate) fn aux_layer_override(
     source: &PlotDescription,
@@ -659,7 +685,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
 
     pub(crate) fn begin_primary_root_effects(&mut self) -> Result<()> {
         let rec = if self.has_overrides {
-            self.primary_root_record()
+            primary_root_record(
+                self.source,
+                &self.ctx.placement_id,
+                self.ctx.local_facet.as_ref(),
+            )
         } else {
             LocalEditRecord::default()
         };
@@ -863,46 +893,6 @@ impl<'a> PrimaryOverrideBackend<'a> {
         }
 
         Ok(())
-    }
-
-    fn primary_root_record(&self) -> LocalEditRecord {
-        let mut rec = LocalEditRecord::default();
-        let map = &self.source.payload.element_overrides;
-        if let Some(r) = map.get(&OverrideKey {
-            instance: self.ctx.placement_id.clone(),
-            occurrence: None,
-            selection: None,
-        }) {
-            rec.merge_from(r);
-        }
-        if self.ctx.placement_id != self.source.identity {
-            if let Some(r) = map.get(&OverrideKey {
-                instance: self.source.identity.clone(),
-                occurrence: None,
-                selection: None,
-            }) {
-                rec.merge_from(r);
-            }
-        }
-        if let Some(panel) = &self.ctx.local_facet {
-            if let Some(r) = map.get(&OverrideKey {
-                instance: self.ctx.placement_id.clone(),
-                occurrence: Some(panel.clone()),
-                selection: None,
-            }) {
-                rec.merge_from(r);
-            }
-            if self.ctx.placement_id != self.source.identity {
-                if let Some(r) = map.get(&OverrideKey {
-                    instance: self.source.identity.clone(),
-                    occurrence: Some(panel.clone()),
-                    selection: None,
-                }) {
-                    rec.merge_from(r);
-                }
-            }
-        }
-        rec
     }
 
     fn current_tag(&self) -> Option<&PrimaryMarkTag> {

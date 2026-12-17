@@ -35,6 +35,8 @@ mod tests;
 #[derive(Debug)]
 pub(crate) struct PreparedScatter {
     groups: Vec<ScatterGroup>,
+    // Scientific extrema remain independent of marker visibility.
+    ranges: [(f64, f64); 2],
 }
 
 #[derive(Debug)]
@@ -258,7 +260,7 @@ impl PreparedScatter {
         chart.validate_categorical_colors(
             groups.iter().filter_map(|group| group.label.as_deref()),
         )?;
-        Ok((Self { groups }, ranges))
+        Ok((Self { groups, ranges }, ranges))
     }
 
     fn resolved_colors(
@@ -899,6 +901,45 @@ impl PreparedScatter {
 }
 
 impl ScatterPayload {
+    /// Observe the winning paint before panel clipping. Vector markers retain
+    /// fractional radii, edited outlines and offsets absent from PointStyle.
+    fn record_points(
+        &self,
+        geometry: &mut crate::render::geometry::GeometrySnapshot,
+        clip: crate::layout::PixelRect,
+        root_height: f64,
+        measure_ink: bool,
+    ) -> Result<Option<crate::render::geometry::GeometryBox>, Error> {
+        use crate::render::geometry::GeometryBox;
+        let native = measure_ink && self.vector_override.is_none();
+        let mut ink: Option<GeometryBox> = None;
+        for (points, style) in &self.groups {
+            crate::render::geometry::scatter_bounds(points, style, |bounds| {
+                crate::operation::check()?;
+                if let Some(b) = bounds.filter(|_| native) {
+                    ink = Some(ink.map_or(b, |prev| prev.union(b)));
+                }
+                geometry.record(bounds, Some(clip))
+            })?;
+        }
+        let Some(vector) = self.vector_override.as_ref().filter(|_| measure_ink) else {
+            return Ok(ink);
+        };
+        let bounds = crate::elements::drawn::compute_clipped_ink_bounds(
+            &vector.ops,
+            &[],
+            root_height,
+            None,
+        )?;
+        Ok(bounds.map(|r| GeometryBox {
+            left: r.left(),
+            right: r.left() + r.width(),
+            bottom: root_height - r.top() - r.height(),
+            top: root_height - r.top(),
+            weight: 1.0,
+        }))
+    }
+
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
         with_clip(backend, self.clip, |backend| {
             crate::elements::primary_emit::with_mark_tag(
@@ -971,7 +1012,6 @@ pub(crate) fn measure_marks(
         || !effects_ov.is_empty()
         || fractional_fixed_size
         || has_overrides;
-    let capturing_picks = context.operation.pick_collector.is_some();
     let panel_path = context.registered.scope.local_panel_path();
     let facet_panel = context
         .registered
@@ -996,9 +1036,9 @@ pub(crate) fn measure_marks(
         facet_panel,
         &mut label_anchors,
     )?;
+    let dimensions = context.assignment.local.dimensions;
+    let (w, h) = dimensions.canvas_size().layout_dimensions()?;
     if let Some(labels) = LabelGroup::new(context.registered) {
-        let dimensions = context.assignment.local.dimensions;
-        let (w, h) = dimensions.canvas_size().layout_dimensions()?;
         let frame =
             crate::coordinates::space::FrameContext::from_projection(&layout.projection, w, h)
                 .with_secondary_temporal(Some(&context.registered.secondary_temporal));
@@ -1011,47 +1051,38 @@ pub(crate) fn measure_marks(
         )?;
     }
     if need_vector {
-        let (root_w, root_h) = context
-            .assignment
-            .local
-            .dimensions
-            .canvas_size()
-            .layout_dimensions()?;
         payload.vector_override = crate::orchestrator::elements_draw::build_scatter_vector_ops(
             &point_records,
-            (root_w, root_h),
+            (w, h),
             &layout.projection,
             &context.registered.appearance,
         )?;
     }
-    let _ = (capturing_picks, panel_path);
-    let point_style = chart.point_style(
-        theme,
-        (0, 0, 0),
-        theme.marks.get_points().get_radii().get_scatter(),
-    );
-    if let Some(ink) = point_ink(
-        &point_style,
-        prepared.groups.iter().flat_map(|group| {
-            group
-                .points
-                .iter()
-                .map(|point| (point.x, point.y, point.alpha))
-        }),
-    )? {
-        let raw_windows = context.registered.raw_windows();
-        payload.domain_expansions = crate::layout::interior::automatic_mark_ink_expansions(
-            ink.ranges,
-            &layout.projection,
-            ink.bounds,
-            [raw_windows[0].is_none(), raw_windows[1].is_none()],
-            context.fit_scope(),
-        )?;
-    }
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
     let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();
-    for (points, style) in &payload.groups {
-        geometry.scatter(points, style, clip)?;
+    let root =
+        crate::elements::primary_emit::primary_root_record(chart, &chart.identity, facet_panel);
+    let visible = chart.primary_present_spec()
+        && root.visible.unwrap_or_else(|| chart.primary_visible_spec())
+        && root.opacity != Some(0.0);
+    let axes = context
+        .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
+        .axes;
+    let windows = context.registered.raw_windows();
+    let automatic = [0, 1].map(|side| {
+        windows[side].is_none()
+            && axes[side].domain.provenance != crate::layout::RangeProvenance::Configured
+    });
+    if let Some(bounds) =
+        payload.record_points(&mut geometry, clip, h, visible && automatic.contains(&true))?
+    {
+        payload.domain_expansions = crate::layout::interior::automatic_absolute_ink_expansions(
+            prepared.ranges,
+            &layout.projection,
+            bounds,
+            automatic,
+            context.fit_scope(),
+        )?;
     }
     for label in &payload.labels.visible {
         label.record(&mut geometry, clip)?;

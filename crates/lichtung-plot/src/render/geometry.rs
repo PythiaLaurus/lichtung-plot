@@ -911,7 +911,7 @@ fn physical_alignment(anchor: TextAnchor) -> PhysicalTextAlignment {
     }
 }
 
-fn scatter_bounds(
+pub(crate) fn scatter_bounds(
     points: &[Point2D],
     style: &PointStyle,
 
