@@ -78,8 +78,8 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
 _WIDE_OPTIONS = ("by_row_position", "by_column_name", "numeric_only")
 _UNSUPPORTED_OPTIONS: dict[str, tuple[str, ...]] = {
     "heatmap": ("grid",),
-    "histogram": ("geometry", "kde_data", "rug_data"),
-    "raincloud": ("geometry", "density_data", "point_data"),
+    "histogram": ("kde_data", "rug_data"),
+    "raincloud": ("density_data", "point_data"),
 }
 
 
@@ -97,7 +97,7 @@ def _read_field(panel: "PanelData", kind: _Kind, alias: str) -> object:
 
 def prepare(
     draw: object, draw_options: object | None,
-) -> tuple[_Callback, _Fields] | None:
+) -> tuple[_Callback, _Fields] | Plot | None:
     from . import _owners
 
     name = next((key for key in (*_FIELDS, "matrix", "marginal")
@@ -121,6 +121,10 @@ def prepare(
         raise _fail(name, f"expected a mapping or None, got {type(draw_options).__name__}")
     if "data" in options:
         raise _fail(name, "'data' is not accepted; each panel supplies its own projected fields")
+    if name in ("histogram", "raincloud") and options.get("geometry") is not None:
+        # These complete inputs already own distinct component domains. Use
+        # the ordinary constructor for exclusivity, labels and validation.
+        return construct(**options).default_theme(None)
     for key in _WIDE_OPTIONS:
         if key in options and options[key]:
             raise _fail(

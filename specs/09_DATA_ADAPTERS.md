@@ -646,6 +646,10 @@ edits to the original `Plot` do not alter mounted snapshots. `draw_options`
 with a `Plot` is rejected like for `PanelDraw`. Deleting a live overlay layer
 or replacing a subtotal releases only the callback roots no longer referenced.
 Full capture records `draw.plot` and rebuilt maps retain later edits.
+Supplying a complete Histogram or Raincloud `geometry` to a constructor
+also produces an independent drawing. Its bins, density and points retain
+their own membership rather than being indexed by the parent row slots.
+Like other constructor draws it inherits the actual parent theme.
 
 Python `data.PanelDraw.recipe(recipe, bind={"data": data.PanelRole.DATA})`
 snapshots a Full Plot. Resolve the effective binding chain against the

@@ -4993,6 +4993,8 @@ def _draw_parts(
             raise TypeError("draw_options requires a direct native constructor")
         return draw, (), "plot"
     prepared = _prepare_panel_options(draw, options)
+    if isinstance(prepared, Plot):
+        return prepared, (), "plot"
     if prepared is not None:
         return prepared[0], prepared[1], "constructor"
     return cast(Callable[[PanelData], Plot], draw), (), "function"
