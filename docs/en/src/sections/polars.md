@@ -131,7 +131,11 @@ Plot. With one compatible resolved core, native types from this adapter and the
 ndarray adapter are identical; neither adapter depends on the other. Binding
 failures use `AdapterError`; output keeps native `Error`/`Result`, with lossless
 conversion for a combined `?` workflow. No public conversion-function catalog or
-adapter result alias is required.
+adapter result alias is required. `PlotAdapter::inset` and
+`PlotAdapter::inset_with(child, rect, InsetOptions)` snapshot owned or borrowed
+exact-family children while retaining the parent's family, DataFrame lookup and
+binding metadata; core `InsetOptions` is re-exported at the adapter root and
+`coordinates::AxisWindow2D` supplies typed source windows.
 
 Run `cargo run --locked --offline -p lichtung-plot-polars --example grouped_observations`.
 No output argument is required; one optional directory redirects the SVGs and is
