@@ -48,7 +48,9 @@ Plot 以释放该上下文，再于发布前释放数据框，复用冻结的输
 
 25 个图族均支持直接／源绑定、显式区间、独立的柱图样本／估计模式和平铺预供几何。
 独立 `PointLayerAdapter` 和 `BarPointLayerAdapter` 使用自己的源与数量，拟合线／区间
-不会继承观测层的标签、着色或分面。
+不会继承观测层的标签、着色或分面；它们提供 `.facet(cell)`／`.target(target)` 整层路由、
+`.split(field)` 或 `.split_grid(row, column)` 从点层自己的源或直接值分配原始键，
+以及 `get_target()`／`get_split()` 读回，在本地检查长度并保留字段与来源身份。
 
 Histogram 的 `geometry(lower, upper, height, stat)` 只要求给定箱。
 使用 `geometry_from_data(source, lower, upper, height, stat)` 绑定箱表；

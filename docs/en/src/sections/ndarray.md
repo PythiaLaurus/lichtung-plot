@@ -90,6 +90,10 @@ broadcast; other inputs agree on result count independently of observation count
 Reusable root functions return native annotation collections. No tests or p-value
 adjustments are calculated. Independent `PointLayerAdapter` and
 `BarPointLayerAdapter` likewise bind only their own source and record count.
+They add `.facet(cell)` / `.target(target)` for a whole-layer destination,
+`.split(field)` or `.split_grid(row, column)` for per-point original keys from
+that layer's own source or direct values, and `get_target()` / `get_split()`
+readback; adapters validate their own lengths and preserve field/source identity.
 Authored vector/raster declarations use `elements::LayerAdapter` and
 `elements::pixel_data_components` (`[height, width]` row-major grids), while
 `PlotAdapter` binds channel inputs via `point_size`, `line_width`,
