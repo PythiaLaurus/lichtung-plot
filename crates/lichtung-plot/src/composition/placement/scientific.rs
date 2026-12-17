@@ -137,15 +137,17 @@ impl Placement {
         let panel = std::sync::Arc::make_mut(panel);
         let component = panel.host.component_birth().is_some();
         let result = edit(&mut panel.host)?;
-        // Bindings, sibling positions, row delegates and channel ownership
-        // are derived from this installation. Never reuse the old clone's caches.
         if component {
             if panel.host.added_layers_spec().is_empty() {
                 // The Plot transaction drops this placement by its original
                 // birth when it compacts the complete component list.
                 return Ok(result);
             }
-            panel.host.set_placement_mount(true)?;
+            // Whole-root replacement installs a fresh direct declaration.
+            // In-place edits already retained the component address.
+            if panel.host.component_birth().is_none() {
+                panel.host.set_placement_mount(true)?;
+            }
         }
         let Some(entry) = panel.host.added_layers_spec().first() else {
             // Removing the declaration releases its scientific dependencies.

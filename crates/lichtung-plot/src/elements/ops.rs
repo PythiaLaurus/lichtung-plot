@@ -1569,8 +1569,8 @@ pub(crate) fn resolve_ref(
                             return Err(stale_ref_error(reference));
                         }
                         let mut path = Vec::new();
-                        if let Some(super::PanelRoot::Component(root)) = &desc.panel_root {
-                            path = root.index.layer_path(layer, reference)?;
+                        if let Some(root) = &desc.panel_root {
+                            path = root.readback().index.layer_path(layer, reference)?;
                         } else {
                             find_element_path_by_id(
                                 &layer.elements,
@@ -1995,7 +1995,7 @@ fn overlay_element_direct_fields(rec: &mut LocalEditRecord, el: &Element) {
 
 fn authored_element_record(
     layer: &AuthoredLayer,
-    component: Option<&super::reference::ComponentRoot>,
+    cache: Option<&super::reference::PanelReadback>,
     el: &Element,
     override_rec: Option<&LocalEditRecord>,
 ) -> LocalEditRecord {
@@ -2004,7 +2004,7 @@ fn authored_element_record(
     match &el.kind {
         ElementKind::Point { .. } => {
             let unique = || is_unique_authored_point_owner(layer, el);
-            if component.map_or_else(unique, |c| *c.unique_point.get_or_init(unique)) {
+            if cache.map_or_else(unique, |c| *c.unique_point.get_or_init(unique)) {
                 rec.point_color = layer.point_color.clone().or_else(|| match &el.fill {
                     StyleOverride::Set(Paint::Solid(c)) => Some(ColorChannel::Fixed(*c)),
                     _ => None,
@@ -2035,7 +2035,7 @@ fn authored_element_record(
         }
         ElementKind::Line { .. } => {
             let unique = || is_unique_authored_line_owner(layer, el);
-            if component.map_or_else(unique, |c| *c.unique_line.get_or_init(unique)) {
+            if cache.map_or_else(unique, |c| *c.unique_line.get_or_init(unique)) {
                 if let Some((vals, sc)) = &layer.line_width {
                     rec.line_width = None;
                     rec.line_width_mapped = Some((vals.clone(), sc.clone()));
@@ -2066,15 +2066,12 @@ fn authored_element_properties(
     override_rec: Option<&LocalEditRecord>,
 ) -> ElementProperties {
     let role = el.role();
-    let component = match &desc.panel_root {
-        Some(super::PanelRoot::Component(root)) => Some(root.as_ref()),
-        _ => None,
-    };
+    let cache = desc.panel_root.as_ref().map(super::PanelRoot::readback);
     ElementProperties {
         label: format!("element role '{}'", role.as_str()),
         supported: authored_fields(el),
         ambiguous: HashMap::new(),
-        record: authored_element_record(layer, component, el, override_rec),
+        record: authored_element_record(layer, cache, el, override_rec),
     }
 }
 
@@ -4162,7 +4159,7 @@ pub(crate) fn read_element(
             let rec = primary_child_record(desc, role, side, instance);
             let (mut el, authored_layer, dependency_error) =
                 match build_closed_primary_child(desc, role, side) {
-                    Ok((el, layer)) => (el, Some(layer), None),
+                    Ok((el, layer)) => (el, Some(Arc::new(layer)), None),
                     Err(dep_msg) => {
                         let placeholder = match role {
                             ElementRole::Line
@@ -4255,7 +4252,7 @@ pub(crate) fn read_element(
             let rec = primary_child_record(&sci.source, role, side, instance);
             let (mut el, authored_layer, dependency_error) =
                 match build_closed_primary_child(&sci.source, role, side) {
-                    Ok((el, layer)) => (el, Some(layer), None),
+                    Ok((el, layer)) => (el, Some(Arc::new(layer)), None),
                     Err(dep_msg) => {
                         let placeholder = match role {
                             ElementRole::Line
@@ -4357,24 +4354,10 @@ pub(crate) fn read_element(
             .authored_owner(desc, LayerSlot::Added(slot), layer);
             let data_values = authored_layer_data(layer, &owner);
             let props = element_properties_resolved(desc, placement, &target, &canonical);
-            let bindings = || AuthoredLayer {
-                elements: Vec::new(),
-                name: None,
-                facet_target: None,
-                split: None,
-                split_col: None,
-                from_read_element: true,
-                ..layer.clone()
-            };
-            // Reading a succession of leaves must not clone all their siblings
-            // for every closed environment.
+            let bindings = || Arc::new(layer.closed_bindings());
             let closed_layer = match &desc.panel_root {
-                Some(super::PanelRoot::Component(root)) => root
-                    .bindings
-                    .get_or_init(|| Box::new(bindings()))
-                    .as_ref()
-                    .clone(),
-                _ => bindings(),
+                Some(root) => Arc::clone(root.readback().bindings.get_or_init(bindings)),
+                None => bindings(),
             };
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,

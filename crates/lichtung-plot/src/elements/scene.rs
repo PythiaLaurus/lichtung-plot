@@ -1378,7 +1378,7 @@ pub(crate) struct ClosedElementEnv {
     pub(crate) data_values: Vec<crate::data::DataValue>,
     pub(crate) properties: crate::elements::ElementProperties,
     pub(crate) point_labels: Option<crate::elements::PointLabels>,
-    pub(crate) authored_layer: Option<AuthoredLayer>,
+    pub(crate) authored_layer: Option<Arc<AuthoredLayer>>,
     pub(crate) role_override: Option<crate::elements::ElementRole>,
     /// When `Some`, this snapshot is a coupled/statistically derived scientific part that
     /// cannot be attached independently; attaching via `add`/`Canvas`/`compose`/`replace_element`
@@ -2696,7 +2696,7 @@ impl Element {
             if let Some(env) = &el.closed_env {
                 if env
                     .authored_layer
-                    .as_ref()
+                    .as_deref()
                     .is_some_and(AuthoredLayer::has_custom_callback)
                 {
                     return true;
@@ -3463,6 +3463,51 @@ impl AuthoredLayer {
             layer_key: crate::elements::LayerKey::Auto,
             from_read_element: false,
             binding_revisions: std::collections::HashMap::new(),
+        }
+    }
+
+    /// A leaf snapshot carries the layer's inputs and defaults, not the
+    /// sibling tree or its attachment. Even a cold read must not clone it.
+    pub(crate) fn closed_bindings(&self) -> Self {
+        Self {
+            id: self.id.clone(),
+            name: None,
+            elements: Vec::new(),
+            x: self.x.clone(),
+            y: self.y.clone(),
+            hue: self.hue.clone(),
+            group: self.group.clone(),
+            source_rows: self.source_rows.clone(),
+            x0: self.x0.clone(),
+            y0: self.y0.clone(),
+            x1: self.x1.clone(),
+            y1: self.y1.clone(),
+            lower: self.lower.clone(),
+            upper: self.upper.clone(),
+            text: self.text.clone(),
+            arc_radius: self.arc_radius.clone(),
+            arc_start: self.arc_start.clone(),
+            arc_end: self.arc_end.clone(),
+            arc_is_sweep: self.arc_is_sweep,
+            arc_unit: self.arc_unit,
+            point_color: self.point_color.clone(),
+            continuous_color_scale: self.continuous_color_scale.clone(),
+            categorical_color_scale: self.categorical_color_scale.clone(),
+            point_size: self.point_size.clone(),
+            line_width: self.line_width.clone(),
+            clip: self.clip.clone(),
+            x_axis: self.x_axis.clone(),
+            y_axis: self.y_axis.clone(),
+            transform: self.transform.clone(),
+            visible: self.visible,
+            facet_target: None,
+            split: None,
+            split_col: None,
+            overlay_row_mask: self.overlay_row_mask.clone(),
+            domain_use: self.domain_use,
+            layer_key: self.layer_key.clone(),
+            from_read_element: true,
+            binding_revisions: self.binding_revisions.clone(),
         }
     }
 

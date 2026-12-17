@@ -115,24 +115,47 @@ pub(crate) enum ElementMount {
     Component(InstanceId),
 }
 
-/// The sole public declaration prepared by a placement training host.
-/// A normal Plot (including an explicitly supplied Drawing) has no such root.
-#[derive(Clone, Debug)]
-pub(crate) enum PanelRoot {
-    Layer,
-    Element,
-    Component(std::sync::Arc<ComponentRoot>),
+/// A direct Canvas declaration and a floating Plot declaration each own
+/// one scientific tree. Only the latter has a component address.
+#[derive(Clone)]
+pub(crate) struct PanelRoot {
+    element: bool,
+    component_birth: Option<InstanceId>,
+    readback: OnceLock<std::sync::Arc<PanelReadback>>,
 }
 
-/// Clones share the derived state of one scientific installation until an
-/// edit. Rebuild caches from the staged declaration, keeping surviving births.
-#[derive(Debug)]
-pub(crate) struct ComponentRoot {
-    birth: InstanceId,
-    element: bool,
+impl PanelRoot {
+    pub(crate) const fn new(element: bool) -> Self {
+        Self {
+            element,
+            component_birth: None,
+            readback: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn invalidate(&mut self) {
+        self.readback.take();
+    }
+
+    pub(super) fn readback(&self) -> &PanelReadback {
+        self.readback.get_or_init(Default::default)
+    }
+}
+
+impl std::fmt::Debug for PanelRoot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.element { "Element" } else { "Layer" })
+    }
+}
+
+/// Derived from the current payload, never the enclosing occurrence.
+/// Index entries contain only births and ordinals. Closed environments
+/// share bindings without retaining any siblings or their callbacks.
+#[derive(Default)]
+pub(super) struct PanelReadback {
     pub(super) index: LocalIndex,
     domains: OnceLock<LayerDomains>,
-    pub(super) bindings: OnceLock<Box<super::AuthoredLayer>>,
+    pub(super) bindings: OnceLock<std::sync::Arc<super::AuthoredLayer>>,
     pub(super) unique_point: OnceLock<bool>,
     pub(super) unique_line: OnceLock<bool>,
 }
@@ -145,52 +168,39 @@ struct LayerDomains {
 
 impl PlotDescription {
     pub(crate) fn set_placement_mount(&mut self, component: bool) -> Result<()> {
-        let element = self.has_element_root();
-        self.panel_root = Some(if component {
+        let mut root = PanelRoot::new(self.has_element_root());
+        if component {
             let entry = self.added_layers_spec().first();
-            let birth = if element {
+            let birth = if root.element {
                 entry.and_then(|entry| entry.as_authored()?.elements.first().map(|el| &el.id))
             } else {
                 entry.map(crate::builder::AddedLayerEntry::id)
             }
             .ok_or_else(|| crate::Error::Data("missing scientific component root".into()))?;
-            PanelRoot::Component(std::sync::Arc::new(ComponentRoot {
-                birth: birth.clone(),
-                element,
-                index: LocalIndex::default(),
-                domains: OnceLock::new(),
-                bindings: OnceLock::new(),
-                unique_point: OnceLock::new(),
-                unique_line: OnceLock::new(),
-            }))
-        } else if element {
-            PanelRoot::Element
-        } else {
-            PanelRoot::Layer
-        });
+            root.component_birth = Some(birth.clone());
+        }
+        self.panel_root = Some(root);
         Ok(())
     }
 
     pub(crate) fn layer_mount(&self, slot: LayerSlot) -> ElementMount {
         match &self.panel_root {
             None => ElementMount::Scientific(slot),
-            Some(PanelRoot::Component(root)) => ElementMount::Component(root.birth.clone()),
-            Some(_) => ElementMount::Panel,
+            Some(root) => root
+                .component_birth
+                .as_ref()
+                .map_or(ElementMount::Panel, |id| {
+                    ElementMount::Component(id.clone())
+                }),
         }
     }
 
     pub(crate) fn has_element_root(&self) -> bool {
-        match &self.panel_root {
-            Some(PanelRoot::Component(root)) => root.element,
-            other => matches!(other, Some(PanelRoot::Element)),
-        }
+        self.panel_root.as_ref().is_some_and(|root| root.element)
     }
 
     pub(crate) fn component_birth(&self) -> Option<&InstanceId> {
-        match &self.panel_root {
-            Some(PanelRoot::Component(root)) => Some(&root.birth),
-            _ => None,
-        }
+        self.panel_root.as_ref()?.component_birth.as_ref()
     }
 }
 
@@ -397,10 +407,10 @@ impl ElementRef {
         layer: Option<&super::scene::AuthoredLayer>,
     ) -> Self {
         let Some(layer) = layer else { return self };
-        if let Some(PanelRoot::Component(root)) = &desc.panel_root {
+        if let Some(root) = &desc.panel_root {
             // The shorthand domain belongs to the installed Layer, not
             // the particular Plot occurrence asking for a child's owner.
-            let domains = root.domains.get_or_init(|| {
+            let domains = root.readback().domains.get_or_init(|| {
                 let owner = self.clone().authored_domains(desc, layer);
                 LayerDomains {
                     rows: owner.row_delegate,
@@ -1362,7 +1372,7 @@ impl ElementSnapshot {
                     // Strip host attachment metadata when reusing a read_element snapshot so
                     // attaching back onto the same host never collides on sibling names or leaks routing.
                     el.name = None;
-                    if let Some(mut base) = env.authored_layer.clone() {
+                    if let Some(mut base) = env.authored_layer.as_deref().cloned() {
                         base.elements = vec![el];
                         base.name = None;
                         base.facet_target = None;

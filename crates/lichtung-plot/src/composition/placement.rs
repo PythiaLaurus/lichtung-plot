@@ -1105,7 +1105,7 @@ impl CompositionSource {
             crate::elements::ElementSnapshot::Element(element) => {
                 crate::orchestrator::elements_draw::element_uses_data_space(element)
                     || element.closed_env.as_ref().is_some_and(|env| {
-                        env.authored_layer.as_ref().is_some_and(
+                        env.authored_layer.as_deref().is_some_and(
                             crate::orchestrator::elements_draw::layer_uses_data_bindings,
                         )
                     })

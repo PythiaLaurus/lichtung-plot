@@ -276,10 +276,7 @@ pub(crate) fn panel_host_named(
     name: Option<String>,
     layout_panel: bool,
 ) -> crate::Result<PlotDescription> {
-    let root = match &snapshot {
-        ElementSnapshot::Layer(_) => PanelRoot::Layer,
-        ElementSnapshot::Element(_) => PanelRoot::Element,
-    };
+    let element = matches!(&snapshot, ElementSnapshot::Element(_));
     let mut host = crate::Drawing::new().into_description();
     let mut content = snapshot.into_added_layer_content(0)?;
     // Relocation strips attachment metadata. Restore the name only on
@@ -292,7 +289,7 @@ pub(crate) fn panel_host_named(
                 ));
             }
             layer.validate_alignment()?;
-            if matches!(root, PanelRoot::Element) {
+            if element {
                 layer.name = None;
                 layer.elements[0].name = name;
             } else {
@@ -318,7 +315,7 @@ pub(crate) fn panel_host_named(
             host.inherit_panel_projection(&sci.source);
         }
     }
-    host.panel_root = Some(root);
+    host.panel_root = Some(PanelRoot::new(element));
     host.push_added_content(content.with_fresh_identity())?;
     Ok(host)
 }
