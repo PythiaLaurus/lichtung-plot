@@ -297,6 +297,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
         ));
     }
     Ok(PreparedFacetTopology {
+        canvas_domains: None,
         appearance: Box::new(appearance.clone()),
         owner,
         address,

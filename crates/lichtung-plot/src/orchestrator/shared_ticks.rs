@@ -693,7 +693,9 @@ impl CanvasSharedTickGroup {
         for member in &members {
             crate::operation::check()?;
             let owner = &registrations[member.slot].scope.axis_numeric_owner;
-            cross_level |= owner.canvas_occurrence != Some(level);
+            // A row producer lives below the Canvas cell even at this level.
+            cross_level |= owner.canvas_occurrence != Some(level)
+                || registrations[member.slot].source.has_facets();
             if owner.kind != kind {
                 kind = None;
             }

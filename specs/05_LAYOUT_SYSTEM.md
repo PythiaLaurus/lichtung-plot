@@ -3875,6 +3875,18 @@ Reject removal or replacement of a mount or Plot required by an explicit tree
 group before changing any placement, even when the replacement has identical
 names.
 
+For a row-faceted Plot, Rust range groups require exactly one terminal
+`.facet(original_key)` after the Plot anchor. Resolve against the occupied
+producers of that mount, independent of display order and physical grid slot.
+Neither the whole anchor nor an empty cross (`Drop` or `Keep`) is a member.
+Different occupied keys and repeated mounts are distinct occurrences. When
+multiple occupied panels already share the selected direction under
+`FacetScales`, reject an individual claim and identify `FreeX` or `FreeY`
+(or `Free`) as the remedy. This also applies to a secondary axis in that
+direction. A sole occupied panel needs no scale change. Match `axis_in`
+against the Plot-local key before pooling. Keep facet gutters within their
+partition; its enclosing cell is not a member plot area.
+
 Python exposes `Canvas.range_group(axis, panels, *, mode="domain")` and
 `clear_range_group(axis=None)`, returning the same Canvas on success. It accepts
 direct names, `(row, column)` anchors and canonical `PanelPath` selectors;
@@ -3904,7 +3916,8 @@ panel consumes that plan in its own layout. Categorical groups require identical
 original ordered raw keys (and identical category ticks for `Ticks`), and
 temporal groups retain exact integer windows. Same local names and indices
 across subgrids and repeated mounts remain independent unless explicitly
-grouped. For tick groups spanning levels, derive the shared span from the
+grouped. For tick groups spanning levels or selecting any row-facet producer
+(even on one Canvas level), derive the shared span from the
 selected member projections, including aspect, rails, gutters and guides.
 A partial tree or discarded guide trial cannot supply a shared tick view.
 Publish the tightest span as a replaceable feedback input of every member;

@@ -356,21 +356,28 @@ fn measure(
             let theme = &crate::text::TextRequestContext::new(&registered.appearance, theme.text);
             let address = &registered.scope.address;
             let mut windows = content.windows;
-            if let Some(domain) = content.round.feedback_domain(
-                address,
+            for (side, kind) in [
                 crate::layout::kernel::FeedbackKind::AutomaticDomainX,
-            ) {
-                windows[0] = Some(
-                    windows[0].map_or(domain, |base| (base.0.min(domain.0), base.1.max(domain.1))),
-                );
-            }
-            if let Some(domain) = content.round.feedback_domain(
-                address,
                 crate::layout::kernel::FeedbackKind::AutomaticDomainY,
-            ) {
-                windows[1] = Some(
-                    windows[1].map_or(domain, |base| (base.0.min(domain.0), base.1.max(domain.1))),
-                );
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if registered.axes.sources()[side].canvas.is_some() {
+                    windows[side] = Some(
+                        inputs
+                            .topology
+                            .canvas_domains
+                            .as_deref()
+                            .expect("mounted range member")
+                            .extent(registered, side)?,
+                    );
+                } else if let Some(domain) = content.round.feedback_domain(address, kind) {
+                    windows[side] = Some(
+                        windows[side]
+                            .map_or(domain, |base| (base.0.min(domain.0), base.1.max(domain.1))),
+                    );
+                }
             }
             let preference = crate::layout::interior::sizing::body_preference(
                 registered.source,

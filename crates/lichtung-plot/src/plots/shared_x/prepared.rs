@@ -1219,6 +1219,7 @@ pub(crate) fn prepare_registered(
                         Some(facet),
                         None,
                         Some(ReferenceAxisConfig {
+                            members: panel.canvas_axes.each_ref().map(Option::as_ref),
                             estimate_fallback,
                             scientific_overlays: &panel.scientific_overlays,
                             facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
@@ -1239,6 +1240,7 @@ pub(crate) fn prepare_registered(
                 Some(facet),
                 Some(&family),
                 Some(ReferenceAxisConfig {
+                    members: panel.canvas_axes.each_ref().map(Option::as_ref),
                     estimate_fallback,
                     scientific_overlays: &panel.scientific_overlays,
                     facet_cell: panel.scope.numeric_owner.original_facet.as_ref(),
@@ -1252,6 +1254,14 @@ pub(crate) fn prepare_registered(
             )?;
             panel.family = Some(family);
             panel.axes = Some(axes);
+        }
+        for panel in panels.iter_mut() {
+            if panel.canvas_axes.iter().any(Option::is_some) {
+                let axes = panel.axes.as_mut().expect("prepared facet axes");
+                for (axis, member) in axes.sources_mut().iter_mut().zip(&mut panel.canvas_axes) {
+                    axis.canvas = member.take();
+                }
+            }
         }
         for (side, members) in topology.shared_axis_members.iter().enumerate() {
             if !members.is_empty() {

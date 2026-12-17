@@ -1864,6 +1864,7 @@ fn install_shared_range_topology(
     topologies: &mut [PreparedCanvasTopology],
     reconciled: ReconciledCanvasRanges,
     registrations: &mut [crate::orchestrator::registration::PlotRegistrationBuild<'_>],
+    tree: bool,
 ) -> Result<(), Error> {
     for group in &reconciled.ticks {
         for member in &group.members {
@@ -1905,7 +1906,8 @@ fn install_shared_range_topology(
         &domains.y_range_groups,
         "Canvas y range group slot index",
     )?;
-    if let [local] = topologies {
+    if !tree {
+        let local = &mut topologies[0];
         local.ranges = CanvasRanges::Local(domains);
         local.tick_groups = reconciled.ticks;
         return Ok(());
@@ -1926,6 +1928,11 @@ fn install_shared_range_topology(
     for (ordinal, group) in domains.range_groups.iter().enumerate() {
         for member in group {
             crate::operation::check()?;
+            // The partition aligns its own tracks. Its enclosing cell is not
+            // a sibling plot area of the selected producer.
+            if registrations[member.slot].source.has_facets() {
+                continue;
+            }
             let (last, gutters) = &mut local[level_of(member)];
             if *last != Some(ordinal) {
                 crate::layout::fit::reserve_growth(gutters, 1, "Canvas local gutter groups")?;
@@ -3070,6 +3077,21 @@ impl Canvas {
             column_span,
         };
         let payload = item.try_into().map_err(Into::into)?.0;
+        if matches!(&payload, placement::Payload::Plot(plot) if plot.has_facets())
+            && row < self.rows
+            && column < self.columns
+        {
+            let index = row * self.columns + column;
+            if self.range_group_contains(index)
+                || self
+                    .range_groups
+                    .extra_members
+                    .values()
+                    .any(|group| group.contains(&index))
+            {
+                return Err(ranges::facet_required(&PanelPath::from((row, column))));
+            }
+        }
         if let placement::Payload::Axis(axis) = &payload {
             // Validate against the receiving policy before retiring any owner.
             axis.category_ticks(self.labels.as_ref())?;
@@ -4063,6 +4085,13 @@ impl Canvas {
                 }
                 [step] => {
                     let index = self.placements.resolve_step(step)?;
+                    if self
+                        .placements
+                        .plot(index)
+                        .is_some_and(crate::builder::PlotDescription::has_facets)
+                    {
+                        return Err(ranges::facet_required(&panel));
+                    }
                     if self.placements.canvas(index).is_some() {
                         return Err(Error::Data(
                             format!("Canvas range group requires a path to a Plot below {panel:?}")
@@ -4336,7 +4365,9 @@ impl Canvas {
 
     /// Share the scientific domain of Plot panels on `axis`.
     /// Names and cells are local. Use a complete [`PanelPath`] to select a Plot
-    /// in a nested Canvas. An occurrence can join only one group per axis.
+    /// in a nested Canvas. For a row-faceted Plot, append `.facet(original_key)`
+    /// to select one occupied panel on a free axis (or the sole panel).
+    /// An occurrence can join only one group per axis.
     /// A consistent explicit window takes precedence over automatic ranges.
     pub fn range_group<P: Into<PanelPath>>(
         self,
@@ -5624,8 +5655,7 @@ impl Canvas {
                 continue;
             };
             if source.has_facets() {
-                // The row partition is registered as a unit after direct Canvas
-                // range coordination, never as a full-row scientific panel.
+                // Register the partition separately, never a full-row proxy.
                 slots.push(None);
                 continue;
             }
@@ -5766,9 +5796,15 @@ impl Canvas {
         if let Some(scale_plan) = local_scales {
             let mut groups = Vec::new();
             self.declare_windows(&mut registry.panels, &topology.slots, level, &mut groups)?;
+            crate::orchestrator::scientific_overlay::unify_temporal_axes(
+                &mut registry.panels[panel_start..],
+                groups
+                    .iter()
+                    .map(|group| (&group.axis, group.members.as_slice())),
+                &[],
+            )?;
             Self::prepare_science(
                 &mut registry.panels[panel_start..],
-                &groups,
                 scale_plan,
                 &resources,
                 |_| self.labels.is_some(),
@@ -5778,6 +5814,7 @@ impl Canvas {
                 std::slice::from_mut(&mut topology),
                 reconciled,
                 &mut registry.panels,
+                false,
             )?;
             Self::finish_science(&mut registry.panels[panel_start..], &resources)?;
         }
@@ -5794,17 +5831,10 @@ impl Canvas {
     /// Its slice can begin at a nonzero registry slot.
     fn prepare_science(
         panels: &mut [crate::orchestrator::registration::PlotRegistrationBuild<'_>],
-        groups: &[ranges::RangeGroup<'_>],
         scale_plan: &scale::CanvasScalePlan,
         resources: &crate::font::canonical::OperationContext,
         has_labels: impl Fn(usize) -> bool,
     ) -> Result<(), Error> {
-        crate::orchestrator::scientific_overlay::unify_canvas_temporal_axes(
-            panels,
-            groups
-                .iter()
-                .map(|group| (&group.axis, group.members.as_slice())),
-        )?;
         for panel in panels.iter_mut() {
             let plot = panel.source;
             let level = panel
@@ -6404,20 +6434,11 @@ impl Canvas {
             }
         }
         let operation = stage.operation();
-        if tree_ranges {
-            let groups = ranges::declare_tree(&mut registry.panels, &nodes, &topologies)?;
-            Self::prepare_science(
-                &mut registry.panels,
-                &groups,
-                &scale_plan,
-                &operation,
-                |level| nodes[level].canvas.labels.is_some(),
-            )?;
-            let reconciled = ranges::reconcile_ranges(&mut registry.panels, groups)?;
-            install_shared_range_topology(&mut topologies, reconciled, &mut registry.panels)?;
-            Self::finish_science(&mut registry.panels, &operation)?;
-        }
-        for (level, slot, source, appearance) in facet_mounts {
+        let direct = registry.panels.len();
+        let mut partitions = Vec::new();
+        crate::layout::fit::reserve(&mut partitions, facet_mounts.len(), "Canvas row partitions")?;
+        for (level, slot, source, appearance) in &facet_mounts {
+            let (level, slot) = (*level, *slot);
             let node = &nodes[level];
             let placements = &node.canvas.placements;
             let mount = crate::orchestrator::facets::FacetMount {
@@ -6437,29 +6458,73 @@ impl Canvas {
                 slot,
             };
             let start = registry.panels.len();
-            let mut composition =
+            let composition =
                 PreparedComposition::Facets(crate::orchestrator::prepare_facet_scopes(
                     source,
                     &mut registry,
-                    &appearance,
+                    appearance,
                     &operation,
                     Some(&mount),
                 )?);
-            let panels = &mut registry.panels[start..];
-            crate::orchestrator::scientific_overlay::unify_plot_temporal_axes(
-                panels,
-                &composition,
+            partitions.push(start..registry.panels.len());
+            topologies[level].slots[slot] = Some(CanvasAnchor::Facets(Box::new(composition)));
+        }
+        let groups = if tree_ranges {
+            let groups = ranges::declare_tree(&mut registry.panels, &nodes, &topologies)?;
+            crate::orchestrator::scientific_overlay::unify_temporal_axes(
+                &mut registry.panels,
+                groups
+                    .iter()
+                    .map(|group| (&group.axis, group.members.as_slice())),
+                &partitions,
             )?;
-            crate::plots::shared_x::prepare_registered(
-                panels,
-                &composition,
+            Self::prepare_science(
+                &mut registry.panels[..direct],
+                &scale_plan,
                 &operation,
-                scale_plan.node_scales(level, slot)?,
+                |level| nodes[level].canvas.labels.is_some(),
             )?;
-            crate::plots::shared_x::finish_facets(panels, &operation)?;
-            let PreparedComposition::Facets(topology) = &mut composition else {
+            Some(groups)
+        } else {
+            None
+        };
+        for ((level, slot, _, _), range) in facet_mounts.iter().zip(&partitions) {
+            let Some(CanvasAnchor::Facets(composition)) = &topologies[*level].slots[*slot] else {
                 unreachable!("row partition")
             };
+            let panels = &mut registry.panels[range.clone()];
+            if !tree_ranges {
+                crate::orchestrator::scientific_overlay::unify_plot_temporal_axes(
+                    panels,
+                    composition,
+                )?;
+            }
+            crate::plots::shared_x::prepare_registered(
+                panels,
+                composition,
+                &operation,
+                scale_plan.node_scales(*level, *slot)?,
+            )?;
+        }
+        if let Some(groups) = groups {
+            let reconciled = ranges::reconcile_ranges(&mut registry.panels, groups)?;
+            install_shared_range_topology(&mut topologies, reconciled, &mut registry.panels, true)?;
+            Self::finish_science(&mut registry.panels[..direct], &operation)?;
+        }
+        for ((level, slot, source, appearance), range) in facet_mounts.into_iter().zip(partitions) {
+            let node = &nodes[level];
+            let panels = &mut registry.panels[range];
+            let parent = &mut topologies[level];
+            let Some(CanvasAnchor::Facets(composition)) = &mut parent.slots[slot] else {
+                unreachable!("row partition")
+            };
+            crate::plots::shared_x::finish_facets(panels, &operation)?;
+            let PreparedComposition::Facets(topology) = composition.as_mut() else {
+                unreachable!("row partition")
+            };
+            if let CanvasRanges::Tree { domains, .. } = &parent.ranges {
+                topology.canvas_domains = Some(Arc::clone(domains));
+            }
             for panel in panels.iter_mut() {
                 if let Some(labels) = &node.canvas.labels {
                     panel.policy.labels = labels.for_captured_source(&panel.policy.labels);
@@ -6485,12 +6550,10 @@ impl Canvas {
                 topology.parent_guide = guide
                     .descriptor
                     .map(|descriptor| {
-                        GuideSlot::new(descriptor, &mount.address, source.legend_position_spec())
+                        GuideSlot::new(descriptor, &topology.address, source.legend_position_spec())
                     })
                     .transpose()?;
             }
-            let parent = &mut topologies[level];
-            parent.slots[slot] = Some(CanvasAnchor::Facets(Box::new(composition)));
         }
         for (index, node) in nodes.iter().enumerate() {
             crate::operation::check()?;
