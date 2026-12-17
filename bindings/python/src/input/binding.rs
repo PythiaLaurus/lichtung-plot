@@ -1647,9 +1647,39 @@ fn rows<K: kind::SourceRows>(
 ) -> PyResult<Prepared<K>> {
     let mut roots = roots.stage(value.py())?;
     let mut aliases = Vec::new();
-    let (origin, ids) = if let Some((source, selected)) = fresh(&roots, value)? {
-        let (_, origin) = source.capture_selection(&selected, &mut roots, &mut aliases)?;
-        validate_id_scope(config, &origin, cells)?;
+    let ids = capture_rows(&mut roots, value, &mut aliases, |origin| {
+        validate_id_scope(config, origin, cells)
+    })?;
+    let config = match &config.origin {
+        Origin::Core => config.clone().map_native(|native| native.source_rows(ids)),
+        Origin::Nd(metadata) => super::families::from_nd(
+            nd::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
+                .source_rows_cells(ids)
+                .map_err(super::nd_error)?,
+        ),
+        Origin::Polars(metadata) => super::families::from_pl(
+            pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
+                .source_rows_cells(ids)
+                .map_err(super::pl_error)?,
+        ),
+    };
+    Ok(Prepared {
+        config: defaults(config, &roots, aliases),
+        roots,
+    })
+}
+
+/// Capture one real identity vector or cell rectangle; the receiver checks
+/// the declared scope before reading the selected columns.
+pub(super) fn capture_rows(
+    roots: &mut InputRoots,
+    value: &Bound<'_, PyAny>,
+    aliases: &mut Vec<(String, String)>,
+    validate: impl FnOnce(&DataSourceInfo) -> PyResult<()>,
+) -> PyResult<SourceRows> {
+    let (origin, ids) = if let Some((source, selected)) = fresh(roots, value)? {
+        let (_, origin) = source.capture_selection(&selected, roots, aliases)?;
+        validate(&origin)?;
         let ids = if matches!(&source, Source::Polars { .. }) {
             let columns = selected
                 .indices
@@ -1668,10 +1698,10 @@ fn rows<K: kind::SourceRows>(
         source.verify()?;
         (origin, ids)
     } else {
-        let mut direct = Direct::new(value, Role::Ids, "source rows", &mut roots, &mut aliases)?;
-        direct.bind_name(value.py(), &mut roots, &mut aliases)?;
-        let origin = direct.origin(&roots)?;
-        validate_id_scope(config, &origin, cells)?;
+        let mut direct = Direct::new(value, Role::Ids, "source rows", roots, aliases)?;
+        direct.bind_name(value.py(), roots, aliases)?;
+        let origin = direct.origin(roots)?;
+        validate(&origin)?;
         let ids = match &direct.data {
             Data::Nd(values) => capture_ids_nd(std::slice::from_ref(values))?,
             Data::NdColumns(values) => capture_ids_nd(values)?,
@@ -1679,22 +1709,5 @@ fn rows<K: kind::SourceRows>(
         };
         (origin, ids)
     };
-    let ids = ids.with_source(origin).map_err(crate::native_error)?;
-    let config = match &config.origin {
-        Origin::Core => config.clone().map_native(|native| native.source_rows(ids)),
-        Origin::Nd(metadata) => super::families::from_nd(
-            nd::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
-                .source_rows_cells(ids)
-                .map_err(super::nd_error)?,
-        ),
-        Origin::Polars(metadata) => super::families::from_pl(
-            pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
-                .source_rows_cells(ids)
-                .map_err(super::pl_error)?,
-        ),
-    };
-    Ok(Prepared {
-        config: defaults(config, &roots, aliases),
-        roots,
-    })
+    ids.with_source(origin).map_err(crate::native_error)
 }

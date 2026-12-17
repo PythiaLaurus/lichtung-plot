@@ -198,11 +198,13 @@ pub(super) fn capture(
         slots.push((req, Slot::Attached(slot)));
     }
     let projected = compact(draw, columns.len(), &slots).map_err(crate::native_error)?;
-    let mut inputs = PanelInputs::observations(source.shape().0);
+    let repeat = super::copies(super::wide_source(parent));
+    let mut inputs =
+        PanelInputs::observations(parent.map_or_else(|| source.shape().0, PanelInputs::len));
     for column in columns {
         let role = column.role;
         inputs = column
-            .capture(py, inputs, source, roots, aliases)
+            .capture(py, inputs, source, roots, aliases, repeat)
             .map_err(|err| {
                 // Preserve exceptions from reentrant host code, including type
                 // errors from custom data providers, with their original frames.
@@ -229,6 +231,7 @@ impl Column<'_> {
         source: &Source<'_>,
         roots: &mut InputRoots,
         aliases: &mut Vec<(String, String)>,
+        repeat: Option<usize>,
     ) -> PyResult<PanelInputs> {
         let selected = &self.selected;
         let role = self.role;
@@ -238,24 +241,36 @@ impl Column<'_> {
                     Scalar::selected(source, selected, Role::Numeric, role, roots, aliases)?;
                 inputs.numeric(
                     role,
-                    scalar.numeric_on_route(
-                        "numeric",
-                        1,
-                        matches!(source, Source::Polars { .. }),
+                    super::align_field(
+                        scalar.numeric_on_route(
+                            "numeric",
+                            1,
+                            matches!(source, Source::Polars { .. }),
+                        )?,
+                        repeat,
                     )?,
                 )
             }
             Type::Category => inputs.category(
                 role,
-                category_from_selection(source, selected, py, role, role, roots, aliases)?,
+                super::align_field(
+                    category_from_selection(source, selected, py, role, role, roots, aliases)?,
+                    repeat,
+                )?,
             ),
             Type::Boolean => inputs.boolean(
                 role,
-                Booleans::selected(source, selected, role, roots, aliases)?.native()?,
+                super::align_field(
+                    Booleans::selected(source, selected, role, roots, aliases)?.native()?,
+                    repeat,
+                )?,
             ),
             Type::RecordId => inputs.id(
                 role,
-                id_from_selection(source, selected, role, role, roots, aliases)?,
+                super::align_field(
+                    id_from_selection(source, selected, role, role, roots, aliases)?,
+                    repeat,
+                )?,
             ),
             kind => {
                 return Err(crate::data_error(format!(

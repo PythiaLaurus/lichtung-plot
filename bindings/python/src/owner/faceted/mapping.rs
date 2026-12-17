@@ -445,7 +445,8 @@ pub(super) fn source_rows(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
     edit(slf, true, |native, mapping| {
-        let (roots, ids) = input::panel::source_rows(&mapping.inputs, value)?;
+        let (roots, ids) =
+            input::panel::source_rows(&mapping.inputs, value, native.mapped_inputs())?;
         mapping.inputs = roots;
         callbacks::draw_batch(slf.py(), vec![], move || native.source_rows(ids))
     })

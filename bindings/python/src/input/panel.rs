@@ -97,70 +97,78 @@ pub(crate) fn fields(
     Ok((staged, inputs))
 }
 
+// Only an actual primary collection declares this relation. A coincident
+// length, number of groups or current table width is not a cell domain.
+fn wide_source(parent: Option<&PanelInputs>) -> Option<&DataSourceInfo> {
+    parent?.field_sources().find_map(|(info, _)| {
+        (info.generation() == Some(lichtung_plot::data::BindingGeneration::WideExpansion))
+            .then_some(info)
+    })
+}
+
+fn wide_arg<'py>(value: &Bound<'py, PyAny>) -> PyResult<Option<(String, Bound<'py, PyAny>)>> {
+    let wide = value.py().import("lichtung_plot.data")?.getattr("Wide")?;
+    if value.is_instance(&wide)? {
+        Ok(Some((
+            value.getattr("_mode")?.extract()?,
+            value.getattr("_value")?,
+        )))
+    } else {
+        Ok(None)
+    }
+}
+
 pub(crate) fn source_rows(
     base: &InputRoots,
     value: &Bound<'_, PyAny>,
+    parent: Option<&PanelInputs>,
 ) -> PyResult<(InputRoots, SourceRows)> {
-    let py = value.py();
-    let mut staged = base.stage(py)?;
-    let mut aliases = Vec::new();
-    reject_direct_1d(value, "source_rows", false)?;
-    let source = retained_source(&staged, py)?;
-    let selected = if let Some(source) = &source {
-        source.resolve(value)?
-    } else if binding::direct_container(value)? {
+    let mut staged = base.stage(value.py())?;
+    let wide = wide_source(parent);
+    let scope = if wide.is_some() {
+        wide_arg(value)?
+    } else {
         None
-    } else {
-        return Err(PyTypeError::new_err(
-            "a column selector requires a retained data source",
-        ));
     };
-    let (origin, ids) = if let Some(selected) = selected {
-        if selected.collection {
+    let value = match &scope {
+        Some((mode, cells)) if wide.is_some() && mode == "cells" => cells,
+        Some(_) => {
             return Err(PyTypeError::new_err(
+                "use Wide.cells(ids) on a wide panel split",
+            ))
+        }
+        None => value,
+    };
+    let ids = binding::capture_rows(&mut staged, value, &mut Vec::new(), |origin| {
+        match (
+            origin.selected_shape(),
+            wide.map(DataSourceInfo::selected_shape),
+        ) {
+            ([_, _], Some(expected)) if origin.selected_shape() == expected => Ok(()),
+            ([_], Some([_, width])) if scope.is_none() && *width != 1 => Err(crate::data_error(
+                "provide unique per-cell IDs with Wide.cells(ids)",
+            )),
+            ([_], _) => Ok(()),
+            (shape, Some(expected)) => Err(crate::data_error(format!(
+                "source rows require cell shape {expected:?}, got {shape:?}"
+            ))),
+            _ => Err(PyTypeError::new_err(
                 "source_rows requires one variable, not a collection",
-            ));
+            )),
         }
-        let source = source.as_ref().expect("selection has a source");
-        let (_, origin) = source.capture_selection(&selected, &mut staged, &mut aliases)?;
-        let index = selected.indices[0];
-        let ids = if matches!(source, Source::Polars { .. }) {
-            let column = source.polars_column(index, Role::Ids)?;
-            binding::capture_ids_pl(&[column], false)?
-        } else {
-            let column = source.numpy_column(index, Role::Ids)?;
-            binding::capture_ids_nd(&[column])?
-        };
-        source.verify()?;
-        (origin, ids)
-    } else {
-        let mut direct = Direct::new(value, Role::Ids, "source rows", &mut staged, &mut aliases)?;
-        if direct.rank != 1 {
-            return Err(PyTypeError::new_err(
-                "source_rows requires a one-dimensional variable",
-            ));
-        }
-        direct.bind_name(py, &mut staged, &mut aliases)?;
-        let origin = direct.origin(&staged)?;
-        let ids = match &direct.data {
-            Data::Nd(values) => binding::capture_ids_nd(std::slice::from_ref(values))?,
-            Data::NdColumns(values) => binding::capture_ids_nd(values)?,
-            Data::Polars(columns) => binding::capture_ids_pl(columns, false)?,
-        };
-        (origin, ids)
-    };
-    let ids = ids.with_source(origin).map_err(crate::native_error)?;
-    if let Some(source) = &source {
-        let rows = source.shape().0;
-        if ids.len() != rows {
-            return Err(crate::data_error(format!(
-                "source_rows has {} identities, expected {rows} table rows",
-                ids.len()
-            )));
-        }
-        source.verify()?;
-    }
+    })?;
     Ok((staged, ids))
+}
+
+fn align_field<T: CapturedValue>(column: T, copies: Option<usize>) -> PyResult<T> {
+    match copies {
+        None => Ok(column),
+        Some(n) => column.repeat_rows(n).map_err(crate::native_error),
+    }
+}
+
+fn copies(wide: Option<&DataSourceInfo>) -> Option<usize> {
+    wide.and_then(|s| s.selected_shape().get(1).copied())
 }
 
 fn retained_source<'py>(roots: &InputRoots, py: Python<'py>) -> PyResult<Option<Source<'py>>> {
@@ -204,6 +212,48 @@ fn capture_axis(
     Ok(values)
 }
 
+enum FieldScope<'py> {
+    Columns(CategoryValues),
+    Vector(Bound<'py, PyAny>, Option<usize>),
+}
+
+fn field_scope<'py>(
+    selector: Bound<'py, PyAny>,
+    wide: Option<&DataSourceInfo>,
+    kind: &str,
+    role: &str,
+) -> PyResult<FieldScope<'py>> {
+    use crate::values::data::{
+        access::PyAxisValues, PyBooleanValues, PyCategoryValues, PyIntegerValues, PyNumericValues,
+        PyRawKeyValues,
+    };
+    let Some(wide) = wide else {
+        return Ok(FieldScope::Vector(selector, None));
+    };
+    match wide_arg(&selector)? {
+        Some((mode, value)) if mode == "cells" => Ok(FieldScope::Vector(value, None)),
+        Some((mode, _)) if mode == "columns" && matches!(kind, "category" | "axis") => wide
+            .generated_column_values()
+            .map(FieldScope::Columns)
+            .map_err(crate::native_error),
+        Some(_) => Err(PyTypeError::new_err(format!(
+            "{role}: Wide.columns supplies a categorical field, or use Wide.cells(values)"
+        ))),
+        None => {
+            let native = selector.is_instance_of::<PyNumericValues>()
+                || selector.is_instance_of::<PyCategoryValues>()
+                || selector.is_instance_of::<PyRawKeyValues>()
+                || selector.is_instance_of::<PyAxisValues>()
+                || selector.is_instance_of::<PyBooleanValues>()
+                || selector.is_instance_of::<PyIntegerValues>();
+            Ok(FieldScope::Vector(
+                selector,
+                if native { None } else { copies(Some(wide)) },
+            ))
+        }
+    }
+}
+
 fn capture_fields(
     source: Option<&Source<'_>>,
     fields: &Bound<'_, PyAny>,
@@ -228,8 +278,11 @@ fn capture_fields(
             None => Ok(PanelInputs::new()),
         };
     }
-    let mut inputs =
-        source.map_or_else(PanelInputs::new, |s| PanelInputs::observations(s.shape().0));
+    let wide = wide_source(parent);
+    let mut inputs = parent.map_or_else(
+        || source.map_or_else(PanelInputs::new, |s| PanelInputs::observations(s.shape().0)),
+        |p| PanelInputs::observations(p.len()),
+    );
     let mut seen = HashSet::new();
     for (index, entry) in entries.iter().enumerate() {
         let entry = entry.cast::<PyTuple>().map_err(|_| {
@@ -267,10 +320,19 @@ fn capture_fields(
             )));
         }
         let role = format!("panel field {alias:?}");
+        let (selector, repeat) = match field_scope(selector, wide, &kind, &role)? {
+            FieldScope::Columns(v) => {
+                inputs = inputs
+                    .category(alias.as_str(), v)
+                    .map_err(crate::native_error)?;
+                continue;
+            }
+            FieldScope::Vector(selector, repeat) => (selector, repeat),
+        };
         inputs = match kind.as_str() {
             "axis" => match super::columns::axis(source, &selector, "x", roots, aliases)? {
-                AxisValues::Numeric(v) => inputs.numeric(alias.as_str(), v),
-                AxisValues::Category(v) => inputs.category(alias.as_str(), v),
+                AxisValues::Numeric(v) => inputs.numeric(alias.as_str(), align_field(v, repeat)?),
+                AxisValues::Category(v) => inputs.category(alias.as_str(), align_field(v, repeat)?),
                 _ => {
                     return Err(PyTypeError::new_err(format!(
                         "{role} requires a numeric or categorical axis"
@@ -279,19 +341,31 @@ fn capture_fields(
             },
             "numeric" => inputs.numeric(
                 alias.as_str(),
-                capture_numeric(source, &selector, &alias, &role, roots, aliases)?,
+                align_field(
+                    capture_numeric(source, &selector, &alias, &role, roots, aliases)?,
+                    repeat,
+                )?,
             ),
             "category" => inputs.category(
                 alias.as_str(),
-                capture_category(source, &selector, &role, &alias, roots, aliases)?,
+                align_field(
+                    capture_category(source, &selector, &role, &alias, roots, aliases)?,
+                    repeat,
+                )?,
             ),
             "boolean" => inputs.boolean(
                 &alias,
-                capture_boolean(&selector, &alias, &role, roots, aliases)?,
+                align_field(
+                    capture_boolean(&selector, &alias, &role, roots, aliases)?,
+                    repeat,
+                )?,
             ),
             "id" => inputs.id(
                 &alias,
-                capture_id(source, &selector, &alias, &role, roots, aliases)?,
+                align_field(
+                    capture_id(source, &selector, &alias, &role, roots, aliases)?,
+                    repeat,
+                )?,
             ),
             _ => {
                 return Err(PyTypeError::new_err(format!(
