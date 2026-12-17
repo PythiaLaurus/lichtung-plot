@@ -2765,6 +2765,11 @@ pub(crate) struct PyPickedElement {
 #[pymethods]
 impl PyPickedElement {
     #[getter]
+    fn placement_index(&self) -> Option<usize> {
+        self.native.placement_index()
+    }
+
+    #[getter]
     fn frame_id(&self) -> PyFrameId {
         PyFrameId {
             native: self.native.frame_id().clone(),
@@ -2880,6 +2885,11 @@ pub(crate) struct PyHit {
 
 #[pymethods]
 impl PyHit {
+    #[getter]
+    fn placement_index(&self) -> Option<usize> {
+        self.native.placement_index()
+    }
+
     #[getter]
     fn panel(&self) -> PyPanelPath {
         PyPanelPath {

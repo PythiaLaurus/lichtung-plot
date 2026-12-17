@@ -746,6 +746,31 @@ impl PyCompositionPlan {
     }
 
     #[pyo3(signature=(*,cancel=None))]
+    fn render_for_picking(
+        slf: &Bound<'_, Self>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<crate::values::object_model::PyPickFrame> {
+        let py = slf.py();
+        let (native, mut pins, proj) = slf.try_borrow()?.snapshot_split(py)?;
+        let frame_roots = callbacks::clone_roots(py, &proj)?;
+        append_roots(&mut pins, proj)?;
+        let context = ErrorContext::new().with_panel(PanelPath::root());
+        let frame = callbacks::with_operation(
+            py,
+            pins,
+            Some((slf.as_ptr() as usize, context)),
+            operation::options(cancel),
+            move |operation| native.render_for_picking_with_operation(operation),
+        )?;
+        let frame_roots =
+            callbacks::retain_frozen_projection_roots(py, frame_roots, frame.output())?;
+        Ok(crate::values::object_model::PyPickFrame::with_roots(
+            frame,
+            frame_roots,
+        ))
+    }
+
+    #[pyo3(signature=(*,cancel=None))]
     fn get_recipe(
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,

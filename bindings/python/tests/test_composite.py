@@ -528,3 +528,136 @@ def test_direct_text_and_text_panel_compose_bind_and_recipe(tmp_path):
     with pytest.raises(lp.DataError, match="projection_from"):
         asset.compose(Placement(
             lp.Text("x"), at=(0, 0), projection_from=PanelPath.root()))
+def test_composition_plan_render_for_picking_indices_cancel_error_and_retry():
+    import lichtung_plot as lp
+    from lichtung_plot.composition import CompositionPlan, Placement
+    from lichtung_plot.errors import CancelledError
+    from lichtung_plot.operation import CancelToken
+
+    failure = LookupError("composition pick formatter failed")
+    state = {"fail": True}
+
+    def formatter(context):
+        if state["fail"]:
+            raise failure
+        return context.format_builtin()
+
+    base = (scatter(x=[1.], y=[1.])
+            .x_limits(0., 2.).y_limits(0., 2.)
+            .size(240, 160).point_alpha(fixed=1.)
+            .x_tick_format(NumericFormat.value_function(formatter)))
+    first_mark = lp.Element.rect(0., 0., 20., 20.).fill(lp.Color(255, 0, 0)).stroke(False)
+    second_mark = lp.Element.rect(0., 0., 20., 20.).fill(lp.Color(0, 255, 0)).stroke(False)
+    plan = CompositionPlan(base, [Placement(first_mark, at=(4., 4.))]).then(
+        [Placement(second_mark, at=(60., 4.))])
+
+    with pytest.raises(LookupError) as caught:
+        plan.render_for_picking()
+    assert caught.value is failure
+    del caught
+    failure.__traceback__ = None
+    state["fail"] = False
+
+    cancelled = CancelToken()
+    cancelled.cancel()
+    with pytest.raises(CancelledError):
+        plan.render_for_picking(cancel=cancelled)
+
+    frame = plan.render_for_picking(cancel=CancelToken())
+    assert frame.output.encode("svg")
+    (first_hit,) = frame.hit_test(8., 8.)
+    assert first_hit.placement_index == 0
+    (second_hit,) = frame.hit_test(64., 8.)
+    assert second_hit.placement_index == 1
+    x, y = frame.project(1., 1.)
+    base_hits = frame.hit_test(x, y)
+    assert base_hits and base_hits[0].placement_index is None
+    indices = [element.placement_index for element in frame.elements]
+    assert 0 in indices and 1 in indices and None in indices
+    assert all(index is None or type(index) is int for index in indices)
+    picked = next(element for element in frame.elements if element.placement_index == 0)
+    with pytest.raises(AttributeError):
+        picked.placement_index = 3
+    with pytest.raises(AttributeError):
+        first_hit.placement_index = 3
+
+
+def test_composition_plan_pick_frame_retains_only_effective_base_projection_roots():
+    import lichtung_plot as lp
+    from lichtung_plot.composition import CompositionPlan, Placement
+    from lichtung_plot.coordinates import AxisScale
+    from lichtung_plot.layout import PanelPath
+
+    def scale(calls):
+        def forward(value):
+            calls.append(value)
+            return value * value if value >= 0 else -(value * value)
+
+        def inverse(value):
+            calls.append(value)
+            return value ** 0.5 if value >= 0 else -((-value) ** 0.5)
+
+        return AxisScale.function(forward, inverse), weakref.ref(forward), weakref.ref(inverse)
+
+    calls = {name: [] for name in ("base", "a", "b")}
+    base, base_f, base_i = scale(calls["base"])
+    a, a_f, a_i = scale(calls["a"])
+    b, b_f, b_i = scale(calls["b"])
+
+    def tick_formatter(context):
+        return context.format_builtin()
+
+    tick_ref = weakref.ref(tick_formatter)
+    plot = (scatter(x=[1., 2., 3., 4.], y=[1., 2., 3., 4.])
+            .facet_column(["A", "A", "B", "B"])
+            .x_limits(1., 4.).y_limits(1., 4.)
+            .x_scale(base)
+            .axis_in("x", facet="A", scale=a)
+            .axis_in("x", facet="B", scale=b)
+            .x_tick_format(NumericFormat.value_function(tick_formatter)))
+    mark = ImageAsset.from_svg_bytes(
+        b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'>"
+        b"<rect width='10' height='10' fill='red'/></svg>")
+    plan = CompositionPlan(plot, [Placement(mark, at=(0., 0.))])
+    del plot, base, a, b, tick_formatter
+    gc.collect()
+    assert base_f() is not None and base_i() is not None
+    assert a_f() is not None and a_i() is not None
+    assert b_f() is not None and b_i() is not None
+    assert tick_ref() is not None
+
+    frame = plan.render_for_picking()
+    del plan
+    gc.collect()
+    assert base_f() is None and base_i() is None
+    assert tick_ref() is None
+    assert a_f() is not None and a_i() is not None
+    assert b_f() is not None and b_i() is not None
+
+    panel = PanelPath.root().facet("A")
+    for values in calls.values():
+        values.clear()
+    projected = frame.project(2., 2., panel=panel)
+    assert projected is not None
+    inverse = frame.unproject(*projected, panel=panel)
+    assert inverse.kind == "unique" and inverse.point == pytest.approx((2., 2.))
+    assert calls["a"] and not calls["base"] and not calls["b"]
+
+    out = frame.output
+    del frame
+    gc.collect()
+    assert a_f() is not None and a_i() is not None
+    assert b_f() is not None and b_i() is not None
+    assert out.encode("svg")
+    layer = lp.Layer([lp.Element.point()], x=[2.], y=[2.])
+    placed = Placement(layer, box=(10., 10., 30., 30.),
+                       projection_from=(out, panel), fit="fill")
+    calls["a"].clear()
+    composed = out.compose(placed)
+    assert calls["a"]
+    assert composed.encode("svg")
+    del out, composed, placed, layer
+    gc.collect()
+    assert base_f() is None and base_i() is None
+    assert a_f() is None and a_i() is None
+    assert b_f() is None and b_i() is None
