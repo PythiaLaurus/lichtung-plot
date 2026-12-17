@@ -71,6 +71,17 @@ impl PyTextPosition {
         }
     }
 
+    /// Use finite fractions of a panel measured from its lower left.
+    #[staticmethod]
+    fn axes(
+        #[pyo3(from_py_with = crate::input::numeric_argument)] x: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] y: f64,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: core::text::TextPosition::axes(x, y).map_err(native_error)?,
+        })
+    }
+
     #[staticmethod]
     fn corner(value: &str) -> PyResult<Self> {
         let corner = match value {

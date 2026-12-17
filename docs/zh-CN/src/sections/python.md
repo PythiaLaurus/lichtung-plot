@@ -109,6 +109,11 @@ Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与�
 
 分面地址使用 `layout` 中共享的仅层级模型：`FacetKey.raw(key)` 把完整原始键（包括元组）保留为单个层级，`FacetKey.nested(*levels)` 组合至少两个原始或总计层级，`FacetMargin.total()` 选择与字面值 `"all"` 不同的汇总总计。`FacetCell.single(level)` 与 `FacetCell.grid(row, column)` 构造地址；`.single_level`／`.grid_levels` 读取 `FacetKey` 值，回调短借 `FacetCellView` 返回同型键。相等与哈希按原生类型保留 `True`、`1`、`1.0`、`-0.0` 与 `0.0` 的区别。`PanelPath.facet` 接受单个键、`FacetKey` 或 `FacetCell`、显式行列实参（位置或 `row=`／`column=` 关键字），或运行时一元／二元地址元组；二元元组是网格地址，单侧原 tuple 键须用 `FacetCell.single(...)`／`FacetKey.raw(...)`。overlay、`source_view`、参考线、显著性与路径共用该校验；字面 `"all"` 仍是原始键，`target="all"` 才是广播。旧的 `FacetCell.get_single()`／`get_grid()` 读取方法已移除。
 
+用 `p.facet_grid("site", "season").facet_empty("keep")` 保留已有层级之间的空交叉，
+例如用 `p.text_annotation(TextPosition.axes(0.5, 0.5), "无样本", facet=("S", "dry"))`
+在板心标注。比例坐标从左下角起算。空板可以设主题、明确放置相对文字，但没有数据轴。
+默认策略为 `"drop"`。
+
 ### 独立异类分面根
 
 `facet_series(panels, *, layout=...)` 接收有序的 `(原键, Plot)` 可迭代对象，返回

@@ -3210,6 +3210,20 @@ owner_api! {
         })
     }
 
+    fn facet_empty(slf: &Bound<'_, Self>, mode: &str) -> PyResult<()> {
+        let mode = match mode {
+            "drop" => core::layout::FacetEmpty::Drop,
+            "keep" => core::layout::FacetEmpty::Keep,
+            _ => return Err(PyValueError::new_err("facet_empty expects 'drop' or 'keep'")),
+        };
+        Self::update(slf, |native| {
+            try_map_capability!(Facet, native, plot =>
+                plot.get_facet().cloned()
+                    .ok_or_else(|| core::Error::Data("select a facet layout before setting its empty-panel policy".into()))
+                    .map(|spec|plot.facet(spec.empty(mode))))
+        })
+    }
+
     fn facet_scales(slf: &Bound<'_, Self>, scales: &str) -> PyResult<()> {
         let scales = match scales {
             "fixed" => core::layout::FacetScales::Fixed,

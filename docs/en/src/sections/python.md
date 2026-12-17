@@ -139,6 +139,12 @@ unsupported boundaries.
 
 Facet addresses use the shared levels-only model in `layout`: `FacetKey.raw(key)` keeps a complete raw key (including a tuple) as one level, `FacetKey.nested(*levels)` combines at least two raw or total levels, and `FacetMargin.total()` selects an aggregate total distinct from literal `"all"`. `FacetCell.single(level)` and `FacetCell.grid(row, column)` build addresses; `.single_level` and `.grid_levels` read `FacetKey` values, and the callback `FacetCellView` returns the same key shape. Equality and hashing preserve `True`, `1`, `1.0`, `-0.0` and `0.0` distinctly. `PanelPath.facet` accepts a single key, a `FacetKey` or `FacetCell`, explicit row and column arguments (positional or `row=`/`column=` keywords), or a runtime one-level/two-level address tuple; a two-tuple is a grid, so tuple-valued single keys use `FacetCell.single(...)` or `FacetKey.raw(...)`. Overlay, `source_view`, guides, significance and paths share this address validation, while literal `"all"` remains a raw key and `target="all"` broadcasts. The old `FacetCell.get_single()`/`get_grid()` readers are removed.
 
+Use `p.facet_grid("site", "season").facet_empty("keep")` to show missing
+combinations of observed levels. Place an explanation with
+`p.text_annotation(TextPosition.axes(0.5, 0.5), "No sample", facet=("S", "dry"))`.
+Fractions start at the lower left. A retained empty panel accepts a theme
+and explicit relative text but has no data axes. `"drop"` is the default.
+
 ### Independent heterogeneous faceted roots
 
 `facet_series(panels, *, layout=...)` accepts an ordered iterable of

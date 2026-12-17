@@ -1704,6 +1704,11 @@ class _Facet(_Handle):
         _apply_wide(self._owner, "facet_wrap", values, columns)
         return self
 
+    def facet_empty(self: _H, mode: Literal["drop", "keep"]) -> _H:
+        """Keep or omit unobserved intersections of existing grid levels."""
+        self._owner.facet_empty(mode)
+        return self
+
     def facet_scales(self: _H, scales: Literal["fixed", "free_x", "free_y", "free"]) -> _H:
         self._owner.facet_scales(scales)
         return self

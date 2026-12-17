@@ -960,6 +960,8 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     free.panel(faceted, at=(0., 0.))  # type: ignore[call-overload]
     facet_line = line.facet_order(rows=["B", "A"])
     assert_type(facet_line, Line)
+    assert_type(facet_line.facet_empty("keep"), Line)
+    assert_type(TextPosition.axes(0.5, 0.5), TextPosition)
     assert_type(facet_line.theme_in(Theme.science(), facet="A"), Line)
     assert_type(facet_line.theme_in(None, target="all"), Line)
     assert_type(facet_line.get_theme_in(PanelPath.root().facet("A")), Theme | None)
