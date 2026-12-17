@@ -11,14 +11,14 @@ use lichtung_plot::{
         ElementSnapshot,
     },
     layout::PanelPath,
-    Canvas,
+    Canvas, Faceted,
 };
 use pyo3::{
     exceptions::{PyMemoryError, PyRuntimeError},
     prelude::*,
 };
 
-use super::{CallbackRoots, ComponentRoots, NativePlot, PlotRoots};
+use super::{CallbackRoots, ComponentRoots, NativePlot, PlotRoots, PlotScopeRoots};
 use crate::callbacks::{self, CallbackHolder, ElementCallbacks};
 use crate::values::object_model::snapshot_to_py_with_roots;
 
@@ -30,7 +30,7 @@ pub(super) trait Owner {
         &self,
         panel: &PanelPath,
         order: usize,
-    ) -> lichtung_plot::Result<Option<&Placement>>;
+    ) -> lichtung_plot::Result<Option<Placement>>;
 
     /// Local layouts pin their own weak cells, so reading a leaf needs
     /// neither the whole component's pins nor its ancestors' snapshots.
@@ -82,8 +82,8 @@ impl Owner for NativePlot {
         &self,
         panel: &PanelPath,
         order: usize,
-    ) -> lichtung_plot::Result<Option<&Placement>> {
-        all_families!(call_configs, self, config => config.native.component_placement(panel, order))
+    ) -> lichtung_plot::Result<Option<Placement>> {
+        all_families!(call_configs, self, config => config.native.component_placement(panel, order).map(Option::<&Placement>::cloned))
     }
 }
 
@@ -104,8 +104,35 @@ impl Owner for Canvas {
         &self,
         panel: &PanelPath,
         order: usize,
-    ) -> lichtung_plot::Result<Option<&Placement>> {
-        self.component_placement(panel, order)
+    ) -> lichtung_plot::Result<Option<Placement>> {
+        Ok(self.component_placement(panel, order)?.cloned())
+    }
+}
+
+impl Owner for Faceted {
+    fn info(&self, reference: &ElementRef) -> lichtung_plot::Result<ElementInfo> {
+        self.element_info(reference)
+    }
+
+    fn roots(&self, panel: &PanelPath) -> lichtung_plot::Result<Vec<ElementRef>> {
+        self.elements(ElementQuery::root().panel(panel.clone()))
+    }
+
+    fn snapshot(&self, reference: &ElementRef) -> lichtung_plot::Result<ElementSnapshot> {
+        self.read_element(reference)
+    }
+
+    fn placement(
+        &self,
+        panel: &PanelPath,
+        order: usize,
+    ) -> lichtung_plot::Result<Option<Placement>> {
+        let Ok(plot) = self.get_panel(panel) else {
+            return Ok(None);
+        };
+        Ok(plot
+            .component_placement(&PanelPath::root(), order)?
+            .cloned())
     }
 }
 
@@ -120,19 +147,37 @@ pub(super) trait Store {
     fn retained(&self, panel: &PanelPath, order: usize) -> PyResult<Retained<'_>>;
 }
 
+pub(super) fn retained_in(scope: Option<&PlotScopeRoots>, order: usize) -> PyResult<Retained<'_>> {
+    let slot = scope
+        .and_then(|scope| scope.components.get(order))
+        .ok_or_else(mismatch)?;
+    Ok(Retained {
+        content: slot.content().ok_or_else(mismatch)?,
+        supplier: match slot {
+            ComponentRoots::Placement(pins) => &pins.supplier_projection_roots,
+            _ => &[],
+        },
+    })
+}
+
 impl Store for PlotRoots {
     fn retained(&self, panel: &PanelPath, order: usize) -> PyResult<Retained<'_>> {
-        let slot = self
-            .roots_at(panel)?
-            .and_then(|scope| scope.components.get(order))
-            .ok_or_else(mismatch)?;
-        Ok(Retained {
-            content: slot.content().ok_or_else(mismatch)?,
-            supplier: match slot {
-                ComponentRoots::Placement(pins) => &pins.supplier_projection_roots,
-                _ => &[],
-            },
-        })
+        retained_in(self.roots_at(panel)?, order)
+    }
+}
+
+pub(super) trait RootAccess {
+    fn scope(&self, panel: &PanelPath) -> PyResult<Option<&PlotScopeRoots>>;
+    fn scope_mut(&mut self, panel: &PanelPath) -> PyResult<Option<&mut PlotScopeRoots>>;
+}
+
+impl RootAccess for PlotRoots {
+    fn scope(&self, panel: &PanelPath) -> PyResult<Option<&PlotScopeRoots>> {
+        self.roots_at(panel)
+    }
+
+    fn scope_mut(&mut self, panel: &PanelPath) -> PyResult<Option<&mut PlotScopeRoots>> {
+        self.roots_at_mut(panel)
     }
 }
 
@@ -287,7 +332,7 @@ impl Changes {
         {
             scope
                 .suppliers
-                .insert(order, supplier_pins(py, placement, retained.supplier)?);
+                .insert(order, supplier_pins(py, &placement, retained.supplier)?);
         }
         let incoming = match edit {
             Edit::Remove => &[][..],
@@ -337,15 +382,15 @@ impl Changes {
 
     /// Check all destinations and reserve retirement space before changing
     /// any edge. Drop returned groups only outside the mutable owner borrow.
-    pub(super) fn apply_plot(
+    pub(super) fn apply(
         &mut self,
         py: Python<'_>,
-        roots: &mut PlotRoots,
+        roots: &mut impl RootAccess,
     ) -> PyResult<Vec<CallbackRoots>> {
         let mut retired = Vec::new();
         let mut count = 0;
         for (panel, changes) in &self.scopes {
-            let scope = roots.roots_at(panel)?.ok_or_else(mismatch)?;
+            let scope = roots.scope(panel)?.ok_or_else(mismatch)?;
             let slot = |order: &usize| {
                 scope
                     .components
@@ -372,7 +417,7 @@ impl Changes {
         retired.try_reserve(count).map_err(|e| memory(&e))?;
         for (panel, changes) in &mut self.scopes {
             let slots = &mut roots
-                .roots_at_mut(panel)?
+                .scope_mut(panel)?
                 .expect("validated Plot scope")
                 .components;
             // The native permutation is a union of cycles. Rotate whole

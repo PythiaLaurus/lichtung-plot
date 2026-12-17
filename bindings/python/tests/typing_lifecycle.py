@@ -12,9 +12,9 @@ from lichtung_plot.coordinates import (
     Axis, AxisOptions, AxisRef, AxisSide, AxisWindow2D, CategoryLabelSelection, DataCoordinate,
     DataPosition, GridLines, MinorTicks, TickGeneration, Ticks, TimeTicks,
 )
-from lichtung_plot.data import Duration, LocalTimestamp, RawKey, RawKeyValues, TimeValues, Timestamp
+from lichtung_plot.data import DataRole, DataRoleInfo, DataValue, Duration, LocalTimestamp, RawKey, RawKeyValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
-from lichtung_plot.elements import DrawnElement, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon
+from lichtung_plot.elements import DrawnElement, ElementInfo, ElementProperties, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
 from lichtung_plot.guides import (
     GuideHit, Legend, LegendAnchor, LegendContent, LegendEdit, LegendEntry, LegendGroup,
@@ -968,6 +968,19 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(faceted.axis_in("right", facet="B", major=[(1.0, "x")]), Faceted)
     assert_type(faceted.facet_scales("free_y"), Faceted)
     assert_type(faceted.facet_order(rows=["B"], columns=["A"]), Faceted)
+    assert_type(PanelPath.root().facet("A"), PanelPath)
+    ref = faceted.element_ref(panel=PanelPath.root().facet("A"))
+    assert_type(ref, ElementRef)
+    assert_type(faceted.elements(panel=PanelPath.root().facet("A")), tuple[ElementRef, ...])
+    assert_type(faceted.element_info(ref), ElementInfo)
+    assert_type(faceted.element_properties(ref), ElementProperties)
+    assert_type(faceted.read_element(ref), Layer | Element)
+    assert_type(faceted.edit_elements(ref, visible=False), Faceted)
+    assert_type(faceted.move_elements(ref, to="above"), Faceted)
+    assert_type(faceted.remove_elements(ref), Faceted)
+    assert_type(faceted.replace_element(ref, Element.rect(0.0, 0.0, 1.0, 1.0)), Faceted)
+    assert_type(faceted.data_roles(panel=PanelPath.root().facet("A")), tuple[DataRoleInfo, ...])
+    assert_type(faceted.data(DataRole.X), DataValue)
     assert_type(faceted.compose([]), Composite)
     assert_type(compose(faceted, []), Composite)
     assert_type(CompositionPlan(faceted, []), CompositionPlan)

@@ -8,7 +8,7 @@ use std::{
 use lichtung_plot::{
     self as core,
     coordinates::AxisRef,
-    elements::ViewTarget,
+    elements::{ElementRef, ElementRole, LayerSlot, ViewTarget},
     layout::{FacetCell, FacetScales, PanelPath},
     operation::OperationOptions,
     Faceted, Plot, Theme,
@@ -20,7 +20,10 @@ use pyo3::{
     PyTraverseError, PyVisit,
 };
 
-use super::{native_snapshot, NativePlot, PlotRoots, PyPlotOwner, RootCapture};
+use super::{
+    components::{self, Owner as _},
+    native_snapshot, CallbackSlot, NativePlot, PlotRoots, PlotScopeRoots, PyPlotOwner, RootCapture,
+};
 use crate::{
     callbacks::{self, CallbackRoots},
     input,
@@ -28,9 +31,9 @@ use crate::{
     output::PyOutput,
     values::{
         self,
-        data::access::{parse_facet_cell, PyFacetLayout, PyPanelPath},
+        data::access::{parse_facet_cell, PyElementRef, PyFacetLayout, PyPanelPath},
         layout_report::PyLayoutReport,
-        object_model::PyPickFrame,
+        object_model::{PyElementInfo, PyElementProperties, PyPickFrame},
         results::PyRenderWithResults,
         PyTheme,
     },
@@ -85,7 +88,32 @@ struct FacetedAxisRootUpdate {
 pub(crate) struct PyFacetedOwner {
     native: Option<Arc<Faceted>>,
     panels: HashMap<PanelPath, FacetedPanelRoots>,
+    fallback_roots: PlotRoots,
     axis_overrides: HashMap<PanelPath, FacetedPanelAxisRoots>,
+}
+
+struct FacetedRootsStore<'a> {
+    owner: &'a PyFacetedOwner,
+}
+
+impl components::Store for FacetedRootsStore<'_> {
+    fn retained(&self, panel: &PanelPath, order: usize) -> PyResult<components::Retained<'_>> {
+        components::retained_in(self.owner.scope_ref(panel), order)
+    }
+}
+
+struct FacetedRootsAccess<'a> {
+    owner: &'a mut PyFacetedOwner,
+}
+
+impl components::RootAccess for FacetedRootsAccess<'_> {
+    fn scope(&self, panel: &PanelPath) -> PyResult<Option<&PlotScopeRoots>> {
+        Ok(self.owner.scope_ref(panel))
+    }
+
+    fn scope_mut(&mut self, panel: &PanelPath) -> PyResult<Option<&mut PlotScopeRoots>> {
+        self.owner.scope_mut_optional(panel)
+    }
 }
 
 macro_rules! erase_panel_plot {
@@ -250,6 +278,7 @@ impl PyFacetedOwner {
         let owner = Self {
             native: Some(Arc::new(native)),
             panels: HashMap::new(),
+            fallback_roots: PlotRoots::default(),
             axis_overrides: HashMap::new(),
         };
         Ok(py
@@ -261,6 +290,54 @@ impl PyFacetedOwner {
 
     pub(super) fn current_native(&self) -> PyResult<Arc<Faceted>> {
         native_snapshot(self.native.as_ref())
+    }
+
+    fn scope_ref(&self, panel: &PanelPath) -> Option<&PlotScopeRoots> {
+        if let Some(entry) = self.panels.get(panel) {
+            return Some(&entry.roots.root);
+        }
+        for (prefix, entry) in &self.panels {
+            if let Some(scope) = entry.roots.scope_at_prefixed(prefix, panel) {
+                return Some(scope);
+            }
+        }
+        self.fallback_roots.roots_at(panel).ok().flatten()
+    }
+
+    fn scope_mut_optional(&mut self, panel: &PanelPath) -> PyResult<Option<&mut PlotScopeRoots>> {
+        if self.panels.contains_key(panel) {
+            return Ok(Some(
+                &mut self
+                    .panels
+                    .get_mut(panel)
+                    .expect("checked panel root")
+                    .roots
+                    .root,
+            ));
+        }
+        for (prefix, entry) in &mut self.panels {
+            if let Some(scope) = entry.roots.scope_at_prefixed_mut(prefix, panel) {
+                return Ok(Some(scope));
+            }
+        }
+        self.fallback_roots.roots_at_mut(panel)
+    }
+
+    fn scope_mut_or_insert(&mut self, panel: &PanelPath) -> PyResult<&mut PlotScopeRoots> {
+        if self.panels.contains_key(panel) {
+            return Ok(&mut self
+                .panels
+                .get_mut(panel)
+                .expect("checked panel root")
+                .roots
+                .root);
+        }
+        for (prefix, entry) in &mut self.panels {
+            if let Some(scope) = entry.roots.scope_at_prefixed_mut(prefix, panel) {
+                return Ok(scope);
+            }
+        }
+        self.fallback_roots.roots_at_mut_or_insert(panel)
     }
 
     fn update(
@@ -293,6 +370,7 @@ impl PyFacetedOwner {
         for entry in self.panels.values() {
             pins.extend(entry.roots.pins(py)?);
         }
+        pins.extend(self.fallback_roots.pins(py)?);
         for entry in self.axis_overrides.values() {
             if !entry.extra.is_empty() {
                 pins.extend(callbacks::clone_roots(py, &entry.extra)?);
@@ -311,6 +389,7 @@ impl PyFacetedOwner {
         for entry in self.panels.values() {
             pins.extend(entry.roots.projection_pins(py)?);
         }
+        pins.extend(self.fallback_roots.projection_pins(py)?);
         for entry in self.axis_overrides.values() {
             for roots in entry.projection.values() {
                 if !roots.is_empty() {
@@ -340,6 +419,12 @@ impl PyFacetedOwner {
                     .push((panel.prefixed(&relative), slot, roots));
             }
         }
+        let fallback = self.fallback_roots.capture_for_canvas(py)?;
+        capture
+            .scoped
+            .try_reserve(fallback.scoped.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        capture.scoped.extend(fallback.scoped);
         for entry in self.axis_overrides.values() {
             if !entry.extra.is_empty() {
                 capture
@@ -376,6 +461,16 @@ impl PyFacetedOwner {
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             projection.extend(pins);
         }
+        let pins = self.fallback_roots.non_projection_pins(py)?;
+        non_projection
+            .try_reserve(pins.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        non_projection.extend(pins);
+        let pins = self.fallback_roots.projection_pins(py)?;
+        projection
+            .try_reserve(pins.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        projection.extend(pins);
         for entry in self.axis_overrides.values() {
             if !entry.extra.is_empty() {
                 non_projection
@@ -413,7 +508,7 @@ impl PyFacetedOwner {
 
     fn copy_impl(slf: &Bound<'_, Self>) -> PyResult<Self> {
         let py = slf.py();
-        let (native, panels, axis_overrides) = {
+        let (native, panels, fallback_roots, axis_overrides) = {
             let owner = slf.try_borrow()?;
             let native = owner.current_native()?;
             let mut panels = HashMap::new();
@@ -438,11 +533,14 @@ impl PyFacetedOwner {
             for (path, entry) in &owner.axis_overrides {
                 axis_overrides.insert(path.clone(), entry.clone_refs(py)?);
             }
-            (native, panels, axis_overrides)
+            let mut fallback_roots = PlotRoots::default();
+            owner.fallback_roots.clone_into(py, &mut fallback_roots)?;
+            (native, panels, fallback_roots, axis_overrides)
         };
         Ok(Self {
             native: Some(native),
             panels,
+            fallback_roots,
             axis_overrides,
         })
     }
@@ -511,6 +609,235 @@ impl PyFacetedOwner {
         })();
         drop(retired);
         drop(incoming);
+        result
+    }
+
+    fn component_changes(
+        slf: &Bound<'_, Self>,
+        expected: &Arc<Faceted>,
+        candidate: &Faceted,
+        refs: &[ElementRef],
+        edit: components::Edit<'_>,
+    ) -> PyResult<components::Changes> {
+        let owner = slf.try_borrow()?;
+        let store = FacetedRootsStore { owner: &owner };
+        let mut changes = components::Changes::default();
+        for reference in refs
+            .iter()
+            .filter(|reference| reference.layer_slot().is_none())
+        {
+            changes.change(
+                slf.py(),
+                expected.as_ref(),
+                candidate,
+                &store,
+                reference,
+                edit,
+            )?;
+        }
+        Ok(changes)
+    }
+
+    fn commit_structure(
+        slf: &Bound<'_, Self>,
+        expected: &Arc<Faceted>,
+        candidate: Faceted,
+        components: components::Changes,
+        removed: &[ElementRef],
+    ) -> PyResult<()> {
+        let mut layer_groups: HashMap<PanelPath, Vec<usize>> = HashMap::new();
+        let mut root_layers: HashMap<PanelPath, Vec<usize>> = HashMap::new();
+        for reference in removed {
+            if reference.role() != ElementRole::Layer {
+                continue;
+            }
+            let Some(slot) = reference.layer_slot() else {
+                continue;
+            };
+            let panel = reference.panel().clone();
+            let is_panel_root = slf.try_borrow()?.panels.contains_key(&panel);
+            if is_panel_root {
+                if let std::collections::hash_map::Entry::Vacant(entry) = root_layers.entry(panel) {
+                    let active = candidate
+                        .get_panel(entry.key())
+                        .map_err(crate::native_error)?
+                        .active_added_layer_slots();
+                    entry.insert(active);
+                }
+            } else if let LayerSlot::Added(id) = slot {
+                let ids = layer_groups.entry(panel).or_default();
+                ids.try_reserve(1)
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+                ids.push(id);
+            }
+        }
+        let mut candidate = Some(Arc::new(candidate));
+        let mut components = Some(components);
+        let mut retired_native = None;
+        let mut retired: Vec<CallbackRoots> = Vec::new();
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = owner.current_native()?;
+            if !Arc::ptr_eq(&current, expected) {
+                return Err(PyRuntimeError::new_err(
+                    "faceted changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            let applied = components
+                .as_mut()
+                .expect("prepared component changes")
+                .apply(slf.py(), &mut FacetedRootsAccess { owner: &mut owner })?;
+            retired.extend(applied);
+            for (panel, active) in root_layers {
+                if let Some(scope) = owner.scope_mut_optional(&panel)? {
+                    retired.extend(scope.retain_layers(&active));
+                }
+            }
+            for (panel, ids) in layer_groups {
+                if let Some(scope) = owner.scope_mut_optional(&panel)? {
+                    retired.extend(scope.remove_layers(&ids));
+                }
+            }
+            retired_native = owner
+                .native
+                .replace(candidate.take().expect("prepared faceted candidate"));
+            Ok(())
+        })();
+        drop(retired_native);
+        drop(retired);
+        drop(components);
+        drop(candidate);
+        result
+    }
+
+    fn commit_element_edit(
+        slf: &Bound<'_, Self>,
+        expected: &Arc<Faceted>,
+        candidate: Faceted,
+        pc_targets: Vec<(PanelPath, CallbackSlot)>,
+        payloads: Vec<CallbackRoots>,
+        components: components::Changes,
+    ) -> PyResult<()> {
+        let mut candidate = Some(Arc::new(candidate));
+        let mut pc_targets = Some(pc_targets);
+        let mut payloads = Some(payloads);
+        let mut components = Some(components);
+        let mut retired_native = None;
+        let mut retired: Vec<CallbackRoots> = Vec::new();
+        retired
+            .try_reserve(pc_targets.as_ref().map_or(0, Vec::len))
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = owner.current_native()?;
+            if !Arc::ptr_eq(&current, expected) {
+                return Err(PyRuntimeError::new_err(
+                    "faceted changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            {
+                let targets = pc_targets.as_ref().expect("prepared point-color targets");
+                let incoming = payloads.as_ref().expect("prepared point-color payloads");
+                for ((panel, slot), payload) in targets.iter().zip(incoming.iter()) {
+                    if payload.is_empty() {
+                        continue;
+                    }
+                    let scope = owner.scope_mut_or_insert(panel)?;
+                    scope.prepare_slot(slot, payload)?;
+                }
+            }
+            let applied = components
+                .as_mut()
+                .expect("prepared component changes")
+                .apply(slf.py(), &mut FacetedRootsAccess { owner: &mut owner })?;
+            retired.extend(applied);
+            retired_native = owner
+                .native
+                .replace(candidate.take().expect("prepared faceted candidate"));
+            let targets = pc_targets.take().expect("prepared point-color targets");
+            let incoming = payloads.take().expect("prepared point-color payloads");
+            for ((panel, slot), payload) in targets.into_iter().zip(incoming) {
+                let old = if let Some(scope) = owner.scope_mut_optional(&panel)? {
+                    scope.replace(slot, payload)
+                } else {
+                    debug_assert!(payload.is_empty());
+                    Vec::new()
+                };
+                if !old.is_empty() {
+                    retired.push(old);
+                }
+            }
+            Ok(())
+        })();
+        drop(retired_native);
+        drop(retired);
+        drop(components);
+        drop(payloads);
+        drop(pc_targets);
+        drop(candidate);
+        result
+    }
+
+    fn commit_replace_layer(
+        slf: &Bound<'_, Self>,
+        expected: &Arc<Faceted>,
+        candidate: Faceted,
+        target_panel: &PanelPath,
+        target_slot: CallbackSlot,
+        clear_layer_pc: Option<usize>,
+        roots: CallbackRoots,
+    ) -> PyResult<()> {
+        let mut candidate = Some(Arc::new(candidate));
+        let mut roots = Some(roots);
+        let mut retired_native = None;
+        let mut retired: Vec<CallbackRoots> = Vec::new();
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = owner.current_native()?;
+            if !Arc::ptr_eq(&current, expected) {
+                return Err(PyRuntimeError::new_err(
+                    "faceted changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            if roots.as_ref().is_some_and(|roots| !roots.is_empty()) {
+                let scope = owner.scope_mut_or_insert(target_panel)?;
+                scope.prepare_slot(
+                    &target_slot,
+                    roots.as_ref().expect("prepared callback roots"),
+                )?;
+            } else if let Some(scope) = owner.scope_mut_optional(target_panel)? {
+                scope.prepare_slot(
+                    &target_slot,
+                    roots.as_ref().expect("prepared callback roots"),
+                )?;
+            }
+            let old_native = owner
+                .native
+                .replace(candidate.take().expect("prepared faceted candidate"));
+            let payload = roots.take().expect("prepared callback roots");
+            let (old_roots, old_pc) = if let Some(scope) = owner.scope_mut_optional(target_panel)? {
+                let old_roots = scope.replace(target_slot, payload);
+                let old_pc = clear_layer_pc
+                    .map(|id| scope.replace(CallbackSlot::LayerPointColor(id), Vec::new()))
+                    .unwrap_or_default();
+                (old_roots, old_pc)
+            } else {
+                debug_assert!(payload.is_empty());
+                (Vec::new(), Vec::new())
+            };
+            retired_native = Some(old_native);
+            if !old_roots.is_empty() {
+                retired.push(old_roots);
+            }
+            if !old_pc.is_empty() {
+                retired.push(old_pc);
+            }
+            Ok(())
+        })();
+        drop(retired_native);
+        drop(retired);
+        drop(roots);
+        drop(candidate);
         result
     }
 
@@ -705,12 +1032,281 @@ impl PyFacetedOwner {
         Ok(Self {
             native: Some(Arc::new(native)),
             panels: roots,
+            fallback_roots: PlotRoots::default(),
             axis_overrides: HashMap::new(),
         })
     }
 
     fn copy(slf: &Bound<'_, Self>) -> PyResult<Self> {
         Self::copy_impl(slf)
+    }
+
+    #[pyo3(signature=(*, slot=None, panel=None, parent=None, name=None, role=None, axis=None, side=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "complete ElementQuery keyword filters"
+    )]
+    fn elements<'py>(
+        &self,
+        py: Python<'py>,
+        slot: Option<&Bound<'_, PyAny>>,
+        panel: Option<&PyPanelPath>,
+        parent: Option<&PyElementRef>,
+        name: Option<String>,
+        role: Option<&Bound<'_, PyAny>>,
+        axis: Option<&values::numeric::coords::PyAxisRef>,
+        side: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let query =
+            values::object_model::extended_query(slot, panel, parent, name, role, axis, side)?;
+        let native = self.current_native()?;
+        let references = native.elements(query).map_err(crate::native_error)?;
+        PyTuple::new(
+            py,
+            references.into_iter().map(|native| PyElementRef { native }),
+        )
+    }
+
+    #[pyo3(signature=(target=None, /, *, panel=None, parent=None, name=None, role=None, axis=None, side=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "complete ElementQuery keyword filters"
+    )]
+    fn element_ref(
+        &self,
+        target: Option<&Bound<'_, PyAny>>,
+        panel: Option<&PyPanelPath>,
+        parent: Option<&PyElementRef>,
+        name: Option<String>,
+        role: Option<&Bound<'_, PyAny>>,
+        axis: Option<&values::numeric::coords::PyAxisRef>,
+        side: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<PyElementRef> {
+        let query =
+            values::object_model::extended_query(target, panel, parent, name, role, axis, side)?;
+        let native = self.current_native()?;
+        Ok(PyElementRef {
+            native: native.element_ref(query).map_err(crate::native_error)?,
+        })
+    }
+
+    fn element_info(&self, reference: &PyElementRef) -> PyResult<PyElementInfo> {
+        let native = self.current_native()?;
+        Ok(PyElementInfo {
+            native: native
+                .element_info(&reference.native)
+                .map_err(crate::native_error)?,
+        })
+    }
+
+    fn element_properties(
+        &self,
+        py: Python<'_>,
+        reference: &PyElementRef,
+    ) -> PyResult<PyElementProperties> {
+        let native = self.current_native()?;
+        let props = native
+            .element_properties(&reference.native)
+            .map_err(crate::native_error)?;
+        let kept = callbacks::ElementCallbacks::properties(py, &props, || {
+            let component = native.component_order(&reference.native)?;
+            let declaration = reference.native.declaration();
+            Ok(self
+                .scope_ref(declaration.panel())
+                .into_iter()
+                .flat_map(move |scope| scope.declaration_groups(&reference.native, component))
+                .flatten())
+        })?;
+        Ok(PyElementProperties::from_parts(props, kept))
+    }
+
+    fn read_element(&self, py: Python<'_>, reference: &PyElementRef) -> PyResult<Py<PyAny>> {
+        let native = self.current_native()?;
+        native.read_declaration(py, &reference.native, |component| {
+            let declaration = reference.native.declaration();
+            Ok(self
+                .scope_ref(declaration.panel())
+                .into_iter()
+                .flat_map(move |scope| scope.declaration_groups(&reference.native, component))
+                .flatten())
+        })
+    }
+
+    #[pyo3(signature=(*, target=None, panel=None, role=None))]
+    fn data_roles<'py>(
+        &self,
+        py: Python<'py>,
+        target: Option<&PyElementRef>,
+        panel: Option<&PyPanelPath>,
+        role: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        if target.is_some() && panel.is_some() {
+            return Err(PyTypeError::new_err(
+                "target and panel are mutually exclusive",
+            ));
+        }
+        let native = self.current_native()?;
+        let roles = match (&target, &panel) {
+            (Some(target), None) => native.data_roles_at(&target.native),
+            (None, Some(panel)) => native.data_roles_in(&panel.native),
+            _ => native.data_roles(),
+        }
+        .map_err(crate::native_error)?;
+        values::data::access::roles_tuple(py, roles, role)
+    }
+
+    fn data(&self, value: &Bound<'_, PyAny>) -> PyResult<values::data::access::PyDataValue> {
+        let selector = values::data::access::selector(value)?;
+        let native = self.current_native()?;
+        native
+            .data(selector)
+            .map(|native| values::data::access::PyDataValue { native })
+            .map_err(crate::native_error)
+    }
+
+    fn edit_elements_dict(
+        slf: &Bound<'_, Self>,
+        targets: &Bound<'_, PyAny>,
+        edits: &Bound<'_, pyo3::types::PyDict>,
+    ) -> PyResult<()> {
+        let expected = {
+            let owner = slf.try_borrow()?;
+            owner.current_native()?
+        };
+        let refs = values::object_model::extract_target_refs(targets)?;
+        let (edit_list, pc_roots) = values::object_model::extract_edits_dict(edits)?;
+        let fields = components::Edit::fields(&edit_list, &pc_roots);
+        let mut pc_targets: Vec<(PanelPath, CallbackSlot)> = Vec::new();
+        if matches!(fields, Some(components::Edit::Fields { color: Some(_) })) {
+            pc_targets
+                .try_reserve(refs.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            for reference in &refs {
+                if reference.selection().is_some() || reference.is_occurrence_restricted() {
+                    continue;
+                }
+                let panel = reference.declaration().panel().clone();
+                let slot = match reference.layer_slot() {
+                    Some(LayerSlot::Primary) => CallbackSlot::PointColor,
+                    Some(LayerSlot::Added(slot_id)) => CallbackSlot::LayerPointColor(slot_id),
+                    None => continue,
+                    Some(_) => CallbackSlot::AppendExtra,
+                };
+                pc_targets.push((panel, slot));
+            }
+        }
+        let mut payloads = Vec::new();
+        payloads
+            .try_reserve(pc_targets.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for _ in 0..pc_targets.len() {
+            payloads.push(if pc_roots.is_empty() {
+                Vec::new()
+            } else {
+                callbacks::clone_roots(slf.py(), &pc_roots)?
+            });
+        }
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .edit_elements(refs.iter().cloned(), edit_list)
+            .map_err(crate::native_error)?;
+        let components = match fields {
+            Some(edit) => Self::component_changes(slf, &expected, &candidate, &refs, edit)?,
+            None => components::Changes::default(),
+        };
+        Self::commit_element_edit(slf, &expected, candidate, pc_targets, payloads, components)
+    }
+
+    fn replace_element(
+        slf: &Bound<'_, Self>,
+        reference: &PyElementRef,
+        replacement: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let expected = {
+            let owner = slf.try_borrow()?;
+            owner.current_native()?
+        };
+        let target = reference.native.clone();
+        let target_panel = target.declaration().panel().clone();
+        let is_root = target.role() == ElementRole::Layer;
+        let slot_kind = target.layer_slot();
+        let (snap, roots) = values::object_model::extract_replacement_snapshot(py, replacement)?;
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .replace_element(&target, snap)
+            .map_err(crate::native_error)?;
+        if slot_kind.is_none() {
+            let changes = Self::component_changes(
+                slf,
+                &expected,
+                &candidate,
+                std::slice::from_ref(&target),
+                components::Edit::Replace(&roots),
+            )?;
+            return Self::commit_structure(slf, &expected, candidate, changes, &[]);
+        }
+        let target_slot = match (slot_kind, is_root) {
+            (Some(LayerSlot::Added(slot_id)), true) => CallbackSlot::ReplaceLayerExtra(slot_id),
+            (Some(LayerSlot::Added(slot_id)), false) => CallbackSlot::LayerExtra(slot_id),
+            (Some(LayerSlot::Primary), true) => CallbackSlot::PointColor,
+            _ => CallbackSlot::AppendExtra,
+        };
+        let clear_layer_pc = match (slot_kind, is_root) {
+            (Some(LayerSlot::Added(slot_id)), true) => Some(slot_id),
+            _ => None,
+        };
+        Self::commit_replace_layer(
+            slf,
+            &expected,
+            candidate,
+            &target_panel,
+            target_slot,
+            clear_layer_pc,
+            roots,
+        )
+    }
+
+    #[pyo3(signature=(targets, *, before=None, after=None, to=None))]
+    fn move_elements(
+        slf: &Bound<'_, Self>,
+        targets: &Bound<'_, PyAny>,
+        before: Option<&Bound<'_, PyAny>>,
+        after: Option<&Bound<'_, PyAny>>,
+        to: Option<&str>,
+    ) -> PyResult<()> {
+        let expected = {
+            let owner = slf.try_borrow()?;
+            owner.current_native()?
+        };
+        let refs = values::object_model::extract_target_refs(targets)?;
+        let order = values::object_model::extract_layer_order(before, after, to)?;
+        let first = refs.first().cloned();
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .move_elements(refs, order)
+            .map_err(crate::native_error)?;
+        let changes = components::Changes::movement(expected.as_ref(), &candidate, first.as_ref())?;
+        Self::commit_structure(slf, &expected, candidate, changes, &[])
+    }
+
+    fn remove_elements(slf: &Bound<'_, Self>, targets: &Bound<'_, PyAny>) -> PyResult<()> {
+        let expected = {
+            let owner = slf.try_borrow()?;
+            owner.current_native()?
+        };
+        let refs = values::object_model::extract_target_refs(targets)?;
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .remove_elements(refs.iter().cloned())
+            .map_err(crate::native_error)?;
+        let changes =
+            Self::component_changes(slf, &expected, &candidate, &refs, components::Edit::Remove)?;
+        Self::commit_structure(slf, &expected, candidate, changes, &refs)
     }
 
     #[pyo3(signature = (width, height))]
@@ -1201,6 +1797,7 @@ impl PyFacetedOwner {
             entry.roots.traverse(&visit)?;
             entry.inputs.traverse(&visit)?;
         }
+        self.fallback_roots.traverse(&visit)?;
         for entry in self.axis_overrides.values() {
             entry.traverse(&visit)?;
         }
@@ -1213,6 +1810,7 @@ impl PyFacetedOwner {
             (
                 owner.native.take(),
                 std::mem::take(&mut owner.panels),
+                std::mem::take(&mut owner.fallback_roots),
                 std::mem::take(&mut owner.axis_overrides),
             )
         };

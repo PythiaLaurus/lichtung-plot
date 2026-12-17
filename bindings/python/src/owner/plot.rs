@@ -971,7 +971,7 @@ impl PyPlotOwner {
             if !layers.is_empty() {
                 owner.roots.prepare_lookup()?;
             }
-            let mut retired = changes.apply_plot(slf.py(), &mut owner.roots)?;
+            let mut retired = changes.apply(slf.py(), &mut owner.roots)?;
             if removed_root_layer {
                 retired.extend(
                     owner
@@ -2715,7 +2715,7 @@ owner_api! {
                         .prepare_slot(slot, payload)?;
                 }
             }
-            retired_components = components.apply_plot(slf.py(), &mut owner.roots)?;
+            retired_components = components.apply(slf.py(), &mut owner.roots)?;
             retired_native = owner.native.replace(incoming);
             let payloads = incoming_roots
                 .take()

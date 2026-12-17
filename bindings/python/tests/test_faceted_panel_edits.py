@@ -194,3 +194,51 @@ def test_faceted_axis_in_atomic_reentry_and_exception_identity():
         root.axis_in("x", target=PanelPath.root().facet("missing"), title="Missing")
     svg = root.encode("svg", preserve_text=True)
     assert b"Broken" not in svg and b"Outer" not in svg and b"Missing" not in svg
+
+
+def test_faceted_whole_root_elements_edits_and_callback_roots():
+    from lichtung_plot.data import DataRole
+    from lichtung_plot.elements import ElementRole, LayerSlot
+    from lichtung_plot.scales import ColorChannel, ComponentColorScale, Normalization
+
+    def normalize(value):
+        return value
+    normalize_ref = weakref.ref(normalize)
+    channel = ColorChannel.components(
+        [[0.0, 1.0], [1.0, 0.0]],
+        ComponentColorScale.table(
+            [[(0, 0, 0), (255, 0, 0)], [(0, 255, 0), (255, 255, 0)]],
+            normalizations=(Normalization.function(normalize, lambda value: value), None),
+        ),
+    )
+    left = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).add(
+        lp.Layer([lp.Element.rect(0.0, 0.0, 1.0, 1.0)], name="inset"))
+    root = lp.facet_series(
+        [("A", left), ("B", lp.scatter(x=[0.0, 1.0], y=[2.0, 1.0]))],
+        layout=FacetLayout.row(),
+    )
+    path_a = PanelPath.root().facet("A")
+    primary = root.element_ref(LayerSlot.PRIMARY, panel=path_a)
+    inset = root.element_ref("inset", panel=path_a)
+    inset_child = root.element_ref(parent=inset)
+    assert root.element_info(inset).role == ElementRole.LAYER
+    assert len(root.elements(panel=path_a)) == 2
+    assert isinstance(root.read_element(primary), lp.Layer)
+    assert root.data_roles(panel=path_a, role=DataRole.X)
+    root.edit_elements(primary, point_color=channel)
+    del channel, normalize
+    gc.collect()
+    assert normalize_ref() is not None
+    root.edit_elements(inset_child, visible=False)
+    root.move_elements(inset, before=LayerSlot.PRIMARY)
+    assert root.element_properties(inset_child).visible is False
+    root.remove_elements(inset)
+    with pytest.raises(lp.DataError):
+        root.element_info(inset_child)
+    old_layer = root.element_ref(panel=path_a)
+    root.replace_panel(path_a, lp.scatter(x=[0.0, 1.0], y=[4.0, 5.0]))
+    with pytest.raises(lp.DataError):
+        root.element_info(old_layer)
+    gc.collect()
+    assert normalize_ref() is None
+

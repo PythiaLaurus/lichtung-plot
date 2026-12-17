@@ -164,8 +164,11 @@ GridLines 仍广播到所有占用板，其余分面组件必须显式选择占�
 `Faceted` 的 `facet_axes(mode, labels=None)` 选择原生轨道空间分配与主轴刻度显示。
 `facet_space` 更新同一 `FacetSpec`，保留顺序、尺度、主题、轴与其他局部控制；
 `facet_axes` 将 `mode`／`labels`（`None` 跟随 `mode`）映射为 `All`、`OuterLabels`
-或 `Outer`，并拒绝 `mode="outer", labels="all"`。`Faceted` 整根元素／`data_roles`、
-参考线、文字标注与 `facet_empty` 留待后续片。
+或 `Outer`，并拒绝 `mode="outer", labels="all"`。`Faceted` 也提供整根
+`elements`／`element_ref`／`element_info`／`element_properties`／`read_element`、
+核心支持的 `edit_elements`／`replace_element`／`move_elements`／`remove_elements`、
+`data_roles` 与 `data`，沿用 Plot/Canvas 的查询与编辑实参、真实引用、异常与 GC 根；
+`replace_panel` 仅淘汰被替换子图。父级参考线与文字标注留待后续片。
 
 `Element.group(children).layout(layout)` 可为 Canvas 网格、分割或自由板中的独立局部组合，也可为作为 Plot 组件边轨附加的根 `Element.group` 附加响应组件布局：既可使用内置 `layout.BadgeLayout()`，也可传入任意满足 `layout.ComponentLayout` 类型 `Protocol` 的用户自定义实现。`intrinsic(ctx)` 通过 `ctx.child(i)` 读取子项并返回 `layout.Requirements(hard, preferred, width_dependent)`；`measure(ctx, constraints)` 接收 `layout.Constraints(min_width=0.0, max_width=None, min_height=0.0, max_height=None)`，通过 `ctx.child(i)`、`measure_child(i, constraints)`、`place(i, (x, y))`、`finish(size, placements)` 或 `miss`／`miss_child` 返回原生 `layout.ComponentPlan`（保留 `size`、`baseline`、`ink`、`clips`）或带真实地址的 `layout.ComponentFitMiss`。`ctx.check_size(size)` 可在消费放置项前检查尺寸约束。
 上下文仅在当前同步调用与所属线程有效；过期上下文、跨宿主或跨轮次的计划与 placement 会明确拒绝，原始 Python 异常原样传播，复制与替换各自释放回调根，冻结后的 `Output`／`PickFrame` 不保活也不重跑布局。

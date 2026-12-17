@@ -6,7 +6,7 @@ from datetime import date as _date, datetime as _datetime, timedelta as _timedel
 from numbers import Integral
 from os import PathLike
 from typing import (
-    TYPE_CHECKING,
+    TYPE_CHECKING, Any,
     Callable,
     Iterable,
     Literal,
@@ -411,14 +411,222 @@ class _LocalAxes:
         return self
 
 
-class _Handle(_LocalAxes):
+_ElementSelf = TypeVar("_ElementSelf", bound="_Elements")
+
+
+class _Elements:
+    __slots__ = ()
+
+    def _elements_owner(
+        self,
+    ) -> _native._PlotOwner | _native._CanvasOwner | _native._FacetedOwner:
+        return cast(
+            _native._PlotOwner | _native._CanvasOwner | _native._FacetedOwner,
+            cast(Any, self)._owner,
+        )
+
+    def elements(
+        self,
+        *,
+        slot: LayerSlot | int | None = None,
+        panel: PanelPath | None = None,
+        parent: _native.ElementRef | None = None,
+        name: str | None = None,
+        role: ElementRole | None = None,
+        axis: AxisRef | None = None,
+        side: ElementSide | None = None,
+    ) -> tuple[_native.ElementRef, ...]:
+        return self._elements_owner().elements(
+            slot=slot, panel=panel, parent=parent, name=name, role=role, axis=axis, side=side,
+        )
+
+    def element_ref(
+        self,
+        target: LayerSlot | int | str | None = None,
+        /,
+        *,
+        panel: PanelPath | None = None,
+        parent: _native.ElementRef | None = None,
+        name: str | None = None,
+        role: ElementRole | None = None,
+        axis: AxisRef | None = None,
+        side: ElementSide | None = None,
+    ) -> _native.ElementRef:
+        return self._elements_owner().element_ref(
+            target, panel=panel, parent=parent, name=name, role=role, axis=axis, side=side,
+        )
+
+    def element_info(self, reference: _native.ElementRef, /) -> ElementInfo:
+        """Read immutable metadata for one live declaration or member selection."""
+        return self._elements_owner().element_info(reference)
+
+    def element_properties(self, reference: _native.ElementRef, /) -> ElementProperties:
+        """Read an immutable snapshot of local property directives at one declaration or member."""
+        return self._elements_owner().element_properties(reference)
+
+    def read_element(self, reference: _native.ElementRef, /) -> Layer | Element:
+        return self._elements_owner().read_element(reference)
+
+    def edit_elements(
+        self: _ElementSelf,
+        targets: _TargetRefs,
+        /,
+        *,
+        point_color: _ColorEdit = cast("_ColorEdit", _UNSET),
+        point_size: _SizeEdit = cast("_SizeEdit", _UNSET),
+        point_shape: _ShapeEdit = cast("_ShapeEdit", _UNSET),
+        point_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
+        point_outline: _StrokeEdit = cast("_StrokeEdit", _UNSET),
+        stroke: _StrokeEdit = cast("_StrokeEdit", _UNSET),
+        line_color: _ColorEdit = cast("_ColorEdit", _UNSET),
+        line_width: _WidthEdit = cast("_WidthEdit", _UNSET),
+        line_pattern: _PatternEdit = cast("_PatternEdit", _UNSET),
+        line_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
+        fill: _PaintEdit = cast("_PaintEdit", _UNSET),
+        fill_color: _ColorEdit = cast("_ColorEdit", _UNSET),
+        fill_pattern: Paint | None = cast("Paint | None", _UNSET),
+        fill_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
+        outline: _StrokeEdit = cast("_StrokeEdit", _UNSET),
+        edge_color: _ColorEdit = cast("_ColorEdit", _UNSET),
+        edge_width: float | None = cast("float | None", _UNSET),
+        edge_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
+        text_color: _ColorEdit = cast("_ColorEdit", _UNSET),
+        text_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
+        font_size: float | None = cast("float | None", _UNSET),
+        rotation: float | None = cast("float | None", _UNSET),
+        hatch_spacing: float | None = cast("float | None", _UNSET),
+        visible: bool | None = cast("bool | None", _UNSET),
+        line_cap: LineCapValue | None = cast("LineCapValue | None", _UNSET),
+        line_join: LineJoinValue | None = cast("LineJoinValue | None", _UNSET),
+        miter_limit: float | None = cast("float | None", _UNSET),
+        fill_rule: FillRuleValue | None = cast("FillRuleValue | None", _UNSET),
+        path_effects: Sequence[PathEffect] | None = cast("Sequence[PathEffect] | None", _UNSET),
+        opacity: float | None = cast("float | None", _UNSET),
+        blend: BlendValue | None = cast("BlendValue | None", _UNSET),
+        isolation: IsolationValue | None = cast("IsolationValue | None", _UNSET),
+        text_style: TextTheme | None = cast("TextTheme | None", _UNSET),
+        family: str | Sequence[str] | None = cast("str | Sequence[str] | None", _UNSET),
+        weight: _WeightValue | None = cast("_WeightValue | None", _UNSET),
+        line_height: float | None = cast("float | None", _UNSET),
+        text_layout: TextLayout | None = cast("TextLayout | None", _UNSET),
+        point_layer_color: Color | OpaqueColor | str | None = cast("Color | OpaqueColor | str | None", _UNSET),
+        point_layer_radius: int | None = cast("int | None", _UNSET),
+        point_layer_alpha: float | None = cast("float | None", _UNSET),
+        significance_mark_style: SignificanceMarkStyle | None = cast("SignificanceMarkStyle | None", _UNSET),
+        bar_width: float | None = cast("float | None", _UNSET),
+        body_width: float | None = cast("float | None", _UNSET),
+        arrow: ArrowStyle | None = cast("ArrowStyle | None", _UNSET),
+        bracket_depth_px: float | None = cast("float | None", _UNSET),
+        bracket_offset_px: float | None = cast("float | None", _UNSET),
+        text: Text | str | None = cast("Text | str | None", _UNSET),
+        text_anchor: _AnchorInput | None = cast("_AnchorInput | None", _UNSET),
+        text_offset: tuple[float, float] | None = cast("tuple[float, float] | None", _UNSET),
+        transform: _TransformEdit = cast("_TransformEdit", _UNSET),
+        placement_anchor: _AnchorInput | None = cast("_AnchorInput | None", _UNSET),
+        placement_offset: tuple[float, float] | None = cast("tuple[float, float] | None", _UNSET),
+        clip: _ClipEdit = cast("_ClipEdit", _UNSET),
+    ) -> _ElementSelf:
+        """Atomically apply local property directives to one or more references."""
+        packed = _pack_edits((
+            ("point_color", point_color),
+            ("point_size", point_size),
+            ("point_shape", point_shape),
+            ("point_alpha", point_alpha),
+            ("point_outline", point_outline),
+            ("stroke", stroke),
+            ("line_color", line_color),
+            ("line_width", line_width),
+            ("line_pattern", line_pattern),
+            ("line_alpha", line_alpha),
+            ("fill", fill),
+            ("fill_color", fill_color),
+            ("fill_pattern", fill_pattern),
+            ("fill_alpha", fill_alpha),
+            ("outline", outline),
+            ("edge_color", edge_color),
+            ("edge_width", edge_width),
+            ("edge_alpha", edge_alpha),
+            ("text_color", text_color),
+            ("text_alpha", text_alpha),
+            ("font_size", font_size),
+            ("rotation", rotation),
+            ("hatch_spacing", hatch_spacing),
+            ("visible", visible),
+            ("line_cap", line_cap),
+            ("line_join", line_join),
+            ("miter_limit", miter_limit),
+            ("fill_rule", fill_rule),
+            ("path_effects", path_effects),
+            ("opacity", opacity),
+            ("blend", blend),
+            ("isolation", isolation),
+            ("text_style", text_style),
+            ("family", family),
+            ("weight", weight),
+            ("line_height", line_height),
+            ("text_layout", text_layout),
+            ("point_layer_color", point_layer_color),
+            ("point_layer_radius", point_layer_radius),
+            ("point_layer_alpha", point_layer_alpha),
+            ("significance_mark_style", significance_mark_style),
+            ("bar_width", bar_width),
+            ("body_width", body_width),
+            ("arrow", arrow),
+            ("bracket_depth_px", bracket_depth_px),
+            ("bracket_offset_px", bracket_offset_px),
+            ("text", text),
+            ("text_anchor", text_anchor),
+            ("text_offset", text_offset),
+            ("transform", transform),
+            ("placement_anchor", placement_anchor),
+            ("placement_offset", placement_offset),
+            ("clip", clip),
+        ))
+        self._elements_owner().edit_elements_dict(targets, packed)
+        return self
+
+    def replace_element(self: _ElementSelf, reference: _native.ElementRef, replacement: Layer | Element | DrawnElement, /) -> _ElementSelf:
+        """Atomically replace one declaration root or child element, invalidating its old reference."""
+        self._elements_owner().replace_element(reference, replacement)
+        return self
+
+    def move_elements(
+        self: _ElementSelf,
+        targets: _TargetRefs,
+        /,
+        *,
+        before: _native.ElementRef | LayerSlot | int | None = None,
+        after: _native.ElementRef | LayerSlot | int | None = None,
+        to: LayerMoveTarget | None = None,
+    ) -> _ElementSelf:
+        """Atomically reorder sibling declarations under the same immediate parent."""
+        self._elements_owner().move_elements(targets, before=before, after=after, to=to)
+        return self
+
+    def remove_elements(self: _ElementSelf, targets: _TargetRefs, /) -> _ElementSelf:
+        """Atomically remove one or more declaration-level layers or child elements."""
+        self._elements_owner().remove_elements(targets)
+        return self
+
+    def render_for_picking(self, *, cancel: CancelToken | None = None) -> PickFrame:
+        """Prepare and freeze one scene with its exact same-frame semantic picking index."""
+        return self._elements_owner().render_for_picking(cancel=cancel)
+
+    def data_roles(self, *, target: _native.ElementRef | None = None, panel: PanelPath | None = None,
+                   role: DataRole | None = None) -> tuple[_native.DataRoleInfo, ...]:
+        return self._elements_owner().data_roles(target=target, panel=panel, role=role)
+
+    def data(self, role: DataSelector, /) -> _native.DataValue:
+        return self._elements_owner().data(role)
+
+
+class _Handle(_Elements, _LocalAxes):
     __slots__ = ()
     _owner: _native._PlotOwner
 
 
 _P = TypeVar("_P", bound="Plot")
 _H = TypeVar("_H", bound=_Handle)
-_Self = TypeVar("_Self", bound="Plot | Canvas")
 
 
 class Plot(_Handle):
@@ -553,200 +761,6 @@ class Plot(_Handle):
     ) -> NumericFormat | None:
         """Read the actual authored override without preparing the plot."""
         return self._owner.get_numeric_format(target=target, variable=variable, owner=owner)
-
-    def elements(
-        self,
-        *,
-        slot: LayerSlot | int | None = None,
-        panel: PanelPath | None = None,
-        parent: _native.ElementRef | None = None,
-        name: str | None = None,
-        role: ElementRole | None = None,
-        axis: AxisRef | None = None,
-        side: ElementSide | None = None,
-    ) -> tuple[_native.ElementRef, ...]:
-        return self._owner.elements(
-            slot=slot, panel=panel, parent=parent, name=name, role=role, axis=axis, side=side,
-        )
-
-    def element_ref(
-        self,
-        target: LayerSlot | int | str | None = None,
-        /,
-        *,
-        panel: PanelPath | None = None,
-        parent: _native.ElementRef | None = None,
-        name: str | None = None,
-        role: ElementRole | None = None,
-        axis: AxisRef | None = None,
-        side: ElementSide | None = None,
-    ) -> _native.ElementRef:
-        return self._owner.element_ref(
-            target, panel=panel, parent=parent, name=name, role=role, axis=axis, side=side,
-        )
-
-    def element_info(self, reference: _native.ElementRef, /) -> ElementInfo:
-        """Read immutable metadata for one live declaration or member selection."""
-        return self._owner.element_info(reference)
-
-    def element_properties(self, reference: _native.ElementRef, /) -> ElementProperties:
-        """Read an immutable snapshot of local property directives at one declaration or member."""
-        return self._owner.element_properties(reference)
-
-    def read_element(self, reference: _native.ElementRef, /) -> Layer | Element:
-        return self._owner.read_element(reference)
-
-    def edit_elements(
-        self: _Self,
-        targets: _TargetRefs,
-        /,
-        *,
-        point_color: _ColorEdit = cast("_ColorEdit", _UNSET),
-        point_size: _SizeEdit = cast("_SizeEdit", _UNSET),
-        point_shape: _ShapeEdit = cast("_ShapeEdit", _UNSET),
-        point_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
-        point_outline: _StrokeEdit = cast("_StrokeEdit", _UNSET),
-        stroke: _StrokeEdit = cast("_StrokeEdit", _UNSET),
-        line_color: _ColorEdit = cast("_ColorEdit", _UNSET),
-        line_width: _WidthEdit = cast("_WidthEdit", _UNSET),
-        line_pattern: _PatternEdit = cast("_PatternEdit", _UNSET),
-        line_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
-        fill: _PaintEdit = cast("_PaintEdit", _UNSET),
-        fill_color: _ColorEdit = cast("_ColorEdit", _UNSET),
-        fill_pattern: Paint | None = cast("Paint | None", _UNSET),
-        fill_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
-        outline: _StrokeEdit = cast("_StrokeEdit", _UNSET),
-        edge_color: _ColorEdit = cast("_ColorEdit", _UNSET),
-        edge_width: float | None = cast("float | None", _UNSET),
-        edge_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
-        text_color: _ColorEdit = cast("_ColorEdit", _UNSET),
-        text_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
-        font_size: float | None = cast("float | None", _UNSET),
-        rotation: float | None = cast("float | None", _UNSET),
-        hatch_spacing: float | None = cast("float | None", _UNSET),
-        visible: bool | None = cast("bool | None", _UNSET),
-        line_cap: LineCapValue | None = cast("LineCapValue | None", _UNSET),
-        line_join: LineJoinValue | None = cast("LineJoinValue | None", _UNSET),
-        miter_limit: float | None = cast("float | None", _UNSET),
-        fill_rule: FillRuleValue | None = cast("FillRuleValue | None", _UNSET),
-        path_effects: Sequence[PathEffect] | None = cast("Sequence[PathEffect] | None", _UNSET),
-        opacity: float | None = cast("float | None", _UNSET),
-        blend: BlendValue | None = cast("BlendValue | None", _UNSET),
-        isolation: IsolationValue | None = cast("IsolationValue | None", _UNSET),
-        text_style: TextTheme | None = cast("TextTheme | None", _UNSET),
-        family: str | Sequence[str] | None = cast("str | Sequence[str] | None", _UNSET),
-        weight: _WeightValue | None = cast("_WeightValue | None", _UNSET),
-        line_height: float | None = cast("float | None", _UNSET),
-        text_layout: TextLayout | None = cast("TextLayout | None", _UNSET),
-        point_layer_color: Color | OpaqueColor | str | None = cast("Color | OpaqueColor | str | None", _UNSET),
-        point_layer_radius: int | None = cast("int | None", _UNSET),
-        point_layer_alpha: float | None = cast("float | None", _UNSET),
-        significance_mark_style: SignificanceMarkStyle | None = cast("SignificanceMarkStyle | None", _UNSET),
-        bar_width: float | None = cast("float | None", _UNSET),
-        body_width: float | None = cast("float | None", _UNSET),
-        arrow: ArrowStyle | None = cast("ArrowStyle | None", _UNSET),
-        bracket_depth_px: float | None = cast("float | None", _UNSET),
-        bracket_offset_px: float | None = cast("float | None", _UNSET),
-        text: Text | str | None = cast("Text | str | None", _UNSET),
-        text_anchor: _AnchorInput | None = cast("_AnchorInput | None", _UNSET),
-        text_offset: tuple[float, float] | None = cast("tuple[float, float] | None", _UNSET),
-        transform: _TransformEdit = cast("_TransformEdit", _UNSET),
-        placement_anchor: _AnchorInput | None = cast("_AnchorInput | None", _UNSET),
-        placement_offset: tuple[float, float] | None = cast("tuple[float, float] | None", _UNSET),
-        clip: _ClipEdit = cast("_ClipEdit", _UNSET),
-    ) -> _Self:
-        """Atomically apply local property directives to one or more references."""
-        packed = _pack_edits((
-            ("point_color", point_color),
-            ("point_size", point_size),
-            ("point_shape", point_shape),
-            ("point_alpha", point_alpha),
-            ("point_outline", point_outline),
-            ("stroke", stroke),
-            ("line_color", line_color),
-            ("line_width", line_width),
-            ("line_pattern", line_pattern),
-            ("line_alpha", line_alpha),
-            ("fill", fill),
-            ("fill_color", fill_color),
-            ("fill_pattern", fill_pattern),
-            ("fill_alpha", fill_alpha),
-            ("outline", outline),
-            ("edge_color", edge_color),
-            ("edge_width", edge_width),
-            ("edge_alpha", edge_alpha),
-            ("text_color", text_color),
-            ("text_alpha", text_alpha),
-            ("font_size", font_size),
-            ("rotation", rotation),
-            ("hatch_spacing", hatch_spacing),
-            ("visible", visible),
-            ("line_cap", line_cap),
-            ("line_join", line_join),
-            ("miter_limit", miter_limit),
-            ("fill_rule", fill_rule),
-            ("path_effects", path_effects),
-            ("opacity", opacity),
-            ("blend", blend),
-            ("isolation", isolation),
-            ("text_style", text_style),
-            ("family", family),
-            ("weight", weight),
-            ("line_height", line_height),
-            ("text_layout", text_layout),
-            ("point_layer_color", point_layer_color),
-            ("point_layer_radius", point_layer_radius),
-            ("point_layer_alpha", point_layer_alpha),
-            ("significance_mark_style", significance_mark_style),
-            ("bar_width", bar_width),
-            ("body_width", body_width),
-            ("arrow", arrow),
-            ("bracket_depth_px", bracket_depth_px),
-            ("bracket_offset_px", bracket_offset_px),
-            ("text", text),
-            ("text_anchor", text_anchor),
-            ("text_offset", text_offset),
-            ("transform", transform),
-            ("placement_anchor", placement_anchor),
-            ("placement_offset", placement_offset),
-            ("clip", clip),
-        ))
-        self._owner.edit_elements_dict(targets, packed)
-        return self
-
-    def replace_element(self: _Self, reference: _native.ElementRef, replacement: Layer | Element | DrawnElement, /) -> _Self:
-        """Atomically replace one declaration root or child element, invalidating its old reference."""
-        self._owner.replace_element(reference, replacement)
-        return self
-
-    def move_elements(
-        self: _Self,
-        targets: _TargetRefs,
-        /,
-        *,
-        before: _native.ElementRef | LayerSlot | int | None = None,
-        after: _native.ElementRef | LayerSlot | int | None = None,
-        to: LayerMoveTarget | None = None,
-    ) -> _Self:
-        """Atomically reorder sibling declarations under the same immediate parent."""
-        self._owner.move_elements(targets, before=before, after=after, to=to)
-        return self
-
-    def remove_elements(self: _Self, targets: _TargetRefs, /) -> _Self:
-        """Atomically remove one or more declaration-level layers or child elements."""
-        self._owner.remove_elements(targets)
-        return self
-
-    def render_for_picking(self, *, cancel: CancelToken | None = None) -> PickFrame:
-        """Prepare and freeze one scene with its exact same-frame semantic picking index."""
-        return self._owner.render_for_picking(cancel=cancel)
-
-    def data_roles(self, *, target: _native.ElementRef | None = None, panel: PanelPath | None = None,
-                   role: DataRole | None = None) -> tuple[_native.DataRoleInfo, ...]:
-        return self._owner.data_roles(target=target, panel=panel, role=role)
-
-    def data(self, role: DataSelector, /) -> _native.DataValue:
-        return self._owner.data(role)
 
     def get_significance(self) -> tuple[_native.SignificanceAnnotation, ...] | None:
         return self._owner.get_significance()
@@ -3866,7 +3880,7 @@ def waterfall(
     ))
 
 
-class Canvas:
+class Canvas(_Elements):
     """A mutable native composition with insertion-time Plot and Canvas captures."""
     __module__ = "lichtung_plot"
 
@@ -3928,200 +3942,6 @@ class Canvas:
 
     def copy(self) -> Canvas:
         return Canvas._from_owner(self._owner.copy())
-
-    def elements(
-        self,
-        *,
-        slot: LayerSlot | int | None = None,
-        panel: PanelPath | None = None,
-        parent: _native.ElementRef | None = None,
-        name: str | None = None,
-        role: ElementRole | None = None,
-        axis: AxisRef | None = None,
-        side: ElementSide | None = None,
-    ) -> tuple[_native.ElementRef, ...]:
-        return self._owner.elements(
-            slot=slot, panel=panel, parent=parent, name=name, role=role, axis=axis, side=side,
-        )
-
-    def element_ref(
-        self,
-        target: LayerSlot | int | str | None = None,
-        /,
-        *,
-        panel: PanelPath | None = None,
-        parent: _native.ElementRef | None = None,
-        name: str | None = None,
-        role: ElementRole | None = None,
-        axis: AxisRef | None = None,
-        side: ElementSide | None = None,
-    ) -> _native.ElementRef:
-        return self._owner.element_ref(
-            target, panel=panel, parent=parent, name=name, role=role, axis=axis, side=side,
-        )
-
-    def element_info(self, reference: _native.ElementRef, /) -> ElementInfo:
-        """Read immutable metadata for one live declaration or member selection."""
-        return self._owner.element_info(reference)
-
-    def element_properties(self, reference: _native.ElementRef, /) -> ElementProperties:
-        """Read an immutable snapshot of local property directives at one declaration or member."""
-        return self._owner.element_properties(reference)
-
-    def read_element(self, reference: _native.ElementRef, /) -> Layer | Element:
-        return self._owner.read_element(reference)
-
-    def edit_elements(
-        self: _Self,
-        targets: _TargetRefs,
-        /,
-        *,
-        point_color: _ColorEdit = cast("_ColorEdit", _UNSET),
-        point_size: _SizeEdit = cast("_SizeEdit", _UNSET),
-        point_shape: _ShapeEdit = cast("_ShapeEdit", _UNSET),
-        point_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
-        point_outline: _StrokeEdit = cast("_StrokeEdit", _UNSET),
-        stroke: _StrokeEdit = cast("_StrokeEdit", _UNSET),
-        line_color: _ColorEdit = cast("_ColorEdit", _UNSET),
-        line_width: _WidthEdit = cast("_WidthEdit", _UNSET),
-        line_pattern: _PatternEdit = cast("_PatternEdit", _UNSET),
-        line_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
-        fill: _PaintEdit = cast("_PaintEdit", _UNSET),
-        fill_color: _ColorEdit = cast("_ColorEdit", _UNSET),
-        fill_pattern: Paint | None = cast("Paint | None", _UNSET),
-        fill_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
-        outline: _StrokeEdit = cast("_StrokeEdit", _UNSET),
-        edge_color: _ColorEdit = cast("_ColorEdit", _UNSET),
-        edge_width: float | None = cast("float | None", _UNSET),
-        edge_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
-        text_color: _ColorEdit = cast("_ColorEdit", _UNSET),
-        text_alpha: _AlphaEdit = cast("_AlphaEdit", _UNSET),
-        font_size: float | None = cast("float | None", _UNSET),
-        rotation: float | None = cast("float | None", _UNSET),
-        hatch_spacing: float | None = cast("float | None", _UNSET),
-        visible: bool | None = cast("bool | None", _UNSET),
-        line_cap: LineCapValue | None = cast("LineCapValue | None", _UNSET),
-        line_join: LineJoinValue | None = cast("LineJoinValue | None", _UNSET),
-        miter_limit: float | None = cast("float | None", _UNSET),
-        fill_rule: FillRuleValue | None = cast("FillRuleValue | None", _UNSET),
-        path_effects: Sequence[PathEffect] | None = cast("Sequence[PathEffect] | None", _UNSET),
-        opacity: float | None = cast("float | None", _UNSET),
-        blend: BlendValue | None = cast("BlendValue | None", _UNSET),
-        isolation: IsolationValue | None = cast("IsolationValue | None", _UNSET),
-        text_style: TextTheme | None = cast("TextTheme | None", _UNSET),
-        family: str | Sequence[str] | None = cast("str | Sequence[str] | None", _UNSET),
-        weight: _WeightValue | None = cast("_WeightValue | None", _UNSET),
-        line_height: float | None = cast("float | None", _UNSET),
-        text_layout: TextLayout | None = cast("TextLayout | None", _UNSET),
-        point_layer_color: Color | OpaqueColor | str | None = cast("Color | OpaqueColor | str | None", _UNSET),
-        point_layer_radius: int | None = cast("int | None", _UNSET),
-        point_layer_alpha: float | None = cast("float | None", _UNSET),
-        significance_mark_style: SignificanceMarkStyle | None = cast("SignificanceMarkStyle | None", _UNSET),
-        bar_width: float | None = cast("float | None", _UNSET),
-        body_width: float | None = cast("float | None", _UNSET),
-        arrow: ArrowStyle | None = cast("ArrowStyle | None", _UNSET),
-        bracket_depth_px: float | None = cast("float | None", _UNSET),
-        bracket_offset_px: float | None = cast("float | None", _UNSET),
-        text: Text | str | None = cast("Text | str | None", _UNSET),
-        text_anchor: _AnchorInput | None = cast("_AnchorInput | None", _UNSET),
-        text_offset: tuple[float, float] | None = cast("tuple[float, float] | None", _UNSET),
-        transform: _TransformEdit = cast("_TransformEdit", _UNSET),
-        placement_anchor: _AnchorInput | None = cast("_AnchorInput | None", _UNSET),
-        placement_offset: tuple[float, float] | None = cast("tuple[float, float] | None", _UNSET),
-        clip: _ClipEdit = cast("_ClipEdit", _UNSET),
-    ) -> _Self:
-        """Atomically apply local property directives to one or more references."""
-        packed = _pack_edits((
-            ("point_color", point_color),
-            ("point_size", point_size),
-            ("point_shape", point_shape),
-            ("point_alpha", point_alpha),
-            ("point_outline", point_outline),
-            ("stroke", stroke),
-            ("line_color", line_color),
-            ("line_width", line_width),
-            ("line_pattern", line_pattern),
-            ("line_alpha", line_alpha),
-            ("fill", fill),
-            ("fill_color", fill_color),
-            ("fill_pattern", fill_pattern),
-            ("fill_alpha", fill_alpha),
-            ("outline", outline),
-            ("edge_color", edge_color),
-            ("edge_width", edge_width),
-            ("edge_alpha", edge_alpha),
-            ("text_color", text_color),
-            ("text_alpha", text_alpha),
-            ("font_size", font_size),
-            ("rotation", rotation),
-            ("hatch_spacing", hatch_spacing),
-            ("visible", visible),
-            ("line_cap", line_cap),
-            ("line_join", line_join),
-            ("miter_limit", miter_limit),
-            ("fill_rule", fill_rule),
-            ("path_effects", path_effects),
-            ("opacity", opacity),
-            ("blend", blend),
-            ("isolation", isolation),
-            ("text_style", text_style),
-            ("family", family),
-            ("weight", weight),
-            ("line_height", line_height),
-            ("text_layout", text_layout),
-            ("point_layer_color", point_layer_color),
-            ("point_layer_radius", point_layer_radius),
-            ("point_layer_alpha", point_layer_alpha),
-            ("significance_mark_style", significance_mark_style),
-            ("bar_width", bar_width),
-            ("body_width", body_width),
-            ("arrow", arrow),
-            ("bracket_depth_px", bracket_depth_px),
-            ("bracket_offset_px", bracket_offset_px),
-            ("text", text),
-            ("text_anchor", text_anchor),
-            ("text_offset", text_offset),
-            ("transform", transform),
-            ("placement_anchor", placement_anchor),
-            ("placement_offset", placement_offset),
-            ("clip", clip),
-        ))
-        self._owner.edit_elements_dict(targets, packed)
-        return self
-
-    def replace_element(self: _Self, reference: _native.ElementRef, replacement: Layer | Element | DrawnElement, /) -> _Self:
-        """Atomically replace one declaration root or child element, invalidating its old reference."""
-        self._owner.replace_element(reference, replacement)
-        return self
-
-    def move_elements(
-        self: _Self,
-        targets: _TargetRefs,
-        /,
-        *,
-        before: _native.ElementRef | LayerSlot | int | None = None,
-        after: _native.ElementRef | LayerSlot | int | None = None,
-        to: LayerMoveTarget | None = None,
-    ) -> _Self:
-        """Atomically reorder sibling declarations under the same immediate parent."""
-        self._owner.move_elements(targets, before=before, after=after, to=to)
-        return self
-
-    def remove_elements(self: _Self, targets: _TargetRefs, /) -> _Self:
-        """Atomically remove one or more declaration-level layers or child elements."""
-        self._owner.remove_elements(targets)
-        return self
-
-    def render_for_picking(self, *, cancel: CancelToken | None = None) -> PickFrame:
-        """Prepare and freeze one scene with its exact same-frame semantic picking index."""
-        return self._owner.render_for_picking(cancel=cancel)
-
-    def data_roles(self, *, target: _native.ElementRef | None = None, panel: PanelPath | None = None,
-                   role: DataRole | None = None) -> tuple[_native.DataRoleInfo, ...]:
-        return self._owner.data_roles(target=target, panel=panel, role=role)
-
-    def data(self, role: DataSelector, /) -> _native.DataValue:
-        return self._owner.data(role)
 
     def labels(self, labels: Labels) -> Canvas:
         self._owner.labels(labels)
@@ -4999,7 +4819,7 @@ class Canvas:
         )
 
 
-class Faceted(_LocalAxes):
+class Faceted(_Elements, _LocalAxes):
     """An independent heterogeneous faceted root, not a Plot or Canvas."""
 
     __module__ = "lichtung_plot"

@@ -723,6 +723,31 @@ impl PlotRoots {
         Ok(self.insets.get_mut(index).map(|entry| &mut entry.roots))
     }
 
+    fn scope_at_prefixed(&self, prefix: &PanelPath, full: &PanelPath) -> Option<&PlotScopeRoots> {
+        if full == prefix {
+            return Some(&self.root);
+        }
+        self.insets.iter().find_map(|entry| {
+            let relative = entry.key.materialize();
+            (prefix.prefixed(&relative) == *full).then_some(&entry.roots)
+        })
+    }
+
+    fn scope_at_prefixed_mut(
+        &mut self,
+        prefix: &PanelPath,
+        full: &PanelPath,
+    ) -> Option<&mut PlotScopeRoots> {
+        if full == prefix {
+            return Some(&mut self.root);
+        }
+        let index = self.insets.iter().position(|entry| {
+            let relative = entry.key.materialize();
+            prefix.prefixed(&relative) == *full
+        })?;
+        Some(&mut self.insets[index].roots)
+    }
+
     fn roots_at_mut_or_insert(&mut self, panel: &PanelPath) -> PyResult<&mut PlotScopeRoots> {
         if panel.is_root() {
             return Ok(&mut self.root);

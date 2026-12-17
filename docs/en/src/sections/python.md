@@ -215,9 +215,13 @@ the child's own overrides and callbacks.
 primary tick display. `facet_space` updates the existing `FacetSpec` and keeps
 order, scales, themes, axes and other local controls; `facet_axes` maps `mode`
 and `labels` (`None` follows `mode`) to `All`, `OuterLabels` or `Outer`, and
-rejects `mode="outer", labels="all"`. `Faceted` whole-root elements and
-`data_roles`, guides, text annotations and `facet_empty` remain for the next
-slices.
+rejects `mode="outer", labels="all"`. `Faceted` also provides whole-root
+`elements`/`element_ref`/`element_info`/`element_properties`/`read_element`,
+the supported `edit_elements`/`replace_element`/`move_elements`/
+`remove_elements`, `data_roles` and `data`, using the same query/edit arguments,
+real references, errors and GC roots as Plot/Canvas; `replace_panel` retains
+only unaffected state. Parent guides and text annotations remain for the next
+slice.
 
 `Element.group(children).layout(layout)` attaches a responsive component layout
 to a standalone local `Canvas` group (in a grid, split or free panel) or to a
