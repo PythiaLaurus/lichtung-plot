@@ -961,7 +961,7 @@ fn extract_marginal_source(
     };
     extracted.kind = new_kind;
     let p = extracted.payload_mut();
-    p.strips = [None, None];
+    p.strips = [None, None, None];
     p.input = std::sync::Arc::new(new_input);
     p.default_theme = None;
     p.added_layers.clear();

@@ -596,6 +596,16 @@ pub(crate) fn prepare_panel_axes(
         // Variable and density axes are already complete; there is no outer pair.
         return Ok(());
     }
+    // With a mounted Joint there is no native central pair to train.
+    // A measurement without a native KDE stays unset until all children
+    // have registered their actual training extents.
+    if source.payload.joint_panel().is_some() {
+        let axes = panel.axes.as_mut().expect("prepared Marginal");
+        for (axis, member) in axes.sources_mut().iter_mut().zip(&mut panel.canvas_axes) {
+            axis.canvas = member.take();
+        }
+        return Ok(());
+    }
     if override_labels {
         match family {
             PreparedFamily::Beeswarm(marks) => {
@@ -672,6 +682,9 @@ pub(crate) fn prepare_single_plot_panel(
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
     prepare_single_plot_axes(panel, resources)?;
+    if panel.source.payload.joint_panel().is_some() {
+        return Ok(());
+    }
     finish_panel(panel, resources)
 }
 

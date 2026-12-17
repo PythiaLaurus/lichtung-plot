@@ -1760,9 +1760,11 @@ common-normalization group weight and weighted density. The independent
 scientific operation selects the actual density region and group; it does not
 require fonts or numeric label formatting.
 Marginal prepares each selected native density region's actual Scott
-bandwidths and retains its common display divisor across groups. A mounted
-Top instead contributes its own scientific results; density queries on the
-parent do not reconstruct the replaced KDE. Sample-histogram picking uses
+bandwidths and retains its common display divisor across groups. Mounted
+Joint, Top and Right plots contribute their own scientific results under
+their actual region paths. The remaining native densities retain paired
+source membership independently of the central drawing. Density queries on
+the parent do not reconstruct a replaced KDE. Sample-histogram picking uses
 the bin key and, when IDs were bound, the reducer's actual contributing
 source rows, including on a gathered projection. A bin ordinal never
 identifies a sample row. Matrix evaluates only the selected

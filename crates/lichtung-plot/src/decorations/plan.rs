@@ -1036,10 +1036,12 @@ pub(crate) fn check_assigned_body(
     if discovered.y_domain == crate::spec::AxisDomain::Continuous && !layout.y_axis.explicit_ticks {
         layout.y_axis.ticks.clear();
     }
-    if let FitOutcome::Miss(reason) =
-        fit::outcome(layout.measure_axes(theme, scope, context.semantic_inputs(pair)?))?
-    {
-        FitFailure::retain_least(&mut miss, reason);
+    if discovered.decoration_mode == crate::spec::DecorationMode::Standard {
+        if let FitOutcome::Miss(reason) =
+            fit::outcome(layout.measure_axes(theme, scope, context.semantic_inputs(pair)?))?
+        {
+            FitFailure::retain_least(&mut miss, reason);
+        }
     }
     // The discovery pass already resolved typed anchors on its actual axes.
     let annotations = &discovered.panel_text;
@@ -1228,7 +1230,7 @@ fn plan_plot_attempt(
             FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
         }
     };
-    let visible = discovered.decoration_mode == crate::spec::DecorationMode::Standard
+    let visible = discovered.decoration_mode != crate::spec::DecorationMode::SelfManaged
         && role == LegendRole::Panel
         && crate::orchestrator::registration::legend_policy(plot, Some(factory.registered))
             != LegendPolicy::Hidden

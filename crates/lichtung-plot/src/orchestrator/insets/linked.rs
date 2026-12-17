@@ -36,7 +36,13 @@ pub(super) fn inherit(
     }
     // Joint owns the direction; resolve it per occurrence, without changing
     // the retained factory output or invoking the factory on an axis edit.
-    let inherited = central.reversed != spec.reversed;
+    let Some(PreparedFamily::Marginal(marks)) = &joint.family else {
+        return Err(Error::Render(
+            "linked measurement has no Marginal owner".into(),
+        ));
+    };
+    let reversed = marks.reversed[side];
+    let inherited = reversed != spec.reversed;
     let direction_edited = || {
         panel
             .source
@@ -57,7 +63,7 @@ pub(super) fn inherit(
             "measurement direction conflicts with Joint".into(),
         ));
     }
-    spec.reversed = central.reversed;
+    spec.reversed = reversed;
     let axis = &joint.axes.as_ref().expect("prepared Joint axes").sources()[side];
     let mut link = crate::orchestrator::registration::LinkedAxis {
         owner: joint.scope.address.clone(),
@@ -152,29 +158,22 @@ pub(super) fn reconcile(
             axis.base_provenance = provenance;
         }
     }
+    if panels[parent.slot].source.payload.joint_panel().is_some()
+        && !panels[parent.slot].has_canvas_axis()
+    {
+        crate::plots::shared_x::finish_panel(&mut panels[parent.slot], resources)?;
+    }
     for &index in insets.roots_for(parent) {
         let level = &insets.levels[index];
         if let super::ChildArea::Strip { strip, .. } = level.area {
             let child = &mut panels[level.plot_id.slot];
-            if !has_canvas_axis(child) {
+            if !child.has_canvas_axis() {
                 crate::plots::shared_x::finish_panel(child, resources)
                     .map_err(|e| e.with_prefix(strip.name()))?;
             }
         }
     }
     Ok(())
-}
-
-pub(super) fn has_canvas_axis(
-    panel: &crate::orchestrator::registration::PlotRegistrationBuild<'_>,
-) -> bool {
-    panel
-        .axes
-        .as_ref()
-        .expect("prepared axes")
-        .sources()
-        .iter()
-        .any(|axis| axis.canvas.is_some())
 }
 
 use super::{
@@ -207,6 +206,7 @@ pub(super) fn prepare_minimum(
     let body = sizing::combined_body_minimum(child, intrinsic, operation, request, None)?;
     let padding = request.root_padding_lengths()?;
     let minimum = match strip {
+        MarginalStrip::Joint => (body.0.max(title.widths().0), body.1),
         MarginalStrip::Top => {
             let bottom = sizing::bottom_gutter_preference(child, request)?;
             let edge = crate::theme::composition::hard(&request.panel_edge_lengths()?.top)?;
@@ -230,7 +230,7 @@ pub(super) fn prepare_minimum(
             )
         }
     };
-    marks.strip_minima[strip.side()]
+    marks.strip_minima[strip.slot()]
         .set(minimum)
         .map_err(|_| Error::Render("duplicate Marginal strip intrinsic".into()))
 }
@@ -248,7 +248,11 @@ pub(super) fn outer(
         return Err(Error::Render("missing Marginal strip allocation".into()));
     };
     let track = marks.mounted_track(strip)?;
-    let [left, right, bottom, top] = round.insets(&child.scope.address, FeedbackKind::LinkedFrame);
+    let [left, right, bottom, top] = if strip == MarginalStrip::Joint {
+        parent.selected.joint_bands()
+    } else {
+        round.insets(&child.scope.address, FeedbackKind::LinkedFrame)
+    };
     Ok(PixelRect::new(
         track.x0 - left,
         track.x1 + right,
@@ -311,8 +315,18 @@ pub(super) fn align(
             aligned &= bounds[i].to_bits() == target[i].to_bits();
         }
     }
-    let frame = round.request_insets(address, address, FeedbackKind::LinkedFrame, bands)?;
-    let reserve = round.request_insets(address, host, FeedbackKind::SharedAlignment, reserves)?;
+    let central = strip == MarginalStrip::Joint;
+    let frame = round.request_insets(
+        address,
+        if central { host } else { address },
+        FeedbackKind::LinkedFrame,
+        bands,
+    )?;
+    let reserve = if central {
+        None
+    } else {
+        round.request_insets(address, host, FeedbackKind::SharedAlignment, reserves)?
+    };
     if frame.is_some() || reserve.is_some() {
         round.miss(
             address,

@@ -1276,7 +1276,7 @@ impl LayoutReport {
                     Rect::from_panel(plot.selected.cell, height)?,
                     height,
                 )?;
-                if plot.result.decoration_mode == crate::spec::DecorationMode::Standard {
+                if plot.result.decoration_mode != crate::spec::DecorationMode::SelfManaged {
                     if let Some((_, guide)) = legend {
                         panel
                             .children

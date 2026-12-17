@@ -680,6 +680,13 @@ pub(crate) struct PlotRegistrationBuild<'src> {
 }
 
 impl<'src> PlotRegistrationBuild<'src> {
+    pub(crate) fn has_canvas_axis(&self) -> bool {
+        self.axes
+            .as_ref()
+            .and_then(PreparedAxesOwner::coordinate)
+            .is_some_and(|axes| axes.sources().iter().any(|axis| axis.canvas.is_some()))
+    }
+
     pub(crate) fn set_parent_colors(
         &mut self,
         domain: std::sync::Arc<crate::data::category::CategoryDomain>,

@@ -2814,15 +2814,18 @@ rulers are distinct from the child's axes even at the same path. Use
 `TextTarget::MatrixVariableTitle`, `MatrixVariableTick` and
 `MatrixVariableExplanation` for their text.
 
-Rust `Plot::marginal(x, y)` accepts `.top(draw)?` and `.right(draw)?`.
-Each replaces one KDE with a scientific child at the corresponding
-`PanelPath::root().marginal(region)`. Only native strips train bandwidths,
-evaluate density grids or copy central tick positions.
+Rust `Plot::marginal(x, y)` accepts `.joint(draw)?`, `.top(draw)?` and
+`.right(draw)?` in any order. Each replaces its region at
+`PanelPath::root().marginal(region)`; the defaults are a central scatter
+and two KDEs. Only native KDEs train bandwidths and evaluate density grids.
+Their denominators and original members come from the paired rows even
+when the central scatter is replaced.
 
-| Region | Factory `Value` | Physical x | Physical y | Linked plot-area span |
+| Region | Factory inputs | Physical x | Physical y | Linked plot-area span |
 |---|---|---|---|---|
-| Top | x | value | statistic | Joint width |
-| Right | y | statistic | value | Joint height |
+| Joint | X and Y | x | y | Top width and Right height |
+| Top | Value = x | value | statistic | Joint width |
+| Right | Value = y | statistic | value | Joint height |
 
 The same `IntoPanelDraw` declaration used by `facet_map` receives Joint's
 paired slots in input order, the parent's bound IDs, Hue and Group, and
@@ -2836,9 +2839,9 @@ the same measurement axis checks. `panel_draw(region)` returns the effective
 declaration for an explicitly mounted region. Adding a field or changing a recipe binding creates a new
 declaration. Preflight, display edits, feedback, Canvas placement and
 publication never run the factory. Recipe capture diagnoses the regional
-`marginal.top.draw` or `marginal.right.draw` rather than freezing its result.
+`marginal.joint.draw`, `marginal.top.draw` or `marginal.right.draw` rather than freezing its result.
 
-Factories author logical (value, statistic) coordinates. On Right, exchange
+Strip factories author logical (value, statistic) coordinates. On Right, exchange
 the primary axis declarations, including titles, windows, directions and
 tick requests. Keep producer ordering, statistical inputs, bins and member
 identities logical. Map trained extents, range policies and mark coordinates
@@ -2851,11 +2854,19 @@ spans and automatic ink expansion. Reject incompatible axes and unsupported
 authored geometry at attachment.
 
 Parent `axis_in`, `theme_in` and `overlay_with` edits targeting a mounted
-strip apply to that physical child. Rebinding retains those edits and gives
+region apply to that physical child. Rebinding retains those edits and gives
 the replacement a fresh occurrence identity; references to the previous
 mount become stale. Targeted overlays retain their independent source and
-removed layers stay removed. As an overlay source the strip supplies its
+removed layers stay removed. As an overlay source the region supplies its
 actual drawing.
+
+A mounted Joint owns the central marks, panel surface, axes and decoration
+bands. It inherits the parent measurement direction; a reversal on the
+Joint itself also applies to its linked strip. The parent coordinates the
+two common windows and retains guides for native densities. Parent samples
+only train an axis when a native region still consumes that measurement.
+Register each child once and finish its science after both windows resolve,
+including when both axes participate in Canvas range groups.
 
 The linked measurement uses Joint's unbroken linear numeric mapping and
 direction. Reject conflicting directions, incompatible transforms and unequal

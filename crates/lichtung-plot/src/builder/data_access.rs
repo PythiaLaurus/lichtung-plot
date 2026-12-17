@@ -183,9 +183,8 @@ impl PlotDescription {
             }
         }
         if let [PanelStep::Marginal(region), rest @ ..] = steps {
-            if let Some(panel) = crate::plots::marginal::MarginalStrip::from_region(*region)
-                .and_then(|strip| self.payload.strips[strip.side()].as_deref())
-            {
+            let strip = crate::plots::marginal::MarginalStrip::from_region(*region);
+            if let Some(panel) = &self.payload.strips[strip.slot()] {
                 let mut resolved = panel
                     .child
                     .resolve_local_insets(&base.marginal_strip(panel)?, rest)?;
@@ -334,7 +333,7 @@ impl PlotDescription {
                 .ok_or_else(|| Error::Data("no mounted Matrix child".into()))?
                 .child
         } else if let Some(strip) = inset_slots.strip {
-            &mut self.payload_mut().strips[strip.side()]
+            &mut self.payload_mut().strips[strip.slot()]
                 .as_mut()
                 .ok_or_else(|| Error::Data("no mounted Marginal child".into()))?
                 .child

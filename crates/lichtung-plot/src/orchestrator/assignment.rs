@@ -63,6 +63,7 @@ pub(crate) enum AxisDomainAssignments {
     Marginal {
         central: [AxisDomainAssignment; 2],
         strip_density: [Option<AxisDomainAssignment>; 2],
+        joint_bands: [f64; 4],
     },
 }
 
@@ -105,6 +106,13 @@ pub(crate) struct PlotMeasureAssignment {
 }
 
 impl PlotMeasureAssignment {
+    pub(crate) fn joint_bands(&self) -> [f64; 4] {
+        match &self.domains {
+            AxisDomainAssignments::Marginal { joint_bands, .. } => *joint_bands,
+            _ => [0.; 4],
+        }
+    }
+
     pub(crate) fn ranges(&self) -> Option<[(f64, f64); 2]> {
         match &self.domains {
             AxisDomainAssignments::Pair(pair) => {
@@ -477,6 +485,8 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 strip_density,
             } => Ok(AxisDomainAssignments::Marginal {
                 central: pair(central)?,
+                joint_bands: consumed
+                    .insets(&self.registered.scope.address, FeedbackKind::LinkedFrame),
                 strip_density: strip_density
                     .each_ref()
                     .map(|axis| axis.as_ref().map(seed_domain)),

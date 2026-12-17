@@ -1662,7 +1662,7 @@ pub(crate) struct SharedPayload {
     /// Inset children in original declaration order, snapshotted at attach time.
     pub(crate) insets: Vec<PlotInset>,
     pub(crate) matrix_regions: Option<Box<crate::plots::matrix::regions::Regions>>,
-    pub(crate) strips: [Option<Box<crate::plots::marginal::StripPanel>>; 2],
+    pub(crate) strips: [Option<Box<crate::plots::marginal::StripPanel>>; 3],
     /// A split already consumed by selecting an enclosing overlay's source
     /// facet. Indexed by original input slot, independent of the new host.
     pub(crate) overlay_row_mask: Option<Arc<[bool]>>,
@@ -1785,6 +1785,10 @@ impl SharedPayload {
         self.panel_rows.clone_from(&src.panel_rows);
         self.matrix_regions.clone_from(&src.matrix_regions);
         self.strips.clone_from(&src.strips);
+    }
+
+    pub(crate) fn joint_panel(&self) -> Option<&crate::plots::marginal::StripPanel> {
+        self.strips[crate::plots::marginal::MarginalStrip::Joint.slot()].as_deref()
     }
 
     pub(crate) fn has_mounted_strips(&self) -> bool {
@@ -2020,7 +2024,7 @@ impl PlotDescription {
                 panel_rows: None,
                 insets: Vec::new(),
                 matrix_regions: None,
-                strips: [None, None],
+                strips: [None, None, None],
                 axis_order: super::AxisOrder::Direct,
                 overlay_row_mask: None,
                 series: None,

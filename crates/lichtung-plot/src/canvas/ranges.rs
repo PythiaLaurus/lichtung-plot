@@ -724,15 +724,7 @@ pub(super) fn reconcile_ranges(
     // A child can participate in both primary groups. Finish it exactly
     // once, when both reconciled windows are available.
     for child in &mut registry.panels[first_child..] {
-        if child.policy.linked_axes.iter().any(Option::is_some)
-            && child
-                .axes
-                .as_ref()
-                .expect("prepared axes")
-                .sources()
-                .iter()
-                .any(|axis| axis.canvas.is_some())
-        {
+        if child.policy.linked_axes.iter().any(Option::is_some) && child.has_canvas_axis() {
             crate::plots::shared_x::finish_panel(child, operation)?;
         }
     }
@@ -892,10 +884,6 @@ fn reconcile_primary(
         explicit: group.explicit,
         automatic: None,
     };
-    let mut specs = Vec::new();
-    if share == RangeShare::Ticks {
-        fit::reserve(&mut specs, members.len(), "Canvas primary tick specs")?;
-    }
     for id in members {
         crate::operation::check()?;
         let panel = &panels[id.slot];
@@ -914,9 +902,6 @@ fn reconcile_primary(
             .axis(panel.source, side)
             .authored()
             .expect("primary axis");
-        if share == RangeShare::Ticks {
-            specs.push(spec);
-        }
         match (reference.categories.as_ref(), axes.categories(side)) {
             (Some(a), Some(b)) => {
                 if a.keys != b.keys {
@@ -952,9 +937,9 @@ fn reconcile_primary(
     if mixed_space && (share == RangeShare::Ticks || window.explicit.is_none()) {
         return Err(Error::Data("sharing Forest exponents with raw numeric axes requires an explicit domain and mode='domain'".into()));
     }
-    if !specs.is_empty() {
+    if share == RangeShare::Ticks {
         let context = format!("canvas {label}-range group with mode='ticks'");
-        let policy = primary_policy(panels, members, side, &specs, &context)?;
+        let policy = primary_policy(panels, members, side, &context)?;
         fit::reserve_growth(ticks, 1, "Canvas primary tick groups")?;
         let shared = CanvasSharedTickGroup::new(
             [AxisRef::X, AxisRef::Y][side].clone(),
@@ -1033,10 +1018,26 @@ fn primary_policy(
     panels: &[PlotRegistrationBuild<'_>],
     members: &[PlotOccurrenceId],
     side: usize,
-    specs: &[&AuthoredAxisSpec],
     context: &str,
 ) -> Result<SharedTickPolicy> {
-    let policy = SharedTickPolicy::resolve_primary(context, specs)?;
+    // A mounted Joint supplies both tick policies. The enclosing Marginal
+    // remains the allocation owner, but has no additional axis to draw.
+    let producers = || {
+        members
+            .iter()
+            .filter(|id| panels[id.slot].source.payload.joint_panel().is_none())
+    };
+    let specs = crate::data::source::collect_source(producers().map(|id| {
+        let panel = &panels[id.slot];
+        Ok(panel
+            .axes
+            .as_ref()
+            .expect("prepared axes")
+            .axis(panel.source, side)
+            .authored()
+            .expect("primary axis"))
+    }))?;
+    let policy = SharedTickPolicy::resolve_primary(context, &specs)?;
     let zone = |id: &PlotOccurrenceId| {
         panels[id.slot]
             .axes
@@ -1047,8 +1048,8 @@ fn primary_policy(
             .as_ref()
             .and_then(|axis| axis.effective_zone(policy.primary().time_generation.as_ref()))
     };
-    let first_zone = zone(&members[0]);
-    for (spec, id) in specs.iter().zip(members).skip(1) {
+    let first_zone = zone(producers().next().expect("primary tick producer"));
+    for (spec, id) in specs.iter().zip(producers()).skip(1) {
         crate::scales::resolve::validate_primary_ticks_compatible(
             ["x", "y"][side],
             specs[0],

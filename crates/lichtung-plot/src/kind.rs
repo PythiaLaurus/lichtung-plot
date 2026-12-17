@@ -238,7 +238,7 @@ significance_capability!(Pairwise, admits_pairwise_significance => [
     Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud
 ]);
 
-/// Marginal with at least one projection-dependent scientific drawing.
+/// Marginal with at least one mounted scientific drawing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MappedMarginal;
 
@@ -253,7 +253,7 @@ impl ExactFamily for MappedMarginal {
     const MAPPED: bool = true;
 }
 
-/// Marginal plots with either native or explicitly mounted distributions.
+/// Marginal plots with native or explicitly mounted scientific regions.
 pub trait MarginalFamily: ExactFamily {}
 impl MarginalFamily for Marginal {}
 impl MarginalFamily for MappedMarginal {}

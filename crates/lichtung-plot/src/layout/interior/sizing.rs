@@ -672,8 +672,15 @@ pub(crate) fn plot_size(
         plot.intrinsic_body_minimum(registered, intrinsic, operation, theme, None)?;
     let rails = crate::layout::rail::envelope(intrinsic.rail_set())?;
     let preference = body_preference(plot, registered, intrinsic, operation, theme, content_hard)?;
-    let (initial_left, initial_right) =
-        horizontal_gutter_preference(plot, registered, operation, theme)?;
+    let joint_bands = plot
+        .payload
+        .joint_panel()
+        .map(|_| round.insets(&occurrence.scope.address, FeedbackKind::LinkedFrame));
+    let (initial_left, initial_right) = if let Some([left, right, ..]) = joint_bands {
+        (left, right)
+    } else {
+        horizontal_gutter_preference(plot, registered, operation, theme)?
+    };
     let guide = guided_preference(plot, registered)?;
     let (guide_width, guide_height) = if plot.kind() == PlotKind::Matrix {
         crate::plots::matrix::natural_guide_preference(registered, theme)?
@@ -804,7 +811,9 @@ pub(crate) fn plot_size(
         &FitScope::root(),
     )
     .map_err(fit::PlanError::into_error)?;
-    let bottom = if viewport || gutters[2] > 0.0 {
+    let bottom = if let Some([_, _, bottom, top]) = joint_bands {
+        bottom + top
+    } else if viewport || gutters[2] > 0.0 {
         gutters[2]
     } else {
         bottom_gutter_preference(occurrence, theme)?

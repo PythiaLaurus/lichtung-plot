@@ -11,15 +11,15 @@ use crate::{
 use std::marker::PhantomData;
 
 impl<K: MarginalFamily> Plot<K> {
-    /// Supply full-length original roles for a binding to a regional constructor.
+    /// Full-length parent roles for capturing a regional constructor before
+    /// selecting the paired observations used by its mounted drawing.
     #[doc(hidden)]
     pub fn marginal_inputs(
         &self,
         region: crate::layout::MarginalRegion,
     ) -> Result<crate::data::PanelInputs> {
-        let strip = MarginalStrip::from_region(region)
-            .ok_or_else(|| Error::Data("expected a Marginal strip".into()))?;
-        self.description.strip_inputs(strip)
+        self.description
+            .strip_inputs(MarginalStrip::from_region(region))
     }
 
     /// Replace the top density with a scientific plot sharing the Joint x axis.
@@ -52,19 +52,27 @@ impl<K: MarginalFamily> Plot<K> {
         self.mount(MarginalStrip::Right, draw)
     }
 
+    /// Replace the central scatter with a scientific plot sharing both measurement axes.
+    ///
+    /// Projected draws receive paired observations as X and Y. An existing
+    /// plot retains its own source and participates in both common windows.
+    pub fn joint(self, draw: impl IntoPanelDraw) -> Result<Plot<MappedMarginal>> {
+        self.mount(MarginalStrip::Joint, draw)
+    }
+
     fn mount(
         mut self,
         strip: MarginalStrip,
         draw: impl IntoPanelDraw,
     ) -> Result<Plot<MappedMarginal>> {
         let draw = draw.into_panel_draw();
-        if !self.description.payload.strips[strip.side()]
+        if !self.description.payload.strips[strip.slot()]
             .as_ref()
             .is_some_and(|panel| panel.binding.draw.same_declaration(&draw))
         {
             self.description.validate_value_alignment()?;
             let panel = StripPanel::bind(&self.description, strip, draw)?;
-            self.description.payload_mut().strips[strip.side()] = Some(panel);
+            self.description.payload_mut().strips[strip.slot()] = Some(panel);
         }
         Ok(Plot {
             description: self.description,
@@ -81,8 +89,8 @@ impl Plot<MappedMarginal> {
         &self,
         region: crate::layout::MarginalRegion,
     ) -> Option<&crate::data::PanelDraw> {
-        let strip = MarginalStrip::from_region(region)?;
-        self.description.payload.strips[strip.side()]
+        let strip = MarginalStrip::from_region(region);
+        self.description.payload.strips[strip.slot()]
             .as_ref()
             .map(|panel| &panel.binding.draw)
     }
@@ -95,7 +103,7 @@ impl Plot<MappedMarginal> {
         let mut description = edit(base).into_description();
         description.validate_value_alignment()?;
         for strip in MarginalStrip::ALL {
-            let slot = strip.side();
+            let slot = strip.slot();
             if let Some(previous) = &description.payload.strips[slot] {
                 if previous.binding.draw.get_plot().is_some() {
                     continue;

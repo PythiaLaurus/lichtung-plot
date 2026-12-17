@@ -53,8 +53,7 @@ fn region_results(
                 continue;
             }
         }
-        let members =
-            SourceMembers::from_slots(&[&input], group.alphas.iter().map(|alpha| alpha.slot))?;
+        let members = SourceMembers::from_slots(&[&input], group.density_slots.iter().copied())?;
         let display = crate::data::source::collect_source(
             crate::stats::distribution::closed_density(density).map(Ok),
         )?;
@@ -64,7 +63,7 @@ fn region_results(
                 grid,
                 densities: density,
                 bandwidth: group.distribution(side).1,
-                denominator: group.alphas.len(),
+                denominator: group.density_slots.len(),
                 display: Some(DensityDisplay {
                     values: &display,
                     divisor: Some(divisor),

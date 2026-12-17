@@ -323,3 +323,54 @@ fn primary_row_edits_follow_the_strip_into_its_snapshot() -> crate::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn replacing_joint_preserves_paired_kde_members_without_native_points() -> crate::Result<()> {
+    let plot = Plot::marginal(
+        N::new("x", [1., 2., 3., 4.]),
+        N::new("y", [1., f64::NAN, 5., 6.]),
+    )
+    .source_rows(SourceRows::new([11, 12, 13, 14])?)
+    .joint(|s: &PanelData| Ok(Plot::line_path(s.x()?, s.y()?)))?;
+    let top = plot.stat_result_in(&PanelPath::root().marginal(MarginalRegion::Top))?;
+    assert_eq!(top.denominator().unwrap().to_usize(), Some(3));
+    let members = top.members(0)?.unwrap();
+    let ids = members.entries()[0]
+        .members()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m.row_id())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [11, 13, 14]);
+    Ok(())
+}
+
+#[test]
+fn independent_regions_do_not_train_either_axis_on_replaced_parent_points() -> crate::Result<()> {
+    let x = N::new("x", [1., 4.]);
+    let y = N::new("y", [11., 14.]);
+    let frame = Plot::marginal(N::new("x", [1e9; 2]), N::new("y", [-1e9; 2]))
+        .top(Plot::scatter(x.clone(), y.clone()))?
+        .joint(Plot::scatter(x.clone(), y.clone()).x_reversed(true))?
+        .right(Plot::scatter(y, x))?
+        .render_for_picking()?;
+    let joint = PanelPath::root().marginal(MarginalRegion::Joint);
+    let top = PanelPath::root().marginal(MarginalRegion::Top);
+    let right = PanelPath::root().marginal(MarginalRegion::Right);
+    let a = frame.project_in(&joint, (1., 11.))?.unwrap();
+    let b = frame.project_in(&joint, (4., 14.))?.unwrap();
+    let rect = frame
+        .output()
+        .layout_report()?
+        .rect(&layout::RectRef::plot_area(&joint))?;
+    assert!(a.0 - b.0 > rect.width() / 2. && a.1 - b.1 > rect.height() / 2.);
+    assert_eq!(
+        a.0.to_bits(),
+        frame.project_in(&top, (1., 11.))?.unwrap().0.to_bits()
+    );
+    assert_eq!(
+        a.1.to_bits(),
+        frame.project_in(&right, (1., 11.))?.unwrap().1.to_bits()
+    );
+    Ok(())
+}

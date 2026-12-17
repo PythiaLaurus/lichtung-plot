@@ -1430,7 +1430,7 @@ pub(crate) fn render_single_plot_owned(
     let rendered = crate::decorations::apply::draw_body(plot, source, backend)?;
 
     match plot.result.decoration_mode {
-        DecorationMode::Standard => {
+        DecorationMode::Standard | DecorationMode::ChildAxes => {
             crate::decorations::apply::apply_axes(
                 &plot.layers.as_ref().expect("standalone plot layers").axes,
                 plot,

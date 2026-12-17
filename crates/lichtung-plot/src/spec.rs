@@ -883,6 +883,7 @@ impl<'v, 'src> PlotMeasureContext<'v, 'src> {
                 D::Marginal {
                     central,
                     strip_density,
+                    ..
                 },
             ) => [
                 (A::MarginalCentral(Bottom), &central[0]),
@@ -898,6 +899,7 @@ impl<'v, 'src> PlotMeasureContext<'v, 'src> {
                 D::Marginal {
                     central,
                     strip_density,
+                    ..
                 },
             ) => [
                 (
@@ -1040,6 +1042,9 @@ pub(crate) enum AxisDomain {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DecorationMode {
     Standard,
+    /// A linked scientific child paints the panel and axes. The parent
+    /// still owns guides for its remaining native marks.
+    ChildAxes,
     SelfManaged,
 }
 

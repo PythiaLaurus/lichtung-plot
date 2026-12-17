@@ -5983,7 +5983,10 @@ impl Canvas {
         resources: &crate::font::canonical::OperationContext,
     ) -> Result<(), Error> {
         for panel in panels {
-            crate::plots::shared_x::finish_panel(panel, resources)?;
+            // Ungrouped mounted Joints finish when their children register.
+            if panel.source.payload.joint_panel().is_none() || panel.has_canvas_axis() {
+                crate::plots::shared_x::finish_panel(panel, resources)?;
+            }
         }
         Ok(())
     }
@@ -7560,7 +7563,7 @@ impl Canvas {
                     FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
                 };
             let Some(axes) = probe.axes.as_ref() else {
-                if probe.decoration_mode == crate::spec::DecorationMode::SelfManaged {
+                if probe.decoration_mode != crate::spec::DecorationMode::Standard {
                     continue;
                 }
                 return Err(Error::Render(
@@ -8954,8 +8957,7 @@ impl Canvas {
                             continue;
                         }
                     }
-                } else if panel_plan.result.decoration_mode
-                    == crate::spec::DecorationMode::SelfManaged
+                } else if panel_plan.result.decoration_mode != crate::spec::DecorationMode::Standard
                 {
                     EdgeSpaceRequirements::default()
                 } else {
@@ -10743,6 +10745,10 @@ fn actual_tick_span(
             factory.operation,
             &theme,
             body,
+            round.insets(
+                &registered.scope.address,
+                crate::layout::kernel::FeedbackKind::LinkedFrame,
+            ),
             crate::builder::RootFrameDomainInput::Prepared,
             &crate::layout::fit::FitScope::root(),
         ))? {

@@ -477,6 +477,7 @@ impl PendingInset<'_> {
                 let (role, suffix) = match strip {
                     MarginalStrip::Top => (AddressRole::MarginalTop, "marginal-top"),
                     MarginalStrip::Right => (AddressRole::MarginalRight, "marginal-right"),
+                    MarginalStrip::Joint => (AddressRole::MarginalCentral, "marginal-joint"),
                 };
                 (
                     self.parent_address.child(role, 0)?,

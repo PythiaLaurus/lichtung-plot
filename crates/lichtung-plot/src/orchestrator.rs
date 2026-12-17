@@ -527,7 +527,7 @@ fn validate_frozen_axes_and_guides(
     registered: Option<&registration::PlotRegistration<'_>>,
     result: &mut PlotRenderResult,
 ) -> Result<(), crate::layout::fit::PlanError> {
-    if result.decoration_mode != crate::spec::DecorationMode::SelfManaged && result.axes.is_none() {
+    if result.decoration_mode == crate::spec::DecorationMode::Standard && result.axes.is_none() {
         return Err(Error::Render("native panel is missing its frozen axes".into()).into());
     }
     if result.discrete_guide != registration::guide_descriptor(registered)? {

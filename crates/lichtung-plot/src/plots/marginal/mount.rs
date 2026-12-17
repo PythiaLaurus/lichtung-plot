@@ -10,20 +10,23 @@ use crate::{
     Error, Result,
 };
 
-/// The side indexes both the paired measurement and the physical axis.
+/// The first two slots index the native density tracks and their measurement axes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum MarginalStrip {
     Top,
     Right,
+    Joint,
 }
 
 impl MarginalStrip {
-    pub(crate) const ALL: [Self; 2] = [Self::Top, Self::Right];
+    pub(crate) const ALL: [Self; 3] = [Self::Top, Self::Right, Self::Joint];
+    pub(crate) const DENSITIES: [Self; 2] = [Self::Top, Self::Right];
 
-    pub(crate) const fn side(self) -> usize {
+    pub(crate) const fn slot(self) -> usize {
         match self {
             Self::Top => 0,
             Self::Right => 1,
+            Self::Joint => 2,
         }
     }
 
@@ -31,6 +34,7 @@ impl MarginalStrip {
         match self {
             Self::Top => &[0],
             Self::Right => &[1],
+            Self::Joint => &[0, 1],
         }
     }
 
@@ -38,6 +42,7 @@ impl MarginalStrip {
         match self {
             Self::Top => MarginalRegion::Top,
             Self::Right => MarginalRegion::Right,
+            Self::Joint => MarginalRegion::Joint,
         }
     }
 
@@ -45,20 +50,21 @@ impl MarginalStrip {
         match self {
             Self::Top => "marginal.top",
             Self::Right => "marginal.right",
+            Self::Joint => "marginal.joint",
         }
     }
 
-    pub(crate) fn from_region(region: MarginalRegion) -> Option<Self> {
+    pub(crate) const fn from_region(region: MarginalRegion) -> Self {
         match region {
-            MarginalRegion::Top => Some(Self::Top),
-            MarginalRegion::Right => Some(Self::Right),
-            MarginalRegion::Joint => None,
+            MarginalRegion::Top => Self::Top,
+            MarginalRegion::Right => Self::Right,
+            MarginalRegion::Joint => Self::Joint,
         }
     }
 
     pub(crate) fn from_path(path: &PanelPath) -> Option<Self> {
         match path.steps() {
-            [crate::layout::PanelStep::Marginal(region)] => Self::from_region(*region),
+            [crate::layout::PanelStep::Marginal(region)] => Some(Self::from_region(*region)),
             _ => None,
         }
     }
@@ -112,7 +118,7 @@ impl StripPanel {
         Self::acquire(
             child,
             StripBinding { strip, draw },
-            chart.payload.strips[strip.side()].as_deref(),
+            chart.payload.strips[strip.slot()].as_deref(),
         )
         .map(Box::new)
         .map_err(|e| e.with_prefix(strip.name()))
@@ -143,15 +149,15 @@ impl StripPanel {
         if slots.is_empty() {
             return Err(Error::Data("no paired observations".into()));
         }
-        let (other_role, other) = match strip {
-            MarginalStrip::Top => (DataRole::Y, y),
-            MarginalStrip::Right => (DataRole::X, x),
-        };
         let base = chart.strip_inputs(strip)?;
         // The other coordinate participates in the proof of shared membership, but is not a
         // declared field of the univariate projection.
         let fields = draw.bind_inputs(&base)?;
-        let aligned = base.numeric(other_role, other.clone())?;
+        let aligned = match strip {
+            MarginalStrip::Top => base.numeric(DataRole::Y, y.clone())?,
+            MarginalStrip::Right => base.numeric(DataRole::X, x.clone())?,
+            MarginalStrip::Joint => base,
+        };
         fields.project_on(&aligned, path.clone(), &slots)
     }
 }
@@ -161,11 +167,13 @@ impl PlotDescription {
         let PlotInput::Marginal { x, y } = self.payload.input.as_ref() else {
             return Err(Error::Data("expected a Marginal parent".into()));
         };
-        let value = match strip {
-            MarginalStrip::Top => x,
-            MarginalStrip::Right => y,
+        let mut base = match strip {
+            MarginalStrip::Top => PanelInputs::new().numeric(DataRole::Value, x.clone())?,
+            MarginalStrip::Right => PanelInputs::new().numeric(DataRole::Value, y.clone())?,
+            MarginalStrip::Joint => PanelInputs::new()
+                .numeric(DataRole::X, x.clone())?
+                .numeric(DataRole::Y, y.clone())?,
         };
-        let mut base = PanelInputs::new().numeric(DataRole::Value, value.clone())?;
         for (role, column) in [
             (DataRole::Hue, self.payload.hue.as_ref()),
             (DataRole::Group, self.payload.group.as_ref()),
@@ -181,7 +189,7 @@ impl PlotDescription {
     }
 
     pub(crate) fn mounted_strip(&self, path: &PanelPath) -> Option<&StripPanel> {
-        self.payload.strips[MarginalStrip::from_path(path)?.side()].as_deref()
+        self.payload.strips[MarginalStrip::from_path(path)?.slot()].as_deref()
     }
 
     pub(crate) fn targeted_strip_mut(
@@ -193,9 +201,9 @@ impl PlotDescription {
         };
         let first = paths.first()?;
         let strip = MarginalStrip::from_path(first)?;
-        if !paths.iter().all(|p| p == first) || self.payload.strips[strip.side()].is_none() {
+        if !paths.iter().all(|p| p == first) || self.payload.strips[strip.slot()].is_none() {
             return None;
         }
-        self.payload_mut().strips[strip.side()].as_deref_mut()
+        self.payload_mut().strips[strip.slot()].as_deref_mut()
     }
 }

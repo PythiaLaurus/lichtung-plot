@@ -204,12 +204,9 @@ impl PreparedAxesOwner {
                 AxisIntentRef::NativeAmplitude,
             ),
             (Self::Marginal { strip_density, .. }, AxisSlot::MarginalStripDensity(strip)) => (
-                strip_density[match strip {
-                    MarginalStrip::Top => 0,
-                    MarginalStrip::Right => 1,
-                }]
-                .as_ref()
-                .expect("selected native Marginal density axis"),
+                strip_density[strip.slot()]
+                    .as_ref()
+                    .expect("selected native Marginal density axis"),
                 AxisIntentRef::NativeAmplitude,
             ),
             _ => unreachable!("axis slot belongs to its prepared native owner"),

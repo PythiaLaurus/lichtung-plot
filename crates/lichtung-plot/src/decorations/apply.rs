@@ -26,6 +26,9 @@ pub(crate) fn panel_surface(
     plan: &MeasuredPlotPlan,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
+    if plan.result.decoration_mode == crate::spec::DecorationMode::ChildAxes {
+        return Ok(());
+    }
     with_paint(
         backend,
         &plan.panel_path,
@@ -51,7 +54,7 @@ pub(crate) fn apply_grid_with_extra(
     extra_grid: Option<&crate::layout::panel::GridPlan>,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
-    if plan.result.decoration_mode == crate::spec::DecorationMode::SelfManaged
+    if plan.result.decoration_mode != crate::spec::DecorationMode::Standard
         && plan.result.axes.is_none()
     {
         return Ok(());
@@ -82,7 +85,7 @@ pub(crate) fn apply_axes(
     plan: &MeasuredPlotPlan,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
-    if plan.result.decoration_mode == crate::spec::DecorationMode::SelfManaged
+    if plan.result.decoration_mode != crate::spec::DecorationMode::Standard
         && plan.result.axes.is_none()
     {
         return Ok(());
