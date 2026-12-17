@@ -18,6 +18,10 @@ to `plot.component_with`. An axis can use its own side: for example,
 shows A’s x scale beside B. A root supplier borrows each receiving panel’s own axis.
 Empty intersections can neither supply nor receive a rail.
 
+To draw gridlines on B at A’s tick positions, use
+`plot.component_with(GridLines::major(&Axis::from_panel(PanelPath::root().facet("A"), AxisRef::X)), ViewTarget::facet("B"))?`.
+The other panels keep their grids. A grid attached without a target applies to every occupied panel.
+
 To add a detail view on B, use
 `plot.inset_with(&detail, rect, InsetOptions::default().facet("B"))?`.
 The rectangle starts at the top left of B’s plotting area. Use

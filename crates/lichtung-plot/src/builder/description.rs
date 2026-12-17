@@ -1193,7 +1193,11 @@ impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
 
     fn try_from(value: PlotComponentRef<'_>) -> crate::Result<Self> {
         match value.kind {
-            PlotComponentRefKind::GridLines(declaration) => Self::try_from(declaration),
+            PlotComponentRefKind::GridLines(declaration) => {
+                let mut component = Self::try_from(declaration)?;
+                component.target = value.target.cloned();
+                Ok(component)
+            }
             PlotComponentRefKind::Element {
                 declaration,
                 side,
@@ -1483,9 +1487,10 @@ impl SharedPayload {
         let order = *self.component_order.get(index)?;
         match order {
             ComponentOrder::GridLines(index) => {
-                let declaration = self.grid_lines.as_deref()?.declarations.get(index)?;
+                let grids = self.grid_lines.as_deref()?;
+                let declaration = grids.declarations.get(index)?;
                 Some(PlotComponentRef {
-                    target: None,
+                    target: grids.targets[index].as_ref().map(PanelTarget::declaration),
                     kind: PlotComponentRefKind::GridLines(declaration),
                 })
             }
@@ -1566,6 +1571,7 @@ pub(crate) enum ComponentOrder {
 #[derive(Clone, Default)]
 pub(crate) struct PlotGridLines {
     pub(crate) declarations: Vec<crate::coordinates::GridLines>,
+    pub(crate) targets: Vec<Option<PanelTarget>>,
     /// Sparse validated inputs keyed by declaration order.
     pub(crate) inputs: Vec<(usize, crate::coordinates::GridInput)>,
 }
@@ -3063,6 +3069,10 @@ impl PlotDescription {
             .grid_lines
             .as_deref()
             .map_or(&[], |grid| &grid.declarations)
+    }
+
+    pub(crate) fn grid_target(&self, index: usize) -> Option<&PanelTarget> {
+        self.payload.grid_lines.as_deref()?.targets[index].as_ref()
     }
 
     pub(crate) fn grid_line_input(&self, index: usize) -> Option<&crate::coordinates::GridInput> {

@@ -10,7 +10,7 @@ pub(crate) struct PlotScopePolicy {
     pub(crate) borrowed_axes: [bool; 2],
     pub(crate) borrowed_secondary_axes: Vec<(crate::coordinates::AxisSide, usize)>,
     pub(crate) replace_default_grid: [bool; 2],
-    pub(crate) defer_grid_lines: bool,
+    pub(crate) grid_lines: Option<Box<crate::orchestrator::root::PreparedPlotGridLines>>,
     pub(crate) gutter_owner: GutterOwner,
     pub(crate) discrete_guide_use: crate::decorations::legend::discrete::scoped::GuideUse,
     pub(crate) continuous_guide_use: crate::decorations::legend::discrete::scoped::GuideUse,
@@ -40,6 +40,20 @@ pub(crate) struct AxisTextVisibility {
 }
 
 impl PlotScopePolicy {
+    pub(crate) fn request_secondary(
+        &mut self,
+        reference: &crate::coordinates::AxisRef,
+    ) -> crate::Result<()> {
+        let crate::coordinates::AxisRef::Secondary { side, index } = *reference else {
+            return Ok(());
+        };
+        if !self.borrowed_secondary_axes.contains(&(side, index)) {
+            crate::data::source::reserve_source(&mut self.borrowed_secondary_axes, 1)?;
+            self.borrowed_secondary_axes.push((side, index));
+        }
+        Ok(())
+    }
+
     pub(crate) fn for_source(
         source: &crate::builder::PlotDescription,
         original_facet: Option<&crate::layout::FacetCell>,
@@ -69,7 +83,7 @@ impl PlotScopePolicy {
             borrowed_axes: [false; 2],
             borrowed_secondary_axes: Vec::new(),
             replace_default_grid: [false; 2],
-            defer_grid_lines: false,
+            grid_lines: None,
             gutter_owner: if source.has_facets() {
                 GutterOwner::Composition
             } else {

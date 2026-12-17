@@ -96,8 +96,9 @@ pub(crate) enum PreparedGridLineSource {
 }
 
 pub(crate) struct PreparedPlotGridLines {
-    pub(crate) dest_index: usize,
-    pub(crate) sources: Vec<PreparedGridLineSource>,
+    /// Declaration index is retained for sparse break and non-numeric inputs.
+    pub(crate) sources: Vec<(usize, PreparedGridLineSource)>,
+    pub(crate) deferred: bool,
 }
 
 #[derive(Default)]
@@ -186,7 +187,7 @@ pub(crate) struct PreparedCanvasTopology {
     /// A routed guide moves into `slots` before sizing.
     pub(crate) shared_guide: Option<GuideSlot>,
     pub(crate) legend_routes: crate::canvas::guide_panel::LegendRoutes,
-    pub(crate) plot_grid_lines: Vec<PreparedPlotGridLines>,
+    pub(crate) plot_grid_lines: Vec<usize>,
     pub(crate) cross_level_borrows: bool,
 }
 

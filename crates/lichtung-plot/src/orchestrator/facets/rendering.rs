@@ -82,9 +82,10 @@ pub(super) fn render_scene(
     }
     for child in children {
         let panel_plan = &child.plot;
-        apply::apply_grid(
+        apply::apply_grid_with_extra(
             &panel_plan.layers.as_ref().expect("facet plot layers").grid,
             panel_plan,
+            child.borrowed.grid.as_ref(),
             backend,
         )?;
     }
@@ -98,7 +99,7 @@ pub(super) fn render_scene(
             panel_plan,
             backend,
         )?;
-        let mut borrowed = child.borrowed_rails.iter();
+        let mut borrowed = child.borrowed.rails.iter();
         for rail in &panel_plan.rails {
             rail.panel(&mut borrowed)?
                 .paint(backend, &rail.owner, plan.picking.as_deref())?;

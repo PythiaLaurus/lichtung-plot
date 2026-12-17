@@ -4461,13 +4461,25 @@ through `layout::PlotComponent`, inspected in declaration order via
 `Plot::get_grid_lines()` and forwarded in place by the ndarray and Polars
 adapters).
 
-On a row-faceted Plot, each occupied cell receives each declaration, including
-when the Plot is mounted in a Canvas. Independent axes use the cell's own span
-and numeric context. `Axis::from_panel(PanelPath::root(), axis)` refers to
-that cell's own primary or secondary axis, with its effective domain, direction,
-local edits and ticks. Validation applies to every cell, even for hidden grids.
-A non-root gridline source on this Plot is rejected; there is no implicit
-choice of a sibling, outer Canvas anchor or first occupied cell.
+On a row-faceted Plot, `component(grid)?` selects every occupied panel.
+`component_with(grid, target)?` accepts a Plot-local `PanelPath` or
+`ViewTarget` (`facet`, `each`, `members`), without side or gap. Selection
+uses the same original keys, occupied-panel validation and mounted paths as
+component rails. A kept empty cell cannot receive or supply a grid.
+`get_grid_lines()` retains the original grid declarations. The corresponding
+`get_components()` entry exposes `get_target()` and carries that target on
+reattachment unless explicitly retargeted.
+
+Only selected declarations replace default grids, validate borrowed axes
+(including hidden grids) or request tick positions in a panel. A skipped
+declaration cannot shift another grid's breaks or non-numeric input.
+Independent axes use the receiving panel's own span and numeric context.
+`Axis::from_panel(PanelPath::root(), axis)` uses that panel's effective
+primary or secondary axis. A single facet step selects the named occupied
+sibling within the same mount. A Canvas source path starts at the enclosing
+Canvas. When a selected grid needs a different supplier, its whole ordered
+grid list uses the same trial's measured suppliers and is frozen with the
+receiving panel, including on nested and repeated mounts.
 
 Gridlines default to the target Plot's data area (`plot_area`), drawing above
 the panel surface and below data marks inside standard `PaintRole::Grid` /
@@ -4543,8 +4555,8 @@ or secondary), `GridLines::minor` without enabled numeric `MinorTicks` (even
 when hidden), temporal options on non-temporal secondary axes, numeric exact
 ticks or nonlinear numeric scales on temporal secondary axes, floating axes,
 non-Cartesian target Plots, unsupported specialized grid families
-(`Matrix`, `Marginal`), non-root `PanelPath`
-on a standalone `Plot`, unsupported subpaths (including unoccupied facet
+(`Matrix`, `Marginal`), Canvas-only paths on a standalone `Plot`, unsupported
+subpaths (including unoccupied facet
 keys, matrix cells or marginal regions), inset steps without a
 preceding placed Plot, missing inset declaration slots, non-Plot inset parents,
 subpaths after an inset step, covered cells at any level, dangling anchors, and

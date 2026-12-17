@@ -239,40 +239,20 @@ fn finish_selected_interior(
     )?
     .map(crate::data::source::source_arc)
     .transpose()?;
-    if !source.grid_lines_spec().is_empty() && !context.registered.policy.defer_grid_lines {
-        let resolved =
-            crate::data::source::collect_source(source.grid_lines_spec().iter().map(|grid| {
-                Ok(match grid.get_axis().borrowed_ref() {
-                    None => crate::orchestrator::root::PreparedGridLineSource::Standalone,
-                    Some(reference) => match &reference.axis {
-                        crate::coordinates::AxisRef::X => {
-                            crate::orchestrator::root::PreparedGridLineSource::SelfAxis { side: 0 }
-                        }
-                        crate::coordinates::AxisRef::Y => {
-                            crate::orchestrator::root::PreparedGridLineSource::SelfAxis { side: 1 }
-                        }
-                        crate::coordinates::AxisRef::Secondary { side, .. } => {
-                            crate::orchestrator::root::PreparedGridLineSource::CanvasPlot {
-                                source_slot: 0,
-                                side: usize::from(!side.is_horizontal()),
-                            }
-                        }
-                        crate::coordinates::AxisRef::Floating(_) => {
-                            return Err(Error::Render(
-                                "floating GridLines axes are not supported on standalone Plots"
-                                    .into(),
-                            ));
-                        }
-                    },
-                })
-            }))?;
+    if let Some(grids) = context
+        .registered
+        .policy
+        .grid_lines
+        .as_deref()
+        .filter(|grids| !grids.deferred && !grids.sources.is_empty())
+    {
         let axes = result.axes.as_ref().ok_or_else(|| {
             Error::Render("standalone Plot gridlines require measured axes".into())
         })?;
         let extra_grid = crate::layout::panel::build_plot_grid_lines(
             source.grid_lines_spec(),
             |index| source.grid_line_input(index),
-            &resolved,
+            &grids.sources,
             axes,
             |_| Some(&result),
             request,

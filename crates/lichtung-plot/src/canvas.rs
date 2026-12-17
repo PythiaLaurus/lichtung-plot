@@ -6474,6 +6474,11 @@ impl Canvas {
                 level,
                 slot,
             };
+            if !source.grid_lines_spec().is_empty() {
+                let grids = &mut pending_refs[level].1;
+                crate::layout::fit::reserve_growth(grids, 1, "Canvas facet GridLines")?;
+                grids.push(slot);
+            }
             let start = registry.panels.len();
             let composition =
                 PreparedComposition::Facets(crate::orchestrator::prepare_facet_scopes(

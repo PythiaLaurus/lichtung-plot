@@ -17,6 +17,10 @@
 在 B 板旁显示 A 板的横轴。供轴路径为根时，每块接收板都借用自己的轴。
 空交叉不能提供轴，也不能挂接边轨。
 
+要在 B 板按 A 板的刻度位置绘制网格，可用
+`plot.component_with(GridLines::major(&Axis::from_panel(PanelPath::root().facet("A"), AxisRef::X)), ViewTarget::facet("B"))?`。
+其他板保留各自的网格。挂接网格时省略目标，则应用到每块实板。
+
 用 `plot.inset_with(&detail, rect, InsetOptions::default().facet("B"))?`
 把细节图放到 B 板。矩形从 B 板绘图区的左上角量起。要在多块板上放置，
 可用 `.target(cells)` 传入 `select_panels` 选出的板，或用 `.target(ViewTarget::Each)`

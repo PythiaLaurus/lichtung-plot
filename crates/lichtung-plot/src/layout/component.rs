@@ -63,7 +63,7 @@ impl ComponentOptions {
 
 /// Placement accepted by [`crate::Plot::component_with`]. Use
 /// [`ComponentOptions::target`] for a rail, or pass a [`crate::elements::ViewTarget`]
-/// or [`crate::layout::PanelPath`] directly for a component with an intrinsic side.
+/// or [`crate::layout::PanelPath`] directly for gridlines or a component with an intrinsic side.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComponentSelection {
     pub(crate) rail: Option<ComponentOptions>,
