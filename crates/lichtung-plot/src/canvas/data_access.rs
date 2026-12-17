@@ -131,35 +131,32 @@ impl Canvas {
             .and_then(|idx| self.placements.grid_coord(idx))
     }
 
-    /// Resolve the top-level grid anchor owning the actual placed plot at `panel`
+    /// Resolve the top-level grid anchor owning the declaration at `panel`
     /// (including through nested canvases). Host callback owners use this to attach
     /// element-edit callback roots to the enclosing top-level slot.
     #[doc(hidden)]
     #[must_use]
     pub fn top_level_grid_anchor(&self, panel: &PanelPath) -> Option<(usize, usize)> {
-        let resolved = self.resolve_plot_path(panel).ok()?;
-        self.placements.grid_coord(resolved.indices[0])
+        self.placements.grid_coord(self.declaration_anchor(panel)?)
     }
 
-    /// Resolve the top-level free-panel path owning the actual placed plot at `panel`
+    /// Resolve the top-level free-panel path owning the declaration at `panel`
     /// (including through nested canvases). Host callback owners use this to attach
     /// element-edit callback roots to the enclosing top-level free panel.
     #[doc(hidden)]
     #[must_use]
     pub fn top_level_free_path(&self, panel: &PanelPath) -> Option<PanelPath> {
-        let resolved = self.resolve_plot_path(panel).ok()?;
-        let index = resolved.indices[0];
+        let index = self.declaration_anchor(panel)?;
         self.placements
             .free_order(index)
             .map(|_| self.placements.owner_path(index))
     }
 
-    fn resolve_plot_path(&self, panel: &PanelPath) -> Result<ResolvedPlot<'_>> {
-        match self.resolve_panel_path(panel)? {
-            ResolvedPanel::Plot(plot) => Ok(plot),
-            _ => Err(Error::Data(
-                format!("no actual plot anchor at {panel:?}").into(),
-            )),
+    fn declaration_anchor(&self, panel: &PanelPath) -> Option<usize> {
+        match self.resolve_panel_path(panel).ok()? {
+            ResolvedPanel::Plot(plot) => plot.indices.first().copied(),
+            ResolvedPanel::Element(_, indices) => indices.first().copied(),
+            ResolvedPanel::Empty => None,
         }
     }
 

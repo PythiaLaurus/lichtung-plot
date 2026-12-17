@@ -51,6 +51,55 @@ struct PanelRoots {
     supplier_projection_roots: CallbackRoots,
 }
 
+/// A placement owns the mounted content and borrows any external projections
+/// independently. Only the former follows edits to the declaration tree.
+fn placement_capture(roots: CallbackRoots, projection_roots: CallbackRoots) -> RootCapture {
+    let mut capture = RootCapture::plain(Vec::new(), projection_roots);
+    if !roots.is_empty() {
+        capture
+            .scoped
+            .push((PanelPath::root(), ElementRootSlot::Direct, roots));
+    }
+    capture
+}
+
+impl PanelStore {
+    fn install(
+        &mut self,
+        placed: &PanelAnchor,
+        incoming: &mut RootCapture,
+        supplier: &mut CallbackRoots,
+    ) {
+        if !incoming.roots.is_empty()
+            || !incoming.projection_roots.is_empty()
+            || !supplier.is_empty()
+        {
+            self.push(PanelRoots {
+                anchor: placed.clone(),
+                key: None,
+                roots: std::mem::take(&mut incoming.roots),
+                projection_roots: std::mem::take(&mut incoming.projection_roots),
+                supplier_projection_roots: std::mem::take(supplier),
+            });
+        }
+        if !incoming.scoped.is_empty() {
+            let prefix = anchor_panel(placed);
+            for (relative, slot, group_roots) in incoming.scoped.drain(..) {
+                self.push(PanelRoots {
+                    anchor: placed.clone(),
+                    key: Some(ElementRootKey {
+                        panel: prefix.prefixed(&relative),
+                        slot,
+                    }),
+                    roots: group_roots,
+                    projection_roots: Vec::new(),
+                    supplier_projection_roots: Vec::new(),
+                });
+            }
+        }
+    }
+}
+
 fn panel_roots_are_projection(panel: &PanelRoots) -> bool {
     panel
         .key
@@ -568,30 +617,7 @@ impl PyCanvasOwner {
                     }
                 }
             }
-            if !incoming.roots.is_empty() || !incoming.projection_roots.is_empty() {
-                roots.push(PanelRoots {
-                    anchor: placed.clone(),
-                    key: None,
-                    roots: std::mem::take(&mut incoming.roots),
-                    projection_roots: std::mem::take(&mut incoming.projection_roots),
-                    supplier_projection_roots: Vec::new(),
-                });
-            }
-            if !incoming.scoped.is_empty() {
-                let prefix = anchor_panel(&placed);
-                for (relative, slot, group_roots) in incoming.scoped.drain(..) {
-                    roots.push(PanelRoots {
-                        anchor: placed.clone(),
-                        key: Some(ElementRootKey {
-                            panel: prefix.prefixed(&relative),
-                            slot,
-                        }),
-                        roots: group_roots,
-                        projection_roots: Vec::new(),
-                        supplier_projection_roots: Vec::new(),
-                    });
-                }
-            }
+            roots.install(&placed, &mut incoming, &mut Vec::new());
             Ok(())
         })();
         // Callable finalizers must run after the mutable owner borrow ends.
@@ -644,27 +670,11 @@ impl PyCanvasOwner {
                     index += 1;
                 }
             }
-            if unscoped {
-                owner.roots.push(PanelRoots {
-                    anchor: PanelAnchor::Free(canonical.clone()),
-                    key: None,
-                    roots: std::mem::take(&mut incoming.roots),
-                    projection_roots: std::mem::take(&mut incoming.projection_roots),
-                    supplier_projection_roots: std::mem::take(&mut supplier_projection_roots),
-                });
-            }
-            for (relative, slot, group_roots) in incoming.scoped.drain(..) {
-                owner.roots.push(PanelRoots {
-                    anchor: PanelAnchor::Free(canonical.clone()),
-                    key: Some(ElementRootKey {
-                        panel: canonical.prefixed(&relative),
-                        slot,
-                    }),
-                    roots: group_roots,
-                    projection_roots: Vec::new(),
-                    supplier_projection_roots: Vec::new(),
-                });
-            }
+            owner.roots.install(
+                &PanelAnchor::Free(canonical.clone()),
+                &mut incoming,
+                &mut supplier_projection_roots,
+            );
             Ok(())
         })();
         drop(expected);
@@ -757,11 +767,7 @@ impl PyCanvasOwner {
             expected,
             &canonical,
             candidate,
-            RootCapture {
-                scoped: Vec::new(),
-                roots,
-                projection_roots,
-            },
+            placement_capture(roots, projection_roots),
             supplier_projection_roots,
         )
     }
@@ -1472,13 +1478,13 @@ impl PyCanvasOwner {
     ) -> PyResult<()> {
         let name = parse_panel_name(name)?;
         let expected = Self::current_native(slf)?;
-        let (native, roots, projection_roots, supplier_projection_roots) =
+        let (native, roots, projection_roots, mut supplier_projection_roots) =
             placement.try_borrow()?.snapshot_canvas(slf.py())?;
         let placement = match name {
             Some(name) => PanelPlacement::named(name, native).map_err(crate::native_error)?,
             None => PanelPlacement::new(native),
         };
-        let mut incoming = (roots, projection_roots, supplier_projection_roots);
+        let mut incoming = placement_capture(roots, projection_roots);
         let result = (|| {
             let mut owner = slf.try_borrow_mut()?;
             {
@@ -1490,27 +1496,22 @@ impl PyCanvasOwner {
                 }
             }
             drop(expected);
-            let has_roots =
-                !incoming.0.is_empty() || !incoming.1.is_empty() || !incoming.2.is_empty();
-            if has_roots {
-                owner
-                    .roots
-                    .try_reserve(1)
-                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            }
+            let has_projection =
+                !incoming.projection_roots.is_empty() || !supplier_projection_roots.is_empty();
+            let count = incoming.scoped.len() + usize::from(has_projection);
+            owner
+                .roots
+                .try_reserve(count)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             let canvas = owner.native.as_mut().ok_or_else(cleared_owner)?;
             let path = Arc::make_mut(canvas)
                 .place_panel_placement(placement)
                 .map_err(crate::native_error)?;
-            if has_roots {
-                owner.roots.push(PanelRoots {
-                    anchor: PanelAnchor::Free(path),
-                    key: None,
-                    roots: std::mem::take(&mut incoming.0),
-                    projection_roots: std::mem::take(&mut incoming.1),
-                    supplier_projection_roots: std::mem::take(&mut incoming.2),
-                });
-            }
+            owner.roots.install(
+                &PanelAnchor::Free(path),
+                &mut incoming,
+                &mut supplier_projection_roots,
+            );
             Ok(())
         })();
         drop(incoming);
@@ -1762,11 +1763,7 @@ impl PyCanvasOwner {
             expected,
             &canonical,
             candidate,
-            RootCapture {
-                scoped: Vec::new(),
-                roots,
-                projection_roots,
-            },
+            placement_capture(roots, projection_roots),
             supplier_projection_roots,
         )
     }

@@ -279,7 +279,10 @@ def test_element_readback_owns_only_selected_layouts_across_replacement() -> Non
     selected, refs = select()
     gc.collect()
     assert [ref() is not None for ref in refs] == [False, True, True, False]
-    page = Canvas.grid(1, 1).panel(0, 0, selected.layout(BadgeLayout()))
+    canvas = Canvas.free().panel(selected, name="badge", box=(20., 20., 80., 60.))
+    page = Canvas.grid(1, 1).panel(0, 0, canvas)
+    del canvas
+    page.replace_element(page.element_ref(name="branch"), selected.layout(BadgeLayout()))
     del selected
     gc.collect()
     assert [ref() is not None for ref in refs] == [False, False, True, False]
