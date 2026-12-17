@@ -106,7 +106,7 @@ pub(crate) enum Source {
     Fixed(FixedSource),
     /// Native `Element` / `Layer` / geometry declaration prepared fresh (`01a`).
     Element(Box<crate::elements::ElementSnapshot>),
-    /// The single installed declaration of an editable Canvas local placement.
+    /// The single installed declaration of a Canvas placement or Plot float.
     Local(std::sync::Arc<crate::canvas::element_panel::ElementPanelSource>),
     /// Immutable frozen native fragment extracted from an [`Output`] (`01a`).
     Drawn(crate::elements::DrawnElement),
@@ -434,9 +434,12 @@ impl<'a> PlotFloatingOccurrence<'a> {
         (self.origin.left(), self.origin.top())
     }
 
+    pub(crate) fn canonical_rect(&self, reference: &RectRef) -> Result<RectRef> {
+        reference.canonical_paths(&|path| self.canonical_panel(path))
+    }
+
     pub(crate) fn resolve_rect(&self, reference: &RectRef) -> Result<Rect> {
-        self.report
-            .rect(&reference.canonical_paths(&|path| self.canonical_panel(path))?)
+        self.report.rect(&self.canonical_rect(reference)?)
     }
 }
 
@@ -1479,7 +1482,18 @@ impl Placement {
 
     /// Bind the same local source used by grid and LayoutRect panels. Targets
     /// may project a point; an explicit content projection has its own path.
-    pub(crate) fn install_local(mut self) -> Result<Self> {
+    pub(crate) fn install_local(self) -> Result<Self> {
+        self.install_with(crate::canvas::element_panel::ElementPanelSource::new)
+    }
+
+    pub(crate) fn install_component(self) -> Result<Self> {
+        self.install_with(crate::canvas::element_panel::ElementPanelSource::floating)
+    }
+
+    fn install_with(
+        mut self,
+        attach: impl FnOnce(crate::Element) -> Result<crate::canvas::element_panel::ElementPanelSource>,
+    ) -> Result<Self> {
         use crate::canvas::element_panel::ElementPanelSource;
         use crate::elements::ElementSnapshot;
         if !matches!(self.source.0, Source::Local(_) | Source::Element(_)) {
@@ -1499,7 +1513,7 @@ impl Placement {
                 return Ok(self);
             }
         };
-        self.source.0 = Source::Local(std::sync::Arc::new(ElementPanelSource::new(element)?));
+        self.source.0 = Source::Local(crate::data::source::source_arc(attach(element)?)?);
         Ok(self)
     }
 

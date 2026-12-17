@@ -1452,9 +1452,62 @@ enum PreparedTextCoordinate<'a> {
 impl std::panic::RefUnwindSafe for DrawnRegistry {}
 impl std::panic::UnwindSafe for DrawnRegistry {}
 
+/// A local birth may be mounted in many different subtrees. Narrow lookups
+/// by declaring path and birth, then check the full identity as usual. Live
+/// copies only need to index the tail added since the previous lookup.
+#[derive(Debug, Default)]
+struct LocalCaptures {
+    indexed: usize,
+    ranges: std::collections::HashMap<(PanelPath, InstanceId), std::ops::Range<usize>>,
+}
+
+impl LocalCaptures {
+    fn supports(reference: &ElementRef) -> bool {
+        // Layer-member shorthand must also see the layer's children, even
+        // for directly mounted layers without a scientific slot.
+        reference.layer_slot().is_none() && reference.role() != ElementRole::Layer
+    }
+
+    fn extend(&mut self, entries: &[DrawnEntry]) -> Result<()> {
+        for (index, entry) in entries.iter().enumerate().skip(self.indexed) {
+            crate::operation::check()?;
+            let reference = &entry.reference;
+            if !LocalCaptures::supports(reference) {
+                continue;
+            }
+            self.ranges
+                .try_reserve(1)
+                .map_err(|e| Error::Render(format!("local capture index: {e}").into()))?;
+            self.ranges
+                .entry((
+                    reference.declaring_panel().clone(),
+                    reference.instance().clone(),
+                ))
+                .or_insert(index..index)
+                .end = index + 1;
+        }
+        self.indexed = entries.len();
+        Ok(())
+    }
+
+    fn candidates<'a>(
+        &self,
+        entries: &'a [DrawnEntry],
+        reference: &ElementRef,
+    ) -> &'a [DrawnEntry] {
+        self.ranges
+            .get(&(
+                reference.declaring_panel().clone(),
+                reference.instance().clone(),
+            ))
+            .map_or(&[], |range| &entries[range.clone()])
+    }
+}
+
 /// Mutable per-operation collector reset per panel on each layout feedback round.
 #[derive(Debug)]
 pub(crate) struct DrawnCollector {
+    local: LocalCaptures,
     panels: Arc<[CapturedPanelProjection]>,
     entries: Vec<DrawnEntry>,
 }
@@ -1464,6 +1517,7 @@ impl Default for DrawnCollector {
         Self {
             panels: Arc::from([]),
             entries: Vec::new(),
+            local: LocalCaptures::default(),
         }
     }
 }
@@ -1478,12 +1532,17 @@ impl DrawnCollector {
         self.panels = panels;
     }
 
-    pub(crate) fn entries(&self) -> &[DrawnEntry] {
-        &self.entries
+    pub(crate) fn live_entries(&mut self, reference: &ElementRef) -> Result<&[DrawnEntry]> {
+        if !LocalCaptures::supports(reference) {
+            return Ok(&self.entries);
+        }
+        self.local.extend(&self.entries)?;
+        Ok(self.local.candidates(&self.entries, reference))
     }
 
     /// Discard prior fit-trial primary entries for `panel` before recording final primary marks.
     pub(crate) fn reset_panel_primary(&mut self, panel: &PanelPath) {
+        self.local = LocalCaptures::default();
         self.entries.retain(|e| {
             !(&e.panel == panel && e.reference.layer_slot() == Some(LayerSlot::Primary))
         });
@@ -1491,6 +1550,7 @@ impl DrawnCollector {
 
     /// Discard prior fit-trial entries for `panel` before re-measuring its authored layers.
     pub(crate) fn reset_panel_authored(&mut self, panel: &PanelPath) {
+        self.local = LocalCaptures::default();
         self.entries.retain(|e| {
             !(&e.panel == panel && e.reference.layer_slot() != Some(LayerSlot::Primary))
         });
@@ -1528,6 +1588,7 @@ impl DrawnCollector {
             entries: self.entries,
             fonts,
             lookup: Arc::default(),
+            local: Arc::default(),
         }
     }
 }
@@ -1539,6 +1600,7 @@ pub(crate) struct DrawnRegistry {
     entries: Vec<DrawnEntry>,
     fonts: Option<Arc<FrozenFontRegistry>>,
     lookup: Arc<OnceLock<ProjectionIndex>>,
+    local: Arc<OnceLock<LocalCaptures>>,
 }
 
 #[expect(
@@ -1616,7 +1678,22 @@ impl DrawnRegistry {
         reference: &ElementRef,
         panel: Option<&PanelPath>,
     ) -> Result<DrawnElement> {
-        self.view().get(reference, panel)
+        let entries = self.entries_for(reference)?;
+        DrawnView::new(&self.panels, entries, self.fonts.as_ref(), None).get(reference, panel)
+    }
+
+    fn entries_for(&self, reference: &ElementRef) -> Result<&[DrawnEntry]> {
+        if !LocalCaptures::supports(reference) {
+            return Ok(&self.entries);
+        }
+        let index = if let Some(index) = self.local.get() {
+            index
+        } else {
+            let mut index = LocalCaptures::default();
+            index.extend(&self.entries)?;
+            self.local.get_or_init(|| index)
+        };
+        Ok(index.candidates(&self.entries, reference))
     }
 
     /// Resolve a frozen [`DrawnElement`] by a stable `36a` recipe selector.

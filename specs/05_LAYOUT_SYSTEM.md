@@ -4048,19 +4048,19 @@ accepted, and the ndarray and Polars adapters forward `component_with` and
 `get_components`.
 
 For a Plot, including one mounted in a Canvas or inset, `ElementQuery::root()`
-lists scientific layer roots in their current draw order, then directly
-attached local Element rails in declaration order. This grouping implies no
-cross-domain paint order. Bare `Text`, legends, grid lines and other
-non-Element components contribute no declarations. A scientific slot filter
-never selects a rail. Each rail root has no Element parent; its
+lists scientific layer roots in their current draw order, then local
+`Element` rails and floats interleaved in attachment order. This grouping
+implies no cross-domain paint order. Bare `Text`, legends, grid lines and
+other non-Element components contribute no declarations. A scientific slot
+filter never selects a component. Each component root has no Element parent; its
 `ElementInfo::order()` is its zero-based position in `get_components()`,
 including intervening non-Element entries. Children use their own sibling
 order. Roots, children and member selections have `ElementAttachment::Component`,
 no layer slot and the actual declaring Plot path.
 
 Configuration queries, properties and declaration snapshots use the installed
-tree without layout or callbacks. The Plot indexes rail roots by birth as
-components are appended, with amortized constant index growth per rail.
+tree without layout or callbacks. The Plot indexes local roots by birth as
+components are appended, with amortized constant index growth per attachment.
 Descendant references carry that root birth and use the same lazy child
 index as local Canvas panels. Positions are checked against live births,
 never used as identities. Picking, text metrics and frozen extraction use
@@ -4135,6 +4135,17 @@ the floating content is prepared, without changing either item's paint order.
 Removing or replacing a free panel still referenced by a surviving Plot's
 floating target or source rejects before committing the edit.
 
+A standalone local `Element` in an `at` or `boxed` placement owns one
+component tree, including when only the target uses data projection.
+Reattaching the placement installs fresh births throughout. The root and
+its descendants use the host Plot's actual `PanelPath` and ancestor chain.
+The same native viewport rules as editable Canvas placements apply: a
+responsive group selects one plan per mount, reflowing for the target or
+fitting its natural plan for explicit object fit. The reserved `Annotation`
+batch, hit references, text metrics, outlines and frozen fragments all use
+that plan and its effective clip. An opaque patch hides scientific marks
+underneath and reports its own component reference without a layer slot.
+
 Floating components inside an inset use
 that child's host PanelPath, sub-frame, inset clip and pick order; a parent's
 floating components paint before its child insets, which remain after parent
@@ -4151,8 +4162,9 @@ guide reject. A Plot pin competes with all editable Canvas destinations and
 other Plot pins for the same occurrence, before scientific callbacks.
 Only frozen `Output::compose` copies the accepted guide.
 
-The floating destination has a distinct child panel path, available from
-the legend paint batch, hit and layout node. Its `RectRef::panel` gives the
+A floating legend destination has a distinct `FloatingComponent` child path
+indexed by placement ordinal, available from the legend paint batch, hit
+and layout node. Its `RectRef::panel` gives the
 assigned frame; the `Legend` or `SharedLegend` child gives the measured
 guide geometry. Source and destination text queries select the same placed
 glyphs, clips and page outlines even when the host has another guide.
@@ -5108,9 +5120,16 @@ The accepted plan paints at the reserved position as a native `Annotation`.
 Picking, text metrics and outlines, and drawn fragments use its actual
 page transform and enclosing clips, including non-uniform scaling. A live
 `ElementRef` supplier must finish capture before its consumer, independently
-of paint order. The consumer replays the fragment without installing a second
-tree. Placing an `Output`, `Composite` or `DrawnElement` likewise exposes no
-declarations from the frozen source.
+of paint order. This includes a mounted Plot float whose target depends on
+another editable frame. Resolve both kinds of dependency together and reject
+cycles before measuring the dependent placements. The consumer replays the
+fragment without installing a second tree. Placing an `Output`, `Composite`
+or `DrawnElement` likewise exposes no declarations from the frozen source.
+
+A visible local shape or group with known empty ink yields a zero-size
+fragment and no pick hit. An assigned box still supplies its frame. Hidden
+declarations remain queryable; hidden text retains suppression metadata
+without an extractable fragment.
 
 ### Root Coordination
 

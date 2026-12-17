@@ -109,7 +109,7 @@ impl OccurrenceIdentity {
 pub(crate) enum ElementMount {
     Scientific(LayerSlot),
     Panel,
-    /// Birth of the installed root, shared by all descendants of this rail.
+    /// Birth of the installed root, shared by all descendants of this component.
     Component(InstanceId),
 }
 

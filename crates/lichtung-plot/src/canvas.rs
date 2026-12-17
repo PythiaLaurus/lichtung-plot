@@ -125,44 +125,32 @@ struct CapturedCanvasPlacement {
     ordinal: usize,
     content_box: PixelRect,
     token: usize,
+}
+
+struct CapturedFloat {
+    id: PlotOccurrenceId,
+    owner: PanelPath,
+    index: usize,
+    token: usize,
+}
+
+enum PlacementTask {
+    Canvas(CapturedCanvasPlacement),
+    Float(CapturedFloat),
+}
+
+struct CapturedPlacement {
+    task: PlacementTask,
     dependencies: Vec<usize>,
     visit: CapturedPlacementVisit,
 }
 
-struct CapturedCanvasPlacements<'a> {
-    context: &'a CanvasPlacementContext<'a>,
-    placements: Vec<CapturedCanvasPlacement>,
-}
-
-impl CapturedCanvasPlacements<'_> {
-    fn defer(
-        &mut self,
-        level_id: usize,
-        order: usize,
-        ordinal: usize,
-        content_box: PixelRect,
-        token: usize,
-    ) -> Result<(), Error> {
-        crate::layout::fit::reserve_growth(&mut self.placements, 1, "captured Canvas placements")?;
-        self.placements.push(CapturedCanvasPlacement {
-            level_id,
-            order,
-            ordinal,
-            content_box,
-            token,
-            dependencies: Vec::new(),
-            visit: CapturedPlacementVisit::Pending,
-        });
-        Ok(())
-    }
-}
-
 /// Paint slots for one mounted Plot, retained until Canvas placement frames
 /// are known. The occurrence id, not the source identity, selects the theme.
-pub(crate) struct DeferredPlot {
+struct DeferredPlot {
     id: crate::orchestrator::registration::PlotOccurrenceId,
     owner: PanelPath,
-    tokens: Vec<usize>,
+    tokens: Vec<(usize, usize)>,
 }
 
 /// Frozen base views shared by editable Canvas items and Plot components.
@@ -170,7 +158,8 @@ pub(crate) struct CanvasPlacementContext<'a> {
     pub(crate) report: Option<&'a crate::layout::LayoutReport>,
     pub(crate) panels: &'a [crate::elements::drawn::CapturedPanelProjection],
     pub(crate) projections: Option<&'a crate::elements::drawn::ProjectionIndex>,
-    floating: &'a std::cell::RefCell<Vec<DeferredPlot>>,
+    floating: std::cell::RefCell<Vec<DeferredPlot>>,
+    tasks: std::cell::RefCell<Vec<CapturedPlacement>>,
     guides: &'a guide_panel::FloatingGuides,
     fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
 }
@@ -181,18 +170,29 @@ impl<'a> CanvasPlacementContext<'a> {
         panels: &'a [crate::elements::drawn::CapturedPanelProjection],
         projections: Option<&'a crate::elements::drawn::ProjectionIndex>,
         fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
-        floating: &'a std::cell::RefCell<Vec<DeferredPlot>>,
         guides: &'a guide_panel::FloatingGuides,
     ) -> Self {
         Self {
             report,
             panels,
             projections,
-            floating,
+            floating: std::cell::RefCell::default(),
+            tasks: std::cell::RefCell::default(),
             guides,
             fonts,
         }
     }
+    fn defer(&self, task: PlacementTask) -> crate::Result<()> {
+        let mut tasks = self.tasks.borrow_mut();
+        crate::layout::fit::reserve_growth(&mut tasks, 1, "captured placements")?;
+        tasks.push(CapturedPlacement {
+            task,
+            dependencies: Vec::new(),
+            visit: CapturedPlacementVisit::Pending,
+        });
+        Ok(())
+    }
+
     pub(crate) fn defer_plot(
         &self,
         source: &crate::builder::PlotDescription,
@@ -217,19 +217,34 @@ impl<'a> CanvasPlacementContext<'a> {
         );
         let mut clipped = FreePanelBackend::new(backend, clip);
         let mut tokens = Vec::new();
-        crate::layout::fit::reserve(&mut tokens, placements.len(), "Plot placement tokens")?;
         for (index, placement) in placements.iter().enumerate() {
             crate::operation::check()?;
             let (path, role) = if let Some(guide) = self.guides.get(&(plot.plot_id.slot, index)) {
                 (&guide.owner, guide.panel.paint_role())
+            } else if placement.local_source().is_some() {
+                (&owner, PaintRole::Annotation)
             } else if placement.paints_frozen() {
                 (&owner, PaintRole::FrozenPanel)
             } else {
                 (&owner, PaintRole::ImagePanel)
             };
-            tokens.push(with_paint(&mut clipped, path, role, None, |backend| {
+            let token = with_paint(&mut clipped, path, role, None, |backend| {
                 backend.defer_placement()
-            })?);
+            })?;
+            if placement.local_source().is_some() {
+                self.defer(PlacementTask::Float(CapturedFloat {
+                    id: plot.plot_id.clone(),
+                    owner: owner.clone(),
+                    index,
+                    token,
+                }))?;
+            } else {
+                crate::layout::fit::reserve_growth(&mut tokens, 1, "Plot placement tokens")?;
+                tokens.push((index, token));
+            }
+        }
+        if tokens.is_empty() {
+            return Ok(());
         }
         let mut pending = self.floating.borrow_mut();
         crate::layout::fit::reserve_growth(&mut pending, 1, "mounted Plot placements")?;
@@ -259,14 +274,18 @@ impl<'a> CanvasPlacementContext<'a> {
         for plot in pending {
             crate::operation::checkpoint()?;
             let registered = root.plot(&plot.id)?;
-            let local = CanvasPlacementContext {
-                report: Some(report),
-                ..*self
-            };
+            let local = CanvasPlacementContext::new(
+                Some(report),
+                self.panels,
+                self.projections,
+                self.fonts,
+                self.guides,
+            );
             let occurrence =
                 crate::composition::PlotFloatingOccurrence::resolve(&local, &plot.owner)?;
             let declarations = registered.source.floating_components_spec();
-            for (index, (placement, token)) in declarations.iter().zip(plot.tokens).enumerate() {
+            for (index, token) in plot.tokens {
+                let placement = &declarations[index];
                 crate::operation::checkpoint()?;
                 if let Some(guide) = root.floating_guides.get(&(plot.id.slot, index)) {
                     let theme = if let Some(level) = guide.shared {
@@ -340,7 +359,6 @@ struct ScopedPlacementBase<'a, 'src> {
     prefix: &'a PanelPath,
     panels: &'a [crate::elements::drawn::CapturedPanelProjection],
     projections: &'a crate::elements::drawn::ProjectionIndex,
-    entries: Option<&'a [crate::elements::drawn::DrawnEntry]>,
     fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
 }
 
@@ -398,12 +416,9 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
         reference: &crate::elements::ElementRef,
         panel: Option<&PanelPath>,
     ) -> Result<crate::elements::DrawnElement, Error> {
-        let entries = self.entries.ok_or_else(|| {
-            Error::Data(
-                "composing an ElementRef shorthand requires a native Output base with drawn captures"
-                    .into(),
-            )
-        })?;
+        let fonts = self
+            .fonts
+            .ok_or_else(|| Error::Render("drawn-ref placement is missing retained fonts".into()))?;
         if reference.root_id() != &self.scope.canvas().placements.root_id {
             return Err(crate::elements::ops::stale_ref_error(reference));
         }
@@ -412,7 +427,14 @@ impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
             self.scope.ancestors(),
             self.prefix,
         );
-        crate::elements::drawn::DrawnView::new(self.panels, entries, self.fonts, Some(self.prefix))
+        let mut collector = self
+            .scope
+            .operation()
+            .drawn_collector
+            .lock()
+            .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?;
+        let entries = collector.live_entries(&mounted)?;
+        crate::elements::drawn::DrawnView::new(self.panels, entries, Some(fonts), Some(self.prefix))
             .get(&mounted, panel)
     }
 }
@@ -2082,30 +2104,6 @@ fn canvas_scope_for_level<'a, 'src>(
     })
 }
 
-fn captured_placement_index(
-    root: &Root<'_>,
-    placements: &[CapturedCanvasPlacement],
-    canonical: &PanelPath,
-) -> Option<usize> {
-    let (last, prefix_steps) = canonical.steps().split_last()?;
-    let crate::layout::PanelStep::Free(decl_id) = *last else {
-        return None;
-    };
-    // The report has already canonicalized each step. Follow the mounted
-    // child indices rather than scanning unrelated levels for every edge.
-    let mut scope = CanvasScope::root(root);
-    for step in prefix_steps {
-        let index = scope.canvas().placements.resolve_step(step).ok()?;
-        scope = scope.child_scope(index)?;
-    }
-    let order = scope.canvas().placements.free_order_by_id(decl_id)?;
-    placements
-        .binary_search_by_key(&(scope.level_id(), order), |placement| {
-            (placement.level_id, placement.order)
-        })
-        .ok()
-}
-
 fn prefix_placement_error(error: Error, scope: CanvasScope<'_, '_>, ordinal: usize) -> Error {
     if scope.is_root_level() {
         error.with_prefix(&format!("placement {ordinal}"))
@@ -2119,8 +2117,17 @@ fn prefix_placement_error(error: Error, scope: CanvasScope<'_, '_>, ordinal: usi
 
 fn placement_identity(
     root: &Root<'_>,
-    placement: &CapturedCanvasPlacement,
+    placement: &CapturedPlacement,
 ) -> Result<(String, PanelPath), Error> {
+    let placement = match &placement.task {
+        PlacementTask::Canvas(item) => item,
+        PlacementTask::Float(item) => {
+            return Ok((
+                format!("Plot component placement {}", item.index),
+                item.owner.clone(),
+            ))
+        }
+    };
     let scope = canvas_scope_for_level(root, placement.level_id)?;
     let grid_len = scope.canvas().placements.grid_len();
     let owner_index = grid_len
@@ -2135,95 +2142,134 @@ fn placement_identity(
     ))
 }
 
-fn validate_captured_placement_dependencies(
-    root: &Root<'_>,
-    state: &mut CapturedCanvasPlacements<'_>,
-    report: &crate::layout::LayoutReport,
-) -> Result<(), Error> {
-    state
-        .placements
-        .sort_unstable_by_key(|placement| (placement.level_id, placement.order));
-    let count = state.placements.len();
-    for index in 0..count {
-        crate::operation::check()?;
-        let (level_id, order, ordinal) = {
-            let placement = &state.placements[index];
-            (placement.level_id, placement.order, placement.ordinal)
-        };
-        let scope = canvas_scope_for_level(root, level_id)?;
-        let canvas = scope.canvas();
-        let placement = canvas
-            .placements
-            .free_owners()
-            .get(order)
-            .and_then(placement::FreeOwner::placement)
-            .ok_or_else(|| Error::Render("Canvas placement free item is missing".into()))?;
-        let prefix = scope.prefix_path();
+type PlacementFrames = std::collections::HashMap<PanelPath, crate::layout::Rect>;
+
+/// Rectangles are supplied by Canvas items. Only an ElementRef can name a
+/// floating supplier, and then both the mounted host and root birth matter.
+#[derive(Default)]
+struct PlacementSuppliers {
+    frames: std::collections::HashMap<PanelPath, usize>,
+    floats: std::collections::HashMap<(PanelPath, crate::data::InstanceId), usize>,
+}
+
+impl PlacementSuppliers {
+    fn dependencies(
+        &self,
+        placement: &crate::composition::Placement,
+        report: &crate::layout::LayoutReport,
+        canonical: impl Fn(&crate::layout::RectRef) -> crate::Result<crate::layout::RectRef>,
+        prefix: &PanelPath,
+    ) -> crate::Result<Vec<usize>> {
         let mut dependencies = Vec::new();
-        let mut error = None;
+        let mut add = |index| {
+            crate::layout::fit::reserve_growth(&mut dependencies, 1, "placement dependencies")?;
+            dependencies.push(index);
+            Ok(())
+        };
+        let mut visit = |reference: &crate::layout::RectRef| {
+            crate::operation::check()?;
+            let full = canonical(reference)?;
+            if let Some(&index) = full.panel_path().and_then(|p| self.frames.get(p)) {
+                return add(index);
+            }
+            report.rect(&full).map(drop)
+        };
+        let mut result = Ok(());
         placement.visit_target_rect_refs(&mut |reference| {
-            if error.is_some() {
-                return;
-            }
-            if let Err(cancelled) = crate::operation::check() {
-                error = Some(cancelled);
-                return;
-            }
-            let full = reference.prefixed(&prefix);
-            if let Some(panel) = full.panel_path() {
-                match report.canonical_panel(panel) {
-                    Ok(canonical) => {
-                        if let Some(dependency) =
-                            captured_placement_index(root, &state.placements, &canonical)
-                        {
-                            if dependencies.len() == dependencies.capacity() {
-                                if let Err(allocation) = crate::layout::fit::reserve_growth(
-                                    &mut dependencies,
-                                    1,
-                                    "Canvas placement dependencies",
-                                ) {
-                                    error = Some(allocation);
-                                    return;
-                                }
-                            }
-                            dependencies.push(dependency);
-                            return;
-                        }
-                    }
-                    Err(problem) => {
-                        error = Some(prefix_placement_error(problem, scope, ordinal));
-                        return;
-                    }
-                }
-            }
-            if let Err(problem) = report.rect(&full) {
-                error = Some(prefix_placement_error(problem, scope, ordinal));
+            if result.is_ok() {
+                result = visit(reference);
             }
         });
-        if let Some(error) = error {
-            return Err(error);
-        }
+        result?;
         if let Some(reference) = placement.live_element_ref() {
             let source = prefix.prefixed(reference.panel());
-            if let Some(dependency) = captured_placement_index(root, &state.placements, &source) {
-                crate::layout::fit::reserve_growth(
-                    &mut dependencies,
-                    1,
-                    "Canvas ElementRef supplier",
-                )?;
-                dependencies.push(dependency);
+            let dependency = match reference.component_root() {
+                Some(id) => self.floats.get(&(source, id.clone())),
+                None => self.frames.get(&source),
+            };
+            if let Some(&index) = dependency {
+                add(index)?;
             }
         }
         dependencies.sort_unstable();
         dependencies.dedup();
-        state.placements[index].dependencies = dependencies;
+        Ok(dependencies)
+    }
+}
+
+fn validate_captured_placement_dependencies(
+    root: &Root<'_>,
+    tasks: &mut [CapturedPlacement],
+    context: &CanvasPlacementContext<'_>,
+    report: &crate::layout::LayoutReport,
+) -> crate::Result<()> {
+    let mut suppliers = PlacementSuppliers::default();
+    for (index, item) in tasks.iter().enumerate() {
+        crate::operation::check()?;
+        match &item.task {
+            PlacementTask::Canvas(item) => {
+                let scope = canvas_scope_for_level(root, item.level_id)?;
+                let path = scope.owner_path(scope.canvas().placements.grid_len() + item.order);
+                suppliers
+                    .frames
+                    .try_reserve(1)
+                    .map_err(|e| Error::Render(format!("placement frame index: {e}").into()))?;
+                suppliers.frames.insert(path, index);
+            }
+            PlacementTask::Float(item) if context.fonts.is_some() => {
+                let source = root.plot(&item.id)?.source.floating_components_spec()[item.index]
+                    .local_source()
+                    .expect("native float");
+                suppliers
+                    .floats
+                    .try_reserve(1)
+                    .map_err(|e| Error::Render(format!("placement float index: {e}").into()))?;
+                suppliers
+                    .floats
+                    .insert((item.owner.clone(), source.root().id.clone()), index);
+            }
+            PlacementTask::Float(_) => {}
+        }
+    }
+    for task in tasks {
+        crate::operation::check()?;
+        task.dependencies = match &task.task {
+            PlacementTask::Canvas(item) => {
+                let scope = canvas_scope_for_level(root, item.level_id)?;
+                let placement = scope.canvas().placements.free_owners()[item.order]
+                    .placement()
+                    .expect("deferred Canvas placement");
+                let prefix = scope.prefix_path();
+                suppliers
+                    .dependencies(
+                        placement,
+                        report,
+                        |r| r.canonical_paths(&|p| report.canonical_panel(&prefix.prefixed(p))),
+                        &prefix,
+                    )
+                    .map_err(|e| prefix_placement_error(e, scope, item.ordinal))?
+            }
+            PlacementTask::Float(item) => {
+                let occurrence =
+                    crate::composition::PlotFloatingOccurrence::resolve(context, &item.owner)?;
+                let placement = &root.plot(&item.id)?.source.floating_components_spec()[item.index];
+                suppliers
+                    .dependencies(
+                        placement,
+                        report,
+                        |r| occurrence.canonical_rect(r),
+                        &item.owner,
+                    )
+                    .map_err(|e| item.error(e))?
+            }
+        };
     }
     Ok(())
 }
 
 fn placement_cycle_error(
     root: &Root<'_>,
-    placements: &[CapturedCanvasPlacement],
+    placements: &[CapturedPlacement],
     stack: &[(usize, usize)],
     dependency: usize,
 ) -> Result<Error, Error> {
@@ -2259,18 +2305,18 @@ fn placement_cycle_error(
 
 fn captured_placement_evaluation_order(
     root: &Root<'_>,
-    state: &mut CapturedCanvasPlacements<'_>,
+    tasks: &mut [CapturedPlacement],
 ) -> Result<Vec<usize>, Error> {
-    let count = state.placements.len();
+    let count = tasks.len();
     let mut order = Vec::new();
     crate::layout::fit::reserve(&mut order, count, "Canvas placement evaluation order")?;
     let mut stack: Vec<(usize, usize)> = Vec::new();
     for start in 0..count {
         crate::operation::check()?;
-        if state.placements[start].visit == CapturedPlacementVisit::Done {
+        if tasks[start].visit == CapturedPlacementVisit::Done {
             continue;
         }
-        state.placements[start].visit = CapturedPlacementVisit::Visiting;
+        tasks[start].visit = CapturedPlacementVisit::Visiting;
         crate::layout::fit::reserve_growth(&mut stack, 1, "Canvas placement evaluation stack")?;
         stack.push((start, 0));
         while !stack.is_empty() {
@@ -2279,24 +2325,19 @@ fn captured_placement_evaluation_order(
                 Error::Render("Canvas placement evaluation stack underflowed".into())
             })?;
             let (current, next_dependency) = stack[depth];
-            let dependency_count = state.placements[current].dependencies.len();
+            let dependency_count = tasks[current].dependencies.len();
             if next_dependency < dependency_count {
-                let dependency = state.placements[current].dependencies[next_dependency];
+                let dependency = tasks[current].dependencies[next_dependency];
                 stack[depth].1 = next_dependency.checked_add(1).ok_or_else(|| {
                     Error::Render("Canvas placement dependency cursor overflowed".into())
                 })?;
-                match state.placements[dependency].visit {
+                match tasks[dependency].visit {
                     CapturedPlacementVisit::Done => {}
                     CapturedPlacementVisit::Visiting => {
-                        return Err(placement_cycle_error(
-                            root,
-                            &state.placements,
-                            &stack,
-                            dependency,
-                        )?);
+                        return Err(placement_cycle_error(root, tasks, &stack, dependency)?);
                     }
                     CapturedPlacementVisit::Pending => {
-                        state.placements[dependency].visit = CapturedPlacementVisit::Visiting;
+                        tasks[dependency].visit = CapturedPlacementVisit::Visiting;
                         crate::layout::fit::reserve_growth(
                             &mut stack,
                             1,
@@ -2306,7 +2347,7 @@ fn captured_placement_evaluation_order(
                     }
                 }
             } else {
-                state.placements[current].visit = CapturedPlacementVisit::Done;
+                tasks[current].visit = CapturedPlacementVisit::Done;
                 stack.pop().ok_or_else(|| {
                     Error::Render("Canvas placement evaluation stack ended unexpectedly".into())
                 })?;
@@ -2322,45 +2363,125 @@ fn captured_placement_evaluation_order(
     Ok(order)
 }
 
-fn prepare_deferred_canvas_placements(
-    root: &Root<'_>,
-    context: &CanvasPlacementContext<'_>,
-    state: &mut CapturedCanvasPlacements<'_>,
-    backend: &mut dyn Backend,
-) -> Result<Vec<crate::layout::CapturedCanvasFreeNode>, Error> {
-    if state.placements.is_empty() {
-        return Ok(Vec::new());
+impl CapturedFloat {
+    fn error(&self, error: Error) -> Error {
+        error.with_prefix(&format!(
+            "Plot component placement {} at {:?}",
+            self.index, self.owner
+        ))
     }
-    let report = context
-        .report
-        .ok_or_else(|| Error::Render("Canvas placement context is missing its report".into()))?;
-    crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
-    validate_captured_placement_dependencies(root, state, report)?;
-    let evaluation_order = captured_placement_evaluation_order(root, state)?;
-    let mut frames = std::collections::HashMap::new();
-    frames
-        .try_reserve(state.placements.len())
-        .map_err(|error| Error::Render(format!("Canvas placement frame index: {error}").into()))?;
-    let mut nodes = Vec::new();
-    for &index in &evaluation_order {
-        crate::operation::check()?;
-        let item = &state.placements[index];
-        let scope = canvas_scope_for_level(root, item.level_id)?;
-        let Some(node) = scope
-            .canvas()
-            .prepare_captured_placement(scope, context, &frames, item, backend)
-            .map_err(|error| prefix_placement_error(error, scope, item.ordinal))?
-        else {
-            backend.cancel_placement(item.token)?;
-            continue;
+
+    fn complete(
+        &self,
+        root: &Root<'_>,
+        context: &CanvasPlacementContext<'_>,
+        frames: &PlacementFrames,
+        backend: &mut dyn Backend,
+    ) -> crate::Result<()> {
+        let registered = root.plot(&self.id)?;
+        let placement = &registered.source.floating_components_spec()[self.index];
+        let source = placement.local_source().expect("native float");
+        let occurrence = crate::composition::PlotFloatingOccurrence::resolve(context, &self.owner)?;
+        let owner = &registered.scope.occurrence;
+        let order = registered
+            .source
+            .element_component(&source.root().id)
+            .expect("installed Plot component")
+            .0;
+        let address = registered.scope.address.child(
+            crate::layout::AddressRole::ComponentChild,
+            u32::try_from(order)
+                .map_err(|_| Error::Render("Plot component address overflowed".into()))?,
+        )?;
+        let mount = element_panel::LocalMount::plot(
+            owner,
+            &self.owner,
+            format!("plot-{}-float-{order}", self.id.slot),
+        );
+        source.place(
+            placement,
+            mount,
+            &address,
+            &root.operation,
+            &registered.appearance,
+            |reference| {
+                let full = occurrence.canonical_rect(reference)?;
+                if let Some(frame) = full.panel_path().and_then(|p| frames.get(p)) {
+                    return Ok(*frame);
+                }
+                context.report.expect("placement report").rect(&full)
+            },
+            &occurrence,
+            occurrence.raw_origin(),
+            backend,
+            self.token,
+        )?;
+        Ok(())
+    }
+}
+
+impl CanvasPlacementContext<'_> {
+    pub(crate) fn complete_native(
+        &self,
+        root: &Root<'_>,
+        backend: &mut dyn Backend,
+    ) -> Result<Vec<crate::layout::CapturedCanvasFreeNode>, Error> {
+        let mut tasks = self.tasks.take();
+        if tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let report = self
+            .report
+            .ok_or_else(|| Error::Render("placement context is missing its report".into()))?;
+        crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+        let mut frames = PlacementFrames::new();
+        let mut nodes = Vec::new();
+        // Only Canvas items can supply frames or consume live references.
+        // Preserve the actual reservation order in a Plot-only batch.
+        let order = if tasks
+            .iter()
+            .any(|t| matches!(t.task, PlacementTask::Canvas(_)))
+        {
+            tasks.sort_unstable_by_key(|task| match &task.task {
+                PlacementTask::Canvas(item) => (0, item.level_id, item.order),
+                PlacementTask::Float(item) => (1, 0, item.token),
+            });
+            validate_captured_placement_dependencies(root, &mut tasks, self, report)?;
+            Some(captured_placement_evaluation_order(root, &mut tasks)?)
+        } else {
+            None
         };
-        frames.insert(node.owner.clone(), node.frame);
-        crate::layout::fit::reserve_growth(&mut nodes, 1, "captured Canvas placement nodes")?;
-        nodes.push(node);
+        for position in 0..tasks.len() {
+            let index = order.as_ref().map_or(position, |order| order[position]);
+            crate::operation::checkpoint()?;
+            let item = match &tasks[index].task {
+                PlacementTask::Float(item) => {
+                    item.complete(root, self, &frames, backend)
+                        .map_err(|e| item.error(e))?;
+                    continue;
+                }
+                PlacementTask::Canvas(item) => item,
+            };
+            let scope = canvas_scope_for_level(root, item.level_id)?;
+            let Some(node) = scope
+                .canvas()
+                .prepare_captured_placement(scope, self, &frames, item, backend)
+                .map_err(|error| prefix_placement_error(error, scope, item.ordinal))?
+            else {
+                backend.cancel_placement(item.token)?;
+                continue;
+            };
+            frames
+                .try_reserve(1)
+                .map_err(|e| Error::Render(format!("placement frame index: {e}").into()))?;
+            frames.insert(node.owner.clone(), node.frame);
+            crate::layout::fit::reserve_growth(&mut nodes, 1, "captured Canvas placement nodes")?;
+            nodes.push(node);
+        }
+        crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
+        nodes.sort_unstable_by_key(|node| (node.level_id, node.order));
+        Ok(nodes)
     }
-    crate::operation::phase(crate::errors::OperationPhase::Freeze)?;
-    nodes.sort_unstable_by_key(|node| (node.level_id, node.order));
-    Ok(nodes)
 }
 
 impl Canvas {
@@ -5851,34 +5972,13 @@ impl Canvas {
             .get(order)
             .and_then(placement::FreeOwner::placement)
             .ok_or_else(|| Error::Render("Canvas placement free item is missing".into()))?;
-        let guard = if placement.live_element_ref().is_some() {
-            Some(
-                scope
-                    .root
-                    .operation
-                    .drawn_collector
-                    .lock()
-                    .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?,
-            )
-        } else {
-            None
-        };
-        let entries = guard.as_ref().map(|guard| guard.entries());
-        let fonts = if entries.is_some() {
-            Some(context.fonts.ok_or_else(|| {
-                Error::Render("drawn-ref placement is missing retained fonts".into())
-            })?)
-        } else {
-            None
-        };
         let base = ScopedPlacementBase {
             scope,
             report,
             prefix: &prefix,
             panels: context.panels,
             projections,
-            entries,
-            fonts,
+            fonts: context.fonts,
         };
         let resolve = |reference: &crate::layout::RectRef| {
             let full = reference.prefixed(&prefix);
@@ -5938,8 +6038,9 @@ impl Canvas {
             if let Some(element) = placement.local_source() {
                 let frame = element.place(
                     placement,
-                    scope,
-                    index,
+                    element_panel::LocalMount::canvas(scope, index, &owner)?,
+                    &scope.owner_container_address(index)?,
+                    scope.operation(),
                     parent_theme,
                     resolve,
                     &base,
@@ -8702,13 +8803,11 @@ impl Canvas {
                 intrinsic,
                 cell,
                 (width, height),
-                root,
-                &panel_path,
+                element_panel::LocalMount::canvas(root, index, &panel_path)?,
                 request,
                 root.operation(),
                 &scope,
                 &owner_address,
-                Some(round),
                 baselines.component(index),
                 // Keep the original automatic-height constraints only
                 // when that exact cached plan fits an aligned allocation.
@@ -8717,6 +8816,8 @@ impl Canvas {
                         || intrinsic
                             .cached_natural_height(cell.width())?
                             .is_some_and(|height| height <= cell.height())),
+                Some(round),
+                false,
             )? {
                 FitOutcome::Measured(plan) => element_panels.push(plan),
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
@@ -8832,14 +8933,10 @@ impl Canvas {
         placement_context: &CanvasPlacementContext<'_>,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
-    ) -> Result<Vec<crate::layout::CapturedCanvasFreeNode>, Error> {
+    ) -> Result<(), Error> {
         use crate::decorations::apply;
         let scope = CanvasScope::root(prepared_root);
         let root_path = PanelPath::root();
-        let mut placements = CapturedCanvasPlacements {
-            context: placement_context,
-            placements: Vec::new(),
-        };
         apply::root_surface(
             backend,
             PixelRect::new(0.0, width, 0.0, height),
@@ -8853,7 +8950,7 @@ impl Canvas {
             content,
             prepared_root,
             plan,
-            &mut placements,
+            placement_context,
             PixelRect::new(0.0, width, 0.0, height),
             backend,
             picking,
@@ -8874,12 +8971,7 @@ impl Canvas {
         with_paint(backend, &root_path, PaintRole::RootProse, None, |backend| {
             plan.frame.root_text.draw_retained(backend)
         })?;
-        prepare_deferred_canvas_placements(
-            prepared_root,
-            placement_context,
-            &mut placements,
-            backend,
-        )
+        Ok(())
     }
 
     #[expect(
@@ -8892,7 +8984,7 @@ impl Canvas {
         nested: &NestedCanvasPlan,
         root: &Root<'_>,
         measured: &MeasuredOwnedPlan,
-        placements: &mut CapturedCanvasPlacements<'_>,
+        placements: &CanvasPlacementContext<'_>,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
     ) -> Result<(), Error> {
@@ -8956,7 +9048,7 @@ impl Canvas {
         content: &OwnedCanvasPlan,
         prepared_root: &Root<'_>,
         measured: &MeasuredOwnedPlan,
-        placements: &mut CapturedCanvasPlacements<'_>,
+        placements: &CanvasPlacementContext<'_>,
         level_clip: PixelRect,
         backend: &mut dyn Backend,
         picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
@@ -8993,7 +9085,7 @@ impl Canvas {
                     panel,
                     prepared_root,
                     measured,
-                    placements.context,
+                    placements,
                     backend,
                     picking,
                 )?;
@@ -9141,13 +9233,13 @@ impl Canvas {
                     let token = with_paint(&mut clipped, &owner, role, None, |backend| {
                         backend.defer_placement()
                     })?;
-                    placements.defer(
-                        scope.level_id(),
+                    placements.defer(PlacementTask::Canvas(CapturedCanvasPlacement {
+                        level_id: scope.level_id(),
                         order,
-                        placement_ordinal,
-                        content.content_box,
+                        ordinal: placement_ordinal,
+                        content_box: content.content_box,
                         token,
-                    )?;
+                    }))?;
                     placement_ordinal = placement_ordinal.checked_add(1).ok_or_else(|| {
                         Error::Render("Canvas placement ordinal overflowed".into())
                     })?;
@@ -9185,7 +9277,7 @@ impl Canvas {
                         panel,
                         prepared_root,
                         measured,
-                        placements.context,
+                        placements,
                         &mut clipped,
                         picking,
                     )?;

@@ -612,7 +612,7 @@ fn plot_floating_target_tracks_editable_frame_without_changing_paint_order(
     let blue = Color::rgb(7, 52, 242);
     let plot = scatter().component(
         Pin::at(
-            block(40., red)?,
+            block(40., red)?.name("spot")?,
             PlacePoint::on(RectRef::panel("marker"), Anchor::Center),
         )?
         .anchor(Anchor::Center),
@@ -621,6 +621,15 @@ fn plot_floating_target_tracks_editable_frame_without_changing_paint_order(
         .size(720, 480)
         .panel_at(plot, ("chart", LayoutRect::fraction(0., 0., 1., 1.)?))?
         .panel_placement(("marker", Pin::at(block(10., blue)?, (260., 180.))?))?;
+    let spot = page.element_ref(
+        ElementQuery::root()
+            .panel(PanelPath::from("chart"))
+            .name("spot"),
+    )?;
+    // The live copy paints first but needs the float, which needs the later marker.
+    let page = page
+        .panel_placement(("copy", Pin::at(&spot, (42., 42.))?))?
+        .move_free_panels(["copy"], PanelOrder::Below)?;
     let snapshot = page.render_for_picking()?;
     let panel = RectRef::panel("marker");
     let frame = snapshot.output().layout_report()?.rect(&panel)?;
@@ -628,6 +637,14 @@ fn plot_floating_target_tracks_editable_frame_without_changing_paint_order(
         frame.left() + frame.width() / 2.,
         frame.top() + frame.height() / 2.,
     );
+    let hit = snapshot.hit_test((center.0 + 12., center.1))?;
+    assert_eq!(hit[0].element().unwrap().reference(), Some(&spot));
+    assert!(hit[0].layer_slot().is_none());
+    let copy = snapshot
+        .output()
+        .layout_report()?
+        .rect(&RectRef::panel("copy"))?;
+    assert!((copy.width() - snapshot.output().drawn_element(&spot)?.width()).abs() < 0.01);
     let before = snapshot.output().pixels()?;
     assert_eq!(
         super::assets::sample(&before, center.0, center.1),
@@ -651,7 +668,7 @@ fn plot_floating_target_tracks_editable_frame_without_changing_paint_order(
         super::assets::sample(&moved.pixels()?, center.0, center.1),
         [242, 7, 52, 255]
     );
-    page.remove_free_panels(["marker", "chart"])?;
+    page.remove_free_panels(["marker", "chart", "copy"])?;
     Ok(())
 }
 

@@ -1725,11 +1725,15 @@ impl<K: crate::kind::Marker> Plot<K> {
         placement: crate::composition::Placement,
     ) -> crate::Result<Self> {
         self.description.validate_floating_host()?;
+        let placement = placement.install_component()?;
         let payload = self.description.payload_mut();
         reserve_components(
             &mut payload.floating_components,
             &mut payload.component_order,
         )?;
+        if let Some(source) = placement.local_source() {
+            payload.index_component(source.root())?;
+        }
         let index = payload.floating_components.len();
         payload.floating_components.push(placement);
         payload
@@ -1744,22 +1748,14 @@ impl<K: crate::kind::Marker> Plot<K> {
         options: crate::layout::ComponentOptions,
     ) -> crate::Result<Self> {
         let source = crate::data::source::source_arc(
-            crate::canvas::element_panel::ElementPanelSource::from_attached_rail(declaration),
+            crate::canvas::element_panel::ElementPanelSource::from_component(declaration),
         )?;
         let payload = self.description.payload_mut();
         reserve_components(
             &mut payload.element_components,
             &mut payload.component_order,
         )?;
-        payload
-            .element_component_orders
-            .try_reserve(1)
-            .map_err(|e| {
-                crate::Error::Render(format!("Plot Element component index allocation: {e}").into())
-            })?;
-        payload
-            .element_component_orders
-            .insert(source.root().id.clone(), payload.component_order.len());
+        payload.index_component(source.root())?;
         let index = payload.element_components.len();
         payload
             .element_components

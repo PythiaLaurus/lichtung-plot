@@ -1,10 +1,9 @@
 //! A Placement owns a real local tree. Its viewport is known only after the
-//! declaring Canvas and all of its target suppliers have their final frames.
+//! declaring host and all of its target suppliers have their final frames.
 use super::{
-    ElementPanelIntrinsics, ElementPanelPlan, ElementPanelSource, FitOutcome, FitScope, PixelRect,
-    Rect, TextRequestContext,
+    ElementPanelIntrinsics, ElementPanelPlan, ElementPanelSource, FitOutcome, FitScope, LocalMount,
+    PixelRect, Rect, TextRequestContext,
 };
-use crate::canvas::CanvasScope;
 use crate::composition::Placement;
 use crate::elements::drawn::PlacementBase;
 use crate::errors::OperationPhase;
@@ -21,11 +20,12 @@ impl ElementPanelSource {
         clippy::too_many_arguments,
         reason = "a deferred native placement binds its installed occurrence, target suppliers and reserved paint position"
     )]
-    pub(crate) fn place(
+    pub(in crate::canvas) fn place(
         &self,
         placement: &Placement,
-        scope: CanvasScope<'_, '_>,
-        index: usize,
+        mount: LocalMount<'_>,
+        address: &crate::layout::ComponentAddress,
+        operation: &crate::font::canonical::OperationContext,
         theme: &crate::Theme,
         resolve: impl Fn(&RectRef) -> Result<Rect>,
         base: &dyn PlacementBase,
@@ -33,6 +33,8 @@ impl ElementPanelSource {
         backend: &mut dyn Backend,
         token: usize,
     ) -> Result<Rect> {
+        crate::operation::checkpoint()?;
+        super::check_component_stack()?;
         let target = placement.native_target(resolve, base, origin)?;
         let theme = theme.resolve()?;
         let mut prepared = prepare_local_element(self, &theme)?;
@@ -41,30 +43,29 @@ impl ElementPanelSource {
         prepared
             .operation
             .pick_collector
-            .clone_from(&scope.operation().pick_collector);
+            .clone_from(&operation.pick_collector);
         let request = TextRequestContext::new(&theme, &prepared.text);
-        let owner = scope.owner_path(index);
-        let address = scope.owner_container_address(index)?;
-        let fit = FitScope::new(&address, 0);
+        let owner = mount.scope.active_panel;
+        let fit = FitScope::new(address, 0);
         crate::operation::phase(OperationPhase::Layout)?;
         let intrinsic = ElementPanelIntrinsics::prepare(self, &request, &prepared.operation)?;
         let (bounds, selected) = intrinsic.placement_plan(target.request(), &fit, &request)?;
         let size = (bounds.width(), bounds.height());
         let empty = size.0 <= 0. || size.1 <= 0.;
         let plan = match ElementPanelPlan::select(
-            index,
+            0,
             self,
             &intrinsic,
             PixelRect::new(0., size.0, 0., size.1),
             size,
-            scope,
-            &owner,
+            mount,
             &request,
             &prepared.operation,
             &fit,
-            &address,
-            None,
+            address,
             selected,
+            false,
+            None,
             false,
         )? {
             FitOutcome::Measured(plan) => plan,
@@ -82,14 +83,21 @@ impl ElementPanelSource {
                     .map(SealedTextVerifier::new)
             })
             .transpose()?;
-        let (frame, viewport) = if empty {
+        let (frame, viewport) = if empty || plan.ops.is_empty() {
+            // Suppressed content has no paint batch. A measured box can
+            // still be a target for later placements even with zero ink.
             backend.cancel_placement(token)?;
-            (target.empty_frame()?, None)
+            let frame = if empty {
+                target.empty_frame()?
+            } else {
+                target.view(bounds, size.1)?.frame
+            };
+            (frame, None)
         } else {
             let view = target.view(bounds, size.1)?;
             let viewport =
                 backend.complete_view(token, view, verifier.as_ref(), &mut |backend| {
-                    plan.paint(backend, &owner)
+                    plan.paint(backend, owner)
                 })?;
             (view.frame, Some(viewport))
         };
@@ -98,8 +106,7 @@ impl ElementPanelSource {
             .drawn_collector
             .lock()
             .map_err(|_| Error::Render("local drawn collector lock poisoned".into()))?;
-        scope
-            .operation()
+        operation
             .drawn_collector
             .lock()
             .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?

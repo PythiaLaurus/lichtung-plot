@@ -2027,25 +2027,6 @@ fn plan_plot_attempt(
     let mut rails = Vec::new();
     if let (Some(split), Some(set)) = (rail_split, factory.intrinsic.rail_set()) {
         let (root_w, root_h) = selected.dimensions.canvas_size().layout_dimensions()?;
-        let (root_id, ancestors, placement_id, declaring_panel) =
-            result.primary_context.as_ref().map_or_else(
-                || {
-                    (
-                        factory.registered.source.identity.clone(),
-                        crate::elements::AncestorChain::EMPTY,
-                        factory.registered.source.identity.clone(),
-                        panel_path.clone(),
-                    )
-                },
-                |context| {
-                    (
-                        context.root_id.clone(),
-                        context.ancestors.clone(),
-                        context.placement_id.clone(),
-                        context.declaring_panel.clone(),
-                    )
-                },
-            );
         crate::layout::fit::reserve(
             &mut rails,
             split.tracks.len(),
@@ -2083,11 +2064,8 @@ fn plan_plot_attempt(
                 axes,
                 &result,
                 (root_w, root_h),
-                &root_id,
-                &ancestors,
-                &placement_id,
+                &factory.registered.scope.occurrence,
                 &panel_path,
-                &declaring_panel,
                 layer_name,
                 &request,
                 factory.operation,

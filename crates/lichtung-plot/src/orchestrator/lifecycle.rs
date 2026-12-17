@@ -272,13 +272,11 @@ pub(crate) fn capture_selected(
         None
     };
     let legends = crate::canvas::captured_legends(root, &plan)?.map(std::sync::Arc::new);
-    let floating = std::cell::RefCell::new(Vec::new());
     let placement_context = crate::canvas::CanvasPlacementContext::new(
         provisional_report.as_ref(),
         &winning_panels,
         projection_index.as_ref(),
         retained_fonts.as_ref(),
-        &floating,
         &root.floating_guides,
     );
     let texts = crate::text::target::LayoutTexts::new(root.legend_destinations()?);
@@ -292,7 +290,7 @@ pub(crate) fn capture_selected(
         |backend| {
             let (width, height) = plan.size.layout_dimensions()?;
             let picking = root.operation.pick_collector.as_deref();
-            let captured_free_nodes = match root.source {
+            match root.source {
                 RootSource::Plot(source) => {
                     render_plot_scene(
                         root,
@@ -305,7 +303,6 @@ pub(crate) fn capture_selected(
                         backend,
                         picking,
                     )?;
-                    Vec::new()
                 }
                 RootSource::Canvas(source) => source.render_planned_canvas(
                     root,
@@ -316,7 +313,8 @@ pub(crate) fn capture_selected(
                     backend,
                     picking,
                 )?,
-            };
+            }
+            let captured_free_nodes = placement_context.complete_native(root, backend)?;
             let mut report =
                 crate::layout::LayoutReport::capture(root, &plan, &captured_free_nodes)?;
             placement_context.complete_plots(root, &mut report, backend)?;

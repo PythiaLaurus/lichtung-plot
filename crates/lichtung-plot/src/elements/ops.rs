@@ -1864,12 +1864,15 @@ pub(crate) fn query_elements(
             declaring_panel,
             active_panel: panel,
         };
-        for rail in desc.element_components_spec() {
+        for &entry in desc.component_order_spec() {
             crate::operation::check()?;
-            let el = rail.declaration();
-            let reference = scope.element(rail.source.mount.clone(), None, el);
+            let Some(source) = desc.component_source(entry) else {
+                continue;
+            };
+            let el = source.root();
+            let reference = scope.element(source.mount.clone(), None, el);
             if query.matches(&reference, el.name.as_deref()) {
-                crate::layout::fit::reserve_growth(&mut out, 1, "Plot Element rail roots")?;
+                crate::layout::fit::reserve_growth(&mut out, 1, "Plot Element component roots")?;
                 out.push(reference);
             }
         }

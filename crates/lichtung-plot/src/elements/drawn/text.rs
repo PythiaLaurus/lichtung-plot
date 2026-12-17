@@ -112,7 +112,7 @@ impl DrawnRegistry {
         }
         let panel = restricted.or(panel);
         let mut entries = self
-            .entries
+            .entries_for(reference)?
             .iter()
             .filter(|e| e.reference.same_declaration(reference))
             .peekable();
