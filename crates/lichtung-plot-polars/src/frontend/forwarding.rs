@@ -463,6 +463,14 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         Ok(self)
     }
 
+    /// Resolve original facet keys to the current occupied panel paths.
+    pub fn select_panels(
+        &self,
+        selection: &lichtung_plot::layout::PanelSelection,
+    ) -> crate::Result<lichtung_plot::elements::ViewTarget> {
+        self.plot.select_panels(selection)
+    }
+
     /// Set or clear the complete explicit theme on selected panels.
     pub fn theme_in(
         mut self,

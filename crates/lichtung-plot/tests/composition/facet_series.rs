@@ -340,3 +340,24 @@ fn order_requires_one_complete_permutation_before_scientific_preparation() -> Re
     }
     Ok(())
 }
+
+#[test]
+fn subtotal_filter_looks_inside_nested_levels_but_not_raw_tuples() -> Result<()> {
+    use lichtung_plot::layout::{FacetKey, FacetMargin, PanelSelection};
+    let series = Plot::line(N::new("x", [1., 2.]), N::new("y", [3., 4.]));
+    let ordinary = FacetKey::raw(("N", "all"));
+    let subtotal = FacetKey::nested([FacetKey::raw("N"), FacetMargin::total()])?;
+    let root = Plot::facet_series(
+        [(subtotal.clone(), &series), (ordinary.clone(), &series)],
+        FacetLayout::row(),
+    )?;
+    let selected = root.select_panels(&PanelSelection::new().margins(false))?;
+    let edited = root.theme_in(selected, lichtung_plot::Theme::science())?;
+    let path = PanelPath::root().facet(ordinary);
+    assert!(edited.get_panel(&path)?.get_theme().is_some());
+    assert!(edited
+        .get_panel(&PanelPath::root().facet(subtotal))?
+        .get_theme()
+        .is_none());
+    Ok(())
+}

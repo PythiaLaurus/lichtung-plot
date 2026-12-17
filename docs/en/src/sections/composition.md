@@ -19,6 +19,12 @@ To reorder a plot after editing a panel, clone its `get_facet()` specification,
 set the order and pass that specification back to `facet`. The edits follow
 the keys. A newly constructed specification replaces the split.
 
+To edit the ordinary panels for one region, define
+`let north = PanelSelection::new().row("N").margins(false);` and call
+`let cells = plot.select_panels(&north)?;`. Pass `cells` to `theme_in` or
+`axis_in`. These paths stay fixed. Reuse `north` on a different plot to
+find that plot’s matching stations.
+
 For wider panels where the visible x range is larger, combine
 `spec.scales(FacetScales::FreeX).space(FacetSpace::ByXSpan)`. Each column
 uses its largest visible span after scaling, excluding breaks. `ByYSpan`

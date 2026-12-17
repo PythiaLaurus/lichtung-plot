@@ -44,76 +44,13 @@ impl PanelThemes {
         entries: Vec<(PanelPath, Arc<Theme>)>,
     ) -> Result<Self> {
         if !entries.is_empty() {
-            let paths = ViewTarget::members(entries.iter().map(|(path, _)| path.clone()))?;
-            selected(plot, paths)?;
+            let paths = crate::data::source::collect_source(
+                entries.iter().map(|(path, _)| Ok(path.clone())),
+            )?;
+            plot.validate_panel_paths(&paths, "theme_in")?;
         }
         Ok(Self(entries))
     }
-}
-
-fn selected(plot: &PlotDescription, target: ViewTarget) -> Result<Vec<PanelPath>> {
-    let spec = plot
-        .facet_spec()
-        .ok_or_else(|| Error::Data("theme_in requires a faceted plot".into()))?;
-    let mut paths = match target {
-        ViewTarget::Each => {
-            let mut seen = HashSet::new();
-            let mut all = Vec::new();
-            for slot in 0..plot.row_count() {
-                crate::operation::check()?;
-                let cell = spec.original_cell_at(slot).ok_or_else(|| {
-                    Error::Data(format!("theme_in: missing facet key at slot {slot}").into())
-                })?;
-                seen.try_reserve(1)
-                    .map_err(|e| Error::Data(format!("theme_in: {e}").into()))?;
-                if seen.insert(cell.clone()) {
-                    crate::data::source::reserve_source(&mut all, 1)?;
-                    all.push(PanelPath::root().facet(cell));
-                }
-            }
-            if all.is_empty() {
-                return Err(Error::Data("theme_in requires at least one panel".into()));
-            }
-            return Ok(all);
-        }
-        ViewTarget::Facet(cell) => vec![PanelPath::root().facet(cell)],
-        ViewTarget::Members(paths) => paths,
-    };
-    if paths.is_empty() {
-        return Err(Error::Data("theme_in requires at least one panel".into()));
-    }
-    let mut seen = HashSet::new();
-    seen.try_reserve(paths.len())
-        .map_err(|e| Error::Data(format!("theme_in: {e}").into()))?;
-    paths.retain(|path| seen.insert(path.clone()));
-    for path in &paths {
-        let [PanelStep::Facet(_)] = path.steps() else {
-            return Err(Error::Data(
-                format!("theme_in: expected a local facet path, got {path:?}").into(),
-            ));
-        };
-    }
-    // Resolve whole batches in one scan, including sparse grids.
-    if paths.len() > 1 {
-        for slot in 0..plot.row_count() {
-            crate::operation::check()?;
-            if let Some(cell) = spec.original_cell_at(slot) {
-                seen.remove(&PanelPath::root().facet(cell));
-                if seen.is_empty() {
-                    return Ok(paths);
-                }
-            }
-        }
-    }
-    for path in &paths {
-        if seen.contains(path) {
-            let [PanelStep::Facet(cell)] = path.steps() else {
-                unreachable!()
-            };
-            crate::elements::overlay::validate_facet_cell_exists(spec, cell, "theme_in")?;
-        }
-    }
-    Ok(paths)
 }
 
 impl<K: crate::kind::Marker> Plot<K> {
@@ -124,12 +61,26 @@ impl<K: crate::kind::Marker> Plot<K> {
         target: impl Into<ViewTarget>,
         theme: impl Into<Option<Theme>>,
     ) -> Result<Self> {
-        let paths = selected(&self.description, target.into())?;
+        let mut paths = match target.into() {
+            ViewTarget::Each => self
+                .description
+                .select_panels(&crate::layout::PanelSelection::new())?,
+            ViewTarget::Facet(cell) => {
+                let path = PanelPath::root().facet(cell);
+                self.description
+                    .validate_panel_paths(std::slice::from_ref(&path), "theme_in")?;
+                vec![path]
+            }
+            ViewTarget::Members(paths) => {
+                self.description.validate_panel_paths(&paths, "theme_in")?;
+                paths
+            }
+        };
         let mut updated = HashSet::new();
         updated
             .try_reserve(paths.len())
             .map_err(|e| Error::Data(format!("theme_in: {e}").into()))?;
-        updated.extend(&paths);
+        paths.retain(|path| updated.insert(path.clone()));
         let entries = &mut self.description.payload_mut().panel_themes.0;
         entries.retain(|(path, _)| !updated.contains(path));
         if let Some(theme) = theme.into() {
@@ -142,7 +93,8 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Read the panel's explicit slot, without resolving any parent theme.
     pub fn get_theme_in(&self, panel: &PanelPath) -> Result<Option<&Theme>> {
-        selected(&self.description, ViewTarget::panel(panel.clone()))?;
+        self.description
+            .validate_panel_paths(std::slice::from_ref(panel), "theme_in")?;
         Ok(self.description.payload.panel_themes.get(panel))
     }
 }

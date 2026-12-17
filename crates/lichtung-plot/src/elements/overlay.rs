@@ -494,7 +494,7 @@ pub(crate) fn validate_facet_cell_exists(
     }
 }
 
-fn unknown_facet_key_error(context: &str, key: &RawKey, column: &str) -> Error {
+pub(crate) fn unknown_facet_key_error(context: &str, key: &RawKey, column: &str) -> Error {
     use crate::errors::{Diagnostic, DiagnosticKind};
     Error::Data(Diagnostic::new(
         DiagnosticKind::UnknownKey {

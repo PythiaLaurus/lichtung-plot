@@ -408,6 +408,20 @@ impl Faceted {
             .expect("facet root")
     }
 
+    /// Resolve a reusable original-key filter to the current occupied paths.
+    pub fn select_panels(&self, selection: &crate::layout::PanelSelection) -> Result<ViewTarget> {
+        selection
+            .resolve(
+                matches!(self.layout, FacetLayout::Row | FacetLayout::Grid),
+                !matches!(self.layout, FacetLayout::Row),
+                self.positions()
+                    .cells
+                    .iter()
+                    .map(|entry| entry.cell.as_ref()),
+            )
+            .map(ViewTarget::Members)
+    }
+
     fn targets(&self, target: ViewTarget) -> Result<Vec<usize>> {
         let indices = match target {
             ViewTarget::Facet(cell) => vec![self.index(&PanelPath::root().facet(cell))?],

@@ -20,6 +20,8 @@ mod layout_rect;
 mod length;
 mod paint;
 mod panel_placement;
+mod panel_selection;
+pub use panel_selection::PanelSelection;
 pub(crate) mod rail;
 pub use layout_rect::{FreePanel, FreePanelTarget, LayoutRect};
 pub(crate) use length::TrackSizeKind;

@@ -628,6 +628,10 @@ impl PlotDescription {
     ) -> Result<(), Error> {
         if self.has_facets() {
             crate::layout::interior::CompositionChildPolicy::Facet.validate_child(self)?;
+            // Replacing the split may have retired a previously valid member.
+            for (target, _, _) in self.local_axis_overrides_spec() {
+                self.validate_axis_target(target)?;
+            }
         }
         for entry in self.added_layers_spec() {
             if entry.content.is_panel_note() {

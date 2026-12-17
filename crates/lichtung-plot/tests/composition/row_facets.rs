@@ -338,3 +338,41 @@ fn natural_facet_space_compares_exact_durations_across_temporal_origins() -> Res
     }
     Ok(())
 }
+
+#[test]
+fn selected_paths_reject_a_missing_cross_even_when_both_keys_survive() -> Result<()> {
+    use lichtung_plot::layout::PanelSelection;
+    let split = |columns: [&str; 3]| {
+        FacetSpec::grid(
+            C::new("region", ["N", "N", "S"])?,
+            C::new("station", columns)?,
+        )
+    };
+    let plot = Plot::scatter(N::new("x", [1., 2., 3.]), N::new("y", [4., 5., 6.]))
+        .facet(split(["A", "B", "B"])?.column_order(["B", "A"])?);
+    let north = PanelSelection::new().row("N");
+    let selected = plot.select_panels(&north)?;
+    let panel = |site: &str| PanelPath::root().facet(("N", site));
+    assert_eq!(selected, ViewTarget::members([panel("B"), panel("A")])?);
+    let changed = split(["A", "A", "B"])?;
+    let current = plot.clone().facet(changed.clone());
+    assert_eq!(
+        current.select_panels(&north)?,
+        ViewTarget::panel(panel("A"))
+    );
+    let edit = |p: Plot<lichtung_plot::kind::Scatter>| {
+        p.axis_in(
+            selected.clone(),
+            AxisRef::Y,
+            AxisOptions::new().label("north"),
+        )
+    };
+    assert!(edit(current).is_err());
+    let stale = edit(plot)?.facet(changed);
+    assert!(stale
+        .preflight()
+        .unwrap_err()
+        .to_string()
+        .contains("no actual panel"));
+    Ok(())
+}

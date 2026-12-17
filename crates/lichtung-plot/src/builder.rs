@@ -15,6 +15,7 @@ mod configuration;
 mod facets;
 mod inset;
 mod layout;
+mod panel_selection;
 mod panel_themes;
 mod text_clear;
 mod text_layout;
@@ -1290,11 +1291,7 @@ pub(crate) fn validate_axis_in_entry(
     axis: &crate::coordinates::AxisRef,
     edit: &crate::coordinates::AxisOptions,
 ) -> crate::Result<()> {
-    crate::elements::overlay::validate_view_target_against_host(
-        description.facet_spec(),
-        target,
-        "axis_in",
-    )?;
+    description.validate_axis_target(target)?;
     if let Some((lo, hi)) = edit.window {
         if !lo.is_finite() || !hi.is_finite() || lo >= hi {
             return Err(crate::Error::Data(

@@ -16,6 +16,11 @@
 排好全部键，再折行。已编辑过单板时，克隆 `get_facet()` 读到的声明，设好顺序后再交回
 `facet`，编辑会跟随原键。新建声明则替换整个分组。
 
+要批量编辑北区的普通板，可用 `let north = PanelSelection::new().row("N").margins(false);`
+定义规则，再用 `let cells = plot.select_panels(&north)?;` 取出当前板的路径。
+把 `cells` 交给 `theme_in` 或 `axis_in`，这些路径固定不变。另一张图的站点可能不同，
+在那张图上复用 `north` 即可重新选板。
+
 要让 x 可见范围更大的板更宽，可用
 `spec.scales(FacetScales::FreeX).space(FacetSpace::ByXSpan)`。每列按变换后
 最大的可见跨度分配宽度，扣除断轴区间。`ByYSpan` 同理分配行高，`ByBoth`

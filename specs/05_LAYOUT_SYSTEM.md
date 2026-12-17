@@ -102,6 +102,21 @@ source slots and source facet. Reusing the declaration gives each mount an
 independent identity. All cells share the enclosing operation's font census,
 feedback and cancellation, and freeze with its winning scene.
 
+`layout::PanelSelection` is an original-key query. `row` and `column` constrain
+the two sides by exact `FacetKey` equality. A wrap has a column key only.
+Omitted sides are unrestricted; requesting an absent side is an error.
+`margins(false)` excludes cells with a total anywhere on either side, including
+within a nested key. A raw tuple remains a single level. The default includes
+totals. An empty result is an error.
+
+`Plot::select_panels(&query)` (also on ndarray and Polars) and
+`Faceted::select_panels(&query)` return fixed `ViewTarget::Members` in current
+display order. Resolve the same query again to include different members.
+Application checks the whole batch before changing any panel. An old explicit
+address that has lost its intersection is invalid even when both side keys
+still exist. A local axis override keeps its selected members in Full; a new
+split or a rebind must validate the actual intersections before publication.
+
 For a row partition, `Plot::theme_in` accepts a `ViewTarget` or a local
 `PanelPath`. `ViewTarget::each()` selects the current occupied cells. A panel
 override supplies the surface, scientific marks, local axes, annotations and
