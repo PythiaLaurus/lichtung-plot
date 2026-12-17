@@ -1777,7 +1777,8 @@ impl Drop for SharedPayload {
 
 impl SharedPayload {
     pub(crate) fn has_recursive_contents(&self) -> bool {
-        !self.insets.is_empty()
+        self.marginal_top.is_some()
+            || !self.insets.is_empty()
             || self
                 .floating_components
                 .iter()
@@ -1792,6 +1793,9 @@ impl SharedPayload {
         &mut self,
         pending: &mut Vec<crate::composition::release::Pending>,
     ) {
+        if let Some(top) = self.marginal_top.take() {
+            top.take_recursive_contents(pending);
+        }
         for inset in std::mem::take(&mut self.insets) {
             for child in inset.edits.into_values() {
                 pending.push(crate::composition::release::Pending::Plot(

@@ -32,6 +32,17 @@ struct MountedOverlay {
 }
 
 impl TopPanel {
+    pub(crate) fn take_recursive_contents(
+        self,
+        pending: &mut Vec<crate::composition::release::Pending>,
+    ) {
+        use crate::composition::release::Pending;
+        pending.push(Pending::Plot(self.child.into_payload()));
+        for overlay in self.overlays {
+            pending.push(Pending::Plot(overlay.source.into_payload()));
+        }
+    }
+
     pub(crate) fn is_top(path: &PanelPath) -> bool {
         matches!(
             path.steps(),
