@@ -366,9 +366,12 @@ fn read_panels(
             inputs,
         )?;
         let mut edits = PanelEdits {
-            axes: field(panel, "parent_axes", Some(0))?,
-            theme: field(panel, "parent_theme", Some(false))?,
+            root: super::Controls {
+                axes: field(panel, "parent_axes", Some(0))?,
+                theme: field(panel, "parent_theme", Some(false))?,
+            },
             annotation_slots: field(panel, "parent_annotations", Some(Vec::new()))?,
+            ..PanelEdits::default()
         };
         edits.annotation_slots.sort_unstable();
         if edits
@@ -403,7 +406,7 @@ fn build_panels(
                 Ok(source)
             })
             .map_err(|e| e.with_prefix(&format!("faceted.panels[{index}] {cell:?}")))?;
-        if edits.axes != 0 || edits.theme || !edits.annotation_slots.is_empty() {
+        if edits.root.axes != 0 || edits.root.theme || !edits.annotation_slots.is_empty() {
             owners.push((index, edits));
         }
         Ok((
@@ -421,7 +424,7 @@ fn build_panels(
 
 impl PanelEdits {
     fn validate(&self, plot: &PlotDescription, cell: &FacetCell) -> Result<()> {
-        if plot.local_axis_overrides_spec()[self.child_axis_count(plot)?..]
+        if plot.local_axis_overrides_spec()[self.root.child_axis_count(plot)?..]
             .iter()
             .any(|(target, _, _)| !matches!(target, ViewTarget::Each))
         {
@@ -456,10 +459,10 @@ impl PanelEdits {
     }
 
     fn capture(&self, plot: &PlotDescription, panel: &mut InlineTable) {
-        if self.axes > 0 {
-            panel.insert("parent_axes", self.axes.encode());
+        if self.root.axes > 0 {
+            panel.insert("parent_axes", self.root.axes.encode());
         }
-        if self.theme {
+        if self.root.theme {
             panel.insert("parent_theme", true.into());
         }
         // Removed layers no longer have a declaration, even if the slot was reserved.

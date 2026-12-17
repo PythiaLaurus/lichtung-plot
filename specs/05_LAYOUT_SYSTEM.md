@@ -284,6 +284,14 @@ external pair nor an outer tick edge; its axes remain variable-specific.
 Explicit Canvas groups, facet axis overrides, guides and span sizing that
 require a unique Matrix axis fail at the addressed child.
 
+An explicit `Faceted::axis_in` or `theme_in` path can continue from an
+occupied facet to a mounted Matrix drawing or Marginal strip. Use the
+drawing's physical axes (Right has statistic x and measurement y).
+These controls follow the original region keys through reordering and
+rebinding. A replacement must still own the targeted drawing. A retained
+empty crossing, a masked cell or a native mark has no such child.
+Whole-facet selectors and broadcasts never descend implicitly.
+
 Faceted uses Canvas grid allocation, but the occurrence step is always the original
 facet cell, never the physical grid coordinate. Mounts prefix the path and
 supply real ancestor identity and theme inheritance. `get_panel` snapshots

@@ -103,6 +103,36 @@ fn repeated_facets_pick_real_regions_and_keep_edits_local() -> Result<()> {
 }
 
 #[test]
+fn regional_axes_follow_the_mounted_child_after_reordering() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisOptions, AxisRef},
+        elements::ViewTarget,
+        layout::{MarginalRegion::Right, RectRef},
+    };
+    let x = N::new("t", [1., 2., 3.]);
+    let y = N::new("v", [4., 5., 6.]);
+    let points = Plot::scatter(x.clone(), y.clone());
+    let matrix = Plot::matrix(vec![x.clone(), y.clone()]).lower(&points)?;
+    let joint = Plot::marginal(x, y).right(points)?;
+    let children = [("A", matrix.erase()), ("B", joint.erase())];
+    let pair = PanelPath::root().facet("A").matrix("t", "v");
+    let right = PanelPath::root().facet("B").marginal(Right);
+    let target = ViewTarget::members([pair.clone(), right.clone()])?;
+    let frame = Plot::facet_series(children, FacetLayout::column())?
+        .axis_in(target, AxisRef::X, AxisOptions::new().limits(0., 10.)?)?
+        .column_order(["B", "A"])?
+        .size(1900, 900)
+        .render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    for (path, xy) in [(pair, (2., 5.)), (right, (5., 2.))] {
+        let rect = report.rect(&RectRef::plot_area(&path))?;
+        let (x, _) = frame.project_in(&path, xy)?.unwrap();
+        assert!((x - rect.left() - rect.width() * xy.0 / 10.).abs() < 0.001);
+    }
+    Ok(())
+}
+
+#[test]
 fn matrix_never_supplies_a_shared_window_or_track_span() -> Result<()> {
     use lichtung_plot::{coordinates::AxisRef, layout::FacetSpace};
     let t = N::new("t", [1., 2., 4.]);

@@ -442,16 +442,18 @@ fn capture_controls(
         return Ok(());
     };
     let plot = root.canvas.placements.plot(index).expect("mounted member");
-    if owner.theme {
+    if owner.root.theme {
         if let Some(theme) = &plot.payload.theme {
             edit.insert("theme", theme.encode());
         } else {
             edit.insert("inherit", true.into());
         }
     }
-    if owner.axes > 0 {
+    if owner.root.axes > 0 {
         let mut axes = Array::new();
-        for (_, axis, opts) in &plot.local_axis_overrides_spec()[owner.child_axis_count(plot)?..] {
+        for (_, axis, opts) in
+            &plot.local_axis_overrides_spec()[owner.root.child_axis_count(plot)?..]
+        {
             let mut row = InlineTable::new();
             row.insert("axis", axis.encode());
             row.insert("options", overrides::encode_axis_options_portable(opts)?);

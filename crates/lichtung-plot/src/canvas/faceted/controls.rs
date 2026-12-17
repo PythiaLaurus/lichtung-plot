@@ -1,0 +1,165 @@
+//! Facet controls follow original keys. Resolve a regional suffix against
+//! the current mount, never a cell ordinal retained from a previous plot.
+use std::{collections::HashSet, sync::Arc};
+
+use super::{
+    AxisOptions, AxisRef, Faceted, PanelEdits, PanelPath, PlotDescription, Theme, ViewTarget,
+};
+use crate::{
+    builder::data_access::ResolvedInsetPath, elements::OccurrenceIdentity, layout::PanelStep,
+    Error, Result,
+};
+
+#[derive(Clone, Default)]
+pub(super) struct Controls {
+    pub(super) axes: usize,
+    pub(super) theme: bool,
+}
+
+impl Controls {
+    pub(super) fn axis(&mut self, plot: &mut PlotDescription, axis: AxisRef, edit: AxisOptions) {
+        plot.payload_mut()
+            .local_axis_overrides
+            .push((ViewTarget::Each, axis, edit));
+        self.axes += 1;
+    }
+
+    pub(super) fn set_theme(&mut self, plot: &mut PlotDescription, theme: Option<Arc<Theme>>) {
+        plot.payload_mut().theme = theme;
+        self.theme = true;
+    }
+
+    pub(super) fn child_axis_count(&self, plot: &PlotDescription) -> Result<usize> {
+        plot.local_axis_overrides_spec()
+            .len()
+            .checked_sub(self.axes)
+            .ok_or_else(|| Error::Data("missing mounted facet axis overrides".into()))
+    }
+
+    fn validate(&self, plot: &PlotDescription) -> Result<()> {
+        let axes = plot.local_axis_overrides_spec();
+        for (target, axis, options) in &axes[self.child_axis_count(plot)?..] {
+            crate::builder::validate_axis_in_entry(plot, target, axis, options)
+                .map_err(|e| e.with_prefix(&format!("{axis:?}")))?;
+        }
+        Ok(())
+    }
+
+    fn strip_axes(&self, plot: &mut PlotDescription) -> Result<()> {
+        if self.axes != 0 {
+            let child_axes = self.child_axis_count(plot)?;
+            plot.payload_mut().local_axis_overrides.truncate(child_axes);
+        }
+        Ok(())
+    }
+
+    fn reattach(&self, old: &PlotDescription, new: &mut PlotDescription) -> Result<()> {
+        if self.theme {
+            new.payload_mut().theme.clone_from(&old.payload.theme);
+        }
+        if self.axes > 0 {
+            let axes = old.local_axis_overrides_spec();
+            new.payload_mut()
+                .local_axis_overrides
+                .extend_from_slice(&axes[self.child_axis_count(old)?..]);
+        }
+        Ok(())
+    }
+}
+
+fn region<'a>(plot: &'a PlotDescription, path: &PanelPath) -> Result<ResolvedInsetPath<'a>> {
+    let resolved = plot.resolve_inset_path(&OccurrenceIdentity::root_plot(plot), path.steps())?;
+    if resolved.inset_slots.matrix_cell.is_none() && resolved.inset_slots.strip.is_none() {
+        return Err(Error::Data(
+            format!("no mounted scientific drawing at {path:?}").into(),
+        ));
+    }
+    Ok(resolved)
+}
+
+fn region_mut<'a>(
+    plot: &'a mut PlotDescription,
+    path: &PanelPath,
+) -> Result<&'a mut PlotDescription> {
+    let slots = region(plot, path)?.inset_slots;
+    plot.inset_child_mut(&slots)
+}
+
+impl PanelEdits {
+    pub(super) fn validate_controls(&self, plot: &PlotDescription) -> Result<()> {
+        self.root.validate(plot)?;
+        for (path, controls) in &self.regions {
+            controls
+                .validate(region(plot, path)?.plot)
+                .map_err(|e| e.with_prefix(&format!("{path:?}")))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn strip_axes(&self, plot: &mut PlotDescription) -> Result<()> {
+        self.root.strip_axes(plot)?;
+        for (path, controls) in &self.regions {
+            if controls.axes != 0 {
+                controls.strip_axes(region_mut(plot, path)?)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn reattach_controls(
+        &self,
+        old: &PlotDescription,
+        new: &mut PlotDescription,
+    ) -> Result<()> {
+        self.root.reattach(old, new)?;
+        for (path, controls) in &self.regions {
+            controls.reattach(region(old, path)?.plot, region_mut(new, path)?)?;
+        }
+        Ok(())
+    }
+}
+
+impl Faceted {
+    // Only explicit regional paths descend. Whole-facet controls and retained
+    // empty crossings are handled by the ordinary facet selectors.
+    pub(super) fn edit_regions(
+        &mut self,
+        target: &mut ViewTarget,
+        mut edit: impl FnMut(&mut PlotDescription, &mut Controls) -> Result<()>,
+    ) -> Result<bool> {
+        let ViewTarget::Members(paths) = target else {
+            return Ok(false);
+        };
+        let regional = |path: &PanelPath| {
+            matches!(
+                path.steps(),
+                [
+                    PanelStep::Facet(_),
+                    PanelStep::Matrix(..) | PanelStep::Marginal(_)
+                ]
+            )
+        };
+        let mut seen = HashSet::new();
+        for path in paths.iter().filter(|path| regional(path)) {
+            crate::operation::check()?;
+            seen.try_reserve(1)
+                .map_err(|e| Error::Data(format!("facet regions: {e}").into()))?;
+            if !seen.insert(path) {
+                continue;
+            }
+            let placements = Arc::make_mut(&mut self.canvas.placements);
+            let index = placements.resolve_step(&path.steps()[0])?;
+            let (plot, edits) = placements.facet_edit(index);
+            let local = PanelPath::from_steps(&path.steps()[1..]);
+            let child = region_mut(plot, &local).map_err(|e| e.at_panel("facet control", path))?;
+            super::super::reserve_canvas_range_map(&mut edits.regions, 1, "facet regions")?;
+            edit(child, edits.regions.entry(local).or_default())
+                .map_err(|e| e.at_panel("facet control", path))?;
+        }
+        if seen.is_empty() {
+            return Ok(false);
+        }
+        paths.retain(|path| !regional(path));
+        Ok(paths.is_empty())
+    }
+}

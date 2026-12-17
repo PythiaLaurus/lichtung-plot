@@ -1,5 +1,7 @@
 //! Independently owned scientific plots mounted at exact facet addresses.
 
+mod controls;
+use controls::Controls;
 mod empty;
 pub(crate) use empty::Crossings;
 mod mapping;
@@ -132,8 +134,7 @@ impl FacetPositions {
         };
         let owner = self.edits.entry(index).or_default();
         if let Some(theme) = edit.theme {
-            plot.payload_mut().theme = Some(theme);
-            owner.theme = true;
+            owner.root.set_theme(plot, Some(theme));
         }
         for note in edit.notes {
             owner.annotation_slots.push(plot.payload.next_added_slot);
@@ -144,7 +145,7 @@ impl FacetPositions {
 
     pub(super) fn validate_axes(&self, index: usize, plot: &PlotDescription) -> Result<()> {
         if let Some(edits) = self.edits.get(&index) {
-            if edits.axes > 0
+            if edits.root.axes > 0
                 || plot
                     .added_layers_spec()
                     .iter()
@@ -152,12 +153,9 @@ impl FacetPositions {
             {
                 self.require_axes(index, plot)?;
             }
-            let axes = plot.local_axis_overrides_spec();
-            for (target, axis, options) in &axes[edits.child_axis_count(plot)?..] {
-                crate::builder::validate_axis_in_entry(plot, target, axis, options).map_err(
-                    |e| e.with_prefix(&format!("facet {:?} {axis:?}", self.cells[index].cell)),
-                )?;
-            }
+            edits
+                .validate_controls(plot)
+                .map_err(|e| e.with_prefix(&format!("facet {:?}", self.cells[index].cell)))?;
         }
         Ok(())
     }
@@ -190,44 +188,21 @@ pub(super) struct PanelEdits {
     // Slots grow monotonically, but replacing a drawing's primary also
     // allocates a new slot. Only the exact slots we installed belong here.
     annotation_slots: Vec<usize>,
-    axes: usize,
-    theme: bool,
+    root: Controls,
+    regions: HashMap<PanelPath, Controls>,
 }
 
 impl PanelEdits {
-    fn child_axis_count(&self, plot: &PlotDescription) -> Result<usize> {
-        plot.local_axis_overrides_spec()
-            .len()
-            .checked_sub(self.axes)
-            .ok_or_else(|| Error::Data("missing mounted facet axis overrides".into()))
-    }
-
     fn owns_annotation(&self, slot: usize) -> bool {
         self.annotation_slots.binary_search(&slot).is_ok()
     }
 
     fn snapshot(&self, mut plot: PlotDescription) -> Result<PlotDescription> {
-        if self.axes != 0 {
-            let child_axes = self.child_axis_count(&plot)?;
-            plot.payload_mut().local_axis_overrides.truncate(child_axes);
-        }
+        self.strip_axes(&mut plot)?;
         if !self.annotation_slots.is_empty() {
             strip_layers(&mut plot, |slot| self.owns_annotation(slot));
         }
         Ok(plot)
-    }
-
-    fn reattach_controls(&self, old: &PlotDescription, new: &mut PlotDescription) -> Result<()> {
-        if self.theme {
-            new.payload_mut().theme.clone_from(&old.payload.theme);
-        }
-        if self.axes > 0 {
-            let axes = old.local_axis_overrides_spec();
-            new.payload_mut()
-                .local_axis_overrides
-                .extend_from_slice(&axes[self.child_axis_count(old)?..]);
-        }
-        Ok(())
     }
 
     fn reattach(
@@ -502,7 +477,9 @@ impl Faceted {
         {
             let cell = cell.clone();
             let (old, edits) = placements.facet_edit(index);
-            edits.reattach(old, &mut plot, &cell)?;
+            edits
+                .reattach(old, &mut plot, &cell)
+                .map_err(|e| e.with_prefix(&format!("facet {cell:?}")))?;
         }
         placements.replace_facet(index, plot)
     }
@@ -615,13 +592,22 @@ impl Faceted {
     }
 
     /// Override the selected occurrences' axes, before shared domains are trained.
+    /// An explicit Matrix cell or Marginal strip must own a mounted drawing.
     pub fn axis_in(
         mut self,
         target: impl Into<ViewTarget>,
         axis: AxisRef,
         edit: AxisOptions,
     ) -> Result<Self> {
-        let targets = self.targets(target.into())?;
+        let mut target = target.into();
+        if self.edit_regions(&mut target, |plot, controls| {
+            crate::builder::validate_axis_in_entry(plot, &ViewTarget::Each, &axis, &edit)?;
+            controls.axis(plot, axis.clone(), edit.clone());
+            Ok(())
+        })? {
+            return Ok(self);
+        }
+        let targets = self.targets(target)?;
         let (&last, others) = targets.split_last().expect("nonempty facet target");
         for &index in &targets {
             let plot = self.canvas.placements.plot(index).expect("occupied facet");
@@ -631,10 +617,7 @@ impl Faceted {
         }
         let mut install = |index, axis, edit| {
             self.edit_at(index, |plot, edits| {
-                plot.payload_mut()
-                    .local_axis_overrides
-                    .push((ViewTarget::Each, axis, edit));
-                edits.axes += 1;
+                edits.root.axis(plot, axis, edit);
             });
         };
         for &index in others {
@@ -645,13 +628,21 @@ impl Faceted {
     }
 
     /// Set or clear the actual child's explicit theme, retaining its construction default.
+    /// A region suffix selects only that mounted drawing.
     pub fn theme_in(
         mut self,
         target: impl Into<ViewTarget>,
         theme: impl Into<Option<Theme>>,
     ) -> Result<Self> {
         let theme = theme.into().map(Arc::new);
-        let (occupied, empty) = self.layout_targets(target.into())?;
+        let mut target = target.into();
+        if self.edit_regions(&mut target, |plot, controls| {
+            controls.set_theme(plot, theme.clone());
+            Ok(())
+        })? {
+            return Ok(self);
+        }
+        let (occupied, empty) = self.layout_targets(target)?;
         for key in empty {
             self.edit_empty(key, |edit| {
                 edit.theme.clone_from(&theme);
@@ -660,8 +651,7 @@ impl Faceted {
         }
         for index in occupied {
             self.edit_at(index, |plot, edits| {
-                plot.payload_mut().theme.clone_from(&theme);
-                edits.theme = true;
+                edits.root.set_theme(plot, theme.clone());
             });
         }
         Ok(self)
