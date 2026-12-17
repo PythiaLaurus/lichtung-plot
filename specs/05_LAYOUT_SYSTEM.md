@@ -3189,6 +3189,13 @@ placements, and nested plot sources. Shared subtrees remain live until their
 last owner releases them. Ordinary leaf panels require no worklist entries or
 new identities. Release does not depend on operation success or cancellation.
 
+A full Canvas used as a placement source prepares its own native root on the
+initiating thread. Preflight, layout readback, rendering and callback reentry
+share the same real thread-stack headroom check. Synchronous width-dependent
+child measurement and nested painting check headroom before descending too.
+Insufficient space returns a render error before publication; there is no
+nesting-count limit, thread switch or relocation of callback execution.
+
 All levels register into the same operation, share one font census and real
 glyph environment, and prepare once before layout. Parent layout consumes the
 child's hard minimum and natural width summary first, then allocates columns
