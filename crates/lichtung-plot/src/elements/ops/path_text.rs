@@ -246,13 +246,6 @@ fn has_dependencies(desc: &PlotDescription) -> bool {
         .any(has_reference)
 }
 
-pub(crate) fn reject_relocation(desc: &PlotDescription) -> Result<()> {
-    if has_dependencies(desc) {
-        return Err(Error::Data("pathtext carrier references require a whole Plot placement; this attachment cannot rebind them".into()));
-    }
-    Ok(())
-}
-
 /// The declaration owner used by queries, structural edits and frozen capture.
 /// An occurrence (for example a facet) doesn't own the shared declarations.
 #[derive(Clone, Copy)]

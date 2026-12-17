@@ -1,8 +1,9 @@
 //! Canonical payload/footprint owners, with a derived slot-to-anchor lookup.
 
 use super::{Canvas, PanelProse};
-use crate::builder::PlotDescription;
+use crate::builder::{AddedLayerContent, PlotDescription};
 use crate::composition::{CompositionSource, Placement};
+use crate::elements::{ElementSnapshot, PanelRoot};
 use crate::{
     data::RawKey,
     errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
@@ -35,8 +36,8 @@ pub(super) enum Payload {
     Vacant,
 }
 
-/// Content for a Canvas panel. Native Plots, axes, tick bands, text, legends, local images and
-/// frozen outputs can be passed directly.
+/// Content for a Canvas panel. Plots, layers, elements, axes, tick bands,
+/// text, legends, local images and frozen outputs can be passed directly.
 #[derive(Clone)]
 pub struct PanelContent(pub(super) Payload);
 
@@ -244,85 +245,101 @@ impl TryFrom<&crate::elements::DrawnElement> for PanelContent {
     }
 }
 
-fn panel_content_from_snapshot(
-    snapshot: crate::elements::ElementSnapshot,
-) -> crate::Result<PanelContent> {
-    if let crate::elements::ElementSnapshot::Layer(ref layer) = snapshot {
-        if let crate::elements::LayerDeclaration::Primary(desc) = &layer.declaration {
-            // A primary snapshot is not authority to import sibling layers.
-            crate::elements::ops::path_text::reject_relocation(desc)?;
-            return Ok(PanelContent(Payload::Plot(desc.clone())));
-        }
-    }
-    if let crate::elements::ElementSnapshot::Element(el) = snapshot {
-        if el.has_component_layout_in_tree()
-            && !crate::orchestrator::elements_draw::element_is_standalone_local(&el)
-        {
-            return Err(Error::Data(
-                "responsive Element group layout requires an unhosted standalone local Canvas Element group"
-                    .into(),
-            ));
-        }
-        if crate::orchestrator::elements_draw::element_is_standalone_local(&el) {
-            return Ok(PanelContent(Payload::Element(Box::new(
+fn panel_content_from_snapshot(snapshot: ElementSnapshot) -> crate::Result<PanelContent> {
+    match snapshot {
+        ElementSnapshot::Element(el) if crate::orchestrator::elements_draw::element_is_standalone_local(&el) => {
+            Ok(PanelContent(Payload::Element(Box::new(
                 super::element_panel::ElementPanelSource::new(el)?,
-            ))));
+            ))))
         }
-        return panel_content_from_hosted_snapshot(crate::elements::ElementSnapshot::Element(el));
+        ElementSnapshot::Element(el) if el.has_component_layout_in_tree() => Err(Error::Data(
+            "responsive Element group layout requires an unhosted standalone local Canvas Element group".into(),
+        )),
+        other => Ok(PanelContent(Payload::Plot(panel_host(other)?))),
     }
-    panel_content_from_hosted_snapshot(snapshot)
 }
 
-fn panel_content_from_hosted_snapshot(
-    snapshot: crate::elements::ElementSnapshot,
-) -> crate::Result<PanelContent> {
-    let mut layer = snapshot.into_authored_layer()?;
-    let has_data = layer.from_read_element
-        || crate::orchestrator::elements_draw::layer_uses_data_bindings(&layer);
-    if !has_data && layer.transform.is_none() {
-        layer.transform = Some(crate::coordinates::Transform2D::local());
-        if matches!(layer.clip, crate::coordinates::DataClip::Panel) {
-            layer.clip = crate::coordinates::DataClip::Visible;
+/// Prepare a single direct declaration using Drawing's domain machinery.
+/// The public root is chosen before conversion to training content.
+pub(super) fn panel_host(snapshot: ElementSnapshot) -> crate::Result<PlotDescription> {
+    let (root, name) = match &snapshot {
+        ElementSnapshot::Layer(layer) => (PanelRoot::Layer, layer.get_name().map(str::to_owned)),
+        ElementSnapshot::Element(el) => (PanelRoot::Element, el.get_name().map(str::to_owned)),
+    };
+    let mut host = crate::Drawing::new().into_description();
+    let mut content = snapshot.into_added_layer_content(0)?;
+    match &mut content {
+        AddedLayerContent::Authored(layer) => {
+            // Relocation to a scientific host strips attachment names. A
+            // direct panel has exactly one root, so retain its own name.
+            match root {
+                PanelRoot::Layer => layer.name = name,
+                PanelRoot::Element => layer.elements[0].name = name,
+            }
+            if !layer.from_read_element
+                && !crate::orchestrator::elements_draw::layer_uses_data_bindings(layer)
+                && layer.transform.is_none()
+            {
+                layer.transform = Some(crate::coordinates::Transform2D::local());
+                if matches!(layer.clip, crate::coordinates::DataClip::Panel) {
+                    layer.clip = crate::coordinates::DataClip::Visible;
+                }
+            }
+        }
+        AddedLayerContent::Scientific(sci) => {
+            // A primary snapshot contributes its family and input, never its
+            // sibling layers or other layout owners of the original Plot.
+            host.inherit_panel_projection(&sci.source);
+            let payload = sci.source.payload_mut();
+            payload.insets.clear();
+            payload.point_layers.clear();
+            payload.point_layer_slots.clear();
+            payload.bar_point_layers.clear();
+            payload.bar_point_layer_slots.clear();
+            payload
+                .layer_draw_order
+                .retain(|slot| *slot == crate::elements::LayerSlot::Primary);
         }
     }
-    let drawing = crate::Drawing::new().add(crate::Layer::from_authored(layer))?;
-    Ok(PanelContent(Payload::Plot(drawing.into_description())))
+    host.panel_root = Some(root);
+    host.push_added_content(content.with_fresh_identity())?;
+    Ok(host)
 }
 
-impl TryFrom<crate::elements::ElementSnapshot> for PanelContent {
+impl TryFrom<ElementSnapshot> for PanelContent {
     type Error = Error;
-    fn try_from(value: crate::elements::ElementSnapshot) -> crate::Result<Self> {
+    fn try_from(value: ElementSnapshot) -> crate::Result<Self> {
         panel_content_from_snapshot(value)
     }
 }
-impl TryFrom<&crate::elements::ElementSnapshot> for PanelContent {
+impl TryFrom<&ElementSnapshot> for PanelContent {
     type Error = Error;
-    fn try_from(value: &crate::elements::ElementSnapshot) -> crate::Result<Self> {
+    fn try_from(value: &ElementSnapshot) -> crate::Result<Self> {
         panel_content_from_snapshot(value.clone())
     }
 }
 impl TryFrom<crate::Element> for PanelContent {
     type Error = Error;
     fn try_from(value: crate::Element) -> crate::Result<Self> {
-        panel_content_from_snapshot(crate::elements::ElementSnapshot::Element(value))
+        panel_content_from_snapshot(ElementSnapshot::Element(value))
     }
 }
 impl TryFrom<&crate::Element> for PanelContent {
     type Error = Error;
     fn try_from(value: &crate::Element) -> crate::Result<Self> {
-        panel_content_from_snapshot(crate::elements::ElementSnapshot::Element(value.clone()))
+        panel_content_from_snapshot(ElementSnapshot::Element(value.clone()))
     }
 }
 impl TryFrom<crate::Layer> for PanelContent {
     type Error = Error;
     fn try_from(value: crate::Layer) -> crate::Result<Self> {
-        panel_content_from_snapshot(crate::elements::ElementSnapshot::Layer(value))
+        panel_content_from_snapshot(ElementSnapshot::Layer(value))
     }
 }
 impl TryFrom<&crate::Layer> for PanelContent {
     type Error = Error;
     fn try_from(value: &crate::Layer) -> crate::Result<Self> {
-        panel_content_from_snapshot(crate::elements::ElementSnapshot::Layer(value.clone()))
+        panel_content_from_snapshot(ElementSnapshot::Layer(value.clone()))
     }
 }
 macro_rules! geometry_content {
@@ -330,7 +347,7 @@ macro_rules! geometry_content {
         impl TryFrom<$ty> for PanelContent {
             type Error = Error;
             fn try_from(value: $ty) -> crate::Result<Self> {
-                panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
+                panel_content_from_snapshot(ElementSnapshot::from(value))
             }
         }
         impl TryFrom<&$ty> for PanelContent {

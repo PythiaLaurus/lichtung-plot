@@ -1673,3 +1673,116 @@ fn plot_component_borrows_inset_secondary_text_and_instant() -> lichtung_plot::R
     assert_eq!(tick.value(), Some(&AxisValue::Instant(at(2)?)));
     Ok(())
 }
+
+#[test]
+fn trained_panel_keeps_the_supplied_root_and_its_real_text_rows() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        data::SourceRows,
+        elements::{
+            DrawnSelector, ElementAttachment, ElementEdit, ElementQuery, ElementRole, LayerSlot,
+        },
+        layout::LayoutRect,
+        Layer,
+    };
+    let layer = Layer::new([Element::text("").name("caption")?])
+        .x(NumericValues::new("x", [1., 2., 3.]))?
+        .y(NumericValues::new("y", [2., 3., 5.]))?
+        .text(CategoryValues::new("labels", ["a", "b", "c"])?)?
+        .source_rows(SourceRows::new([3, 71, 2])?)?;
+    let drawing = Plot::drawing().add(layer.clone())?;
+    let sheet = Canvas::grid(1, 3)?
+        .panel_span(0, 0, 1, 2, layer)?
+        .panel(0, 2, drawing)?;
+    let direct = ElementQuery::root().panel((0, 0).into());
+    let root = sheet.element_ref(direct.clone())?;
+    assert_eq!(sheet.plot_anchor(root.panel()), None);
+    assert!(sheet.elements(direct.slot(LayerSlot::Added(0)))?.is_empty());
+    assert!(sheet.read_element(&root)?.get_layer().is_some());
+    let plotted = sheet.element_ref(ElementQuery::root().panel((0, 2).into()))?;
+    assert_eq!(plotted.layer_slot(), Some(LayerSlot::Added(0)));
+    assert_eq!(
+        sheet.element_info(&plotted)?.attachment(),
+        ElementAttachment::Scientific
+    );
+    let text = sheet.element_ref(ElementQuery::children(&root))?;
+    assert_eq!(sheet.element_info(&text)?.parent(), Some(&root));
+    assert!(sheet.get_recipe().is_err());
+
+    let page = Canvas::free().size(480, 320).panel_at(
+        sheet.read_element(&text)?,
+        ("labels", LayoutRect::pixels(10., 10., 360., 220.)?),
+    )?;
+    let item = page.element_ref("caption")?;
+    let info = page.element_info(&item)?;
+    assert_eq!(
+        (info.role(), info.attachment()),
+        (ElementRole::Text, ElementAttachment::Panel)
+    );
+    assert!(info.parent().is_none() && item.layer_slot().is_none());
+    assert!(!info.data_roles().is_empty());
+    for role in page.data_roles()? {
+        assert_eq!(role.reference().owner(), Some(&item));
+        page.data(role.reference())?;
+    }
+    assert!(page.read_element(&item)?.get_element().is_some());
+    let row = item.row_id(71);
+    let page = page.edit_elements([row.clone()], [ElementEdit::text("sample")])?;
+    let frame = page.render_for_picking()?;
+    let picked = frame
+        .elements()
+        .iter()
+        .find(|p| p.reference() == Some(&row))
+        .unwrap();
+    assert_eq!(picked.source_rows().unwrap().get(0), Some(71));
+    let out = frame.output();
+    assert!(!out.text_metrics(&row)?.is_hidden());
+    assert!(!out.text_outline(&row)?.is_empty());
+    assert!(!out.drawn_element(&row)?.is_empty());
+    assert!(out
+        .select_drawn(&DrawnSelector::new().role(ElementRole::Layer))
+        .is_err());
+    let replaced = page
+        .clone()
+        .replace_element(&item, page.read_element(&item)?)?;
+    assert!(replaced.element_info(&row).is_err());
+    let fresh = replaced.element_ref("caption")?;
+    replaced.element_info(&fresh.row_id(71))?;
+    let removed = page.remove_elements([item.clone()])?;
+    assert!(removed.elements(ElementQuery::root())?.is_empty());
+    assert!(removed.element_info(&item).is_err());
+    Ok(())
+}
+
+#[test]
+fn primary_snapshot_places_only_the_selected_family_layer() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        data::SourceRows,
+        elements::{ElementAttachment, ElementQuery, ElementRole, LayerSlot},
+    };
+    let plot = Plot::scatter(
+        NumericValues::new("x", [1., 2., 3.]),
+        NumericValues::new("y", [2., 4., 8.]),
+    )
+    .x_scale(lichtung_plot::coordinates::AxisScale::Log10)
+    .source_rows(SourceRows::new([10, 52, 90])?)
+    .add_named(Element::text("sibling"), "note")?;
+    let primary = plot.read_element(&plot.element_ref(LayerSlot::Primary)?)?;
+    let page = Canvas::grid(1, 1)?.size(400, 250).panel(0, 0, primary)?;
+    let root = page.element_ref(ElementQuery::root())?;
+    assert!(page.elements(LayerSlot::Primary.into())?.is_empty());
+    let point = page.element_ref(ElementQuery::children(&root).role(ElementRole::Point))?;
+    assert_eq!(
+        page.element_info(&point)?.attachment(),
+        ElementAttachment::Panel
+    );
+    let frame = page.render_for_picking()?;
+    let hit = frame
+        .elements()
+        .iter()
+        .find(|p| p.reference() == Some(&point.row_id(52)))
+        .unwrap();
+    assert_eq!(hit.layer_slot(), None);
+    assert_eq!(frame.output().drawn_element(&root)?.layer_slot(), None);
+    assert!(!frame.output().drawn_element(&point.row_id(52))?.is_empty());
+    Ok(())
+}
