@@ -63,9 +63,35 @@ scientific axis. Panel selectors accept names, `(row, column)` anchors or
 `clear_alignments()` and `clear_alignment(axis)` return the same `Canvas`.
 Alignment changes geometry only, so each member keeps its own scientific domain,
 ticks, transform and labels, and `range_group`/`scale_group` retain their
-scientific checks. `box` currently admits only `"plot_area"`; invalid selectors,
-duplicate addresses, fewer than two members and non-Plot or cross-level targets
-reject without changing the configuration.
+scientific checks. Python `box` currently admits only `"plot_area"`. Invalid
+selectors, duplicate addresses, fewer than two members and non-Plot or
+cross-level targets reject without changing the Python Canvas.
+
+In Rust, use `AlignmentOptions::allocated` to align the boxes given to
+panels. For example, match the left and right edges of a text panel and
+a chart on the same Canvas:
+
+```rust
+use lichtung_plot::{coordinates::AxisRef, AlignmentEdges, AlignmentOptions, Canvas};
+
+fn align_notes(page: Canvas) -> lichtung_plot::Result<Canvas> {
+    page.align_with(
+        AxisRef::X,
+        ["notes", "chart"],
+        AlignmentOptions::allocated(AlignmentEdges::Both),
+    )
+}
+```
+
+The two panels use the common horizontal interval inside their original
+allocations. Text wraps at that width. `Start` or `End` moves only the
+selected edge; `Center` matches midpoints. Select filled grid anchors or
+free panels on the same Canvas, including a nested Canvas as a whole.
+`RectRef::panel` reports the result; grid cells and authored free rectangles
+keep their original bounds. Layout fails if a hard minimum cannot fit.
+For sibling Plots, you can also call `Canvas::align` to align their
+scientific areas inside the resulting panels. `group.get_box()` tells you
+whether a declaration targets `AlignmentBox::Allocated` or the default `AlignmentBox::PlotArea`.
 
 Configure exact children before insertion. Canvas clones share immutable placements
 until an edit separates them; unchanged native Plot payloads remain shared, without

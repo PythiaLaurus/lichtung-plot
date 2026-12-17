@@ -50,7 +50,7 @@ mod placement;
 pub(crate) mod plot_rail;
 pub(crate) mod standalone_axis;
 pub(crate) use alignment::PreparedAlignment;
-pub use alignment::{AlignmentEdges, AlignmentGroup, AlignmentOptions};
+pub use alignment::{AlignmentBox, AlignmentEdges, AlignmentGroup, AlignmentOptions};
 pub(crate) use placement::Placements;
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
@@ -7441,7 +7441,7 @@ impl Canvas {
             }
         }
 
-        if !root.canvas_topology().alignment_groups.is_empty() {
+        if root.canvas_topology().alignment_groups.has_plot_areas() {
             let mut plans: Vec<Option<&crate::decorations::plan::MeasuredPlotPlan>> = Vec::new();
             fit::reserve(
                 &mut plans,

@@ -60,7 +60,7 @@ pub use frontend::{
 pub use layers::LayerAdapter;
 pub use lichtung_plot::{
     composition, coordinates, data, errors, formatting, guides, kind, layout, operation, output,
-    plots, recipe, scales, stats, style, text, theme, AlignmentEdges, AlignmentGroup,
+    plots, recipe, scales, stats, style, text, theme, AlignmentBox, AlignmentEdges, AlignmentGroup,
     AlignmentOptions, BooleanValues, Canvas, CategoryValues, Color, Drawing, Element, Error,
     FormulaBox, Layer, MathBreaks, MathDirection, MathStyle, NumericFormat, NumericValues, Output,
     Plot, Result, Text, TextLineMetrics, TextMetrics, TextRun, TextRunKind, TextRunSize,

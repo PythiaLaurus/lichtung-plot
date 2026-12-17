@@ -1,7 +1,7 @@
 use lichtung_plot::{
     coordinates::{Aspect, AxisRef, AxisSide},
     layout::{LayoutRect, PanelOrder, PanelPath, RectRef},
-    AlignmentEdges, AlignmentOptions, Canvas, NumericValues, Plot,
+    AlignmentEdges, AlignmentOptions, Canvas, NumericValues, Plot, Text,
 };
 
 const QUANTUM: f64 = 1.0 / 1024.0;
@@ -265,6 +265,70 @@ fn coupled_centers_sharing_one_left_edge_solve_jointly() -> lichtung_plot::Resul
         approx(a.left(), c.left());
         approx(center(&a), center(&b));
         approx(center(&c), center(&d));
+    }
+    Ok(())
+}
+
+#[test]
+fn allocated_grid_text_wraps_at_the_free_panels_width() -> lichtung_plot::Result<()> {
+    let narrow = LayoutRect::fraction(0.25, 0.0, 0.25, 1.0)?;
+    let page = Canvas::grid(1, 1)?
+        .width(640)
+        .panel(
+            0,
+            0,
+            Text::new("station one station two station three station four station five"),
+        )?
+        .name_panel(0, 0, "body")?
+        .panel_at(Text::new("key"), ("key", narrow))?;
+    let before = page.layout_report()?.rect(&RectRef::panel("body"))?;
+    let page = page.align_with(
+        AxisRef::X,
+        ["body", "key"],
+        AlignmentOptions::allocated(AlignmentEdges::Both),
+    )?;
+    let output = page.render()?;
+    let report = output.layout_report()?;
+    let body = report.rect(&RectRef::panel("body"))?;
+    assert_eq!(body, report.rect(&RectRef::panel("key"))?);
+    assert!(body.height() > before.height());
+    approx(report.grid_cells()[0].allocated().width(), before.width());
+    assert_eq!(page.get_rect("key"), Some(narrow));
+    Ok(())
+}
+
+#[test]
+fn plot_area_alignment_uses_the_clipped_panel_allocation() -> lichtung_plot::Result<()> {
+    let plot = scatter([0.0, 0.5], [0.0, 0.5])
+        .x_limits(0.0, 1.0)
+        .y_limits(0.0, 1.0);
+    let mut page = Canvas::free().size(760, 640);
+    let a = page.place_panel_at(&plot, LayoutRect::pixels(20.0, 10.0, 600.0, 260.0)?)?;
+    let b = page.place_panel_at(
+        plot.y_label("depth"),
+        LayoutRect::pixels(110.0, 300.0, 600.0, 260.0)?,
+    )?;
+    let page = page.align(AxisRef::X, [&a, &b])?.align_with(
+        AxisRef::X,
+        [&a, &b],
+        AlignmentOptions::allocated(AlignmentEdges::Both),
+    )?;
+    let frame = page.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    let area = report.rect(&RectRef::plot_area(&a))?;
+    for path in [&a, &b] {
+        let panel = report.rect(&RectRef::panel(path))?;
+        approx(panel.width(), 510.0);
+        assert!(report
+            .paint_order()
+            .iter()
+            .any(|batch| batch.owner() == path && batch.clips().contains(&panel)));
+        let actual = report.rect(&RectRef::plot_area(path))?;
+        approx(actual.left(), area.left());
+        approx(actual.width(), area.width());
+        let point = frame.project_in(path, (0.5, 0.5))?.unwrap();
+        approx(point.0, area.left() + area.width() / 2.0);
+        assert_eq!(frame.hit_test_with_radius(point, 3.0)?[0].panel(), path);
     }
     Ok(())
 }
