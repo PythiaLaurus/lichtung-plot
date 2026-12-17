@@ -1451,8 +1451,11 @@ fn plot_floating_projection_distinguishes_host_from_named_local_supplier(
 fn bound_layer_trains_in_its_allocation_unless_object_fit_is_explicit() -> lichtung_plot::Result<()>
 {
     use lichtung_plot::{
-        coordinates::AxisRef, output::PixelBuffer, scales::ColorChannel, Color, Drawing, Element,
-        Layer,
+        coordinates::AxisRef,
+        elements::{CustomElementCallback, CustomElementScope},
+        output::PixelBuffer,
+        scales::ColorChannel,
+        Color, Drawing, Element, Layer,
     };
 
     let layer = Layer::new([Element::point().point_radius(6.)?])
@@ -1490,6 +1493,26 @@ fn bound_layer_trains_in_its_allocation_unless_object_fit_is_explicit() -> licht
     let fitted = placed(Placement::boxed(&natural, frame)?.fit(ObjectFit::Fill))?;
     assert_ne!(fitted, expected);
     assert_eq!(placed(pin.clone().fit(ObjectFit::Fill))?, fitted);
+
+    // Changing only the renderer must not switch from the layer's domain to the base's.
+    let numeric = layer.clone().x(NumericValues::new("x", [10., 50., 90.]))?;
+    let points = placed(Placement::boxed(&numeric, frame)?)?;
+    assert!(!points.is_empty());
+    let rows = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&rows);
+    let custom = numeric.set_elements([Element::custom(
+        CustomElementScope::Row,
+        CustomElementCallback::new(move |ctx| {
+            seen.lock().unwrap().push(ctx.source_rows[0]);
+            Ok(vec![Element::point_at(
+                ctx.x[0].unwrap(),
+                ctx.y[0].unwrap(),
+            )?
+            .point_radius(6.)?])
+        }),
+    )])?;
+    assert_eq!(placed(Placement::boxed(custom, frame)?)?, points);
+    assert_eq!(*rows.lock().unwrap(), [0, 1, 2]);
 
     // The numeric supplier is incompatible only when the author selects it.
     for borrowed in [

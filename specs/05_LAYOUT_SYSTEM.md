@@ -4584,6 +4584,8 @@ capturing a fresh declaration at placement without retaining the reference.
 An independently authored `Layer` with complete trainable coordinate roles
 prepares in its own borderless drawing. This includes typed x/y observations,
 endpoint pairs, ribbon limits and marker coordinates carried by the layer.
+Row and group custom builders use the same declared training coordinates as
+other marks. Selecting a domain never invokes the builder or inspects its output.
 Only the data sides of effective transforms require domains. Style columns,
 row identities and grouping alone do not provide them. Neither the number of
 nearby panels nor the target point, box or slot chooses a content projection.
@@ -4594,8 +4596,9 @@ An authored local viewport retains its own origin and dimensions.
 
 Determine this from the source declaration before converting a bare `Element`
 to a layer for rendering. Scientific `read_element` snapshots, data-space
-primitives, custom builders and declarations needing a source axis retain
-unique-panel resolution. A reference line excluded from domain training
+primitives and declarations needing a source axis retain unique-panel
+resolution. This includes bare custom elements and custom layers with only
+grouping keys. A reference line excluded from domain training
 cannot supply its own missing window. Ambiguous native suppliers require
 `projection_from`; on a flat base only self-contained data or local content
 can prepare without a supplier. Explicit `projection_from` or placement

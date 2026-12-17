@@ -1099,10 +1099,7 @@ impl StandaloneDomain {
                     if !layer.visible {
                         return Ok(Self::Local);
                     }
-                    if layer.from_read_element
-                        || authored_declarations(&layer.elements)
-                            .any(|el| matches!(el.kind, ElementKind::Custom { .. }))
-                    {
+                    if layer.from_read_element {
                         return Ok(Self::Provider);
                     }
                     if !layer_uses_data_bindings(layer) {
