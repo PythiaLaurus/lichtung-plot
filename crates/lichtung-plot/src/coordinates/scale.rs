@@ -1131,6 +1131,11 @@ impl PiecewiseBreakMap {
         &self.gaps
     }
 
+    /// Total retained scientific length, excluding trimmed ends and all gaps.
+    pub(crate) fn visible_span(&self) -> f64 {
+        self.segments.iter().map(|((lo, hi), _)| hi - lo).sum()
+    }
+
     /// A break may remove an end of the domain without creating an interior gap.
     pub(crate) fn retained_range(&self) -> (f64, f64) {
         let ((lo, _), _) = self.segments[0];

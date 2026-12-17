@@ -237,26 +237,22 @@ pub(super) fn native_parent(
     plot: &PlotDescription,
     root: &Root<'_>,
     measurement: &RootAssignment,
-    panels: &[FacetProducer],
+    inputs: &super::space::GridInputs<'_>,
     windows: [Option<(f64, f64)>; 2],
     outer: PixelRect,
-    shape: (usize, usize),
     theme: &crate::text::TextRequestContext<'_, '_>,
     round: &mut FeedbackRound,
     probes: &[std::sync::Arc<crate::spec::PlotRenderResult>],
     probe_cells: &[PixelRect],
-    minima: &[(f64, f64)],
     containing_trial: bool,
     discrete_guide: Option<&std::sync::Arc<crate::decorations::legend::discrete::PreparedGuide>>,
     scope: &crate::layout::fit::FitScope,
     children: &mut crate::decorations::plan::children::ChildPlans,
     content_sizing: bool,
-) -> Result<
-    crate::layout::fit::FitOutcome<(Vec<super::OwnedFacetChild>, super::tracks::GridAssignment)>,
-    Error,
-> {
+) -> Result<crate::layout::fit::FitOutcome<Vec<super::OwnedFacetChild>>, Error> {
     use crate::layout::fit::{self, FitOutcome};
-    let (rows, columns) = shape;
+    let columns = inputs.topology.columns;
+    let panels = &inputs.topology.producers;
     theme.text.prepared_font_environment()?;
     let grid_owner = scope.address.child(AddressRole::FacetGrid, 0)?;
     let mut requirements = Vec::new();
@@ -282,7 +278,7 @@ pub(super) fn native_parent(
                 .as_ref()
                 .expect("prepared facet occurrence"),
             theme,
-            probe_cells[slot.0],
+            probe_cells[index],
             &scope.child(AddressRole::FacetCell, index)?,
         )
         .map_err(fit::PlanError::into_error)?;
@@ -306,9 +302,7 @@ pub(super) fn native_parent(
     });
     let grid = match super::tracks::allocate(
         outer,
-        (rows, columns),
-        panels,
-        minima,
+        inputs,
         &requirements,
         theme,
         &scope.child(AddressRole::FacetGrid, 0)?,
@@ -330,12 +324,12 @@ pub(super) fn native_parent(
             )
         })
         .transpose()?;
-    for (index, (slot, id)) in panels.iter().enumerate() {
+    for (index, (_, id)) in panels.iter().enumerate() {
         let factory = root.plot_assignment_factory(measurement, id)?;
         let registered = root.plot(id)?;
         let theme = &crate::text::TextRequestContext::new(&registered.appearance, theme.text);
         let domain_address = &registered.scope.address;
-        let cell = grid.cells[slot.0];
+        let cell = grid.cells[index];
         let assignment = factory.assign(
             PlotAllocationInputs {
                 dimensions: PlotMeasureDimensions {
@@ -367,7 +361,7 @@ pub(super) fn native_parent(
             if let FitOutcome::Miss(reason) = crate::decorations::plan::check_assigned_body(
                 &context,
                 &probes[index],
-                probe_cells[slot.0],
+                probe_cells[index],
                 cell,
                 theme,
                 &body_scope,
@@ -451,7 +445,6 @@ pub(super) fn native_parent(
         if result.legend.is_some() {
             legend_owner = false;
         }
-        let cell = grid.cells[slot.0];
         let requirement =
             match fit::outcome(super::rendering::strip_requirement(
                 result.result.axes.as_ref().ok_or_else(|| {
@@ -501,7 +494,7 @@ pub(super) fn native_parent(
             )?;
         }
         panel_plans.push(super::OwnedFacetChild {
-            slot: *slot,
+            cell,
             plot: result,
             strips: Vec::new(),
             strip_layer: String::new(),
@@ -511,7 +504,7 @@ pub(super) fn native_parent(
     if let Some(failure) = child_miss {
         return Ok(FitOutcome::Miss(failure));
     }
-    Ok(FitOutcome::Measured((panel_plans, grid)))
+    Ok(FitOutcome::Measured(panel_plans))
 }
 
 pub(super) fn feedback_domains(

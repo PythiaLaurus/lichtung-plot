@@ -1,0 +1,174 @@
+//! Resolve scientific lengths before allocating pixels. A window belongs
+//! to a registered occurrence, a track to its physical row or column.
+
+use crate::coordinates::{scale::PiecewiseBreakMap, time::TemporalKind, AxisScale};
+use crate::layout::kernel::{FeedbackKind, FeedbackRound, TrackSizing, TrackSpec};
+use crate::orchestrator::{
+    registration::PlotRegistration,
+    root::{PreparedFacetTopology, Root},
+};
+use crate::spec::FacetSpace;
+use crate::Error;
+
+#[derive(PartialEq)]
+enum Units {
+    Numeric(AxisScale),
+    Temporal(TemporalKind),
+    Bands,
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "subtract exact temporal endpoints before converting the length"
+)]
+fn span(
+    plot: &PlotRegistration<'_>,
+    side: usize,
+    feedback: Option<(f64, f64)>,
+    axis: &str,
+) -> Result<(Units, f64), Error> {
+    let window = plot.facet_extent(side, feedback)?;
+    let (options, _) = plot.local_ticks(side);
+    let source = &plot.axes.sources()[side];
+    if let Some(time) = &source.temporal {
+        if !options.scale.is_linear() || !options.breaks.is_empty() {
+            return Err(Error::Data(
+                format!("FacetSpace {axis} requires an unbroken linear temporal axis").into(),
+            ));
+        }
+        let (lo, hi) = time.effective_bounds(window);
+        return Ok((Units::Temporal(time.kind), hi.abs_diff(lo) as f64));
+    }
+    if source.categories.is_some() {
+        if !options.scale.is_linear() || !options.breaks.is_empty() {
+            return Err(Error::Data(
+                format!("FacetSpace {axis} requires uniform category bands").into(),
+            ));
+        }
+        return Ok((Units::Bands, window.1 - window.0));
+    }
+    // Forest's logarithmic display extent is already expressed in exponents.
+    let scale = if plot.resolved_forest_x(side) {
+        &AxisScale::Linear
+    } else {
+        &options.scale
+    };
+    let length = if let Some(map) = PiecewiseBreakMap::build(window, scale, &options.breaks)? {
+        map.visible_span()
+    } else {
+        let (lo, hi) = scale.validate_range(window, axis)?;
+        hi - lo
+    };
+    Ok((Units::Numeric(scale.clone()), length))
+}
+
+pub(super) struct GridInputs<'a> {
+    pub topology: &'a PreparedFacetTopology,
+    pub minima: Vec<(f64, f64)>,
+    pub columns: Vec<TrackSpec>,
+    pub rows: Vec<TrackSpec>,
+}
+
+impl<'a> GridInputs<'a> {
+    pub fn new(
+        root: &Root<'_>,
+        topology: &'a PreparedFacetTopology,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        round: &FeedbackRound,
+    ) -> Result<Self, Error> {
+        let minima = topology.body_minima(root, theme)?;
+        let source = root.plot(&topology.shared_titles_from)?.source;
+        let mode = source
+            .facet_spec()
+            .map_or(FacetSpace::Equal, crate::spec::FacetSpec::get_space);
+        if mode != FacetSpace::Equal && !source.coordinates_spec().is_cartesian() {
+            return Err(Error::Data(
+                "FacetSpace requires separable Cartesian axes".into(),
+            ));
+        }
+        Ok(Self {
+            topology,
+            minima,
+            columns: axis(root, topology, round, 0, mode.columns())?,
+            rows: axis(root, topology, round, 1, mode.rows())?,
+        })
+    }
+}
+
+fn axis(
+    root: &Root<'_>,
+    topology: &PreparedFacetTopology,
+    round: &FeedbackRound,
+    side: usize,
+    weighted: bool,
+) -> Result<Vec<TrackSpec>, Error> {
+    let (name, count, kind) = if side == 0 {
+        ("x", topology.columns, FeedbackKind::AutomaticDomainX)
+    } else {
+        ("y", topology.rows, FeedbackKind::AutomaticDomainY)
+    };
+    let mut specs = Vec::new();
+    crate::data::source::reserve_source(&mut specs, count)?;
+    specs.resize(
+        count,
+        TrackSpec {
+            min: 0,
+            preferred: 0,
+            max: None,
+            flexible: false,
+            sizing: if weighted {
+                TrackSizing::Span
+            } else {
+                TrackSizing::Legacy
+            },
+            weight: 0.,
+        },
+    );
+    if !weighted {
+        return Ok(specs);
+    }
+
+    let fixed = !topology.shared_axis_members[side].is_empty();
+    let shared = if fixed {
+        round.facet_feedback_domain(
+            &root.plot(&topology.shared_titles_from)?.scope.address,
+            kind,
+        )
+    } else {
+        None
+    };
+    let mut units = None;
+    for (slot, id) in &topology.producers {
+        crate::operation::check()?;
+        let plot = root.plot(id)?;
+        let feedback = if fixed {
+            shared
+        } else {
+            round.feedback_domain(&plot.scope.address, kind)
+        };
+        let (unit, length) = span(plot, side, feedback, name)?;
+        if units.as_ref().is_some_and(|prior| *prior != unit) {
+            return Err(Error::Data(format!(
+                "FacetSpace {name} requires comparable axis kinds and scales; incompatible panel {:?}",
+                plot.scope.panel_path()
+            ).into()));
+        }
+        if !length.is_finite() || length <= 0. {
+            return Err(Error::Data(
+                format!(
+                    "FacetSpace {name} requires a positive finite span at {:?}",
+                    plot.scope.panel_path()
+                )
+                .into(),
+            ));
+        }
+        units = Some(unit);
+        let index = if side == 0 {
+            slot.0 % topology.columns
+        } else {
+            slot.0 / topology.columns
+        };
+        specs[index].weight = specs[index].weight.max(length);
+    }
+    Ok(specs)
+}

@@ -22,6 +22,34 @@ pub enum FacetScales {
     Free,
 }
 
+/// Track sizing for a row-partitioned plot, independent of axis sharing.
+///
+/// Span modes divide the available data tracks proportionally, subject to
+/// measured minima. Each track uses its largest occupied window in scaled
+/// coordinates. A dimension must have comparable axes across the partition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FacetSpace {
+    /// Preserve the standard content preferences and equal surplus allocation.
+    #[default]
+    Equal,
+    /// Size columns by the visible x spans.
+    ByXSpan,
+    /// Size rows by the visible y spans.
+    ByYSpan,
+    /// Size columns by x spans and rows by y spans, independently.
+    ByBoth,
+}
+
+impl FacetSpace {
+    pub(crate) const fn columns(self) -> bool {
+        matches!(self, Self::ByXSpan | Self::ByBoth)
+    }
+
+    pub(crate) const fn rows(self) -> bool {
+        matches!(self, Self::ByYSpan | Self::ByBoth)
+    }
+}
+
 /// One complete generic-facet layout and numeric-axis sharing policy.
 ///
 /// A facet is either a row, a column, a row-by-column grid, or one wrapped
@@ -33,6 +61,7 @@ pub struct FacetSpec {
     row_order: Option<Arc<FacetOrder>>,
     column_order: Option<Arc<FacetOrder>>,
     scales: FacetScales,
+    space: FacetSpace,
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +95,7 @@ impl FacetSpec {
             row_order: None,
             column_order: None,
             scales: FacetScales::Fixed,
+            space: FacetSpace::Equal,
         }
     }
 
@@ -144,6 +174,18 @@ impl FacetSpec {
             ));
         }
         Ok(Self::new(FacetLayout::Wrap { values, columns }))
+    }
+
+    /// Set track sizing without changing which axes share a domain.
+    #[must_use]
+    pub const fn space(mut self, space: FacetSpace) -> Self {
+        self.space = space;
+        self
+    }
+
+    /// Current track sizing policy, initially [`FacetSpace::Equal`].
+    pub const fn get_space(&self) -> FacetSpace {
+        self.space
     }
 
     /// Configure whether facet panels share numeric axes.
