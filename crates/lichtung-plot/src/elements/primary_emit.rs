@@ -1137,7 +1137,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             });
         }
         self.emit_owned(GeometryKind::Text, |backend| match capture.as_deref() {
-            Some(slot) => backend.draw_element_text(placement, plan, slot),
+            Some(slot) => backend.draw_element_text(placement, plan, slot, None),
             None => backend.draw_planned_text(placement, plan),
         })
     }

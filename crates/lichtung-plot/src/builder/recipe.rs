@@ -716,7 +716,6 @@ impl Blueprint {
                         .validate_grid_labels(fill.get_source().selected_shape())?;
                 }
                 payload.text_layouts = text_layouts;
-                payload.panel_text_annotations = panel_text_annotations;
                 payload.heatmap_null_row_annotations = heatmap_null_row_annotations;
                 payload.waterfall_labels = waterfall_labels;
                 payload.color_label_format = color_label_format;
@@ -744,7 +743,12 @@ impl Blueprint {
                     })?;
                 }
                 additional(description, resolver)?;
-                apply_v04(description, resolver)
+                apply_v04(description, resolver)?;
+                // Earlier recipes kept notes outside the attachment slot namespace.
+                for note in panel_text_annotations {
+                    description.push_panel_annotation(note);
+                }
+                Ok(())
             },
         );
         Ok(Self {
@@ -1693,12 +1697,6 @@ impl PlotDescription {
             &payload.text_layouts,
             &crate::text::roles::TextRoles::default(),
         );
-        if !payload.panel_text_annotations.is_empty() {
-            fields.insert(
-                "panel_text_annotations",
-                payload.panel_text_annotations.encode(),
-            );
-        }
         if !payload.heatmap_null_row_annotations.is_empty() {
             fields.insert(
                 "heatmap_null_row_annotations",

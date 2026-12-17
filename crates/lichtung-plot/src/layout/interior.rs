@@ -774,7 +774,7 @@ pub(crate) struct SelectedAnnotationPlan {
         Option<std::sync::Arc<crate::orchestrator::elements_draw::AuthoredElementsSnapshot>>,
     pub(crate) panel_layer: Option<String>,
     pub(crate) panel_clip: crate::layout::PixelRect,
-    pub(crate) text: Vec<crate::render::backend::PlacedText>,
+    pub(crate) text: Vec<crate::orchestrator::elements_draw::panel_annotation::Command>,
     pub(crate) geometry: crate::render::geometry::GeometrySnapshot,
     pub(crate) explanation: Option<crate::numeric::values::ValueExplanation>,
 }
@@ -807,11 +807,7 @@ impl SelectedAnnotationPlan {
             crate::render::backend::with_layer(backend, layer, |backend| {
                 crate::render::backend::with_clip(backend, self.panel_clip, |backend| {
                     for (index, text) in self.text.iter().enumerate() {
-                        backend.draw_layout_text(
-                            LayoutTextSlot::PanelAnnotation(index),
-                            text.placement,
-                            &text.plan,
-                        )?;
+                        text.draw(index, backend)?;
                     }
                     Ok(())
                 })

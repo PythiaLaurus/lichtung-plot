@@ -1001,8 +1001,15 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
         capture: &crate::text::target::TextCapture,
+        annotation: Option<usize>,
     ) -> Result<(), Error> {
         let command = self.capture_text(placement, plan)?;
+        if let Some(index) = annotation {
+            self.record_layout_text(
+                LayoutTextSlot::PanelAnnotation(index),
+                SelectedText::Placed(command.clone()),
+            )?;
+        }
         capture
             .set(command)
             .map_err(|_| Error::Render("duplicate native text capture".into()))

@@ -208,8 +208,8 @@ impl PlotTextAnnotation {
         &self.text
     }
 
-    pub(crate) fn content_mut(&mut self) -> &mut crate::Text {
-        &mut self.text
+    pub(crate) fn into_parts(self) -> (crate::text::TextPosition, crate::Text) {
+        (self.position, self.text)
     }
 }
 

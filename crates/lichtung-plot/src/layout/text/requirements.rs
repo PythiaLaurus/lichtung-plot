@@ -1108,16 +1108,6 @@ fn push_deferred_plot_requirements(
     )?;
     let mut body_index = 0_u32;
 
-    for annotation in plot.panel_text_annotations() {
-        push_annotation(
-            requirements,
-            &body_address,
-            &mut body_index,
-            annotation.get_text(),
-            &theme.typography.annotations.panel_text,
-            prepared_stage.as_deref_mut(),
-        )?;
-    }
     if plot.has_facets() {
         crate::orchestrator::facet_text_census_labels(plot, plots, |label| {
             push_deferred_body(

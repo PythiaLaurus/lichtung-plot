@@ -850,7 +850,7 @@ fn measure_text_child(
     parent_scope: &FitScope,
     request: &TextRequestContext<'_, '_>,
 ) -> Result<ChildMeasureResult> {
-    let ElementKind::Text { text } = &text_child.element.kind else {
+    let ElementKind::Text { text, .. } = &text_child.element.kind else {
         return Err(Error::Render(
             "responsive text child lost its text declaration".into(),
         ));
@@ -1346,7 +1346,7 @@ fn prepare_responsive_panel(
                 ResponsiveChildKind::Static => true,
                 ResponsiveChildKind::Group(group) => group.panel.rigid_at_width,
                 ResponsiveChildKind::Text(text) => {
-                    let ElementKind::Text { text } = &text.element.kind else {
+                    let ElementKind::Text { text, .. } = &text.element.kind else {
                         return false;
                     };
                     text.appearance(&request.typography.axes.tick_label)

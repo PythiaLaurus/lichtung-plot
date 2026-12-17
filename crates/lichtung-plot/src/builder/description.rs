@@ -1557,7 +1557,6 @@ pub(crate) struct SharedPayload {
     pub(crate) point_layer_slots: Vec<usize>,
     pub(crate) bar_point_layers: Vec<BarPointLayer>,
     pub(crate) bar_point_layer_slots: Vec<usize>,
-    pub(super) panel_text_annotations: Vec<PlotTextAnnotation>,
     pub(crate) added_layers: Vec<AddedLayerEntry>,
     pub(crate) next_added_slot: usize,
     pub(crate) primary_present: bool,
@@ -1873,7 +1872,6 @@ impl PlotDescription {
                 point_layer_slots: Vec::new(),
                 bar_point_layers: Vec::new(),
                 bar_point_layer_slots: Vec::new(),
-                panel_text_annotations: Vec::new(),
                 added_layers: Vec::new(),
                 next_added_slot: 0,
                 primary_present: kind != PlotKind::Drawing,
@@ -2291,6 +2289,22 @@ impl PlotDescription {
             .layer_draw_order
             .push(crate::elements::LayerSlot::Added(slot));
         Ok(slot)
+    }
+
+    pub(crate) fn push_panel_annotation(&mut self, annotation: PlotTextAnnotation) {
+        let element = crate::elements::Element::panel_annotation(annotation);
+        let mut layer = crate::elements::AuthoredLayer::new(vec![element]);
+        // The selected annotation batch owns the panel or figure clip.
+        layer.clip = crate::coordinates::DataClip::Visible;
+        let payload = self.payload_mut();
+        let slot = payload.next_added_slot;
+        payload.next_added_slot = slot.saturating_add(1);
+        payload
+            .added_layers
+            .push(AddedLayerEntry::authored(slot, layer));
+        payload
+            .layer_draw_order
+            .push(crate::elements::LayerSlot::Added(slot));
     }
 
     pub(crate) fn push_point_layer(&mut self, layer: PointLayer) {

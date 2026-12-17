@@ -10054,8 +10054,10 @@ impl Backend for FreePanelBackend<'_> {
         placement: crate::render::backend::PlannedTextPlacement,
         plan: &crate::layout::ResolvedTextPlan,
         capture: &crate::text::target::TextCapture,
+        annotation: Option<usize>,
     ) -> Result<(), Error> {
-        self.inner.draw_element_text(placement, plan, capture)
+        self.inner
+            .draw_element_text(placement, plan, capture, annotation)
     }
 
     fn draw_planned_text(

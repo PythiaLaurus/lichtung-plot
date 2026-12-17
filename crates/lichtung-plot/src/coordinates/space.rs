@@ -663,6 +663,7 @@ pub(crate) type FixedGroupText = std::collections::HashMap<crate::data::Instance
 
 #[derive(Clone, Copy)]
 pub(crate) enum ComponentText<'a> {
+    Panel(&'a crate::decorations::panel_text::PlotTextAnnotationPlan),
     Leaf(&'a crate::layout::ResolvedTextPlan),
     Measure(&'a std::cell::RefCell<FixedGroupText>),
     Replay(&'a FixedGroupText),

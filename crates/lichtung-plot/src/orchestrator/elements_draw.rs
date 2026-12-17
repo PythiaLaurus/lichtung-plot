@@ -7,6 +7,7 @@
 //! arrowhead generation, and canonical vector emission for authored `Layer`
 //! and `Element` declarations (`01` / `03` / `03a` / `04` / `27bk` / `27cb`).
 
+pub(crate) mod panel_annotation;
 mod path_text;
 mod placement;
 pub(crate) use placement::{
@@ -112,6 +113,7 @@ impl AuthoredElementsSnapshot {
         reason = "collects projection, figure frame, theme, text shaper, picking context, and geometry tracker"
     )]
     pub(crate) fn measure(
+        notes: &mut panel_annotation::Batch,
         source: &PlotDescription,
         host_context: Option<&crate::spec::PlotMeasureContext<'_, '_>>,
         projection: &Projection,
@@ -130,15 +132,34 @@ impl AuthoredElementsSnapshot {
         host_categories: [Option<&crate::coordinates::space::HostCategoryMap>; 2],
         host_temporal: [Option<&crate::coordinates::time::PreparedTemporalAxis>; 2],
         geometry: &mut GeometrySnapshot,
-    ) -> Result<Option<Self>> {
+    ) -> std::result::Result<Option<Self>, fit::PlanError> {
         let added = source.added_layers_spec();
+        // A marginal plot owns a single note on its joint chart. The linked
+        // strips have separate projections for their own authored layers.
+        let marginal =
+            source.kind() == crate::plots::PlotKind::Marginal && source.has_panel_annotations();
+        let joint = marginal
+            && pick_ref.is_some_and(|ctx| {
+                matches!(
+                    ctx.active_panel.steps().last(),
+                    Some(crate::layout::PanelStep::Marginal(
+                        crate::layout::MarginalRegion::Joint
+                    ))
+                )
+            });
         if let (Some(op), Some(ctx)) = (operation, pick_ref) {
             if let Ok(mut guard) = op.drawn_collector.lock() {
                 guard.reset_panel_authored(ctx.active_panel);
+                if joint {
+                    guard.reset_panel_authored(ctx.declaring_panel);
+                }
             }
             if let Some(pick_arc) = &op.pick_collector {
                 if let Ok(mut guard) = pick_arc.lock() {
                     guard.reset_panel_authored(ctx.active_panel);
+                    if joint {
+                        guard.reset_panel_authored(ctx.declaring_panel);
+                    }
                 }
             }
         }
@@ -380,6 +401,23 @@ impl AuthoredElementsSnapshot {
                 entry.slot,
                 layer,
             );
+            let annotation = layer.panel_annotation();
+            let pick_ref = if marginal && annotation.is_some() {
+                if !joint {
+                    continue;
+                }
+                pick_ref.map(|ctx| ElementScope {
+                    active_panel: ctx.declaring_panel,
+                    ..ctx
+                })
+            } else {
+                pick_ref
+            };
+            let placed = if let Some(element) = annotation {
+                notes.select(entry.slot, layer.visible, element, request, scope)?
+            } else {
+                None
+            };
             if !layer.visible {
                 if let (Some(op), Some(context)) = (operation, pick_ref) {
                     let entries = text::hidden_layer(
@@ -409,6 +447,10 @@ impl AuthoredElementsSnapshot {
                 });
             }
             let mut layer_frame = frame;
+            if let Some(placed) = placed {
+                layer_frame.component_text =
+                    Some(crate::coordinates::space::ComponentText::Panel(placed));
+            }
             let fitted = fit_layer_viewport(source, layer, &mut layer_frame)?.map(|(tf, clip)| {
                 target_ops.push(DrawOp::BeginRectClip(clip));
                 let mut fitted = layer.clone();
@@ -454,7 +496,9 @@ impl AuthoredElementsSnapshot {
                 target_ops.push(DrawOp::EndGroup);
             }
             emit_res?;
-            if !layer_ops.is_empty() {
+            if annotation.is_some() {
+                notes.record(entry.slot, layer_ops);
+            } else if !layer_ops.is_empty() {
                 target_items.push(MeasuredAddedOp::Authored(layer_ops));
             }
         }
@@ -1058,7 +1102,7 @@ pub(crate) fn element_is_standalone_local(el: &Element) -> Result<bool> {
     let mut node = el;
     loop {
         crate::operation::check()?;
-        if !element_local_fields_valid(node) {
+        if node.get_at().is_some() || !element_local_fields_valid(node) {
             return Ok(false);
         }
         match &node.kind {
@@ -1154,6 +1198,9 @@ impl StandaloneDomain {
     pub(crate) fn declaration(snapshot: &crate::elements::ElementSnapshot) -> Result<Self> {
         use crate::elements::{ElementSnapshot, LayerDeclaration};
         let needs_panel = match snapshot {
+            ElementSnapshot::Element(el) if el.get_at().is_some() => {
+                return Ok(panel_annotation::domain(el))
+            }
             ElementSnapshot::Element(el) if el.closed_env.is_some() => true,
             ElementSnapshot::Element(el) => {
                 if el.has_custom_callback() || element_uses_data_space(el, None) {
@@ -1180,6 +1227,9 @@ impl StandaloneDomain {
     pub(crate) fn authored(layer: &AuthoredLayer) -> Result<Self> {
         if !layer.visible {
             return Ok(Self::Local);
+        }
+        if let Some(element) = layer.panel_annotation() {
+            return Ok(panel_annotation::domain(element));
         }
         if layer.from_read_element {
             return Ok(Self::Provider);
@@ -1566,7 +1616,10 @@ fn has_text_template_or_custom(layer: &AuthoredLayer) -> bool {
     let mut stack: Vec<&Element> = layer.elements.iter().collect();
     while let Some(el) = stack.pop() {
         match &el.kind {
-            ElementKind::Text { text } if is_text_template(text) => return true,
+            ElementKind::Text {
+                text,
+                position: None,
+            } if is_text_template(text) => return true,
             ElementKind::Custom { .. } => return true,
             ElementKind::Group { children } => stack.extend(children),
             _ => {}
@@ -1580,6 +1633,8 @@ pub(crate) fn apply_text_record_to_element(
     rec: &crate::elements::model::LocalEditRecord,
     default_theme: Option<&ResolvedTheme>,
 ) {
+    let default_role = default_theme.map(|theme| el.text_role(theme));
+    let panel = el.get_at().is_some();
     if let Some(text) = el.kind.declared_text_mut() {
         if let Some(t) = &rec.text {
             let _ = text.replace_from(t.clone());
@@ -1595,13 +1650,17 @@ pub(crate) fn apply_text_record_to_element(
             || rec.line_height.is_some()
         {
             let fallback;
-            let base = if let Some(existing) = text.get_style() {
-                Some(existing)
-            } else if let Some(theme) = default_theme {
-                Some(&theme.typography.axes.tick_label)
+            let base = if let Some(style) = text.get_style().or(default_role) {
+                Some(style)
             } else {
                 fallback = crate::Theme::publication().resolve().ok();
-                fallback.as_ref().map(|t| &t.typography.axes.tick_label)
+                fallback.as_ref().map(|theme| {
+                    if panel {
+                        &theme.typography.annotations.panel_text
+                    } else {
+                        &theme.typography.axes.tick_label
+                    }
+                })
             };
             if let Some(base) = base {
                 text.edit_style(crate::elements::primary_emit::apply_text_theme_override(
@@ -1823,7 +1882,7 @@ impl AuthoredTextCensus<'_, '_> {
             let edited = template
                 .and_then(|(el, _)| text::edited_row(self.members, el, layer, idx, self.theme));
             if let Some(el) = &edited {
-                let ElementKind::Text { text } = &el.kind else {
+                let ElementKind::Text { text, .. } = &el.kind else {
                     unreachable!()
                 };
                 if el.visible != Some(false) && !text.appearance(role).hidden() {
@@ -2190,7 +2249,17 @@ fn collect_leaf_text_requirements(
                 census.push_element(text)?;
             }
         }
-        ElementKind::Text { text } => {
+        ElementKind::Text { text, position } => {
+            if position.is_some() {
+                return crate::layout::text::push_annotation(
+                    census.requirements,
+                    census.body_address,
+                    census.body_index,
+                    text,
+                    el.text_role(census.theme),
+                    census.prepared_stage.as_deref_mut(),
+                );
+            }
             let role = &census.theme.typography.axes.tick_label;
             let appearance = text.appearance(role);
             if appearance.hidden() {
@@ -2325,8 +2394,8 @@ fn collect_leaf_text_requirements(
 }
 
 #[derive(Clone, Copy)]
-enum StandaloneViewport {
-    BorrowedPanel(PixelRect),
+enum StandaloneViewport<'a> {
+    BorrowedPanel(&'a crate::elements::drawn::CapturedPanelProjection),
     Explicit(crate::layout::Rect),
     TightInk,
 }
@@ -2722,7 +2791,7 @@ fn prepare_standalone_authored_projected_layer(
         &frame,
         panel_clip,
         resolved_theme,
-        StandaloneViewport::BorrowedPanel(panel_clip),
+        StandaloneViewport::BorrowedPanel(captured),
         installation,
         picks,
     )
@@ -2763,14 +2832,14 @@ fn prepare_standalone_authored_layer(
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
     resolved_theme: &ResolvedTheme,
-    viewport: StandaloneViewport,
+    viewport: StandaloneViewport<'_>,
     installation: Option<placement::Installation<'_>>,
     picks: Option<&mut crate::elements::picking::PickCollector>,
 ) -> Result<StandaloneOutput> {
     use crate::composition::FixedSource;
     match viewport {
-        StandaloneViewport::BorrowedPanel(clip) => {
-            if (clip.x1 - clip.x0) <= 0.0 || (clip.y1 - clip.y0) <= 0.0 {
+        StandaloneViewport::BorrowedPanel(_) => {
+            if panel_clip.width() <= 0.0 || panel_clip.height() <= 0.0 {
                 return Ok(StandaloneOutput::Empty);
             }
         }
@@ -2859,6 +2928,23 @@ fn prepare_standalone_authored_layer(
             let size = assigned.exact_size().unwrap_or(root_size);
             size.dimensions()?;
             let request = TextRequestContext::new(resolved_theme, &prepared.text);
+            let mut selected_frame = *frame;
+            let placed;
+            if let Some(element) = layer
+                .panel_annotation()
+                .filter(|e| e.visible != Some(false))
+            {
+                let StandaloneViewport::BorrowedPanel(provider) = viewport else {
+                    return Err(Error::Data(
+                        "panel annotation requires its actual coordinate frame".into(),
+                    ));
+                };
+                placed = panel_annotation::projected(element, &request, frame, provider, &scope)
+                    .map_err(fit::PlanError::into_error)?;
+                selected_frame.component_text =
+                    Some(crate::coordinates::space::ComponentText::Panel(&placed));
+            }
+            let frame = &selected_frame;
             let mut ops = Vec::new();
             if let Some((host, owner)) = &installed {
                 if let Some((opacity, blend, isolation)) = group {
@@ -2919,7 +3005,7 @@ fn prepare_standalone_authored_layer(
             size.dimensions()?;
             let sealed_fonts = prepared.validate_and_retain_fonts(&ops)?;
             let (bounds, local_origin) = match viewport {
-                StandaloneViewport::BorrowedPanel(clip) => {
+                StandaloneViewport::BorrowedPanel(_) => {
                     if measure_op_bounds(&ops, &[], frame.figure_height, sealed_fonts.as_deref())?
                         .is_none()
                     {
@@ -2927,7 +3013,7 @@ fn prepare_standalone_authored_layer(
                     }
                     (
                         OpBounds::viewport(crate::layout::Rect::from_panel(
-                            clip,
+                            panel_clip,
                             frame.figure_height,
                         )?),
                         (0., 0.),
@@ -3002,6 +3088,10 @@ fn replay_added_ops(items: &[MeasuredAddedOp], backend: &mut dyn Backend) -> Res
 }
 
 pub(crate) fn replay_draw_ops(ops: &[DrawOp], backend: &mut dyn Backend) -> Result<()> {
+    replay(ops, backend, None)
+}
+
+fn replay(ops: &[DrawOp], backend: &mut dyn Backend, annotation: Option<usize>) -> Result<()> {
     for op in ops {
         match op {
             DrawOp::BeginRectClip(rect) => backend.begin_clip(*rect)?,
@@ -3024,7 +3114,12 @@ pub(crate) fn replay_draw_ops(ops: &[DrawOp], backend: &mut dyn Backend) -> Resu
                 capture,
             } => {
                 if let Some(capture) = capture {
-                    backend.draw_element_text(placed.placement, &placed.plan, capture)?;
+                    backend.draw_element_text(
+                        placed.placement,
+                        &placed.plan,
+                        capture,
+                        annotation,
+                    )?;
                 } else if let Some(source_fonts) = fonts {
                     backend.draw_frozen_text(placed.placement, &placed.plan, source_fonts)?;
                 } else {
@@ -3357,7 +3452,7 @@ fn apply_authored_record(
 
 type LayerComposite = (f64, BlendMode, Isolation);
 
-fn apply_authored_layer_overrides(
+pub(crate) fn apply_authored_layer_overrides(
     layer: &AuthoredLayer,
     overrides: &std::collections::HashMap<
         crate::elements::model::OverrideKey,
@@ -5674,7 +5769,12 @@ fn emit_leaf_element(
                 }
             }
         }
-        ElementKind::Text { text } | ElementKind::PathText { text, .. } => {
+        ElementKind::Text {
+            position: Some(_), ..
+        } => {
+            text::emit_panel(frame, member_recorder.as_deref_mut(), ops)?;
+        }
+        ElementKind::Text { text, .. } | ElementKind::PathText { text, .. } => {
             text::emit(
                 el,
                 text,
@@ -8203,7 +8303,7 @@ pub(crate) fn validate_authored_projected_content(
                 crate::operation::checkpoint()?;
                 validate_authored_numeric_effect_axes(captured, selected, effect)?;
             }
-            if matches!(element.kind, ElementKind::Group { .. }) {
+            if matches!(element.kind, ElementKind::Group { .. }) || element.get_at().is_some() {
                 return Ok(());
             }
 
@@ -8710,7 +8810,17 @@ impl<'a, 'b> ExternalProjectionCollector<'a, 'b> {
         visit_element_auxiliary_transforms(element, eff_tf, |transform| {
             self.add_transform(transform)
         })?;
-        if element_has_projected_data(element, layer)? {
+        if element.get_at().is_some() {
+            let needed = crate::decorations::panel_text::data_axes(element);
+            for (side, used) in needed.into_iter().enumerate() {
+                if used {
+                    self.add_axis(side, &self.selected.axes[side].axis)?;
+                }
+            }
+            if needed == [true; 2] && self.captured.projection.0.has_custom_coordinates() {
+                self.insert(self.captured.projection.0.coordinates_transform_id())?;
+            }
+        } else if element_has_projected_data(element, layer)? {
             self.add_transform(eff_tf)?;
         }
         Ok(())
