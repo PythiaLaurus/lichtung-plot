@@ -25,7 +25,7 @@ from . import _native
 from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           Composite, Placement, compose as _compose,
                           _Slot, _Box, _Point, _AnchorInput)
-from .coordinates import AxisSide, DataClip, Transform2D
+from .coordinates import AxisSide, AxisWindow2D, DataClip, Transform2D
 from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
 from .elements import (
     DomainUseValue,
@@ -388,16 +388,23 @@ class Plot(_Handle):
         child: Plot,
         *,
         rect: LayoutRect | tuple[float, float, float, float],
+        connectors: bool = False,
+        source_window: AxisWindow2D | None = None,
     ) -> _P:
         """Place a snapshotted child Plot inside this plot's scientific plot area.
 
         A four-tuple is a fraction of this parent's final plotting area; use
-        ``LayoutRect.pixels(...)`` for fixed CSS pixels. The child configuration
-        and callback roots are captured at attach time. Returns this parent.
+        ``LayoutRect.pixels(...)`` for fixed CSS pixels. `source_window` marks a
+        typed parent-data region without changing the child window; `connectors`
+        joins its frame to the inset when coordinates correspond or a source
+        window is supplied. The child configuration and callback roots are
+        captured at attach time. Returns this parent.
         """
         if not isinstance(child, Plot):
             raise TypeError("inset() expects a Plot instance")
-        self._owner.inset(child._owner, rect=rect)
+        self._owner.inset(
+            child._owner, rect=rect, connectors=connectors, source_window=source_window,
+        )
         return self
 
     @overload
