@@ -349,8 +349,8 @@ impl PreparedFacetTopology {
 impl OwnedFacetPlan {
     pub(crate) fn plots(
         &self,
-    ) -> impl Iterator<Item = &crate::decorations::plan::MeasuredPlotPlan> {
-        self.children.iter().map(|child| child.plot.as_ref())
+    ) -> impl Iterator<Item = &std::sync::Arc<crate::decorations::plan::MeasuredPlotPlan>> {
+        self.children.iter().map(|child| &child.plot)
     }
 
     pub(crate) fn report_grid(

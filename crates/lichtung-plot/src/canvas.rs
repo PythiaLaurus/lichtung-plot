@@ -731,6 +731,16 @@ impl Drop for OwnedCanvasPlan {
 }
 
 impl OwnedCanvasPlan {
+    // Borrowing and frozen replay must see the same selected occurrences.
+    fn local_plots(
+        &self,
+    ) -> impl Iterator<Item = &Arc<crate::decorations::plan::MeasuredPlotPlan>> {
+        self.plots
+            .iter()
+            .map(|panel| &panel.plot)
+            .chain(self.facets.iter().flat_map(|mount| mount.grid.plots()))
+    }
+
     pub(crate) fn visit_plots(
         &self,
         visit: &mut dyn FnMut(
@@ -741,13 +751,8 @@ impl OwnedCanvasPlan {
         let mut pending = Vec::new();
         let mut current = self;
         loop {
-            for plot in &current.plots {
-                visit(current.level_id, plot.plot.as_ref())?;
-            }
-            for facet in &current.facets {
-                for plot in facet.grid.plots() {
-                    visit(current.level_id, plot)?;
-                }
+            for plot in current.local_plots() {
+                visit(current.level_id, plot)?;
             }
             for nested in current.nested.iter().rev().flatten() {
                 crate::layout::fit::reserve_growth(&mut pending, 1, "Canvas plot traversal")?;
@@ -7859,15 +7864,14 @@ impl Canvas {
                             child_owners,
                         } = local;
                         if track_plots {
-                            crate::layout::fit::reserve_growth(
-                                &mut measured_log,
-                                attempt.content.plots.len(),
-                                "Canvas measured plot rollback",
-                            )?;
-                            for panel in &attempt.content.plots {
-                                let slot = panel.plot.plot_id.slot;
-                                let previous =
-                                    measured_plots[slot].replace(Arc::clone(&panel.plot));
+                            for plot in attempt.content.local_plots() {
+                                crate::layout::fit::reserve_growth(
+                                    &mut measured_log,
+                                    1,
+                                    "Canvas measured plot rollback",
+                                )?;
+                                let slot = plot.plot_id.slot;
+                                let previous = measured_plots[slot].replace(Arc::clone(plot));
                                 measured_log.push((slot, previous));
                             }
                         }

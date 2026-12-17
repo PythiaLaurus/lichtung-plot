@@ -137,9 +137,13 @@ impl AxisSource {
                     .into(),
                 )
             })?;
-        let panel_path = supplier.scope.panel_path();
         source
-            .effective_secondary_axis_cow(declaration, *index, None, &panel_path)
+            .effective_secondary_axis_cow(
+                declaration,
+                *index,
+                supplier.scope.numeric_owner.original_facet.as_ref(),
+                &supplier.scope.local_panel_path(),
+            )
             .map(|axis| Some((*index, axis)))
     }
 
@@ -1143,10 +1147,15 @@ fn resolve_borrowed_step<'a>(
     }
 }
 
-enum ResolvedBorrowedPlot {
+enum ResolvedBorrowedPlot<'a> {
     Canvas {
         level: usize,
         index: usize,
+    },
+    Facet {
+        level: usize,
+        index: usize,
+        key: &'a crate::layout::FacetCell,
     },
     Inset {
         plot_id: crate::orchestrator::registration::PlotOccurrenceId,
@@ -1154,14 +1163,14 @@ enum ResolvedBorrowedPlot {
     },
 }
 
-fn resolve_borrowed_path<'src>(
+fn resolve_borrowed_path<'src, 'path>(
     nodes: &[super::CanvasNodeMeta<'src>],
     topologies: &[crate::orchestrator::root::PreparedCanvasTopology],
     insets: &crate::orchestrator::insets::PreparedInsets,
     start_level: usize,
-    steps: &[crate::layout::PanelStep],
+    steps: &'path [crate::layout::PanelStep],
     named_indices: &mut [Option<std::collections::HashMap<&'src str, usize>>],
-) -> Result<ResolvedBorrowedPlot> {
+) -> Result<ResolvedBorrowedPlot<'path>> {
     use crate::layout::PanelStep;
     let mut current = start_level;
     let mut step_idx = 0usize;
@@ -1185,6 +1194,20 @@ fn resolve_borrowed_path<'src>(
             });
         }
         let next = &steps[step_idx + 1];
+        // A mounted row partition is a leaf. A mounted Faceted series,
+        // on the other hand, is a child Canvas with its own keyed slots.
+        if let Some(CanvasAnchor::Facets(_)) = &topologies[current].slots[index] {
+            if let [PanelStep::Facet(key)] = &steps[step_idx + 1..] {
+                return Ok(ResolvedBorrowedPlot::Facet {
+                    level: current,
+                    index,
+                    key,
+                });
+            }
+            return Err(Error::Data(
+                "a row-faceted Plot requires one terminal facet key".into(),
+            ));
+        }
         if matches!(next, PanelStep::Inset(_)) {
             let parent_id = match topologies[current]
                 .slots
@@ -1249,48 +1272,68 @@ fn resolve_borrowed_path<'src>(
     Err(Error::Data("requires a non-empty Canvas panel path".into()))
 }
 
-fn validate_resolved_borrowed_source(
-    nodes: &[super::CanvasNodeMeta<'_>],
-    plots: &[PlotRegistration<'_>],
-    topologies: &[crate::orchestrator::root::PreparedCanvasTopology],
-    resolved: ResolvedBorrowedPlot,
-    reference: &AxisRef,
-    minor_label: Option<&str>,
-    fail: &impl Fn(&str) -> Error,
-) -> Result<(usize, usize, Option<usize>, Option<usize>)> {
-    match resolved {
-        ResolvedBorrowedPlot::Canvas {
-            level: source_level,
-            index: source_index,
-        } => {
-            let (slot, side) = nodes[source_level].canvas.validate_borrowed_panel_axis(
-                plots,
-                &topologies[source_level].slots,
-                source_index,
-                reference,
-                minor_label,
-                fail,
-            )?;
-            Ok((slot, side, Some(source_level), None))
+impl ResolvedBorrowedPlot<'_> {
+    // Only direct sibling plots are available in the early local pass.
+    fn defer(self, level: usize, insets: &mut crate::orchestrator::insets::PreparedInsets) -> bool {
+        match self {
+            Self::Canvas { level: source, .. } => source != level,
+            Self::Facet { .. } => true,
+            Self::Inset { root_level, .. } => {
+                insets.require_inset_root(root_level);
+                true
+            }
         }
-        ResolvedBorrowedPlot::Inset {
-            plot_id,
-            root_level,
-        } => {
-            let source_slot = plot_id.slot;
-            let registered = plots
-                .get(source_slot)
-                .filter(|plot| plot.scope.id == plot_id)
-                .ok_or_else(|| fail("target Plot has no prepared registration"))?;
-            let side = crate::layout::panel::validate_borrowed_axis_source(
-                registered.source,
-                registered,
-                reference,
-                minor_label,
-                fail,
-            )?;
-            Ok((source_slot, side, None, Some(root_level)))
-        }
+    }
+
+    fn validate(
+        &self,
+        plots: &[PlotRegistration<'_>],
+        topologies: &[crate::orchestrator::root::PreparedCanvasTopology],
+        reference: &AxisRef,
+        minor_label: Option<&str>,
+        fail: &impl Fn(&str) -> Error,
+    ) -> Result<BorrowedAxisTarget> {
+        let lookup = |id: &crate::orchestrator::registration::PlotOccurrenceId| {
+            plots
+                .get(id.slot)
+                .filter(|plot| plot.scope.id == *id)
+                .ok_or_else(|| fail("target Plot has no prepared registration"))
+        };
+        let registered = match *self {
+            Self::Canvas { level, index } => match &topologies[level].slots[index] {
+                Some(CanvasAnchor::Plot(id)) => lookup(id)?,
+                Some(CanvasAnchor::Facets(_)) => {
+                    return Err(fail("a row-faceted Plot requires a specific facet key"))
+                }
+                _ => return Err(fail("target panel must be a placed Plot")),
+            },
+            Self::Facet { level, index, key } => {
+                let topology = super::row_facets::topology(topologies[level].slots[index].as_ref())
+                    .ok_or_else(|| fail("missing row-faceted Plot registration"))?;
+                let mut found = None;
+                for (_, id) in &topology.producers {
+                    crate::operation::check()?;
+                    let plot = lookup(id)?;
+                    if plot.scope.numeric_owner.original_facet.as_ref() == Some(key) {
+                        found = Some(plot);
+                        break;
+                    }
+                }
+                found.ok_or_else(|| fail("no occupied facet panel for this original key"))?
+            }
+            Self::Inset { ref plot_id, .. } => lookup(plot_id)?,
+        };
+        let side = crate::layout::panel::validate_borrowed_axis_source(
+            registered.source,
+            registered,
+            reference,
+            minor_label,
+            fail,
+        )?;
+        Ok(BorrowedAxisTarget {
+            source_slot: registered.scope.id.slot,
+            side,
+        })
     }
 }
 
@@ -1311,35 +1354,6 @@ fn request_borrowed_secondary(
 }
 
 impl Canvas {
-    fn validate_borrowed_panel_axis(
-        &self,
-        plots: &[PlotRegistration<'_>],
-        slots: &[Option<CanvasAnchor>],
-        source_index: usize,
-        reference: &AxisRef,
-        minor_label: Option<&str>,
-        fail: impl Fn(&str) -> Error,
-    ) -> Result<(usize, usize)> {
-        let Some(plot) = self.placements.plot(source_index) else {
-            return Err(fail("target panel must be a placed Plot"));
-        };
-        let source_slot = match &slots[source_index] {
-            Some(CanvasAnchor::Plot(id)) => id.slot,
-            _ => return Err(fail("target Plot has no prepared registration")),
-        };
-        let registered = plots
-            .get(source_slot)
-            .ok_or_else(|| fail("target Plot has no prepared registration"))?;
-        let side = crate::layout::panel::validate_borrowed_axis_source(
-            plot,
-            registered,
-            reference,
-            minor_label,
-            &fail,
-        )?;
-        Ok((source_slot, side))
-    }
-
     pub(super) fn resolve_borrowed_references(
         &self,
         plots: &mut [PlotRegistration<'_>],
@@ -1629,22 +1643,14 @@ fn resolve_ruler<'src>(
             Error::Data(diagnostic) => Error::Data(diagnostic.with_prefix(&prefix())),
             other => other,
         })?;
-    let (source_slot, side, source_level, inset_root) = validate_resolved_borrowed_source(
-        nodes,
+    let target = resolved.validate(
         plots,
         topologies,
-        resolved,
         &reference.axis,
         axis.minor_only.then_some("Ticks::minor"),
         &fail,
     )?;
-    if let Some(root_level) = inset_root {
-        insets.require_inset_root(root_level);
-    }
-    if inset_root.is_some() || source_level.is_some_and(|source_level| source_level != level) {
-        topologies[level].cross_level_borrows = true;
-    }
-    let target = BorrowedAxisTarget { source_slot, side };
+    topologies[level].cross_level_borrows |= resolved.defer(level, insets);
     capture_ruler(plots, axis, target)?;
     Ok(target)
 }
@@ -1822,10 +1828,6 @@ fn resolve_level_borrowed_axes<'src>(
 
 /// Resolve and validate every Plot-attached [`crate::coordinates::GridLines`]
 /// component at one Canvas level against the full prepared nested topology.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one gridline preparation preserves declaration order, self-borrow and shared inset resolution"
-)]
 fn resolve_level_plot_grid_lines<'src>(
     nodes: &[super::CanvasNodeMeta<'src>],
     level: usize,
@@ -1893,11 +1895,9 @@ fn resolve_level_plot_grid_lines<'src>(
                         other => other,
                     })?
             };
-            let (source_slot, side, source_level, inset_root) = validate_resolved_borrowed_source(
-                nodes,
+            let BorrowedAxisTarget { source_slot, side } = path_resolved.validate(
                 plots,
                 topologies,
-                path_resolved,
                 &reference.axis,
                 grid.is_minor().then_some("GridLines::minor"),
                 &fail,
@@ -1910,14 +1910,7 @@ fn resolve_level_plot_grid_lines<'src>(
                     plots[source_slot].policy.borrowed_axes[side] = true;
                 }
             }
-            if let Some(root_level) = inset_root {
-                insets.require_inset_root(root_level);
-            }
-            if inset_root.is_some()
-                || source_level.is_some_and(|source_level| source_level != level)
-            {
-                cross_level = true;
-            }
+            cross_level |= path_resolved.defer(level, insets);
             if source_slot == dest_slot && !secondary {
                 resolved.push(PreparedGridLineSource::SelfAxis { side });
             } else {
