@@ -98,19 +98,6 @@ impl Paint {
         )
     }
 
-    fn visible(&self) -> bool {
-        match self {
-            Self::Solid(c) => c.get_alpha() > 0.,
-            Self::Linear { stops, .. } | Self::Radial { stops, .. } => {
-                stops.iter().any(|s| s.color().get_alpha() > 0.)
-            }
-            Self::Hatch {
-                color, background, ..
-            } => color.get_alpha() > 0. || background.is_some_and(|c| c.get_alpha() > 0.),
-            Self::Tile { .. } => true,
-        }
-    }
-
     // Map gradient coordinates through their own matrix first, then
     // through the tight unstroked box. Keep the radial circle and focal
     // point in the original (possibly skewed) frame.

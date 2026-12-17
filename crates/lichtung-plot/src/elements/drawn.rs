@@ -19,7 +19,7 @@ use crate::elements::{
     ElementRef, ElementRole, ElementSelection, ElementSide, LayerSlot, MemberKey, Path2D,
 };
 use crate::font::canonical::FrozenFontRegistry;
-use crate::layout::{PanelPath, PixelRect, Projection, Rect};
+use crate::layout::{InkExtent, PanelPath, PixelRect, Projection, Rect};
 use crate::orchestrator::elements_draw::DrawOp;
 use crate::render::backend::Backend;
 use crate::render::ink::geometry::ClipPath;
@@ -165,6 +165,7 @@ pub struct DrawnElement {
     width: f64,
     height: f64,
     is_empty: bool,
+    tight: bool,
     pub(crate) ops: Arc<[DrawOp]>,
     pub(crate) source_root_height: f64,
     cached_output: Arc<OnceLock<Output>>,
@@ -207,6 +208,7 @@ impl DrawnElement {
             width: 0.0,
             height: 0.0,
             is_empty: true,
+            tight: true,
             ops: Arc::from([]),
             source_root_height,
             cached_output: Arc::new(OnceLock::new()),
@@ -269,6 +271,7 @@ impl DrawnElement {
             width: bounds.width(),
             height: bounds.height(),
             is_empty: false,
+            tight: false,
             ops: ops.into(),
             source_root_height,
             cached_output: Arc::new(OnceLock::new()),
@@ -400,16 +403,18 @@ impl DrawnElement {
     /// whose viewport `(0, 0, width, height)` tightly frames its clipped source ink.
     /// Returns `Ok(None)` when [`Self::is_empty`] is `true`.
     pub(crate) fn to_output(&self) -> Result<Option<Output>> {
-        if self.is_empty {
+        let Some(rect) = self.ink_bounds() else {
             return Ok(None);
-        }
+        };
         if let Some(existing) = self.cached_output.get() {
             return Ok(Some(existing.clone()));
         }
         let out = render_ops_in_view(
-            &self.ops,
-            self.origin_css,
-            (self.width, self.height),
+            Arc::clone(&self.ops),
+            OpBounds {
+                rect,
+                tight: self.tight,
+            },
             self.source_root_height,
             None,
             self.view.as_ref().map(|v| v.view),
@@ -419,31 +424,97 @@ impl DrawnElement {
     }
 }
 
-/// Replay captured `DrawOp`s inside a transparent canonical SVG [`Output`] of size
-/// `(width, height)`, shifting source top-down CSS `origin` to `(0, 0)`.
-///
-/// Wrapping the body in a single `<g transform="translate(-ox -oy)">` preserves
-/// every clip path (including holes), `userSpaceOnUse` gradient/pattern, blend
-/// mode, group isolation, inline image, and text placement verbatim.
+/// A replay viewport can enclose ink without proving its extrema (for
+/// example a text metric box, a pattern, or an explicit local viewport).
+#[derive(Clone, Copy)]
+pub(crate) struct OpBounds {
+    pub(crate) rect: Rect,
+    tight: bool,
+}
+
+impl OpBounds {
+    pub(crate) fn viewport(rect: Rect) -> Self {
+        Self { rect, tight: false }
+    }
+}
+
+/// The same frozen operands as replay, without retaining a DrawnElement
+/// (which would create a cycle through its cached Output).
+pub(crate) struct FragmentInk {
+    ops: Arc<[DrawOp]>,
+    bounds: OpBounds,
+    source_root_height: f64,
+    view: Option<crate::composition::NativeViewport>,
+}
+
+impl FragmentInk {
+    pub(crate) fn exact_ink(&self, clip: Rect, viewport: Rect) -> Result<InkExtent> {
+        if self.bounds.tight && clip.contains(viewport) {
+            return Ok(InkExtent::Bounds(viewport));
+        }
+        // A new crop can cut through a hole or between marks. Undo the
+        // fragment translation and any original fit before clipping paths.
+        let (ox, oy) = (self.bounds.rect.left(), self.bounds.rect.top());
+        let page = Rect::new(
+            clip.left() + ox,
+            clip.top() + oy,
+            clip.width(),
+            clip.height(),
+        )?;
+        let local = if let Some(view) = self.view {
+            let Some(local) = view.local_clip(page)? else {
+                return Ok(InkExtent::Empty);
+            };
+            local
+        } else {
+            page
+        };
+        let Some(ink) = clipped_ink_bounds_inner(
+            &self.ops,
+            &[local],
+            self.source_root_height,
+            None,
+            InkPurpose::Continuous,
+        )?
+        else {
+            return Ok(InkExtent::Empty);
+        };
+        if !ink.tight {
+            return Ok(InkExtent::Unknown);
+        }
+        let rect = match self.view {
+            Some(view) => view.page(ink.rect)?,
+            None => ink.rect,
+        };
+        Ok(InkExtent::Bounds(Rect::new(
+            rect.left() - ox,
+            rect.top() - oy,
+            rect.width(),
+            rect.height(),
+        )?)
+        .clipped(clip))
+    }
+}
+
+/// Replay captured operations in a transparent viewport, shifting its
+/// top-down CSS origin to (0, 0).
 pub(crate) fn render_ops_to_output(
-    ops: &[DrawOp],
-    origin_css: (f64, f64),
-    size: (f64, f64),
+    ops: Vec<DrawOp>,
+    bounds: OpBounds,
     source_root_height: f64,
     fonts: Option<&Arc<FrozenFontRegistry>>,
 ) -> Result<Output> {
-    render_ops_in_view(ops, origin_css, size, source_root_height, fonts, None)
+    render_ops_in_view(ops, bounds, source_root_height, fonts, None)
 }
 
 fn render_ops_in_view(
-    ops: &[DrawOp],
-    origin_css: (f64, f64),
-    size: (f64, f64),
+    ops: impl AsRef<[DrawOp]> + Into<Arc<[DrawOp]>>,
+    bounds: OpBounds,
     source_root_height: f64,
     fonts: Option<&Arc<FrozenFontRegistry>>,
     view: Option<crate::composition::NativeViewport>,
 ) -> Result<Output> {
-    let (w, h) = size;
+    let (w, h) = (bounds.rect.width(), bounds.rect.height());
     if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
         return Err(Error::Render(
             "frozen vector fragment dimensions must be finite and positive".into(),
@@ -451,7 +522,7 @@ fn render_ops_in_view(
     }
     let mut backend = SvgBackend::in_memory_with_frozen_fonts(w, h, fonts.cloned());
     Backend::begin(&mut backend, w, h)?;
-    let (ox, oy) = origin_css;
+    let (ox, oy) = (bounds.rect.left(), bounds.rect.top());
     let needs_shift = ox != 0.0 || oy != 0.0;
     if needs_shift {
         backend.begin_translate_group(-ox, -oy)?;
@@ -460,7 +531,8 @@ fn render_ops_in_view(
         backend.begin_native_view(view)?;
     }
     let y_shift = h - source_root_height;
-    for op in ops {
+    let mut vector_only = true;
+    for op in ops.as_ref() {
         match op {
             DrawOp::BeginRectClip(r) => {
                 // `SvgBackend::begin_clip` converts y-up `r` via `top = self.height - r.y1`.
@@ -481,13 +553,17 @@ fn render_ops_in_view(
             DrawOp::EndGroup => backend.end_composite_group()?,
             DrawOp::BeginPickOwner(_) | DrawOp::EndPickOwner => {}
             DrawOp::Path(vp) => backend.draw_vector_path(vp)?,
-            DrawOp::Image(img) => backend.draw_inline_image(img)?,
+            DrawOp::Image(img) => {
+                vector_only = false;
+                backend.draw_inline_image(img)?;
+            }
             DrawOp::Frozen(placed) => backend.draw_fixed_content(placed)?,
             DrawOp::Text {
                 placed,
                 fonts: op_fonts,
                 ..
             } => {
+                vector_only = false;
                 let shifted = placed.shifted(0.0, y_shift);
                 let source_fonts = op_fonts.as_ref().or(fonts).ok_or_else(|| {
                     Error::Render(
@@ -506,10 +582,21 @@ fn render_ops_in_view(
         backend.end_translate_group()?;
     }
     Backend::end(&mut backend)?;
-    let scene = crate::scene::RenderedScene::new(
+    let mut scene = crate::scene::RenderedScene::new(
         crate::layout::RootSize::new(w, h),
         backend.into_output(),
     )?;
+    // Text needs frozen glyph outlines rather than layout boxes, and
+    // inline image support depends on source alpha. Use scene replay for
+    // those instead of retaining layout analysis or duplicating image data.
+    if vector_only {
+        scene = scene.with_fragment_ink(FragmentInk {
+            ops: ops.into(),
+            bounds,
+            source_root_height,
+            view,
+        });
+    }
     Ok(Output::new(scene))
 }
 
@@ -2183,7 +2270,7 @@ impl<'a> DrawnView<'a> {
     ) -> Result<DrawnElement> {
         let fonts = self.fonts;
         let bounds = |clips: &[Rect]| {
-            compute_clipped_ink_bounds(
+            measure_op_bounds(
                 &ops,
                 clips,
                 entry.source_root_height,
@@ -2193,7 +2280,9 @@ impl<'a> DrawnView<'a> {
         let ink_bounds = if let Some(tree) = &entry.placed {
             let view = tree.view;
             match tree.visible(view.frame)? {
-                Some(clip) => bounds(&[clip])?.map(|r| view.page(r)).transpose()?,
+                Some(clip) => bounds(&[clip])?
+                    .map(|ink| view.page(ink.rect).map(|rect| OpBounds { rect, ..ink }))
+                    .transpose()?,
                 None => None,
             }
         } else {
@@ -2204,17 +2293,18 @@ impl<'a> DrawnView<'a> {
             slot,
             role,
             name,
-            ink_bounds,
+            ink_bounds.map(|ink| ink.rect),
             ops,
             entry.source_root_height,
             fonts,
         );
+        element.tight = ink_bounds.is_some_and(|ink| ink.tight);
         element.view.clone_from(&entry.placed);
         Ok(element)
     }
 }
 
-/// Compute exact top-down CSS ink bounds of `ops`, intersecting every painted
+/// Compute enclosing top-down CSS ink bounds of `ops`, intersecting every painted
 /// primitive against all active rect/path clip scopes (including `inherited_clips`).
 /// Returns `Ok(None)` when no visible ink survives clipping (known-empty).
 pub(crate) fn compute_clipped_ink_bounds(
@@ -2223,7 +2313,22 @@ pub(crate) fn compute_clipped_ink_bounds(
     source_root_height: f64,
     fonts: Option<&FrozenFontRegistry>,
 ) -> Result<Option<Rect>> {
-    clipped_ink_bounds_inner(ops, inherited_clips, source_root_height, fonts, true)
+    Ok(measure_op_bounds(ops, inherited_clips, source_root_height, fonts)?.map(|ink| ink.rect))
+}
+
+pub(crate) fn measure_op_bounds(
+    ops: &[DrawOp],
+    inherited_clips: &[Rect],
+    source_root_height: f64,
+    fonts: Option<&FrozenFontRegistry>,
+) -> Result<Option<OpBounds>> {
+    clipped_ink_bounds_inner(
+        ops,
+        inherited_clips,
+        source_root_height,
+        fonts,
+        InkPurpose::Measure,
+    )
 }
 
 #[expect(
@@ -2385,7 +2490,21 @@ pub(crate) fn compute_group_child_ink_bounds(
     inherited_clips: &[Rect],
     source_root_height: f64,
 ) -> Result<Option<Rect>> {
-    clipped_ink_bounds_inner(ops, inherited_clips, source_root_height, None, false)
+    Ok(clipped_ink_bounds_inner(
+        ops,
+        inherited_clips,
+        source_root_height,
+        None,
+        InkPurpose::Group,
+    )?
+    .map(|ink| ink.rect))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InkPurpose {
+    Group,
+    Measure,
+    Continuous,
 }
 
 #[expect(
@@ -2397,8 +2516,10 @@ fn clipped_ink_bounds_inner(
     inherited_clips: &[Rect],
     source_root_height: f64,
     fonts: Option<&FrozenFontRegistry>,
-    exact_text: bool,
-) -> Result<Option<Rect>> {
+    purpose: InkPurpose,
+) -> Result<Option<OpBounds>> {
+    let exact_text = purpose != InkPurpose::Group;
+    let mut tight = true;
     let mut paths = Vec::new();
     // Restore the exact path stack when either kind of clip closes.
     // The boolean flags genuine rectangular clips (as opposed to auxiliary path-clip bboxes).
@@ -2486,13 +2607,11 @@ fn clipped_ink_bounds_inner(
                 clip_stack.push((clip_op_rect(op, source_root_height), true, paths.len()));
             }
             DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                let path = ClipPath::new(svg_d, *fill_rule).ok();
-                let rect = path
-                    .as_ref()
-                    .and_then(|p| p.bounds().ok())
-                    .filter(|r| r.width() > 0. && r.height() > 0.);
-                clip_stack.push((rect, false, paths.len()));
-                paths.extend(path);
+                let path = ClipPath::new(svg_d, *fill_rule)?;
+                let rect = path.bounds()?;
+                let active = (rect.width() > 0. && rect.height() > 0.).then_some(rect);
+                clip_stack.push((active, false, paths.len()));
+                paths.push(path);
             }
             DrawOp::EndClip => {
                 if let Some((_, _, depth)) = clip_stack.pop() {
@@ -2500,10 +2619,7 @@ fn clipped_ink_bounds_inner(
                 }
             }
             DrawOp::Path(vp) => {
-                let visible = |paint: &CanonicalSvgPaint| match paint {
-                    CanonicalSvgPaint::Solid(c) => c.get_alpha() > 0.0,
-                    _ => true,
-                };
+                let visible = CanonicalSvgPaint::visible;
                 let has_fill = vp.fill.as_ref().is_some_and(visible);
                 let stroke_pad = vp.stroke.as_ref().and_then(|s| {
                     let vis = visible(&s.paint) || s.gap_paint.as_ref().is_some_and(visible);
@@ -2512,9 +2628,8 @@ fn clipped_ink_bounds_inner(
                 if !has_fill && stroke_pad.is_none() {
                     continue;
                 }
-                let Some(path) = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule) else {
-                    continue;
-                };
+                let path = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule)
+                    .ok_or_else(|| Error::Render("invalid frozen vector path".into()))?;
                 let Some(clip) = current_clip(&clip_stack) else {
                     continue;
                 };
@@ -2531,8 +2646,16 @@ fn clipped_ink_bounds_inner(
                     crate::render::ink::frozen_path(&path, has_fill, stroke, clip)
                 };
                 match resolved {
-                    Ok(crate::layout::InkExtent::Empty) => continue,
-                    Ok(crate::layout::InkExtent::Bounds(b)) => {
+                    Ok(InkExtent::Empty) => continue,
+                    Ok(InkExtent::Bounds(b)) => {
+                        // Geometry alone cannot prove support across a
+                        // gradient's zero interval or a pattern's holes.
+                        tight &= (!has_fill
+                            || vp
+                                .fill
+                                .as_ref()
+                                .is_some_and(CanonicalSvgPaint::covers_shape))
+                            && stroke.is_none_or(|s| s.paint.covers_shape());
                         include_box(
                             &mut acc,
                             b.left(),
@@ -2543,7 +2666,13 @@ fn clipped_ink_bounds_inner(
                         );
                         continue;
                     }
-                    _ => (),
+                    Err(Error::Cancelled) => return Err(Error::Cancelled),
+                    _ if purpose == InkPurpose::Continuous => {
+                        // A conservative stroke estimate cannot even prove
+                        // that a crop misses e.g. a miter tip.
+                        return Ok(clip.map(OpBounds::viewport));
+                    }
+                    _ => tight = false,
                 }
                 let Some((x0, y0, x1, y1)) = path.bounds() else {
                     continue;
@@ -2575,7 +2704,22 @@ fn clipped_ink_bounds_inner(
                 );
             }
             DrawOp::Frozen(placed) => {
-                let r = placed.frame;
+                let support = if purpose == InkPurpose::Continuous && paths.is_empty() {
+                    let Some(active) = current_clip(&clip_stack) else {
+                        continue;
+                    };
+                    placed.exact_ink(active.unwrap_or(placed.frame))?
+                } else {
+                    InkExtent::Unknown
+                };
+                let r = match support {
+                    InkExtent::Empty => continue,
+                    InkExtent::Bounds(rect) => rect,
+                    InkExtent::Unknown => {
+                        tight = false;
+                        placed.frame
+                    }
+                };
                 include_box(
                     &mut acc,
                     r.left(),
@@ -2586,6 +2730,7 @@ fn clipped_ink_bounds_inner(
                 );
             }
             DrawOp::Image(img) if img.width > 0.0 && img.height > 0.0 => {
+                tight = false;
                 if let Some(mat) = img.transform {
                     let corners = [
                         mat.apply((0.0, 0.0)),
@@ -2623,6 +2768,7 @@ fn clipped_ink_bounds_inner(
                 let Some(active) = current_clip(&clip_stack) else {
                     continue;
                 };
+                tight = false;
                 // A clip's enclosing box can include a hole, a curved cut, or a
                 // glyph counter. Apply exact clipped text ink to both plain text
                 // and path text whenever any path clip or path-text clip is active.
@@ -2746,7 +2892,10 @@ fn clipped_ink_bounds_inner(
     let w = x1 - x0;
     let h = y1 - y0;
     if w > 0.0 && h > 0.0 {
-        Ok(Rect::new(x0, y0, w, h).ok())
+        Ok(Some(OpBounds {
+            rect: Rect::new(x0, y0, w, h)?,
+            tight,
+        }))
     } else {
         Ok(None)
     }

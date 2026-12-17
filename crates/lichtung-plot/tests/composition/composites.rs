@@ -77,6 +77,59 @@ fn expansion_uses_actual_png_alpha_and_clipped_support() {
 }
 
 #[test]
+fn expansion_reclips_frozen_marks_instead_of_their_enclosing_box() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::LayerSlot;
+
+    let plot = Plot::scatter(
+        NumericValues::new("x", [0.25, 0.75]),
+        NumericValues::new("y", [0.5, 0.5]),
+    )
+    .x_limits(0., 1.)
+    .y_limits(0., 1.)
+    .size(400, 300)
+    .point_alpha(1.)?;
+    let marks = plot
+        .render()?
+        .drawn_element(&plot.element_ref(LayerSlot::Primary)?)?;
+    let base = image(40, 30, [255; 4]);
+    let result = base.compose_with_options(
+        [
+            Placement::at(&marks, (-20.25, -10.5))?.size(32., 8.),
+            // The centered crop sees only the gap between the two points.
+            Placement::boxed(&marks, (-60., -50., 2., 2.))?.fit(ObjectFit::None),
+        ],
+        ComposeOptions {
+            expand_canvas: true,
+        },
+    )?;
+    assert_eq!(result.base_origin_in_output(), (20.25, 10.5));
+    assert_eq!((result.width(), result.height()), (60.25, 40.5));
+    Ok(())
+}
+
+#[test]
+fn expansion_ignores_transparent_paint_and_viewport_margins() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{elements::Path2D, layout::Rect, Color, Element};
+
+    let patch = Element::group([
+        Element::image_asset(image(30, 20, [0; 4])).offset(10., 20.)?,
+        Element::path(Path2D::rect(18.25, 23.5, 8., 4.)?)
+            .fill_paint(Color::rgb(255, 0, 0))
+            .no_stroke(),
+    ])
+    .opacity(0.5)?
+    .viewport(Rect::new(10., 20., 30., 20.)?);
+    let result = image(40, 30, [255; 4]).compose_with_options(
+        [Placement::at(patch, (-20., -10.))?],
+        ComposeOptions {
+            expand_canvas: true,
+        },
+    )?;
+    assert_eq!(result.base_origin_in_output(), (11.75, 6.5));
+    Ok(())
+}
+
+#[test]
 fn actual_native_boundary_orders_insertions_without_inheriting_the_scientific_clip(
 ) -> lichtung_plot::Result<()> {
     let calls = Arc::new(AtomicUsize::new(0));

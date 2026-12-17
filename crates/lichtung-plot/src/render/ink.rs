@@ -1339,7 +1339,9 @@ impl<'a, 'input> Drawing<'a, 'input> {
         node.attributes().all(|attr| match attr.name() {
             "class" | "aria-label" | "data-missing-semantics" => self.native,
             "style" => {
-                (self.native && attr.value() == "vector-effect:none")
+                // Native isolated opacity groups keep source-over alpha;
+                // the separate opacity attribute controls their support.
+                (self.native && matches!(attr.value(), "vector-effect:none" | "isolation:isolate;"))
                     || (root && forced_image_size(node, attr.value()))
             }
             "id"

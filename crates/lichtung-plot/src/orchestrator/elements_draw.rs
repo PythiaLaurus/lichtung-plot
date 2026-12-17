@@ -26,6 +26,7 @@ use crate::builder::PlotDescription;
 use crate::coordinates::space::{secondary::SecondaryProjection, FrameContext};
 use crate::coordinates::{Affine2D, AxisRef, DataClip, SecondaryAxisKind, Transform2D};
 use crate::data::{AxisValues, RawKey};
+use crate::elements::drawn::{measure_op_bounds, OpBounds};
 use crate::elements::ops::{authored_declarations, authored_row_group_key, path_text as label_ops};
 use crate::elements::path::{ArcEnd, Path2D};
 use crate::elements::scene::{
@@ -829,9 +830,8 @@ impl AuthoredElementsSnapshot {
             return Ok(FixedSource::Empty);
         }
         let output = crate::elements::drawn::render_ops_to_output(
-            &ops,
-            (0.0, 0.0),
-            size,
+            ops,
+            OpBounds::viewport(crate::layout::Rect::new(0., 0., size.0, size.1)?),
             size.1,
             sealed_fonts.as_ref(),
         )?;
@@ -2870,40 +2870,29 @@ fn prepare_standalone_authored_layer(
         |prepared, size, ops, _final_stage| {
             size.dimensions()?;
             let sealed_fonts = prepared.validate_and_retain_fonts(&ops)?;
-            let (origin_css, out_size, local_origin) = match viewport {
+            let (bounds, local_origin) = match viewport {
                 StandaloneViewport::BorrowedPanel(clip) => {
-                    if crate::elements::drawn::compute_clipped_ink_bounds(
-                        &ops,
-                        &[],
-                        frame.figure_height,
-                        sealed_fonts.as_deref(),
-                    )?
-                    .is_none()
+                    if measure_op_bounds(&ops, &[], frame.figure_height, sealed_fonts.as_deref())?
+                        .is_none()
                     {
                         return Ok(StandaloneOutput::Empty);
                     }
                     (
-                        (clip.x0, frame.figure_height - clip.y1),
-                        (clip.x1 - clip.x0, clip.y1 - clip.y0),
-                        (0.0, 0.0),
+                        OpBounds::viewport(crate::layout::Rect::from_panel(
+                            clip,
+                            frame.figure_height,
+                        )?),
+                        (0., 0.),
                     )
                 }
-                StandaloneViewport::Explicit(vp) => {
-                    let origin = (vp.left(), vp.top());
-                    (origin, (vp.width(), vp.height()), origin)
-                }
+                StandaloneViewport::Explicit(vp) => (OpBounds::viewport(vp), (vp.left(), vp.top())),
                 StandaloneViewport::TightInk => {
-                    let Some(bounds) = crate::elements::drawn::compute_clipped_ink_bounds(
-                        &ops,
-                        &[],
-                        frame.figure_height,
-                        sealed_fonts.as_deref(),
-                    )?
+                    let Some(bounds) =
+                        measure_op_bounds(&ops, &[], frame.figure_height, sealed_fonts.as_deref())?
                     else {
                         return Ok(StandaloneOutput::Empty);
                     };
-                    let origin = (bounds.left(), bounds.top());
-                    (origin, (bounds.width(), bounds.height()), origin)
+                    (bounds, (bounds.rect.left(), bounds.rect.top()))
                 }
             };
             if let Some(capture) = capture.as_mut() {
@@ -2917,21 +2906,18 @@ fn prepare_standalone_authored_layer(
                             .map(crate::font::canonical::SealedTextVerifier::new)
                     })
                     .transpose()?;
-                let local =
-                    crate::layout::Rect::new(origin_css.0, origin_css.1, out_size.0, out_size.1)?;
                 return capture.complete(
                     &prepared.operation,
                     verifier.as_ref(),
-                    local,
+                    bounds.rect,
                     local_origin,
                     frame.figure_height,
                     |backend| replay_draw_ops(&ops, backend),
                 );
             }
             let out = crate::elements::drawn::render_ops_to_output(
-                &ops,
-                origin_css,
-                out_size,
+                ops,
+                bounds,
                 frame.figure_height,
                 sealed_fonts.as_ref(),
             )?;
