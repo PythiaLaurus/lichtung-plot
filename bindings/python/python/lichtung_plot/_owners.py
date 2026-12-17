@@ -3323,6 +3323,16 @@ class Drawing(
         return tuple(self._owner.get_drawing_axes())
 
 
+def _scatter_points(
+    points: Sequence[object] | None, unpack: Callable[[Any], tuple[float, float]] | None,
+    *, has_coordinates: bool,
+) -> tuple[list[float], list[float]]:
+    if points is None or unpack is None or has_coordinates:
+        raise TypeError("scatter(points=..., unpack=...) cannot be combined with data/x/y")
+    pairs = [unpack(item) for item in points]
+    return [float(p[0]) for p in pairs], [float(p[1]) for p in pairs]
+
+
 @overload
 def scatter(
     data: _DataSource | None = None,
@@ -3380,11 +3390,9 @@ def scatter(
 ) -> Scatter:
     """Bind direct values, source columns, or unpacked domain point objects."""
     if points is not None or unpack is not None:
-        if points is None or unpack is None or data is not None or x is not _UNSET or y is not _UNSET:
-            raise TypeError("scatter(points=..., unpack=...) cannot be combined with data/x/y")
-        pairs = [unpack(item) for item in points]
-        xs = [float(p[0]) for p in pairs]
-        ys = [float(p[1]) for p in pairs]
+        xs, ys = _scatter_points(
+            points, unpack, has_coordinates=data is not None or x is not _UNSET or y is not _UNSET,
+        )
         return Scatter._from_owner(
             _native._PlotOwner.scatter(
                 None, x=xs, y=ys, hue=hue,

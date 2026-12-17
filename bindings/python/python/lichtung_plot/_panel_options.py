@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Literal, cast
 from ._native import Color, ConfidenceInterval
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from ._owners import Plot
     from .data import PanelData
 
@@ -76,7 +77,6 @@ _FIELDS: dict[str, dict[str, _Kind]] = {
 
 _WIDE_OPTIONS = ("by_row_position", "by_column_name", "numeric_only")
 _UNSUPPORTED_OPTIONS: dict[str, tuple[str, ...]] = {
-    "scatter": ("points", "unpack"),
     "heatmap": ("grid",),
     "histogram": ("geometry", "kde_data", "rug_data"),
     "raincloud": ("geometry", "density_data", "point_data"),
@@ -136,6 +136,22 @@ def prepare(
                 "provide projected field roles",
             )
     signature = inspect.signature(construct)
+    try:
+        signature.bind_partial(**options)
+    except TypeError as error:
+        parameters = ", ".join(signature.parameters)
+        raise _fail(name, f"{error}; actual parameters: {parameters}") from None
+    if name == "scatter":
+        points = options.pop("points", None)
+        unpack = options.pop("unpack", None)
+        if points is not None or unpack is not None:
+            # Unpack once inside the edit transaction. The two captured vectors
+            # then use ordinary panel selection, including future subtotals.
+            options["x"], options["y"] = _owners._scatter_points(
+                cast("Sequence[object] | None", points),
+                cast("Callable[[object], tuple[float, float]] | None", unpack),
+                has_coordinates="x" in options or "y" in options,
+            )
     roles = _FIELDS[name]
     fields: list[tuple[str, str, object]] = []
     runtime_fields: list[tuple[_Kind, str]] = []
@@ -148,11 +164,6 @@ def prepare(
             runtime_fields.append((kind, key))
         else:
             literals.append((key, value))
-    try:
-        signature.bind_partial(**options)
-    except TypeError as error:
-        parameters = ", ".join(signature.parameters)
-        raise _fail(name, f"{error}; actual parameters: {parameters}") from None
     # Bootstrap units are an existing independent observation column, even
     # when their binding is nested in a confidence-interval policy.
     policy = options.get("error_bar")

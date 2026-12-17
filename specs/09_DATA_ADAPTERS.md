@@ -627,7 +627,10 @@ admit temporal axes (scatter and line x/y, line_path x/y, trajectory x)
 accept exact date, instant and duration selections with the same semantics as
 direct constructors; numeric-only positions reject temporal values. Resolve
 table selectors and direct observation vectors once, including the sampling
-units of an explicit bootstrap policy. Capture the constructor as a Full Plot
+units of an explicit bootstrap policy. For `scatter(points=..., unpack=...)`,
+unpack the domain objects once at attachment into two numeric vectors.
+The projected drawings and later subtotals use those vectors without keeping
+the objects or unpack function alive. Capture the constructor as a Full Plot
 with positional references to these attached fields. The panel and any
 subtotal run that declaration on their own members. The same protocol applies
 to `map_facets` and `facet_margins`; take the receiver snapshot before
