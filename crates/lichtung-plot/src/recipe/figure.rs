@@ -27,9 +27,7 @@ macro_rules! families {
 
         impl RecipeFigure {
             pub(crate) fn from_description(description:crate::builder::PlotDescription) -> Self {
-                let plot = Plot::<kind::Any>::from_recipe_description(description);
-                let mapped = plot.requires_mapped_family();
-                let description = plot.into_description();
+                let mapped = description.payload.has_mounted_panels();
                 match description.kind() {
                     $($(PlotKind::$family if mapped =>
                         Self::$mapped(Plot::from_recipe_description(description)),)?

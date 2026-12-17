@@ -11,6 +11,12 @@ use crate::{
 };
 
 #[derive(Clone, Default)]
+pub(super) struct RegionEdits {
+    pub(super) controls: Controls,
+    pub(super) elements: Option<Box<crate::builder::mount::MountEdits>>,
+}
+
+#[derive(Clone, Default)]
 pub(super) struct Controls {
     pub(super) axes: usize,
     pub(super) theme: bool,
@@ -67,7 +73,10 @@ impl Controls {
     }
 }
 
-fn region<'a>(plot: &'a PlotDescription, path: &PanelPath) -> Result<ResolvedInsetPath<'a>> {
+pub(super) fn region<'a>(
+    plot: &'a PlotDescription,
+    path: &PanelPath,
+) -> Result<ResolvedInsetPath<'a>> {
     let resolved = plot.resolve_inset_path(&OccurrenceIdentity::root_plot(plot), path.steps())?;
     if !matches!(
         resolved.inset_slots.steps(),
@@ -89,9 +98,35 @@ fn region_mut<'a>(
 }
 
 impl PanelEdits {
+    pub(in crate::canvas) fn record_region(
+        &mut self,
+        local: PanelPath,
+        child: &PlotDescription,
+        edit: crate::builder::mount::MountEdit<'_>,
+    ) -> Result<()> {
+        super::super::reserve_canvas_range_map(&mut self.regions, 1, "facet regions")?;
+        // All layers contributed by the draw, including its own overlays,
+        // are pre-existing layers from the facet's point of view.
+        self.regions
+            .entry(local)
+            .or_default()
+            .elements
+            .get_or_insert_with(Default::default)
+            .record(child, &[], edit);
+        Ok(())
+    }
+
+    pub(super) fn retire_region_elements(&mut self) {
+        // Element edits belong to the old occurrence, not its replacement.
+        self.regions.retain(|_, region| {
+            region.elements = None;
+            region.controls.axes != 0 || region.controls.theme
+        });
+    }
+
     pub(super) fn validate_controls(&self, plot: &PlotDescription) -> Result<()> {
         self.root.validate(plot)?;
-        for (path, controls) in &self.regions {
+        for (path, RegionEdits { controls, .. }) in &self.regions {
             controls
                 .validate(region(plot, path)?.plot)
                 .map_err(|e| e.with_prefix(&format!("{path:?}")))?;
@@ -101,7 +136,11 @@ impl PanelEdits {
 
     pub(super) fn strip_axes(&self, plot: &mut PlotDescription) -> Result<()> {
         self.root.strip_axes(plot)?;
-        for (path, controls) in &self.regions {
+        self.strip_region_axes(plot)
+    }
+
+    pub(super) fn strip_region_axes(&self, plot: &mut PlotDescription) -> Result<()> {
+        for (path, RegionEdits { controls, .. }) in &self.regions {
             if controls.axes != 0 {
                 controls.strip_axes(region_mut(plot, path)?)?;
             }
@@ -115,7 +154,7 @@ impl PanelEdits {
         new: &mut PlotDescription,
     ) -> Result<()> {
         self.root.reattach(old, new)?;
-        for (path, controls) in &self.regions {
+        for (path, RegionEdits { controls, .. }) in &self.regions {
             controls.reattach(region(old, path)?.plot, region_mut(new, path)?)?;
         }
         Ok(())
@@ -183,7 +222,7 @@ impl Faceted {
             let local = PanelPath::from_steps(&path.steps()[1..]);
             let child = region_mut(plot, &local).map_err(|e| e.at_panel("facet control", path))?;
             super::super::reserve_canvas_range_map(&mut edits.regions, 1, "facet regions")?;
-            edit(child, edits.regions.entry(local).or_default())
+            edit(child, &mut edits.regions.entry(local).or_default().controls)
                 .map_err(|e| e.at_panel("facet control", path))?;
         }
         if seen.is_empty() {

@@ -2,6 +2,8 @@
 //! Each installed layer is encoded once by the Plot codec. Ownership travels
 //! with its slot, so edits, sparse slots and draw order have a single source.
 
+pub(super) mod regions;
+
 use std::{collections::HashSet, path::Path};
 
 use toml_edit::{InlineTable, Item, Value};
@@ -72,6 +74,7 @@ impl Codec for FacetLayout {
 const PANEL: &[grammar::Field] = &[
     grammar::mandatory::<FacetCell>("facet"),
     grammar::custom("plot", true, crate::builder::recipe::schema),
+    regions::FIELD,
     grammar::optional::<usize>("parent_axes"),
     grammar::optional::<bool>("parent_theme"),
     grammar::custom("parent_annotations", false, |ctx| {
@@ -182,6 +185,7 @@ struct Panel {
     cell: FacetCell,
     plot: PlotBlueprint,
     edits: PanelEdits,
+    regions: Vec<regions::Region>,
 }
 
 enum Source {
@@ -383,7 +387,13 @@ fn read_panels(
                 "{path}: duplicate parent_annotations slot"
             )));
         }
-        Ok(Panel { cell, plot, edits })
+        let regions = regions::read(panel.get("regions"), &path, inputs)?;
+        Ok(Panel {
+            cell,
+            plot,
+            edits,
+            regions,
+        })
     }))?;
     if panels.is_empty() {
         return Err(invalid("faceted.panels requires at least one plot"));
@@ -398,7 +408,12 @@ fn build_panels(
 ) -> Result<Faceted> {
     let mut owners = Vec::new();
     let plots = collect_source(panels.into_iter().enumerate().map(|(index, panel)| {
-        let Panel { cell, plot, edits } = panel;
+        let Panel {
+            cell,
+            plot,
+            edits,
+            regions,
+        } = panel;
         let source = plot
             .build_mounted_description(resolver, Some(&cell))
             .and_then(|source| {
@@ -406,8 +421,12 @@ fn build_panels(
                 Ok(source)
             })
             .map_err(|e| e.with_prefix(&format!("faceted.panels[{index}] {cell:?}")))?;
-        if edits.root.axes != 0 || edits.root.theme || !edits.annotation_slots.is_empty() {
-            owners.push((index, edits));
+        if edits.root.axes != 0
+            || edits.root.theme
+            || !edits.annotation_slots.is_empty()
+            || !regions.is_empty()
+        {
+            owners.push((index, edits, regions));
         }
         Ok((
             cell,
@@ -415,9 +434,10 @@ fn build_panels(
         ))
     }))?;
     let mut root = Plot::facet_series(plots, layout)?;
-    for (ordinal, edits) in owners {
+    for (ordinal, edits, regions) in owners {
         let index = root.positions().authored[ordinal];
         root.edit_at(index, |_, owner| *owner = edits);
+        root = regions::apply(root, index, regions, resolver)?;
     }
     Ok(root)
 }
@@ -570,11 +590,16 @@ impl Faceted {
                 cell.portable_value().map_err(|e| e.with_prefix(&path))?,
             );
             let plot = self.canvas.placements.plot(index).expect("occupied facet");
+            let mut child = plot.clone();
+            if let Some(edits) = positions.edits.get(&index) {
+                edits.strip_region_axes(&mut child)?;
+                regions::capture(edits, plot, false, &path, &mut panel)?;
+            }
             let plot_path = format!("{path}.plot");
             plot.validate_recipe_components(&plot_path)?;
             let value = context
                 .owner(&format!("facet_{ordinal}"), |context| {
-                    plot.capture_recipe(context, &plot_path)
+                    child.capture_recipe(context, &plot_path)
                 })
                 .map_err(|e| e.with_prefix(&format!("{path} {cell:?}")))?;
             panel.insert("plot", value);

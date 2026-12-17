@@ -915,3 +915,48 @@ input.xy={binding="data",x="time",y="y"}
     );
     Ok(())
 }
+
+#[test]
+fn joint_controls_follow_the_facet_but_properties_retire_with_the_occurrence() -> Result<()> {
+    use lichtung_plot::{
+        data::PanelInputs,
+        layout::{FacetSpec, MarginalRegion::Joint},
+        CategoryValues as C,
+    };
+    let x = N::new("x", [1., 2.]);
+    let child = Plot::marginal(x.clone(), x.clone()).joint(Plot::scatter(x.clone(), x.clone()))?;
+    let facet = PanelPath::root().facet("A");
+    let local = PanelPath::root().marginal(Joint);
+    let path = facet.prefixed(&local);
+    let root = Plot::facet_map(
+        FacetSpec::column(C::new("site", ["A", "B"])?),
+        PanelInputs::new(),
+        &child,
+    )?
+    .theme_in(path.clone(), Theme::nature())?;
+    let query = ElementQuery::root().panel(path);
+    let original = root.element_ref(query.clone())?;
+    let recipe = root
+        .edit_elements([original.clone()], [ElementEdit::point_size(8.)?])?
+        .get_recipe()?;
+    let mut bindings = Bindings::new();
+    for b in recipe.bindings() {
+        let role = b.requirements()[0].role();
+        bindings = if role == "faceted.map.columns[0].field" {
+            bindings.bind(b.name(), C::new("site", ["B", "A"])?)?
+        } else {
+            bindings.bind(b.name(), x.clone())?
+        };
+    }
+    let rebuilt = faceted(recipe.build_with(&bindings)?);
+    assert!(rebuilt.element_info(&original).is_err());
+    let layer = rebuilt.element_ref(query)?;
+    assert_eq!(rebuilt.element_properties(&layer)?.point_size()?, Some(8.));
+    let replaced = rebuilt.replace_panel(&facet, child)?;
+    assert!(replaced.element_info(&layer).is_err());
+    let child = replaced
+        .get_panel(&facet)?
+        .try_into_family::<kind::MappedMarginal>()?;
+    assert_eq!(child.get_theme_in(&local)?, Some(&Theme::nature()));
+    Ok(())
+}

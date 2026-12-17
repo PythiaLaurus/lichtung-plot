@@ -1814,6 +1814,22 @@ Removing an annotation retires its slot. Restoring these boundaries keeps
 `get_panel` independent and lets `replace_panel` transfer just the parent
 requests to a new occurrence. A stale slot or mismatched target is an error.
 
+For a composite member, `faceted.panels[i].regions` and
+`faceted.map.edits[i].regions` use the same sparse list. Each entry targets a
+single local `panel`, such as `[{marginal="joint"}]` or
+`[{matrix={x=7,y="7"}}]`. Resolve the enclosing facet first, then this
+suffix against the mounted drawings after selection and masking. Reject
+duplicate, missing, native or masked targets. The physical
+`local_axis_overrides` and explicit `theme` (including `false` to clear)
+follow replacement by original keys. Keep these axes outside the child's
+own controls. A snapshot keeps its effective explicit theme.
+
+For generated members, record only the occurrence's additional
+`element_overrides`, `removed_layers` and `layer_draw_order` in this list;
+the shared draw retains its own edits. For independent panels and manual
+replacements the Plot itself carries these edits. Rebuild against fresh
+occurrences; replacing a member retires its element references and edits.
+
 #### Mapped panels
 
 `faceted.map` and `faceted.panels` are mutually exclusive. For a map, supply

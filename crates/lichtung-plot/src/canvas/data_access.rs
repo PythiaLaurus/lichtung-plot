@@ -346,6 +346,17 @@ impl Canvas {
                 return placement.edit_scientific(edit);
             }
         }
+        if placements.facets.is_some()
+            && matches!(
+                inset_slots.steps(),
+                [PanelStep::Matrix(..) | PanelStep::Marginal(_)]
+            )
+        {
+            let (plot, owner) = placements.facet_edit(leaf);
+            let child = plot.inset_child_mut(inset_slots, mount_edit)?;
+            owner.record_region(inset_slots.clone(), child, mount_edit)?;
+            return edit(child);
+        }
         let plot = placements
             .plot_mut(leaf)
             .ok_or_else(|| Error::Render("edited panel declaration is missing".into()))?;

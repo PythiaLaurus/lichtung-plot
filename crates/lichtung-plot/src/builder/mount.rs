@@ -3,7 +3,10 @@
 use super::PlotDescription;
 use crate::{
     data::InstanceId,
-    elements::{model::{ElementEditValue, LocalEditRecord, OverrideKey}, ElementEdit, ElementRef, ElementRole, LayerSlot, Overlay, ViewTarget},
+    elements::{
+        model::{ElementEditValue, LocalEditRecord, OverrideKey},
+        ElementEdit, ElementRef, ElementRole, LayerSlot, Overlay, ViewTarget,
+    },
     Error, Result,
 };
 
@@ -113,20 +116,27 @@ pub(crate) struct MountEdits {
 #[derive(Clone, Copy)]
 pub(crate) enum MountEdit<'a> {
     FacetControl,
+    RestoreOrder,
     Properties(&'a [ElementRef], &'a [ElementEdit]),
     Move(&'a [ElementRef]),
     Remove(&'a [ElementRef]),
     Replace,
 }
 
-impl<D> MountedPanel<D> {
-    pub(crate) fn record(&mut self, edit: MountEdit<'_>) {
+impl MountEdits {
+    pub(crate) fn record(
+        &mut self,
+        child: &PlotDescription,
+        overlays: &[MountedOverlay],
+        edit: MountEdit<'_>,
+    ) {
         match edit {
             MountEdit::FacetControl => {}
+            MountEdit::RestoreOrder => self.reordered = true,
             MountEdit::Properties(refs, edits) => {
                 for r in refs {
                     let Some(slot) = r.layer_slot() else {
-                        self.edits.unsupported = Some("editing non-layer content".into());
+                        self.unsupported = Some("editing non-layer content".into());
                         continue;
                     };
                     for edit in edits {
@@ -134,22 +144,19 @@ impl<D> MountedPanel<D> {
                             || matches!(&edit.value, ElementEditValue::Clear)
                             || matches!(&edit.value, ElementEditValue::Alpha(a) if a.is_theme())
                         {
-                            self.edits.unsupported = Some(format!(
+                            self.unsupported = Some(format!(
                                 "mapped or cleared property {}",
                                 edit.field.as_str()
                             ));
                         } else {
                             let key = OverrideKey {
                                 instance: crate::elements::ops::declaration_edit_instance(
-                                    &self.child,
-                                    r,
-                                    edit.field,
+                                    child, r, edit.field,
                                 ),
                                 occurrence: r.local_occurrence(),
                                 selection: r.selection().cloned(),
                             };
                             let (_, record) = self
-                                .edits
                                 .properties
                                 .entry(key)
                                 .or_insert_with(|| (slot, LocalEditRecord::default()));
@@ -159,29 +166,35 @@ impl<D> MountedPanel<D> {
                 }
             }
             MountEdit::Move(refs) if refs.iter().all(|r| r.role() == ElementRole::Layer) => {
-                self.edits.reordered |= !refs.is_empty();
+                self.reordered |= !refs.is_empty();
             }
             MountEdit::Remove(refs) => {
                 for r in refs {
                     let Some(slot) = r.layer_slot().filter(|_| r.role() == ElementRole::Layer)
                     else {
-                        self.edits.unsupported = Some("removing nested elements".into());
+                        self.unsupported = Some("removing nested elements".into());
                         continue;
                     };
-                    self.edits.properties.retain(|_, (layer, _)| *layer != slot);
+                    self.properties.retain(|_, (layer, _)| *layer != slot);
                     // Overlay ownership (including partial deletions) is tracked
                     // by the live contributed slots, not by the draw.
-                    if !matches!(slot, LayerSlot::Added(s) if self.overlays.iter().any(|o| o.slots.contains(&s)))
+                    if !matches!(slot, LayerSlot::Added(s) if overlays.iter().any(|o| o.slots.contains(&s)))
                     {
-                        self.edits.removed.push(slot);
+                        self.removed.push(slot);
                     }
                 }
             }
             MountEdit::Move(_) => {
-                self.edits.unsupported = Some("reordering nested elements".into());
+                self.unsupported = Some("reordering nested elements".into());
             }
-            MountEdit::Replace => self.edits.unsupported = Some("replacing an element".into()),
+            MountEdit::Replace => self.unsupported = Some("replacing an element".into()),
         }
+    }
+}
+
+impl<D> MountedPanel<D> {
+    pub(crate) fn record(&mut self, edit: MountEdit<'_>) {
+        self.edits.record(&self.child, &self.overlays, edit);
     }
 
     pub(crate) fn axis(

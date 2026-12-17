@@ -292,7 +292,8 @@ impl PlotDescription {
     ) -> Result<&'a mut PlotDescription> {
         let mut current = self;
         let mut facet = None;
-        for step in inset_slots.steps() {
+        let mut steps = inset_slots.steps().iter();
+        while let Some(step) = steps.next() {
             crate::operation::check()?;
             current = match step {
                 PanelStep::Matrix(x, y) => {
@@ -306,7 +307,9 @@ impl PlotDescription {
                         .as_mut()
                         .and_then(|r| r.cells.get_mut(&(y, x)))
                         .ok_or_else(|| Error::Data("no mounted Matrix child".into()))?;
-                    if matches!(inset_slots.steps(), [PanelStep::Matrix(_,_)]) { panel.record(edit); }
+                    if steps.len() == 0 {
+                        panel.record(edit);
+                    }
                     &mut panel.child
                 }
                 PanelStep::Marginal(region) => {
@@ -314,7 +317,9 @@ impl PlotDescription {
                     let panel = current.payload_mut().strips[strip.slot()]
                         .as_mut()
                         .ok_or_else(|| Error::Data("no mounted Marginal child".into()))?;
-                    if matches!(inset_slots.steps(), [PanelStep::Marginal(_)]) { panel.record(edit); }
+                    if steps.len() == 0 {
+                        panel.record(edit);
+                    }
                     &mut panel.child
                 }
                 PanelStep::Facet(cell) => {

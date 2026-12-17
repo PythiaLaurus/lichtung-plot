@@ -237,8 +237,12 @@ impl Blueprint {
         let dimensions =
             FacetDimensions::from_fields(layout, &side(self.rows)?, &side(self.columns)?)?;
         let inputs = self.inputs.build(resolver, dimensions.len(), primary)?;
-        let draw = self.draw.build(resolver)?;
-        let mut root = Plot::mapped_root(source_arc(dimensions)?, inputs, draw)?;
+        let draw = self
+            .draw
+            .build(resolver)
+            .map_err(|e| e.with_prefix("faceted.map.draw"))?;
+        let mut root = Plot::mapped_root(source_arc(dimensions)?, inputs, draw)
+            .map_err(|e| e.with_prefix("faceted.map.draw"))?;
         if let Some(shrink) = self.shrink {
             root = root.facet_shrink(shrink)?;
         }

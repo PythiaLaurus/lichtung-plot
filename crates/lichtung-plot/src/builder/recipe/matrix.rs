@@ -248,12 +248,14 @@ impl Plan {
             off_diagonal: build("off_diagonal", self.off_diagonal)?,
             lower: build("lower", self.lower)?,
             upper: build("upper", self.upper)?,
-            pairs: Default::default(),
+            pairs: std::collections::BTreeMap::new(),
         };
         // Keep document ordinals for errors even when variable order differs.
         let order = collect_source(self.pairs.into_iter().enumerate().map(|(i, (keys, mark))| {
             let p = format!("{path}.pairs[{i}]");
-            let key = grid.cell(&keys[0], &keys[1]).map_err(|e| e.with_prefix(&p))?;
+            let key = grid
+                .cell(&keys[0], &keys[1])
+                .map_err(|e| e.with_prefix(&p))?;
             rules.pairs.insert(key, (keys, mark.build(&p, resolver)?));
             Ok(key)
         }))?;

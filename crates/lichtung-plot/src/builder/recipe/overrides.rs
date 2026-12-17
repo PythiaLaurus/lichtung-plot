@@ -3391,7 +3391,7 @@ pub(super) fn read_floating_axes(fields: &dyn TableLike) -> Result<Vec<FloatingA
         .unwrap_or_default())
 }
 
-pub(super) type LocalAxisOverride = (ViewTarget, AxisRef, AxisOptions);
+pub(crate) type LocalAxisOverride = (ViewTarget, AxisRef, AxisOptions);
 
 pub(super) fn encode_local_axis_overrides(axes: &[LocalAxisOverride]) -> Result<Value> {
     let mut arr = Array::new();
@@ -6207,20 +6207,20 @@ pub(crate) fn capture_element_overrides(
     capture_records(desc, style_only, &desc.payload.element_overrides, false)
 }
 
-pub(super) fn capture_mount_edits<D>(
-    panel: &crate::builder::mount::MountedPanel<D>,
+pub(super) fn capture_mount_edits(
+    child: &PlotDescription,
+    edits: &crate::builder::mount::MountEdits,
 ) -> Result<Option<Value>> {
-    if let Some(reason) = &panel.edits.unsupported {
+    if let Some(reason) = &edits.unsupported {
         return Err(invalid(format!(
             "element_overrides: {reason} is not portable on a mounted drawing"
         )));
     }
-    let records = panel
-        .edits
+    let records = edits
         .properties
         .iter()
         .map(|(key, (_, record))| (key, record));
-    capture_records(&panel.child, false, records, true)
+    capture_records(child, false, records, true)
 }
 
 fn capture_records<'a>(
@@ -8697,14 +8697,35 @@ pub(crate) fn resolve_element_overrides(
 pub(super) fn resolve_mount_edits(
     host: &mut PlotDescription,
     path: &PanelPath,
-    mut entries: Vec<PortableOverrideEntry>,
+    entries: Vec<PortableOverrideEntry>,
     resolver: &mut Resolver<'_>,
 ) -> Result<()> {
     if entries.is_empty() {
         return Ok(());
     }
+    let plot = crate::Plot::<crate::kind::Any>::from_recipe_description(host.clone());
+    *host = apply_mount_edits(
+        plot,
+        path,
+        entries,
+        resolver,
+        crate::Plot::elements,
+        |plot, target, edit| plot.edit_elements([target], edit),
+    )?
+    .into_description();
+    Ok(())
+}
+
+pub(crate) fn apply_mount_edits<T>(
+    mut plot: T,
+    path: &PanelPath,
+    mut entries: Vec<PortableOverrideEntry>,
+    resolver: &mut Resolver<'_>,
+    elements: impl Fn(&T, ElementQuery) -> Result<Vec<ElementRef>>,
+    apply: impl Fn(T, ElementRef, ElementEdit) -> Result<T>,
+) -> Result<T> {
+    use crate::builder::data_access::unique_element;
     resolve_paths(&mut entries, resolver)?;
-    let mut plot = crate::Plot::<crate::kind::Any>::from_recipe_description(host.clone());
     for entry in entries {
         let sel = &entry.selector;
         if sel.panel.is_some() || (sel.role.is_some() && !sel.element_path.is_empty()) {
@@ -8713,23 +8734,25 @@ pub(super) fn resolve_mount_edits(
             ));
         }
         let query = ElementQuery::root().panel(path.clone());
-        let mut target = plot.element_ref(match &sel.layer {
-            LayerAddress::Primary => query.slot(LayerSlot::Primary),
-            LayerAddress::AddedSlot(slot) => query.slot(LayerSlot::Added(*slot)),
-            LayerAddress::AddedName(name) => query.name(name),
-        })?;
+        let mut target = unique_element(elements(
+            &plot,
+            match &sel.layer {
+                LayerAddress::Primary => query.slot(LayerSlot::Primary),
+                LayerAddress::AddedSlot(slot) => query.slot(LayerSlot::Added(*slot)),
+                LayerAddress::AddedName(name) => query.name(name),
+            },
+        )?)?;
         if let Some(role) = sel.role {
             let mut query = ElementQuery::children(&target).role(role);
             if let Some(side) = sel.side {
                 query = query.side(side);
             }
-            target = plot.element_ref(query)?;
+            target = unique_element(elements(&plot, query)?)?;
         } else if sel.side.is_some() {
             return Err(invalid("mounted edit side requires a role"));
         }
         for &index in &sel.element_path {
-            target = plot
-                .elements(ElementQuery::children(&target))?
+            target = elements(&plot, ElementQuery::children(&target))?
                 .into_iter()
                 .nth(index)
                 .ok_or_else(|| invalid("unknown mounted element path"))?;
@@ -8738,11 +8761,10 @@ pub(super) fn resolve_mount_edits(
         for field in entry.set_fields {
             let edit = record_field_to_edit(&entry.record, field)
                 .ok_or_else(|| invalid(format!("missing mounted property {}", field.as_str())))?;
-            plot = plot.edit_elements([target.clone()], edit)?;
+            plot = apply(plot, target.clone(), edit)?;
         }
     }
-    *host = plot.into_description();
-    Ok(())
+    Ok(plot)
 }
 
 fn resolve_paths(entries: &mut [PortableOverrideEntry], resolver: &mut Resolver<'_>) -> Result<()> {

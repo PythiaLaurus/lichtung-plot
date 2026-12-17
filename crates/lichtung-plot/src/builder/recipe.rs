@@ -33,7 +33,7 @@ pub(crate) use extras::{capture_status, read_status, status_schema, StatusSupply
 mod marginal;
 mod matrix;
 mod matrix_numbers;
-mod mounted;
+pub(crate) mod mounted;
 mod opacity;
 pub(crate) mod overrides;
 mod panel_themes;

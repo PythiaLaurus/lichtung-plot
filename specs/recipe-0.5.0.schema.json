@@ -8307,6 +8307,67 @@
         }
       ]
     },
+    "FacetRegions": {
+      "allOf": [
+        {
+          "minItems": 1
+        }
+      ],
+      "items": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "minProperties": 2
+          }
+        ],
+        "properties": {
+          "element_overrides": {
+            "$ref": "#/$defs/MountedElementOverrides"
+          },
+          "layer_draw_order": {
+            "$ref": "#/$defs/Vec_LayerSlot"
+          },
+          "local_axis_overrides": {
+            "$ref": "#/$defs/MountedAxes"
+          },
+          "panel": {
+            "$ref": "#/$defs/PanelPath",
+            "allOf": [
+              {
+                "items": {
+                  "oneOf": [
+                    {
+                      "required": [
+                        "marginal"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "matrix"
+                      ]
+                    }
+                  ]
+                },
+                "maxItems": 1,
+                "minItems": 1,
+                "type": "array"
+              }
+            ]
+          },
+          "removed_layers": {
+            "$ref": "#/$defs/Vec_LayerSlot"
+          },
+          "theme": {
+            "$ref": "#/$defs/Option_Theme"
+          }
+        },
+        "required": [
+          "panel"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
     "FacetScales": {
       "enum": [
         "fixed",
@@ -9161,6 +9222,9 @@
                   "plot": {
                     "$ref": "#/$defs/Plot"
                   },
+                  "regions": {
+                    "$ref": "#/$defs/FacetRegions"
+                  },
                   "removed_overlay_slots": {
                     "$ref": "#/$defs/Vec_usize"
                   },
@@ -9278,6 +9342,9 @@
               },
               "plot": {
                 "$ref": "#/$defs/Plot"
+              },
+              "regions": {
+                "$ref": "#/$defs/FacetRegions"
               }
             },
             "required": [

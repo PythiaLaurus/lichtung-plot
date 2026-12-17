@@ -13,7 +13,7 @@ use toml_edit::{Array, TableLike};
 
 mod overlay;
 
-pub(super) const FIELDS: &[grammar::Field] = &[
+pub(crate) const FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<Theme>>("theme"),
     grammar::custom("local_axis_overrides", false, |ctx| {
         ctx.named("MountedAxes", |ctx| {
@@ -39,22 +39,22 @@ pub(super) const FIELDS: &[grammar::Field] = &[
     }),
 ];
 
-enum ThemeEdit {
+pub(crate) enum ThemeEdit {
     Retain,
     Set(Option<std::sync::Arc<Theme>>),
 }
 
-pub(super) struct Edits {
-    theme: ThemeEdit,
-    axes: Vec<overrides::LocalAxisOverride>,
-    removed: Vec<LayerSlot>,
+pub(crate) struct Edits {
+    pub(crate) theme: ThemeEdit,
+    pub(crate) axes: Vec<overrides::LocalAxisOverride>,
+    pub(crate) removed: Vec<LayerSlot>,
     overlays: Vec<overlay::Attachment>,
-    order: Option<Vec<LayerSlot>>,
-    properties: Vec<overrides::PortableOverrideEntry>,
+    pub(crate) order: Option<Vec<LayerSlot>>,
+    pub(crate) properties: Vec<overrides::PortableOverrideEntry>,
 }
 
 impl Edits {
-    pub(super) fn read(
+    pub(crate) fn read(
         fields: &dyn TableLike,
         path: &str,
         fallback: Option<&str>,
@@ -119,19 +119,27 @@ impl Edits {
             panel.axis(axis, options)?;
         }
         if let Some(order) = self.order {
-            let current = panel.child.layer_draw_order_spec();
-            let mut missing: HashSet<_> = current.iter().collect();
-            if current.len() != order.len() || !order.iter().all(|s| missing.remove(s)) {
-                return Err(invalid(
-                    "layer_draw_order must contain each active layer once",
-                ));
-            }
-            panel.child.payload_mut().layer_draw_order = order;
+            install_order(&mut panel.child, order)?;
             panel.edits.reordered = true;
         }
 
         Ok(self.properties)
     }
+}
+
+pub(crate) fn install_order(
+    child: &mut crate::builder::PlotDescription,
+    order: Vec<LayerSlot>,
+) -> Result<()> {
+    let current = child.layer_draw_order_spec();
+    let mut missing: HashSet<_> = current.iter().collect();
+    if current.len() != order.len() || !order.iter().all(|s| missing.remove(s)) {
+        return Err(invalid(
+            "layer_draw_order must contain each active layer once",
+        ));
+    }
+    child.payload_mut().layer_draw_order = order;
+    Ok(())
 }
 
 pub(super) fn capture<D>(
@@ -141,36 +149,67 @@ pub(super) fn capture<D>(
     ctx: &mut Capture,
     fields: &mut InlineTable,
 ) -> Result<()> {
-    if panel.theme_edited {
+    capture_controls(
+        &panel.child,
+        panel.theme_edited,
+        panel.axis_edits,
+        path,
+        fields,
+    )?;
+    overlay::capture(panel, path, owner, ctx, fields)?;
+    capture_elements(&panel.child, &panel.edits, path, fields)
+}
+
+pub(crate) fn capture_controls(
+    child: &crate::builder::PlotDescription,
+    theme: bool,
+    axis_count: usize,
+    path: &str,
+    fields: &mut InlineTable,
+) -> Result<()> {
+    if theme {
         fields.insert(
             "theme",
-            panel
-                .child
+            child
                 .payload
                 .theme
                 .as_deref()
                 .map_or_else(|| false.into(), Codec::encode),
         );
     }
-    if panel.axis_edits != 0 {
-        let axes = panel.child.local_axis_overrides_spec();
+    if axis_count != 0 {
+        let axes = child.local_axis_overrides_spec();
+        let start = axes
+            .len()
+            .checked_sub(axis_count)
+            .ok_or_else(|| invalid(format!("{path}: missing mounted axes")))?;
         fields.insert(
             "local_axis_overrides",
-            overrides::encode_local_axis_overrides(&axes[axes.len() - panel.axis_edits..])
+            overrides::encode_local_axis_overrides(&axes[start..])
                 .map_err(|e| e.with_prefix(path))?,
         );
     }
-    if !panel.edits.removed.is_empty() {
-        fields.insert("removed_layers", panel.edits.removed.encode());
+    Ok(())
+}
+
+pub(crate) fn capture_elements(
+    child: &crate::builder::PlotDescription,
+    edits: &crate::builder::mount::MountEdits,
+    path: &str,
+    fields: &mut InlineTable,
+) -> Result<()> {
+    if !edits.removed.is_empty() {
+        fields.insert("removed_layers", edits.removed.encode());
     }
-    overlay::capture(panel, path, owner, ctx, fields)?;
-    if panel.edits.reordered {
+    if edits.reordered {
         fields.insert(
             "layer_draw_order",
-            crate::recipe::codec::array(panel.child.layer_draw_order_spec()),
+            crate::recipe::codec::array(child.layer_draw_order_spec()),
         );
     }
-    if let Some(value) = overrides::capture_mount_edits(panel).map_err(|e| e.with_prefix(path))? {
+    if let Some(value) =
+        overrides::capture_mount_edits(child, edits).map_err(|e| e.with_prefix(path))?
+    {
         fields.insert("element_overrides", value);
     }
 

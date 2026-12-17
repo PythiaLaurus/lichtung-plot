@@ -431,6 +431,9 @@ impl Faceted {
         overlays: &[Append],
     ) -> Result<()> {
         use crate::elements::ops::{collect_added_content_subtree_ids, path_text};
+        if self.positions().edits.contains_key(&index) {
+            self.edit_at(index, |_, edits| edits.retire_region_elements());
+        }
         let placements = &self.canvas.placements;
         let cell = placements.facet_cell(index).expect("mapped facet");
         let mut next = child_plot(cell, plot)?;

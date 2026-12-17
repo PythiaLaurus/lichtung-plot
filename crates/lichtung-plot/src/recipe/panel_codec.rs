@@ -221,7 +221,9 @@ impl Projection {
         inputs: &mut Inputs,
         domain: &str,
     ) -> Result<DrawBlueprint> {
-        let owner = item.get("recipe").unwrap_or(item);
+        let (owner, suffix) = item
+            .get("recipe")
+            .map_or((item, "plot"), |inner| (inner, "recipe.plot"));
         if matches!(
             owner
                 .get("plot")
@@ -230,7 +232,7 @@ impl Projection {
             Some("matrix" | "marginal")
         ) {
             return Err(invalid(format!(
-                "{path}.plot: regional draw requires a single scientific area"
+                "{path}.{suffix}: regional draw requires a single scientific area"
             )));
         }
         let draw = DrawBlueprint::read(item, path, fallback, inputs, PanelDomain::Rows(domain))?;

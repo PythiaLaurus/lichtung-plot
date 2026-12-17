@@ -189,7 +189,7 @@ pub(super) struct PanelEdits {
     // allocates a new slot. Only the exact slots we installed belong here.
     annotation_slots: Vec<usize>,
     root: Controls,
-    regions: HashMap<PanelPath, Controls>,
+    regions: HashMap<PanelPath, controls::RegionEdits>,
 }
 
 impl PanelEdits {
@@ -211,6 +211,7 @@ impl PanelEdits {
         new: &mut PlotDescription,
         cell: &FacetCell,
     ) -> Result<()> {
+        self.retire_region_elements();
         self.reattach_controls(old, new)?;
         if !self.annotation_slots.is_empty() {
             let mut slots = Vec::new();
@@ -448,11 +449,19 @@ impl Faceted {
     pub fn get_panel(&self, path: &PanelPath) -> Result<Plot> {
         let index = self.index(path)?;
         let source = self.canvas.placements.plot(index).expect("resolved plot");
-        let mut plot = source.clone();
-        if let Some(edits) = self.positions().edits.get(&index) {
-            plot = edits.snapshot(plot)?;
+        let Some(edits) = self.positions().edits.get(&index) else {
+            return Ok(Plot::from_recipe_description(source.clone()));
+        };
+        let mut plot = Plot::from_recipe_description(edits.snapshot(source.clone())?);
+        // A snapshot keeps the effective explicit theme. It no longer has a
+        // facet owner to reapply that theme when the Plot itself is exported.
+        for (path, region) in &edits.regions {
+            if region.controls.theme {
+                let theme = plot.get_theme_in(path)?.cloned();
+                plot = plot.theme_in(path.clone(), theme)?;
+            }
         }
-        Ok(Plot::from_recipe_description(plot))
+        Ok(plot)
     }
 
     /// Replace one plot with a fresh occurrence at the same address.

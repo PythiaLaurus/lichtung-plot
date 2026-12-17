@@ -6,6 +6,7 @@ use super::{
     array_items, collect_source, field, grammar, invalid, Capture, Codec, DrawBlueprint, Faceted,
     Inputs, Mapping, PanelDomain, Resolver, Result, Schema,
 };
+use crate::canvas::faceted::recipe::regions;
 use crate::{
     builder::{
         recipe::{overrides, Blueprint as PlotBlueprint},
@@ -24,6 +25,7 @@ const AXIS: &[grammar::Field] = &[
 ];
 const FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<FacetCell>("facet"),
+    regions::FIELD,
     grammar::custom("plot", false, crate::builder::recipe::schema),
     grammar::custom("replace", false, DrawBlueprint::schema),
     grammar::custom("overlay", false, |ctx| {
@@ -71,6 +73,7 @@ enum Annotation {
 
 pub(super) struct Edit {
     cell: FacetCell,
+    regions: Vec<regions::Region>,
     plot: Option<PlotBlueprint>,
     replace: Option<DrawBlueprint>,
     overlay: Vec<DrawBlueprint>,
@@ -189,6 +192,7 @@ pub(super) fn read(
             .unwrap_or_default();
         Ok(Edit {
             cell,
+            regions: regions::read(fields.get("regions"), &path, inputs)?,
             plot,
             replace,
             overlay,
@@ -255,8 +259,12 @@ pub(super) fn apply(
             )?;
         }
         if let Some(draw) = edit.replace {
-            root = root.map_facets(draw.build(resolver)?, path.clone(), FacetMapMode::Replace)?;
+            root = draw
+                .build(resolver)
+                .and_then(|draw| root.map_facets(draw, path.clone(), FacetMapMode::Replace))
+                .map_err(|e| e.with_prefix(&format!("faceted.map.edits[{i}].replace")))?;
         }
+        root = regions::apply(root, index, edit.regions, resolver)?;
         if let ThemeEdit::Set(theme) = edit.theme {
             root = root.theme_in(path.clone(), theme.map(|t| *t))?;
         }
@@ -374,10 +382,10 @@ pub(super) fn capture(
         }
         match &member.primary {
             None => {
-                let mut child = root
-                    .get_panel(&PanelPath::root().facet(cell.try_copy()?))?
-                    .description()
-                    .clone();
+                let mut child = plot.clone();
+                if let Some(owner) = root.positions().edits.get(&index) {
+                    child = owner.snapshot(child)?;
+                }
                 crate::canvas::faceted::strip_layers(&mut child, |slot| {
                     member.overlays.iter().any(|a| a.slots.contains(&slot))
                 });
@@ -409,6 +417,9 @@ pub(super) fn capture(
         }
         if !removed.is_empty() {
             edit.insert("removed_overlay_slots", removed.encode());
+        }
+        if let Some(owner) = root.positions().edits.get(&index) {
+            regions::capture(owner, plot, member.primary.is_some(), &path, &mut edit)?;
         }
         capture_controls(root, index, &mut edit, &mut slots)?;
         if !slots.is_empty() {

@@ -71,9 +71,9 @@ enum Selection<'a> {
 
 impl Rules {
     pub(crate) fn draws(&self) -> impl Iterator<Item = &PanelDraw> {
-        [&self.diagonal, &self.off_diagonal, &self.lower, &self.upper]
+        self.regional()
             .into_iter()
-            .flatten()
+            .filter_map(|(_, mark)| mark.as_ref())
             .chain(self.pairs.values().map(|(_, mark)| mark))
             .filter_map(|mark| match mark {
                 MatrixMark::Draw(draw) => Some(draw),
@@ -133,7 +133,7 @@ impl Rules {
         ]
     }
 
-    fn draw_path(&self, draw: &PanelDraw, pair_order: &[(usize,usize)]) -> String {
+    fn draw_path(&self, draw: &PanelDraw, pair_order: &[(usize, usize)]) -> String {
         let owns = |mark: &MatrixMark| matches!(mark, MatrixMark::Draw(d) if std::ptr::eq(d, draw));
         if let Some((name, _)) = self
             .regional()
@@ -143,10 +143,11 @@ impl Rules {
             return format!("{name}.draw");
         }
         let index = if pair_order.is_empty() {
-            self.pairs.values().position(|(_,mark)| owns(mark))
+            self.pairs.values().position(|(_, mark)| owns(mark))
         } else {
             pair_order.iter().position(|key| owns(&self.pairs[key].1))
-        }.expect("selected rule");
+        }
+        .expect("selected rule");
         format!("pairs[{index}].draw")
     }
 }
@@ -319,7 +320,7 @@ impl Regions {
         rules: Rules,
         members_changed: bool,
         owner: &str,
-        pair_order: &[(usize,usize)],
+        pair_order: &[(usize, usize)],
     ) -> Result<Self> {
         let grid = chart.matrix_variables().expect("Matrix");
         grid.validate().map_err(|e| e.with_prefix(owner))?;
@@ -362,8 +363,10 @@ impl Regions {
                 let [a, b] = [x, y].map(|i| grid.variables()[i].key.clone());
                 let path = PanelPath::root().matrix(a, b);
                 let cell = mount(chart, draw, input, &path, [x, y], old).map_err(|e| {
-                    let rule =
-                        draw.map_or_else(|| "blank".to_owned(), |d| regions.rules.draw_path(d, pair_order));
+                    let rule = draw.map_or_else(
+                        || "blank".to_owned(),
+                        |d| regions.rules.draw_path(d, pair_order),
+                    );
                     let mut error = e.with_prefix(&format!("{owner}.{rule} at {path:?}"));
                     if let Error::Data(d) = &mut error {
                         *d = d.clone().with_context(d.context().clone().with_panel(path));
