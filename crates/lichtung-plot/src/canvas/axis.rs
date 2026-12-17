@@ -1129,7 +1129,6 @@ fn resolve_borrowed_step<'a>(
     named_index: &mut Option<std::collections::HashMap<&'a str, usize>>,
 ) -> Result<usize> {
     match step {
-        crate::layout::PanelStep::Cell(row, column) => placements.anchor_index(*row, *column),
         crate::layout::PanelStep::Named(name) => {
             let index = match named_index.as_ref() {
                 Some(index) => index,

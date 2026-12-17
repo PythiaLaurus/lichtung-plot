@@ -1570,7 +1570,7 @@ pub(crate) struct SharedPayload {
     pub(super) labels: Labels,
     pub(crate) axes: [AuthoredAxisSpec; 2],
     pub(super) text_layouts: crate::text::roles::TextRoles,
-    pub(super) theme: Option<Arc<Theme>>,
+    pub(crate) theme: Option<Arc<Theme>>,
     pub(crate) default_theme: Option<Arc<Theme>>,
     pub(crate) significance: Vec<crate::significance::SignificanceAnnotation>,
     pub(super) bar_spacing: BarSpacing,

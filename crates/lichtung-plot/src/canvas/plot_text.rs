@@ -10,6 +10,7 @@ use crate::{text::TextAlignment, Error};
 
 pub(super) struct PlotLocalTextPlan {
     pub(super) text: RootTitleBlockPlan,
+    pub(super) strip: Option<super::strip::Strip>,
     pub(super) body: PixelRect,
 }
 
@@ -23,12 +24,22 @@ impl PlotLocalTextPlan {
         intrinsic: &crate::orchestrator::root::PlotIntrinsics,
         operation: &crate::font::canonical::OperationContext,
         cell: PixelRect,
-        theme: &crate::text::TextRequestContext<'_, '_>,
+        strip: Option<&crate::Text>,
+        parent: &crate::text::TextRequestContext<'_, '_>,
         panel_alignments: [Option<TextAlignment>; 2],
         intrinsics: RootTitleBlockIntrinsics,
         scope: &FitScope,
         ranges: [(f64, f64); 2],
     ) -> Result<FitOutcome<Self>, Error> {
+        let (strip, cell) = if let Some(strip) = strip {
+            match fit::outcome(super::strip::measure(strip, parent, cell, scope))? {
+                FitOutcome::Measured((plan, body)) => (Some(plan), body),
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            }
+        } else {
+            (None, cell)
+        };
+        let theme = &crate::text::TextRequestContext::new(&registered.appearance, parent.text);
         let sources = registered.source.prose();
         let present = sources.iter().any(Option::is_some);
 
@@ -91,6 +102,6 @@ impl PlotLocalTextPlan {
                 ),
             ));
         }
-        Ok(FitOutcome::Measured(Self { text, body }))
+        Ok(FitOutcome::Measured(Self { text, strip, body }))
     }
 }

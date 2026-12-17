@@ -822,7 +822,8 @@ pub(crate) fn unify_canvas_temporal_axes<'a>(
         return Ok(());
     }
     for (axis, members) in groups {
-        pool_temporal(&mut collected, axis, members)?;
+        pool_temporal(&mut collected, axis, members)
+            .map_err(|err| crate::canvas::range_context(panels, members, axis, err))?;
     }
     // Install in panel/declaration order so diagnostics are deterministic.
     for panel in panels {

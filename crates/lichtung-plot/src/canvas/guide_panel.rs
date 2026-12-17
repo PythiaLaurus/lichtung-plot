@@ -63,7 +63,6 @@ fn resolve_source_path<'src>(
         crate::operation::check()?;
         let placements = &nodes[current].canvas.placements;
         let index = match step {
-            PanelStep::Cell(row, column) => placements.anchor_index(*row, *column)?,
             PanelStep::Named(name) => {
                 let cached = &mut named_indices[current];
                 if cached.is_none() {

@@ -30,7 +30,7 @@ fn pixels(quanta: i64) -> f64 {
     quanta as f64 / 1024.0
 }
 
-fn place_header(
+pub(super) fn place_header(
     plan: crate::layout::ResolvedTextPlan,
     region: PixelRect,
     scope: &FitScope,
@@ -939,6 +939,9 @@ fn owner_hard_minimum(
             &crate::text::TextRequestContext::new(&registered.appearance, request.text),
             super::sizing::axis_inputs(root, registered, round, false)?.0,
         )?;
+        if let Some(strip) = placements.facet_strip(index) {
+            super::strip::add_minimum(&mut hard, strip, request)?;
+        }
         if placements.free_order(index).is_some() {
             let owner = &registered.scope.address;
             let gutters = round.assigned_axis_gutters(owner);
@@ -1403,7 +1406,7 @@ fn free_y_requirements<'a>(
                 registered,
                 &root.operation,
                 content.source,
-                &crate::text::TextRequestContext::new(&registered.appearance, request.text),
+                request,
                 width,
                 root.plot_intrinsic(&registered.scope.id)?,
                 content.output_dimensions,
@@ -1703,7 +1706,11 @@ pub(super) fn minimum(
         let row_origin = checked(i128::from(origin.1) + i128::from(col_header_q))?;
         let row_insets = (!header_min.row_title_insets.is_empty())
             .then_some(header_min.row_title_insets.as_slice());
-        let gaps = request.canvas_gaps()?;
+        let gaps = if placements.facets.is_some() {
+            request.facet_gaps()?
+        } else {
+            request.canvas_gaps()?
+        };
         let column_gap = required(gaps.column)?;
         let row_gap = required(gaps.row)?;
         let column_aspects = resolve_early_aspects(
@@ -2569,7 +2576,11 @@ fn measure_grid(
     }
     let theme = request;
 
-    let gaps = theme.canvas_gaps()?;
+    let gaps = if placements.facets.is_some() {
+        theme.facet_gaps()?
+    } else {
+        theme.canvas_gaps()?
+    };
     let column_gap = required(gaps.column)?;
     let row_gap = required(gaps.row)?;
     let em = required(
@@ -2743,7 +2754,7 @@ fn measure_grid(
             .0;
             let child_theme =
                 &crate::text::TextRequestContext::new(&registered.appearance, request.text);
-            let hard = plot_minimum(
+            let mut hard = plot_minimum(
                 registered,
                 intrinsic,
                 &root.operation,
@@ -2751,6 +2762,9 @@ fn measure_grid(
                 child_theme,
                 ranges,
             )?;
+            if let Some(strip) = placements.facet_strip(index) {
+                super::strip::add_minimum(&mut hard, strip, request)?;
+            }
             let title = root.canvas_prose(&registered.scope.id).widths();
             let sources = registered.source.prose();
             let present = sources.map(|value| value.is_some());
@@ -3635,7 +3649,7 @@ fn measure_grid(
                     registered,
                     &root.operation,
                     content.source,
-                    &crate::text::TextRequestContext::new(&registered.appearance, request.text),
+                    request,
                     width,
                     root.plot_intrinsic(&registered.scope.id)?,
                     content.output_dimensions,

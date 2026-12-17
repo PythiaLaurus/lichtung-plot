@@ -692,6 +692,7 @@ const FREE_LOOKUP_VISITED: usize = 1usize << (usize::BITS - 1);
 #[derive(Clone)]
 pub(crate) struct Placements {
     pub(super) root_id: crate::data::InstanceId,
+    pub(super) facets: Option<Arc<super::faceted::FacetPositions>>,
     rows: usize,
     columns: usize,
     owners: Vec<Option<Owner>>,
@@ -772,6 +773,7 @@ impl Placements {
             .ok_or_else(|| Error::Data("Canvas topology overflows storage".into()))?;
         Ok(Self {
             root_id: crate::data::InstanceId::new(),
+            facets: None,
             rows,
             columns,
             owners: crate::data::source::collect_source((0..count).map(|_| Ok(None)))?,
@@ -786,6 +788,7 @@ impl Placements {
     pub fn free() -> Self {
         Self {
             root_id: crate::data::InstanceId::new(),
+            facets: None,
             rows: 0,
             columns: 0,
             owners: Vec::new(),
@@ -920,7 +923,18 @@ impl Placements {
         }
     }
 
+    pub(crate) fn facet_cell(&self, index: usize) -> Option<&crate::layout::FacetCell> {
+        Some(&self.facets.as_ref()?.cells.get(index)?.as_ref()?.cell)
+    }
+
+    pub(super) fn facet_strip(&self, index: usize) -> Option<&crate::Text> {
+        Some(&self.facets.as_ref()?.cells.get(index)?.as_ref()?.title)
+    }
+
     pub fn owner_path(&self, index: usize) -> PanelPath {
+        if let Some(cell) = self.facet_cell(index) {
+            return PanelPath::root().facet(cell.clone());
+        }
         if let Some((row, column)) = self.grid_coord(index) {
             PanelPath::root().panel(row, column)
         } else {
@@ -934,6 +948,9 @@ impl Placements {
     }
 
     pub fn owner_label(&self, index: usize) -> String {
+        if let Some(cell) = self.facet_cell(index) {
+            return format!("facet {cell:?}");
+        }
         if let Some((row, column)) = self.grid_coord(index) {
             let name = self.owners[index]
                 .as_ref()
@@ -1049,6 +1066,18 @@ impl Placements {
             _ => None,
         }
     }
+    pub(super) fn facet_edit(
+        &mut self,
+        index: usize,
+    ) -> (&mut PlotDescription, &mut super::faceted::PanelEdits) {
+        let owner = self.owners[index].as_mut().expect("occupied facet");
+        let Payload::Plot(plot) = &mut owner.payload else {
+            unreachable!("scientific facet")
+        };
+        let facets = Arc::make_mut(self.facets.as_mut().expect("facet root"));
+        (plot, facets.edits.entry(index).or_default())
+    }
+
     pub fn plot_mut(&mut self, index: usize) -> Option<&mut PlotDescription> {
         match self.payload_mut(index)? {
             Payload::Plot(plot) => Some(plot),
@@ -1423,6 +1452,18 @@ impl Placements {
     }
 
     pub fn resolve_step(&self, step: &PanelStep) -> crate::Result<usize> {
+        if let Some(facets) = &self.facets {
+            let PanelStep::Facet(cell) = step else {
+                return Err(Error::Data(
+                    format!("expected an original facet address, got {step:?}").into(),
+                ));
+            };
+            return facets
+                .slots
+                .get(cell)
+                .copied()
+                .ok_or_else(|| Error::Data(format!("unknown facet {cell:?}").into()));
+        }
         match step {
             PanelStep::Cell(row, column) => self.anchor_index(*row, *column),
             PanelStep::Named(name) => self.named_index(name),
@@ -2058,7 +2099,7 @@ impl Placements {
             .and_then(|owner| owner.name.clone());
         let identity = crate::data::InstanceId::new();
         if let Payload::Plot(plot) = &mut payload {
-            let panel = crate::layout::PanelPath::root().panel(footprint.row, footprint.column);
+            let panel = self.owner_path(anchor);
             crate::elements::ops::path_text::install(
                 plot,
                 crate::elements::ops::path_text::Scope {

@@ -26,7 +26,7 @@ impl PlotDescription {
         Ok(())
     }
 
-    fn is_single_scientific_area(&self) -> bool {
+    pub(crate) fn is_single_scientific_area(&self) -> bool {
         !self.has_facets() && !matches!(self.kind(), PlotKind::Matrix | PlotKind::Marginal)
     }
 
@@ -145,8 +145,16 @@ impl PlotDescription {
     }
 
     pub(crate) fn validate_configuration(&self, kind: PlotKind) -> Result<(), Error> {
+        self.validate_mounted_configuration(kind, None)
+    }
+
+    pub(crate) fn validate_mounted_configuration(
+        &self,
+        kind: PlotKind,
+        mounted: Option<&crate::layout::FacetCell>,
+    ) -> Result<(), Error> {
         if self.insets_spec().is_empty() {
-            return self.validate_own_configuration(kind);
+            return self.validate_own_configuration(kind, mounted);
         }
         let mut stack = Vec::new();
         crate::data::source::reserve_source(&mut stack, 1)?;
@@ -164,7 +172,7 @@ impl PlotDescription {
                         .into(),
                 ));
             }
-            plot.validate_own_configuration(plot_kind)?;
+            plot.validate_own_configuration(plot_kind, if is_child { None } else { mounted })?;
             for inset in plot.insets_spec().iter().rev() {
                 plot.validate_inset_window_options(inset.source_window.as_ref())?;
                 crate::layout::fit::reserve_growth(&mut stack, 1, "inset validation stack")?;
@@ -178,7 +186,11 @@ impl PlotDescription {
         clippy::too_many_lines,
         reason = "single preflight validation sequence across plot configuration"
     )]
-    fn validate_own_configuration(&self, kind: PlotKind) -> Result<(), Error> {
+    fn validate_own_configuration(
+        &self,
+        kind: PlotKind,
+        mounted: Option<&crate::layout::FacetCell>,
+    ) -> Result<(), Error> {
         self.validate_display_text()?;
         self.legend_content_spec().validate()?;
         self.x_axis_spec().validate("x-axis")?;
@@ -303,7 +315,7 @@ impl PlotDescription {
         self.validate_channel_configuration(kind)?;
         self.validate_interval_configuration(kind)?;
         self.validate_facet_configuration()?;
-        self.validate_supplemental_configuration(kind)?;
+        self.validate_supplemental_configuration(kind, mounted)?;
         if self.has_rail_components() && self.has_facets() {
             if !self.element_components_spec().is_empty() {
                 return Err(Error::Data(
