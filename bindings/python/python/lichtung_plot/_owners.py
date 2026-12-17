@@ -3212,25 +3212,20 @@ class Marginal(
     __slots__ = ()
 
     def _region(
-        self, side: str, draw: _Draw | Plot, options: Mapping[str, object] | None,
+        self, side: str, draw: _Draw, options: Mapping[str, object] | None,
     ) -> Marginal:
-        if issubclass(type(draw), Plot):
-            if options is not None:
-                raise TypeError("draw_options requires a direct native constructor")
-            self._owner.marginal_draw(side, cast(Plot, draw)._owner)
-        else:
-            self._owner.marginal_draw(side, lambda: _draw_parts(cast("_Draw", draw), options))
+        self._owner.marginal_draw(side, lambda: _draw_parts(draw, options))
         return self
 
-    def joint(self, draw: _Draw | Plot, *, draw_options: Mapping[str, object] | None = None) -> Marginal:
+    def joint(self, draw: _Draw, *, draw_options: Mapping[str, object] | None = None) -> Marginal:
         """Use the paired x and y observations in the central scientific region."""
         return self._region("joint", draw, draw_options)
 
-    def top(self, draw: _Draw | Plot, *, draw_options: Mapping[str, object] | None = None) -> Marginal:
+    def top(self, draw: _Draw, *, draw_options: Mapping[str, object] | None = None) -> Marginal:
         """Use a child drawing of the paired x values above the joint plot."""
         return self._region("top", draw, draw_options)
 
-    def right(self, draw: _Draw | Plot, *, draw_options: Mapping[str, object] | None = None) -> Marginal:
+    def right(self, draw: _Draw, *, draw_options: Mapping[str, object] | None = None) -> Marginal:
         """Use a child drawing of the paired y values with a horizontal statistic."""
         return self._region("right", draw, draw_options)
 
@@ -3905,8 +3900,8 @@ def regression(
 def marginal(
     data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
     hue: _CategoryInput | None = None, group: _CategoryInput | None = None,
-    joint: _Draw | Plot | None = None, top: _Draw | Plot | None = None,
-    right: _Draw | Plot | None = None,
+    joint: _Draw | None = None, top: _Draw | None = None,
+    right: _Draw | None = None,
 ) -> Marginal:
     plot = Marginal._from_owner(_native._PlotOwner.marginal(
         data, x=x, y=y, hue=hue, group=group,
@@ -4915,21 +4910,26 @@ class Canvas(_Elements):
         )
 
 
-_Draw: TypeAlias = PanelDraw | Callable[..., Plot]
+_Draw: TypeAlias = PanelDraw | Plot | Callable[..., Plot]
+_DrawMode: TypeAlias = Literal["function", "constructor", "plot"]
 
 
 def _draw_parts(
     draw: _Draw, options: Mapping[str, object] | None,
-) -> tuple[Callable[[PanelData], Plot] | _native._PanelRecipe,
-           tuple[tuple[str, str, object], ...], bool]:
+) -> tuple[Callable[[PanelData], Plot] | _native._PanelRecipe | Plot,
+           tuple[tuple[str, str, object], ...], _DrawMode]:
     if type(draw) is PanelDraw:
         if options is not None:
             raise TypeError("draw_options requires a direct native constructor")
-        return draw._draw, draw._fields, False
+        return draw._draw, draw._fields, "function"
+    if isinstance(draw, Plot):
+        if options is not None:
+            raise TypeError("draw_options requires a direct native constructor")
+        return draw, (), "plot"
     prepared = _prepare_panel_options(draw, options)
     if prepared is not None:
-        return prepared[0], prepared[1], True
-    return cast(Callable[[PanelData], Plot], draw), (), False
+        return prepared[0], prepared[1], "constructor"
+    return cast(Callable[[PanelData], Plot], draw), (), "function"
 
 
 class Faceted(_Elements, _Guides, _Annotations, _LocalAxes):
@@ -5245,7 +5245,7 @@ def facet_map(
     column: _CategoryInput | FacetVars | None = None, draw: _Draw,
     draw_options: Mapping[str, object] | None = None,
 ) -> Faceted:
-    """Draw a recipe or function once per occupied combination of grouping fields."""
+    """Draw a recipe, function or existing Plot once per occupied data facet."""
     def axis(value: object) -> tuple[object, ...]:
         if value is None:
             return ()

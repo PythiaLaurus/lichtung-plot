@@ -1005,9 +1005,13 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     assert_type(native, PanelDraw)
     PanelDraw.recipe(recipe, bind={"data": "data"})  # type: ignore[dict-item]
     assert_type(scatter.facet_row(["a"]).map_facets(scatter_ctor), Faceted)
+    assert_type(scatter.facet_row(["a"]).map_facets(line), Faceted)
+    assert_type(facet_map(pd.DataFrame(), row=fields, draw=line), Faceted)
     mapped = facet_map(pd.DataFrame(), row=fields, column="season", draw=native)
     assert_type(mapped.facet_margins(over=["season"], draw=native), Faceted)
+    assert_type(mapped.facet_margins(over=["season"], draw=line), Faceted)
     assert_type(mapped.map_facets(native, target="all"), Faceted)
+    assert_type(mapped.map_facets(line, target="all", mode="overlay"), Faceted)
     assert_type(mapped.facet_shrink(True), Faceted)
     assert_type(mapped.get_facet_shrink(), bool | None)
     assert_type(mapped.source_rows("id").facet_margins(over=["site"]), Faceted)

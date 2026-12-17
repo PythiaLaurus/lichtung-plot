@@ -636,6 +636,17 @@ subtotal run that declaration on their own members. The same protocol applies
 to `map_facets` and `facet_margins`; take the receiver snapshot before
 reading options. Function and recipe declarations take no extra options.
 
+Python `facet_map`, `plot.map_facets`, `Faceted.map_facets` (replace and
+overlay) and `facet_margins` also accept an existing `Plot` instance as
+`draw`. Snapshot its native configuration, independent source bindings,
+observation identities and callback roots once per declaration; each target
+mounts its own editable occurrence. It consumes no projected parent fields or
+IDs, so parent `source_rows` rebinding leaves its rows unchanged, and later
+edits to the original `Plot` do not alter mounted snapshots. `draw_options`
+with a `Plot` is rejected like for `PanelDraw`. Deleting a live overlay layer
+or replacing a subtotal releases only the callback roots no longer referenced.
+Full capture records `draw.plot` and rebuilt maps retain later edits.
+
 Python `data.PanelDraw.recipe(recipe, bind={"data": data.PanelRole.DATA})`
 snapshots a Full Plot. Resolve the effective binding chain against the
 supplied table, capturing only the selected vectors. Rebase positional

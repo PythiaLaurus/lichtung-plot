@@ -1,5 +1,5 @@
 //! Regional acquisition is an edit of a complete Plot snapshot. Native draws
-//! run without a Python owner borrow, including when a row edit invokes both.
+//! run without a Python owner borrow, including rebinds across all regions.
 use std::sync::{Arc, OnceLock};
 
 use lichtung_plot::{
@@ -211,22 +211,14 @@ fn attach<K: MarginalFamily + Send>(
 ) -> PyResult<(Plot<MappedMarginal>, Vec<DrawnPanel>)> {
     let path = PanelPath::root().marginal(side);
     let parent = plot.marginal_inputs(side).map_err(crate::native_error)?;
-    let (draw, pins) = if let Ok(owner) = request.cast::<PyPlotOwner>() {
-        use lichtung_plot::data::IntoPanelDraw;
-        let (native, roots, inputs) = owner.try_borrow()?.faceted_snapshot(py)?;
-        let plot = all_families!(call_configs, native.as_ref(), cfg => cfg.native.clone().erase());
-        staged.roots.replace_region(path, roots, inputs, None)?;
-        (plot.into_panel_draw(), vec![])
-    } else {
-        let declaration = faceted::mapping::Declaration::resolve(request)?;
-        let (inputs, draw, holder) = declaration.regional(&staged.inputs, &parent)?;
-        staged.inputs = inputs;
-        staged
-            .roots
-            .replace_region(path, PlotRoots::default(), InputRoots::default(), None)?;
-        (draw, holder.into_iter().collect())
-    };
-    callbacks::draw_batch(py, pins, move || match side {
+    let declaration = faceted::mapping::Declaration::resolve(request)?;
+    let (inputs, bound) = declaration.regional(&staged.inputs, &parent)?;
+    staged.inputs = inputs;
+    let (draw, pin, roots, child_inputs) = bound.into_region();
+    staged
+        .roots
+        .replace_region(path, roots, child_inputs, None)?;
+    callbacks::draw_batch(py, pin.into_iter().collect(), move || match side {
         MarginalRegion::Joint => plot.joint(draw),
         MarginalRegion::Top => plot.top(draw),
         MarginalRegion::Right => plot.right(draw),

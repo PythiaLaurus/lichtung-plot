@@ -299,3 +299,101 @@ def test_temporal_recipe_and_rebuild_keep_backend_exactness(tmp_path):
     assert elapsed.unit is DurationUnit.MINUTE
     assert [v.nanoseconds for v in elapsed] == [10_000_000, 12_000_000]
     assert new.data(DataRole.Y).source_rows == (21, 22)
+
+
+def test_existing_plot_draw_snapshots_sources_callbacks_and_errors():
+    calls = []
+    def fmt(ctx):
+        calls.append(1)
+        return ctx.format_builtin()
+    fmt_ref = weakref.ref(fmt)
+    table = pd.DataFrame(dict(group=["A", "B", "A"], v=[2., 5., 9.], rid=[10, 11, 12]))
+    a = PanelPath.root().facet("A")
+    fit = lp.line(x=[0., 4.], y=[2., 5.]).source_rows([70, 71]).title("fit")
+    fit = fit.x_tick_format(lp.NumericFormat.value_function(fmt))
+    root = lp.facet_map(table, row="group", draw=fit)
+    fit.title("changed").source_rows([1, 2])
+    del fit, fmt
+    gc.collect()
+    assert fmt_ref() is not None
+    root.source_rows("rid")
+    child = root.get_panel(a)
+    assert child.get_title() == lp.Text("fit")
+    assert child.data(DataRole.X).source_rows == (70, 71)
+    calls.clear()
+    root.encode("svg", preserve_text=True)
+    assert calls
+    base = lp.scatter(table, x="v", y="v").source_rows("rid").facet_row("group")
+    for call in (
+        lambda: lp.facet_map(table, row="group", draw=child, draw_options={}),
+        lambda: base.map_facets(child, draw_options={}),
+        lambda: root.map_facets(child, target=a, draw_options={}),
+        lambda: root.facet_margins(over=["group"], draw=child, draw_options={}),
+    ):
+        with pytest.raises(TypeError, match="draw_options"):
+            call()
+    assert root.get_panel(a).get_title() == lp.Text("fit")
+    error = LookupError("tick refused")
+    def broken(ctx):
+        raise error
+    failing = lp.scatter(x=[1., 2.], y=[3., 4.]).x_tick_format(
+        lp.NumericFormat.value_function(broken))
+    failed = lp.facet_map(table.iloc[:1], row="group", draw=failing)
+    del failing, broken
+    gc.collect()
+    with pytest.raises(LookupError) as caught:
+        failed.encode("svg")
+    assert caught.value is error
+
+
+def test_existing_plot_overlays_margins_release_roots_and_full_readback(tmp_path):
+    from lichtung_plot.recipe import Recipe
+
+    table = pd.DataFrame(dict(group=["A", "B", "A"], v=[2., 5., 9.], rid=[10, 11, 12]))
+    a = PanelPath.root().facet("A")
+    total = PanelPath.root().facet(FacetMargin.total())
+    def render(s):
+        return lp.scatter(x=s.numeric("v"), y=s.numeric("v"))
+    root = lp.facet_map(table, row="group",
+                        draw=PanelDraw.function(render, numeric={"v": "v"}))
+    before = {ref.layer_slot for ref in root.elements(panel=a)}
+    def ov_fmt(ctx):
+        return ctx.format_builtin()
+    ov_ref = weakref.ref(ov_fmt)
+    overlay = lp.scatter(x=[1., 2.], y=[3., 4.]).source_rows([80, 81]).x_tick_format(
+        lp.NumericFormat.value_function(ov_fmt))
+    root.map_facets(overlay, target=a, mode="overlay")
+    (overlay_slot,) = {ref.layer_slot for ref in root.elements(panel=a)} - before
+    del overlay, ov_fmt
+    def margin_fmt(ctx):
+        return ctx.format_builtin()
+    margin_ref = weakref.ref(margin_fmt)
+    margin = lp.line(x=[2., 5.], y=[8., 11.]).source_rows([90, 91]).x_tick_format(
+        lp.NumericFormat.value_function(margin_fmt))
+    root.facet_margins(over=["group"], draw=margin)
+    del margin, margin_fmt
+    gc.collect()
+    assert ov_ref() is not None and margin_ref() is not None
+    root.source_rows("rid")
+    assert root.get_panel(total).data(DataRole.X).source_rows == (90, 91)
+    assert root.get_panel(a).data(DataRole.X).source_rows == (10, 12)
+    root.encode("svg", preserve_text=True)
+    assert ov_ref() is not None and margin_ref() is not None
+    root.remove_elements([root.element_ref(overlay_slot, panel=a)])
+    gc.collect()
+    assert ov_ref() is None and margin_ref() is not None
+    root.replace_panel(total, lp.line(x=[0.], y=[0.]))
+    gc.collect()
+    assert margin_ref() is None
+    assert root.encode("svg")
+
+    mapped = lp.facet_map(table, row="group", draw=lp.scatter(x=[1., 2.], y=[3., 4.]))
+    path = tmp_path / "mapped.toml"
+    mapped.recipe(path)
+    recipe = Recipe.read(path)
+    inputs = {b.name: table if b.name == "data" else [1., 2., 3., 4.]
+              for b in recipe.bindings()}
+    rebuilt = recipe.build(inputs)
+    rebuilt.map_facets(lp.line(x=[2., 3.], y=[4., 5.]), target=a)
+    assert tuple(rebuilt.get_panel(a).data(DataRole.X)) == (2., 3.)
+    assert rebuilt.encode("svg")
