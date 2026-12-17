@@ -582,7 +582,7 @@ pub(super) fn validate_edited_scale_groups<'a>(
         }
         let plot = current
             .placements
-            .plot(plot_index)
+            .declaration_host(plot_index)
             .ok_or_else(|| Error::Render("edited Plot placement is missing".into()))?;
         if !plot.scale_groups_spec().is_empty() {
             has_groups = true;

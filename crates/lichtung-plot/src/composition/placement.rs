@@ -51,6 +51,16 @@ impl ProjectionFrom {
     pub(crate) fn output(&self) -> Option<&Output> {
         self.output.as_ref()
     }
+
+    fn captured_panel(&self) -> Result<&crate::elements::drawn::CapturedPanelProjection> {
+        let output = self.output().expect("external panel");
+        let canonical = output.layout_report()?.canonical_panel_cow(self.panel())?;
+        let registry = output
+            .scene()
+            .drawn_registry()
+            .ok_or_else(|| Error::Data("output has no native panel projection registry".into()))?;
+        registry.panel_projection(&canonical)
+    }
 }
 
 impl From<crate::layout::PanelPath> for ProjectionFrom {
@@ -1024,7 +1034,10 @@ impl CompositionSource {
             return source.root().viewport.is_none() && source.root().has_component_layout();
         }
         if let Source::Panel(panel) = &self.0 {
-            return match panel.host.added_layers_spec()[0].as_authored() {
+            let Some(entry) = panel.host.added_layers_spec().first() else {
+                return false;
+            };
+            return match entry.as_authored() {
                 None => {
                     projection.from.is_none() && base.is_none_or(|base| base.panel_count() == 0)
                 }
@@ -1497,6 +1510,9 @@ impl Placement {
     }
 
     pub(crate) fn projection_from_path(&self) -> Option<&crate::layout::PanelPath> {
+        if self.empty_scientific_panel() {
+            return None;
+        }
         self.projection_from
             .as_ref()
             .and_then(ProjectionFrom::base_panel)
@@ -1568,7 +1584,7 @@ impl Placement {
     }
 
     pub(crate) fn content_borrows_unique_base_projection(&self) -> Result<bool> {
-        if self.projection_from.is_some() {
+        if self.projection_from.is_some() || self.empty_scientific_panel() {
             return Ok(false);
         }
         Ok(self
@@ -1591,17 +1607,10 @@ impl Placement {
         let Some(projection) = self.projection_from.as_ref() else {
             return Ok(Vec::new());
         };
-        let Some(output) = projection.output() else {
+        if !projection.is_external() || self.empty_scientific_panel() {
             return Ok(Vec::new());
-        };
-        let canonical = output
-            .layout_report()?
-            .canonical_panel_cow(projection.panel())?;
-        let registry = output
-            .scene()
-            .drawn_registry()
-            .ok_or_else(|| Error::Data("output has no native panel projection registry".into()))?;
-        let captured = registry.panel_projection(&canonical)?;
+        }
+        let captured = projection.captured_panel()?;
         let selected =
             captured.select_axes(self.content_axes.x.as_ref(), self.content_axes.y.as_ref())?;
         let installed;
@@ -1684,6 +1693,9 @@ impl Placement {
     pub(crate) fn editable_target_borrow(
         &self,
     ) -> Result<Option<(&crate::layout::PanelPath, usize, usize)>> {
+        if self.empty_scientific_panel() {
+            return Ok(None);
+        }
         self.validate()?;
         if self.boundary.is_some() {
             return Err(Error::Data(

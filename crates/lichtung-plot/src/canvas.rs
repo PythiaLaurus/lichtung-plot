@@ -3255,6 +3255,14 @@ impl Canvas {
                     self.resolve_reserved_slot(owner, row, column)?;
                 }
                 self.validate_free_panel_dependents(&[order])?;
+                if let Some(reference) = placement.live_element_ref() {
+                    let index = self.placements.grid_len() + order;
+                    if self.element_reference_target(reference, &[index]).is_some() {
+                        return Err(Error::Data(
+                            "a replacement cannot reference the mount it retires".into(),
+                        ));
+                    }
+                }
                 let placements = Arc::make_mut(&mut self.placements);
                 placements.replace_placement_free_order(order, placement)?;
             }
@@ -3439,7 +3447,7 @@ impl Canvas {
             let index = grid_len
                 .checked_add(order)
                 .ok_or_else(|| Error::Render("Canvas free panel index overflowed".into()))?;
-            if targets.binary_search(&index).is_ok() {
+            if targets.binary_search(&index).is_ok() || placement.empty_scientific_panel() {
                 continue;
             }
             if let Some((owner, _, _)) = placement.editable_target_borrow()? {
@@ -9245,6 +9253,9 @@ impl Canvas {
                 let index = grid_len + order;
                 let owner = scope.owner_path(index);
                 if let Some(placement) = self.placements.free_owners()[order].placement() {
+                    if placement.empty_scientific_panel() {
+                        continue;
+                    }
                     let role = if let Some((panel, _)) = scope.guide_panel(index) {
                         panel.paint_role()
                     } else if placement.local_source().is_some()

@@ -3,7 +3,7 @@
 use super::{CompositionSource, Placement, Source, StandaloneDomain};
 use crate::builder::PlotDescription;
 use crate::elements::{ElementQuery, ElementSnapshot, OccurrenceIdentity};
-use crate::Result;
+use crate::{Error, Result};
 
 #[derive(Clone)]
 pub(crate) struct ScientificPanel {
@@ -32,7 +32,9 @@ impl ScientificPanel {
             &o.ancestors,
             &o.placement,
             &o.declaring_panel,
-            &roots[0],
+            roots
+                .first()
+                .ok_or_else(|| Error::Data("removed scientific panel has no declaration".into()))?,
         )
     }
 }
@@ -50,7 +52,7 @@ impl CompositionSource {
             Err(crate::Error::Data(_)) => return Ok(()),
             Err(error) => return Err(error),
         };
-        let host = match crate::canvas::panel_host((**snapshot).clone()) {
+        let host = match crate::canvas::panel_host((**snapshot).clone(), false) {
             Ok(host) => host,
             Err(crate::Error::Data(_)) => return Ok(()),
             Err(error) => return Err(error),
@@ -65,6 +67,99 @@ impl CompositionSource {
 }
 
 impl Placement {
+    pub(crate) fn empty_scientific_panel(&self) -> bool {
+        self.scientific_host()
+            .is_some_and(|host| host.added_layers_spec().is_empty())
+    }
+
+    /// Called only on the staged Canvas. Keep the placement (including its
+    /// axes and target) while changing the declaration behind this occurrence.
+    pub(crate) fn edit_scientific(
+        &mut self,
+        edit: impl FnOnce(&mut PlotDescription) -> Result<()>,
+    ) -> Result<()> {
+        let Source::Panel(panel) = &mut self.source.0 else {
+            return Err(Error::Data(
+                "placement has no scientific declaration".into(),
+            ));
+        };
+        let panel = std::sync::Arc::make_mut(panel);
+        edit(&mut panel.host)?;
+        let Some(entry) = panel.host.added_layers_spec().first() else {
+            // Removing the declaration releases its scientific dependencies.
+            // The empty mount retains its settings for replace_free_panel.
+            let root = panel.host.panel_root;
+            panel.host = crate::Drawing::new().into_description();
+            panel.host.panel_root = root;
+            panel.domain = StandaloneDomain::Local;
+            return Ok(());
+        };
+        if let Some(layer) = entry.as_authored() {
+            if layer
+                .elements
+                .iter()
+                .any(crate::Element::has_component_layout_in_tree)
+            {
+                return Err(Error::Data(
+                    "responsive Element layout requires a local panel".into(),
+                ));
+            }
+            layer.validate_alignment()?;
+            panel.domain = StandaloneDomain::authored(layer, panel.host.has_element_root())?;
+            panel.supports_axes =
+                crate::orchestrator::elements_draw::layer_uses_data_bindings(layer);
+        } else {
+            panel.domain = if entry
+                .as_scientific()
+                .is_some_and(|sci| sci.source.primary_visible_spec())
+            {
+                StandaloneDomain::Provider
+            } else {
+                StandaloneDomain::Local
+            };
+            panel.supports_axes = true;
+        }
+        self.validate()?;
+        self.validate_external_content()
+    }
+
+    pub(crate) fn validate_live_axes(&self, provider: &PlotDescription) -> Result<()> {
+        let Source::Panel(panel) = &self.source.0 else {
+            return Ok(());
+        };
+        let projection = self
+            .source
+            .content_projection(self.projection_from.as_ref(), &self.content_axes)?;
+        crate::orchestrator::elements_draw::validate_live_placement_axes(
+            &panel.host,
+            provider,
+            projection.domain,
+            projection.axes,
+        )
+    }
+
+    fn validate_external_content(&self) -> Result<()> {
+        let Some(projection) = self.projection_from.as_ref().filter(|p| p.is_external()) else {
+            return Ok(());
+        };
+        let captured = projection.captured_panel()?;
+        let selected =
+            captured.select_axes(self.content_axes.x.as_ref(), self.content_axes.y.as_ref())?;
+        let host = self.scientific_host().expect("edited scientific placement");
+        let entry = &host.added_layers_spec()[0];
+        if let Some(layer) = entry.as_authored() {
+            crate::orchestrator::elements_draw::validate_authored_projected_content(
+                layer, captured, &selected,
+            )?;
+        } else if let Some(sci) = entry.as_scientific() {
+            crate::orchestrator::elements_draw::validate_projected_axis_domains(
+                &sci.source,
+                &selected,
+            )?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn scientific_host(&self) -> Option<&PlotDescription> {
         match &self.source.0 {
             Source::Panel(panel) => Some(&panel.host),
@@ -91,6 +186,9 @@ impl Placement {
         let host = self
             .scientific_host()
             .expect("installed scientific placement");
+        if host.added_layers_spec().is_empty() {
+            return Ok(None);
+        }
         let projection = self
             .source
             .content_projection(self.projection_from.as_ref(), &self.content_axes)?;

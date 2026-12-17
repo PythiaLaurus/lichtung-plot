@@ -6,7 +6,7 @@ use crate::elements::{AuthoredLayer, DomainUse};
 use crate::layout::{AxisSide, FrozenProjectionAxis};
 use crate::orchestrator::registration::PrimaryInput;
 use crate::theme::ResolvedTheme;
-use crate::{Drawing, Error, Layer, Result};
+use crate::{Drawing, Error, Result};
 
 pub(super) fn prepare_single_axis(
     mut layer: AuthoredLayer,
@@ -33,9 +33,10 @@ pub(super) fn prepare_single_axis(
     // Prepare only domains. No rendering, tick generation, or custom mark
     // expansion is needed to obtain the Drawing's own observation window.
     layer.domain_use = [DomainUse::XOnly, DomainUse::YOnly][independent];
-    let source = Drawing::new()
-        .add(Layer::from_authored(layer))?
-        .into_description();
+    // This is a domain calculation, not another installation. In particular
+    // Drawing::add would mint new IDs and detach member edits and captures.
+    let mut source = Drawing::new().into_description();
+    source.push_added_content(crate::builder::AddedLayerContent::Authored(Box::new(layer)))?;
     let (collector, window) =
         crate::orchestrator::scientific_overlay::collect_primary_temporal_domain(
             &source,

@@ -18,6 +18,7 @@ use crate::{
 };
 
 struct ResolvedPlot<'a> {
+    layout_panel: bool,
     indices: Vec<usize>,
     inset_slots: Vec<usize>,
     ancestors: AncestorChain,
@@ -218,6 +219,7 @@ impl Canvas {
             };
             let resolved = plot.resolve_inset_path(&base, tail)?;
             return Ok(ResolvedPanel::Plot(ResolvedPlot {
+                layout_panel: current.placements.plot(idx).is_some(),
                 indices,
                 inset_slots: resolved.inset_slots,
                 ancestors: resolved.occurrence.ancestors,
@@ -293,12 +295,12 @@ impl Canvas {
         }
         let mut placement = current
             .placements
-            .plot_identity(leaf)
-            .ok_or_else(|| Error::Data("editing a scientific Placement is unsupported".into()))?
+            .owner_identity(leaf)
+            .ok_or_else(|| Error::Render("edited panel owner is missing".into()))?
             .clone();
         let mut plot = current
             .placements
-            .plot(leaf)
+            .declaration_host(leaf)
             .ok_or_else(|| Error::Render("edited Plot placement is missing".into()))?;
         declaring_steps.extend_from_slice(current.placements.owner_path(leaf).steps());
         for &slot in inset_slots {
@@ -326,11 +328,12 @@ impl Canvas {
         ))
     }
 
-    fn plot_mut_at(
+    fn edit_plot_at(
         &mut self,
         indices: &[usize],
         inset_slots: &[usize],
-    ) -> Result<&mut PlotDescription> {
+        edit: impl FnOnce(&mut PlotDescription) -> Result<()>,
+    ) -> Result<()> {
         let mut current = self;
         let (&leaf, parents) = indices.split_last().expect("non-empty plot index chain");
         for &idx in parents {
@@ -341,13 +344,20 @@ impl Canvas {
         let placements = std::sync::Arc::make_mut(&mut current.placements);
         // An edited native declaration no longer matches a recipe binding.
         if placements
-            .plot(leaf)
+            .declaration_host(leaf)
             .is_some_and(|plot| plot.panel_root.is_some())
         {
             placements.set_content_origin(leaf, None);
         }
-        let plot = placements.plot_mut(leaf).expect("resolved Plot placement");
-        plot.inset_child_mut(inset_slots)
+        if let Some(order) = placements.free_order(leaf) {
+            if let Some(placement) = placements.free_owners_mut()[order].placement_mut() {
+                return placement.edit_scientific(edit);
+            }
+        }
+        let plot = placements
+            .plot_mut(leaf)
+            .ok_or_else(|| Error::Render("edited panel declaration is missing".into()))?;
+        edit(plot.inset_child_mut(inset_slots)?)
     }
 
     fn walk_owners(
@@ -385,7 +395,9 @@ impl Canvas {
             let index = frame.next;
             frame.next += 1;
             let plot = if include_placements {
-                canvas.placements.declaration_host(index)
+                canvas.placements.declaration_host(index).filter(|plot| {
+                    plot.panel_root.is_none() || !plot.added_layers_spec().is_empty()
+                })
             } else {
                 canvas.placements.plot(index)
             };
@@ -640,6 +652,7 @@ impl Canvas {
         let mut staged = self.clone();
         let mut by_panel: std::collections::BTreeMap<(Vec<usize>, Vec<usize>), Vec<ElementRef>> =
             std::collections::BTreeMap::new();
+        let mut scientific = std::collections::BTreeSet::new();
         let mut scale_plots = std::collections::BTreeSet::new();
         let mut local = local::Batch::default();
         for r in refs {
@@ -651,6 +664,9 @@ impl Canvas {
                 }
                 ResolvedPanel::Empty => return Err(stale_ref_error(&r)),
             };
+            if !resolved.layout_panel {
+                scientific.insert(resolved.indices.clone());
+            }
             if touches_scale_channel {
                 scale_plots.insert(resolved.indices.clone());
             }
@@ -662,14 +678,18 @@ impl Canvas {
         let root_id = staged.placements.root_id.clone();
         for ((indices, inset_slots), group) in by_panel {
             let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
-            let plot = staged.plot_mut_at(&indices, &inset_slots)?;
-            crate::elements::ops::edit_elements(
-                plot, &root_id, &ancestors, &id, &declaring, &group, &edit_list,
-            )?;
+            staged.edit_plot_at(&indices, &inset_slots, |plot| {
+                crate::elements::ops::edit_elements(
+                    plot, &root_id, &ancestors, &id, &declaring, &group, &edit_list,
+                )
+            })?;
         }
         local.edit(&mut staged, &edit_list)?;
         if !scale_plots.is_empty() {
             super::scale::validate_edited_scale_groups(&staged, scale_plots.iter())?;
+        }
+        if !scientific.is_empty() {
+            self.validate_element_dependencies(&staged, &scientific)?;
         }
         self = staged;
         Ok(self)
@@ -695,21 +715,20 @@ impl Canvas {
                 let inset_slots = resolved.inset_slots;
                 let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
                 let root_id = staged.placements.root_id.clone();
-                let plot = staged.plot_mut_at(&indices, &inset_slots)?;
-                if plot.panel_root.is_some() && reference.parent_id().is_none() {
-                    use crate::elements::ops::ResolvedTarget;
-                    let (target, _) = crate::elements::ops::resolve_ref(
-                        plot, &root_id, &ancestors, &id, &declaring, reference,
-                    )?;
-                    if reference.selection().is_some() || reference.is_occurrence_restricted() {
-                        return Err(Error::Data(
-                            "replace_element requires a declaration, not a member or occurrence"
-                                .into(),
-                        ));
-                    }
-                    let replacement = replacement.into();
-                    let name =
-                        match (target, &replacement) {
+                staged.edit_plot_at(&indices, &inset_slots, |plot| {
+                    if plot.panel_root.is_some() && reference.parent_id().is_none() {
+                        use crate::elements::ops::ResolvedTarget;
+                        let (target, _) = crate::elements::ops::resolve_ref(
+                            plot, &root_id, &ancestors, &id, &declaring, reference,
+                        )?;
+                        if reference.selection().is_some() || reference.is_occurrence_restricted() {
+                            return Err(Error::Data(
+                                "replace_element requires a declaration, not a member or occurrence"
+                                    .into(),
+                            ));
+                        }
+                        let replacement = replacement.into();
+                        let name = match (target, &replacement) {
                             (
                                 ResolvedTarget::AuthoredRoot { vec_index, .. }
                                 | ResolvedTarget::ScientificRoot { vec_index, .. },
@@ -728,21 +747,26 @@ impl Canvas {
                                     .into(),
                             )),
                         };
-                    // Only the attachment name follows the panel. The new declaration
-                    // supplies its own binding domain and gets a fresh subtree.
-                    *plot =
-                        super::placement::panel_host_named(replacement, name.map(str::to_owned))?;
-                } else {
-                    crate::elements::ops::replace_element(
-                        plot,
-                        &root_id,
-                        &ancestors,
-                        &id,
-                        &declaring,
-                        reference,
-                        replacement.into(),
-                    )?;
-                }
+                        // Only the attachment name follows the panel. The new declaration
+                        // supplies its own binding domain and gets a fresh subtree.
+                        *plot = super::placement::panel_host_named(
+                            replacement,
+                            name.map(str::to_owned),
+                            resolved.layout_panel,
+                        )?;
+                    } else {
+                        crate::elements::ops::replace_element(
+                            plot,
+                            &root_id,
+                            &ancestors,
+                            &id,
+                            &declaring,
+                            reference,
+                            replacement.into(),
+                        )?;
+                    }
+                    Ok(())
+                })?;
                 super::scale::validate_edited_scale_groups(&staged, std::iter::once(&indices))?;
                 indices
             }
@@ -815,10 +839,11 @@ impl Canvas {
         let mut staged = self.clone();
         let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
         let root_id = staged.placements.root_id.clone();
-        let plot = staged.plot_mut_at(&indices, &inset_slots)?;
-        crate::elements::ops::move_elements(
-            plot, &root_id, &ancestors, &id, &declaring, &refs, &order,
-        )?;
+        staged.edit_plot_at(&indices, &inset_slots, |plot| {
+            crate::elements::ops::move_elements(
+                plot, &root_id, &ancestors, &id, &declaring, &refs, &order,
+            )
+        })?;
         self = staged;
         Ok(self)
     }
@@ -856,10 +881,11 @@ impl Canvas {
         let root_id = staged.placements.root_id.clone();
         for ((indices, inset_slots), group) in by_panel {
             let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
-            let plot = staged.plot_mut_at(&indices, &inset_slots)?;
-            crate::elements::ops::remove_elements(
-                plot, &root_id, &ancestors, &id, &declaring, &group,
-            )?;
+            staged.edit_plot_at(&indices, &inset_slots, |plot| {
+                crate::elements::ops::remove_elements(
+                    plot, &root_id, &ancestors, &id, &declaring, &group,
+                )
+            })?;
         }
         if !scale_plots.is_empty() {
             super::scale::validate_edited_scale_groups(&staged, scale_plots.iter())?;

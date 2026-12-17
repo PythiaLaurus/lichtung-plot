@@ -5,6 +5,79 @@ use super::{Canvas, ElementRef, Error, ResolvedPanel, Result};
 use crate::elements::ops;
 
 impl Canvas {
+    /// Validate the whole staged batch. Resolve an implicit supplier at most
+    /// once per Canvas level, without enrolling any deferred training host.
+    fn validate_scientific_placements(&self, depth: usize, changed: &[&Vec<usize>]) -> Result<()> {
+        let mut retired = Vec::new();
+        let mut unique = None;
+        for path in changed.iter().filter(|path| path.len() == depth + 1) {
+            crate::operation::check()?;
+            let Some(order) = self.placements.free_order(path[depth]) else {
+                continue;
+            };
+            let Some(placement) = self.placements.free_owners()[order].placement() else {
+                continue;
+            };
+            if placement.scientific_host().is_none() {
+                continue;
+            }
+            if placement.empty_scientific_panel() {
+                super::reserve_growth(&mut retired, 1, "retired placement frames")?;
+                retired.push(order);
+                continue;
+            }
+            let provider = if let Some(path) = placement.projection_from_path() {
+                path
+            } else if placement.content_borrows_unique_base_projection()? {
+                if unique.is_none() {
+                    unique = Some(self.unique_plot_panel_path(false)?);
+                }
+                // Missing or ambiguous providers are diagnosed at preparation.
+                let Some(Some(path)) = &unique else { continue };
+                path
+            } else {
+                continue;
+            };
+            match self.resolve_panel_path(provider)? {
+                ResolvedPanel::Plot(plot) if plot.layout_panel => {
+                    placement.validate_live_axes(plot.plot)?;
+                }
+                _ => {
+                    return Err(Error::Data(
+                        format!("invalid projection_from panel: {provider:?}").into(),
+                    ))
+                }
+            }
+        }
+        if !retired.is_empty() {
+            self.validate_free_panel_dependents(&retired)?;
+        }
+        Ok(())
+    }
+
+    fn check_nested_frame(&self, after: &Self, path: &crate::layout::PanelPath) -> Result<()> {
+        if path.steps().len() < 2 {
+            return Ok(());
+        }
+        let retired = match after.resolve_panel_path(path) {
+            Ok(ResolvedPanel::Plot(plot)) => {
+                !plot.layout_panel && plot.plot.added_layers_spec().is_empty()
+            }
+            Ok(_) | Err(Error::Data(_)) => false,
+            Err(error) => return Err(error),
+        };
+        if retired {
+            if let ResolvedPanel::Plot(plot) = self.resolve_panel_path(path)? {
+                if !plot.plot.added_layers_spec().is_empty() {
+                    return Err(Error::Data(
+                        format!("cannot retire {path:?}: required by a placement target").into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn check_placement_source(&self, reference: &ElementRef) -> Result<()> {
         let resolved = match self.resolve_ref_panel(reference)? {
             ResolvedPanel::Plot(plot) => plot,
@@ -44,8 +117,21 @@ impl Canvas {
         while let Some((before, after, depth, changed)) = stack.pop() {
             crate::operation::check()?;
             after.validate_alignments()?;
-            for (_, owner, placement) in before.placements.free_placements() {
+            after.validate_scientific_placements(depth, changed)?;
+            for (_, owner, placement) in after.placements.free_placements() {
                 crate::operation::check()?;
+                if placement.empty_scientific_panel() {
+                    continue;
+                }
+                let mut check = Ok(());
+                placement.visit_target_rect_refs(&mut |target| {
+                    if let Some(path) = target.panel_path() {
+                        if check.is_ok() {
+                            check = before.check_nested_frame(after, path);
+                        }
+                    }
+                });
+                check?;
                 let Some(reference) = placement.live_element_ref() else {
                     continue;
                 };

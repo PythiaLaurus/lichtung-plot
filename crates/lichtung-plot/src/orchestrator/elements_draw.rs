@@ -9,7 +9,9 @@
 
 mod path_text;
 mod placement;
-pub(crate) use placement::{PanelCapture, StandaloneInput, StandaloneOutput};
+pub(crate) use placement::{
+    validate_live_placement_axes, PanelCapture, StandaloneInput, StandaloneOutput,
+};
 mod polyline;
 mod record;
 mod standalone;
@@ -623,7 +625,7 @@ impl AuthoredElementsSnapshot {
                 );
             }
             let mut owned = match snapshot {
-                Some(snapshot) => crate::canvas::panel_host(snapshot)?,
+                Some(snapshot) => crate::canvas::panel_host(snapshot, false)?,
                 None => host.expect("installed host").clone(),
             };
             if let Some(theme) = parent_theme {
@@ -1166,18 +1168,7 @@ impl StandaloneDomain {
                 LayerDeclaration::Primary(desc, _) => desc.primary_visible_spec(),
                 LayerDeclaration::Points(_) => true,
                 LayerDeclaration::BarPoints(_) => false, // rejected by into_authored
-                LayerDeclaration::Authored(layer) => {
-                    if !layer.visible {
-                        return Ok(Self::Local);
-                    }
-                    if layer.from_read_element {
-                        return Ok(Self::Provider);
-                    }
-                    if !layer_uses_data_bindings(layer) {
-                        return Ok(Self::Local);
-                    }
-                    return authored_domain(layer);
-                }
+                LayerDeclaration::Authored(layer) => return Self::authored(layer, false),
             },
         };
         Ok(if needs_panel {
@@ -1185,6 +1176,24 @@ impl StandaloneDomain {
         } else {
             Self::Local
         })
+    }
+
+    // Read the installed declaration directly: exporting a snapshot would turn
+    // a newly authored layer into a provider-dependent read_element layer.
+    pub(crate) fn authored(layer: &AuthoredLayer, element_root: bool) -> Result<Self> {
+        if !layer.visible {
+            return Ok(Self::Local);
+        }
+        if layer.from_read_element {
+            return Ok(Self::Provider);
+        }
+        if !layer_uses_data_bindings(layer) {
+            return Ok(Self::Local);
+        }
+        if element_root {
+            return Ok(Self::Provider);
+        }
+        authored_domain(layer)
     }
 }
 
@@ -2365,7 +2374,7 @@ fn standalone_scientific_layer(
     sci
 }
 
-fn validate_projected_axis_domains(
+pub(crate) fn validate_projected_axis_domains(
     source: &PlotDescription,
     selected: &crate::elements::projection::SelectedPanelAxes<'_>,
 ) -> Result<()> {
@@ -2413,7 +2422,13 @@ fn prepare_standalone_projected_layer(
         Some(theme) => theme.resolve()?,
         None => crate::Theme::publication().resolve()?,
     };
-    let sci = standalone_scientific_layer(owned, &local_projection);
+    let mut sci = standalone_scientific_layer(owned, &local_projection);
+    if let Some(installed) = capture
+        .as_ref()
+        .and_then(|c| c.host.added_layers_spec()[0].as_scientific())
+    {
+        sci.clip.clone_from(&installed.clip);
+    }
     let parent = capture.as_ref().map(|c| c.parent);
     let (frozen, _, _) = crate::layout::kernel::plan_root_with_options(
         crate::layout::RootRequest::ExactSize(size),
@@ -2725,6 +2740,22 @@ fn prepare_standalone_authored_layer(
     let mounted = capture
         .as_ref()
         .map(|c| (c.host, c.owner.clone(), c.parent));
+    let patched;
+    let mut group = None;
+    let mut members = MemberOverrides::default();
+    let mut layer = layer;
+    if let Some((host, _, _)) = &mounted {
+        if !host.payload.element_overrides.is_empty() {
+            (patched, group) = apply_authored_layer_overrides(
+                layer,
+                &host.payload.element_overrides,
+                None,
+                resolved_theme,
+            );
+            layer = &patched;
+            members = MemberOverrides::new(host, None);
+        }
+    }
     let (frozen, _, _) = crate::layout::kernel::plan_root_with_options(
         request_size,
         false,
@@ -2741,7 +2772,7 @@ fn prepare_standalone_authored_layer(
             let mut body_index = 0_u32;
             let mut collector = AuthoredTextCensus {
                 registration: None,
-                members: &MemberOverrides::default(),
+                members: &members,
                 theme: resolved_theme,
                 facet_cell: None,
                 operation: Some(&operation),
@@ -2772,6 +2803,13 @@ fn prepare_standalone_authored_layer(
             let request = TextRequestContext::new(resolved_theme, &prepared.text);
             let mut ops = Vec::new();
             if let Some((host, owner, _)) = &mounted {
+                if let Some((opacity, blend, isolation)) = group {
+                    ops.push(DrawOp::BeginGroup {
+                        opacity,
+                        blend,
+                        isolation,
+                    });
+                }
                 placement::emit(
                     host,
                     owner,
@@ -2782,6 +2820,9 @@ fn prepare_standalone_authored_layer(
                     &prepared.operation,
                     &mut ops,
                 )?;
+                if group.is_some() {
+                    ops.push(DrawOp::EndGroup);
+                }
             } else {
                 emit_authored_layer(
                     layer,
@@ -8024,7 +8065,7 @@ fn walk_authored_projected_elements<'a>(
     clippy::too_many_lines,
     reason = "one iterative pass validates layer columns, nested element transforms, coordinates, clips and paint axes against selected frozen metadata"
 )]
-fn validate_authored_projected_content(
+pub(crate) fn validate_authored_projected_content(
     layer: &AuthoredLayer,
     captured: &crate::elements::drawn::CapturedPanelProjection,
     selected: &crate::elements::projection::SelectedPanelAxes<'_>,
