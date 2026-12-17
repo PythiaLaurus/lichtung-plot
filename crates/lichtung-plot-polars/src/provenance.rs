@@ -1,4 +1,4 @@
-use lichtung_plot::data::SourceRows;
+use lichtung_plot::data::{ExactInteger, SourceRows};
 use polars_core::prelude::{Column, DataType};
 
 use crate::error::{AdapterError as Error, BindingResult as Result};
@@ -49,6 +49,34 @@ fn collect_ids<T: Copy + TryInto<usize> + std::fmt::Debug>(
         );
     }
     Ok(ids)
+}
+
+/// Snapshot exact nullable integers without floating-point or size coercion.
+pub(crate) fn integers(column: &Column) -> Result<Vec<Option<ExactInteger>>> {
+    macro_rules! collect {
+        ($accessor:ident) => {{
+            let values = column
+                .as_materialized_series()
+                .$accessor()
+                .map_err(|source| error::polars(column, source))?;
+            let mut out = snapshot::buffer(column, "integer")?;
+            out.extend(values.iter().map(|value| value.map(ExactInteger::from)));
+            out
+        }};
+    }
+    match column.dtype() {
+        DataType::Int8 => Ok(collect!(i8)),
+        DataType::Int16 => Ok(collect!(i16)),
+        DataType::Int32 => Ok(collect!(i32)),
+        DataType::Int64 => Ok(collect!(i64)),
+        DataType::Int128 => Ok(collect!(i128)),
+        DataType::UInt8 => Ok(collect!(u8)),
+        DataType::UInt16 => Ok(collect!(u16)),
+        DataType::UInt32 => Ok(collect!(u32)),
+        DataType::UInt64 => Ok(collect!(u64)),
+        DataType::UInt128 => Ok(collect!(u128)),
+        _ => Err(error::unsupported(column, "integer")),
+    }
 }
 
 /// Snapshot exact unique non-null nonnegative integer IDs fitting usize.

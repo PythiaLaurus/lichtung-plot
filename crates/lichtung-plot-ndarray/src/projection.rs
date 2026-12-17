@@ -282,6 +282,7 @@ impl ArraySource for ColumnProjection<'_> {
     projected_column!(category_column, Option<String>);
     projected_column!(boolean_column, Option<bool>);
     projected_column!(id_column, usize);
+    projected_column!(integer_column, Option<crate::data::ExactInteger>);
 
     fn axis_column(&self, index: usize, role: &'static str) -> BindingResult<AxisValues> {
         match sealed::Sealed::axis_kind(self, index, role)? {

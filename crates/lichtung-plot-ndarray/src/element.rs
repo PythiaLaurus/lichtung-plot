@@ -113,6 +113,10 @@ pub trait ArrayElement: sealed::Sealed + std::fmt::Debug {
         None
     }
     #[doc(hidden)]
+    fn exact_integer(&self) -> Option<crate::data::ExactInteger> {
+        None
+    }
+    #[doc(hidden)]
     fn recipe_key(&self) -> Option<crate::data::RawKey>;
 }
 
@@ -123,6 +127,9 @@ macro_rules! source_numeric {
             const ID: bool = true;
             fn numeric(&self) -> Option<f64> { self.to_f64() }
             fn id(&self) -> Option<usize> { self.to_usize() }
+            fn exact_integer(&self) -> Option<crate::data::ExactInteger> {
+                Some(crate::data::ExactInteger::from(*self))
+            }
             fn recipe_key(&self)->Option<crate::data::RawKey>{Some(crate::data::RawKey::Integer((*self).into()))}
         }
     )+};
@@ -184,6 +191,9 @@ where
     }
     fn id(&self) -> Option<usize> {
         self.as_ref().and_then(ArrayElement::id)
+    }
+    fn exact_integer(&self) -> Option<crate::data::ExactInteger> {
+        self.as_ref().and_then(ArrayElement::exact_integer)
     }
     fn recipe_key(&self) -> Option<crate::data::RawKey> {
         self.as_ref().and_then(ArrayElement::recipe_key)

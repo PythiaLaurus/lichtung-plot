@@ -584,6 +584,37 @@ keeps its role identities and selections without borrowing the context.
 A single iterator of `&dyn FacetPlotSource` may mix native and adapted
 families. The composite follows the [layout contract](05_LAYOUT_SYSTEM.md).
 
+Both adapters keep the core `Faceted` type and add
+`Faceted::map_grid(source, row, column, draw)` through the hidden core
+`data::FacetGridDraw` extension point. A side accepts one categorical selector
+directly or `layout::FacetVars::nested` of two or more. ndarray selects with
+logical column indices or direct one-dimensional views/validity pairs; Polars
+selects with exact field names or borrowed direct Series/Column. Fields remain
+distinct by original identity across both sides. The draw is the adapter's own
+`PanelDraw::function` (which may declare no attached fields) or
+`PanelDraw::recipe(&recipe).bind(name, role)?`. Use the same explicit column
+declarations for either draw. A `PanelRole::Data` substitution selects keys
+from that projection; an alias is not a new source key.
+
+`PanelDraw::numeric`, `category`, `boolean`, `id` and `source_rows` declare
+only the inputs a callback may read. They accept an adapter source selector, a
+direct variable or an already native value; IDs remain exact nullable integers
+and never pass through f64. One `map_grid` call binds all selected source
+columns in one capture batch, reads only those fields, and snapshots them into
+the core `PanelInputs`/`PanelDraw` contract. The parent table's actual row count
+establishes the observation domain, so an empty declaration still projects and
+draws real panel membership and supplied source rows. Every facet field,
+declared column, direct variable and source-row map must match that parent
+length; duplicate `source_rows` declarations fail instead of overwriting.
+Aliases never replace original keys or selectors: all source-bound roles
+including exact `id` retain their capture batch, selector, original name/key,
+validity and original slots, and direct variables keep independent direct
+captures. The resulting immutable `PanelData` projection exposes only declared
+draw columns and never reopens a source. Structural wrong-column, wrong-length,
+missing-field and conversion failures reject before the first factory call.
+Facets remain occupied combinations with the core mapping, margins, orders and
+parent `source_rows` rebinding behavior.
+
 PointInterval/Coefficient/Forest status is explicit: Boolean true/false maps to
 Estimated/NotEstimable; categorical status uses an exact supplied mapping.
 Null/unmapped status fails at binding; numeric absence never infers availability.

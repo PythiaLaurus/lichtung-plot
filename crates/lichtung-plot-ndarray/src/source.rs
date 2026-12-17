@@ -26,6 +26,12 @@ pub trait ArraySource: sealed::Sealed {
     #[doc(hidden)]
     fn id_column(&self, index: usize, role: &'static str) -> BindingResult<Vec<usize>>;
     #[doc(hidden)]
+    fn integer_column(
+        &self,
+        index: usize,
+        role: &'static str,
+    ) -> BindingResult<Vec<Option<crate::data::ExactInteger>>>;
+    #[doc(hidden)]
     fn axis_column(&self, index: usize, role: &'static str) -> BindingResult<AxisValues>;
 }
 
@@ -172,6 +178,23 @@ macro_rules! array_source {
                     }
                     other => other,
                 })
+            }
+            fn integer_column(
+                &self,
+                index: usize,
+                role: &'static str,
+            ) -> BindingResult<Vec<Option<crate::data::ExactInteger>>> {
+                let (values, present) = self.parts();
+                check(values, present, index, role)?;
+                if !T::ID {
+                    return Err(unsupported_column::<T>(role, index));
+                }
+                crate::snapshot::values(
+                    values.index_axis(Axis(1), index),
+                    present.as_ref().map(|mask| mask.index_axis(Axis(1), index)),
+                    ArrayElement::exact_integer,
+                    role,
+                )
             }
             fn axis_column(&self, index: usize, role: &'static str) -> BindingResult<AxisValues> {
                 if T::NUMERIC {

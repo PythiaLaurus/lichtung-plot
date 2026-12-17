@@ -20,10 +20,15 @@ mod geometry;
 mod grid;
 #[cfg(test)]
 mod metadata_tests;
+mod panel;
 #[cfg(test)]
 mod projection_tests;
 mod status;
 mod wide;
+
+pub use panel::PanelDraw;
+#[doc(hidden)]
+pub use panel::PanelIdInput;
 
 pub(crate) type Context<'source> = Option<Rc<dyn ArraySource + 'source>>;
 pub(crate) fn context<'source>(

@@ -1,0 +1,407 @@
+//! Adapter-local draw declarations and explicit mapped facet binding.
+
+use polars_core::prelude::{Column, DataFrame, IntoColumn};
+
+use crate::{
+    binding::{BooleanInput, CategoryInput, NumericInput, SourceRowsInput},
+    capture::Capture,
+    data::{
+        BindingSelector, DataSelector, FacetGridDraw, IntegerValues, PanelData,
+        PanelDraw as CorePanelDraw, PanelInputs, RawKey, SourceRows,
+    },
+    error::{binding, BindingResult},
+    layout::{FacetDimension, FacetPlotSource, FacetSpec, FacetVars},
+    AdapterError, BooleanValues, CategoryValues, Faceted, NumericValues, Plot,
+};
+
+enum Prepared<T> {
+    SourceField(String),
+    Value(T),
+}
+
+enum Entry {
+    Numeric {
+        key: DataSelector,
+        value: BindingResult<Prepared<NumericValues>>,
+    },
+    Category {
+        key: DataSelector,
+        value: BindingResult<Prepared<CategoryValues>>,
+    },
+    Boolean {
+        alias: String,
+        value: BindingResult<Prepared<BooleanValues>>,
+    },
+    Id {
+        alias: String,
+        value: BindingResult<Prepared<IntegerValues>>,
+    },
+    SourceRows {
+        value: BindingResult<Prepared<SourceRows>>,
+    },
+}
+
+/// A panel drawing declaration with explicitly bound Polars inputs.
+///
+/// A field name selects a DataFrame column; a borrowed Series or Column is a
+/// direct variable. Category, Boolean, exact integer and source-row inputs use
+/// their corresponding methods. Resolution and validation happen at
+/// [`Faceted::map_grid`] before any factory runs; a function with no declared
+/// inputs still draws the parent observation slots, and duplicate `source_rows`
+/// declarations are rejected.
+pub struct PanelDraw {
+    draw: CorePanelDraw,
+    entries: Vec<Entry>,
+}
+
+impl PanelDraw {
+    /// Capture a function receiving the immutable per-panel projection.
+    pub fn function<S: FacetPlotSource>(
+        f: impl Fn(&PanelData) -> lichtung_plot::Result<S> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            draw: CorePanelDraw::function(f),
+            entries: Vec::new(),
+        }
+    }
+
+    /// Bind an inner Full Plot using the same explicit selectors as function draws.
+    /// The inner bindings never fall back to local files.
+    #[must_use]
+    pub fn recipe(recipe: &crate::recipe::Recipe) -> Self {
+        Self {
+            draw: CorePanelDraw::recipe(recipe),
+            entries: Vec::new(),
+        }
+    }
+
+    /// Substitute a projected role for a binding in the inner Plot.
+    pub fn bind(
+        mut self,
+        name: impl Into<String>,
+        role: crate::data::PanelRole,
+    ) -> BindingResult<Self> {
+        self.draw = self.draw.bind(name, role)?;
+        Ok(self)
+    }
+
+    /// Declare a numeric alias or positional role from a field or direct variable.
+    #[must_use]
+    pub fn numeric(mut self, key: impl Into<DataSelector>, input: impl NumericInput) -> Self {
+        let key = key.into();
+        let selector = input.binding_selector();
+        let value = match source_field_name(selector, "panel numeric") {
+            Err(error) => Err(error),
+            Ok(Some(field)) => Ok(Prepared::SourceField(field)),
+            Ok(None) => Capture::new(None)
+                .bind(input, 1, |input, source| {
+                    input.bind_numeric(source, "panel numeric")
+                })
+                .map(Prepared::Value),
+        };
+        self.entries.push(Entry::Numeric { key, value });
+        self
+    }
+
+    /// Declare a categorical alias or grouping role from a field or direct variable.
+    #[must_use]
+    pub fn category(mut self, key: impl Into<DataSelector>, input: impl CategoryInput) -> Self {
+        let key = key.into();
+        let selector = input.binding_selector();
+        let value = match source_field_name(selector, "panel category") {
+            Err(error) => Err(error),
+            Ok(Some(field)) => Ok(Prepared::SourceField(field)),
+            Ok(None) => Capture::new(None)
+                .bind(input, 1, |input, source| {
+                    input.bind_category(source, "panel category")
+                })
+                .map(Prepared::Value),
+        };
+        self.entries.push(Entry::Category { key, value });
+        self
+    }
+
+    /// Declare a nullable Boolean alias from a field or direct variable.
+    #[must_use]
+    pub fn boolean(mut self, alias: impl Into<String>, input: impl BooleanInput) -> Self {
+        let alias = alias.into();
+        let selector = input.binding_selector();
+        let projected = input.projected_origin().is_some();
+        let direct_fields = input.direct_fields().is_some();
+        let value = match source_field_name(selector, "panel boolean") {
+            Err(error) => Err(error),
+            Ok(Some(field)) => Ok(Prepared::SourceField(field)),
+            Ok(None) if projected || direct_fields => Err(binding(
+                "panel boolean",
+                "expected one field or direct variable, not a multi-column projection",
+            )),
+            Ok(None) => Capture::new(None)
+                .bind(input, 1, |input, source| {
+                    input.bind_boolean(source, "panel boolean")
+                })
+                .map(Prepared::Value),
+        };
+        self.entries.push(Entry::Boolean { alias, value });
+        self
+    }
+
+    /// Declare exact integer data without passing it through floating point.
+    #[must_use]
+    pub fn id(mut self, alias: impl Into<String>, input: impl PanelIdInput) -> Self {
+        let alias = alias.into();
+        let value = match input.source_field() {
+            Some(field) => Ok(Prepared::SourceField(field)),
+            None => input.direct_id(&alias).map(Prepared::Value),
+        };
+        self.entries.push(Entry::Id { alias, value });
+        self
+    }
+
+    /// Declare unique observation identities on the parent projection.
+    #[must_use]
+    pub fn source_rows(mut self, input: impl SourceRowsInput) -> Self {
+        let selector = input.binding_selector();
+        let projected = input.projected_origin().is_some();
+        let direct_fields = input.direct_fields().is_some();
+        let value = match source_field_name(selector, "panel source rows") {
+            Err(error) => Err(error),
+            Ok(Some(field)) => Ok(Prepared::SourceField(field)),
+            Ok(None) if projected || direct_fields => Err(binding(
+                "panel source rows",
+                "expected one field or direct variable, not a multi-column projection",
+            )),
+            Ok(None) => Capture::new(None)
+                .bind(input, 1, |input, source| {
+                    input.bind_source_rows(source, "panel source rows")
+                })
+                .map(Prepared::Value),
+        };
+        self.entries.push(Entry::SourceRows { value });
+        self
+    }
+}
+
+fn source_field_name(
+    selector: Option<BindingSelector>,
+    role: &'static str,
+) -> BindingResult<Option<String>> {
+    match selector {
+        Some(BindingSelector::Key(RawKey::String(name))) => Ok(Some(name)),
+        Some(_) => Err(binding(
+            role,
+            "expected one field name or direct variable, not a multi-column selection",
+        )),
+        None => Ok(None),
+    }
+}
+
+mod id_sealed {
+    pub trait Sealed {}
+}
+
+/// Sealed exact-integer input for [`PanelDraw::id`].
+#[doc(hidden)]
+pub trait PanelIdInput: id_sealed::Sealed {
+    #[doc(hidden)]
+    fn source_field(&self) -> Option<String> {
+        None
+    }
+
+    #[doc(hidden)]
+    fn direct_id(self, alias: &str) -> std::result::Result<IntegerValues, AdapterError>;
+}
+
+impl id_sealed::Sealed for &str {}
+impl PanelIdInput for &str {
+    fn source_field(&self) -> Option<String> {
+        Some((*self).to_owned())
+    }
+
+    fn direct_id(self, _: &str) -> std::result::Result<IntegerValues, AdapterError> {
+        Err(binding(
+            "panel id",
+            "field name requires a DataFrame source",
+        ))
+    }
+}
+
+impl id_sealed::Sealed for &String {}
+impl PanelIdInput for &String {
+    fn source_field(&self) -> Option<String> {
+        Some((*self).clone())
+    }
+
+    fn direct_id(self, _: &str) -> std::result::Result<IntegerValues, AdapterError> {
+        Err(binding(
+            "panel id",
+            "field name requires a DataFrame source",
+        ))
+    }
+}
+
+impl id_sealed::Sealed for &Column {}
+impl PanelIdInput for &Column {
+    fn direct_id(self, _: &str) -> std::result::Result<IntegerValues, AdapterError> {
+        Capture::new(None).bind(self, 1, |input, _| {
+            let values = crate::provenance::integers(input)?;
+            IntegerValues::nullable(input.name().as_str(), values).map_err(AdapterError::from)
+        })
+    }
+}
+
+impl id_sealed::Sealed for &polars_core::prelude::Series {}
+impl PanelIdInput for &polars_core::prelude::Series {
+    fn direct_id(self, _: &str) -> std::result::Result<IntegerValues, AdapterError> {
+        Capture::new(None).bind(self, 1, |input, _| {
+            let column = input.clone().into_column();
+            let values = crate::provenance::integers(&column)?;
+            IntegerValues::nullable(column.name().as_str(), values).map_err(AdapterError::from)
+        })
+    }
+}
+
+impl id_sealed::Sealed for IntegerValues {}
+impl PanelIdInput for IntegerValues {
+    fn direct_id(self, _: &str) -> std::result::Result<IntegerValues, AdapterError> {
+        Ok(self)
+    }
+}
+
+trait PanelFacetSide: Sized {
+    type Bound: FacetDimension;
+
+    fn bind_facet(self, capture: &Capture<'_>, role: &'static str) -> BindingResult<Self::Bound>;
+}
+
+impl<T: CategoryInput> PanelFacetSide for T {
+    type Bound = CategoryValues;
+
+    fn bind_facet(self, capture: &Capture<'_>, role: &'static str) -> BindingResult<Self::Bound> {
+        capture.bind(self, 1, |input, source| input.bind_category(source, role))
+    }
+}
+
+impl<T: CategoryInput + Clone> PanelFacetSide for FacetVars<T> {
+    type Bound = FacetVars;
+
+    fn bind_facet(self, capture: &Capture<'_>, role: &'static str) -> BindingResult<Self::Bound> {
+        let mut fields = Vec::new();
+        for input in self.fields().iter().cloned() {
+            fields.push(input.bind_facet(capture, role)?);
+        }
+        FacetVars::nested(fields).map_err(AdapterError::from)
+    }
+}
+
+fn bind_entries(
+    capture: &Capture<'_>,
+    entries: Vec<Entry>,
+    parent_len: usize,
+) -> BindingResult<PanelInputs> {
+    let mut inputs = PanelInputs::observations(parent_len);
+    let mut rows_bound = false;
+    for entry in entries {
+        match entry {
+            Entry::Numeric { key, value } => {
+                let values = match value? {
+                    Prepared::SourceField(field) => {
+                        capture.bind(field.as_str(), 1, |input, source| {
+                            input.bind_numeric(source, "panel numeric")
+                        })?
+                    }
+                    Prepared::Value(values) => values,
+                };
+                inputs = inputs.numeric(key, values).map_err(AdapterError::from)?;
+            }
+            Entry::Category { key, value } => {
+                let values = match value? {
+                    Prepared::SourceField(field) => {
+                        capture.bind(field.as_str(), 1, |input, source| {
+                            input.bind_category(source, "panel category")
+                        })?
+                    }
+                    Prepared::Value(values) => values,
+                };
+                inputs = inputs.category(key, values).map_err(AdapterError::from)?;
+            }
+            Entry::Boolean { alias, value } => {
+                let values = match value? {
+                    Prepared::SourceField(field) => {
+                        capture.bind(field.as_str(), 1, |input, source| {
+                            input.bind_boolean(source, "panel boolean")
+                        })?
+                    }
+                    Prepared::Value(values) => values,
+                };
+                inputs = inputs.boolean(alias, values).map_err(AdapterError::from)?;
+            }
+            Entry::Id { alias, value } => {
+                let values = match value? {
+                    Prepared::SourceField(field) => {
+                        capture.bind(field.as_str(), 1, |input, source| {
+                            let column = crate::input::lookup(source, input, "panel id")?;
+                            let values = crate::provenance::integers(column)?;
+                            IntegerValues::nullable(column.name().as_str(), values)
+                                .map_err(AdapterError::from)
+                        })?
+                    }
+                    Prepared::Value(values) => values,
+                };
+                inputs = inputs.id(alias, values).map_err(AdapterError::from)?;
+            }
+            Entry::SourceRows { value } => {
+                if rows_bound {
+                    return Err(binding(
+                        "panel source rows",
+                        "source_rows cannot be declared more than once",
+                    ));
+                }
+                rows_bound = true;
+                let values = match value? {
+                    Prepared::SourceField(field) => {
+                        capture.bind(field.as_str(), 1, |input, source| {
+                            input.bind_source_rows(source, "panel source rows")
+                        })?
+                    }
+                    Prepared::Value(values) => values,
+                };
+                inputs = inputs.source_rows(values).map_err(AdapterError::from)?;
+            }
+        }
+    }
+    Ok(inputs)
+}
+
+impl<R, C> FacetGridDraw<&DataFrame, R, C> for PanelDraw
+where
+    R: PanelFacetSide,
+    C: PanelFacetSide,
+{
+    type Error = AdapterError;
+
+    fn map_grid(
+        self,
+        source: &DataFrame,
+        row: R,
+        column: C,
+    ) -> std::result::Result<Faceted, Self::Error> {
+        let parent_len = source.height();
+        let capture = Capture::new(Some(source));
+        let row = row.bind_facet(&capture, "facet row")?;
+        let column = column.bind_facet(&capture, "facet column")?;
+        for (role, fields) in [
+            ("facet row", row.fields()),
+            ("facet column", column.fields()),
+        ] {
+            for field in fields {
+                if field.len() != parent_len {
+                    crate::error::length(role, field.name(), parent_len, field.len())?;
+                }
+            }
+        }
+        let spec = FacetSpec::grid(row, column).map_err(AdapterError::from)?;
+        let Self { draw, entries } = self;
+        let inputs = bind_entries(&capture, entries, parent_len)?;
+        Plot::facet_map(spec, inputs, draw).map_err(AdapterError::from)
+    }
+}

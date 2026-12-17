@@ -131,7 +131,7 @@ impl Column {
             Self::Numeric(v) => (v.field_key(), v.name()),
             Self::Category(v) => (v.field_key(), v.original_name()),
             Self::Boolean(v) => (v.field_key(), v.name()),
-            Self::Id(v) => (None, v.name()),
+            Self::Id(v) => (v.field_key(), v.name()),
         };
         self.source().panel_key(field, name)
     }

@@ -40,11 +40,13 @@ mod significance;
 mod snapshot;
 
 pub use error::AdapterError;
+#[doc(hidden)]
+pub use frontend::PanelIdInput;
 pub use frontend::{
     Bar, Beeswarm, Boxplot, Coefficient, Density, Dumbbell, Forest, Heatmap, Histogram,
-    HorizontalBar, Interaction, Line, LinePath, Marginal, Matrix, PlotAdapter, PointInterval, Qq,
-    Raincloud, Regression, Scatter, StackedBar, StackedHorizontalBar, Trajectory, Violin,
-    Waterfall,
+    HorizontalBar, Interaction, Line, LinePath, Marginal, Matrix, PanelDraw, PlotAdapter,
+    PointInterval, Qq, Raincloud, Regression, Scatter, StackedBar, StackedHorizontalBar,
+    Trajectory, Violin, Waterfall,
 };
 pub use layers::LayerAdapter;
 pub use lichtung_plot::{

@@ -20,11 +20,15 @@ mod constructors;
 mod forwarding;
 mod geometry;
 mod grid;
+mod panel;
 mod status;
 #[cfg(test)]
 mod tests;
 mod wide;
 
+pub use panel::PanelDraw;
+#[doc(hidden)]
+pub use panel::PanelIdInput;
 pub(crate) use wide::numeric_names;
 
 /// Source-free binding state paired with one exact-family native [`Plot`].

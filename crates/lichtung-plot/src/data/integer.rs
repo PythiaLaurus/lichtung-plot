@@ -147,6 +147,7 @@ impl PartialOrd for ExactInteger {
 #[derive(Debug, Clone)]
 pub struct IntegerValues {
     name: Arc<str>,
+    field: Option<Arc<super::RawKey>>,
     values: Arc<[Option<ExactInteger>]>,
     source: super::binding::VectorSource,
 }
@@ -168,6 +169,7 @@ impl IntegerValues {
         let values = super::source::collect_source(values.into_iter().map(Ok))?;
         Ok(Self {
             name: Arc::from(name.into()),
+            field: None,
             source: super::binding::VectorSource::direct_nullable(
                 values.len(),
                 values.iter().any(Option::is_none),
@@ -184,9 +186,27 @@ impl IntegerValues {
         source.bind_panel(panel);
         Ok(Self {
             name: Arc::clone(&self.name),
+            field: self.field.clone(),
             values: values.into(),
             source,
         })
+    }
+
+    pub(crate) fn with_source(mut self, source: super::DataSourceInfo) -> Result<Self> {
+        self.source = super::VectorSource::repeated(source, 1, self.len())?
+            .with_original_validity(self.len(), self.values.iter().any(Option::is_none), |i| {
+                self.values[i].is_some()
+            })?;
+        Ok(self)
+    }
+
+    pub(crate) fn with_field_key(mut self, key: super::RawKey) -> Self {
+        self.field = Some(Arc::new(key));
+        self
+    }
+
+    pub(crate) fn field_key(&self) -> Option<&super::RawKey> {
+        self.field.as_deref()
     }
 
     /// Original captured source.
@@ -231,3 +251,33 @@ impl PartialEq for IntegerValues {
     }
 }
 impl Eq for IntegerValues {}
+
+impl super::CapturedValue for IntegerValues {
+    fn len(&self) -> usize {
+        self.len()
+    }
+
+    fn row_scoped(mut self) -> Self {
+        self.source.mark_rows();
+        self
+    }
+
+    fn retain(
+        self,
+        source: super::DataSourceInfo,
+        copies: usize,
+        field: Option<(super::RawKey, String)>,
+    ) -> Result<Self> {
+        if copies != 1 {
+            return Err(Error::Data(
+                "panel ID columns must have one slot per observation".into(),
+            ));
+        }
+        let value = self.with_source(source)?;
+        Ok(if let Some((key, _)) = field {
+            value.with_field_key(key)
+        } else {
+            value
+        })
+    }
+}
