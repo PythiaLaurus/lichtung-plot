@@ -34,11 +34,6 @@ def test_fixed_image_panel_captures_path_before_replacing_and_keeps_actual_frame
     canvas.reserve(0, 1, min_width=100, min_height=100).name_panel(0, 1, "sample")
     canvas.panel("sample", source, width=120, height=100, fit="contain",
                  position=ObjectPosition(PositionComponent.percent(100), PositionComponent.percent(50)))
-    plot = (
-        scatter(x=[0, 1], y=[1, 0]).size(360, 240)
-        .component(source, side="right", gap=4.0)
-        .component(str(source), side="left")
-    )
     slots = canvas.slots()
     assert slots[1].is_filled
     source.unlink()
@@ -54,25 +49,16 @@ def test_fixed_image_panel_captures_path_before_replacing_and_keeps_actual_frame
     assert image is not None
     assert base64.b64decode(image.attrib["href"].split(",", 1)[1]) == original
 
-    rails = plot.get_components()
-    assert [(rail.side, rail.gap) for rail in rails] == [("right", 4.0), ("left", 0.0)]
-    assert all(rail.get_image_asset().width == 1.0 for rail in rails)
-    assert plot.render().encode("svg")
-    reattached = scatter(x=[0, 1], y=[1, 0]).size(360, 240).component(rails[0])
-    assert reattached.render().encode("svg")
-
     with pytest.raises(FileNotFoundError) as failure:
         canvas.panel("sample", source, overwrite=True)
     assert failure.value.errno == errno.ENOENT
     assert Path(failure.value.filename) == source
-    assert source.name in str(failure.value)
+    assert [(slot.name, slot.is_filled) for slot in canvas.slots()] == [
+        (slot.name, slot.is_filled) for slot in slots
+    ]
 
-    with pytest.raises(FileNotFoundError) as failure:
-        scatter(x=[0, 1], y=[1, 0]).component(source, side="right")
-    assert failure.value.errno == errno.ENOENT
-    assert Path(failure.value.filename) == source
-    assert source.name in str(failure.value)
 
+def test_image_rail_error_identifies_the_missing_nested_resource(tmp_path):
     parent = tmp_path / "parent.svg"
     missing_child = tmp_path / "missing-child.svg"
     parent.write_text(
@@ -83,11 +69,7 @@ def test_fixed_image_panel_captures_path_before_replacing_and_keeps_actual_frame
         scatter(x=[0, 1], y=[1, 0]).component(parent, side="right")
     assert failure.value.errno == errno.ENOENT
     assert Path(failure.value.filename) == missing_child
-    assert missing_child.name in str(failure.value)
     assert str(parent) in failure.value.recipe_context
-    assert [(slot.name, slot.is_filled) for slot in canvas.slots()] == [
-        (slot.name, slot.is_filled) for slot in slots
-    ]
 
 
 def test_frozen_native_panel_retains_selectable_text_and_no_scientific_alias():

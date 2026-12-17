@@ -1610,7 +1610,6 @@ fn plot_component_fixed_rails_keep_viewport_readback_and_callback_counts(
         composition::{ComposeOptions, Composite, ImageAsset, Placement},
         coordinates::AxisSide,
         layout::{ComponentOptions, InkExtent, PaintRole},
-        output::Format,
         NumericFormat, Plot,
     };
     use std::sync::{
@@ -1672,28 +1671,30 @@ fn plot_component_fixed_rails_keep_viewport_readback_and_callback_counts(
             batch.owner() == rail.owner() && batch.role() == PaintRole::FrozenPanel
         }));
     }
+    Ok(())
+}
+
+#[test]
+fn image_rail_renders_the_pixels_captured_at_attachment() -> lichtung_plot::Result<()> {
+    use super::assets::rgba_png;
+
     let directory = tempfile::tempdir()?;
-    let image_path = directory.path().join("rail.png");
-    std::fs::write(&image_path, rgba_png(8, 4, &[0, 0, 255, 255].repeat(32)))?;
-    let path_rail = chart()
-        .component_with(
-            image_path.as_path(),
-            ComponentOptions::side(AxisSide::Left).gap(3.0)?,
-        )?
-        .component_with(
-            image_path.to_str().expect("UTF-8 temporary path"),
-            ComponentOptions::side(AxisSide::Right),
-        )?;
-    std::fs::remove_file(&image_path)?;
-    let components = path_rail.get_components();
-    assert_eq!(components.len(), 2);
-    for view in components {
-        assert_eq!(
-            view.get_image_asset().and_then(ImageAsset::width),
-            Some(8.0)
-        );
-    }
-    assert!(!path_rail.render()?.encode(Format::svg())?.is_empty());
+    let path = directory.path().join("rail.png");
+    let blue = [0, 0, 255, 255];
+    std::fs::write(&path, rgba_png(8, 4, &blue.repeat(32)))?;
+    let plot = rail_plot()
+        .size(420, 300)
+        .component_with(&path, ComponentOptions::side(AxisSide::Left))?;
+    std::fs::remove_file(path)?;
+    let output = plot.render()?;
+    let rails = component_rails(output.layout_report()?);
+    let InkExtent::Bounds(rect) = rails[0].ink() else {
+        panic!("missing image rail");
+    };
+    assert_eq!(
+        super::assets::sample(&output.pixels()?, rect.left() + 4., rect.top() + 2.),
+        blue
+    );
     Ok(())
 }
 

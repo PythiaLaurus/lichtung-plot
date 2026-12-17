@@ -835,7 +835,7 @@ def test_rail_subtree_view_and_axis_survive_mixed_compaction_and_reattach():
     assert locator() is None
 
 
-def test_placement_shorthand_reentry_keeps_inner_edit_and_original_error(tmp_path) -> None:
+def test_placement_shorthand_reentry_keeps_inner_edit_and_original_error() -> None:
     host = chart()
     calls = []
 
@@ -870,36 +870,6 @@ def test_placement_shorthand_reentry_keeps_inner_edit_and_original_error(tmp_pat
     assert host.get_title() == Text("inner error")
     assert host.get_components() == ()
 
-    source = tmp_path / "rail.svg"
-    source.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"/>')
-    calls.clear()
-
-    class FailingPath:
-        def __fspath__(self):
-            calls.append("path")
-            host.title("path error")
-            raise failure
-
-    with pytest.raises(LookupError) as caught:
-        host.component(FailingPath(), side="right")
-    assert caught.value is failure and calls == ["path"]
-    assert host.get_title() == Text("path error")
-    assert host.get_components() == ()
-
-    calls.clear()
-
-    class ReentrantPath:
-        def __fspath__(self):
-            calls.append("path stale")
-            host.title("path inner")
-            return str(source)
-
-    with pytest.raises(RuntimeError, match="stale"):
-        host.component(ReentrantPath(), side="right")
-    assert calls == ["path stale"]
-    assert host.get_title() == Text("path inner")
-    assert host.get_components() == ()
-
     page = Canvas.grid(1, 1)
     page.title("seed")
 
@@ -922,6 +892,36 @@ def test_placement_shorthand_reentry_keeps_inner_edit_and_original_error(tmp_pat
         page.panel(0, 0, chart(), row_span=Index())
     assert page.get_title() == Text("span inner")
     assert page.slots() == ()
+
+
+def test_rail_path_conversion_is_transactional(tmp_path) -> None:
+    source = tmp_path / "rail.svg"
+    source.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"/>')
+    host = chart()
+    failure = LookupError("original path error")
+    calls = []
+
+    class ReentrantPath:
+        def __fspath__(self):
+            calls.append(1)
+            host.title(f"inner {len(calls)}")
+            if len(calls) == 1:
+                raise failure
+            return str(source)
+
+    with pytest.raises(LookupError) as caught:
+        host.component(ReentrantPath(), side="right")
+    assert caught.value is failure
+    assert host.get_title() == Text("inner 1")
+    with pytest.raises(RuntimeError, match="stale"):
+        host.component(ReentrantPath(), side="right")
+    assert host.get_title() == Text("inner 2")
+    assert host.get_components() == ()
+
+    host.component(str(source), side="right", gap=4.0)
+    source.unlink()
+    rail, = host.get_components()
+    assert (rail.side, rail.gap, rail.get_image_asset().width) == ("right", 4.0, 8.0)
 
 
 def test_callback_free_inset_accepts_its_first_layout_after_copy():
