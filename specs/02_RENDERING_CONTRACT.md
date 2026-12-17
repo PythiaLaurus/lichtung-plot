@@ -329,7 +329,16 @@ Horizontal and vertical numeric guides span their actual panel in the other
 dimension. Reference guides do not enlarge the resolved data window. Finite
 off-window geometry is clipped in scientific coordinates before projecting;
 wholly invisible guides produce no marks. Nonfinite coordinates, undefined log
-coordinates and degenerate authored segments remain data errors.
+coordinates and degenerate authored segments remain data errors. Each guide is
+an authored `Element` (`ReferenceLine` or `ReferenceBand`) in an Added
+single-element layer. It retains its `GuideSpec` geometry, optional paint/alpha/
+range policy and original raw facet key; it creates no observation, source row
+or member key, and picking reports none. Readback preserves this declaration.
+Reattaching or placing it resolves geometry and omitted paint against the
+receiving axes and theme, rejects incompatible axes, and freezes that receiver's
+projected ink for extraction. Default layer order paints bands before lines
+after primary marks; `move_elements` changes the actual paint and pick order
+without changing slots or identities.
 
 Dumbbell atomically consumes both endpoints and explicit distinct validated labels/
 complete Colors. Exact endpoint paint also supplies its literal key, independently
@@ -516,8 +525,10 @@ same-frame picks of a note report no source rows or member key. Each actual
 render measures the declaration in its host, and one `Output` freezes that
 measurement so `TextTarget::panel_annotation(i)`, `TextTarget::Element(ref)`
 and an eligible unique-text layer ref address the same frozen occurrence for
-metrics, picking and frozen extraction. Earlier outputs keep their own
-measured results.
+metrics, picking and frozen extraction. `panel_annotation(i)` always uses the
+original annotation declaration order, including across sparse Added slots and
+later paint-order moves; it never indexes a layer slot or draw order. Earlier
+outputs keep their own measured results.
 
 Automatically sourced names still default to `Labels::humanized()`. Public
 `Labels::resolve(&self, raw: &str) -> Result<String>` uses the same alias-first,

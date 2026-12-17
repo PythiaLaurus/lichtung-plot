@@ -625,9 +625,12 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   layer ref with one text declaration, counting hidden siblings) and
   `TextTarget::Element(ref)` address the same frozen occurrence and measured
   placement, including hidden notes. `Element::get_at()` reads the stored
-  `TextPosition`, not the rendered ink or a placement anchor. Reading and
-  reattaching to another host creates fresh declaration identity and measures
-  anew; older frozen outputs retain their own metrics, bounds and extracted ink.
+  `TextPosition`, not the rendered ink or a placement anchor. This ordinal is
+  the original annotation declaration order, not the Added layer slot or current
+  paint order after `move_elements`; interleaved guides and sparse slots do not
+  shift it. Reading and reattaching to another host creates fresh declaration
+  identity and measures anew; older frozen outputs retain their own metrics,
+  bounds and extracted ink.
 - `TextTarget::value_explanation()` selects the panel's actual common block
   for Heatmap cells, Coefficient estimates or eligible Waterfall totals.
   A shared color guide's explanation is independent of local cell blocks.
@@ -4261,7 +4264,12 @@ accepted, and the ndarray and Polars adapters forward `component_with` and
 For a Plot, including one mounted in a Canvas or inset, `ElementQuery::root()`
 lists the Plot's scientific layers in draw order, followed by `Element` rails
 and floating `Layer` and `Element` roots interleaved in attachment order.
-This grouping implies no cross-domain paint order. Bare `Text`, legends,
+This grouping implies no cross-domain paint order. Authored guide layers are
+ordinary scientific roots: default paint order puts bands before lines after
+primary marks, ordinary added content follows and panel notes paint last.
+`move_elements` changes this actual paint and picking order while retaining slot
+addresses, births and the declaration ordinal used by
+`TextTarget::panel_annotation(i)`. Bare `Text`, legends,
 grid lines and other components without a declaration tree contribute no
 roots. A scientific slot filter never selects a component. Each component
 root has no Element parent; its

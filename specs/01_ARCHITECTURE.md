@@ -164,7 +164,15 @@ primary scientific layer while enabling direct authored layers and editing.
   selected local size also owns its annotation padding metric. Mounted notes are
   reusable authored text declarations with stored typed positions
   (`Element::get_at()`), no observation rows, and one frozen measurement shared
-  by panel-annotation/element targets and extracted ink.
+  by panel-annotation/element targets and extracted ink. Annotation ordinals
+  follow declaration order, independent of added slots or moved paint order.
+- Scientific reference lines and bands are authored guide declarations in
+  Added single-element layers retaining their original `GuideSpec` geometry,
+  optional paints, range policy and raw facet key. Readback and re-adding keep
+  that declaration; the receiver's axes and theme supply projection and omitted
+  paint without creating observations or source rows. Bands paint before lines
+  after primary marks; `move_elements` changes actual layer paint order while
+  preserving slots, identities and annotation ordinals.
 - Each operation owns prepared sources, immutable font bytes, exact dependencies,
   caches and bounded root coordination. Clones of operation context share identity;
   a new operation has a new identity and fresh installed-font discovery.

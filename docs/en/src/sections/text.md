@@ -508,16 +508,21 @@ If the font lacks that glyph, measurement reports the missing construction.
 
 A panel note is a real `Element` declaration, not a snapshot of drawn glyphs.
 Read it back from its added layer; `get_at()` returns the exact authored
-`TextPosition`, including data, panel-fraction or figure-fraction references.
-It never infers a position from ink or a bounding box, and elements without an
-authored `TextPosition` (including ordinary `.at(...)` placement anchors)
+`TextPosition` (data, panel-fraction or figure-fraction references), never an
+inferred ink or bounding-box center; elements without an authored `TextPosition`
 return `None`. The mounted note layer adds no observation rows, so same-frame
-picks report no source rows.
+picks report no source rows or member key.
+
+`TextTarget.panel_annotation(index)` always uses annotation declaration order,
+not the added layer slot or current paint order. Here a guide between the two
+notes leaves a sparse slot, and moving the second note before the primary layer
+changes draw order without changing either index.
 
 ```python
-from lichtung_plot import Drawing, Element, scatter
+import lichtung_plot as lp
+from lichtung_plot import Drawing, scatter
 from lichtung_plot.coordinates import DataCoordinate
-from lichtung_plot.elements import ElementRole
+from lichtung_plot.elements import ElementRole, LayerSlot
 from lichtung_plot.text import TextCoordinate, TextPosition, TextTarget
 
 position = TextPosition.coordinates(
@@ -525,22 +530,31 @@ position = TextPosition.coordinates(
     y=TextCoordinate.data_area_fraction(0.75),
 )
 plot = scatter(x=[1, 2], y=[3, 4]).size(480, 320).text_annotation(position, "release")
-ref = plot.element_ref(parent=plot.element_ref(0), role=ElementRole.TEXT)
+plot.guide_horizontal(3.0)  # Added slot 1; the second note gets slot 2
+plot.text_annotation(TextPosition.corner("bottom_right"), "n = 2")
+first, second = plot.element_ref(0), plot.element_ref(2)
+ref = plot.element_ref(parent=first, role=ElementRole.TEXT)
 note = plot.read_element(ref)
-assert note.get_at() == position
-assert Element.text("placed").at((1, 2), transform="data").get_at() is None
+assert note.get_at() == position and type(note.get_at()) is TextPosition
 
 out = plot.render()
 assert out.text_metrics(ref) == out.text_metrics(TextTarget.element(ref)) == out.text_metrics(
     TextTarget.panel_annotation(0)
 )
+assert out.text_metrics(second) == out.text_metrics(TextTarget.panel_annotation(1))
+
+plot.move_elements(second, before=plot.element_ref(LayerSlot.PRIMARY))
+moved = plot.render_for_picking()
+assert moved.elements[0].role is ElementRole.TEXT
+assert moved.output.text_metrics(ref) == moved.output.text_metrics(TextTarget.panel_annotation(0))
+assert moved.output.text_metrics(second) == moved.output.text_metrics(TextTarget.panel_annotation(1))
 
 # Reattaching creates a new declaration identity and measures in the new host.
 host = Drawing().size(480, 320).x_limits(0, 2).add(note)
-moved = host.element_ref(parent=host.element_ref(0), role=ElementRole.TEXT)
+moved_note = host.element_ref(parent=host.element_ref(0), role=ElementRole.TEXT)
 reused = host.render()
-assert reused.text_metrics(moved) == reused.text_metrics(TextTarget.panel_annotation(0))
-frozen = reused.drawn_element(moved)  # same-run clipped ink, without remeasurement
+assert reused.text_metrics(moved_note) == reused.text_metrics(TextTarget.panel_annotation(0))
+frozen = reused.drawn_element(moved_note)  # same-run clipped ink, without remeasurement
 ```
 
 The frozen `Output` retains its measured text and extracted ink; reading or

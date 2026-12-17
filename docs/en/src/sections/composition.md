@@ -701,6 +701,58 @@ Neither list shares movement anchors with the scientific layers. Moving keeps id
 slot, name, position and options while giving the new subtree fresh
 identities, and removal retires the selected subtrees.
 
+### Reuse scientific guide declarations
+
+The existing `guide_horizontal`, `guide_vertical`, `guide_segment`,
+`guide_line`, `guide_x_band` and `guide_y_band` methods append Added
+single-element layers whose leaf roles are `REFERENCE_LINE` or
+`REFERENCE_BAND`. A `facet=` target stores the original raw facet key, not a
+row number or display position. Guide declarations create no observation rows,
+and their picks report no `source_rows` or member key.
+
+This assay calibration plot combines a target concentration window, acceptance
+recovery range, nominal 100% recovery, nominal standard, linear expectation and
+the observed mid-standard bracket:
+
+```python
+import lichtung_plot as lp
+from lichtung_plot import Drawing
+from lichtung_plot.elements import ElementRole
+
+plot = lp.scatter(x=[0.5, 1.0, 2.0, 3.0], y=[18., 36., 71., 104.]).size(640, 420)
+plot.guide_x_band(1.5, 2.5, fill=lp.Color(40, 140, 100, alpha=0.18))
+plot.guide_horizontal(100., color=lp.Color(180, 60, 50), width=2., pattern="dashed")
+plot.guide_vertical(2., color=lp.Color(50, 90, 170))
+plot.guide_segment(1., 36., 2., 71., color=lp.Color(140, 80, 160))
+plot.guide_line((0.5, 18.), (3., 104.), color=lp.Color(90, 90, 90))
+plot.guide_y_band(90., 110., fill=lp.Color(220, 160, 60, alpha=0.12))
+
+band = plot.element_ref(0)
+line = plot.element_ref(1)
+band_leaf = plot.element_ref(parent=band)
+line_leaf = plot.element_ref(parent=line)
+assert plot.element_info(band_leaf).role is ElementRole.REFERENCE_BAND
+assert plot.element_info(line_leaf).role is ElementRole.REFERENCE_LINE
+declared = plot.read_element(line_leaf)
+assert declared.properties().line_width == 2.0 and declared.get_at() is None
+
+# Reattaching projects the declaration against the receiver's limits.
+host = Drawing().size(640, 420).x_limits(0., 4.).y_limits(0., 120.).add(declared)
+moved = host.element_ref(parent=host.element_ref(0))
+frame = host.render_for_picking()
+hit = frame.hit_test(*frame.project(1.0, 100.0))[0]
+assert hit.element.reference == moved and hit.element.source_rows is None
+
+# Moving a declaration changes real paint order, not its slot or identity.
+def line_order(p):
+    return [e.layer_slot for e in p.render_for_picking().elements if e.role is ElementRole.REFERENCE_LINE]
+
+before = line_order(plot)
+plot.move_elements(line, after=plot.element_ref(3))
+assert line_order(plot) == [2, 3, 1, 4] != before
+assert not plot.render_for_picking().output.drawn_element(line_leaf).is_empty
+```
+
 ### Reuse a floating layer with its row edits
 
 To carry the position, projection choice and edited rows together, take a
