@@ -8,7 +8,7 @@ use crate::elements::ViewTarget;
 use crate::layout::{FacetCell, PanelPath, PanelStep};
 use crate::{Error, Result, Theme};
 
-use super::{Plot, PlotDescription};
+use super::{panel_selection::PanelEdit, Plot, PlotDescription};
 
 #[derive(Clone, Default)]
 pub(crate) struct PanelThemes(Vec<(PanelPath, Arc<Theme>)>);
@@ -47,7 +47,7 @@ impl PanelThemes {
             let paths = crate::data::source::collect_source(
                 entries.iter().map(|(path, _)| Ok(path.clone())),
             )?;
-            plot.validate_panel_paths(&paths, "theme_in")?;
+            plot.validate_panel_paths(&paths, PanelEdit::Theme)?;
         }
         Ok(Self(entries))
     }
@@ -68,11 +68,12 @@ impl<K: crate::kind::Marker> Plot<K> {
             ViewTarget::Facet(cell) => {
                 let path = PanelPath::root().facet(cell);
                 self.description
-                    .validate_panel_paths(std::slice::from_ref(&path), "theme_in")?;
+                    .validate_panel_paths(std::slice::from_ref(&path), PanelEdit::Theme)?;
                 vec![path]
             }
             ViewTarget::Members(paths) => {
-                self.description.validate_panel_paths(&paths, "theme_in")?;
+                self.description
+                    .validate_panel_paths(&paths, PanelEdit::Theme)?;
                 paths
             }
         };
@@ -94,7 +95,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Read the panel's explicit slot, without resolving any parent theme.
     pub fn get_theme_in(&self, panel: &PanelPath) -> Result<Option<&Theme>> {
         self.description
-            .validate_panel_paths(std::slice::from_ref(panel), "theme_in")?;
+            .validate_panel_paths(std::slice::from_ref(panel), PanelEdit::Theme)?;
         Ok(self.description.payload.panel_themes.get(panel))
     }
 }

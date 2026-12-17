@@ -22,6 +22,16 @@ pub(super) fn observe_arranged_chrome(
             geometry.text(strip.text.placement, &strip.text.plan, None)?;
         }
     }
+    for cell in &plan.empty {
+        crate::operation::check()?;
+        round.observe_box(cell.rect)?;
+        if let Some(annotations) = &cell.annotations {
+            geometry.append(&annotations.geometry)?;
+        }
+        for strip in &cell.strips {
+            geometry.text(strip.text.placement, &strip.text.plan, None)?;
+        }
+    }
     for text in plan
         .shared_titles
         .iter()
@@ -53,6 +63,22 @@ pub(super) fn render_scene(
     let shared_axis_text = &plan.shared_titles;
     for child in children {
         apply::panel_surface(&child.plot, backend)?;
+    }
+    for cell in &plan.empty {
+        crate::operation::check()?;
+        with_paint(
+            backend,
+            &cell.path,
+            PaintRole::PanelSurface,
+            None,
+            |backend| {
+                backend.draw_surface(
+                    cell.rect,
+                    cell.surface,
+                    crate::render::backend::SurfaceRole::PlotPanel,
+                )
+            },
+        )?;
     }
     for child in children {
         let panel_plan = &child.plot;
@@ -93,6 +119,25 @@ pub(super) fn render_scene(
             PaintRole::FacetStrip,
             None,
             |backend| draw_facet_strip(&child.strip_layer, &child.strips, backend),
+        )?;
+    }
+    for cell in &plan.empty {
+        crate::operation::check()?;
+        if let Some(annotations) = &cell.annotations {
+            with_paint(
+                backend,
+                &cell.path,
+                PaintRole::Annotation,
+                None,
+                |backend| annotations.draw_after(backend),
+            )?;
+        }
+        with_paint(
+            backend,
+            &cell.path,
+            PaintRole::FacetStrip,
+            None,
+            |backend| draw_facet_strip(&cell.layer, &cell.strips, backend),
         )?;
     }
     with_paint(backend, root, PaintRole::SharedAxes, None, |backend| {
@@ -378,14 +423,26 @@ pub(super) fn strip_requirement(
 ) -> Result<crate::layout::canvas::EdgeSpaceRequirements, crate::layout::fit::PlanError> {
     let mut requirement =
         crate::layout::canvas::EdgeSpaceRequirements::measure_header(axes, theme)?;
-    let plans = strip_plans(plot, cell, theme, panel.width(), scope)?;
+    requirement.top = requirement
+        .top
+        .max(strip_height(plot, cell, theme, panel.width(), scope)?);
+    Ok(requirement)
+}
+
+pub(super) fn strip_height(
+    plot: &PlotDescription,
+    cell: &FacetCell,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    width: f64,
+    scope: &crate::layout::fit::FitScope,
+) -> Result<f64, crate::layout::fit::PlanError> {
+    let plans = strip_plans(plot, cell, theme, width, scope)?;
     let height = plans.iter().map(|plan| plan.occupied_size().1).sum();
     let spacing = theme.facet_strip_lengths()?;
-    requirement.top = requirement.top.max(crate::theme::composition::hard(
+    Ok(crate::theme::composition::hard(
         &spacing
             .content_clearance
             .add_length(&spacing.padding.vertical())
             .add_pixels(height)?,
-    )?);
-    Ok(requirement)
+    )?)
 }

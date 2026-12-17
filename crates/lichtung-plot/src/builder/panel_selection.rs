@@ -19,6 +19,12 @@ impl<K: crate::kind::Marker> Plot<K> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum PanelEdit {
+    Theme,
+    Axis,
+}
+
 impl PlotDescription {
     pub(super) fn select_panels(&self, selection: &PanelSelection) -> Result<Vec<PanelPath>> {
         let spec = self
@@ -68,7 +74,7 @@ impl PlotDescription {
 
     /// A whole path batch is checked together. In particular, two individually
     /// known keys need not form an occupied intersection.
-    pub(super) fn validate_panel_paths(&self, paths: &[PanelPath], context: &str) -> Result<()> {
+    pub(super) fn validate_panel_paths(&self, paths: &[PanelPath], edit: PanelEdit) -> Result<()> {
         fn cell<'a>(path: &'a PanelPath, context: &str) -> Result<&'a FacetCell> {
             match path.steps() {
                 [PanelStep::Facet(cell)] => Ok(cell),
@@ -77,16 +83,30 @@ impl PlotDescription {
                 )),
             }
         }
+        let context = match edit {
+            PanelEdit::Theme => "theme_in",
+            PanelEdit::Axis => "axis_in",
+        };
         let spec = self
             .facet_spec()
             .ok_or_else(|| Error::Data(format!("{context} requires a faceted plot").into()))?;
+        let validate = |key: &FacetCell| {
+            if matches!(edit, PanelEdit::Theme)
+                && spec.get_empty() == crate::layout::FacetEmpty::Keep
+                && spec.contains_panel(key)
+            {
+                Ok(())
+            } else {
+                validate_facet_cell_exists(spec, key, context)
+            }
+        };
         if paths.is_empty() {
             return Err(Error::Data(
                 format!("{context} requires at least one panel").into(),
             ));
         }
         if let [path] = paths {
-            return validate_facet_cell_exists(spec, cell(path, context)?, context);
+            return validate(cell(path, context)?);
         }
         let mut pending = HashSet::<&FacetCell>::new();
         pending
@@ -107,7 +127,7 @@ impl PlotDescription {
         for path in paths {
             let key = cell(path, context)?;
             if pending.contains(key) {
-                validate_facet_cell_exists(spec, key, context)?;
+                validate(key)?;
             }
         }
         Ok(())
@@ -116,7 +136,7 @@ impl PlotDescription {
     pub(crate) fn validate_axis_target(&self, target: &ViewTarget) -> Result<()> {
         if self.has_facets() {
             if let ViewTarget::Members(paths) = target {
-                return self.validate_panel_paths(paths, "axis_in");
+                return self.validate_panel_paths(paths, PanelEdit::Axis);
             }
         }
         crate::elements::overlay::validate_view_target_against_host_plot(self, target, "axis_in")

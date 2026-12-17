@@ -634,15 +634,10 @@ impl PlotDescription {
             }
         }
         for entry in self.added_layers_spec() {
-            if entry.content.is_panel_note() {
-                crate::elements::overlay::validate_annotation_target(
-                    self,
-                    entry.content.facet_target(),
-                    mounted,
-                    "panel annotation",
-                )
+            entry
+                .content
+                .validate_note(self, mounted)
                 .map_err(|error| error.with_prefix(&format!("added layer {}", entry.slot)))?;
-            }
         }
         for annotation in self.significance_annotations() {
             annotation.validate()?;

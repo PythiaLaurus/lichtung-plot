@@ -38,7 +38,7 @@ one tuple. Literal `"all"` is neither a total nor a broadcast.
 
 The receiving declaration supplies fields and must resolve the exact address.
 Row-partitioned row, column, wrap and grid declarations accept one raw key per
-side and require an observed cell. Prepared string levels serve row extraction
+side. Scientific targets require an observed cell. Prepared string levels serve row extraction
 and strips internally. Paths, selectors, overlay dispatch, significance,
 legend owners and formatter contexts use the original typed keys.
 
@@ -56,11 +56,33 @@ A Plot with `FacetSpec` occupies one grid or free anchor, including inside a
 nested Canvas. The anchor owns the Plot frame, headings, shared axis titles
 and parent guide. Its native facet grid allocates space within that frame
 using the resolved parent theme chain. Each observed cell owns its plot area,
-axes, strip and marks. Empty crosses retain their position without a producer,
-projection or selectable occurrence. Probe and assigned rectangles follow
-occupied producer order; derive their positions from the physical row and
-column tracks, and retain only the occupied rectangles for replay. Grid
-storage scales with occupied cells plus rows and columns, not their product.
+axes, strip and marks.
+
+`FacetSpec::empty(mode)` sets `layout::FacetEmpty`; `get_empty()` reads it.
+`Drop` (default) leaves holes at unobserved pairs. Rectangles follow compact
+producer order and storage scales with occupied cells plus rows and columns.
+`Keep` on a grid retains the Cartesian product of observed row and column
+levels in display order. Check product and capacity before expansion and
+honor cancellation throughout. Neither policy creates wrap padding panels.
+
+A retained empty intersection owns its original typed path, panel rectangle,
+surface and measured strips at each mount. It accepts an explicit local
+`theme_in` target. Its strip participates in measured track minima. It has
+no plot area, scientific projection, borrowed axis, domain, span weight,
+sample preparation, statistics or zero-count observation. Changing back to
+`Drop` invalidates explicit targets there; report the stale declaration.
+
+To explain a retained cross, target `PlotTextAnnotation::at` explicitly
+by original `FacetCell` or local `PanelPath`. `TextPosition::axes(x, y)`
+is the pair of finite panel fractions measured from the lower left. Resolve
+it against the retained rectangle without consulting an axis. Data or figure
+coordinates, corner syntax and data-dependent directions are invalid there.
+An explicit list may also name occupied cells; resolve each once. Broadcast
+`Each` still visits only occupied cells. Use the local panel theme, normal
+text fitting and collision policy, declaration ordinal, mounted pick owner
+and frozen text metrics for each note. Its text has no source rows or data
+position.
+
 Fixed and free axes are trained by this partition on the selected rows of
 one source. A Canvas level with such a direct child cannot request
 `CanvasLegendPolicy::Shared` or `CanvasCategoryLabels::FirstColumnPerRow`.

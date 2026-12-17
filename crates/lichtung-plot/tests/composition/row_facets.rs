@@ -425,3 +425,110 @@ fn outer_tick_labels_follow_the_occupied_edges_after_reordering() -> Result<()> 
     .size(960, 840);
     check(&partition.render()?)
 }
+
+#[test]
+fn kept_cross_has_a_themed_panel_but_no_scientific_occurrence() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::Axis,
+        layout::{FacetEmpty, FacetSpace, PaintRole},
+        Theme,
+    };
+    let split = FacetSpec::grid(
+        C::new("row", ["N", "N", "S", "S"])?,
+        C::new("col", ["a", "a", "b", "b"])?,
+    )?
+    .column_order(["b", "a"])?
+    .scales(FacetScales::Free)
+    .space(FacetSpace::ByBoth);
+    assert_eq!(split.get_empty(), FacetEmpty::Drop);
+    let source = Plot::scatter(N::new("x", [1., 2., 1., 3.]), N::new("y", [1., 2., 1., 3.]))
+        .facet(split.clone().empty(FacetEmpty::Keep))
+        .theme_in(ViewTarget::facet(("N", "b")), Theme::publication())?;
+    let anchor = PanelPath::from((0, 0));
+    let hole = anchor.clone().facet(("N", "b"));
+    let page = Canvas::grid(1, 2)?.panel(0, 0, &source)?.size(2960, 970);
+    let frame = page.render_for_picking()?;
+    let out = frame.output();
+    let layout = out.layout_report()?;
+    let panel = layout.rect(&RectRef::panel(&hole))?;
+    let below = layout.rect(&RectRef::plot_area(anchor.facet(("S", "b"))))?;
+    assert!(panel.top() < below.top());
+    assert!((panel.width() - below.width()).abs() < 1. / 1024.);
+    assert!((panel.height() * 2. - below.height()).abs() <= 2. / 1024.);
+    assert!(layout
+        .paint_order()
+        .iter()
+        .any(|batch| batch.owner() == &hole && batch.role() == PaintRole::PanelSurface));
+    out.text_metrics_in(&hole, TextTarget::facet_strip(0))?;
+    assert!(layout.rect(&RectRef::plot_area(&hole)).is_err());
+    assert!(frame.project_in(&hole, (1., 1.)).is_err());
+    let err = page
+        .panel(0, 1, Axis::from_panel(hole, AxisRef::X))?
+        .preflight()
+        .unwrap_err();
+    assert!(err.to_string().contains("no occupied"), "{err}");
+    let err = source.facet(split).preflight().unwrap_err();
+    assert!(err.to_string().contains("theme_in"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn explicit_empty_notes_freeze_at_each_mount_without_broadcast_or_data() -> Result<()> {
+    use lichtung_plot::{
+        coordinates::DataCoordinate,
+        elements::PlotTextAnnotation,
+        layout::FacetEmpty,
+        text::{TextCoordinate, TextPosition},
+    };
+    let grid = FacetSpec::grid(C::new("row", ["N", "S"])?, C::new("col", ["a", "b"])?)?;
+    let plot = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [2., 1.]))
+        .facet(grid.clone().empty(FacetEmpty::Keep));
+    let local = PanelPath::root().facet(("N", "b"));
+    let data = PlotTextAnnotation::at(
+        TextPosition::new(
+            TextCoordinate::data(DataCoordinate::numeric(1.)?),
+            TextCoordinate::data_area_fraction(0.5)?,
+        ),
+        "data",
+    )?
+    .facet(("N", "b"));
+    assert!(data
+        .validate_target(&plot)
+        .unwrap_err()
+        .to_string()
+        .contains("projection"));
+    let note = PlotTextAnnotation::at(TextPosition::axes(0.5, 0.5)?, "no sample")?.target(local);
+    note.validate_target(&plot)?;
+    let plot = plot
+        .text_annotation(
+            PlotTextAnnotation::at(TextPosition::axes(0.5, 0.5)?, "live")?
+                .target(ViewTarget::each()),
+        )
+        .text_annotation(note);
+    let page = Canvas::grid(1, 2)?
+        .panel(0, 0, &plot)?
+        .panel(0, 1, &plot)?
+        .size(2260, 960);
+    let frame = page.render_for_picking()?;
+    let out = frame.output();
+    assert!(plot.facet(grid).preflight().is_err());
+    for col in 0..2 {
+        let hole = PanelPath::from((0, col)).facet(("N", "b"));
+        assert!(out
+            .text_metrics_in(&hole, TextTarget::panel_annotation(0))
+            .is_err());
+        let metrics = out.text_metrics_in(&hole, TextTarget::panel_annotation(1))?;
+        let mut hits = frame.elements().iter().filter(|e| e.panel() == &hole);
+        let note = hits.next().unwrap();
+        assert!(hits.next().is_none());
+        assert_eq!(note.role(), ElementRole::Text);
+        assert!(note.data_position().is_none() && note.source_rows().is_none());
+        let leaf = note.reference().unwrap();
+        assert_eq!(metrics, out.text_metrics(leaf)?);
+        assert_eq!(
+            metrics.visible_bounds(),
+            out.drawn_element(leaf)?.ink_bounds()
+        );
+    }
+    Ok(())
+}

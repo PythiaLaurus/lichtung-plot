@@ -201,6 +201,7 @@ impl Batch {
         element: &Element,
         theme: &TextRequestContext<'_, '_>,
         scope: &FitScope,
+        empty_panel: Option<PixelRect>,
     ) -> Result<Option<&PlotTextAnnotationPlan>, PlanError> {
         layer.validate_panel_placement()?;
         let text = element.kind.declared_text().expect("panel annotation");
@@ -218,7 +219,28 @@ impl Batch {
                         })
                 });
             let scope = scope.child(crate::layout::AddressRole::Annotation, index)?;
-            let plan = if layer.x_axis.is_some() || layer.y_axis.is_some() {
+            let plan = if let Some(rect) = empty_panel {
+                axes(Some(layer), element, [None; 2])?;
+                let fractions = element
+                    .get_at()
+                    .and_then(crate::text::TextPosition::panel_fractions)
+                    .filter(|_| !panel_text::data_axes(element).contains(&true))
+                    .ok_or_else(|| {
+                        crate::Error::Data(
+                            "empty facet requires TextPosition::axes without a data direction"
+                                .into(),
+                        )
+                    })?;
+                panel_text::measure_block(
+                    element,
+                    text,
+                    rect,
+                    Some(fractions.map(crate::text::position::resolve::ReferenceAxis::Panel)),
+                    (rect.width(), rect.height()),
+                    theme,
+                    &scope,
+                )?
+            } else if layer.x_axis.is_some() || layer.y_axis.is_some() {
                 projected(
                     element,
                     theme,

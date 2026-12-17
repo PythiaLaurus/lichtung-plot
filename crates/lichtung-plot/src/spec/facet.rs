@@ -45,6 +45,16 @@ pub enum FacetAxes {
     Outer,
 }
 
+/// Layout policy for unobserved intersections of observed grid levels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FacetEmpty {
+    /// Leave unobserved intersections vacant.
+    #[default]
+    Drop,
+    /// Retain a panel and strip without observations, axes or a projection.
+    Keep,
+}
+
 /// Track sizing for a row-partitioned plot, independent of axis sharing.
 ///
 /// Span modes divide the available data tracks proportionally, subject to
@@ -86,6 +96,7 @@ pub struct FacetSpec {
     scales: FacetScales,
     space: FacetSpace,
     axes: FacetAxes,
+    empty: FacetEmpty,
 }
 
 #[derive(Debug, Clone)]
@@ -121,6 +132,7 @@ impl FacetSpec {
             scales: FacetScales::Fixed,
             space: FacetSpace::Equal,
             axes: FacetAxes::All,
+            empty: FacetEmpty::Drop,
         }
     }
 
@@ -199,6 +211,28 @@ impl FacetSpec {
             ));
         }
         Ok(Self::new(FacetLayout::Wrap { values, columns }))
+    }
+
+    /// Retain or omit empty grid intersections. Wrap padding is never a panel.
+    #[must_use]
+    pub const fn empty(mut self, empty: FacetEmpty) -> Self {
+        self.empty = empty;
+        self
+    }
+
+    /// Policy for empty grid intersections, initially [`FacetEmpty::Drop`].
+    pub const fn get_empty(&self) -> FacetEmpty {
+        self.empty
+    }
+
+    /// A layout destination can exist without being a scientific source.
+    pub(crate) fn contains_panel(&self, cell: &FacetCell) -> bool {
+        match (&*self.layout, self.empty) {
+            (FacetLayout::Grid { row, column }, FacetEmpty::Keep) => cell
+                .raw_grid()
+                .is_some_and(|(r, c)| has_facet_key(row, r) && has_facet_key(column, c)),
+            _ => self.contains_cell(cell),
+        }
     }
 
     /// Set track sizing without changing which axes share a domain.
