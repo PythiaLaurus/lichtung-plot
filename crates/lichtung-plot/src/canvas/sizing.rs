@@ -911,6 +911,7 @@ pub(super) fn nested_preferred_height(
 }
 
 fn nested_minimum_direct(
+    assigned: &[(f64, f64)],
     scope: CanvasScope<'_, '_>,
     round: &FeedbackRound,
     parity: &mut crate::layout::kernel::OriginParity,
@@ -923,6 +924,7 @@ fn nested_minimum_direct(
         &source.placements,
         (&source.x_cuts, &source.y_cuts),
         (0, 0),
+        assigned,
         scope,
         round,
         theme,
@@ -954,18 +956,63 @@ pub(super) fn nested_minimum(
     if let Some(value) = cached {
         return Ok(value);
     }
+    subtree_minimum(
+        scope,
+        &collect_canvas_subtree(scope, false)?,
+        None,
+        round,
+        parity,
+    )
+}
+
+pub(super) fn nested_height_floor(
+    scope: CanvasScope<'_, '_>,
+    interval: (f64, f64),
+    round: &FeedbackRound,
+    parity: &mut crate::layout::kernel::OriginParity,
+) -> Result<f64, Error> {
     let levels = collect_canvas_subtree(scope, false)?;
-    let previous =
-        NESTED_MINIMA.with(|cell| cell.borrow_mut().replace(std::collections::HashMap::new()));
+    for level in &levels {
+        for panel in level.canvas_panels().iter().flatten() {
+            crate::operation::check()?;
+            if match panel {
+                super::PanelIntrinsics::Text(_) => true,
+                super::PanelIntrinsics::Element(element) => element.has_height_floor_at_width(),
+                super::PanelIntrinsics::Axis(_) => false,
+            } {
+                return Ok(subtree_minimum(scope, &levels, Some(interval), round, parity)?.1);
+            }
+        }
+    }
+    // The assignment already contains the ordinary intrinsic minimum.
+    Ok(0.0)
+}
+
+fn subtree_minimum(
+    scope: CanvasScope<'_, '_>,
+    levels: &[CanvasScope<'_, '_>],
+    interval: Option<(f64, f64)>,
+    round: &FeedbackRound,
+    parity: &mut crate::layout::kernel::OriginParity,
+) -> Result<(f64, f64), Error> {
+    let key = scope_cache_key(scope);
+    let mut minima = NestedMinima::new();
+    minima
+        .try_reserve(levels.len())
+        .map_err(|_| Error::Render("Canvas subtree minimum allocation failed".into()))?;
+    let previous = NESTED_MINIMA.with(|cell| cell.borrow_mut().replace(minima));
     let result = (|| -> Result<(f64, f64), Error> {
         for level in levels.iter().rev() {
             crate::operation::check()?;
-            let minimum = nested_minimum_direct(*level, round, parity)?;
+            let minimum = nested_minimum_direct(&[], *level, round, parity)?;
             NESTED_MINIMA.with(|cell| {
                 if let Some(map) = cell.borrow_mut().as_mut() {
                     map.insert(scope_cache_key(*level), minimum);
                 }
             });
+        }
+        if let Some(interval) = interval {
+            propagate_aligned_widths(scope, interval, levels.len(), round, parity)?;
         }
         NESTED_MINIMA.with(|cell| {
             cell.borrow()
@@ -976,6 +1023,54 @@ pub(super) fn nested_minimum(
     })();
     NESTED_MINIMA.with(|cell| *cell.borrow_mut() = previous);
     result
+}
+
+// Width flows down from the aligned parent. Only after all columns are
+// settled can a child's hard height flow back through spans and free cuts.
+// Keep the original width minima throughout: a height measured at one
+// assignment must never enlarge another assignment's width demand.
+fn propagate_aligned_widths(
+    scope: CanvasScope<'_, '_>,
+    interval: (f64, f64),
+    count: usize,
+    round: &FeedbackRound,
+    parity: &mut crate::layout::kernel::OriginParity,
+) -> Result<(), Error> {
+    let mut stack = Vec::new();
+    let mut assigned = Vec::new();
+    fit::reserve(&mut stack, count, "Canvas assigned width stack")?;
+    fit::reserve(&mut assigned, count, "Canvas assigned subtrees")?;
+    stack.push((scope, interval));
+    while let Some((level, bounds)) = stack.pop() {
+        crate::operation::check()?;
+        // A guide trial or a row budget coupled to columns can still
+        // change these widths. No single column projection is a proof.
+        if level.canvas_topology().shared_guide.is_some()
+            || super::tracks::has_aspect_declaration(&level.canvas().row_tracks)?
+        {
+            continue;
+        }
+        let columns = super::tracks::assigned_columns(level, bounds, round, parity)?;
+        for (index, &edges) in columns.iter().enumerate() {
+            if let Some(child) = level.child_scope(index) {
+                stack.push((child, edges));
+            }
+        }
+        assigned.push((level, columns));
+    }
+    for (level, columns) in assigned.into_iter().rev() {
+        crate::operation::check()?;
+        let height = nested_minimum_direct(&columns, level, round, parity)?.1;
+        NESTED_MINIMA.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            let entry = cache
+                .as_mut()
+                .and_then(|map| map.get_mut(&scope_cache_key(level)))
+                .expect("subtree intrinsic minimum");
+            entry.1 = entry.1.max(height);
+        });
+    }
+    Ok(())
 }
 
 pub(super) fn measure(

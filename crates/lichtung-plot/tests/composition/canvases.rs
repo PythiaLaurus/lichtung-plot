@@ -404,33 +404,44 @@ fn allocated_center_keeps_a_flow_wrapped_at_the_aligned_width() -> lichtung_plot
     let flow = Element::group([red(0., 0.)?, Element::rect(0., 0., 28., 8.)?.no_stroke()])
         .layout(BadgeLayout)?;
     let key = Element::rect(0., 0., 5., 4.)?.no_stroke();
-    let page = Canvas::grid(1, 1)?
-        .theme(flat_theme()?)
-        .size(180, 200)
-        .row_track(0, TrackSize::fixed(100.)?)?
-        .panel(0, 0, flow)?
-        .name_panel(0, 0, "flow")?
-        .panel_at(&key, ("column", LayoutRect::pixels(10., 120., 28., 40.)?))?
-        .panel_at(&key, ("key", LayoutRect::pixels(90., 86., 24., 104.)?))?
-        .align_with(
-            AxisRef::X,
-            ["flow", "column"],
-            AlignmentOptions::allocated(AlignmentEdges::Both),
-        )?
-        .align_with(
-            AxisRef::Y,
-            ["flow", "key"],
-            AlignmentOptions::allocated(AlignmentEdges::Center),
-        )?;
-    let report = page.layout_report()?;
-    let flow = report.rect(&RectRef::panel("flow"))?;
-    let key = report.rect(&RectRef::panel("key"))?;
-    assert_px(flow.width(), 28.);
-    assert_px(flow.height(), 20.);
-    assert_px(
-        flow.top() + flow.height() / 2.,
-        key.top() + key.height() / 2.,
-    );
+    let nested =
+        Canvas::free().panel_at(&flow, ("badges", LayoutRect::fraction(0., 0., 1., 1.)?))?;
+    let rows = Canvas::grid(2, 1)?
+        .panel(0, 0, &nested)?
+        .panel(1, 0, red(0., 0.)?)?;
+    let grid = Canvas::grid(1, 1)?;
+    for (page, needed, top) in [
+        (grid.clone().panel(0, 0, flow)?, 20., 86.),
+        (grid.clone().panel(0, 0, nested)?, 20., 86.),
+        (grid.panel(0, 0, rows)?, 28., 84.),
+    ] {
+        let page = page
+            .theme(flat_theme()?)
+            .size(180, 200)
+            .row_track(0, TrackSize::fixed(100.)?)?
+            .name_panel(0, 0, "flow")?
+            .panel_at(&key, ("column", LayoutRect::pixels(10., 120., 28., 40.)?))?
+            .panel_at(&key, ("key", LayoutRect::pixels(90., top, 24., 104.)?))?
+            .align_with(
+                AxisRef::X,
+                ["flow", "column"],
+                AlignmentOptions::allocated(AlignmentEdges::Both),
+            )?
+            .align_with(
+                AxisRef::Y,
+                ["flow", "key"],
+                AlignmentOptions::allocated(AlignmentEdges::Center),
+            )?;
+        let report = page.layout_report()?;
+        let flow = report.rect(&RectRef::panel("flow"))?;
+        let key = report.rect(&RectRef::panel("key"))?;
+        assert_px(flow.width(), 28.);
+        assert_px(flow.height(), needed);
+        assert_px(
+            flow.top() + flow.height() / 2.,
+            key.top() + key.height() / 2.,
+        );
+    }
     Ok(())
 }
 

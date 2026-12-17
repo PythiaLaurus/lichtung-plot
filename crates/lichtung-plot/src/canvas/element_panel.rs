@@ -1604,6 +1604,10 @@ impl ElementPanelIntrinsics {
         Ok(logical_size)
     }
 
+    pub(super) fn has_height_floor_at_width(&self) -> bool {
+        matches!(self, Self::Responsive(panel) if panel.rigid_at_width && panel.viewport.is_none())
+    }
+
     /// A flow with a height-independent child tree has a unique measured
     /// height at this width. Use the operation's actual plan cache; never
     /// probe a user callback or equate an intrinsic preference with a floor.
@@ -1616,7 +1620,7 @@ impl ElementPanelIntrinsics {
         let Self::Responsive(panel) = self else {
             return Ok(None);
         };
-        if !panel.rigid_at_width || panel.viewport.is_some() {
+        if !self.has_height_floor_at_width() {
             return Ok(None);
         }
         let constraints = Constraints::new(0.0, Some(width), 0.0, None)?;

@@ -37,15 +37,7 @@ pub(super) fn prepare_alignment_axis(
             unique.push(index);
         }
     }
-    // Tie breaks in a coupled component must follow declaration identity,
-    // not a free panel's current paint order.
-    let key = |&index: &usize| {
-        placements
-            .free_order(index)
-            .map_or((false, index), |order| {
-                (true, placements.free_owners()[order].decl_id)
-            })
-    };
+    let key = |&index: &usize| super::member_key(placements, index);
     unique.sort_unstable_by_key(key);
     unique.dedup();
     let count = unique.len();

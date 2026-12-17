@@ -2852,8 +2852,17 @@ bounds; allocation alignment must not probe user callbacks for hypothetical
 heights. Final selection validates the actual constraints and retains the
 normal per-occurrence plan cache.
 
-Each result is a positive subinterval of its
-original allocation, subject to that owner's hard minimum. The declaration
+For a nested Canvas with independently determined columns, project the
+assigned horizontal interval through its padding, grid and free placements
+and local X alignments. Propagate proven height floors back through the
+ordinary track, span and free-rectangle minimum calculation. The inner rows
+must accommodate those floors at their actual widths. Do not project through
+a pending shared-guide choice or row-aspect coupling that can change the
+column assignment. An aligned mount supplies a finite height limit to its
+components even if the child Canvas alone would size itself to content.
+
+Each result is a positive subinterval of its original allocation, subject to
+that owner's hard minimum. The declaration
 and grid cells stay intact. Normal child fit rules still apply; alignment
 does not introduce scaling. The resulting box drives child layout, nested origins,
 painting, clipping, picking and `RectRef::panel`; grid cell reports retain

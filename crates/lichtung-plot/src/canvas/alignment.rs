@@ -194,7 +194,33 @@ pub(crate) struct PreparedAlignment {
     allocated: Vec<PreparedAlignmentConstraints>,
 }
 
+// Coupled tie breaks and membership use declaration identity, independent
+// of a free panel's current paint order.
+fn member_key(placements: &super::placement::Placements, index: usize) -> (bool, usize) {
+    placements
+        .free_order(index)
+        .map_or((false, index), |order| {
+            (true, placements.free_owners()[order].decl_id)
+        })
+}
+
 impl PreparedAlignment {
+    pub(super) fn constrains_height(
+        &self,
+        placements: &super::placement::Placements,
+        index: usize,
+    ) -> bool {
+        self.allocated.iter().any(|axis| {
+            !axis.horizontal
+                && axis
+                    .panels
+                    .binary_search_by_key(&member_key(placements, index), |panel| {
+                        member_key(placements, panel.index)
+                    })
+                    .is_ok()
+        })
+    }
+
     pub(crate) fn has_plot_areas(&self) -> bool {
         !self.plot_areas.is_empty()
     }

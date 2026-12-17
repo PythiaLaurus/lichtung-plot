@@ -573,6 +573,7 @@ impl PreparedCanvasLevel<'_> {
 pub(crate) struct CanvasScope<'a, 'src> {
     pub(crate) root: &'a Root<'src>,
     pub(crate) level: Option<&'a PreparedCanvasLevel<'src>>,
+    inside_aligned_height: bool,
 }
 
 impl<'src> std::ops::Deref for CanvasScope<'_, 'src> {
@@ -584,7 +585,11 @@ impl<'src> std::ops::Deref for CanvasScope<'_, 'src> {
 
 impl<'a, 'src> CanvasScope<'a, 'src> {
     pub(crate) fn root(root: &'a Root<'src>) -> Self {
-        Self { root, level: None }
+        Self {
+            root,
+            level: None,
+            inside_aligned_height: false,
+        }
     }
 
     pub(crate) fn is_root_level(self) -> bool {
@@ -749,10 +754,17 @@ impl<'a, 'src> CanvasScope<'a, 'src> {
         }
     }
 
+    fn constrains_height(self, index: usize) -> bool {
+        self.canvas_topology()
+            .alignment_groups
+            .constrains_height(&self.canvas().placements, index)
+    }
+
     pub(crate) fn child_scope(self, index: usize) -> Option<CanvasScope<'a, 'src>> {
         self.child_level(index).map(|level| CanvasScope {
             root: self.root,
             level: Some(level),
+            inside_aligned_height: self.inside_aligned_height || self.constrains_height(index),
         })
     }
 
@@ -6808,6 +6820,7 @@ impl Canvas {
                     crate::layout::kernel::nearest_spatial_quanta(full_outer.x0)?,
                     crate::layout::kernel::nearest_spatial_quanta(canvas_layout.insets.top)?,
                 ),
+                &[],
                 root,
                 round,
                 request,
@@ -7632,7 +7645,11 @@ impl Canvas {
                 &scope,
                 &owner_address,
                 round,
-                self.root_size.automatic_height(),
+                // An aligned mount imposes a real height limit even if
+                // the child would size itself to content as a root.
+                self.root_size.automatic_height()
+                    && !root.inside_aligned_height
+                    && !root.constrains_height(index),
             )? {
                 FitOutcome::Measured(mut plan) => {
                     if !root.is_root_level() {
