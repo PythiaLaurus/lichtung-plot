@@ -19,6 +19,12 @@ To reorder a plot after editing a panel, clone its `get_facet()` specification,
 set the order and pass that specification back to `facet`. The edits follow
 the keys. A newly constructed specification replaces the split.
 
+For wider panels where the visible x range is larger, combine
+`spec.scales(FacetScales::FreeX).space(FacetSpace::ByXSpan)`. Each column
+uses its largest visible span after scaling, excluding breaks. `ByYSpan`
+does the same for rows and `ByBoth` applies both. The layout reserves space
+for labels and minimum panel sizes first.
+
 For independently authored plots, `Plot::facet_series` returns a `Faceted`
 root with the same ordering rules. Use `Canvas` to arrange plots, text and
 other components. Matrix and Marginal have their own scientific layouts.

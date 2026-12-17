@@ -542,7 +542,10 @@ Core and adapter plots can reapply an ordered clone of `get_facet()` via
 `column_order = [1, "all", {key=["N","all"]}, true]`. `row_order` requires
 a row binding; `column_order` requires a column or wrap binding. Each rebuild
 checks completeness and uniqueness against the rebound dictionary, never
-the prior physical slots or rendered labels.
+the prior physical slots or rendered labels. `plot.facet.space` selects `"equal"`
+(default), `"by_x_span"`, `"by_y_span"` or `"by_both"`. The declaration
+retains the policy only. Rebinding trains the new windows and recomputes
+their physical track weights, independently of `scales` and display order.
 
 For independent plots, each Rust adapter implements `layout::FacetPlotSource`
 on `PlotAdapter` and re-exports `Faceted`. `Plot::facet_series` and

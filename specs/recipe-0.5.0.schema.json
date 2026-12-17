@@ -8153,6 +8153,9 @@
         "scales": {
           "$ref": "#/$defs/FacetScales"
         },
+        "space": {
+          "$ref": "#/$defs/FacetSpace"
+        },
         "wrap": {
           "$ref": "#/$defs/CategoryReference"
         }
@@ -8283,6 +8286,14 @@
         "free_x",
         "free_y",
         "free"
+      ]
+    },
+    "FacetSpace": {
+      "enum": [
+        "equal",
+        "by_x_span",
+        "by_y_span",
+        "by_both"
       ]
     },
     "Faceted": {

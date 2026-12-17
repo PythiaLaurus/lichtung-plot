@@ -16,6 +16,11 @@
 排好全部键，再折行。已编辑过单板时，克隆 `get_facet()` 读到的声明，设好顺序后再交回
 `facet`，编辑会跟随原键。新建声明则替换整个分组。
 
+要让 x 可见范围更大的板更宽，可用
+`spec.scales(FacetScales::FreeX).space(FacetSpace::ByXSpan)`。每列按变换后
+最大的可见跨度分配宽度，扣除断轴区间。`ByYSpan` 同理分配行高，`ByBoth`
+同时控制两维。布局优先保证文字和板的最小尺寸。
+
 已有独立图可用 `Plot::facet_series` 收为 `Faceted` 根，排序规则相同。
 Canvas 可组合图、文字和其他组件。Matrix 和 Marginal 各有自己的科学布局。
 
