@@ -6432,23 +6432,34 @@ impl Canvas {
                         .clone(),
                     declaring_panel: placements.owner_path_prefixed(&node.prefix_path, slot),
                 },
-                scales: scale_plan.node_scales(level, slot)?,
                 origin: placements.owner_origin(slot),
                 level,
                 slot,
             };
             let start = registry.panels.len();
-            let mut composition = crate::plots::shared_x::register_plot(
-                source,
-                &operation,
-                &appearance,
-                &mut registry,
-                Some(&mount),
+            let mut composition =
+                PreparedComposition::Facets(crate::orchestrator::prepare_facet_scopes(
+                    source,
+                    &mut registry,
+                    &appearance,
+                    &operation,
+                    Some(&mount),
+                )?);
+            let panels = &mut registry.panels[start..];
+            crate::orchestrator::scientific_overlay::unify_plot_temporal_axes(
+                panels,
+                &composition,
             )?;
+            crate::plots::shared_x::prepare_registered(
+                panels,
+                &composition,
+                &operation,
+                scale_plan.node_scales(level, slot)?,
+            )?;
+            crate::plots::shared_x::finish_facets(panels, &operation)?;
             let PreparedComposition::Facets(topology) = &mut composition else {
                 unreachable!("row partition")
             };
-            let panels = &mut registry.panels[start..];
             for panel in panels.iter_mut() {
                 if let Some(labels) = &node.canvas.labels {
                     panel.policy.labels = labels.for_captured_source(&panel.policy.labels);

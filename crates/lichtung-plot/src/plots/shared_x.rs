@@ -2,8 +2,8 @@
 
 pub(crate) mod prepared;
 pub(crate) use prepared::{
-    finish_panel, prepare_pair_axes, prepare_panel_axes, prepare_plot, prepare_plot_registration,
-    prepare_single_plot_panel, register_plot,
+    finish_facets, finish_panel, prepare_pair_axes, prepare_panel_axes, prepare_plot,
+    prepare_plot_registration, prepare_registered, prepare_single_plot_panel,
 };
 
 #[cfg(test)]
