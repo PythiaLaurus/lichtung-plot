@@ -8,6 +8,25 @@ use crate::{
     Error, Result,
 };
 
+pub(super) fn inherit_x(registry: &mut PlotRegistryBuilder<'_>, parent: usize, child: usize) {
+    let (parents, children) = registry.panels.split_at_mut(child);
+    let top = &mut children[0];
+    let joint = &parents[parent];
+    top.policy.linked_x_owner = Some(joint.scope.address.clone());
+    let x = &joint.axes.as_ref().expect("prepared Joint axes").sources()[0];
+    if let Some(member) = &x.canvas {
+        let (spec, _, visible, edited) =
+            top.source
+                .effective_primary_axis_spec(0, None, &top.scope.local_panel_path());
+        top.canvas_axes[0] = Some(crate::orchestrator::registration::CanvasAxisMember {
+            ordinal: member.ordinal,
+            window: member.window,
+            local: edited.then(|| Box::new((spec, visible))),
+            ticks: None,
+        });
+    }
+}
+
 /// Both producers have already trained their scientific ranges. Reconcile
 /// only measurement X. Neither histogram statistics nor Right's Y is pooled.
 pub(super) fn link_top(
@@ -34,6 +53,10 @@ pub(super) fn link_top(
             "marginal.top: x must align with Joint's linear numeric measurement axis".into(),
         ));
     }
+    if child_x.canvas.is_some() {
+        // Canvas will reduce and install all contributors in one pass.
+        return Ok(());
+    }
     let joint = &mut parents[parent];
     let (central, ..) =
         joint
@@ -44,10 +67,7 @@ pub(super) fn link_top(
         .as_mut()
         .expect("prepared Joint axes")
         .sources_mut()[0];
-    let joint_window = joint_x
-        .canvas
-        .as_ref()
-        .map_or(central.window, |axis| axis.window);
+    let joint_window = central.window;
     let (extent, provenance) = match (joint_window, spec.window) {
         (Some(a), Some(b)) if a.pair() != b.pair() => {
             return Err(Error::Data(
@@ -202,20 +222,9 @@ pub(super) fn align(
         ));
     }
     if area.x_range() != joint.x_range() {
-        let (a, b) = area.x_range();
-        let (c, d) = joint.x_range();
-        let change = round.request_domain(
-            address,
-            host,
-            FeedbackKind::AutomaticDomainX,
-            (a.min(c), b.max(d)),
-        )?;
-        round.miss(
-            address,
-            FitKind::TrackOrResidual,
-            &[change],
-            "Marginal Top requires common measurement clearance",
-        )?;
+        return Err(Error::Render(
+            "Marginal Top and Joint received different measurement windows".into(),
+        ));
     }
     Ok(())
 }

@@ -1,6 +1,8 @@
 //! Occurrence policy is separate from authored intent and prepared axis storage.
 
 pub(crate) struct PlotScopePolicy {
+    /// A mounted measurement axis publishes clearance to its actual owner.
+    pub(crate) linked_x_owner: Option<crate::layout::ComponentAddress>,
     pub(crate) labels: crate::formatting::Labels,
     pub(crate) significance_indices: Vec<usize>,
     pub(crate) tick_marks: [bool; 2],
@@ -64,6 +66,7 @@ impl PlotScopePolicy {
             crate::decorations::legend::discrete::scoped::GuideUse::Local
         };
         Self {
+            linked_x_owner: None,
             labels: source.get_labels().clone(),
             significance_indices: source
                 .significance_annotations()

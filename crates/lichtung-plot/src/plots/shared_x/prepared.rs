@@ -642,6 +642,14 @@ pub(crate) fn prepare_single_plot_panel(
     panel: &mut PlotRegistrationBuild<'_>,
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
+    prepare_single_plot_axes(panel, resources)?;
+    finish_panel(panel, resources)
+}
+
+pub(crate) fn prepare_single_plot_axes(
+    panel: &mut PlotRegistrationBuild<'_>,
+    resources: &crate::font::canonical::OperationContext,
+) -> Result<(), Error> {
     let source = panel.source;
     let kind = source.kind();
     if matches!(
@@ -670,7 +678,7 @@ pub(crate) fn prepare_single_plot_panel(
     ) {
         prepare_plot_registration(panel, resources)?;
         prepare_panel_axes(panel, false)?;
-        return finish_panel(panel, resources);
+        return Ok(());
     }
     let source_data = panel.data(resources)?;
     if kind == PlotKind::Scatter {
@@ -678,7 +686,7 @@ pub(crate) fn prepare_single_plot_panel(
         panel.axes = Some(prepare_pair_axes(panel, ranges.map(Some), [None, None])?);
         panel.family = Some(PreparedFamily::Scatter(marks));
         prepare_panel_axes(panel, false)?;
-        return finish_panel(panel, resources);
+        return Ok(());
     }
     if matches!(
         kind,
@@ -706,7 +714,7 @@ pub(crate) fn prepare_single_plot_panel(
         )?);
         panel.family = Some(PreparedFamily::Line { kind, marks });
         prepare_panel_axes(panel, false)?;
-        return finish_panel(panel, resources);
+        return Ok(());
     }
     if kind == PlotKind::Matrix {
         let (marks, axes, hues) = crate::plots::matrix::prepare_axes(

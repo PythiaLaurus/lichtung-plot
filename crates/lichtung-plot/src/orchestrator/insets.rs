@@ -99,6 +99,16 @@ impl PreparedInsets {
         self.roots.roots_for(id)
     }
 
+    pub(crate) fn top_id(&self, parent: &PlotOccurrenceId) -> crate::Result<&PlotOccurrenceId> {
+        self.roots_for(parent)
+            .iter()
+            .find_map(|&i| {
+                let level = &self.levels[i];
+                matches!(level.area, ChildArea::MarginalTop { .. }).then_some(&level.plot_id)
+            })
+            .ok_or_else(|| Error::Render("missing linked Top registration".into()))
+    }
+
     // Targeted attachments leave gaps in the original declaration slots.
     pub(crate) fn root_level(&self, id: &PlotOccurrenceId, slot: usize) -> Option<usize> {
         let roots = self.roots_for(id);
@@ -334,14 +344,15 @@ fn child_appearance(
 }
 
 fn prepare_child_registration<'src>(
-    source: &'src PlotDescription,
-    occurrence: &crate::elements::OccurrenceIdentity,
+    pending: &PendingInset<'src>,
     address: ComponentAddress,
     render_name: &str,
     appearance: &ResolvedTheme,
     registry: &mut PlotRegistryBuilder<'src>,
     resources: &crate::font::canonical::OperationContext,
 ) -> Result<PlotOccurrenceId, Error> {
+    let source = pending.source;
+    let occurrence = &pending.occurrence;
     crate::operation::checkpoint()?;
     source.sizing_request().validate()?;
     let scope = Scope::new(
@@ -365,6 +376,9 @@ fn prepare_child_registration<'src>(
         appearance.clone(),
         resources,
     )?;
+    if let ChildArea::MarginalTop { parent } = pending.area {
+        linked::inherit_x(registry, parent, id.slot);
+    }
     let panel = &mut registry.panels[id.slot];
     panel.scope.panel_prefix = occurrence.declaring_panel.clone();
     panel.scope.occurrence = occurrence.clone();
@@ -404,7 +418,11 @@ fn prepare_child_registration<'src>(
         crate::orchestrator::scientific_overlay::populate_secondary_auto_ranges(
             std::slice::from_mut(panel),
         )?;
-        crate::plots::shared_x::prepare_single_plot_panel(panel, resources)?;
+        if panel.canvas_axes[0].is_some() {
+            crate::plots::shared_x::prepared::prepare_single_plot_axes(panel, resources)?;
+        } else {
+            crate::plots::shared_x::prepare_single_plot_panel(panel, resources)?;
+        }
     }
     crate::layout::interior::guide::validate_categorical_scale(
         source,
@@ -522,8 +540,7 @@ pub(crate) fn prepare_children(
             ),
         };
         let id = prepare_child_registration(
-            pending.source,
-            &pending.occurrence,
+            &pending,
             address.clone(),
             &render_name,
             &appearance,

@@ -5658,7 +5658,10 @@ impl Canvas {
         root_id: &crate::data::InstanceId,
         ancestors: &crate::elements::AncestorChain,
         level: usize,
-        local_scales: Option<&scale::CanvasScalePlan>,
+        local_scales: Option<(
+            &scale::CanvasScalePlan,
+            &mut crate::orchestrator::insets::PreparedInsets,
+        )>,
     ) -> Result<PreparedCanvasInteriors, Error> {
         let resources = stage.operation();
         let panel_start = registry.panels.len();
@@ -5839,7 +5842,7 @@ impl Canvas {
             plot_grid_lines: Vec::new(),
             cross_level_borrows: false,
         };
-        if let Some(scale_plan) = local_scales {
+        if let Some((scale_plan, insets)) = local_scales {
             let mut groups = Vec::new();
             self.declare_windows(&mut registry.panels, &topology.slots, level, &mut groups)?;
             crate::orchestrator::scientific_overlay::unify_temporal_axes(
@@ -5855,14 +5858,15 @@ impl Canvas {
                 &resources,
                 |_| self.labels.is_some(),
             )?;
-            let reconciled = ranges::reconcile_ranges(&mut registry.panels, groups)?;
+            let direct_end = registry.panels.len();
+            let reconciled = ranges::reconcile_ranges(registry, groups, insets, &resources)?;
             install_shared_range_topology(
                 std::slice::from_mut(&mut topology),
                 reconciled,
                 &mut registry.panels,
                 false,
             )?;
-            Self::finish_science(&mut registry.panels[panel_start..], &resources)?;
+            Self::finish_science(&mut registry.panels[panel_start..direct_end], &resources)?;
         }
         topology.alignment_groups = self.prepared_alignment_groups(&topology.slots)?;
         Ok(PreparedCanvasInteriors {
@@ -6116,7 +6120,10 @@ impl Canvas {
             root_id,
             ancestors,
             level,
-            Some(scale_plan),
+            Some((
+                scale_plan,
+                &mut crate::orchestrator::insets::PreparedInsets::default(),
+            )),
         )?;
         topology.headers = self.prepared_headers()?;
         let operation = stage.operation();
@@ -6431,6 +6438,7 @@ impl Canvas {
             .any(|node| node.canvas.range_groups.tree.is_some());
         let mut topologies = Vec::new();
         let mut pending_refs = Vec::new();
+        let mut insets = crate::orchestrator::insets::PreparedInsets::default();
         let mut facet_mounts = Vec::new();
         let mut inset_parents = Vec::new();
         crate::layout::fit::reserve(&mut topologies, nodes.len(), "Canvas level topologies")?;
@@ -6466,7 +6474,7 @@ impl Canvas {
                 &self.placements.root_id,
                 &node.ancestors,
                 index,
-                (!tree_ranges).then_some(&scale_plan),
+                (!tree_ranges).then_some((&scale_plan, &mut insets)),
             )?;
             topology.headers = node.canvas.prepared_headers()?;
             topologies.push(topology);
@@ -6569,7 +6577,8 @@ impl Canvas {
             )?;
         }
         if let Some(groups) = groups {
-            let reconciled = ranges::reconcile_ranges(&mut registry.panels, groups)?;
+            let reconciled =
+                ranges::reconcile_ranges(&mut registry, groups, &mut insets, &operation)?;
             install_shared_range_topology(&mut topologies, reconciled, &mut registry.panels, true)?;
             Self::finish_science(&mut registry.panels[..direct], &operation)?;
         }
@@ -6655,9 +6664,12 @@ impl Canvas {
                 index,
             )?;
         }
-        let mut insets = crate::orchestrator::insets::PreparedInsets::default();
         for id in inset_parents {
             crate::operation::checkpoint()?;
+            if !insets.roots_for(&id).is_empty() {
+                // Shared measurement producers were registered before range reduction.
+                continue;
+            }
             crate::orchestrator::insets::prepare_children(
                 id.slot,
                 &mut registry,

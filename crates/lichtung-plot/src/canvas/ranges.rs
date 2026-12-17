@@ -486,42 +486,16 @@ fn declare_group<'src>(
     for id in &members {
         crate::operation::check()?;
         let panel = &mut panels[id.slot];
-        let source = panel.source;
         match &axis {
             AxisRef::X | AxisRef::Y => {
                 let side = usize::from(axis == AxisRef::Y);
                 let local = primary_override(panel, side).map(Box::new);
-                let member = panel.canvas_axes[side].insert(CanvasAxisMember {
+                panel.canvas_axes[side] = Some(CanvasAxisMember {
                     ordinal,
                     local,
                     ..Default::default()
                 });
-                let spec = member.local.as_deref().map_or(
-                    [source.x_axis_spec(), source.y_axis_spec()][side],
-                    |local| &local.0,
-                );
-                if let Some(raw) = spec.window {
-                    if !crate::elements::overlay::plot_axis_domain_kinds(source)[side]
-                        .is_categorical()
-                    {
-                        window
-                            .configure(raw.pair(), ["x", "y"][side])
-                            .map_err(|error| {
-                                if let Some(previous) = &explicit_owner {
-                                    return error.with_prefix(&format!(
-                                        "{previous:?} and {:?}",
-                                        panel.scope.panel_path()
-                                    ));
-                                }
-                                error
-                            })?;
-                        if panel.scope.numeric_owner.original_facet.is_some()
-                            && explicit_owner.is_none()
-                        {
-                            explicit_owner = Some(panel.scope.panel_path());
-                        }
-                    }
-                }
+                window.declare_primary(panel, side, &mut explicit_owner)?;
             }
             AxisRef::Secondary { index, .. } => {
                 let sec = effective_secondary(panel, &axis, *index)?;
@@ -692,15 +666,46 @@ pub(super) fn publish_tree_spans(
 }
 
 pub(super) fn reconcile_ranges(
-    panels: &mut [PlotRegistrationBuild<'_>],
+    registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
     groups: Vec<RangeGroup<'_>>,
+    insets: &mut crate::orchestrator::insets::PreparedInsets,
+    operation: &crate::font::canonical::OperationContext,
 ) -> Result<ReconciledCanvasRanges> {
     let mut resolved = ReconciledCanvasRanges::default();
     // Secondaries with no observations can fall back to either primary.
     for group in &groups {
         if matches!(group.axis, AxisRef::X | AxisRef::Y) {
-            reconcile_primary(panels, group, &mut resolved.ticks)
-                .map_err(|err| super::range_context(panels, &group.members, &group.axis, err))?;
+            // Top contributes a real scientific axis, but is not a sibling
+            // Canvas cell. Its allocation and tick span are owned by Joint.
+            let mut contributors = Cow::Borrowed(group.members.as_slice());
+            if group.axis == AxisRef::X {
+                for id in &group.members {
+                    if registry.panels[id.slot]
+                        .source
+                        .payload
+                        .marginal_top
+                        .is_some()
+                    {
+                        crate::orchestrator::insets::prepare_children(
+                            id.slot, registry, operation, insets,
+                        )?;
+                        let top = insets.top_id(id)?;
+                        let owner = "Canvas linked x contributors";
+                        if let Cow::Borrowed(members) = contributors {
+                            contributors =
+                                Cow::Owned(super::copy_occurrence_members(members, owner)?);
+                        }
+                        fit::reserve_growth(contributors.to_mut(), 1, owner)?;
+                        contributors.to_mut().push(top.clone());
+                    }
+                }
+            }
+            let panels = &mut registry.panels;
+            reconcile_primary(panels, group, &contributors, &mut resolved.ticks)
+                .map_err(|err| super::range_context(panels, &contributors, &group.axis, err))?;
+            for top in &contributors[group.members.len()..] {
+                crate::plots::shared_x::finish_panel(&mut panels[top.slot], operation)?;
+            }
         }
     }
     for group in groups {
@@ -708,7 +713,7 @@ pub(super) fn reconcile_ranges(
             AxisRef::X => &mut resolved.x_ranges,
             AxisRef::Y => &mut resolved.y_ranges,
             _ => {
-                reconcile_secondary(panels, group, &mut resolved.ticks)?;
+                reconcile_secondary(&mut registry.panels, group, &mut resolved.ticks)?;
                 continue;
             }
         };
@@ -766,6 +771,53 @@ struct NumericWindow {
 }
 
 impl NumericWindow {
+    fn declare_primary(
+        &mut self,
+        panel: &PlotRegistrationBuild<'_>,
+        side: usize,
+        owner: &mut Option<PanelPath>,
+    ) -> Result<()> {
+        let source = panel.source;
+        let mut declare = |raw: crate::layout::RawWindow, path: PanelPath| {
+            self.configure(raw.pair(), ["x", "y"][side])
+                .map_err(|error| {
+                    if let Some(previous) = &owner {
+                        return error.with_prefix(&format!("{previous:?} and {path:?}"));
+                    }
+                    error
+                })?;
+            owner.get_or_insert(path);
+            Ok::<_, Error>(())
+        };
+        let member = panel.canvas_axes[side].as_ref().expect("declared member");
+        let spec = member.local.as_deref().map_or(
+            [source.x_axis_spec(), source.y_axis_spec()][side],
+            |local| &local.0,
+        );
+        if let Some(raw) = spec.window {
+            if !crate::elements::overlay::plot_axis_domain_kinds(source)[side].is_categorical() {
+                declare(raw, panel.scope.panel_path())?;
+            }
+        }
+        if side == 0 {
+            if let Some(top) = &source.payload.marginal_top {
+                let (x, ..) = top
+                    .child
+                    .effective_primary_axis_spec(0, None, &PanelPath::root());
+                if let Some(raw) = x.window {
+                    declare(
+                        raw,
+                        panel
+                            .scope
+                            .panel_path()
+                            .marginal(crate::layout::MarginalRegion::Top),
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn include(&mut self, range: (f64, f64)) {
         self.automatic = Some(
             self.automatic
@@ -787,9 +839,9 @@ impl NumericWindow {
 fn reconcile_primary(
     panels: &mut [PlotRegistrationBuild<'_>],
     group: &RangeGroup<'_>,
+    members: &[PlotOccurrenceId],
     ticks: &mut Vec<Arc<CanvasSharedTickGroup>>,
 ) -> Result<()> {
-    let members = &group.members;
     let side = usize::from(group.axis == AxisRef::Y);
     let (share, level, ordinal) = (group.share, group.level, group.ordinal);
     let label = ["x", "y"][side];
@@ -871,13 +923,25 @@ fn reconcile_primary(
         let context = format!("canvas {label}-range group with mode='ticks'");
         let policy = primary_policy(panels, members, side, &specs, &context)?;
         fit::reserve_growth(ticks, 1, "Canvas primary tick groups")?;
-        ticks.push(CanvasSharedTickGroup::new(
+        let shared = CanvasSharedTickGroup::new(
             [AxisRef::X, AxisRef::Y][side].clone(),
-            super::copy_occurrence_members(members, "Canvas tick group members")?,
+            super::copy_occurrence_members(&group.members, "Canvas tick group members")?,
             (level, ordinal),
             policy,
             panels,
-        )?);
+        )?;
+        for top in &members[group.members.len()..] {
+            panels[top.slot]
+                .axes
+                .as_mut()
+                .expect("prepared Top")
+                .sources_mut()[0]
+                .canvas
+                .as_mut()
+                .expect("linked x member")
+                .ticks = Some(Arc::clone(&shared));
+        }
+        ticks.push(shared);
     }
     install_primary(panels, members, side, &window, configured, name)
 }
