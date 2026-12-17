@@ -6,7 +6,7 @@ use crate::operation::{self, PyCancelToken};
 use lichtung_plot::operation::OperationOptions;
 use lichtung_plot::{
     composition::CompositionSource,
-    elements::{ElementEditField, ElementRef, ElementRole, ElementSnapshot, LayerSlot},
+    elements::{ElementRef, ElementRole, ElementSnapshot, LayerSlot},
     layout::{
         FreePanelTarget, LayoutRect, PanelContent, PanelOrder, PanelPath, PanelPlacement,
         PositionComponent, ReservedSlot,
@@ -2023,34 +2023,17 @@ impl PyCanvasOwner {
         };
         let refs = values::object_model::extract_target_refs(targets)?;
         let (edit_list, pc_roots) = values::object_model::extract_edits_dict(edits)?;
-        let changes_color = edit_list
-            .iter()
-            .any(|edit| edit.field() == ElementEditField::PointColor);
-        let changes_projection = edit_list.iter().any(|edit| {
-            matches!(
-                edit.field(),
-                ElementEditField::Transform | ElementEditField::Clip | ElementEditField::Visible
-            )
-        });
+        let fields = super::components::Edit::fields(&edit_list, &pc_roots);
         let candidate = expected
             .as_ref()
             .clone()
             .edit_elements(refs.iter().cloned(), edit_list)
             .map_err(crate::native_error)?;
-        let mut changes = if changes_color {
-            Changes::point_color(
-                slf.py(),
-                &candidate,
-                &slf.try_borrow()?.roots,
-                &refs,
-                &pc_roots,
-            )?
-        } else {
-            Changes::default()
+        let changes = {
+            let owner = slf.try_borrow()?;
+            owner.check_structure_version(&expected)?;
+            Changes::fields(slf.py(), &expected, &candidate, &owner.roots, &refs, fields)?
         };
-        if changes_projection {
-            changes.suppliers(slf.py(), &candidate, &slf.try_borrow()?.roots, &refs)?;
-        }
         Self::commit_declarations(slf, &expected, candidate, changes)
     }
 
@@ -2068,14 +2051,11 @@ impl PyCanvasOwner {
             .clone()
             .replace_element(target, snap)
             .map_err(crate::native_error)?;
-        let changes = Changes::replace(
-            py,
-            &expected,
-            &candidate,
-            &slf.try_borrow()?.roots,
-            target,
-            roots,
-        )?;
+        let changes = {
+            let owner = slf.try_borrow()?;
+            owner.check_structure_version(&expected)?;
+            Changes::replace(py, &expected, &candidate, &owner.roots, target, roots)?
+        };
         Self::commit_declarations(slf, &expected, candidate, changes)
     }
 

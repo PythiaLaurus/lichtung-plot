@@ -9,7 +9,7 @@ use super::{
     PyCanvasOwner, PyMemoryError, PyResult, PyRuntimeError, Python, RootCapture,
 };
 use crate::owner::components;
-use lichtung_plot::elements::{ElementAttachment, ElementQuery};
+use lichtung_plot::elements::ElementQuery;
 
 #[derive(Default)]
 pub(super) struct PanelStore {
@@ -76,24 +76,12 @@ impl PanelStore {
         panel: &PanelPath,
         placement: &lichtung_plot::composition::Placement,
     ) -> PyResult<CallbackRoots> {
-        let required = placement
-            .external_projection_transform_ids()
-            .map_err(crate::native_error)?;
-        if required.is_empty() {
-            return Ok(Vec::new());
-        }
         let pins = self
             .by_panel
             .get(panel)
             .and_then(|slots| slots.get(&ElementRootSlot::PlacementSupplier))
             .map_or(&[][..], |&index| self.entries[index].roots.as_slice());
-        let available = callbacks::projection_root_identities(py, pins)?;
-        if required.iter().any(|id| !available.contains(id)) {
-            return Err(crate::data_error(
-                "replacing free placement content requires an external projection supplier callback that is no longer retained; pass a complete Placement replacement to retain the required supplier transforms",
-            ));
-        }
-        callbacks::retain_projection_roots(py, clone_roots(py, pins)?, required)
+        components::supplier_pins(py, placement, pins)
     }
 
     pub(super) fn declaration<'a>(
@@ -127,6 +115,21 @@ impl PanelStore {
             .flatten()
             .filter_map(move |key| slots?.get(&key))
             .flat_map(|index| &self.entries[*index].roots)
+    }
+}
+
+impl components::Store for PanelStore {
+    fn retained(&self, panel: &PanelPath, order: usize) -> PyResult<components::Retained<'_>> {
+        let slots = self.by_panel.get(panel);
+        let pins = |slot| {
+            slots
+                .and_then(|slots| slots.get(&slot))
+                .map_or(&[][..], |&index| self.entries[index].roots.as_slice())
+        };
+        Ok(components::Retained {
+            content: pins(ElementRootSlot::Component(order)),
+            supplier: pins(ElementRootSlot::ComponentSupplier(order)),
+        })
     }
 }
 
@@ -233,18 +236,15 @@ impl Changes {
 
     /// Reconcile each external supplier once against the *whole* candidate,
     /// even when neither the old nor the new mark has any Python producers.
-    pub(super) fn suppliers(
+    fn supplier(
         &mut self,
         py: Python<'_>,
         canvas: &Canvas,
         store: &PanelStore,
-        refs: &[ElementRef],
+        reference: &ElementRef,
     ) -> PyResult<()> {
-        for reference in refs.iter().filter(|r| r.layer_slot().is_none()) {
-            let key = element_root_key(reference, ElementRootSlot::PlacementSupplier);
-            if self.retire.contains(&key) {
-                continue;
-            }
+        let key = element_root_key(reference, ElementRootSlot::PlacementSupplier);
+        if !self.retire.contains(&key) {
             if let Some(placement) = canvas.free_panel_placement(&key.panel) {
                 let pins = store.supplier_pins(py, &key.panel, placement)?;
                 self.set(canvas, key, pins)?;
@@ -253,15 +253,29 @@ impl Changes {
         Ok(())
     }
 
-    pub(super) fn point_color(
+    pub(super) fn fields(
         py: Python<'_>,
+        before: &Canvas,
         canvas: &Canvas,
         store: &PanelStore,
         refs: &[ElementRef],
-        incoming: &[pyo3::Py<callbacks::CallbackHolder>],
+        edit: Option<components::Edit<'_>>,
     ) -> PyResult<Self> {
         let mut changes = Self::default();
+        let Some(edit @ components::Edit::Fields { color }) = edit else {
+            return Ok(changes);
+        };
+        let mut components = components::Changes::default();
         for reference in refs {
+            if reference.layer_slot().is_none() {
+                if components.change(py, before, canvas, store, reference, edit)? {
+                    continue;
+                }
+                changes.supplier(py, canvas, store, reference)?;
+            }
+            let Some(incoming) = color else {
+                continue;
+            };
             if reference.selection().is_some() || reference.is_occurrence_restricted() {
                 continue;
             }
@@ -270,15 +284,11 @@ impl Changes {
                 if !changes.retire.contains(&key) {
                     changes.set(canvas, key, clone_roots(py, incoming)?)?;
                 }
-            } else if canvas
-                .element_info(reference)
-                .map_err(crate::native_error)?
-                .attachment()
-                != ElementAttachment::Component
-            {
+            } else {
                 changes.direct(py, canvas, Some(store), reference, incoming)?;
             }
         }
+        changes.components(py, canvas, store, components)?;
         Ok(changes)
     }
 
@@ -311,12 +321,19 @@ impl Changes {
                 if reference.role() == ElementRole::Layer {
                     changes.retire_layer(reference, slot)?;
                 }
-            } else if !components.change(py, before, canvas, reference, None)? {
+            } else if !components.change(
+                py,
+                before,
+                canvas,
+                store,
+                reference,
+                components::Edit::Remove,
+            )? {
                 changes.direct(py, canvas, Some(store), reference, &[])?;
+                changes.supplier(py, canvas, store, reference)?;
             }
         }
         changes.components(py, canvas, store, components)?;
-        changes.suppliers(py, canvas, store, refs)?;
         Ok(changes)
     }
 
@@ -331,13 +348,20 @@ impl Changes {
         let mut changes = Self::default();
         let Some(slot) = target.layer_slot() else {
             let mut components = components::Changes::default();
-            if components.change(py, before, canvas, target, Some(&mut incoming))? {
+            if components.change(
+                py,
+                before,
+                canvas,
+                store,
+                target,
+                components::Edit::Replace(&incoming),
+            )? {
                 changes.components(py, canvas, store, components)?;
                 return Ok(changes);
             }
             let previous = (target.role() != ElementRole::Layer).then_some(store);
             changes.direct(py, canvas, previous, target, &incoming)?;
-            changes.suppliers(py, canvas, store, std::slice::from_ref(target))?;
+            changes.supplier(py, canvas, store, target)?;
             return Ok(changes);
         };
         let root = target.role() == ElementRole::Layer;
@@ -415,9 +439,12 @@ impl Changes {
                         }
                         self.retire.try_reserve(1).map_err(|e| memory(&e))?;
                         self.retire.insert(key(slot));
-                        if !(matches!(slot, Component(_)) && scope.writes.contains_key(&order))
-                            && scope.removed.binary_search(&order).is_err()
-                        {
+                        let updated = match slot {
+                            Component(_) => scope.writes.contains_key(&order),
+                            ComponentSupplier(_) => scope.suppliers.contains_key(&order),
+                            _ => false,
+                        };
+                        if !updated && scope.removed.binary_search(&order).is_err() {
                             self.set(
                                 canvas,
                                 key(destination),
@@ -426,6 +453,9 @@ impl Changes {
                         }
                     }
                 }
+            }
+            for (order, pins) in scope.suppliers {
+                self.set(canvas, key(ComponentSupplier(compact(order))), pins)?;
             }
             for (order, pins) in scope.writes {
                 self.set(canvas, key(Component(compact(order))), pins)?;

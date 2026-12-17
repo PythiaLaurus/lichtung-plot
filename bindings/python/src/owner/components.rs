@@ -1,11 +1,15 @@
-//! Stage Python layout edges against the same Plot occurrence as the native
-//! structural edit. Orders are temporary addresses in the *old* component
+//! Stage Python callback edges against the same Plot occurrence as the native
+//! edit. Orders are temporary addresses in the *old* component
 //! list, never identities. No layout callback runs during reconciliation.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lichtung_plot::{
-    elements::{ElementAttachment, ElementInfo, ElementQuery, ElementRef, ElementSnapshot},
+    composition::Placement,
+    elements::{
+        ElementAttachment, ElementEdit, ElementEditField, ElementInfo, ElementQuery, ElementRef,
+        ElementSnapshot,
+    },
     layout::PanelPath,
     Canvas,
 };
@@ -22,6 +26,11 @@ pub(super) trait Owner {
     fn info(&self, reference: &ElementRef) -> lichtung_plot::Result<ElementInfo>;
     fn roots(&self, panel: &PanelPath) -> lichtung_plot::Result<Vec<ElementRef>>;
     fn snapshot(&self, reference: &ElementRef) -> lichtung_plot::Result<ElementSnapshot>;
+    fn placement(
+        &self,
+        panel: &PanelPath,
+        order: usize,
+    ) -> lichtung_plot::Result<Option<&Placement>>;
 
     /// Local layouts pin their own weak cells, so reading a leaf needs
     /// neither the whole component's pins nor its ancestors' snapshots.
@@ -68,6 +77,14 @@ impl Owner for NativePlot {
     fn snapshot(&self, reference: &ElementRef) -> lichtung_plot::Result<ElementSnapshot> {
         all_families!(call_configs, self, config => config.native.read_element(reference))
     }
+
+    fn placement(
+        &self,
+        panel: &PanelPath,
+        order: usize,
+    ) -> lichtung_plot::Result<Option<&Placement>> {
+        all_families!(call_configs, self, config => config.native.component_placement(panel, order))
+    }
 }
 
 impl Owner for Canvas {
@@ -82,6 +99,108 @@ impl Owner for Canvas {
     fn snapshot(&self, reference: &ElementRef) -> lichtung_plot::Result<ElementSnapshot> {
         self.read_element(reference)
     }
+
+    fn placement(
+        &self,
+        panel: &PanelPath,
+        order: usize,
+    ) -> lichtung_plot::Result<Option<&Placement>> {
+        self.component_placement(panel, order)
+    }
+}
+
+type Pins<'a> = &'a [Py<CallbackHolder>];
+
+pub(super) struct Retained<'a> {
+    pub(super) content: Pins<'a>,
+    pub(super) supplier: Pins<'a>,
+}
+
+pub(super) trait Store {
+    fn retained(&self, panel: &PanelPath, order: usize) -> PyResult<Retained<'_>>;
+}
+
+impl Store for PlotRoots {
+    fn retained(&self, panel: &PanelPath, order: usize) -> PyResult<Retained<'_>> {
+        let slot = self
+            .roots_at(panel)?
+            .and_then(|scope| scope.components.get(order))
+            .ok_or_else(mismatch)?;
+        Ok(Retained {
+            content: slot.content().ok_or_else(mismatch)?,
+            supplier: match slot {
+                ComponentRoots::Placement(pins) => &pins.supplier_projection_roots,
+                _ => &[],
+            },
+        })
+    }
+}
+
+/// Only this installation's previously retained external transforms are
+/// available. Never use content transforms or a sibling's supplier.
+pub(super) fn supplier_pins(
+    py: Python<'_>,
+    placement: &Placement,
+    retained: Pins<'_>,
+) -> PyResult<CallbackRoots> {
+    let required = placement
+        .external_projection_transform_ids()
+        .map_err(crate::native_error)?;
+    if required.is_empty() {
+        return Ok(Vec::new());
+    }
+    let available = callbacks::projection_root_identities(py, retained)?;
+    if required.iter().any(|id| !available.contains(id)) {
+        return Err(crate::data_error(
+            "editing placement content requires an external projection supplier callback that is no longer retained; supply a complete Placement with the required supplier transforms",
+        ));
+    }
+    callbacks::retain_projection_roots(py, callbacks::clone_live_roots(py, retained)?, required)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Edit<'a> {
+    Remove,
+    Replace(Pins<'a>),
+    Fields { color: Option<Pins<'a>> },
+}
+
+impl<'a> Edit<'a> {
+    pub(super) fn fields(edits: &[ElementEdit], pins: Pins<'a>) -> Option<Self> {
+        use ElementEditField as Field;
+        let color = edits
+            .iter()
+            .any(|edit| edit.field() == Field::PointColor)
+            .then_some(pins);
+        let projection = edits.iter().any(|edit| {
+            matches!(
+                edit.field(),
+                Field::Transform | Field::Clip | Field::Visible
+            )
+        });
+        (color.is_some() || projection).then_some(Self::Fields { color })
+    }
+}
+
+impl Retained<'_> {
+    /// A child replacement imports its template, not the donor's bindings.
+    /// Re-select the entire surviving declaration exactly once, retaining
+    /// primary transforms and mark formatters with the detached Layer.
+    fn select(
+        &self,
+        py: Python<'_>,
+        snapshot: &ElementSnapshot,
+        incoming: Pins<'_>,
+    ) -> PyResult<CallbackRoots> {
+        let sources = self.content.iter().chain(incoming);
+        let mut pins = ElementCallbacks::index(py, sources.clone())?.direct(py, snapshot)?;
+        if let ElementSnapshot::Layer(layer) = snapshot {
+            let projection = ElementCallbacks::panel_dependencies(py, sources, layer, &mut pins)?;
+            pins.try_reserve(projection.len()).map_err(|e| memory(&e))?;
+            pins.extend(projection);
+        }
+        Ok(pins)
+    }
 }
 
 #[derive(Default)]
@@ -91,9 +210,10 @@ pub(super) struct Changes {
 
 #[derive(Default)]
 pub(super) struct Scope {
-    // Whole attachments move. A content edit only changes the layout pins.
+    // Whole attachments move. Content and supplier changes stage independently.
     pub(super) moves: BTreeMap<usize, usize>,
     pub(super) writes: BTreeMap<usize, CallbackRoots>,
+    pub(super) suppliers: BTreeMap<usize, CallbackRoots>,
     pub(super) removed: Vec<usize>,
     visited: HashSet<ElementRef>,
 }
@@ -112,47 +232,76 @@ impl Changes {
         Ok(self.scopes.entry(panel.clone()).or_default())
     }
 
-    /// Return false for a Canvas panel (also slotless). A root replacement
-    /// takes the supplied pins. For child edits pin the surviving native
-    /// tree once per affected component, including repeated uses of one holder.
+    /// Resolve old births first. Staging uses the original order for the pin
+    /// store, but the post-removal order for the candidate placement.
     pub(super) fn change(
         &mut self,
         py: Python<'_>,
         before: &impl Owner,
         after: &impl Owner,
+        store: &impl Store,
         target: &ElementRef,
-        replacement: Option<&mut CallbackRoots>,
+        edit: Edit<'_>,
     ) -> PyResult<bool> {
         let mut info = before.info(target).map_err(crate::native_error)?;
         if info.attachment() != ElementAttachment::Component {
             return Ok(false);
         }
-        let scope = self.scope(target.panel())?;
-        if info.parent().is_none() {
-            if let Some(pins) = replacement {
-                scope.writes.insert(info.order(), std::mem::take(pins));
-            } else {
-                scope.removed.try_reserve(1).map_err(|e| memory(&e))?;
-                scope.removed.push(info.order());
-            }
-        } else {
-            while let Some(parent) = info.parent() {
-                // A previous descendant has already pinned this entire
-                // candidate branch. Do not walk shared ancestors again.
-                scope.visited.try_reserve(1).map_err(|e| memory(&e))?;
-                if !scope.visited.insert(parent.clone()) {
-                    return Ok(true);
-                }
-                info = before.info(parent).map_err(crate::native_error)?;
-            }
-            let snapshot = after
-                .snapshot(info.reference())
-                .map_err(crate::native_error)?;
-            scope.writes.insert(
-                info.order(),
-                ElementCallbacks::default().direct(py, &snapshot)?,
-            );
+        let panel = target.panel();
+        let scope = self.scope(panel)?;
+        let root = info.parent().is_none();
+        if root && matches!(edit, Edit::Remove) {
+            scope.removed.try_reserve(1).map_err(|e| memory(&e))?;
+            scope.removed.push(info.order());
+            return Ok(true);
         }
+        // Mark parents before resolving their metadata. A wide batch of
+        // siblings must not inspect the whole Layer once per child.
+        while let Some(parent) = info.parent() {
+            scope.visited.try_reserve(1).map_err(|e| memory(&e))?;
+            if !scope.visited.insert(parent.clone()) {
+                return Ok(true);
+            }
+            info = before.info(parent).map_err(crate::native_error)?;
+        }
+        if root {
+            scope.visited.try_reserve(1).map_err(|e| memory(&e))?;
+            if !scope.visited.insert(info.reference().declaration()) {
+                return Ok(true);
+            }
+        }
+        let order = info.order();
+        let declaration = info.reference().declaration();
+        let retained = store.retained(panel, order)?;
+        let candidate_order = if matches!(edit, Edit::Remove) {
+            after
+                .info(&declaration)
+                .map_err(crate::native_error)?
+                .order()
+        } else {
+            order
+        };
+        if let Some(placement) = after
+            .placement(panel, candidate_order)
+            .map_err(crate::native_error)?
+        {
+            scope
+                .suppliers
+                .insert(order, supplier_pins(py, placement, retained.supplier)?);
+        }
+        let incoming = match edit {
+            Edit::Remove => &[][..],
+            Edit::Replace(pins) | Edit::Fields { color: Some(pins) } => pins,
+            Edit::Fields { color: None } => return Ok(true),
+        };
+        // A new birth owns its own domain. Do not read the stale root.
+        let content = if root && matches!(edit, Edit::Replace(_)) {
+            callbacks::clone_live_roots(py, incoming)?
+        } else {
+            let snapshot = after.snapshot(&declaration).map_err(crate::native_error)?;
+            retained.select(py, &snapshot, incoming)?
+        };
+        scope.writes.insert(order, content);
         Ok(true)
     }
 
@@ -212,8 +361,13 @@ impl Changes {
             for order in changes.writes.keys().chain(&changes.removed) {
                 slot(order)?;
             }
+            for order in changes.suppliers.keys() {
+                if !matches!(slot(order)?, ComponentRoots::Placement(_)) {
+                    return Err(mismatch());
+                }
+            }
             // A removed Placement may own both kinds of projection pins.
-            count += changes.writes.len() + 3 * changes.removed.len();
+            count += changes.writes.len() + changes.suppliers.len() + 3 * changes.removed.len();
         }
         retired.try_reserve(count).map_err(|e| memory(&e))?;
         for (panel, changes) in &mut self.scopes {
@@ -235,6 +389,15 @@ impl Changes {
             for (&order, incoming) in &mut changes.writes {
                 let pins = slots[order].content_mut();
                 retired.push(std::mem::replace(pins, std::mem::take(incoming)));
+            }
+            for (&order, supplier) in &mut changes.suppliers {
+                let ComponentRoots::Placement(pins) = &mut slots[order] else {
+                    unreachable!("validated placement")
+                };
+                retired.push(std::mem::replace(
+                    &mut pins.supplier_projection_roots,
+                    std::mem::take(supplier),
+                ));
             }
             if !changes.removed.is_empty() {
                 changes.removed.sort_unstable();

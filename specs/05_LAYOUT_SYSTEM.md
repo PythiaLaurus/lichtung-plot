@@ -4686,6 +4686,17 @@ selected subtree only. Neither borrows the placement's external projection
 supplier. The complete placement retains its effective supplier separately
 through views, copies, insets, nested mounts and changes to sibling order.
 
+For edits accepted by the native owner, reconcile each affected floating
+declaration once before publishing the candidate. A new root supplies its
+own content callbacks. After a child replacement, deletion or point-color
+edit, retain only producers required by the surviving root, including its
+primary transforms and mark formatters. For changes to content, transform,
+clip or visibility, resolve the candidate placement at its resulting mixed
+order. Required external transform identities must be a subset of the
+supplier callbacks previously retained by that same installation. Reject
+the whole edit if any are missing, even if a sibling or the content keeps
+an identical transform alive. Release unused supplier callbacks on commit.
+
 Python exposes borrowed panel axes through `Axis.from_panel(path, axis)`. `path`
 is an anchor name, zero-based `(row, column)` or `PanelPath` using the same
 selector as `Legend.from_panel`; `axis` is `"x"`, `"y"` or an `AxisRef`

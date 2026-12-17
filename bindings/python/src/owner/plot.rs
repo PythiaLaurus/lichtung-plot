@@ -826,6 +826,29 @@ impl PyPlotOwner {
         Ok(())
     }
 
+    fn component_changes(
+        slf: &Bound<'_, Self>,
+        expected: &Arc<NativePlot>,
+        incoming: &NativePlot,
+        refs: &[core::elements::ElementRef],
+        edit: components::Edit<'_>,
+    ) -> PyResult<components::Changes> {
+        let owner = slf.try_borrow()?;
+        owner.check_structure_version(expected)?;
+        let mut changes = components::Changes::default();
+        for reference in refs.iter().filter(|r| r.layer_slot().is_none()) {
+            changes.change(
+                slf.py(),
+                expected.as_ref(),
+                incoming,
+                &owner.roots,
+                reference,
+                edit,
+            )?;
+        }
+        Ok(changes)
+    }
+
     fn commit_structure(
         slf: &Bound<'_, Self>,
         expected: &Arc<NativePlot>,
@@ -2517,11 +2540,9 @@ owner_api! {
         };
         let refs = values::object_model::extract_target_refs(targets)?;
         let (edit_list, pc_roots) = values::object_model::extract_edits_dict(edits)?;
-        let touched_point_color = edit_list
-            .iter()
-            .any(|e| e.field() == core::elements::ElementEditField::PointColor);
+        let fields = components::Edit::fields(&edit_list, &pc_roots);
         let mut pc_targets: Vec<(core::layout::PanelPath, CallbackSlot)> = Vec::new();
-        if touched_point_color {
+        if matches!(fields, Some(components::Edit::Fields { color: Some(_) })) {
             pc_targets
                 .try_reserve(refs.len())
                 .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
@@ -2545,7 +2566,7 @@ owner_api! {
             ([$($kind:ident),+] $val:expr) => {
                 match $val {
                     $(NativePlot::$kind(mut config) => {
-                        config.native = config.native.edit_elements(refs, edit_list).map_err(crate::native_error)?;
+                        config.native = config.native.edit_elements(refs.iter().cloned(), edit_list).map_err(crate::native_error)?;
                         Ok::<NativePlot, PyErr>(NativePlot::$kind(config))
                     }),+
                 }
@@ -2563,6 +2584,11 @@ owner_api! {
             });
         }
         let incoming = Arc::new(all_families!(edit_all, expected.as_ref().clone())?);
+        let mut components = match fields {
+            Some(edit) => Self::component_changes(slf, &expected, &incoming, &refs, edit)?,
+            None => components::Changes::default(),
+        };
+        let mut retired_components = Vec::new();
         let mut incoming_roots = Some(payloads);
         let mut retired_native = None;
         let mut retired_roots: Vec<CallbackRoots> = Vec::new();
@@ -2571,12 +2597,7 @@ owner_api! {
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         let result = (|| {
             let mut owner = slf.try_borrow_mut()?;
-            let current = native_snapshot(owner.native.as_ref())?;
-            if !Arc::ptr_eq(&current, &expected) {
-                return Err(PyRuntimeError::new_err(
-                    "plot changed during configuration preparation; the stale edit was not committed",
-                ));
-            }
+            owner.check_structure_version(&expected)?;
             if pc_targets.iter().any(|(panel, _)| !panel.is_root()) {
                 owner.roots.prepare_lookup()?;
             }
@@ -2591,6 +2612,7 @@ owner_api! {
                         .prepare_slot(slot, payload)?;
                 }
             }
+            retired_components = components.apply_plot(slf.py(), &mut owner.roots)?;
             retired_native = owner.native.replace(incoming);
             let payloads = incoming_roots
                 .take()
@@ -2609,7 +2631,7 @@ owner_api! {
             owner.roots.prune_empty_insets();
             Ok(())
         })();
-        drop((retired_native, retired_roots, incoming_roots));
+        drop((retired_native, retired_roots, retired_components, incoming_roots));
         result
     }
 
@@ -2627,7 +2649,7 @@ owner_api! {
         let target_panel = target.declaration().panel().clone();
         let is_root = target.role() == core::elements::ElementRole::Layer;
         let slot_kind = target.layer_slot();
-        let (snap, mut roots) = values::object_model::extract_replacement_snapshot(py, replacement)?;
+        let (snap, roots) = values::object_model::extract_replacement_snapshot(py, replacement)?;
         macro_rules! replace_all {
             ([$($kind:ident),+] $val:expr) => {
                 match $val {
@@ -2640,8 +2662,7 @@ owner_api! {
         }
         let incoming = Arc::new(all_families!(replace_all, expected.as_ref().clone())?);
         if slot_kind.is_none() {
-            let mut changes = components::Changes::default();
-            changes.change(py, expected.as_ref(), incoming.as_ref(), &target, Some(&mut roots))?;
+            let changes = Self::component_changes(slf, &expected, &incoming, std::slice::from_ref(&target), components::Edit::Replace(&roots))?;
             return Self::commit_structure(slf, &expected, incoming, changes, &[]);
         }
         let target_slot = match (slot_kind, is_root) {
@@ -2743,12 +2764,7 @@ owner_api! {
             config.native = config.native.remove_elements(refs.iter().cloned()).map_err(crate::native_error)?;
             config
         }));
-        let mut changes = components::Changes::default();
-        for reference in &refs {
-            if reference.layer_slot().is_none() {
-                changes.change(slf.py(), expected.as_ref(), incoming.as_ref(), reference, None)?;
-            }
-        }
+        let changes = Self::component_changes(slf, &expected, &incoming, &refs, components::Edit::Remove)?;
         Self::commit_structure(slf, &expected, incoming, changes, &refs)
     }
 
