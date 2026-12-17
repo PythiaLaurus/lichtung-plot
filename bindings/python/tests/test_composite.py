@@ -532,18 +532,21 @@ def test_direct_text_and_text_panel_compose_bind_and_recipe(tmp_path):
 
 def test_composition_plan_render_for_picking_mapping_cancel_and_retry():
     import lichtung_plot as lp
-    from lichtung_plot.composition import CompositionPlan, Placement
+    from lichtung_plot.composition import CompositionPlan
     from lichtung_plot.errors import CancelledError
     from lichtung_plot.operation import CancelToken
 
     failure = LookupError("composition pick formatter failed")
     armed = True
+
     def formatter(context):
         if armed:
             raise failure
         return context.format_builtin()
+
     base = (scatter(x=[1.], y=[1.]).x_limits(0., 2.).y_limits(0., 2.)
-            .size(200, 140).point_alpha(fixed=1.).x_tick_format(NumericFormat.value_function(formatter)))
+            .size(200, 140).point_alpha(fixed=1.)
+            .x_tick_format(NumericFormat.value_function(formatter)))
     mark = lp.Element.rect(0., 0., 16., 16.).fill(lp.Color(255, 0, 0)).stroke(False)
     plan = CompositionPlan(base, [Placement(mark, at=(4., 4.))])
     with pytest.raises(LookupError) as caught:
@@ -567,12 +570,15 @@ def test_composition_plan_render_for_picking_mapping_cancel_and_retry():
 
 
 def test_composition_plan_pick_frame_releases_placement_transform_after_plan():
-    from lichtung_plot.composition import CompositionPlan, Placement
+    from lichtung_plot.composition import CompositionPlan
     from lichtung_plot.coordinates import AxisScale
 
     def scale():
-        identity = lambda value: value
+        def identity(value):
+            return value
+
         return AxisScale.function(identity, identity), weakref.ref(identity)
+
     base_scale, base_ref = scale()
     placed_scale, placed_ref = scale()
     base = (scatter(x=[1., 2.], y=[1., 2.]).x_limits(0., 3.).y_limits(0., 3.)
