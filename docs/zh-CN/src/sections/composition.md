@@ -399,7 +399,9 @@ plate = out.compose([
 这些路径是别名，不能据此将同一份图例移到两处。热图和蜂群图则每个实板
 各有一份，须指定实板，例如
 `Legend::from_panel(PanelPath::from("temperatures").facet(("N", "wet")))`。
-空交叉不提供图例。
+空交叉不提供图例。要移动插图的图例，在父板路径后追加插图的原声明槽号，例如
+`Legend::from_panel(PanelPath::from("stations").facet("B").inset(1))`。
+父图仍保留自己的图例。
 
 在可编辑 Canvas 上，用 Rust `panel_at`、`panel_placement` 或 Python
 `Canvas.panel(Placement(...))`（`at`、`box`、预留 `slot`）及 `at=`／`box=`

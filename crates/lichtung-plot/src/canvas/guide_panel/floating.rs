@@ -2,13 +2,12 @@
 //! A Canvas path owns its Shared guide; a Plot path owns its PerPlot guide.
 //! Only registered occurrences can supply a slot after the source census.
 use super::{
-    panel_location, resolve_source_path, GuidePanel, PanelPath, PlotRegistration,
-    PreparedCanvasTopology, Source,
+    inset_path, panel_location, GuidePanel, PanelPath, PlotRegistration, PreparedCanvasTopology,
+    Source,
 };
 use crate::builder::PlotDescription;
 use crate::canvas::CanvasNodeMeta;
 use crate::guides::{CanvasLegendPolicy, LegendSource};
-use crate::layout::PanelStep;
 use crate::{Error, Result};
 use std::collections::HashMap;
 
@@ -50,7 +49,7 @@ impl Claims {
                 Some(Source::Plot { level, index }) => {
                     format!("legend of Plot {}", panel_location(nodes, level, index))
                 }
-                None => format!("legend of Plot at {source:?}"),
+                Some(Source::Inset { .. }) | None => format!("legend of Plot at {source:?}"),
             };
             return Err(Error::Data(
                 format!("{description} claimed by both {first} and {location}").into(),
@@ -116,7 +115,8 @@ impl Claims {
                     ),
                     LegendSource::Panel(path) => {
                         if let Some((level, _)) = direct {
-                            mounted_source(nodes, level, path, names)
+                            super::mounted_source(nodes, level, path, names)
+                                .map(|(owner, source)| (owner, Some(source)))
                                 .map_err(|e| e.with_prefix(&location))?
                         } else {
                             // An inset resolves sibling slots from its parent Plot.
@@ -242,14 +242,7 @@ impl Claims {
                 GuidePanel::routed(slot, None)
             } else {
                 let index = lookup(source)?;
-                let plot = &mut plots[index];
-                let slot = plot
-                    .local_guide_slot()?
-                    .filter(|_| plot.policy.discrete_guide_use == GuideUse::Local)
-                    .ok_or_else(no_legend)?;
-                plot.policy.discrete_guide_use = GuideUse::SharedSuppressed;
-                plot.policy.continuous_guide_use = GuideUse::SharedSuppressed;
-                GuidePanel::routed(slot, Some(index))
+                super::take_local_guide(plots, index)?.ok_or_else(no_legend)?
             };
             guides.insert(
                 (host_id, ordinal),
@@ -271,64 +264,6 @@ pub(super) fn panel_path(nodes: &[CanvasNodeMeta<'_>], level: usize, index: usiz
     node.canvas
         .placements
         .owner_path_prefixed(&node.prefix_path, index)
-}
-
-fn mounted_source<'src>(
-    nodes: &[CanvasNodeMeta<'src>],
-    level: usize,
-    path: &PanelPath,
-    names: &mut super::SourceIndex<'src>,
-) -> Result<(PanelPath, Option<Source>)> {
-    let Some(cut) = path
-        .steps()
-        .iter()
-        .position(|step| matches!(step, PanelStep::Inset(_)))
-    else {
-        let (level, index, owner) = resolve_source_path(nodes, level, path, names)?;
-        return Ok((owner, Some(Source::Plot { level, index })));
-    };
-    let (prefix, steps) = path.steps().split_at(cut);
-    let (level, index, _) =
-        resolve_source_path(nodes, level, &PanelPath::from_steps(prefix), names)?;
-    let parent = nodes[level]
-        .canvas
-        .placements
-        .plot(index)
-        .expect("resolved Plot");
-    let mut path = panel_path(nodes, level, index);
-    if parent.has_facets() {
-        let Some(PanelStep::Facet(key)) = prefix.last() else {
-            return Err(Error::Data(
-                "inset source requires an occupied parent facet".into(),
-            ));
-        };
-        path = path.facet(key.clone());
-    }
-    let owner = inset_path(parent, &path, steps)?;
-    Ok((owner, None))
-}
-
-fn inset_path(
-    mut plot: &PlotDescription,
-    owner: &PanelPath,
-    steps: &[PanelStep],
-) -> Result<PanelPath> {
-    for step in steps {
-        crate::operation::check()?;
-        let PanelStep::Inset(index) = step else {
-            return Err(Error::Data(format!("no actual inset at {steps:?}").into()));
-        };
-        let cell = match owner.steps().last() {
-            Some(PanelStep::Facet(cell)) if plot.has_facets() => Some(cell),
-            _ => None,
-        };
-        plot = plot
-            .insets_spec()
-            .get(*index)
-            .and_then(|inset| inset.child_at(cell))
-            .ok_or_else(|| Error::Data(format!("no actual inset at {steps:?}").into()))?;
-    }
-    Ok(owner.prefixed(&PanelPath::from_steps(steps)))
 }
 
 impl FloatingGuide {

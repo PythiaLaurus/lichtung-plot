@@ -179,7 +179,10 @@ its anchor and each occupied child are aliases of one merged legend. Move
 it as a whole with the partition theme. Heatmap and Beeswarm instead have
 separate native legends: require a terminal occupied facet and move only
 its own guide, using that child's theme. Empty intersections never supply
-a legend. Matrix remains standalone.
+a legend. A mounted inset has its own independent guide. Append the original
+`inset(slot)` to the parent path (including the occupied facet when present)
+and repeat for nested insets. Claiming the child leaves the parent's automatic
+position and guide aliases available. Matrix remains standalone.
 Claiming one effective legend by two paths fails before scientific preparation and
 identifies the source and both destinations by coordinates and any names.
 Two placements of identical Plot data are distinct sources.

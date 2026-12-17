@@ -22,6 +22,7 @@ use std::collections::{BTreeSet, HashMap};
 pub(super) enum Source {
     Shared,
     Plot { level: usize, index: usize },
+    Inset { level: usize },
 }
 
 pub(super) struct Route {
@@ -130,6 +131,64 @@ fn resolve_source_path<'src>(
     ))
 }
 
+fn mounted_source<'src>(
+    nodes: &[super::CanvasNodeMeta<'src>],
+    level: usize,
+    path: &PanelPath,
+    names: &mut SourceIndex<'src>,
+) -> Result<(PanelPath, Source)> {
+    let Some(cut) = path
+        .steps()
+        .iter()
+        .position(|step| matches!(step, PanelStep::Inset(_)))
+    else {
+        let (level, index, owner) = resolve_source_path(nodes, level, path, names)?;
+        return Ok((owner, Source::Plot { level, index }));
+    };
+    let (prefix, steps) = path.steps().split_at(cut);
+    let (level, index, _) =
+        resolve_source_path(nodes, level, &PanelPath::from_steps(prefix), names)?;
+    let parent = nodes[level]
+        .canvas
+        .placements
+        .plot(index)
+        .expect("resolved Plot");
+    let mut path = floating::panel_path(nodes, level, index);
+    if parent.has_facets() {
+        let Some(PanelStep::Facet(key)) = prefix.last() else {
+            return Err(Error::Data(
+                "inset source requires an occupied parent facet".into(),
+            ));
+        };
+        path = path.facet(key.clone());
+    }
+    let owner = inset_path(parent, &path, steps)?;
+    Ok((owner, Source::Inset { level }))
+}
+
+fn inset_path(
+    mut plot: &crate::builder::PlotDescription,
+    owner: &PanelPath,
+    steps: &[PanelStep],
+) -> Result<PanelPath> {
+    for step in steps {
+        crate::operation::check()?;
+        let PanelStep::Inset(index) = step else {
+            return Err(Error::Data(format!("no actual inset at {steps:?}").into()));
+        };
+        let cell = match owner.steps().last() {
+            Some(PanelStep::Facet(cell)) if plot.has_facets() => Some(cell),
+            _ => None,
+        };
+        plot = plot
+            .insets_spec()
+            .get(*index)
+            .and_then(|inset| inset.child_at(cell))
+            .ok_or_else(|| Error::Data(format!("no actual inset at {steps:?}").into()))?;
+    }
+    Ok(owner.prefixed(&PanelPath::from_steps(steps)))
+}
+
 pub(super) fn resolve_legend_routes(
     nodes: &[super::CanvasNodeMeta<'_>],
 ) -> Result<(Vec<LegendRoutes>, Claims)> {
@@ -156,24 +215,22 @@ pub(super) fn resolve_legend_routes(
                     (Source::Shared, node.prefix_path.clone())
                 }
                 (CanvasLegendPolicy::PerPlot, crate::guides::LegendSource::Panel(path)) => {
-                    let (source_level, index, owner) =
-                        resolve_source_path(nodes, level, path, &mut sources).map_err(|error| {
-                            match error {
-                                Error::Data(d) => Error::Data(d.with_prefix(&format!(
-                                    "Legend::from_panel({path:?}) at {}",
-                                    panel_location(nodes, level, destination)
-                                ))),
-                                other => other,
-                            }
+                    let (owner, source) = mounted_source(nodes, level, path, &mut sources)
+                        .map_err(|error| match error {
+                            Error::Data(d) => Error::Data(d.with_prefix(&format!(
+                                "Legend::from_panel({path:?}) at {}",
+                                panel_location(nodes, level, destination)
+                            ))),
+                            other => other,
                         })?;
-                    routes[source_level].claimed_plots.insert(index);
-                    (
-                        Source::Plot {
-                            level: source_level,
-                            index,
-                        },
-                        owner,
-                    )
+                    if let Source::Plot {
+                        level: source_level,
+                        index,
+                    } = source
+                    {
+                        routes[source_level].claimed_plots.insert(index);
+                    }
+                    (source, owner)
                 }
                 _ => continue,
             };
@@ -207,7 +264,6 @@ impl FacetGuides {
         owner: &PanelPath,
         plots: &mut [PlotRegistration<'_>],
     ) -> Result<Option<GuidePanel>> {
-        use crate::decorations::legend::discrete::scoped::GuideUse;
         let slots = anchor.plot_slots().expect("registered facet producers");
         let CanvasAnchor::Facets(composition) = anchor else {
             unreachable!("row partition")
@@ -238,15 +294,20 @@ impl FacetGuides {
             .0
             .get(owner)
             .ok_or_else(|| Error::Data(format!("no occupied facet at {owner:?}").into()))?;
-        let plot = &mut plots[id];
-        if plot.policy.discrete_guide_use != GuideUse::Local {
-            return Ok(None);
-        }
-        let slot = plot.local_guide_slot()?;
-        plot.policy.discrete_guide_use = GuideUse::SharedSuppressed;
-        plot.policy.continuous_guide_use = GuideUse::SharedSuppressed;
-        Ok(slot.map(|slot| GuidePanel::routed(slot, Some(id))))
+        take_local_guide(plots, id)
     }
+}
+
+fn take_local_guide(plots: &mut [PlotRegistration<'_>], id: usize) -> Result<Option<GuidePanel>> {
+    use crate::decorations::legend::discrete::scoped::GuideUse;
+    let plot = &mut plots[id];
+    if plot.policy.discrete_guide_use != GuideUse::Local {
+        return Ok(None);
+    }
+    let slot = plot.local_guide_slot()?;
+    plot.policy.discrete_guide_use = GuideUse::SharedSuppressed;
+    plot.policy.continuous_guide_use = GuideUse::SharedSuppressed;
+    Ok(slot.map(|slot| GuidePanel::routed(slot, Some(id))))
 }
 
 pub(super) fn install_legend_routes(
@@ -255,6 +316,26 @@ pub(super) fn install_legend_routes(
     plots: &mut [PlotRegistration<'_>],
     nodes: &[super::CanvasNodeMeta<'_>],
 ) -> Result<()> {
+    // An inset slot is independent of the parent guide, even on a
+    // row partition whose ordinary cells alias one merged descriptor.
+    let mut insets = HashMap::new();
+    for route in routes.iter().flat_map(|level| &level.destinations) {
+        if matches!(route.source, Source::Inset { .. }) {
+            crate::operation::check()?;
+            insets
+                .try_reserve(1)
+                .map_err(|e| Error::Render(format!("inset guide index: {e}").into()))?;
+            insets.insert(route.owner.clone(), None);
+        }
+    }
+    if !insets.is_empty() {
+        for plot in plots.iter() {
+            crate::operation::check()?;
+            if let Some(slot) = insets.get_mut(&plot.scope.occurrence.declaring_panel) {
+                *slot = Some(plot.scope.id.slot);
+            }
+        }
+    }
     let mut facets = FacetGuides::default();
     for (level, legend_routes) in routes.into_iter().enumerate() {
         crate::operation::check()?;
@@ -265,6 +346,15 @@ pub(super) fn install_legend_routes(
                     .shared_guide
                     .take()
                     .map(|slot| GuidePanel::routed(slot, None)),
+                Source::Inset { level } => {
+                    if nodes[level].canvas.legend_policy != CanvasLegendPolicy::PerPlot {
+                        continue;
+                    }
+                    let id = insets[&route.owner].ok_or_else(|| {
+                        Error::Data(format!("no mounted inset at {:?}", route.owner).into())
+                    })?;
+                    take_local_guide(plots, id)?
+                }
                 Source::Plot { level, index } => {
                     if nodes[level].canvas.legend_policy != CanvasLegendPolicy::PerPlot {
                         continue;
