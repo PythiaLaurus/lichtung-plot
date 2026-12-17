@@ -25,6 +25,13 @@ To edit the ordinary panels for one region, define
 `axis_in`. These paths stay fixed. Reuse `north` on a different plot to
 find that plot’s matching stations.
 
+To show a missing combination, use `spec.empty(FacetEmpty::Keep)` on a
+grid. For example, if both levels occur but no sample pairs them, add
+`PlotTextAnnotation::at(TextPosition::axes(0.5, 0.5)?, "No sample")?.facet(("S", "a"))`
+to label that intersection. Its panel and strip have a theme, but it has
+no scientific axes. Broadcast targets and `select_panels` still visit
+only panels with observations.
+
 Use `spec.axes(FacetAxes::OuterLabels)` to keep tick marks on every panel
 and label only the bottom of each column and the left of each row. `Outer`
 hides the inner tick marks too. With independent plots, use

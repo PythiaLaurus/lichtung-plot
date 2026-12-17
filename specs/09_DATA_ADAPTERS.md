@@ -1375,6 +1375,12 @@ text-owner and significance-placement declarations are rejected before data
 resolution. Static alpha mapping declarations likewise validate their domains,
 coefficients and complete tables before reading bound observation values.
 
+`plot.facet.empty` accepts `"drop"` (default, omitted on capture) or
+`"keep"`. Recompute occupied and layout-only intersections from the
+current bindings. Preserve explicitly targeted themes and panel-relative
+notes by original key, including when a formerly empty panel gains rows.
+Do not serialize empty observations, projected coordinates or track sizes.
+
 `plot.facet.axes` and `faceted.axes` accept `"all"` (default), `"outer_labels"`
 or `"outer"` for primary tick display. Recompute the outer panels from the
 occupied grid after rebinding and ordering.

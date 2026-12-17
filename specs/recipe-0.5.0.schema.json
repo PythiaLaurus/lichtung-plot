@@ -8120,6 +8120,9 @@
         "columns": {
           "$ref": "#/$defs/Option_usize"
         },
+        "empty": {
+          "$ref": "#/$defs/FacetEmpty"
+        },
         "row": {
           "$ref": "#/$defs/CategoryReference"
         },
@@ -8172,6 +8175,12 @@
       },
       "required": [],
       "type": "object"
+    },
+    "FacetEmpty": {
+      "enum": [
+        "drop",
+        "keep"
+      ]
     },
     "FacetKey": {
       "anyOf": [
