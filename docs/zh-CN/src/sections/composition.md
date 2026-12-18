@@ -54,6 +54,14 @@ Python 通过 `plot.component(item, *, side=..., gap=..., facet=..., target=...)
 把 `cells` 交给 `theme_in` 或 `axis_in`，这些路径固定不变。另一张图的站点可能不同，
 在那张图上复用 `north` 即可重新选板。
 
+已挂载的 Matrix 与 Marginal 区域沿用同一显式路径，例如
+`PanelPath::root().matrix(x, y)` 或 `.marginal(MarginalRegion::Right)`；挂在 `Faceted`
+根上时加 `facet(...)` 前缀。`theme_in`、`axis_in` 与 `overlay_with` 作用于该物理子图；
+显式 `ViewTarget::members([...])?` 列表让每个所选已挂载区域只编辑一次，重复路径也不会
+重复应用。使用内置默认画法的区域（如 KDE 或散点）需单独选择；
+混选默认区与已挂载区域会使整批编辑失败。插图的 `target` 可以同时选择这两类区域。区域路径在重排和换绑后仍跟随原变量键或原区域；
+整板选择器不会隐式下探到 Matrix 或 Marginal 子图。
+
 用 `spec.empty(FacetEmpty::Keep)` 保留网格中没有样本的交叉。例如 S 与 a 各自出现过，
 但没有一起出现，可以添加
 `PlotTextAnnotation::at(TextPosition::axes(0.5, 0.5)?, "无样本")?.facet(("S", "a"))`
@@ -68,10 +76,51 @@ Python 通过 `plot.component(item, *, side=..., gap=..., facet=..., target=...)
 最大的可见跨度分配宽度，扣除断轴区间。`ByYSpan` 同理分配行高，`ByBoth`
 同时控制两维。布局优先保证文字和板的最小尺寸。
 
-用 `Plot::facet_map(spec, inputs, draw)?` 按每组的原始行构图。要保存画法，可从
-`PanelDraw::recipe(&pair)` 开始，用 `.bind("x", PanelRole::X)?` 和
-`.bind("y", PanelRole::Y)?` 绑定子图的输入。加上 `.facet_margins(["site"])?`
+用 `Plot::facet_map(spec, inputs, draw)?` 按每组的原始行构图。同一套画法形式也适用于
+`Faceted::map_facets` 与 `facet_margins_draw`。已有 `Plot`（按值或引用）是独立画法：
+每个目标得到保留自己行、标识与回调的快照，保存为 `draw.plot`；父图重绑 `source_rows`
+不会改写它。可移植的投影画法从 `PanelDraw::recipe(&pair)` 开始，绑定面板输入，例如
+`.bind("x", PanelRole::X)?` 与 `.bind("y", PanelRole::Y)?`，保存为 `draw.recipe`。
+普通函数在挂接时构造子图，只在当前进程有效。Full 捕获会在实际画法路径
+（这里是 `faceted.map.draw`）失败，不会再次调用函数。加上 `.facet_margins(["site"])?`
 后，即使各站样本量不同，小计也会从各站的原始行重新计算。
+
+```rust
+use lichtung_plot::{
+    data::{DataRole, PanelData, PanelDraw, PanelInputs, PanelRole, SourceRows},
+    layout::{FacetSpec, PanelPath},
+    CategoryValues, NumericValues as N, Plot, Result,
+};
+
+fn facet_draws() -> Result<()> {
+    let fit = Plot::line(N::new("x", [0., 4.]), N::new("y", [1., 5.]))
+        .source_rows(SourceRows::new([70, 71])?);
+    let spec = FacetSpec::column(CategoryValues::new("site", ["A", "B", "A"])?);
+    let inputs = PanelInputs::new()
+        .numeric(DataRole::X, N::new("x", [1., 2., 3.]))?
+        .numeric(DataRole::Y, N::new("y", [3., 4., 5.]))?
+        .source_rows(SourceRows::new([10, 11, 12])?)?;
+    let page = Plot::facet_map(spec.clone(), inputs.clone(), &fit)?
+        .source_rows(SourceRows::new([21, 22, 23])?)?;
+    let a = PanelPath::root().facet("A");
+    assert_eq!(
+        page.get_panel(&a)?.data(DataRole::X)?.source_rows().map(SourceRows::as_slice),
+        Some(&[70, 71][..])
+    );
+
+    let pair = Plot::scatter(N::new("x", [0.]), N::new("y", [0.])).get_recipe()?;
+    let projected = PanelDraw::recipe(&pair)
+        .bind("x", PanelRole::X)?
+        .bind("y", PanelRole::Y)?;
+    let _ = Plot::facet_map(spec.clone(), inputs.clone(), projected)?.get_recipe()?;
+
+    let local = PanelDraw::function(|s: &PanelData| Ok(Plot::scatter(s.x()?, s.y()?)));
+    let local_page = Plot::facet_map(spec, inputs, local)?;
+    local_page.render()?;
+    assert!(local_page.get_recipe().is_err());
+    Ok(())
+}
+```
 
 Full 配方在 `faceted.map` 保存这条规则。修改 `faceted.map.inputs.fields` 中的
 测量列选择器，再重建就能同时更新各板和小计。重排后，局部编辑仍跟随原键。

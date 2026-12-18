@@ -105,6 +105,22 @@ Raincloud 的 `geometry` 绑定摘要（category／q1／median／q3）、
 图族不同时使用 `&dyn layout::FacetPlotSource`。返回的 `Faceted` 独立保留各图所选字段，
 可用 `replace_panel` 在同一原键上换入另一已绑定的适配器。
 
+Polars 的 `Marginal` 值提供 `.joint(draw)?`、`.top(draw)?` 与 `.right(draw)?`，接受适配器
+或核心 `PanelDraw`、裸函数，或按值／借用传入的原生 `Plot`。Joint 接收 X／Y，Top 与 Right
+分别取成对 x／y 作为 `Value`；Right 挂载在物理 `(statistic, value)` 轴上。投影画法在
+修改 `source_rows`／`hue`／`group` 时重建，已有 `Plot` 保留自己的行。`panel_draw(region)`
+读回声明，`get_panel` 快照已挂载子图。
+
+Polars 的 `Matrix` 与 `MappedMatrix` 适配器同样支持科学区域分派：`diagonal(mark)?`、
+`off_diagonal(mark)?`、`lower(mark)?`、`upper(mark)?` 与 `pair_mark(x, y, mark)?`
+按原始类型化键寻址，`MappedMatrix` 另提供可失败的 `corner(bool)?`、
+`clear_pair_mark(x, y)?`、`panel_draw(&path)` 与 `get_panel(&path)`。标记接受本适配器的
+`MatrixMark`（`Blank`、`Pair` 或 `Draw`）、`PanelDraw`、裸函数、原生或适配器图，或核心
+`MatrixMark`。适配器 `PanelDraw` 的附列（如 `.numeric(alias, "field")`）在 Matrix 观测域
+上只绑定一次；观测标识只由母图提供。修改 `source_rows`／`hue`／`group` 会重建投影子图，
+独立图保留自己的行；Full 捕获保留区域规则、附列与选择器，函数标记会在对应规则路径捕获
+失败。
+
 原生 Canvas 组合先显式标准转换为精确原生 Plot。解析到同一个兼容核心包时，本适配器和
 ndarray 适配器的原生类型完全相同，两个适配器互不依赖。绑定错误使用 `AdapterError`，
 输出保留原生 `Error`／`Result`，组合工作流可通过无损转换使用 `?`，无需公开转换函数

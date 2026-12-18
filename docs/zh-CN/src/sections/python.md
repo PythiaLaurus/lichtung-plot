@@ -105,7 +105,7 @@ Canvas；向下跨级借用须使用多步 `PanelPath`。嵌套固定图像与�
 自身画框，不把旧图内部轴或投影变成外层 Canvas 的图层。共享嵌套 Canvas
 契约与其余明确拒绝项见 `specs/05_LAYOUT_SYSTEM.md`。
 
-`plot.inset(child, *, rect, facet=None, target=None, connectors=False, source_window=None)` 将另一张同精确族 `Plot` 快照到本图最终科学绘图区内，并返回原父 `Plot`。裸 `(left, top, width, height)` 四元组为父绘图区比例；固定 CSS 像素须传 `layout.LayoutRect.pixels(...)`（也可用 `LayoutRect.fraction(...)`）。分面父图必须显式传 `facet`（一个字面原始或交叉分面键；`facet="all"` 只匹配名为 `"all"` 的字面键，绝不广播）或 `target`（`"all"` 广播、单个 `PanelPath`、`PanelSelection` 或 `PanelPath` 序列）；两关键字互斥，显式目标须指向真实占用面板，配方导出尚不支持插图。Matrix 和 Marginal 可作为插图子图。要在复合图内部放置插图，给 `target` 传一个或多个实际区域路径，例如 `PanelPath.root().marginal(MarginalRegion.RIGHT)`。各区域使用自己的最终绘图区和同一个原始插图槽号。`connectors=True` 将源区域边框连到插图；省略 `source_window` 时，仅在父子两轴确实对应的情况下由原生基础从子图当次实际窗推断父图标框。传入 `coordinates.AxisWindow2D(x=(lo, hi), y=(lo, hi))` 作为 `source_window`，在父图数据坐标中标出明确区域且不改子图窗口；其数值／日期／时刻／时长端点的有类型解析、只读 `x`/`y` 回读与校验复用原生轴值逻辑（保留纳秒、时区元数据与 fold）。每个被选中的子图位于 `PanelPath.root().facet(key).inset(index)`（单面板父图为 `PanelPath.root().inset(index)`），递归嵌套按声明顺序追加 `.inset(...)`；广播在每个占用面板挂载独立实例，`PanelPath.inset(index)` 按现有非负整数协议接受 `SupportsIndex`。子图文字度量／轮廓、元素发现／读回／编辑、投影、拾取、嵌套与重复挂载均通过各自真实 `PanelPath` 解析。插入时先在任意 rect／target 转换与 `PanelSelection` 解析（可能重入并编辑父图）之前快照接收图，并快照子图配置及回调／投影根而不保留外部子 `Plot` 对象；各板编辑与 GC 只回收自身实例根，替换分面布局时从保留的基础子图根重建并释放旧编辑根，仅重排显示顺序时保留现有编辑，嵌套 Canvas 与重复挂载分别克隆带前缀的独立根，过期提交原子失败，原 Python 异常原样传播，冻结输出只保留生效自定义投影根。
+`plot.inset(child, *, rect, facet=None, target=None, connectors=False, source_window=None)` 将子图 `Plot` 快照到本图最终科学绘图区内，并返回原父 `Plot`。裸 `(left, top, width, height)` 四元组为父绘图区比例；固定 CSS 像素须传 `layout.LayoutRect.pixels(...)`（也可用 `LayoutRect.fraction(...)`）。分面父图必须显式传 `facet`（一个字面原始或交叉分面键；`facet="all"` 只匹配名为 `"all"` 的字面键，绝不广播）或 `target`（`"all"` 广播、单个 `PanelPath`、`PanelSelection` 或 `PanelPath` 序列）；两关键字互斥，显式目标须指向真实占用面板，配方导出尚不支持插图。Matrix 和 Marginal 可作为插图子图。要在复合图内部放置插图，给 `target` 传一个或多个实际区域路径，例如 `PanelPath.root().marginal(MarginalRegion.RIGHT)`。各区域使用自己的最终绘图区和同一个原始插图槽号。`connectors=True` 将源区域边框连到插图；省略 `source_window` 时，仅在父子两轴确实对应的情况下由原生基础从子图当次实际窗推断父图标框。传入 `coordinates.AxisWindow2D(x=(lo, hi), y=(lo, hi))` 作为 `source_window`，在父图数据坐标中标出明确区域且不改子图窗口；其数值／日期／时刻／时长端点的有类型解析、只读 `x`/`y` 回读与校验复用原生轴值逻辑（保留纳秒、时区元数据与 fold）。每个被选中的子图位于 `PanelPath.root().facet(key).inset(index)`（单面板父图为 `PanelPath.root().inset(index)`），递归嵌套按声明顺序追加 `.inset(...)`；广播在每个占用面板挂载独立实例，`PanelPath.inset(index)` 按现有非负整数协议接受 `SupportsIndex`。子图文字度量／轮廓、元素发现／读回／编辑、投影、拾取、嵌套与重复挂载均通过各自真实 `PanelPath` 解析。插入时先在任意 rect／target 转换与 `PanelSelection` 解析（可能重入并编辑父图）之前快照接收图，并快照子图配置及回调／投影根而不保留外部子 `Plot` 对象；各板编辑与 GC 只回收自身实例根，替换分面布局时从保留的基础子图根重建并释放旧编辑根，仅重排显示顺序时保留现有编辑，嵌套 Canvas 与重复挂载分别克隆带前缀的独立根，过期提交原子失败，原 Python 异常原样传播，冻结输出只保留生效自定义投影根。
 
 分面地址使用 `layout` 中共享的仅层级模型：`FacetKey.raw(key)` 把完整原始键（包括元组）保留为单个层级，`FacetKey.nested(*levels)` 组合至少两个原始或总计层级，`FacetMargin.total()` 选择与字面值 `"all"` 不同的汇总总计。`FacetCell.single(level)` 与 `FacetCell.grid(row, column)` 构造地址；`.single_level`／`.grid_levels` 读取 `FacetKey` 值，回调短借 `FacetCellView` 返回同型键。相等与哈希按原生类型保留 `True`、`1`、`1.0`、`-0.0` 与 `0.0` 的区别。`PanelPath.facet` 接受单个键、`FacetKey` 或 `FacetCell`、显式行列实参（位置或 `row=`／`column=` 关键字），或运行时一元／二元地址元组；二元元组是网格地址，单侧原 tuple 键须用 `FacetCell.single(...)`／`FacetKey.raw(...)`。overlay、`source_view`、参考线、显著性与路径共用该校验；字面 `"all"` 仍是原始键，`target="all"` 才是广播。旧的 `FacetCell.get_single()`／`get_grid()` 读取方法已移除。
 
@@ -161,6 +161,90 @@ page.source_rows("id").facet_margins(over=["site"])
 从 `lichtung_plot.recipe` 导入 `Recipe`，从 `lichtung_plot.data` 导入 `PanelRole`。
 画法保存声明快照，只从传入的表中取这两列，不读取子配方的默认文件。
 `PanelRole.X`、`Y`、`VALUE` 要求母图具有实际角色，列名 `"x"` 不会创建角色。
+
+已有 `Plot` 可直接作为 `draw=` 传给 `facet_map`、`map_facets` 或 `facet_margins`。
+每个目标得到保留自己行、标识、轴与回调根的独立快照，因此父图修改 `source_rows`／`hue`／
+`group` 不会改写它，之后修改源 Plot 也不会影响已挂载副本。Full 捕获把它保存为
+`draw.plot`。投影 `PanelDraw.recipe` 保存为 `draw.recipe`；函数只在当前进程有效，
+Full 捕获会报告实际画法路径（此处为 `faceted.map.draw`），不会再次运行函数。
+
+```python
+import pandas as pd
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole, PanelDraw, PanelRole
+from lichtung_plot.layout import PanelPath
+
+table = pd.DataFrame({"group": ["A", "B", "A"], "x": [1., 2., 3.], "y": [4., 5., 6.]})
+fit = lp.line(x=[0., 4.], y=[1., 5.]).source_rows([70, 71])
+page = lp.facet_map(table, row="group", draw=fit).source_rows([20, 21, 22])
+assert page.get_panel(PanelPath.root().facet("A")).data(DataRole.X).source_rows == (70, 71)
+
+inner = lp.scatter(pd.DataFrame({"x": [0.], "y": [0.]}), x="x", y="y").get_recipe()
+projected = PanelDraw.recipe(inner, bind={"data": PanelRole.DATA})
+assert lp.facet_map(table, row="group", draw=projected).get_recipe().bindings()
+
+local = PanelDraw.function(
+    lambda s: lp.scatter(x=s.numeric("x"), y=s.numeric("y")),
+    numeric={"x": "x", "y": "y"},
+)
+local_page = lp.facet_map(table, row="group", draw=local)
+local_page.encode("svg")
+try:
+    local_page.get_recipe()
+except lp.DataError as error:
+    assert "faceted.map.draw" in str(error)
+```
+
+### Matrix 与 Marginal 区域画法
+
+`lp.marginal(data, x=..., y=..., joint=..., top=..., right=...)` 在
+`PanelPath.root().marginal(region)` 挂载区域画法。`region` 取 `MarginalRegion.JOINT`、
+`MarginalRegion.TOP` 或 `MarginalRegion.RIGHT`。
+Joint 接收成对 X／Y；Top 取成对 x 作为 `Value`，Right 取成对 y 作为 `Value`。
+函数通过 `s.x`／`s.y` 或 `s.value` 读取该投影；已有 `Plot` 保留自己的行。Top／Right 工厂
+按逻辑 `(value, statistic)` 轴编写，而 Right 挂载在物理 `(statistic, value)` 轴上，因此
+`axis_in("x", target=right, ...)` 编辑其统计量轴。`get_panel(path)` 返回独立快照。
+Right 快照已拥有物理 `(statistic, value)` 轴；其独立 Full 配方记录
+`axis_order = "transposed"`，读取或再次挂载时不会再次交换轴或图层。独立捕获的投影
+`xy`／`samples` 配方保留非连续 `row_slots` 与原始列槽／标识（`row_slots` 仍要求原始长度
+的列）；回调格式器等无法移植的声明会按实际原因拒绝捕获。若要让新数据重新计算成对成员，
+请导出父图。`theme_in(None, target=path)` 清除显式槽位。
+
+`lp.matrix(data, x_vars=cols[...], y_vars=cols[...], corner=True)` 选择有序原键矩形。
+`PanelPath.root().matrix(x, y)` 与 `pair_mark(x, y, ...)` 按原键寻址，而 `corner` 在匹配键
+之前按位置遮罩（行对角线右侧的列），因此被遮罩的键对会拒绝 `pair_mark`。`pair_mark`
+覆盖一个已占用键对，`clear_pair_mark` 恢复 `diagonal`／`off_diagonal`／`lower`／`upper`；
+没有其他规则时清除最后一个键对会恢复原生 Matrix 配方。`theme_in`／`axis_in` 接受显式
+区域路径或 `target=[...]` 列表来编辑已挂载子图；未挂载的原生默认区（没有挂载子图的内置
+KDE／密度／散点）需单独选择，混入原生默认区与已挂载区域的控制批次会原子失败；inset 的
+`target` 批次不同，可同时选择两者。按行分面的图也接受 `facet=`。
+
+```python
+import pandas as pd
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole, PanelData
+from lichtung_plot.layout import MarginalRegion, PanelPath
+
+right = PanelPath.root().marginal(MarginalRegion.RIGHT)
+top = PanelPath.root().marginal(MarginalRegion.TOP)
+def counts(s: PanelData):
+    return lp.histogram(samples=s.value).bins(count=5)
+chart = (lp.marginal(x=[1., 3., 0., 2.], y=[1., 4., 2., 3.], top=counts, right=counts)
+         .source_rows([10, 11, 12, 13])
+         .theme_in(lp.Theme.science(), target=[top, right])
+         .axis_in("x", target=right, title="count"))
+assert chart.get_panel(right).data(DataRole.SAMPLES).source_rows == (10, 11, 12, 13)
+chart.theme_in(None, target=right)
+
+frame = pd.DataFrame({"t": [0., 2., 1.], "v": [2., 1., 4.], "w": [1., 3., 2.]})
+fit = lp.line(x=[0., 4.], y=[1., 5.]).source_rows([70, 71])
+grid = lp.matrix(frame, x_vars=lp.cols["t", "v"], y_vars=lp.cols["v", "w"],
+                 corner=True, lower=fit).source_rows([10, 11, 12])
+cell = PanelPath.root().matrix("t", "w")
+assert grid.get_panel(cell).data(DataRole.X).source_rows == (70, 71)
+grid.pair_mark("t", "w", "blank").clear_pair_mark("t", "w")
+grid.encode("svg")
+```
 
 ### 独立异类分面根
 

@@ -64,6 +64,18 @@ To edit the ordinary panels for one region, define
 `axis_in`. These paths stay fixed. Reuse `north` on a different plot to
 find that plot’s matching stations.
 
+Mounted `Matrix` and `Marginal` regions use the same explicit paths, for example
+`PanelPath::root().matrix(x, y)` or `.marginal(MarginalRegion::Right)`, with a
+`facet(...)` prefix on a `Faceted` root. `theme_in`, `axis_in` and `overlay_with`
+apply to that physical child; an explicit `ViewTarget::members([...])?` list edits
+each selected mounted region once, even with duplicates. Unmounted native default
+regions (built-in KDE, density or scatter cells with no mounted child) are selected
+separately; a control batch mixing native default and mounted regions fails before
+changing any region. Inset `target` batches follow a different rule and may combine
+both native default and mounted regions. Region paths follow original variable or
+region keys across reorder and rebind; whole-facet selectors never descend implicitly
+into Matrix or Marginal children.
+
 To show a missing combination, use `spec.empty(FacetEmpty::Keep)` on a
 grid. For example, if both levels occur but no sample pairs them, add
 `PlotTextAnnotation::at(TextPosition::axes(0.5, 0.5)?, "No sample")?.facet(("S", "a"))`
@@ -84,10 +96,54 @@ does the same for rows and `ByBoth` applies both. The layout reserves space
 for labels and minimum panel sizes first.
 
 Use `Plot::facet_map(spec, inputs, draw)?` to build a panel from the rows
-of each group. For a portable draw, start with `PanelDraw::recipe(&pair)`
-and bind the inner plot's inputs, for example `.bind("x", PanelRole::X)?`
-and `.bind("y", PanelRole::Y)?`. With `.facet_margins(["site"])?`, a
-subtotal uses the original rows across sites, even when group sizes differ.
+of each group. The same draw forms apply to `Faceted::map_facets` and
+`facet_margins_draw`. An existing `Plot` (by value or reference) is an
+independent draw: each target gets a snapshot with its own rows, IDs and
+callbacks, it is captured as `draw.plot`, and parent `source_rows` rebinds do
+not rewrite it. A projected portable draw starts with `PanelDraw::recipe(&pair)`
+and binds the panel inputs, for example `.bind("x", PanelRole::X)?` and
+`.bind("y", PanelRole::Y)?`; it is captured as `draw.recipe`. A plain function
+builds the child at attachment and is process-local. Full capture fails at its actual
+draw path (`faceted.map.draw` here) without calling it again. With
+`.facet_margins(["site"])?`, a subtotal uses the original rows across sites,
+even when group sizes differ.
+
+```rust
+use lichtung_plot::{
+    data::{DataRole, PanelData, PanelDraw, PanelInputs, PanelRole, SourceRows},
+    layout::{FacetSpec, PanelPath},
+    CategoryValues, NumericValues as N, Plot, Result,
+};
+
+fn facet_draws() -> Result<()> {
+    let fit = Plot::line(N::new("x", [0., 4.]), N::new("y", [1., 5.]))
+        .source_rows(SourceRows::new([70, 71])?);
+    let spec = FacetSpec::column(CategoryValues::new("site", ["A", "B", "A"])?);
+    let inputs = PanelInputs::new()
+        .numeric(DataRole::X, N::new("x", [1., 2., 3.]))?
+        .numeric(DataRole::Y, N::new("y", [3., 4., 5.]))?
+        .source_rows(SourceRows::new([10, 11, 12])?)?;
+    let page = Plot::facet_map(spec.clone(), inputs.clone(), &fit)?
+        .source_rows(SourceRows::new([21, 22, 23])?)?;
+    let a = PanelPath::root().facet("A");
+    assert_eq!(
+        page.get_panel(&a)?.data(DataRole::X)?.source_rows().map(SourceRows::as_slice),
+        Some(&[70, 71][..])
+    );
+
+    let pair = Plot::scatter(N::new("x", [0.]), N::new("y", [0.])).get_recipe()?;
+    let projected = PanelDraw::recipe(&pair)
+        .bind("x", PanelRole::X)?
+        .bind("y", PanelRole::Y)?;
+    let _ = Plot::facet_map(spec.clone(), inputs.clone(), projected)?.get_recipe()?;
+
+    let local = PanelDraw::function(|s: &PanelData| Ok(Plot::scatter(s.x()?, s.y()?)));
+    let local_page = Plot::facet_map(spec, inputs, local)?;
+    local_page.render()?;
+    assert!(local_page.get_recipe().is_err());
+    Ok(())
+}
+```
 
 A Full recipe stores this rule in `faceted.map`. Change the measurement
 selector in `faceted.map.inputs.fields` and rebuild to recompute both the

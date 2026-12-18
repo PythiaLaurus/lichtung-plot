@@ -93,6 +93,23 @@ Raincloud 的 `geometry` 绑定摘要（category／q1／median／q3）、
 可用 `[(&str, &dyn layout::FacetPlotSource); 2]`。返回的 `Faceted` 按视图逻辑顺序
 保留所选值，原数组离开作用域后仍可使用。
 
+`Marginal::new(x, y)` 与 `Marginal::from_data(source, x, y)` 提供
+`.joint(draw)?`、`.top(draw)?` 与 `.right(draw)?`，接受适配器或核心 `PanelDraw`、裸函数，
+或按值／借用传入的原生 `Plot`。Joint 接收 X／Y，Top 与 Right 分别取成对 x／y 作为 `Value`；
+Right 挂载在物理 `(statistic, value)` 轴上。投影画法在修改 `source_rows`／`hue`／`group` 时
+重建，已有 `Plot` 保留自己的行。`panel_draw(region)` 读回生效声明，
+`get_panel(&PanelPath::root().marginal(MarginalRegion::Right))?` 快照已挂载子图。
+
+`Matrix` 与 `MappedMatrix` 适配器同样绑定科学区域：`diagonal(mark)?`、
+`off_diagonal(mark)?`、`lower(mark)?`、`upper(mark)?` 与 `pair_mark(x, y, mark)?`
+按原始类型化 `RawKey` 选择区域，`MappedMatrix` 另提供可失败的 `corner(bool)?`、
+`clear_pair_mark(x, y)?`、`panel_draw(&path)` 与 `get_panel(&path)`。标记接受本适配器的
+`MatrixMark`（`Blank`、`Pair` 或 `Draw`）、`PanelDraw`、裸函数、原生或适配器图，或核心
+`MatrixMark`。适配器 `PanelDraw` 的附列（如 `.numeric(alias, column)`）在 Matrix 观测域上
+只绑定一次；观测标识只由母图提供。投影子图在修改 `source_rows`／`hue`／`group` 时重建，
+独立图保留自己的行，Full 捕获保留区域规则、附列及原始选择器；函数标记会在对应规则路径
+捕获失败。
+
 `PlotAdapter::inset` 与 `PlotAdapter::inset_with(child, rect, InsetOptions)` 可快照
 拥有或借用的同精确族子图，同时保留父适配器的图族、查找上下文与绑定元数据；核心
 `InsetOptions` 在适配器根导出，`coordinates::AxisWindow2D` 提供有类型源窗口。

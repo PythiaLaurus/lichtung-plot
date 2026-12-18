@@ -135,6 +135,26 @@ same-family plots. Use `&dyn layout::FacetPlotSource` to mix families.
 The resulting `Faceted` keeps the selected fields of each plot independently;
 `replace_panel` accepts another bound adapter at the same key.
 
+Polars `Marginal` values accept `.joint(draw)?`, `.top(draw)?` and
+`.right(draw)?` with an adapter or core `PanelDraw`, a bare function, or a
+native `Plot` by value or reference. Joint receives X and Y; Top and Right
+receive paired x and y as `Value`, and Right is mounted on physical
+`(statistic, value)` axes. Projected draws rerun on `source_rows`/`hue`/`group`
+edits while an existing `Plot` keeps its own rows. `panel_draw(region)` reads
+the declaration and `get_panel` snapshots the mounted child.
+
+Polars `Matrix` and `MappedMatrix` adapters likewise support scientific regional
+dispatch: `diagonal(mark)?`, `off_diagonal(mark)?`, `lower(mark)?`, `upper(mark)?`
+and `pair_mark(x, y, mark)?` address original typed keys, and `MappedMatrix` adds
+fallible `corner(bool)?`, `clear_pair_mark(x, y)?`, `panel_draw(&path)` and
+`get_panel(&path)`. A mark accepts this adapter's `MatrixMark` (`Blank`, `Pair` or
+`Draw`), a `PanelDraw`, bare function, native or adapter plot, or core `MatrixMark`.
+Adapter `PanelDraw` fields such as `.numeric(alias, "field")` bind once on the Matrix
+observation domain; only the parent supplies observation IDs. `source_rows`/`hue`/`group`
+regenerate projected children while independent plots keep their rows; Full capture
+retains rules, attached fields and selectors, and a function mark fails at its rule
+path.
+
 Native Canvas composition uses explicit standard conversion into an exact native
 Plot. With one compatible resolved core, native types from this adapter and the
 ndarray adapter are identical; neither adapter depends on the other. Binding

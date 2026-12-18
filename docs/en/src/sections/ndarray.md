@@ -117,6 +117,28 @@ mixed families use `[(&str, &dyn layout::FacetPlotSource); 2]` for two
 stations, for example. The resulting `Faceted` owns the selected values
 in logical view order even after the arrays go out of scope.
 
+`Marginal::new(x, y)` and `Marginal::from_data(source, x, y)` accept
+`.joint(draw)?`, `.top(draw)?` and `.right(draw)?` with an adapter or core
+`PanelDraw`, a bare function, or a native `Plot` by value or reference. Joint
+receives X and Y; Top and Right receive paired x and y as `Value`, and Right is
+mounted on physical `(statistic, value)` axes. Projected draws rerun on `source_rows`/`hue`/`group`
+edits while an existing `Plot` keeps its own rows. `panel_draw(region)` reads
+the effective declaration and
+`get_panel(&PanelPath::root().marginal(MarginalRegion::Right))?` snapshots the
+mounted child.
+
+`Matrix` and `MappedMatrix` adapters bind scientific regions too: `diagonal(mark)?`,
+`off_diagonal(mark)?`, `lower(mark)?`, `upper(mark)?` and `pair_mark(x, y, mark)?`
+use original typed `RawKey`s, while `MappedMatrix` adds fallible `corner(bool)?`,
+`clear_pair_mark(x, y)?`, `panel_draw(&path)` and `get_panel(&path)`. A mark accepts
+this adapter's `MatrixMark` (`Blank`, `Pair` or `Draw`), a `PanelDraw`, a bare
+function, a native or adapter plot, or a core `MatrixMark`. Adapter `PanelDraw`
+fields such as `.numeric(alias, column)` bind once to the Matrix observation domain;
+only the parent supplies observation IDs. Projected children regenerate on
+`source_rows`/`hue`/`group`, independent plots keep their own rows, and Full
+capture retains rules, attached fields and original selectors. A function mark
+fails capture at its rule path.
+
 `PlotAdapter::inset` and `PlotAdapter::inset_with(child, rect, InsetOptions)`
 snapshot owned or borrowed exact-family children while retaining the parent's
 family, lookup context and binding metadata; core `InsetOptions` is re-exported

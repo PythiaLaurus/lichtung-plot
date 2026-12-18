@@ -135,7 +135,7 @@ image's internal axes or projections as layers of the enclosing Canvas. See
 `specs/05_LAYOUT_SYSTEM.md` for the shared nested Canvas contract and remaining
 unsupported boundaries.
 
-`plot.inset(child, *, rect, facet=None, target=None, connectors=False, source_window=None)` snapshots another exact-family `Plot` into this plot's final scientific plotting area and returns the same parent `Plot`. A bare `(left, top, width, height)` tuple is a fraction of the parent's final plotting area; pass `layout.LayoutRect.pixels(...)` for fixed CSS pixels (or `LayoutRect.fraction(...)`). A faceted parent requires `facet` (one literal raw or crossed facet key; `facet="all"` addresses a literal key named `"all"`, never broadcast) or `target` (`"all"` broadcast, one `PanelPath`, a `PanelSelection`, or a sequence of `PanelPath` values); the two keywords are mutually exclusive, explicit targets must name occupied panels, and recipe export rejects insets. Matrix and Marginal can be inset children. To put an inset *inside* a composite, pass one or more explicit region paths as `target`, for example `PanelPath.root().marginal(MarginalRegion.RIGHT)`. Each region uses its own final plotting area and the same original inset slot. `connectors=True` joins the source frame to the inset; without `source_window`, the native foundation infers the parent frame from the child's actual final window only when both axes correspond. Pass `coordinates.AxisWindow2D(x=(lo, hi), y=(lo, hi))` as `source_window` to mark an explicit parent-data region without changing the child window; its typed numeric, date, instant and duration bounds, read-only `x`/`y` getters and validation reuse native axis-value parsing (preserving nanoseconds, timezone metadata and fold). Each selected child lives at `PanelPath.root().facet(key).inset(index)` (or `PanelPath.root().inset(index)` on a single-panel parent) with nested `.inset(...)` steps in declaration order; a broadcast mounts independent occurrences at every occupied panel, and `PanelPath.inset(index)` accepts `SupportsIndex` using the same nonnegative protocol as other logical indices. Child text metrics/outlines, elements and edits, projections, picking, nested insets and repeated Canvas mounts resolve through each actual `PanelPath`. Attachment snapshots the receiver before arbitrary rect/target conversions and `PanelSelection` resolution (which may re-enter and edit it) and snapshots the child configuration and callback/projection roots without keeping the child Plot alive; per-panel edits and GC retire only their own occurrence roots, fresh split replacement recreates roots from the retained base child while display reordering keeps existing edits, nested Canvas mounts and repeated mounts clone independent prefixed roots, stale commits fail atomically, original Python exceptions propagate, and frozen outputs keep only effective custom projection roots.
+`plot.inset(child, *, rect, facet=None, target=None, connectors=False, source_window=None)` snapshots a child `Plot` into this plot's final scientific plotting area and returns the same parent `Plot`. A bare `(left, top, width, height)` tuple is a fraction of the parent's final plotting area; pass `layout.LayoutRect.pixels(...)` for fixed CSS pixels (or `LayoutRect.fraction(...)`). A faceted parent requires `facet` (one literal raw or crossed facet key; `facet="all"` addresses a literal key named `"all"`, never broadcast) or `target` (`"all"` broadcast, one `PanelPath`, a `PanelSelection`, or a sequence of `PanelPath` values); the two keywords are mutually exclusive, explicit targets must name occupied panels, and recipe export rejects insets. Matrix and Marginal can be inset children. To put an inset *inside* a composite, pass one or more explicit region paths as `target`, for example `PanelPath.root().marginal(MarginalRegion.RIGHT)`. Each region uses its own final plotting area and the same original inset slot. `connectors=True` joins the source frame to the inset; without `source_window`, the native foundation infers the parent frame from the child's actual final window only when both axes correspond. Pass `coordinates.AxisWindow2D(x=(lo, hi), y=(lo, hi))` as `source_window` to mark an explicit parent-data region without changing the child window; its typed numeric, date, instant and duration bounds, read-only `x`/`y` getters and validation reuse native axis-value parsing (preserving nanoseconds, timezone metadata and fold). Each selected child lives at `PanelPath.root().facet(key).inset(index)` (or `PanelPath.root().inset(index)` on a single-panel parent) with nested `.inset(...)` steps in declaration order; a broadcast mounts independent occurrences at every occupied panel, and `PanelPath.inset(index)` accepts `SupportsIndex` using the same nonnegative protocol as other logical indices. Child text metrics/outlines, elements and edits, projections, picking, nested insets and repeated Canvas mounts resolve through each actual `PanelPath`. Attachment snapshots the receiver before arbitrary rect/target conversions and `PanelSelection` resolution (which may re-enter and edit it) and snapshots the child configuration and callback/projection roots without keeping the child Plot alive; per-panel edits and GC retire only their own occurrence roots, fresh split replacement recreates roots from the retained base child while display reordering keeps existing edits, nested Canvas mounts and repeated mounts clone independent prefixed roots, stale commits fail atomically, original Python exceptions propagate, and frozen outputs keep only effective custom projection roots.
 
 Facet addresses use the shared levels-only model in `layout`: `FacetKey.raw(key)` keeps a complete raw key (including a tuple) as one level, `FacetKey.nested(*levels)` combines at least two raw or total levels, and `FacetMargin.total()` selects an aggregate total distinct from literal `"all"`. `FacetCell.single(level)` and `FacetCell.grid(row, column)` build addresses; `.single_level` and `.grid_levels` read `FacetKey` values, and the callback `FacetCellView` returns the same key shape. Equality and hashing preserve `True`, `1`, `1.0`, `-0.0` and `0.0` distinctly. `PanelPath.facet` accepts a single key, a `FacetKey` or `FacetCell`, explicit row and column arguments (positional or `row=`/`column=` keywords), or a runtime one-level/two-level address tuple; a two-tuple is a grid, so tuple-valued single keys use `FacetCell.single(...)` or `FacetKey.raw(...)`. Overlay, `source_view`, guides, significance and paths share this address validation, while literal `"all"` remains a raw key and `target="all"` broadcasts. The old `FacetCell.get_single()`/`get_grid()` readers are removed.
 
@@ -204,6 +204,100 @@ and `PanelRole` from `lichtung_plot.data`. The draw snapshots the declaration
 and takes just those two fields from the supplied table. It never reads the
 child recipe's default file. `PanelRole.X`, `Y` and `VALUE` require actual
 parent roles; a column named `"x"` does not create one.
+
+An existing `Plot` can be passed directly as `draw=` to `facet_map`,
+`map_facets` or `facet_margins`. Each target receives an independent snapshot
+with its own rows, IDs, axes and callback roots, so parent `source_rows`/`hue`/
+`group` edits do not rewrite it and later edits to the source Plot do not touch
+mounted copies. Full capture stores it as `draw.plot`. A projected
+`PanelDraw.recipe` is captured as `draw.recipe`; a function is process-local and
+Full capture reports its actual draw path (`faceted.map.draw` here) without
+rerunning it.
+
+```python
+import pandas as pd
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole, PanelDraw, PanelRole
+from lichtung_plot.layout import PanelPath
+
+table = pd.DataFrame({"group": ["A", "B", "A"], "x": [1., 2., 3.], "y": [4., 5., 6.]})
+fit = lp.line(x=[0., 4.], y=[1., 5.]).source_rows([70, 71])
+page = lp.facet_map(table, row="group", draw=fit).source_rows([20, 21, 22])
+assert page.get_panel(PanelPath.root().facet("A")).data(DataRole.X).source_rows == (70, 71)
+
+inner = lp.scatter(pd.DataFrame({"x": [0.], "y": [0.]}), x="x", y="y").get_recipe()
+projected = PanelDraw.recipe(inner, bind={"data": PanelRole.DATA})
+assert lp.facet_map(table, row="group", draw=projected).get_recipe().bindings()
+
+local = PanelDraw.function(
+    lambda s: lp.scatter(x=s.numeric("x"), y=s.numeric("y")),
+    numeric={"x": "x", "y": "y"},
+)
+local_page = lp.facet_map(table, row="group", draw=local)
+local_page.encode("svg")
+try:
+    local_page.get_recipe()
+except lp.DataError as error:
+    assert "faceted.map.draw" in str(error)
+```
+
+### Matrix and Marginal regional drawings
+
+`lp.marginal(data, x=..., y=..., joint=..., top=..., right=...)` mounts regional
+drawings at `PanelPath.root().marginal(region)`. Choose `MarginalRegion.JOINT`,
+`MarginalRegion.TOP` or `MarginalRegion.RIGHT`.
+Joint receives paired X/Y; Top receives paired x as `Value` and Right receives
+paired y as `Value`. Functions read that projection through `s.x`/`s.y` or
+`s.value`; an existing `Plot` keeps its own rows. Top/Right factories author
+logical `(value, statistic)` axes, while Right is mounted on physical
+`(statistic, value)` axes, so
+`axis_in("x", target=right, ...)` edits its statistic axis. `get_panel(path)`
+returns a detached snapshot. A Right snapshot already has physical `(statistic, value)`
+axes; its standalone Full recipe records `axis_order = "transposed"`, and reading or
+remounting it does not swap axes or layers again. A detached projected `xy`/`samples`
+recipe keeps non-contiguous `row_slots` and original column slots/IDs (`row_slots` still
+expects original-length columns); declarations that are not portable, such as callback
+formatters, fail capture with their actual reason. Export the parent when new data must
+recompute paired membership. `theme_in(None, target=path)` clears an explicit slot.
+
+`lp.matrix(data, x_vars=cols[...], y_vars=cols[...], corner=True)` selects an
+ordered raw-key rectangle. `PanelPath.root().matrix(x, y)` and `pair_mark(x, y, ...)`
+address original keys, while `corner` masks positions (columns right of the row
+diagonal) before keys are matched, so a masked pair rejects `pair_mark`.
+`pair_mark` overrides one occupied pair and `clear_pair_mark` resumes
+`diagonal`/`off_diagonal`/`lower`/`upper`; clearing the last pair with no other rule
+restores a native Matrix recipe. `theme_in`/`axis_in` take explicit region paths or
+`target=[...]` lists for mounted drawings; unmounted native default regions (the
+built-in KDE/density/scatter without a mounted child) are selected separately, so a
+control batch mixing native default and mounted regions fails atomically. Inset
+`target` batches differ and may select both. Row-faceted plots also accept `facet=`.
+
+```python
+import pandas as pd
+import lichtung_plot as lp
+from lichtung_plot.data import DataRole, PanelData
+from lichtung_plot.layout import MarginalRegion, PanelPath
+
+right = PanelPath.root().marginal(MarginalRegion.RIGHT)
+top = PanelPath.root().marginal(MarginalRegion.TOP)
+def counts(s: PanelData):
+    return lp.histogram(samples=s.value).bins(count=5)
+chart = (lp.marginal(x=[1., 3., 0., 2.], y=[1., 4., 2., 3.], top=counts, right=counts)
+         .source_rows([10, 11, 12, 13])
+         .theme_in(lp.Theme.science(), target=[top, right])
+         .axis_in("x", target=right, title="count"))
+assert chart.get_panel(right).data(DataRole.SAMPLES).source_rows == (10, 11, 12, 13)
+chart.theme_in(None, target=right)
+
+frame = pd.DataFrame({"t": [0., 2., 1.], "v": [2., 1., 4.], "w": [1., 3., 2.]})
+fit = lp.line(x=[0., 4.], y=[1., 5.]).source_rows([70, 71])
+grid = lp.matrix(frame, x_vars=lp.cols["t", "v"], y_vars=lp.cols["v", "w"],
+                 corner=True, lower=fit).source_rows([10, 11, 12])
+cell = PanelPath.root().matrix("t", "w")
+assert grid.get_panel(cell).data(DataRole.X).source_rows == (70, 71)
+grid.pair_mark("t", "w", "blank").clear_pair_mark("t", "w")
+grid.encode("svg")
+```
 
 ### Independent heterogeneous faceted roots
 
