@@ -39,7 +39,7 @@ pub(super) fn prepare<'src>(
     )?;
     let census =
         text.prepare_font_environment_from_requirements(requirements, stage, "table text census")?;
-    let layout = TableLayout::prepare(&source, &text)?;
+    let layout = TableLayout::prepare(&source, &text, None)?;
     let operation = stage.operation();
     Ok(Root {
         source: RootSource::Plot(plot),
@@ -91,8 +91,10 @@ pub(super) fn measure(
             height,
             &root.text,
             round,
+            None,
         )
-        .map_err(PlanError::into_error)?;
+        .map_err(PlanError::into_error)?
+        .expect("standalone table has no projection dependency");
     Ok(MeasuredOwnedPlan {
         measurement: root.assignment_factory().assign(size),
         size,

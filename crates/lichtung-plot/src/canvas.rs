@@ -5896,7 +5896,7 @@ impl Canvas {
                             self.placements.owner_path_prefixed(prefix_path, index),
                             Some([self.panel_title_alignment, self.panel_subtitle_alignment]),
                             &resources,
-                            Some((self.placements.owner_origin(index), level)),
+                            Some((&self.placements, index, level)),
                         )?))
                     }
                     Some(placement::Payload::Text(_)) => Some(CanvasAnchor::Text),
@@ -7114,9 +7114,9 @@ impl Canvas {
                 };
                 Some(PanelIntrinsics::Axis(intrinsic))
             } else if let Some(CanvasAnchor::Table(source)) = &slots[index] {
-                Some(PanelIntrinsics::Table(Arc::new(
-                    table::TableLayout::prepare(source, request.text)?,
-                )))
+                let supplier = source.supplier().and_then(|i| plot_at(plots, slots, i));
+                let table = table::TableLayout::prepare(source, request.text, supplier)?;
+                Some(PanelIntrinsics::Table(Arc::new(table)))
             } else if let Some(panel) = self.placements.text(index) {
                 Some(PanelIntrinsics::Text(
                     text_panel::TextPanelIntrinsics::prepare(panel.as_ref(), request)?,
@@ -9234,8 +9234,24 @@ impl Canvas {
             };
             let cell = cells[index].expect("table allocation");
             fit::reserve_growth(&mut tables, 1, "Canvas tables")?;
-            match fit::outcome(table.measure(cell, height, request.text, round))? {
-                FitOutcome::Measured(plan) => tables.push((index, plan)),
+            let projection = table
+                .alignment
+                .as_ref()
+                .map(|aligned| {
+                    let pos = measured
+                        .binary_search_by_key(&aligned.supplier, |(i, _, _)| *i)
+                        .map_err(|_| {
+                            Error::Data(
+                                "table target has no measured horizontal scientific projection"
+                                    .into(),
+                            )
+                        })?;
+                    Ok::<_, Error>(&measured[pos].1.result.layout.projection)
+                })
+                .transpose()?;
+            match fit::outcome(table.measure(cell, height, request.text, round, projection))? {
+                FitOutcome::Measured(Some(plan)) => tables.push((index, plan)),
+                FitOutcome::Measured(None) => {}
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             }
         }

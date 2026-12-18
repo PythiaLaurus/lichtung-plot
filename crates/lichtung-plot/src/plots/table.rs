@@ -257,7 +257,16 @@ impl Cells {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct ColumnAlignment {
+    pub(crate) panel: crate::layout::PanelPath,
+    pub(crate) axis: crate::coordinates::AxisRef,
+    pub(crate) positions: Vec<crate::coordinates::AxisValue>,
+    pub(crate) unit: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct TableData {
+    pub(crate) alignment: Option<Arc<ColumnAlignment>>,
     pub(crate) shape: Position,
     body: Body,
     pub(crate) styles: style::Styles,
@@ -276,6 +285,7 @@ impl TableData {
             ));
         }
         Ok(Self {
+            alignment: None,
             shape: (rows, columns),
             body: Body::Rows(Arc::default()),
             styles: style::Styles::default(),

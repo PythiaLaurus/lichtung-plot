@@ -5866,6 +5866,35 @@ lower ink reachable. Numeric explanations and panel prose have no cell.
 Ordinary `render()` builds no pick index. Reusing a sealed `Output` paints
 its frozen content without restoring cell owners.
 
+#### Columns at scientific positions
+
+`table.align_columns(path, AxisRef::X, [0., 2., 10.])?` addresses a direct
+scientific Plot by cell or name in the enclosing Canvas Grid. The supplier
+and table occupy the same column span in different rows. Resolve this
+declaration independently at each mount. A standalone table cannot borrow
+an axis. The supplier must have a separable, continuous or temporal primary
+x projection. Column tracks and scientific alignment are mutually exclusive;
+row tracks and cell spans still apply.
+
+Supply one strictly increasing finite `AxisValue` per body column. Exact
+`Date`, `Timestamp` and `Duration` inputs must match the actual temporal
+kind. Never interpret a number as a temporal display offset.
+`column_position_unit("s")?` declares the literal unit of numeric positions;
+reject conflicts with the supplier's effective nonempty major tick unit.
+Cell values, formats and header text do not declare position units.
+`get_column_alignment()` and `get_column_position_unit()` return the authored
+inputs. Positions in open breaks or outside the visible window are errors.
+
+Prepare the scale operands once per operation. Include measured row headings
+and outward-facing endpoint clearance in the Grid's shared column gutters.
+Use the actual supplier projection of each candidate, including its window,
+reversal and breaks. Partition cells at adjacent projected midpoints. Center
+the default text on the data anchor, or on the midpoint of a span's two end
+anchors. After padding and border clearance the nearer boundary limits the
+centered text width. Return the resulting wrapped row heights to the Grid.
+For a linear `[0, 10]` axis spanning `[40, 240]` CSS px, the three anchors
+are `40, 80, 240` and the two internal boundaries are `60, 160`.
+
 ### Fixed grid content
 
 `ImageAsset` owns one local PNG or SVG and its sealed drawing resources.

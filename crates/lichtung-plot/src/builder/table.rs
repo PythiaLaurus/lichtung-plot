@@ -2,12 +2,13 @@
 
 use super::Plot;
 use crate::{
+    coordinates::{AxisRef, AxisValue},
     data::{RawKey, SourceRows},
     input::PlotInput,
     kind::Table,
-    layout::{TrackSize, TrackSizeKind},
+    layout::{PanelPath, TrackSize, TrackSizeKind},
     plots::{
-        table::{Cells, TableData},
+        table::{Cells, ColumnAlignment, TableData},
         Cell, CellStyle, CellValue, TableColumn, TableField,
     },
     Error, Result,
@@ -81,6 +82,99 @@ impl Plot<Table> {
             unreachable!("exact Table marker")
         };
         data
+    }
+
+    /// Anchor body columns to strictly increasing positions on the primary
+    /// horizontal axis of a plot in the same Canvas grid column(s).
+    /// Use exact date, timestamp or duration values on temporal axes.
+    pub fn align_columns(
+        mut self,
+        panel: impl Into<PanelPath>,
+        axis: AxisRef,
+        positions: impl IntoIterator<Item = impl Into<AxisValue>>,
+    ) -> Result<Self> {
+        if axis != AxisRef::X {
+            return Err(Error::Data(format!("table column alignment requires the primary horizontal scientific axis X, got {axis:?}").into()));
+        }
+        if !self.table_data().columns.is_empty() {
+            return Err(Error::Data(
+                "table column tracks conflict with axis alignment".into(),
+            ));
+        }
+        let positions =
+            crate::data::source::collect_source(positions.into_iter().map(|p| Ok(p.into())))?;
+        let expected = self.table_shape().1;
+        if positions.len() != expected {
+            return Err(Error::Data(
+                format!(
+                    "table has {expected} columns, got {} axis positions",
+                    positions.len()
+                )
+                .into(),
+            ));
+        }
+        for (i, position) in positions.iter().enumerate() {
+            if position.value_type() != positions[0].value_type()
+                || position.as_numeric().is_some_and(|n| !n.is_finite())
+            {
+                return Err(Error::Data(
+                    format!(
+                        "table column {i} requires a finite {} position",
+                        positions[0].type_name()
+                    )
+                    .into(),
+                ));
+            }
+            if i > 0 {
+                let prior = &positions[i - 1];
+                let increasing = match position.as_numeric() {
+                    Some(n) => prior.as_numeric().is_some_and(|v| v < n),
+                    None => prior.exact_temporal() < position.exact_temporal(),
+                };
+                if !increasing {
+                    return Err(Error::Data(
+                        format!("table positions must be strictly increasing at column {i}").into(),
+                    ));
+                }
+            }
+        }
+        self.table_mut().alignment = Some(Arc::new(ColumnAlignment {
+            panel: panel.into(),
+            axis,
+            positions,
+            unit: None,
+        }));
+        Ok(self)
+    }
+
+    /// Borrow the authored panel, axis and column positions before projection.
+    pub fn get_column_alignment(&self) -> Option<(&PanelPath, &AxisRef, &[AxisValue])> {
+        self.table_data()
+            .alignment
+            .as_ref()
+            .map(|a| (&a.panel, &a.axis, a.positions.as_slice()))
+    }
+
+    /// Declare the literal unit of numeric alignment positions (not cell values).
+    pub fn column_position_unit(mut self, unit: impl Into<String>) -> Result<Self> {
+        let alignment = self
+            .table_mut()
+            .alignment
+            .as_mut()
+            .ok_or_else(|| Error::Data("column_position_unit requires align_columns".into()))?;
+        let unit = unit.into();
+        if alignment.positions[0].as_numeric().is_none() || unit.is_empty() {
+            return Err(Error::Data(
+                "a nonempty position unit requires numeric table positions".into(),
+            ));
+        }
+        Arc::make_mut(alignment).unit = Some(unit);
+        Ok(self)
+    }
+
+    /// Literal unit supplied for the column positions.
+    pub fn get_column_position_unit(&self) -> Option<&str> {
+        self.table_data().alignment.as_ref()?.unit.as_deref()
     }
 
     /// Format the finite numeric values of one original column. Header
@@ -278,6 +372,11 @@ impl Plot<Table> {
 
     /// Set a body column's Grid policy, shared with column headers.
     pub fn column_track(mut self, column: usize, size: TrackSize) -> Result<Self> {
+        if self.table_data().alignment.is_some() {
+            return Err(Error::Data(
+                "table column tracks conflict with axis alignment".into(),
+            ));
+        }
         check_track(column, self.table_shape().1, size, "table column")?;
         self.table_mut()
             .columns

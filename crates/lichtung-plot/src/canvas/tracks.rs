@@ -1015,7 +1015,7 @@ fn owner_hard_minimum(
         ));
     }
     if let Some(super::PanelIntrinsics::Table(table)) = root.canvas_panels()[index].as_ref() {
-        return Ok(Some(table.minimum));
+        return Ok(Some(table.grid_minimum(Some(round))));
     }
     if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index].as_ref() {
         return Ok(Some(text.minimum));
@@ -2724,6 +2724,20 @@ fn measure_grid(
     crate::layout::fit::reserve(&mut row_insets, rows, "Canvas row gutters")?;
     column_insets.resize(columns, [0_i64; 2]);
     row_insets.resize(rows, [0_i64; 2]);
+    // Row headings and endpoint labels share the plot's exterior gutters.
+    for (index, panel) in root.canvas_panels()[..count].iter().enumerate() {
+        if let Some(super::PanelIntrinsics::Table(table)) = panel {
+            if let Some(columns) = &table.alignment {
+                let span = placements
+                    .footprint(index)
+                    .expect("aligned table grid cell");
+                let end = span.column + span.column_span - 1;
+                column_insets[span.column][0] =
+                    column_insets[span.column][0].max(required(columns.overhang[0])?);
+                column_insets[end][1] = column_insets[end][1].max(required(columns.overhang[1])?);
+            }
+        }
+    }
     if content.is_some_and(|value| value.width.is_natural()) {
         // Natural selection uses the same external gutter columns as assigned
         // layout. Header/body requirements remain inner-track requirements.
@@ -2965,10 +2979,10 @@ fn measure_grid(
                     hard.0
                 },
             ))
-        } else if let Some(super::PanelIntrinsics::Table(text)) =
+        } else if let Some(super::PanelIntrinsics::Table(table)) =
             root.canvas_panels()[index].as_ref()
         {
-            Some((text.minimum, text.preferred_width))
+            Some((table.grid_minimum(round), table.preferred_width))
         } else if let Some(super::PanelIntrinsics::Text(text)) =
             root.canvas_panels()[index].as_ref()
         {
@@ -4119,6 +4133,12 @@ fn measure_grid(
             if let Some((left, right)) = aligned_x(index) {
                 rect.x0 = pixels(left);
                 rect.x1 = pixels(right);
+            }
+            if let Some(super::PanelIntrinsics::Table(table)) = &root.canvas_panels()[index] {
+                if let Some(columns) = &table.alignment {
+                    rect.x0 -= columns.overhang[0];
+                    rect.x1 += columns.overhang[1];
+                }
             }
             rect
         }));

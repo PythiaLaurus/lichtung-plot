@@ -1,5 +1,7 @@
 //! Operation-local native table content, shared by Plot roots and Canvas panels.
-//! No axes or scientific registry entries participate in the two Grid passes.
+//! An aligned table consumes a sibling projection without registering its own axes.
+
+mod alignment;
 
 mod borders;
 mod ink;
@@ -148,7 +150,7 @@ impl Entry {
         owner: CellOwner,
         cell: Option<&Cell>,
         mut text: Text,
-        (row, column): (usize, usize),
+        (row, column, aligned): (usize, usize, bool),
         styles: &Styles,
         theme: &ResolvedTheme,
         scope: &FitScope,
@@ -204,7 +206,9 @@ impl Entry {
             .into_iter()
             .flatten()
             .find_map(CellStyle::get_alignment)
-            .unwrap_or(if numeric {
+            .unwrap_or(if aligned && c.is_some() {
+                TextAlignment::Center
+            } else if numeric {
                 TextAlignment::End
             } else {
                 TextAlignment::Start
@@ -265,6 +269,7 @@ pub(crate) struct TableSource {
     panel: PanelPath,
     pub(crate) theme: ResolvedTheme,
     scope: FitScope,
+    binding: Option<alignment::Binding>,
     entries: Vec<Entry>,
     borders: Vec<borders::Segment>,
     numeric: numbers::Columns,
@@ -282,7 +287,7 @@ impl TableSource {
         panel: PanelPath,
         parent: Option<[Option<TextAlignment>; 2]>,
         operation: &crate::font::canonical::OperationContext,
-        canvas: Option<(crate::numeric::context::CanvasPanelOrigin, usize)>,
+        canvas: Option<(&super::placement::Placements, usize, usize)>,
     ) -> Result<Arc<Self>> {
         plot.validate_display_text()?;
         if !plot.coordinates_spec().is_cartesian()
@@ -305,22 +310,74 @@ impl TableSource {
         let top = !data.column_headers.anchors.is_empty();
         let left = !data.row_headers.anchors.is_empty();
         let columns = table_tracks(&data.columns, data.shape.1, usize::from(left))?;
-        let numeric = numbers::prepare(plot, data, operation, canvas)?;
+        let binding = data
+            .alignment
+            .as_ref()
+            .map(|request| alignment::Binding::resolve(request, canvas))
+            .transpose()?;
+        let numeric = numbers::prepare(
+            plot,
+            data,
+            operation,
+            canvas.map(|(placements, index, level)| (placements.owner_origin(index), level)),
+        )?;
         let explained = numeric.values().any(|p| p.set.explanation.is_some());
         let body_start = usize::from(top) + usize::from(explained);
         let rows = table_tracks(&data.rows, data.shape.0, body_start)?;
+        let scope = FitScope::new(owner, 0);
+        let mut entries = Self::entries(
+            data,
+            &numeric,
+            &scope,
+            &theme,
+            binding.as_ref(),
+            body_start,
+            |at, cell| CellOwner::capture(at, cell, &panel, data, plot.source_row_map(), operation),
+        )?;
+        let borders = borders::resolve(&mut entries)?;
+        let alignments =
+            RootAlignments::resolve(&theme, plot.prose_alignments(), parent.unwrap_or_default());
+        Ok(Arc::new(Self {
+            panel,
+            theme,
+            scope,
+            entries,
+            binding,
+            borders,
+            numeric,
+            columns,
+            rows,
+            prose: plot.prose().map(Option::<&Text>::cloned),
+            alignments,
+        }))
+    }
+
+    fn entries(
+        data: &crate::plots::table::TableData,
+        numeric: &numbers::Columns,
+        scope: &FitScope,
+        theme: &ResolvedTheme,
+        binding: Option<&alignment::Binding>,
+        body_start: usize,
+        owner: impl Fn(CellAt, Option<&Cell>) -> Result<CellOwner>,
+    ) -> Result<Vec<Entry>> {
         let mut labels = numeric
             .iter()
             .map(|(&col, p)| (col, numbers::Labels::new(p)))
             .collect::<std::collections::BTreeMap<_, _>>();
         let mut entries = Vec::new();
-        let scope = FitScope::new(owner, 0);
-        let dc = usize::from(left);
+        let dc = usize::from(!data.row_headers.anchors.is_empty());
         fit::reserve(&mut entries, data.anchor_count()?, "table anchors")?;
-        let ids = plot.source_row_map();
-        let capture = |at, cell, text, position| {
-            let owner = CellOwner::capture(at, cell, &panel, data, ids, operation)?;
-            Entry::capture(owner, cell, text, position, &data.styles, &theme, &scope)
+        let capture = |at, cell, text, (row, column)| {
+            Entry::capture(
+                owner(at, cell)?,
+                cell,
+                text,
+                (row, column, binding.is_some()),
+                &data.styles,
+                theme,
+                scope,
+            )
         };
         for (&(_, c), cell) in &data.column_headers.anchors {
             crate::operation::check()?;
@@ -354,14 +411,14 @@ impl TableSource {
                 (r + body_start, c + dc),
             )?);
         }
-        for (&c, presentation) in &numeric {
+        for (&c, presentation) in numeric {
             if let Some(text) = &presentation.set.explanation {
                 fit::reserve_growth(&mut entries, 1, "numeric column explanation")?;
                 entries.push(capture(
                     CellAt::Explanation(c),
                     None,
                     text.clone(),
-                    (usize::from(top), c + dc),
+                    (body_start - 1, c + dc),
                 )?);
             }
         }
@@ -369,21 +426,14 @@ impl TableSource {
         for (index, cell) in entries.iter_mut().enumerate() {
             cell.scope = scope.child(AddressRole::TableCell, index)?;
         }
-        let borders = borders::resolve(&mut entries)?;
-        let alignments =
-            RootAlignments::resolve(&theme, plot.prose_alignments(), parent.unwrap_or_default());
-        Ok(Arc::new(Self {
-            panel,
-            theme,
-            scope,
-            entries,
-            borders,
-            numeric,
-            columns,
-            rows,
-            prose: plot.prose().map(Option::<&Text>::cloned),
-            alignments,
-        }))
+        if let Some(binding) = binding {
+            binding.order(&mut entries, data.shape.1 + dc);
+        }
+        Ok(entries)
+    }
+
+    pub(super) fn supplier(&self) -> Option<usize> {
+        self.binding.as_ref().map(|b| b.supplier)
     }
 
     fn prose(&self) -> [Option<&Text>; 3] {
@@ -440,6 +490,7 @@ impl TableSource {
 }
 
 pub(crate) struct TableLayout {
+    pub(super) alignment: Option<alignment::Columns>,
     source: Arc<TableSource>,
     widths: Vec<(i64, i64)>,
     pub(crate) titles: RootTitleBlockIntrinsics,
@@ -490,7 +541,11 @@ fn edges(
 }
 
 impl TableLayout {
-    pub(crate) fn prepare(source: &Arc<TableSource>, text: &TextService) -> Result<Self> {
+    pub(crate) fn prepare(
+        source: &Arc<TableSource>,
+        text: &TextService,
+        supplier: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
+    ) -> Result<Self> {
         let request = TextRequestContext::new(&source.theme, text);
         let titles = RootTitleBlockPlan::intrinsic_widths(&request, source.prose(), None)?;
         let mut widths = Vec::new();
@@ -510,7 +565,14 @@ impl TableLayout {
             } else {
                 (0., 0., 0.)
             };
-            let width = |w| nearest_spatial_quanta(cell.padding.width_with_content(w)?);
+            let width = |w| {
+                if source.binding.is_some() && cell.owner.at.axes().1.is_some() {
+                    // Position-bound columns charge each side of the anchor separately.
+                    crate::layout::kernel::ceil_spatial_quanta(w)
+                } else {
+                    nearest_spatial_quanta(cell.padding.width_with_content(w)?)
+                }
+            };
             let pair = (width(hard)?, width(preferred.max(hard))?);
             widths.push(pair);
             horizontal.push(cell.horizontal(pair));
@@ -518,20 +580,42 @@ impl TableLayout {
                 cell.padding.height_with_content(height)?,
             )?));
         }
-        let hard_width = hard_size(&source.columns, &horizontal, &source.scope)?;
         let hard_height = hard_size(&source.rows, &vertical, &source.scope)?;
-        let columns = edges(&source.columns, &horizontal, None, &source.scope)
-            .map_err(PlanError::into_error)?;
         let (heading_min, heading_pref) = titles.widths();
+        let alignment = source
+            .binding
+            .as_ref()
+            .map(|binding| {
+                let plot = supplier.ok_or_else(|| {
+                    Error::Data(
+                        "table alignment requires a single horizontal scientific projection".into(),
+                    )
+                })?;
+                alignment::Columns::prepare(binding, plot, source, &widths)
+            })
+            .transpose()?;
+        let (hard_width, preferred_width) = if let Some(aligned) = &alignment {
+            let outside = aligned.overhang.iter().sum::<f64>();
+            (
+                (heading_min - outside).max(aligned.minimum).max(pixels(1)),
+                aligned.preferred.max(heading_pref - outside),
+            )
+        } else {
+            let hard = hard_size(&source.columns, &horizontal, &source.scope)?;
+            let columns = edges(&source.columns, &horizontal, None, &source.scope)
+                .map_err(PlanError::into_error)?;
+            (
+                hard.max(heading_min),
+                columns[source.columns.len()].max(heading_pref),
+            )
+        };
         let minimum = (
-            hard_width.max(heading_min),
+            hard_width,
             RootTitleBlockPlan::minimum_height(&request, source.prose(), hard_height)?,
         );
-        let preferred_width = columns[source.columns.len()]
-            .max(heading_pref)
-            .max(minimum.0);
         Ok(Self {
             source: source.clone(),
+            alignment,
             widths,
             titles,
             minimum,
@@ -539,31 +623,67 @@ impl TableLayout {
         })
     }
 
-    fn wrap(&self, width: f64, text: &TextService) -> std::result::Result<Wrapped, PlanError> {
+    pub(super) fn grid_minimum(&self, round: Option<&FeedbackRound>) -> (f64, f64) {
+        let mut minimum = self.minimum;
+        if let (Some(_), Some(round)) = (&self.alignment, round) {
+            minimum.1 = minimum.1.max(
+                round.insets(
+                    &self.source.scope.address,
+                    crate::layout::kernel::FeedbackKind::ContentHeight,
+                )[2],
+            );
+        }
+        minimum
+    }
+
+    fn wrap(
+        &self,
+        width: f64,
+        text: &TextService,
+        aligned: Option<alignment::Partition>,
+    ) -> std::result::Result<Wrapped, PlanError> {
         let source = &self.source;
         let request = TextRequestContext::new(&source.theme, text);
-        let children = crate::data::source::collect_source(
-            source
-                .entries
-                .iter()
-                .zip(&self.widths)
-                .map(|(cell, &pair)| Ok(cell.horizontal(pair))),
-        )?;
-        let x = edges(
-            &source.columns,
-            &children,
-            Some(nearest_spatial_quanta(width)?),
-            &source.scope,
-        )?;
+        let partition = if let Some(partition) = aligned {
+            partition
+        } else {
+            let children = crate::data::source::collect_source(
+                source
+                    .entries
+                    .iter()
+                    .zip(&self.widths)
+                    .map(|(cell, &pair)| Ok(cell.horizontal(pair))),
+            )?;
+            let x = edges(
+                &source.columns,
+                &children,
+                Some(nearest_spatial_quanta(width)?),
+                &source.scope,
+            )?;
+            alignment::Partition {
+                edges: x,
+                anchors: Vec::new(),
+            }
+        };
+        let x = &partition.edges;
         let plans = fit::collect(
             "table cell text",
             source.entries.iter().map(|cell| {
+                let width = if partition.anchors.is_empty() {
+                    let available = x[cell.column + cell.span[1]] - x[cell.column];
+                    crate::theme::composition::capacity(available, &cell.padding.horizontal())?
+                } else {
+                    partition
+                        .region(
+                            cell,
+                            PixelRect::new(x[cell.column], x[cell.column + cell.span[1]], 0., 0.),
+                            0.,
+                        )?
+                        .width()
+                };
                 let Some(value) = &cell.text else {
                     return Ok(None);
                 };
-                let available = x[cell.column + cell.span[1]] - x[cell.column];
-                let width =
-                    crate::theme::composition::capacity(available, &cell.padding.horizontal())?;
                 let plan = fit::measured(fit::single_authored(
                     &request,
                     value,
@@ -582,10 +702,18 @@ impl TableLayout {
                 nearest_spatial_quanta(cell.padding.height_with_content(height)?)
             },
         ))?;
-        Ok(Wrapped { x, plans, heights })
+        Ok(Wrapped {
+            partition,
+            plans,
+            heights,
+        })
     }
 
     pub(crate) fn height(&self, width: f64, text: &TextService) -> Result<f64> {
+        if self.alignment.is_some() {
+            // The measured supplier contributes the wrapped height via feedback.
+            return Ok(self.minimum.1);
+        }
         self.height_at_width(width, text)
             .map_err(PlanError::into_error)
     }
@@ -598,16 +726,26 @@ impl TableLayout {
         let source = &self.source;
         let request = TextRequestContext::new(&source.theme, text);
         let inner = request.root_inner_width(width)?;
-        let wrapped = self.wrap(inner, text)?;
+        let wrapped = self.wrap(inner, text, None)?;
         let y = wrapped.rows(source, None)?;
+        self.height_with_rows(&request, inner, y[source.rows.len()])
+    }
+
+    fn height_with_rows(
+        &self,
+        request: &TextRequestContext<'_, '_>,
+        inner: f64,
+        rows: f64,
+    ) -> std::result::Result<f64, PlanError> {
+        let source = &self.source;
         let prose = RootTitleBlockPlan::content_reserves(
-            &request,
+            request,
             source.prose(),
             inner,
             source.alignments,
             &source.scope,
         )?;
-        Ok(request.root_outer_height(&prose.height_with_body(y[source.rows.len()])?)?)
+        Ok(request.root_outer_height(&prose.height_with_body(rows)?)?)
     }
 
     pub(crate) fn measure(
@@ -616,13 +754,45 @@ impl TableLayout {
         root_height: f64,
         text: &TextService,
         round: &mut FeedbackRound,
-    ) -> std::result::Result<TablePlan, PlanError> {
+        projection: Option<&crate::layout::Projection>,
+    ) -> std::result::Result<Option<TablePlan>, PlanError> {
         let source = &self.source;
         let request = TextRequestContext::new(&source.theme, text);
         let inner = request.root_inner_width(outer.width())?;
         self.titles.check_width(inner, &source.scope)?;
-        let wrapped = self.wrap(inner, text)?;
+        let partition = self
+            .alignment
+            .as_ref()
+            .map(|a| {
+                a.project(
+                    projection.expect("resolved table projection"),
+                    outer,
+                    source,
+                )
+            })
+            .transpose()?;
+        let wrapped = self.wrap(inner, text, partition)?;
         let natural = wrapped.rows(source, None)?;
+        if self.alignment.is_some() {
+            let height = self.height_with_rows(&request, inner, natural[source.rows.len()])?;
+            let owner = &source.scope.address;
+            if let Some(id) = round.request_insets(
+                owner,
+                owner,
+                crate::layout::kernel::FeedbackKind::ContentHeight,
+                [inner, 0., height, 0.],
+            )? {
+                if height > outer.height() {
+                    round.miss(
+                        owner,
+                        fit::FitKind::TrackOrResidual,
+                        &[Some(id)],
+                        "projected table columns require their wrapped row heights",
+                    )?;
+                    return Ok(None);
+                }
+            }
+        }
         let frame = RootFramePlan::measure_in(
             outer,
             &request,
@@ -641,7 +811,7 @@ impl TableLayout {
         round.observe_box(body)?;
         let grid = ink::Grid {
             body,
-            x: &wrapped.x,
+            x: &wrapped.partition.edges,
             y: &y,
             height: root_height,
         };
@@ -655,7 +825,7 @@ impl TableLayout {
                 ink.push(fill);
             }
             let Some(plan) = plan else { continue };
-            let region = cell.padding.inset(rect)?;
+            let region = wrapped.partition.region(cell, rect, body.x0)?;
             let (placement, _) = placement::place_block(&plan, region, cell.alignment, None)?;
             let plan = placement::contain(plan, placement, region, &cell.scope)?;
             round.observe_box(region)?;
@@ -680,17 +850,17 @@ impl TableLayout {
             round.observe_placement(label.text.placement)?;
             round.observe_text(&label.text.plan)?;
         }
-        Ok(TablePlan {
+        Ok(Some(TablePlan {
             panel: source.panel.clone(),
             frame,
             labels,
             ink,
-        })
+        }))
     }
 }
 
 struct Wrapped {
-    x: Vec<f64>,
+    partition: alignment::Partition,
     plans: Vec<Option<ResolvedTextPlan>>,
     heights: Vec<i64>,
 }
