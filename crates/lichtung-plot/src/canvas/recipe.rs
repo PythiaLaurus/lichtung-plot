@@ -17,7 +17,7 @@ use crate::{
         codec::{array_items, choice, field, invalid, table, Codec},
         declaration::{BindingRequirement, Inputs},
         resolve::Resolver,
-        CanvasRecipeScope,
+        tracks, CanvasRecipeScope,
     },
     scales::RangeShare,
     Result,
@@ -263,6 +263,10 @@ const FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<usize>("rows"),
     grammar::mandatory::<usize>("columns"),
     grammar::optional::<crate::layout::RootRequest>("size"),
+    grammar::optional::<Vec<crate::layout::PositionComponent>>("x_cuts"),
+    grammar::optional::<Vec<crate::layout::PositionComponent>>("y_cuts"),
+    grammar::custom("row_tracks", false, tracks::list),
+    grammar::custom("column_tracks", false, tracks::list),
     grammar::optional::<Option<Theme>>("theme"),
     grammar::optional::<Option<Theme>>("default_theme"),
     grammar::optional::<crate::Text>("title"),
@@ -427,6 +431,30 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
+fn read_grid(fields: &dyn toml_edit::TableLike) -> Result<Canvas> {
+    let rows = field(fields, "rows", None)?;
+    let columns = field(fields, "columns", None)?;
+    let mut canvas = if fields.contains_key("x_cuts") || fields.contains_key("y_cuts") {
+        let x = field::<Vec<crate::layout::PositionComponent>>(fields, "x_cuts", Some(Vec::new()))?;
+        let y = field::<Vec<crate::layout::PositionComponent>>(fields, "y_cuts", Some(Vec::new()))?;
+        if columns != x.len() + 1 || rows != y.len() + 1 {
+            return Err(invalid(
+                "x_cuts and y_cuts must partition the declared columns and rows",
+            ));
+        }
+        Canvas::split(x, y)?
+    } else {
+        Canvas::grid(rows, columns)?
+    };
+    for (i, size) in tracks::read(fields, "row_tracks")? {
+        canvas = canvas.row_track(i, size)?;
+    }
+    for (i, size) in tracks::read(fields, "column_tracks")? {
+        canvas = canvas.column_track(i, size)?;
+    }
+    Ok(canvas)
+}
+
 impl Blueprint {
     pub(crate) fn read(
         item: &Item,
@@ -442,10 +470,7 @@ impl Blueprint {
             "layout" => true,
             _ => return Err(invalid("Canvas recipe requires full or layout scope")),
         };
-        let mut canvas = Canvas::grid(
-            field(fields, "rows", None)?,
-            field(fields, "columns", None)?,
-        )?;
+        let mut canvas = read_grid(fields).map_err(|e| e.with_prefix(path))?;
         canvas.theme = field::<Option<Theme>>(fields, "theme", Some(None))?.map(Arc::new);
         canvas.default_theme =
             field::<Option<Theme>>(fields, "default_theme", Some(None))?.map(Arc::new);
@@ -893,16 +918,6 @@ impl Canvas {
                 )));
             }
         }
-        if !self.x_cuts.is_empty() || !self.y_cuts.is_empty() {
-            return Err(invalid(format!(
-                "{path}: Canvas::split cut declarations are not supported in recipes"
-            )));
-        }
-        if self.has_track_declarations() {
-            return Err(invalid(format!(
-                "{path}: Canvas track size declarations are not supported in recipes"
-            )));
-        }
         Ok(())
     }
 
@@ -1101,6 +1116,13 @@ impl Canvas {
         let mut fields = InlineTable::new();
         fields.insert("rows", self.rows.encode());
         fields.insert("columns", self.columns.encode());
+        for (name, cuts) in [("x_cuts", &self.x_cuts), ("y_cuts", &self.y_cuts)] {
+            if !cuts.is_empty() {
+                fields.insert(name, cuts.encode());
+            }
+        }
+        tracks::capture(&mut fields, "row_tracks", &self.row_tracks)?;
+        tracks::capture(&mut fields, "column_tracks", &self.column_tracks)?;
         fields.insert("size", self.root_size.encode());
         if let Some(theme) = &self.theme {
             fields.insert("theme", theme.encode());

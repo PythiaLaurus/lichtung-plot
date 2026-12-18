@@ -2491,6 +2491,25 @@
             "column_headers": {
               "$ref": "#/$defs/Vec_CanvasHeader"
             },
+            "column_tracks": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "size": {
+                    "$ref": "#/$defs/TrackSize"
+                  }
+                },
+                "required": [
+                  "index",
+                  "size"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "columns": {
               "$ref": "#/$defs/usize"
             },
@@ -3016,6 +3035,25 @@
             "row_titles": {
               "$ref": "#/$defs/Vec_CanvasHeader"
             },
+            "row_tracks": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "size": {
+                    "$ref": "#/$defs/TrackSize"
+                  }
+                },
+                "required": [
+                  "index",
+                  "size"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "rows": {
               "$ref": "#/$defs/usize"
             },
@@ -3058,8 +3096,14 @@
             "title": {
               "$ref": "#/$defs/Text"
             },
+            "x_cuts": {
+              "$ref": "#/$defs/Vec_PositionComponent"
+            },
             "x_label": {
               "$ref": "#/$defs/Text"
+            },
+            "y_cuts": {
+              "$ref": "#/$defs/Vec_PositionComponent"
             },
             "y_label": {
               "$ref": "#/$defs/Text"
@@ -3086,6 +3130,25 @@
             },
             "category_labels": {
               "$ref": "#/$defs/CanvasCategoryLabels"
+            },
+            "column_tracks": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "size": {
+                    "$ref": "#/$defs/TrackSize"
+                  }
+                },
+                "required": [
+                  "index",
+                  "size"
+                ],
+                "type": "object"
+              },
+              "type": "array"
             },
             "columns": {
               "$ref": "#/$defs/usize"
@@ -3227,6 +3290,25 @@
               },
               "type": "array"
             },
+            "row_tracks": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "$ref": "#/$defs/usize"
+                  },
+                  "size": {
+                    "$ref": "#/$defs/TrackSize"
+                  }
+                },
+                "required": [
+                  "index",
+                  "size"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "rows": {
               "$ref": "#/$defs/usize"
             },
@@ -3238,6 +3320,12 @@
             },
             "theme": {
               "$ref": "#/$defs/Option_Theme"
+            },
+            "x_cuts": {
+              "$ref": "#/$defs/Vec_PositionComponent"
+            },
+            "y_cuts": {
+              "$ref": "#/$defs/Vec_PositionComponent"
             }
           },
           "required": [
@@ -53351,6 +53439,74 @@
       },
       "type": "object"
     },
+    "TrackSize": {
+      "oneOf": [
+        {
+          "const": "natural"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fixed_px": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "fixed_px"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "weight": {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "weight"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "max_px": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "min_px": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "min_px",
+            "max_px"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "opposite_index": {
+              "$ref": "#/$defs/usize"
+            },
+            "width_per_height": {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "opposite_index",
+            "width_per_height"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "TrailingZeros": {
       "enum": [
         "keep",
@@ -53440,6 +53596,12 @@
     "Vec_PlotTextAnnotation": {
       "items": {
         "$ref": "#/$defs/PlotTextAnnotation"
+      },
+      "type": "array"
+    },
+    "Vec_PositionComponent": {
+      "items": {
+        "$ref": "#/$defs/PositionComponent"
       },
       "type": "array"
     },

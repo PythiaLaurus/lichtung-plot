@@ -2298,6 +2298,17 @@ the receiving title. A requested title, including an empty style table
 resetting its appearance, requires a real title on the receiver. Neither
 operation creates a role or replaces receiving text or formula sources.
 
+Full and Layout preserve sparse `canvas.row_tracks` and `column_tracks`.
+Each entry has a unique zero-based `index` and a `size`: `"natural"`,
+`{fixed_px=80}`, `{weight=1.5}`, `{min_px=20,max_px=90}` or
+`{opposite_index=0,width_per_height=1.5}`. An omitted track retains the
+ordinary grid rule. The opposite index refers to the other grid dimension,
+not to a rendered rectangle. For a split grid, `x_cuts` and `y_cuts` are
+ordered position components (`fraction` plus CSS-pixel `offset`); a missing
+axis has no cuts. The resulting shape must match `rows` and `columns`.
+A cut axis cannot also have track declarations. Style preserves the
+recipient's grid, cuts and track policies.
+
 Canvas layout scope retains the grid, footprints, reservations and layout
 policies while removing the previous panel contents and their scientific
 requirements. A vacant slot is a fillable anchor with its full footprint,

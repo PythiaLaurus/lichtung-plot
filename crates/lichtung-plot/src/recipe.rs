@@ -26,6 +26,7 @@ pub(crate) mod style;
 mod template;
 pub(crate) mod text;
 pub(crate) mod theme;
+pub(crate) mod tracks;
 
 use std::path::{Path, PathBuf};
 

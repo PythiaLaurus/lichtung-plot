@@ -317,3 +317,33 @@ fn nested_layout_retrains_vacant_slots_on_the_new_axes() -> lichtung_plot::Resul
     assert!(((mid - area.top()) / area.height() - 0.5).abs() < 1e-6);
     Ok(())
 }
+
+#[test]
+fn layout_refill_recomputes_split_positions_instead_of_reusing_old_pixel_widths(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::{PositionComponent, RectRef, TrackSize};
+
+    let cut = PositionComponent::new(0.25, 18.)?;
+    let source = Canvas::split([cut], [])?
+        .size(730, 350)
+        .row_track(0, TrackSize::fixed(150.)?)?
+        .panel(0, 0, line())?
+        .name_panel(0, 0, "context")?
+        .panel(0, 1, line())?
+        .name_panel(0, 1, "zoom")?;
+    let panel = RectRef::panel("context");
+    let before = source.layout_report()?.rect(&panel)?;
+    let layout = source.get_recipe_with_scope(CanvasRecipeScope::Layout)?;
+    let RecipeFigure::Canvas(blank) = layout.build()? else {
+        panic!("expected Canvas template")
+    };
+    let page = blank
+        .size(1130, 400)
+        .panel_named("context", line())?
+        .panel_named("zoom", line())?;
+    let after = page.layout_report()?.rect(&panel)?;
+    assert_eq!(page.get_x_cuts(), &[cut]);
+    assert!((after.width() - before.width() - 100.).abs() < 1. / 1024.);
+    assert!((after.height() - 150.).abs() < 1. / 1024.);
+    Ok(())
+}

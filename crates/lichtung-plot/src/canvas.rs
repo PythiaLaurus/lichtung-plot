@@ -2900,10 +2900,6 @@ impl Canvas {
         Ok(self)
     }
 
-    pub(crate) const fn has_track_declarations(&self) -> bool {
-        !self.row_tracks.is_empty() || !self.column_tracks.is_empty()
-    }
-
     /// Read the declared sizing policy of one zero-based column track.
     #[must_use]
     pub fn get_column_track(&self, index: usize) -> Option<crate::layout::TrackSize> {
