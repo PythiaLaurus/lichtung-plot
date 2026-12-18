@@ -220,6 +220,60 @@ horizontal axis with a peer, first free that direction in the facet grid
 and the whole grid are not individual axes. Full recipes resolve the key
 again after binding new data.
 
+### Panel tags and collected axes
+
+`PanelTagSequence` describes automatic panel identifiers with the
+`lower_alpha`, `upper_alpha`, `decimal`, `lower_roman` and `upper_roman`
+factories. Prefix, suffix, one-based start, reading direction and nesting are
+stored as immutable Python values. `Canvas.auto_panel_tags(sequence)` attaches
+the local rule and `get_auto_panel_tags()` reads it back; `None` clears it.
+`Canvas.collect_axes(policy)` and `Canvas.collect_axis_titles(policy)` accept
+`"none"`, `"x"`, `"y"`, `"both"` or a `CollectAxes` member, with matching
+`get_collect_axes()` and `get_collect_axis_titles()` getters. The prepared
+`LayoutReport` exposes each selected tag through `LayoutNode.panel_tag` and
+actual connected omissions as `AxisCollection` values with `axis`, `kind`,
+`owner` and `members`. Full and Layout recipes retain the automatic sequence
+and collection policies; Style never replaces them.
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.layout import (
+    AxisCollectionKind,
+    CollectAxes,
+    LayoutRole,
+    PanelTagSequence,
+)
+
+def chart(y):
+    return lp.scatter(x=[0.0, 1.0, 2.0], y=y).y_label("Value")
+
+page = (
+    lp.Canvas.mosaic([["left", "right"]]).size(720, 320)
+    .panel("left", chart([2.0, 3.0, 4.0]))
+    .panel("right", chart([1.0, 4.0, 2.0]))
+    .range_group("y", ["left", "right"], mode="ticks")
+    .auto_panel_tags(PanelTagSequence.lower_alpha(prefix="(", suffix=")"))
+    .collect_axes("y")
+    .collect_axis_titles("y")
+)
+assert page.get_auto_panel_tags() == PanelTagSequence.lower_alpha(prefix="(", suffix=")")
+assert page.get_collect_axes() is CollectAxes.Y
+assert page.get_collect_axis_titles() is CollectAxes.Y
+report = page.layout_report()
+tags = []
+def collect(nodes):
+    for node in nodes:
+        if node.role is LayoutRole.PANEL_TAG and node.panel_tag is not None:
+            tags.append(node.panel_tag.source)
+        collect(node.children)
+collect(report.nodes)
+assert sorted(tags) == ["(a)", "(b)"]
+assert {(group.axis.kind, group.kind) for group in report.axis_collections} == {
+    ("y", AxisCollectionKind.TICKS),
+    ("y", AxisCollectionKind.TITLE),
+}
+```
+
 Use `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")` in
 Python, or `Canvas::align(AxisRef::X, ["upper", "lower"])?` in Rust, to align
 both edges of the direct sibling Plots' actual scientific plot areas on one

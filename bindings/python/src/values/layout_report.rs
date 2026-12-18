@@ -5,12 +5,16 @@ use super::data::{
     enum_member,
 };
 use super::elements::PyPath2D;
+use super::numeric::coords::PyAxisRef;
+use lichtung_plot::layout::PanelPath;
 use lichtung_plot::{
+    coordinates::AxisRef,
     elements::SignificancePlacement,
     layout::{
-        BoundaryRef, FreePanel, GridCellReport, GridCellState, InkExtent, LabelConflict,
-        LabelHideReason, LabelRepelReport, LayoutNode, LayoutRect, LayoutReport, LayoutRole,
-        PaintBatch, PaintBatchRef, PaintRole, Rect, RectRef, SignificanceComparison,
+        AxisCollection, AxisCollectionKind, BoundaryRef, FreePanel, GridCellReport, GridCellState,
+        InkExtent, LabelConflict, LabelHideReason, LabelRepelReport, LayoutNode, LayoutRect,
+        LayoutReport, LayoutRole, PaintBatch, PaintBatchRef, PaintRole, Rect, RectRef,
+        SignificanceComparison,
     },
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
@@ -177,6 +181,34 @@ reference!(PyPaintBatchRef, "PaintBatchRef", PaintBatchRef);
 reference!(PyBoundaryRef, "BoundaryRef", BoundaryRef);
 record!(PyInkExtent, "InkExtent", InkExtent);
 record!(PyLayoutNode, "LayoutNode", LayoutNode);
+
+#[pyclass(
+    frozen,
+    eq,
+    name = "AxisCollection",
+    module = "lichtung_plot.layout",
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyAxisCollection {
+    axis: AxisRef,
+    kind: AxisCollectionKind,
+    owner: PyPanelPath,
+    members: Vec<PanelPath>,
+}
+
+impl PyAxisCollection {
+    fn from_native(native: &AxisCollection) -> Self {
+        Self {
+            axis: native.axis().clone(),
+            kind: native.kind(),
+            owner: PyPanelPath {
+                native: native.owner().clone(),
+            },
+            members: native.members().to_vec(),
+        }
+    }
+}
 record!(
     PySignificanceComparison,
     "SignificanceComparison",
@@ -393,6 +425,10 @@ impl PyLayoutNode {
             .map(|native| PyRectRef { native })
     }
     #[getter]
+    fn panel_tag(&self) -> Option<super::PyText> {
+        self.native.panel_tag().map(super::PyText::from)
+    }
+    #[getter]
     fn significance<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
             py,
@@ -423,6 +459,39 @@ impl PyLayoutNode {
                 .iter()
                 .cloned()
                 .map(|native| Self { native }),
+        )
+    }
+}
+
+#[pymethods]
+impl PyAxisCollection {
+    #[getter]
+    fn axis(&self) -> PyAxisRef {
+        PyAxisRef {
+            native: self.axis.clone(),
+        }
+    }
+
+    #[getter]
+    fn kind(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        super::layout_values::axis_collection_kind_member(py, self.kind)
+    }
+
+    #[getter]
+    fn owner(&self) -> PyPanelPath {
+        PyPanelPath {
+            native: self.owner.native.clone(),
+        }
+    }
+
+    #[getter]
+    fn members<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.members
+                .iter()
+                .cloned()
+                .map(|native| PyPanelPath { native }),
         )
     }
 }
@@ -615,6 +684,16 @@ impl PyLayoutReport {
         )
     }
     #[getter]
+    fn axis_collections<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .axis_collections()
+                .iter()
+                .map(PyAxisCollection::from_native),
+        )
+    }
+    #[getter]
     fn grid_cells<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
             py,
@@ -771,6 +850,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRectRef>()?;
     module.add_class::<PyInkExtent>()?;
     module.add_class::<PyLayoutNode>()?;
+    module.add_class::<PyAxisCollection>()?;
     module.add_class::<PySignificanceComparison>()?;
     module.add_class::<PyLabelConflict>()?;
     module.add_class::<PyLabelRepelReport>()?;

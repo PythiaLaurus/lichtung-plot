@@ -347,3 +347,106 @@ fn layout_refill_recomputes_split_positions_instead_of_reusing_old_pixel_widths(
     assert!((after.height() - 150.).abs() < 1. / 1024.);
     Ok(())
 }
+
+#[test]
+fn canvas_collection_policies_survive_full_and_layout_recipes() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        layout::{CollectAxes, PanelTagSequence, TagNesting},
+        recipe::Bindings,
+    };
+    let chart = || line().y_label("Value");
+    let sequence = PanelTagSequence::lower_alpha()
+        .prefix("(")
+        .suffix(")")
+        .nested(TagNesting::Restart);
+    let source = Canvas::grid(1, 2)?
+        .size(760, 320)
+        .panel(0, 0, chart())?
+        .name_panel(0, 0, "left")?
+        .panel(0, 1, chart())?
+        .name_panel(0, 1, "right")?
+        .auto_panel_tags(sequence.clone())
+        .collect_axes(CollectAxes::Y)?
+        .collect_axis_titles(CollectAxes::Both)?
+        .range_group(AxisRef::Y, ["left", "right"])?;
+    let directory = tempfile::tempdir()?;
+    let full_path = directory.path().join("full.toml");
+    source.recipe(&full_path)?;
+    let text = std::fs::read_to_string(&full_path)?;
+    assert!(text.contains("auto_panel_tags"), "{text}");
+    assert!(text.contains("collect_axes = \"y\""), "{text}");
+    assert!(text.contains("collect_axis_titles = \"both\""), "{text}");
+    let inputs = Bindings::new()
+        .bind("left_x", NumericValues::new("day", [0., 1., 2.]))?
+        .bind("left_y", NumericValues::new("value", [3., 4., 2.]))?
+        .bind("right_x", NumericValues::new("day", [0., 1., 2.]))?
+        .bind("right_y", NumericValues::new("value", [3., 4., 2.]))?;
+    let RecipeFigure::Canvas(rebuilt) = Recipe::read(&full_path)?.build_with(&inputs)? else {
+        panic!("full Canvas")
+    };
+    assert_eq!(rebuilt.get_auto_panel_tags(), Some(&sequence));
+    assert_eq!(rebuilt.get_collect_axes(), CollectAxes::Y);
+    assert_eq!(rebuilt.get_collect_axis_titles(), CollectAxes::Both);
+    assert_eq!(rebuilt.layout_report()?.axis_collections().len(), 2);
+
+    let layout = source.get_recipe_with_scope(CanvasRecipeScope::Layout)?;
+    let RecipeFigure::Canvas(empty) = layout.build()? else {
+        panic!("layout Canvas")
+    };
+    assert!(empty.slots().iter().all(|slot| !slot.is_filled()));
+    assert_eq!(empty.get_auto_panel_tags(), Some(&sequence));
+    assert_eq!(empty.get_collect_axes(), CollectAxes::Y);
+    assert_eq!(empty.get_collect_axis_titles(), CollectAxes::Both);
+    let filled = empty
+        .panel_named("left", chart())?
+        .panel_named("right", chart())?;
+    assert_eq!(filled.layout_report()?.axis_collections().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn canvas_style_does_not_replace_panel_tags_or_collection_policies() -> lichtung_plot::Result<()> {
+    use lichtung_plot::layout::{CollectAxes, PanelTagSequence};
+    let chart = || line().y_label("Value");
+    let source = Canvas::grid(1, 2)?
+        .size(760, 320)
+        .panel(0, 0, chart())?
+        .name_panel(0, 0, "left")?
+        .panel(0, 1, chart())?
+        .name_panel(0, 1, "right")?
+        .auto_panel_tags(PanelTagSequence::lower_alpha().prefix("(").suffix(")"))
+        .collect_axes(CollectAxes::Y)?
+        .collect_axis_titles(CollectAxes::Both)?;
+    let receiver = Canvas::grid(1, 2)?
+        .size(760, 320)
+        .panel(0, 0, chart())?
+        .name_panel(0, 0, "left")?
+        .panel(0, 1, chart())?
+        .name_panel(0, 1, "right")?
+        .auto_panel_tags(PanelTagSequence::decimal())
+        .collect_axes(CollectAxes::X)?
+        .collect_axis_titles(CollectAxes::None)?;
+    let directory = tempfile::tempdir()?;
+    for (name, style) in [
+        (
+            "captured",
+            source.get_recipe_with_scope(CanvasRecipeScope::Style)?,
+        ),
+        ("projected", source.get_recipe()?.style()?),
+    ] {
+        let path = directory.path().join(format!("{name}.toml"));
+        style.write(&path)?;
+        let text = std::fs::read_to_string(&path)?;
+        for field in ["auto_panel_tags", "collect_axes", "collect_axis_titles"] {
+            assert!(!text.contains(field), "{name}: {field} in {text}");
+        }
+        let applied = receiver.clone().apply_style(&style)?;
+        assert_eq!(
+            applied.get_auto_panel_tags(),
+            receiver.get_auto_panel_tags()
+        );
+        assert_eq!(applied.get_collect_axes(), CollectAxes::X);
+        assert_eq!(applied.get_collect_axis_titles(), CollectAxes::None);
+    }
+    Ok(())
+}

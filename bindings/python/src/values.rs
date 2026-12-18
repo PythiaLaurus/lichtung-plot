@@ -11,6 +11,7 @@ mod guides;
 mod histogram;
 mod labels;
 pub(crate) mod layout_report;
+pub(crate) mod layout_values;
 pub(crate) mod numeric;
 pub(crate) mod object_model;
 pub(crate) mod placement;
@@ -32,6 +33,7 @@ pub(crate) use guides::{
 };
 pub(crate) use histogram::{PyHistogramGeometry, PyRaincloudGeometry};
 pub(crate) use labels::PyLabels;
+pub(crate) use layout_values::PyPanelTagSequence;
 pub(crate) use policy::{
     PyCategoricalColorMap, PyCategoricalColorScale, PyColorDomain, PyContinuousColorScale,
     PyInteractionStyle, PySignificanceMarkStyle,
@@ -133,6 +135,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<component::PyPlotComponent>()?;
     object_model::register(m)?;
     layout_report::register(m)?;
+    layout_values::register(m)?;
     composition::register(m)?;
     placement::register(m)?;
     significance::register(m)?;

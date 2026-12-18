@@ -178,6 +178,57 @@ Python `mode="ticks"`（Rust `range_group_with(AxisRef::X, RangeShare::Ticks, pa
 先在分面网格中放开横向范围（`facet_scales("free_x")` 或 `FacetScales::FreeX`）。
 空交叉和整组都不能代替单板的轴。Full 配方换绑后按原键重新定位。
 
+### 自动板标签与重复轴收集
+
+`PanelTagSequence` 用 `lower_alpha`、`upper_alpha`、`decimal`、`lower_roman`
+与 `upper_roman` 工厂描述自动板标识；前缀、后缀、一基起始值、阅读方向及嵌套策略均为不可变
+Python 值。`Canvas.auto_panel_tags(sequence)` 设置本级规则，`get_auto_panel_tags()`
+读取它，传入 `None` 可清除。`Canvas.collect_axes(policy)` 与 `Canvas.collect_axis_titles(policy)`
+接受 `"none"`、`"x"`、`"y"`、`"both"` 或 `CollectAxes` 成员，并分别由
+`get_collect_axes()` 与 `get_collect_axis_titles()` 读回。准备后的 `LayoutReport`
+通过 `LayoutNode.panel_tag` 暴露实际标签，并以 `axis`、`kind`、`owner`、`members`
+组成的真实 `AxisCollection` 报告实际连接的省略组。完整与 Layout 配方保留自动序列和收集策略；
+Style 不替换它们。
+
+```python
+import lichtung_plot as lp
+from lichtung_plot.layout import (
+    AxisCollectionKind,
+    CollectAxes,
+    LayoutRole,
+    PanelTagSequence,
+)
+
+def chart(y):
+    return lp.scatter(x=[0.0, 1.0, 2.0], y=y).y_label("Value")
+
+page = (
+    lp.Canvas.mosaic([["left", "right"]]).size(720, 320)
+    .panel("left", chart([2.0, 3.0, 4.0]))
+    .panel("right", chart([1.0, 4.0, 2.0]))
+    .range_group("y", ["left", "right"], mode="ticks")
+    .auto_panel_tags(PanelTagSequence.lower_alpha(prefix="(", suffix=")"))
+    .collect_axes("y")
+    .collect_axis_titles("y")
+)
+assert page.get_auto_panel_tags() == PanelTagSequence.lower_alpha(prefix="(", suffix=")")
+assert page.get_collect_axes() is CollectAxes.Y
+assert page.get_collect_axis_titles() is CollectAxes.Y
+report = page.layout_report()
+tags = []
+def collect(nodes):
+    for node in nodes:
+        if node.role is LayoutRole.PANEL_TAG and node.panel_tag is not None:
+            tags.append(node.panel_tag.source)
+        collect(node.children)
+collect(report.nodes)
+assert sorted(tags) == ["(a)", "(b)"]
+assert {(group.axis.kind, group.kind) for group in report.axis_collections} == {
+    ("y", AxisCollectionKind.TICKS),
+    ("y", AxisCollectionKind.TITLE),
+}
+```
+
 Python 用 `Canvas.align("x", ["upper", "lower"], box="plot_area", edges="both")`，
 Rust 用 `Canvas::align(AxisRef::X, ["upper", "lower"])?`，对齐同一 Canvas 层级上直接
 兄弟 Plot 实际科学绘图区的两端。Python 的 `edges` 还接受 `"start"`、`"end"`、`"center"`、

@@ -11,7 +11,9 @@ use crate::{
         },
         DeclaredContent,
     },
-    layout::{PanelStep, PanelTagKind, PanelTagSequence, ReadingDirection, TagNesting},
+    layout::{
+        CollectAxes, PanelStep, PanelTagKind, PanelTagSequence, ReadingDirection, TagNesting,
+    },
     recipe::{
         capture::Capture,
         codec::{array_items, choice, field, invalid, table, Codec, Encode, TryEncode, Writer},
@@ -44,6 +46,7 @@ pub(super) fn unsupported_axis(path: &str) -> crate::Error {
 }
 
 choice!(CanvasCategoryLabels {EveryPlot=>"every_plot",FirstColumnPerRow=>"first_column_per_row"});
+choice!(CollectAxes {None=>"none", X=>"x", Y=>"y", Both=>"both"});
 choice!(CanvasLegendPolicy {PerPlot=>"per_plot",Shared=>"shared",Hidden=>"hidden"});
 
 choice!(PanelTagKind {LowerAlpha=>"lower_alpha", UpperAlpha=>"upper_alpha", Decimal=>"decimal", LowerRoman=>"lower_roman", UpperRoman=>"upper_roman"});
@@ -290,6 +293,8 @@ const FIELDS: &[grammar::Field] = &[
     ),
     grammar::optional::<CanvasCategoryLabels>("category_labels"),
     grammar::optional::<PanelTagSequence>("auto_panel_tags"),
+    grammar::optional::<CollectAxes>("collect_axes"),
+    grammar::optional::<CollectAxes>("collect_axis_titles"),
     grammar::optional::<Option<crate::text::TextAlignment>>("panel_title_alignment"),
     grammar::optional::<Option<crate::text::TextAlignment>>("panel_subtitle_alignment"),
     grammar::custom("guide_text_layouts", false, guide_layouts_schema),
@@ -646,6 +651,8 @@ fn read_configuration(
         .get("auto_panel_tags")
         .map(|item| PanelTagSequence::decode(item, None).map(Arc::new))
         .transpose()?;
+    canvas.collect_axes = field(fields, "collect_axes", Some(CollectAxes::None))?;
+    canvas.collect_axis_titles = field(fields, "collect_axis_titles", Some(CollectAxes::None))?;
     canvas.category_labels = field(
         fields,
         "category_labels",
@@ -1112,6 +1119,27 @@ impl Canvas {
         Ok(groups)
     }
 
+    fn capture_display_policies(&self, fields: &mut InlineTable) {
+        fields.insert("legend_policy", self.legend_policy.encode());
+        fields.insert("legend_composition", self.legend_composition.encode());
+        fields.insert("category_labels", self.category_labels.encode());
+        if let Some(rule) = self.get_auto_panel_tags() {
+            fields.insert("auto_panel_tags", rule.encode());
+        }
+        if self.collect_axes != CollectAxes::None {
+            fields.insert("collect_axes", self.collect_axes.encode());
+        }
+        if self.collect_axis_titles != CollectAxes::None {
+            fields.insert("collect_axis_titles", self.collect_axis_titles.encode());
+        }
+        if let Some(value) = self.panel_title_alignment {
+            fields.insert("panel_title_alignment", value.encode());
+        }
+        if let Some(value) = self.panel_subtitle_alignment {
+            fields.insert("panel_subtitle_alignment", value.encode());
+        }
+    }
+
     fn capture_recipe_configuration(
         &self,
         mut writer: Writer<'_>,
@@ -1144,18 +1172,7 @@ impl Canvas {
                 fields.insert(name, theme.encode_field(writer.as_deref_mut(), &key)?);
             }
         }
-        fields.insert("legend_policy", self.legend_policy.encode());
-        fields.insert("legend_composition", self.legend_composition.encode());
-        fields.insert("category_labels", self.category_labels.encode());
-        if let Some(rule) = self.get_auto_panel_tags() {
-            fields.insert("auto_panel_tags", rule.encode());
-        }
-        if let Some(value) = self.panel_title_alignment {
-            fields.insert("panel_title_alignment", value.encode());
-        }
-        if let Some(value) = self.panel_subtitle_alignment {
-            fields.insert("panel_subtitle_alignment", value.encode());
-        }
+        self.capture_display_policies(&mut fields);
         let mut guides = InlineTable::new();
         for (role, layout) in ["title", "entry", "number"]
             .into_iter()

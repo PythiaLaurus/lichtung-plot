@@ -2569,6 +2569,63 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| Ok(canvas.category_labels(policy)))
     }
 
+    fn auto_panel_tags(slf: &Bound<'_, Self>, sequence: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let sequence = match sequence {
+            None => None,
+            Some(value) if value.is_none() => None,
+            Some(value) => Some(
+                value
+                    .extract::<PyRef<'_, values::PyPanelTagSequence>>()
+                    .map_err(|_| {
+                        PyTypeError::new_err("auto_panel_tags() expects a PanelTagSequence or None")
+                    })?
+                    .native
+                    .clone(),
+            ),
+        };
+        Self::update(slf, |canvas| Ok(canvas.auto_panel_tags(sequence)))
+    }
+
+    fn get_auto_panel_tags(&self) -> PyResult<Option<values::PyPanelTagSequence>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(native
+            .get_auto_panel_tags()
+            .cloned()
+            .map(|native| values::PyPanelTagSequence { native }))
+    }
+
+    fn collect_axes(slf: &Bound<'_, Self>, axes: &Bound<'_, PyAny>) -> PyResult<()> {
+        let expected = native_snapshot(slf.try_borrow()?.native.as_ref())?;
+        let axes = values::layout_values::parse_collect_axes(axes)?;
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .collect_axes(axes)
+            .map_err(crate::native_error)?;
+        Self::commit_declarations(slf, &expected, candidate, Changes::default())
+    }
+
+    fn get_collect_axes(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        values::layout_values::collect_axes_member(py, native.get_collect_axes())
+    }
+
+    fn collect_axis_titles(slf: &Bound<'_, Self>, axes: &Bound<'_, PyAny>) -> PyResult<()> {
+        let expected = native_snapshot(slf.try_borrow()?.native.as_ref())?;
+        let axes = values::layout_values::parse_collect_axes(axes)?;
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .collect_axis_titles(axes)
+            .map_err(crate::native_error)?;
+        Self::commit_declarations(slf, &expected, candidate, Changes::default())
+    }
+
+    fn get_collect_axis_titles(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        values::layout_values::collect_axes_member(py, native.get_collect_axis_titles())
+    }
+
     #[pyo3(signature = (axis, panels, *, r#box="plot_area", edges="both"))]
     fn align(
         slf: &Bound<'_, Self>,

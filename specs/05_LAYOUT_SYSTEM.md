@@ -3708,7 +3708,10 @@ axes or borrowed rulers. Collected text retains its own hidden metrics.
 `LayoutReport::axis_collections()` records actual connected groups only, with
 `AxisCollectionKind::{Ticks,Title}`, axis, surviving owner and member paths.
 The JSON `axis_collections` array is absent when none were collected. Frozen
-output retains the accepted display and groups.
+output retains the accepted display and groups. Full and Layout Canvas recipes
+preserve `canvas.collect_axes` and `canvas.collect_axis_titles` using
+`"none"`, `"x"`, `"y"` or `"both"`; Style capture, projection and application
+omit both fields and preserve the receiver's policies.
 
 ##### Canvas align
 

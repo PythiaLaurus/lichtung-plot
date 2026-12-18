@@ -2336,8 +2336,8 @@ placements still apply.
 ### Canvas Recipes
 
 Complete Canvas declarations retain actual named anchors, footprints, independent
-theme slots, prose, guide policies, range groups and ordered reservation
-placements. Plot declarations, text panels, local image paths and typed asset,
+theme slots, prose, guide policies, automatic panel-tag rules, independent
+axis-collection policies, range groups and ordered reservation placements. Plot declarations, text panels, local image paths and typed asset,
 native-configuration or frozen-output requirements remain distinct. A supplied
 native configuration must be portable; it cannot introduce application callbacks
 through a content binding. Bindings shared by explicit declarations remain
@@ -2385,7 +2385,9 @@ Drop a whole group that depends on a removed facet key, and omit scientific
 scale groups. Range groups coordinate only actual filled scientific peers.
 A complete declaration can retain a partially filled template through
 explicit vacant slots; missing content in an ordinary full panel remains
-an error. No measured layout is serialized.
+an error. Both Full and Layout retain `auto_panel_tags`, `collect_axes` and
+`collect_axis_titles`; Style does not capture, project or replace them. No
+measured layout is serialized.
 
 ### Style Scope
 

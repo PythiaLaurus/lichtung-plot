@@ -2498,6 +2498,12 @@
             "category_labels": {
               "$ref": "#/$defs/CanvasCategoryLabels"
             },
+            "collect_axes": {
+              "$ref": "#/$defs/CollectAxes"
+            },
+            "collect_axis_titles": {
+              "$ref": "#/$defs/CollectAxes"
+            },
             "column_headers": {
               "$ref": "#/$defs/Vec_CanvasHeader"
             },
@@ -3140,6 +3146,12 @@
             },
             "category_labels": {
               "$ref": "#/$defs/CanvasCategoryLabels"
+            },
+            "collect_axes": {
+              "$ref": "#/$defs/CollectAxes"
+            },
+            "collect_axis_titles": {
+              "$ref": "#/$defs/CollectAxes"
             },
             "column_tracks": {
               "items": {
@@ -4197,6 +4209,14 @@
       },
       "required": [],
       "type": "object"
+    },
+    "CollectAxes": {
+      "enum": [
+        "none",
+        "x",
+        "y",
+        "both"
+      ]
     },
     "CollectionReference": {
       "anyOf": [

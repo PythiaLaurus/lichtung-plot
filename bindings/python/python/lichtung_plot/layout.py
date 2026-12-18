@@ -26,6 +26,8 @@ from ._native import (
     LabelConflict,
     LabelRepelReport,
     LayoutNode,
+    AxisCollection,
+    PanelTagSequence,
     SignificanceComparison,
     GridCellReport,
     PaintBatchRef,
@@ -113,6 +115,24 @@ class LabelHideReason(_Enum):
     OVERLAP_LIMIT = "overlap_limit"
     UNRESOLVED_CONFLICT = "unresolved_conflict"
 
+class ReadingDirection(_Enum):
+    LEFT_TO_RIGHT = "left_to_right"
+    RIGHT_TO_LEFT = "right_to_left"
+
+class TagNesting(_Enum):
+    FLATTEN = "flatten"
+    RESTART = "restart"
+
+class CollectAxes(_Enum):
+    NONE = "none"
+    X = "x"
+    Y = "y"
+    BOTH = "both"
+
+class AxisCollectionKind(_Enum):
+    TICKS = "ticks"
+    TITLE = "title"
+
 class AlignmentGroup(_NamedTuple):
     """Immutable declared Canvas alignment group."""
 
@@ -185,6 +205,8 @@ __all__ = [
     "LabelHideReason",
     "LabelRepelReport",
     "LayoutNode",
+    "AxisCollection",
+    "PanelTagSequence",
     "SignificanceComparison",
     "GridCellReport",
     "PaintBatchRef",
@@ -193,6 +215,10 @@ __all__ = [
     "LayoutReport",
     "LayoutRole",
     "GridCellState",
+    "ReadingDirection",
+    "TagNesting",
+    "CollectAxes",
+    "AxisCollectionKind",
     "PaintRole",
     "FacetCell",
     "FacetLayout",

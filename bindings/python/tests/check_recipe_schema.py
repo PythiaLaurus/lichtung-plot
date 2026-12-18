@@ -373,6 +373,46 @@ row=0
 column=0
 text={title="Title",body="Body"}
 ''', False, False, False),
+        ("canvas-collection-full", '''
+[canvas]
+rows=1
+columns=1
+auto_panel_tags={kind="lower_alpha",prefix="(",suffix=")",start=2,direction="right_to_left",nested="restart"}
+collect_axes="x"
+collect_axis_titles="both"
+[[canvas.panels]]
+row=0
+column=0
+vacant=true
+''', True, True, True),
+        ("canvas-collection-layout", '''
+[canvas]
+scope="layout"
+rows=1
+columns=1
+collect_axes="y"
+collect_axis_titles="x"
+[[canvas.panels]]
+row=0
+column=0
+name="overview"
+''', True, True, True),
+        ("canvas-collection-invalid-policy", '''
+[canvas]
+rows=1
+columns=1
+collect_axes="diagonal"
+[[canvas.panels]]
+row=0
+column=0
+vacant=true
+''', False, False, False),
+        ("style-canvas-collection-policy", '''
+[canvas]
+scope="style"
+theme={preset="chi"}
+collect_axes="x"
+''', False, False, False),
         ("full-vacant", '''
 [canvas]
 rows=1

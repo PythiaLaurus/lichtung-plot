@@ -30,7 +30,7 @@ from lichtung_plot.text import (
     FormulaBox, LabelRepel, LocalLatex, MathBreaks, MathDirection, TextBounds, TextCoordinate, TextFrame, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
-from lichtung_plot.layout import FacetBinding, FacetCell, FacetKey, FacetLayout, FacetMargin, PanelSelection, TextPanel
+from lichtung_plot.layout import AxisCollection, AxisCollectionKind, CollectAxes, FacetBinding, FacetCell, FacetKey, FacetLayout, FacetMargin, PanelSelection, PanelTagSequence, ReadingDirection, TagNesting, TextPanel
 from lichtung_plot.layout import AlignmentGroup, FreePanel, Insets, LabelConflict, LabelHideReason, LabelRepelReport, LayoutNode, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, SignificanceComparison, TrackSize
 from lichtung_plot.theme import TextFrameTheme
 
@@ -1275,3 +1275,47 @@ def faceted_contract(line: Line, scatter: Scatter) -> None:
     facet_line.facet_shrink(1)  # type: ignore[arg-type]
     facet_line.facet_axes("bad")  # type: ignore[arg-type]
     PanelSelection()  # type: ignore[call-arg]
+
+
+def layout_policy_contract() -> None:
+    sequence = PanelTagSequence.lower_alpha(
+        prefix="(", suffix=")", start=2,
+        direction=ReadingDirection.RIGHT_TO_LEFT,
+        nested=TagNesting.RESTART,
+    )
+    assert_type(sequence, PanelTagSequence)
+    assert_type(PanelTagSequence.upper_alpha(), PanelTagSequence)
+    assert_type(PanelTagSequence.decimal(), PanelTagSequence)
+    assert_type(PanelTagSequence.lower_roman(), PanelTagSequence)
+    assert_type(PanelTagSequence.upper_roman(), PanelTagSequence)
+    assert_type(sequence.kind, Literal["lower_alpha", "upper_alpha", "decimal", "lower_roman", "upper_roman"])
+    assert_type(sequence.start, int)
+    assert_type(sequence.prefix, str)
+    assert_type(sequence.suffix, str)
+    assert_type(sequence.direction, ReadingDirection)
+    assert_type(sequence.nested, TagNesting)
+    PanelTagSequence.lower_alpha(direction="bad")  # type: ignore[arg-type]
+    PanelTagSequence.lower_alpha(nested="bad")  # type: ignore[arg-type]
+
+    page = Canvas.grid(1, 2).size(600, 300)
+    assert_type(page.auto_panel_tags(sequence), Canvas)
+    assert_type(page.auto_panel_tags(None), Canvas)
+    assert_type(page.get_auto_panel_tags(), PanelTagSequence | None)
+    assert_type(page.collect_axes("y"), Canvas)
+    assert_type(page.collect_axes(CollectAxes.BOTH), Canvas)
+    assert_type(page.get_collect_axes(), CollectAxes)
+    assert_type(page.collect_axis_titles("x"), Canvas)
+    assert_type(page.collect_axis_titles(CollectAxes.BOTH), Canvas)
+    assert_type(page.get_collect_axis_titles(), CollectAxes)
+    page.auto_panel_tags("bad")  # type: ignore[arg-type]
+    page.collect_axes("diagonal")  # type: ignore[arg-type]
+    page.collect_axis_titles(2)  # type: ignore[arg-type]
+
+    report = page.layout_report()
+    assert_type(report.nodes[0].panel_tag, Text | None)
+    assert_type(report.axis_collections, tuple[AxisCollection, ...])
+    collection = report.axis_collections[0]
+    assert_type(collection.axis, AxisRef)
+    assert_type(collection.kind, AxisCollectionKind)
+    assert_type(collection.owner, PanelPath)
+    assert_type(collection.members, tuple[PanelPath, ...])

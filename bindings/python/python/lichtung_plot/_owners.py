@@ -54,7 +54,7 @@ from .guides import (
     LegendRef,
     LegendSymbol,
 )
-from .layout import AlignmentGroup, BoundaryRef, FacetCell, FacetKey, FacetLayout, FacetVars, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PlotComponent, PositionComponent, TextPanel, TrackSize
+from .layout import AlignmentGroup, BoundaryRef, CollectAxes, FacetCell, FacetKey, FacetLayout, FacetVars, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSelection, PanelSlot, PanelTagSequence, PlotComponent, PositionComponent, TextPanel, TrackSize
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import (
@@ -4934,6 +4934,35 @@ class Canvas(_Elements):
     ) -> Canvas:
         self._owner.category_labels(policy)
         return self
+
+    def auto_panel_tags(self, sequence: PanelTagSequence | None) -> Canvas:
+        """Number occupied plot leaves, or clear automatic identifiers with None."""
+        self._owner.auto_panel_tags(sequence)
+        return self
+
+    def get_auto_panel_tags(self) -> PanelTagSequence | None:
+        """Read this Canvas's local automatic panel-tag sequence."""
+        return self._owner.get_auto_panel_tags()
+
+    def collect_axes(self, axes: CollectAxes | Literal["none", "x", "y", "both"]) -> Canvas:
+        """Collect repeated primary ticks on adjacent shared axes."""
+        self._owner.collect_axes(axes)
+        return self
+
+    def get_collect_axes(self) -> CollectAxes:
+        """Read the requested primary tick collection policy."""
+        return self._owner.get_collect_axes()
+
+    def collect_axis_titles(
+        self, axes: CollectAxes | Literal["none", "x", "y", "both"]
+    ) -> Canvas:
+        """Collect repeated primary titles on adjacent shared axes."""
+        self._owner.collect_axis_titles(axes)
+        return self
+
+    def get_collect_axis_titles(self) -> CollectAxes:
+        """Read the requested primary title collection policy."""
+        return self._owner.get_collect_axis_titles()
 
     def align(
         self,
