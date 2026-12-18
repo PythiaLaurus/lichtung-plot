@@ -189,6 +189,11 @@ impl<'a, 'f> Repeller<'a, 'f> {
             selected.decisions.push((tag.clone(), hidden(at)));
             return Ok(None);
         }
+        // Visibility can attach the panel clip at the original anchor.
+        // It belongs to the panel, not the moving label: translating it
+        // would let a clipped sliver pass for a complete fit. Keep local
+        // text bounds; the accepted placement is inside the panel.
+        placed.plan.clear_paint_region();
         let canonical = backend::validate_planned_text(placed.placement, &placed.plan)?;
         placed.placement.position = canonical.position.value();
         placed.placement.rotation = canonical.rotation.value();

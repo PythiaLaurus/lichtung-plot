@@ -729,6 +729,34 @@ fn repel_uses_final_frame_and_outlined_point_for_capture_and_picking() -> Result
 }
 
 #[test]
+fn repel_measures_all_ink_before_applying_the_panel_clip() -> Result<()> {
+    use crate::text::{LabelRepel, TextLayout, TextOverflow, TextVisibility};
+    let layout = TextLayout::default()
+        .visibility(TextVisibility::all())
+        .overflow(TextOverflow::clip());
+    let plot = Plot::scatter(NumericValues::new("x", [2.]), NumericValues::new("y", [1.]))
+        .x_limits(0., 2.)
+        .y_limits(0., 2.)
+        .labels_at(
+            ["edge member"],
+            PointLabels::default()
+                .layout(layout)
+                .repel(LabelRepel::default()),
+        )?;
+    let out = plot.render()?;
+    let edge = &out.layout_report()?.label_repels()[0];
+    let text = out.text_metrics(edge.reference())?;
+    let bounds = edge.box_rect().unwrap();
+    assert!(bounds.width() >= text.width());
+    assert!(bounds.left() + bounds.width() < edge.anchor()[0]);
+    assert_eq!(
+        text.visible_bounds().unwrap(),
+        text.page_ink_bounds().unwrap()
+    );
+    Ok(())
+}
+
+#[test]
 fn repel_does_not_expand_the_window_or_discard_a_failed_member() -> Result<()> {
     use crate::{
         layout::LabelHideReason,
