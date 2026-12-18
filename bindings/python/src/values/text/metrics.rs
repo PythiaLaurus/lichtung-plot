@@ -435,6 +435,16 @@ impl PyTextMetrics {
         }
     }
     #[getter]
+    fn text_ink_bounds(&self) -> Option<PyRect> {
+        self.native
+            .text_ink_bounds()
+            .map(|native| PyRect { native })
+    }
+    #[getter]
+    fn frame_bounds(&self) -> Option<PyRect> {
+        self.native.frame_bounds().map(|native| PyRect { native })
+    }
+    #[getter]
     fn ink_bounds(&self) -> Option<PyRect> {
         self.native.ink_bounds().map(|native| PyRect { native })
     }
@@ -442,6 +452,12 @@ impl PyTextMetrics {
     fn page_logical_bounds(&self) -> Option<PyRect> {
         self.native
             .page_logical_bounds()
+            .map(|native| PyRect { native })
+    }
+    #[getter]
+    fn page_text_ink_bounds(&self) -> Option<PyRect> {
+        self.native
+            .page_text_ink_bounds()
             .map(|native| PyRect { native })
     }
     #[getter]

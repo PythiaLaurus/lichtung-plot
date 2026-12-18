@@ -340,6 +340,7 @@ __all__: list[str] = [
     "CategoryMarkGeometry",
     "MarkExtentTheme",
     "AnnotationTheme",
+    "TextFrameTheme",
     "SignificanceGeometry",
     "CellAnnotationGeometry",
     "EstimateAnnotationGeometry",
@@ -374,6 +375,7 @@ __all__: list[str] = [
     "PointLabels",
     "HeatmapNullRowAnnotation",
     "WaterfallLabels",
+    "TextFrame",
     "TextLayout",
     "TextOffset",
     "TextBounds",
@@ -4247,6 +4249,29 @@ class MarkExtentTheme:
     ) -> MarkExtentTheme: ...
 
 @final
+class TextFrameTheme:
+    def __new__(
+        cls,
+        *,
+        padding: Insets | _LengthInput,
+        fill: _PaintInput | None = None,
+        stroke: Stroke | None = None,
+    ) -> TextFrameTheme: ...
+    @property
+    def padding(self) -> Insets: ...
+    @property
+    def fill(self) -> Paint | None: ...
+    @property
+    def stroke(self) -> Stroke | None: ...
+    def copy_with(
+        self,
+        *,
+        padding: Insets | _LengthInput = ...,
+        fill: _PaintInput | None = ...,
+        stroke: Stroke | None = ...,
+    ) -> TextFrameTheme: ...
+
+@final
 class AnnotationTheme:
     def __new__(
         cls,
@@ -4258,6 +4283,7 @@ class AnnotationTheme:
         panel_text_padding: Insets | _LengthInput,
         waterfall_shelf: ValueShelfSpacing,
         planning_backdrop: OpaqueColor,
+        text_frame: TextFrameTheme,
     ) -> AnnotationTheme: ...
     @property
     def significance(self) -> SignificanceGeometry: ...
@@ -4273,6 +4299,8 @@ class AnnotationTheme:
     def waterfall_shelf(self) -> ValueShelfSpacing: ...
     @property
     def planning_backdrop(self) -> OpaqueColor: ...
+    @property
+    def text_frame(self) -> TextFrameTheme: ...
     def copy_with(
         self,
         *,
@@ -4283,6 +4311,7 @@ class AnnotationTheme:
         panel_text_padding: Insets | _LengthInput = ...,
         waterfall_shelf: ValueShelfSpacing = ...,
         planning_backdrop: OpaqueColor = ...,
+        text_frame: TextFrameTheme = ...,
     ) -> AnnotationTheme: ...
 
 @final
@@ -4872,9 +4901,15 @@ class TextMetrics:
     @property
     def logical_bounds(self) -> Rect: ...
     @property
+    def text_ink_bounds(self) -> Rect | None: ...
+    @property
+    def frame_bounds(self) -> Rect | None: ...
+    @property
     def ink_bounds(self) -> Rect | None: ...
     @property
     def page_logical_bounds(self) -> Rect | None: ...
+    @property
+    def page_text_ink_bounds(self) -> Rect | None: ...
     @property
     def page_ink_bounds(self) -> Rect | None: ...
     @property
@@ -5200,6 +5235,37 @@ class TextBounds:
     ) -> TextBounds: ...
 
 @final
+class TextFrame:
+    def __new__(
+        cls,
+        *,
+        shape: Literal["square", "round", "pill"] = "square",
+        radius_px: float | None = None,
+        padding: Insets | _LengthInput | None = None,
+        fill: _PaintInput | Literal[False] | None = None,
+        stroke: Stroke | Literal[False] | None = None,
+    ) -> TextFrame: ...
+    @property
+    def shape(self) -> Literal["square", "round", "pill"]: ...
+    @property
+    def radius_px(self) -> float | None: ...
+    @property
+    def padding(self) -> Insets | None: ...
+    @property
+    def fill(self) -> Paint | Literal[False] | None: ...
+    @property
+    def stroke(self) -> Stroke | Literal[False] | None: ...
+    def copy_with(
+        self,
+        *,
+        shape: Literal["square", "round", "pill"] = ...,
+        radius_px: float | None = ...,
+        padding: Insets | _LengthInput | None = ...,
+        fill: _PaintInput | Literal[False] | None = ...,
+        stroke: Stroke | Literal[False] | None = ...,
+    ) -> TextFrame: ...
+
+@final
 class TextLayout:
     def __new__(
         cls,
@@ -5217,6 +5283,7 @@ class TextLayout:
         anchor: TextAnchor | None = None,
         overflow: TextOverflow | None = None,
         visibility: TextVisibility | None = None,
+        frame: TextFrame | None = None,
     ) -> TextLayout: ...
     @property
     def alignment(self) -> _Alignment | None: ...
@@ -5244,6 +5311,8 @@ class TextLayout:
     def overflow(self) -> TextOverflow | None: ...
     @property
     def visibility(self) -> TextVisibility | None: ...
+    @property
+    def frame(self) -> TextFrame | None: ...
     def copy_with(
         self,
         *,
@@ -5260,6 +5329,7 @@ class TextLayout:
         anchor: TextAnchor | None = ...,
         overflow: TextOverflow | None = ...,
         visibility: TextVisibility | None = ...,
+        frame: TextFrame | None = ...,
     ) -> TextLayout: ...
 
 @final

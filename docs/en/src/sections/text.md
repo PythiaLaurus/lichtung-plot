@@ -106,6 +106,47 @@ uses the independent Canvas roles. Local sizes drive their own padding/gaps.
 Axis-title style also owns its relative clearances, including shared facet titles.
 Shared color-guide titles require complete equal Text requests, including explicit resets.
 
+<a id="text-frame"></a>
+### Background frames around measured text
+
+A `TextLayout` may carry one complete `TextFrame` for the selected rectangular text
+block. The frame reserves its four padding edges when wrapping, fitting and anchoring,
+and freezes as a vector background behind the same clipped text; `Text::outline()` and
+`Output::text_outline()` still report glyphs and math rules only. Square is the default;
+`shape="round"` requires a finite nonnegative `radius_px` (clamped to half the shorter
+padded side), and `shape="pill"` uses that half-side radius directly.
+
+On `TextFrame`, `padding=None` inherits the host role, `fill` and `stroke` distinguish
+inheritance (`None`), explicit disabling (`False`) and actual paints (`Paint`, `Color`,
+`OpaqueColor`, `Stroke`). `copy_with` preserves omitted fields while explicit `None` clears
+padding or restores inheritance; `TextLayout.copy_with(frame=None)` removes the whole
+frame. A surrounding `Text` keeps its layout unless explicitly replaced or cleared.
+
+```python
+from lichtung_plot import Color, Stroke, Text
+from lichtung_plot.layout import Insets, Length
+from lichtung_plot.text import TextFrame, TextLayout
+
+frame = TextFrame(
+    shape="round", radius_px=4,
+    padding=Insets.symmetric(horizontal=Length.px(6), vertical=Length.px(3)),
+    fill=Color(255, 255, 255, alpha=0.9),
+    stroke=Stroke(Color.hex("#888888"), width=0.8),
+)
+badge = Text.math(r"R^2 = 0.94").copy_with(layout=TextLayout(frame=frame))
+```
+
+`TextMetrics.frame_bounds` is the local unstroked background path box;
+`text_ink_bounds` and `page_text_ink_bounds` exclude the frame, while `ink_bounds`,
+`page_ink_bounds` and `visible_bounds` include its paint. Theme role
+`annotations.text_frame` is a complete `TextFrameTheme` (`padding`, optional `fill` and
+`stroke`, plus `copy_with`); its built-in values are one-quarter em per edge, white paper
+fill and a solid annotation-foreground stroke at half the preset axis width. Set it through
+`Theme.annotations.copy_with(text_frame=...)` or `Theme.copy_with(annotations=...)`. A
+frame inherits omitted fields from the actual host theme role, and explicit `False` disables
+one paint without dropping padding. Recipes cannot capture explicit frames or changed
+`annotations.text_frame` yet; those declarations reject recipe export explicitly.
+
 ### Measuring a formula in a label
 
 `Text::new("$x_2$")` prints the dollar signs and underscore literally.

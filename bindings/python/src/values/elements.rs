@@ -210,7 +210,7 @@ pub(crate) fn extract_geometry_snapshot(
     Ok(None)
 }
 
-fn extract_fill_override(value: &Bound<'_, PyAny>) -> PyResult<StyleOverride<Paint>> {
+pub(crate) fn extract_fill_override(value: &Bound<'_, PyAny>) -> PyResult<StyleOverride<Paint>> {
     if value.is_none() {
         return Ok(StyleOverride::Inherited);
     }

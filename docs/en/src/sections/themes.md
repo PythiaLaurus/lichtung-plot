@@ -12,6 +12,11 @@ parent's effective value, which wins over the local default, then Publication.
 Facets add no appearance scope. Clear either slot with `None`; inspect the
 authored slots through `get_theme()` and `get_default_theme()`.
 
+`AnnotationTheme.text_frame` is a complete `TextFrameTheme` with padding, optional fill and
+stroke, and `copy_with`. It resolves inherited fields of measured text frames; built-in
+presets keep the role across recipe round-trips, while explicit frames and changed frame
+roles reject recipe capture. The Python entry points are documented with measured text.
+
 `paper.with_context(|| ...)` supplies the Rust construction default within a
 synchronous closure. Python uses `with Theme.context(paper): ...` and follows
 ContextVar task propagation. New owners capture the value once; copying and

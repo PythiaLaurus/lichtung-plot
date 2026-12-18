@@ -11,6 +11,7 @@ use super::paint::{
 use super::scales::PyAccentPalette;
 use super::{is_omitted, omitted, PyColor, PyOpaqueColor, PyRelativeSpacing};
 use crate::native_error;
+use crate::values::elements::{extract_paint, PyPaint, PyStroke};
 
 theme_record!(PySizedPointTheme, "SizedPointTheme", core::theme::SizedPointTheme, "lichtung_plot.theme", {
     appearance: PyRef<'_, PyPointTheme> => get_appearance (PyPointTheme) [borrow PyPointTheme],
@@ -184,6 +185,111 @@ theme_record!(PyValueShelfSpacing, "ValueShelfSpacing", core::theme::ValueShelfS
     row_gap: PyRef<'_, PyRelativeSpacing> => get_row_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
 
+fn optional_paint(value: &Bound<'_, PyAny>) -> PyResult<Option<core::style::Paint>> {
+    if value.is_none() {
+        Ok(None)
+    } else {
+        Ok(Some(extract_paint(value)?))
+    }
+}
+
+fn optional_stroke(value: &Bound<'_, PyAny>) -> PyResult<Option<core::style::Stroke>> {
+    if value.is_none() {
+        Ok(None)
+    } else {
+        Ok(Some(value.extract::<PyRef<'_, PyStroke>>()?.native.clone()))
+    }
+}
+
+/// Complete annotation-frame role (optional paints, inherited-free padding).
+#[pyclass(
+    name = "TextFrameTheme",
+    module = "lichtung_plot.theme",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyTextFrameTheme {
+    pub(crate) native: core::theme::TextFrameTheme,
+}
+
+#[pymethods]
+impl PyTextFrameTheme {
+    #[new]
+    #[pyo3(signature = (*, padding, fill = None, stroke = None))]
+    fn new(
+        padding: &Bound<'_, PyAny>,
+        fill: Option<&Bound<'_, PyAny>>,
+        stroke: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: core::theme::TextFrameTheme::new(
+                parse_insets(padding)?,
+                fill.map(optional_paint).transpose()?.flatten(),
+                stroke.map(optional_stroke).transpose()?.flatten(),
+            )
+            .map_err(native_error)?,
+        })
+    }
+
+    #[getter]
+    fn padding(&self) -> PyInsets {
+        PyInsets {
+            native: self.native.get_padding().clone(),
+        }
+    }
+
+    #[getter]
+    fn fill(&self) -> Option<PyPaint> {
+        self.native
+            .get_fill()
+            .cloned()
+            .map(|native| PyPaint { native })
+    }
+
+    #[getter]
+    fn stroke(&self) -> Option<PyStroke> {
+        self.native
+            .get_stroke()
+            .cloned()
+            .map(|native| PyStroke { native })
+    }
+
+    #[pyo3(signature = (*, padding = omitted(), fill = omitted(), stroke = omitted()),
+        text_signature = "($self, *, padding=..., fill=..., stroke=...)")]
+    fn copy_with(
+        &self,
+        py: Python<'_>,
+        padding: Py<PyAny>,
+        fill: Py<PyAny>,
+        stroke: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let padding = &padding.into_bound(py);
+        let fill = &fill.into_bound(py);
+        let stroke = &stroke.into_bound(py);
+        let padding = if is_omitted(padding) {
+            self.native.get_padding().clone()
+        } else {
+            parse_insets(padding)?
+        };
+        let fill = if is_omitted(fill) {
+            self.native.get_fill().cloned()
+        } else {
+            optional_paint(fill)?
+        };
+        let stroke = if is_omitted(stroke) {
+            self.native.get_stroke().cloned()
+        } else {
+            optional_stroke(stroke)?
+        };
+        Ok(Self {
+            native: core::theme::TextFrameTheme::new(padding, fill, stroke)
+                .map_err(native_error)?,
+        })
+    }
+}
+
 theme_record!(PyAnnotationTheme, "AnnotationTheme", core::theme::AnnotationTheme, "lichtung_plot.theme", {
     significance: PyRef<'_, PySignificanceGeometry> => get_significance (PySignificanceGeometry) [borrow PySignificanceGeometry],
     cells: PyRef<'_, PyCellAnnotationGeometry> => get_cells (PyCellAnnotationGeometry) [borrow PyCellAnnotationGeometry],
@@ -192,7 +298,8 @@ theme_record!(PyAnnotationTheme, "AnnotationTheme", core::theme::AnnotationTheme
     panel_text_padding: &Bound<'_,PyAny> => get_panel_text_padding (PyInsets) [coerce PyInsets parse_insets],
     waterfall_shelf: PyRef<'_, PyValueShelfSpacing> => get_waterfall_shelf (PyValueShelfSpacing) [borrow PyValueShelfSpacing],
     planning_backdrop: PyRef<'_, PyOpaqueColor> => get_planning_backdrop (PyOpaqueColor) [value PyOpaqueColor],
-} retain get_text_frame = core::Theme::publication().annotations().get_text_frame().clone());
+    text_frame: PyRef<'_, PyTextFrameTheme> => get_text_frame (PyTextFrameTheme) [borrow PyTextFrameTheme],
+});
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySizedPointTheme>()?;
@@ -218,5 +325,6 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCellAnnotationGeometry>()?;
     m.add_class::<PyEstimateAnnotationGeometry>()?;
     m.add_class::<PyValueShelfSpacing>()?;
+    m.add_class::<PyTextFrameTheme>()?;
     m.add_class::<PyAnnotationTheme>()
 }

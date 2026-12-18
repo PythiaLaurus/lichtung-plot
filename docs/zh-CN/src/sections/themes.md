@@ -10,6 +10,10 @@ Plot 和 Canvas 分别保存显式 `theme` 与本地 `default_theme`。优先顺
 实际父级的有效主题、本地缺省、Publication。分面不引入新的外观作用域。
 两槽各可用 `None` 清除，`get_theme()` 和 `get_default_theme()` 读取原声明。
 
+`AnnotationTheme.text_frame` 是完整 `TextFrameTheme`，包含内距、可选填充与描边以及
+`copy_with`。它解析随文字度量背景框的继承字段；内置预设会在配方往返中保留该角色，
+而显式背景框或改动后的背景框角色会拒绝配方捕获。Python 入口随随文字度量一节说明。
+
 Rust 通过 `paper.with_context(|| ...)` 为同步闭包中新建的图设置构造缺省；
 Python 通过 `with Theme.context(paper): ...`，遵循 ContextVar 的任务传播规则。
 新对象捕获一次主题，复制或渲染已有配置不读取当前作用域。

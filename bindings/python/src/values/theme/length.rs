@@ -193,7 +193,7 @@ impl PyGridGap {
     }
 }
 
-pub(super) fn parse_insets(value: &Bound<'_, PyAny>) -> PyResult<core::layout::Insets> {
+pub(crate) fn parse_insets(value: &Bound<'_, PyAny>) -> PyResult<core::layout::Insets> {
     if let Ok(value) = value.extract::<PyRef<'_, PyInsets>>() {
         Ok(value.native.clone())
     } else {

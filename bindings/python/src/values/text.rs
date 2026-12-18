@@ -507,6 +507,7 @@ string_choice!(offset_frame, offset_frame_name, core::text::TextOffsetFrame, "fr
 
 mod fit;
 mod formula;
+mod frame;
 mod latex;
 mod layout;
 pub(super) mod metrics;
@@ -518,6 +519,7 @@ pub(crate) use rich::syntax as text_syntax;
 mod run_style;
 
 use fit::PyTextFit;
+use frame::PyTextFrame;
 use layout::{PyTextAnchor, PyTextEllipsis, PyTextOverflow, PyTextVisibility};
 use orientation::{PyTextOrientation, PyTextRotation};
 pub(super) use position::data_coord_value_to_py;
@@ -683,7 +685,7 @@ impl PyTextBounds {
     }
 }
 
-/// Complete native request, with thirteen independently optional instructions.
+/// Complete native request, with fourteen independently optional instructions.
 #[pyclass(
     name = "TextLayout",
     module = "lichtung_plot.text",
@@ -701,7 +703,8 @@ impl PyTextLayout {
     #[new]
     #[pyo3(signature = (*, alignment = None, fit_priority = None, direction = None,
         rotation_mode = None, offset = None, bounds = None, wrapping = None, overlap = None,
-        fit = None, orientation = None, anchor = None, overflow = None, visibility = None))]
+        fit = None, orientation = None, anchor = None, overflow = None, visibility = None,
+        frame = None))]
     #[expect(
         clippy::too_many_arguments,
         reason = "each supported native layout instruction is an independent keyword"
@@ -720,6 +723,7 @@ impl PyTextLayout {
         anchor: Option<PyRef<'_, PyTextAnchor>>,
         overflow: Option<PyRef<'_, PyTextOverflow>>,
         visibility: Option<PyRef<'_, PyTextVisibility>>,
+        frame: Option<PyRef<'_, PyTextFrame>>,
     ) -> PyResult<Self> {
         Ok(Self {
             native: build_layout(
@@ -736,6 +740,7 @@ impl PyTextLayout {
                 overflow.map(|value| value.native.clone()),
                 overlap.map(self::overlap).transpose()?,
                 visibility.map(|value| value.native.clone()),
+                frame.map(|value| value.native.clone()),
             ),
         })
     }
@@ -820,13 +825,22 @@ impl PyTextLayout {
             .map(|native| PyTextVisibility { native })
     }
 
+    #[getter]
+    fn frame(&self) -> Option<PyTextFrame> {
+        self.native
+            .get_frame()
+            .cloned()
+            .map(|native| PyTextFrame { native })
+    }
+
     #[pyo3(signature = (*, alignment = omitted(), fit_priority = omitted(), direction = omitted(),
         rotation_mode = omitted(), offset = omitted(), bounds = omitted(),
         wrapping = omitted(), overlap = omitted(), fit = omitted(), orientation = omitted(),
-        anchor = omitted(), overflow = omitted(), visibility = omitted()),
-        text_signature = "($self, *, alignment=..., fit_priority=..., direction=..., rotation_mode=..., offset=..., bounds=..., wrapping=..., overlap=..., fit=..., orientation=..., anchor=..., overflow=..., visibility=...)")]
+        anchor = omitted(), overflow = omitted(), visibility = omitted(), frame = omitted()),
+        text_signature = "($self, *, alignment=..., fit_priority=..., direction=..., rotation_mode=..., offset=..., bounds=..., wrapping=..., overlap=..., fit=..., orientation=..., anchor=..., overflow=..., visibility=..., frame=...)")]
     #[expect(
         clippy::too_many_arguments,
+        clippy::too_many_lines,
         reason = "each supported native layout instruction is independently omissible"
     )]
     fn copy_with(
@@ -845,6 +859,7 @@ impl PyTextLayout {
         anchor: Py<PyAny>,
         overflow: Py<PyAny>,
         visibility: Py<PyAny>,
+        frame: Py<PyAny>,
     ) -> PyResult<Self> {
         let alignment = &alignment.into_bound(py);
         let fit_priority = &fit_priority.into_bound(py);
@@ -859,6 +874,7 @@ impl PyTextLayout {
         let anchor = &anchor.into_bound(py);
         let overflow = &overflow.into_bound(py);
         let visibility = &visibility.into_bound(py);
+        let frame = &frame.into_bound(py);
         let alignment = optional_choice(alignment, self.native.get_alignment(), self::alignment)?;
         let fit_priority = optional_choice(
             fit_priority,
@@ -921,6 +937,13 @@ impl PyTextLayout {
                 .extract::<Option<PyRef<'_, PyTextVisibility>>>()?
                 .map(|value| value.native.clone())
         };
+        let frame = if is_omitted(frame) {
+            self.native.get_frame().cloned()
+        } else {
+            frame
+                .extract::<Option<PyRef<'_, PyTextFrame>>>()?
+                .map(|value| value.native.clone())
+        };
         Ok(Self {
             native: build_layout(
                 alignment,
@@ -936,6 +959,7 @@ impl PyTextLayout {
                 overflow,
                 overlap,
                 visibility,
+                frame,
             ),
         })
     }
@@ -943,7 +967,7 @@ impl PyTextLayout {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "one call-local reconstruction retains all thirteen native instructions"
+    reason = "one call-local reconstruction retains all fourteen native instructions"
 )]
 fn build_layout(
     alignment: Option<core::text::TextAlignment>,
@@ -959,6 +983,7 @@ fn build_layout(
     overflow: Option<core::text::TextOverflow>,
     overlap: Option<core::text::TextOverlap>,
     visibility: Option<core::text::TextVisibility>,
+    frame: Option<core::text::TextFrame>,
 ) -> core::text::TextLayout {
     let mut native = core::text::TextLayout::default();
     if let Some(value) = alignment {
@@ -1000,6 +1025,9 @@ fn build_layout(
     if let Some(value) = visibility {
         native = native.visibility(value);
     }
+    if let Some(value) = frame {
+        native = native.frame(value);
+    }
     native
 }
 
@@ -1013,6 +1041,7 @@ pub(super) fn register_components(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<metrics::PyTextLineMetrics>()?;
     m.add_class::<metrics::PyPathTextMetrics>()?;
     m.add_class::<metrics::PyPathTextUnit>()?;
+    m.add_class::<PyTextFrame>()?;
     m.add_class::<PyTextOffset>()?;
     m.add_class::<PyTextBounds>()?;
     m.add_class::<PyTextFit>()?;

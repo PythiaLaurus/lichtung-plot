@@ -90,6 +90,43 @@ TextPanel 标题和正文可各自选择完整样式／布局；省略时使用 
 局部字号决定自己的内边距及间隔。轴标题样式也拥有其相对留白，包括共享分面标题。
 Shared 色标标题要求完整 Text 请求相等，包括显式重置。
 
+<a id="text-frame"></a>
+### 随文字度量的背景框
+
+`TextLayout` 可为选定的矩形文字块携带一个完整 `TextFrame`。背景框在换行、适配和锚定时
+预留四条内距边，并与同一份被裁剪的文字一起冻结为矢量背景；`Text::outline()` 和
+`Output::text_outline()` 仍只报告字形与数学规则线。默认是方形；`shape="round"` 必须给出
+有限非负 `radius_px`（超过较短内距边一半时按该上限钳制），`shape="pill"` 直接采用该
+一半短边半径。
+
+`TextFrame` 的 `padding=None` 继承宿主角色，`fill` 与 `stroke` 区分继承（`None`）、
+显式禁用（`False`）和真实填笔（`Paint`、`Color`、`OpaqueColor`、`Stroke`）。`copy_with`
+保留省略字段，显式 `None` 清除内距或恢复继承；`TextLayout.copy_with(frame=None)` 移除整个
+背景框。外层 `Text` 在显式替换或清除前保留其布局。
+
+```python
+from lichtung_plot import Color, Stroke, Text
+from lichtung_plot.layout import Insets, Length
+from lichtung_plot.text import TextFrame, TextLayout
+
+frame = TextFrame(
+    shape="round", radius_px=4,
+    padding=Insets.symmetric(horizontal=Length.px(6), vertical=Length.px(3)),
+    fill=Color(255, 255, 255, alpha=0.9),
+    stroke=Stroke(Color.hex("#888888"), width=0.8),
+)
+badge = Text.math(r"R^2 = 0.94").copy_with(layout=TextLayout(frame=frame))
+```
+
+`TextMetrics.frame_bounds` 是局部未描边的背景路径框；`text_ink_bounds` 与
+`page_text_ink_bounds` 不含背景框，而 `ink_bounds`、`page_ink_bounds` 和 `visible_bounds`
+包含其填笔。主题角色 `annotations.text_frame` 是完整 `TextFrameTheme`（`padding`、可选
+`fill` 和 `stroke`，以及 `copy_with`）；内置值为每边四分之一 em、白色纸面填充，以及宽度
+为预设轴宽一半的实线注释前景描边。可通过 `Theme.annotations.copy_with(text_frame=...)`
+或 `Theme.copy_with(annotations=...)` 设置。背景框的省略字段继承实际宿主主题角色，显式
+`False` 只禁用一个填笔而不删除内距。配方暂不能捕获显式背景框或改动后的
+`annotations.text_frame`；这类声明会明确拒绝配方导出。
+
 ### 测量标签里的公式
 
 `Text::new("$x_2$")` 会原样显示美元符号和下划线。要写两个值的均方根，用

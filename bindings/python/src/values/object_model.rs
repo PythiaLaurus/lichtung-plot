@@ -133,7 +133,10 @@ fn edit_field_object(py: Python<'_>, field: ElementEditField) -> PyResult<Py<PyA
     enum_member(py, ELEMENTS, "ElementEditField", field.as_str())
 }
 
-fn stroke_override_to_py(py: Python<'_>, ov: StyleOverride<Stroke>) -> PyResult<Py<PyAny>> {
+pub(crate) fn stroke_override_to_py(
+    py: Python<'_>,
+    ov: StyleOverride<Stroke>,
+) -> PyResult<Py<PyAny>> {
     match ov {
         StyleOverride::Inherited => Ok(py.None()),
         StyleOverride::Disabled => Ok(false.into_pyobject(py)?.to_owned().into_any().unbind()),
@@ -141,7 +144,10 @@ fn stroke_override_to_py(py: Python<'_>, ov: StyleOverride<Stroke>) -> PyResult<
     }
 }
 
-fn paint_override_to_py(py: Python<'_>, ov: StyleOverride<Paint>) -> PyResult<Py<PyAny>> {
+pub(crate) fn paint_override_to_py(
+    py: Python<'_>,
+    ov: StyleOverride<Paint>,
+) -> PyResult<Py<PyAny>> {
     match ov {
         StyleOverride::Inherited => Ok(py.None()),
         StyleOverride::Disabled => Ok(false.into_pyobject(py)?.to_owned().into_any().unbind()),

@@ -25,12 +25,14 @@ from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
 from lichtung_plot.plots import Bar, Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
+from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.text import (
-    FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextCoordinate, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
+    FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextCoordinate, TextFrame, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import FacetBinding, FacetCell, FacetKey, FacetLayout, FacetMargin, PanelSelection, TextPanel
-from lichtung_plot.layout import AlignmentGroup, FreePanel, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, TrackSize
+from lichtung_plot.layout import AlignmentGroup, FreePanel, Insets, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, TrackSize
+from lichtung_plot.theme import TextFrameTheme
 
 
 def parse_diagnostic_contract(diagnostic: Diagnostic) -> None:
@@ -160,6 +162,9 @@ def measurement_contract(text: Text, out: Output, ref: ElementRef) -> None:
     metrics = text.measure(style=body, bounds=TextBounds(max_width=120), cancel=CancelToken())
     assert_type(metrics.lines, tuple[TextLineMetrics, ...])
     assert_type(metrics.ink_bounds, Rect | None)
+    assert_type(metrics.text_ink_bounds, Rect | None)
+    assert_type(metrics.frame_bounds, Rect | None)
+    assert_type(metrics.page_text_ink_bounds, Rect | None)
     assert_type(metrics.first_baseline, float | None)
     placed = out.text_metrics(TextTarget.title())
     assert_type(placed, TextMetrics)
@@ -220,6 +225,35 @@ def measurement_contract(text: Text, out: Output, ref: ElementRef) -> None:
     metrics.lines[0].baseline = 1.0  # type: ignore[misc]
     text.measure(body)  # type: ignore[misc]
     text.measure(bounds=TextLayout())  # type: ignore[arg-type]
+
+
+def text_frame_contract(theme: Theme) -> None:
+    frame = TextFrame(
+        shape="round",
+        radius_px=4,
+        padding=Insets.all(2.0),
+        fill=Color(1, 2, 3),
+        stroke=Stroke(Color(1, 2, 3)),
+    )
+    assert_type(frame.shape, Literal["square", "round", "pill"])
+    assert_type(frame.radius_px, float | None)
+    assert_type(frame.padding, Insets | None)
+    assert_type(frame.fill, Paint | Literal[False] | None)
+    assert_type(frame.stroke, Stroke | Literal[False] | None)
+    assert_type(frame.copy_with(fill=False, stroke=None, padding=None), TextFrame)
+    layout = TextLayout(frame=frame)
+    assert_type(layout.frame, TextFrame | None)
+    assert_type(layout.copy_with(frame=None), TextLayout)
+    role = theme.annotations.text_frame
+    assert_type(role, TextFrameTheme)
+    assert_type(role.padding, Insets)
+    assert_type(role.fill, Paint | None)
+    assert_type(role.stroke, Stroke | None)
+    assert_type(role.copy_with(fill=None), TextFrameTheme)
+    annotations = theme.annotations.copy_with(text_frame=role)
+    assert_type(annotations.text_frame, TextFrameTheme)
+    frame.shape = "pill"  # type: ignore[misc]
+    TextFrame(shape="oval")  # type: ignore[arg-type]
 
 
 def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap, waterfall: Waterfall) -> None:
