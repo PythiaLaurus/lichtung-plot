@@ -724,10 +724,6 @@ pub(super) fn unsupported_element(path: &str) -> crate::Error {
     ))
 }
 
-pub(super) fn unsupported_nested_canvas(path: &str) -> crate::Error {
-    invalid(format!("{path}: nested Canvas recipes are unsupported"))
-}
-
 fn capture_panel_payload(
     payload: &placement::Payload,
     origin: Option<&crate::data::DataSourceInfo>,

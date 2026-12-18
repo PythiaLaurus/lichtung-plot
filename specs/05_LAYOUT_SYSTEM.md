@@ -4190,8 +4190,8 @@ invalid owners, and frozen paint boundaries). In `36a` recipes,
 (`slot = [row, column]` stays root; omitting `owner` defaults to root,
 `PanelPath` segments decode and validate `{ free_panel = id }` for canonical
 `PanelStep::Free` paths alongside grid/named segments, and round-trips preserve
-non-root owners); Canvas recipes still reject free panels, and non-root floating slot owners without falling back to the root
-grid. Nested grid and split Canvases (including under free-panel ancestors)
+non-root owners); Canvas recipes still reject free panels and non-root
+floating slot owners without falling back to the root grid. Nested grid and split Canvases (including under free-panel ancestors)
 also own local `column_header`, `row_header`, and `row_title` declarations
 inside their assigned content box without hoisting them to the root or
 occupying outer tracks: they share root registration, font census, intrinsic
@@ -4367,9 +4367,11 @@ explicitly rejected.
 Nested Canvas and `Faceted` placements retain complete Matrix and Marginal
 children. A shared measurement span uses the nested Joint plot area, excluding
 both the density tracks and the enclosing Canvas decorations.
-Grid recipe panels retain nested grid Canvases in `Full` and `Layout`
+Grid recipe panels retain nested grid Canvases in `Full`, `Layout` and `Style`
 using the ordinary `canvas` source. Each child owns its grid, local names,
-reservations and two independent theme slots. `Layout` retains the container
+reservations and two independent theme slots in Full and Layout. `Style`
+matches each level by its own panel roles and retains explicit child themes
+and inheritance, without changing local defaults. `Layout` retains the container
 and strips its leaves recursively. A member path may end at a vacant slot
 but cannot descend through it. Resolve aliases and reject duplicate claims
 even before a slot is filled; only actual Plot members participate in

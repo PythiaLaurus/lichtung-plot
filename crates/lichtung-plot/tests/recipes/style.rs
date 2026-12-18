@@ -214,31 +214,47 @@ fn fragment_styles_follow_roles_without_transferring_formula_content() -> lichtu
 #[test]
 fn canvas_style_restores_child_inheritance_by_real_names_without_replacing_grid(
 ) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{layout::PanelPath, recipe::Recipe};
+
     let line = || Plot::line(series("x", [1., 2., 3.]), series("y", [2., 3., 4.]));
-    let source = Canvas::grid(1, 2)?
+    let child = Canvas::mosaic([["trace"]])?
+        .default_theme(Theme::nature())
+        .panel_named("trace", line())?;
+    let source = Canvas::mosaic([["main", "detail"]])?
         .default_theme(Theme::science())
-        .panel(0, 0, line())?
-        .name_panel(0, 0, "main")?
-        .panel(0, 1, line().theme(Theme::nature()))?
-        .name_panel(0, 1, "detail")?;
-    let target = Canvas::grid(2, 1)?
+        .panel_named("main", &child)?
+        .panel_named("detail", child.theme(Theme::nature()))?;
+    let receiver = Canvas::mosaic([["trace"]])?
+        .theme(Theme::chi())
         .default_theme(Theme::publication())
-        .panel(0, 0, line().theme(Theme::chi()))?
-        .name_panel(0, 0, "detail")?
-        .panel(1, 0, line().theme(Theme::publication()))?
-        .name_panel(1, 0, "main")?;
+        .panel_named("trace", line().theme(Theme::publication()))?;
+    let target = Canvas::mosaic([["detail"], ["main"]])?
+        .default_theme(Theme::publication())
+        .panel_named("detail", &receiver)?
+        .panel_named("main", &receiver)?;
     let slots = target.slots();
-    let applied = target.apply_style(&source.get_recipe_with_scope(CanvasRecipeScope::Style)?)?;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("style.toml");
+    source.recipe_with_scope(&path, CanvasRecipeScope::Style)?;
+    let style = Recipe::read(&path)?;
+    // A selected inherited canvas becomes an independent style root.
+    let selected = receiver.apply_style(&style.style_in("main")?)?;
+    assert_eq!(selected.get_theme(), Some(&Theme::science()));
+    assert_eq!(selected.get_default_theme(), Some(&Theme::publication()));
+
+    let applied = target.apply_style(&source.get_recipe()?.style()?)?;
     assert_eq!(applied.slots(), slots);
     assert_eq!(applied.get_theme(), Some(&Theme::science()));
     assert_eq!(applied.get_default_theme(), Some(&Theme::publication()));
 
-    // Changing the parent distinguishes inherited appearance from a copied preset.
+    // A new parent distinguishes inheritance from either copied source
+    // defaults or an uncleared explicit theme on the receiving mount.
     let full = applied.theme(Theme::chi()).get_recipe()?;
+    let trace = |name: &str| full.style_in(PanelPath::from(name).panel_named("trace"));
     let main = line()
         .default_theme(Theme::nature())
-        .apply_style(&full.style_in("main")?)?;
-    let detail = line().apply_style(&full.style_in("detail")?)?;
+        .apply_style(&trace("main")?)?;
+    let detail = line().apply_style(&trace("detail")?)?;
     assert_eq!(main.get_theme(), Some(&Theme::chi()));
     assert_eq!(main.get_default_theme(), Some(&Theme::nature()));
     assert_eq!(detail.get_theme(), Some(&Theme::nature()));

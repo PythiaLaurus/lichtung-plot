@@ -3329,6 +3329,11 @@
                   },
                   {
                     "required": [
+                      "canvas"
+                    ]
+                  },
+                  {
+                    "required": [
                       "text"
                     ]
                   },
@@ -3491,6 +3496,9 @@
                 },
                 "required": [],
                 "type": "object"
+              },
+              "canvas": {
+                "$ref": "#/$defs/CanvasStyleChild"
               },
               "column": {
                 "$ref": "#/$defs/usize"
@@ -3673,6 +3681,11 @@
                   },
                   {
                     "required": [
+                      "canvas"
+                    ]
+                  },
+                  {
+                    "required": [
                       "text"
                     ]
                   },
@@ -3835,6 +3848,9 @@
                 },
                 "required": [],
                 "type": "object"
+              },
+              "canvas": {
+                "$ref": "#/$defs/CanvasStyleChild"
               },
               "column": {
                 "$ref": "#/$defs/usize"

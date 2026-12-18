@@ -181,19 +181,39 @@ impl Recipe {
             }
             let registry = super::resolve::Registry::read(self.document.get("bindings"))?;
             let document = self.expanded_document(&registry)?;
-            let canvas = document
+            let mut canvas = document
                 .get("canvas")
                 .and_then(Item::as_table_like)
                 .ok_or_else(|| invalid("a selected grid style requires a Canvas declaration"))?;
-            let panel = style_panel(canvas, &owner)?;
-            let plot = panel.get("plot").ok_or_else(|| {
-                invalid("selected panel has no independently declared Plot style")
+            let (leaf, mounts) = owner.steps().split_last().expect("non-root owner");
+            let mut parent = effective_theme(canvas, None)?;
+            for step in mounts {
+                crate::operation::check()?;
+                canvas = style_panel(canvas, step)?
+                    .get("canvas")
+                    .and_then(Item::as_table_like)
+                    .ok_or_else(|| {
+                        invalid(format!("expected a nested Canvas style at {step:?}"))
+                    })?;
+                parent = effective_theme(canvas, Some(&parent))?;
+            }
+            let panel = style_panel(canvas, leaf)?;
+            let (kind, value) = super::boxes::ReadScope::project(|| {
+                if let Some(plot) = panel.get("plot") {
+                    Ok((
+                        "plot",
+                        crate::builder::recipe::style::project(plot, Some(&parent), true)?,
+                    ))
+                } else if let Some(child) = panel.get("canvas") {
+                    Ok((
+                        "canvas",
+                        crate::canvas::style::project(child, Some(&parent), true)?,
+                    ))
+                } else {
+                    Err(invalid(format!("selected panel {owner:?} has no independently declared Plot or Canvas style")))
+                }
             })?;
-            let parent = effective_theme(canvas, None)?;
-            let value = super::boxes::ReadScope::project(|| {
-                crate::builder::recipe::style::project(plot, Some(&parent), true)
-            })?;
-            Self::from_capture("plot", value, super::capture::Capture::new())
+            Self::from_capture(kind, value, super::capture::Capture::new())
         })
     }
 
@@ -216,11 +236,8 @@ impl Recipe {
     }
 }
 
-fn style_panel(canvas: &dyn TableLike, owner: &crate::layout::PanelPath) -> Result<Item> {
+fn style_panel<'a>(canvas: &'a dyn TableLike, step: &crate::layout::PanelStep) -> Result<&'a Item> {
     use crate::layout::PanelStep;
-    let [step] = owner.steps() else {
-        return Err(invalid("style selection requires a direct Canvas panel"));
-    };
     let Some(panels) = canvas.get("panels") else {
         return Err(invalid("Canvas has no declared panel styles"));
     };
@@ -241,11 +258,11 @@ fn style_panel(canvas: &dyn TableLike, owner: &crate::layout::PanelPath) -> Resu
             }
             _ => return Err(invalid("style selection requires a direct Canvas panel")),
         };
-        if equal && matched.replace(item.clone()).is_some() {
+        if equal && matched.replace(item).is_some() {
             return Err(invalid("ambiguous style panel address"));
         }
     }
-    matched.ok_or_else(|| invalid(format!("no declared style owner at {owner:?}")))
+    matched.ok_or_else(|| invalid(format!("no declared style owner at {step:?}")))
 }
 
 impl<K: crate::kind::Marker> crate::Plot<K> {

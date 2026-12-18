@@ -29,6 +29,8 @@ const TEXT_PANEL_STYLE: &[grammar::Field] = &[
     grammar::optional::<ProseStyle>("body"),
 ];
 
+const PANEL_ROLES: &[&str] = &["plot", "canvas", "text", "asset", "frozen"];
+
 const PANEL_STYLE_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<String>>("name"),
     grammar::optional::<usize>("row"),
@@ -36,6 +38,7 @@ const PANEL_STYLE_FIELDS: &[grammar::Field] = &[
     grammar::custom("plot", false, |ctx| {
         crate::builder::recipe::style::schema(ctx, false)
     }),
+    grammar::custom("canvas", false, |ctx| schema(ctx, false)),
     grammar::custom("text", false, text_panel_schema),
     grammar::custom("asset", false, crate::composition::style::fixed_schema),
     grammar::custom("frozen", false, crate::composition::style::fixed_schema),
@@ -53,7 +56,7 @@ pub(crate) fn text_panel_schema(ctx: &mut Schema) -> serde_json::Value {
 fn panel_style_schema(ctx: &mut Schema) -> serde_json::Value {
     let shape = grammar::with(
         grammar::record(ctx, PANEL_STYLE_FIELDS),
-        grammar::exclusive(&["plot", "text", "asset", "frozen"]),
+        grammar::exclusive(PANEL_ROLES),
     );
     let names = ["name", "row", "column"];
     grammar::with(
@@ -129,6 +132,7 @@ impl TextPanelStyle {
 
 enum PanelAppearance {
     Plot(Box<PlotStyle>),
+    Canvas(Box<CanvasStyle>),
     Text(TextPanelStyle),
     Fixed(FixedAppearance),
 }
@@ -159,8 +163,9 @@ impl PanelStyle {
                 field::<usize>(fields, "column", None)?,
             ))
         };
-        let mut content = ["plot", "text", "asset", "frozen"]
-            .into_iter()
+        let mut content = PANEL_ROLES
+            .iter()
+            .copied()
             .filter_map(|name| fields.get(name).map(|item| (name, item)));
         let (kind, item) = content
             .next()
@@ -174,6 +179,11 @@ impl PanelStyle {
                 &format!("{path}.plot"),
                 false,
             )?)),
+            "canvas" => PanelAppearance::Canvas(Box::new(CanvasStyle::read(
+                item,
+                &format!("{path}.canvas"),
+                false,
+            )?)),
             "text" => PanelAppearance::Text(
                 TextPanelStyle::read(item).map_err(|e| e.with_prefix(&format!("{path}.text")))?,
             ),
@@ -183,6 +193,40 @@ impl PanelStyle {
             _ => unreachable!("current grid style roles"),
         };
         Ok(Self { address, content })
+    }
+
+    fn apply(self, placements: &mut super::placement::Placements, index: usize) -> Result<()> {
+        let target = placements
+            .payload_mut(index)
+            .ok_or_else(|| invalid("missing Canvas style target"))?;
+        match (self.content, target) {
+            (PanelAppearance::Plot(style), Payload::Plot(plot)) if plot.panel_root.is_none() => {
+                style
+                    .apply(plot)
+                    .map_err(|e| e.with_prefix(&format!("{:?}.plot", self.address)))?;
+            }
+            (PanelAppearance::Canvas(style), Payload::Canvas(child))
+                if child.placements.facets.is_none() =>
+            {
+                style
+                    .apply(Arc::make_mut(child))
+                    .map_err(|e| e.with_prefix(&format!("{:?}.canvas", self.address)))?;
+            }
+            (PanelAppearance::Text(style), Payload::Text(text)) => {
+                style
+                    .apply(text)
+                    .map_err(|e| e.with_prefix(&format!("{:?}.text", self.address)))?;
+            }
+            (PanelAppearance::Fixed(style), Payload::Fixed(fixed)) => return style.apply(fixed),
+            _ => {
+                return Err(invalid(format!(
+                    "incompatible Canvas style owner {:?}",
+                    self.address
+                )))
+            }
+        }
+        placements.set_content_origin(index, None);
+        Ok(())
     }
 }
 
@@ -375,6 +419,7 @@ const FIELDS: &[grammar::Field] = &[
 
 impl CanvasStyle {
     pub(crate) fn read(item: &Item, path: &str, root: bool) -> Result<Self> {
+        super::recipe::check_descent()?;
         let fields = grammar::record_fields(item, FIELDS)?;
         if !is_style(item) {
             return Err(invalid(format!("{path}: expected Canvas style scope")));
@@ -386,6 +431,7 @@ impl CanvasStyle {
         let mut anchors = HashSet::new();
         if let Some(item) = fields.get("panels") {
             for (index, item) in array_items(item)?.enumerate() {
+                operation::check()?;
                 let panel = PanelStyle::read(item, &format!("{path}.panels[{index}]"))?;
                 if !seen.insert(panel.address.clone()) {
                     return Err(invalid("duplicate Canvas style panel address"));
@@ -423,6 +469,7 @@ impl CanvasStyle {
     }
 
     pub(crate) fn apply(self, canvas: &mut Canvas) -> Result<()> {
+        super::recipe::check_descent()?;
         let Self {
             theme,
             configure,
@@ -488,38 +535,7 @@ impl CanvasStyle {
                     "multiple style declarations address the same target panel",
                 ));
             }
-            let target = placements
-                .payload_mut(index)
-                .ok_or_else(|| invalid("missing Canvas style target"))?;
-            match (panel.content, target) {
-                (PanelAppearance::Plot(style), Payload::Plot(plot))
-                    if plot.panel_root.is_none() =>
-                {
-                    style
-                        .apply(plot)
-                        .map_err(|e| e.with_prefix(&format!("{:?}.plot", panel.address)))?;
-                    placements.set_content_origin(index, None);
-                }
-                (PanelAppearance::Text(style), Payload::Text(text)) => {
-                    style
-                        .apply(text)
-                        .map_err(|e| e.with_prefix(&format!("{:?}.text", panel.address)))?;
-                    placements.set_content_origin(index, None);
-                }
-                (PanelAppearance::Fixed(style), Payload::Fixed(fixed)) => style.apply(fixed)?,
-                _ => {
-                    return Err(invalid(format!(
-                        "incompatible Canvas style owner {:?}",
-                        panel.address
-                    )))
-                }
-            }
-        }
-        let placements = Arc::make_mut(&mut canvas.placements);
-        if floating.len() != placements.free_count() {
-            return Err(invalid(
-                "Canvas style requires the corresponding ordered reservation placements",
-            ));
+            panel.apply(placements, index)?;
         }
         for (index, (style, owner)) in floating
             .into_iter()
@@ -545,6 +561,7 @@ impl Canvas {
         reason = "style capture retains grid panels, headers, prose, guides and reserved-slot placement requests in one ordered declaration"
     )]
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
+        super::recipe::check_descent()?;
         if self.placements.facets.is_some() {
             return Err(invalid("Faceted style recipes are unsupported"));
         }
@@ -648,11 +665,12 @@ impl Canvas {
                         "panels[{ordinal}]"
                     )))
                 }
-                Payload::Canvas(_) => {
-                    return Err(super::recipe::unsupported_nested_canvas(&format!(
-                        "panels[{ordinal}]"
-                    )))
-                }
+                Payload::Canvas(child) => (
+                    "canvas",
+                    child
+                        .capture_style(false)
+                        .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].canvas")))?,
+                ),
                 Payload::Vacant | Payload::Reserved(_) => unreachable!("populated content"),
             };
             fields.insert(kind, appearance);
@@ -736,6 +754,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
     use crate::recipe::style::{
         copy_fields, effective_theme, project_existing_style, project_text,
     };
+    super::recipe::check_descent()?;
     if is_style(item) {
         return Ok(project_existing_style(item, parent, root)?.into());
     }
@@ -810,6 +829,12 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
                     "plot",
                     crate::builder::recipe::style::project(plot, None, false)
                         .map_err(|e| e.with_prefix(&format!("panels[{index}].plot")))?,
+                );
+            } else if let Some(canvas) = source.get("canvas") {
+                style.insert(
+                    "canvas",
+                    project(canvas, None, false)
+                        .map_err(|e| e.with_prefix(&format!("panels[{index}].canvas")))?,
                 );
             } else if let Some(text) = source.get("text") {
                 style.insert(

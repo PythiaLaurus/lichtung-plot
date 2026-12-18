@@ -2261,8 +2261,9 @@ that footprint. A nested `canvas` in layout scope must itself have
 path addresses a retained slot, with original names or anchors at each step.
 Drop a whole group that depends on a removed facet key, and omit scientific
 scale groups. Range groups coordinate only actual filled scientific peers.
-A complete declaration can retain a partially filled template through explicit vacant slots; missing content in an ordinary
-full panel remains an error. No measured layout is serialized.
+A complete declaration can retain a partially filled template through
+explicit vacant slots; missing content in an ordinary full panel remains
+an error. No measured layout is serialized.
 
 ### Style Scope
 
@@ -2271,9 +2272,11 @@ visual requests without source observations. The selected root records its
 effective complete Theme; descendant native owners retain their explicit
 theme requests and inheritance. The style document has no construction-default
 theme slots. A complete or already scoped declaration can also be projected
-with `Recipe::style`, including an independently declared named grid Plot
-selected with `style_in`. This projection requires neither the old files
-nor fonts.
+with `Recipe::style`, including a grid Plot or nested Canvas selected with
+`style_in` by its complete path. Resolve that root's theme through the
+actual ancestors, even when the source is already a style. Descendants
+match local panel names or anchors within the selected branch. This
+projection requires neither the old files nor fonts.
 
 Applying a style to an existing owner retains its input snapshots, scientific
 windows, exact ticks, category membership and order, statistical policies,
