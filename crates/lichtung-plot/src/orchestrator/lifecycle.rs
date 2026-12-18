@@ -312,6 +312,12 @@ pub(crate) fn capture_selected(
             let mut report =
                 crate::layout::LayoutReport::capture(root, &plan, &captured_free_nodes)?;
             placement_context.complete_plots(root, &mut report, backend)?;
+            let mut drawn = root
+                .operation
+                .drawn_collector
+                .lock()
+                .map_err(|_| Error::Render("drawn collector lock poisoned".into()))?;
+            report.label_repels = std::mem::take(&mut drawn.label_repels).into();
             Ok(Some(report))
         },
     )

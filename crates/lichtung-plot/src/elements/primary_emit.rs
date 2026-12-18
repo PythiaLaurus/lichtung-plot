@@ -478,7 +478,76 @@ pub(crate) struct PrimaryRenderContext {
     pub(crate) clip_override: Option<DataClip>,
 }
 
+pub(crate) fn public_slot(source: &PlotDescription, tag: &PrimaryMarkTag) -> Option<usize> {
+    tag.row_slot.map(|slot| {
+        if tag.auxiliary_layer.is_some() {
+            slot
+        } else {
+            source.observation_slot(slot)
+        }
+    })
+}
+
 impl PrimaryRenderContext {
+    pub(crate) fn references(
+        &self,
+        source: &PlotDescription,
+        tag: &PrimaryMarkTag,
+        panel: &PanelPath,
+        line_domain: Option<Arc<crate::data::group_key::LineGroupDomain>>,
+    ) -> (Option<LayerSlot>, Option<ElementRef>, Option<ElementRef>) {
+        let (slot, decl_ref) = if let Some((slot, id)) = &tag.auxiliary_layer {
+            let r = ElementRef::layer(
+                &self.root_id,
+                &self.ancestors,
+                &self.placement_id,
+                id,
+                *slot,
+                panel,
+                &self.declaring_panel,
+            )
+            .with_domain_revision(Some(id.clone()));
+            (Some(*slot), Some(r))
+        } else {
+            let obs_rev = crate::elements::ops::primary_obs_revision(source, &self.layer_identity);
+            let r = source
+                .payload
+                .primary_child_ids
+                .get(tag.role, tag.side, 0)
+                .map(|cid| {
+                    ElementRef::child(
+                        &self.root_id,
+                        &self.ancestors,
+                        &self.placement_id,
+                        &self.layer_identity,
+                        cid,
+                        self.mount.clone(),
+                        tag.role,
+                        tag.side,
+                        panel,
+                        &self.declaring_panel,
+                        Some(obs_rev),
+                    )
+                    .with_line_domain(line_domain)
+                });
+            (self.mount.layer_slot(), r)
+        };
+        let selected_ref = decl_ref.as_ref().map(|d| {
+            if let Some(id) = tag.row_id {
+                d.row_id(id)
+            } else if let Some(mk) = &tag.member_key {
+                d.member(mk.clone())
+            } else if let Some(slot_i) = public_slot(source, tag) {
+                d.row_slot(slot_i)
+            } else if let Some(gk) = &tag.group_key {
+                d.group(gk.clone())
+            } else {
+                d.clone()
+            }
+        });
+        (slot, decl_ref, selected_ref)
+    }
+
     #[must_use]
     pub(crate) fn is_overlay(&self) -> bool {
         self.mount != ElementMount::Scientific(LayerSlot::Primary)
@@ -1077,13 +1146,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
     }
 
     fn public_slot(&self, tag: &PrimaryMarkTag) -> Option<usize> {
-        tag.row_slot.map(|slot| {
-            if tag.auxiliary_layer.is_some() {
-                slot
-            } else {
-                self.source.observation_slot(slot)
-            }
-        })
+        public_slot(self.source, tag)
     }
 
     fn record_drawn_op(&mut self, op: DrawOp) {
@@ -1147,6 +1210,21 @@ impl<'a> PrimaryOverrideBackend<'a> {
             tag.row_slot = self.public_slot(&tag);
             self.member_capture(&tag).push_hidden(&tag);
         }
+    }
+
+    fn reserve_label_op(&mut self) -> Result<()> {
+        // Frozen operation ranges have an exclusive u32 end. Check it
+        // before advancing either parallel arena for a tagged text or leader command.
+        if self.current_tag().is_some_and(|t| !t.is_chrome) {
+            if self.ops.len() >= u32::MAX as usize {
+                return Err(crate::Error::Render(
+                    "primary label capture exceeds u32 operation range".into(),
+                ));
+            }
+            crate::render::backend::reserve_text_records(&mut self.ops, 1)?;
+            crate::render::backend::reserve_text_records(&mut self.op_scopes, 1)?;
+        }
+        Ok(())
     }
 
     fn emit_planned_text(
@@ -1255,57 +1333,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
             }
             return Some(existing);
         }
-        let (slot, decl_ref) = if let Some((slot, id)) = &tag.auxiliary_layer {
-            let r = ElementRef::layer(
-                &self.ctx.root_id,
-                &self.ctx.ancestors,
-                &self.ctx.placement_id,
-                id,
-                *slot,
-                &panel,
-                &self.ctx.declaring_panel,
-            )
-            .with_domain_revision(Some(id.clone()));
-            (Some(*slot), Some(r))
-        } else {
-            let obs_rev =
-                crate::elements::ops::primary_obs_revision(self.source, &self.ctx.layer_identity);
-            let r = self
-                .source
-                .payload
-                .primary_child_ids
-                .get(tag.role, tag.side, 0)
-                .map(|cid| {
-                    ElementRef::child(
-                        &self.ctx.root_id,
-                        &self.ctx.ancestors,
-                        &self.ctx.placement_id,
-                        &self.ctx.layer_identity,
-                        cid,
-                        self.ctx.mount.clone(),
-                        tag.role,
-                        tag.side,
-                        &panel,
-                        &self.ctx.declaring_panel,
-                        Some(obs_rev),
-                    )
-                    .with_line_domain(self.line_domain.clone())
-                });
-            (self.ctx.mount.layer_slot(), r)
-        };
-        let selected_ref = decl_ref.as_ref().map(|d| {
-            if let Some(id) = tag.row_id {
-                d.row_id(id)
-            } else if let Some(mk) = &tag.member_key {
-                d.member(mk.clone())
-            } else if let Some(slot_i) = self.public_slot(tag) {
-                d.row_slot(slot_i)
-            } else if let Some(gk) = &tag.group_key {
-                d.group(gk.clone())
-            } else {
-                d.clone()
-            }
-        });
+        let (slot, decl_ref, selected_ref) =
+            self.ctx
+                .references(self.source, tag, &panel, self.line_domain.clone());
         let source_rows = tag
             .member_rows
             .as_deref()
@@ -1825,6 +1855,10 @@ pub(crate) fn build_marker_css(
 }
 
 impl Backend for PrimaryOverrideBackend<'_> {
+    fn report_repels(&mut self, labels: &crate::plots::point_labels::PlacedLabels) -> Result<()> {
+        labels.report(self.source, self.ctx)
+    }
+
     fn hidden_label(&mut self, tag: &PrimaryMarkTag, size: f64) -> Result<()> {
         let slot = self.public_slot(tag);
         let members = &mut self.member_capture(tag).hidden_members;
@@ -1889,11 +1923,36 @@ impl Backend for PrimaryOverrideBackend<'_> {
             self.record_hidden_tag();
             return Ok(());
         }
-        if let Some(rec) = self.resolve_override() {
-            if rec.visible == Some(false) {
-                self.record_hidden_tag();
-                return Ok(());
-            }
+        let record = self.resolve_override();
+        if record
+            .as_ref()
+            .is_some_and(|rec| rec.visible == Some(false))
+        {
+            self.record_hidden_tag();
+            return Ok(());
+        }
+        let label = self.current_tag().is_some_and(|t| t.label);
+        if label {
+            self.reserve_label_op()?;
+        }
+        let edit = record.as_ref().filter(|_| label);
+        let clip = edit
+            .and_then(|r| r.clip.as_ref())
+            .and_then(|c| self.clip_to_svg_path(c));
+        if let Some((ref d, rule)) = clip {
+            self.begin_path_clip(d, rule)?;
+        }
+        let group = edit.filter(|r| {
+            r.opacity.is_some()
+                || r.blend.is_some_and(|b| b != BlendMode::Normal)
+                || r.isolation == Some(Isolation::Isolate)
+        });
+        if let Some(r) = group {
+            self.begin_composite_group(
+                r.opacity.unwrap_or(1.),
+                r.blend.unwrap_or(BlendMode::Normal),
+                r.isolation.unwrap_or(Isolation::Auto),
+            )?;
         }
         self.record_drawn_op(DrawOp::Path(path.clone()));
         let kind = match self.current_tag().map(|t| t.role) {
@@ -1907,7 +1966,15 @@ impl Backend for PrimaryOverrideBackend<'_> {
             _ if path.fill.is_some() => GeometryKind::Path,
             _ => GeometryKind::Line,
         };
-        self.emit_owned(kind, |b| b.draw_vector_path(path))
+        let result = self.emit_owned(kind, |b| b.draw_vector_path(path));
+        if group.is_some() {
+            self.end_composite_group()?;
+        }
+        if clip.is_some() {
+            self.scope_table.pop()?;
+            self.inner.end_clip()?;
+        }
+        result
     }
 
     fn draw_inline_image(&mut self, image: &CanonicalInlineImage) -> Result<()> {
@@ -2881,17 +2948,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
             }
             return Ok(());
         }
-        // Frozen operation ranges have an exclusive u32 end. Check it
-        // before advancing either parallel arena for a tagged text plan.
-        if self.current_tag().is_some_and(|t| !t.is_chrome) {
-            if self.ops.len() >= u32::MAX as usize {
-                return Err(crate::Error::Render(
-                    "primary text capture exceeds u32 operation range".into(),
-                ));
-            }
-            crate::render::backend::reserve_text_records(&mut self.ops, 1)?;
-            crate::render::backend::reserve_text_records(&mut self.op_scopes, 1)?;
-        }
+        self.reserve_label_op()?;
         if let Some(ref r) = rec {
             if let Some(rot) = r.rotation {
                 placement.rotation = rot;

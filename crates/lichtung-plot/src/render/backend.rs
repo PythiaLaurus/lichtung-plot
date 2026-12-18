@@ -603,6 +603,14 @@ pub trait Backend {
     )]
     fn begin_mark_tag(&mut self, _tag: &crate::elements::primary_emit::PrimaryMarkTag) {}
 
+    /// Publish decisions only during capture of an accepted mark plan.
+    fn report_repels(
+        &mut self,
+        _labels: &crate::plots::point_labels::PlacedLabels,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// Retain the identity of a suppressed label without opening a paint
     /// scope, a pick owner or a text command.
     fn hidden_label(

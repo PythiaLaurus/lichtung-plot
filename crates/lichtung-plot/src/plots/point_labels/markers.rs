@@ -1,0 +1,170 @@
+//! Marker footprints from the winning native or vector operands, including
+//! unlabelled observations. The leader uses the contour, not the envelope.
+
+use crate::{
+    data::source::{reserve_source, sort_source_by},
+    elements::{
+        drawn_store::{ScatterPointMeta, TaggedDrawOps},
+        picking_scene::vector_contours,
+    },
+    orchestrator::elements_draw::DrawOp,
+    render::{
+        backend::{reserve_text_records, Point2D, PointStyle, POLYGON_MITER_LIMIT},
+        primitives::{CanonicalMarkers, CanonicalScatter},
+    },
+    style::{LineCap, LineJoin},
+    Error, Result,
+};
+use kurbo::{BezPath, Line, Point, Rect, Shape};
+
+#[derive(Default)]
+pub(crate) struct Markers(Vec<Marker>);
+
+struct Marker {
+    slot: usize,
+    bounds: Rect,
+    edge: Edge,
+}
+
+enum Edge {
+    Circle(f64),
+    Paths(Vec<BezPath>),
+}
+
+impl Markers {
+    pub(crate) fn native(
+        &mut self,
+        points: &[Point2D],
+        style: &PointStyle,
+        meta: &[ScatterPointMeta],
+        height: f64,
+    ) -> Result<()> {
+        let scatter = CanonicalScatter::new(points, style, height, None)?;
+        let pen = scatter
+            .outline
+            .filter(|(c, _)| c.get_alpha() > 0.)
+            .map_or(0., |(_, w)| w.value());
+        if scatter.color.get_alpha() == 0. && pen == 0. {
+            return Ok(());
+        }
+        reserve_source(&mut self.0, points.len())?;
+        match scatter.markers {
+            CanonicalMarkers::Circles { points, radius } => {
+                let r = radius.value() + pen / 2.;
+                for (p, m) in points.into_iter().zip(meta) {
+                    crate::operation::check()?;
+                    let (x, y) = (p.x.value(), p.y.value());
+                    self.0.push(Marker {
+                        slot: m.row_slot.expect("point row"),
+                        bounds: Rect::new(x - r, y - r, x + r, y + r),
+                        edge: Edge::Circle(r),
+                    });
+                }
+            }
+            CanonicalMarkers::Triangles(triangles) => {
+                for (vertices, m) in triangles.into_iter().zip(meta) {
+                    crate::operation::check()?;
+                    let [a, b, c] = vertices.map(|p| Point::new(p.x.value(), p.y.value()));
+                    let mut path = BezPath::new();
+                    path.move_to(a);
+                    path.line_to(b);
+                    path.line_to(c);
+                    path.close_path();
+                    if pen > 0. {
+                        path = crate::render::ink::stroke_outline(
+                            path.iter(),
+                            pen,
+                            LineCap::Butt,
+                            LineJoin::Miter,
+                            POLYGON_MITER_LIMIT,
+                        );
+                    }
+                    self.0.push(Marker {
+                        slot: m.row_slot.expect("point row"),
+                        bounds: path.bounding_box(),
+                        edge: Edge::Paths(vec![path]),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn vector(&mut self, tagged: &TaggedDrawOps) -> Result<()> {
+        let mut index = std::collections::HashMap::new();
+        for span in &tagged.spans {
+            crate::operation::check()?;
+            let Some(slot) = span.meta.row_slot else {
+                continue;
+            };
+            let ops = &tagged.ops[span.start as usize..span.end as usize];
+            for op in ops {
+                let DrawOp::Path(path) = op else { continue };
+                vector_contours(path, |contour| {
+                    if contour.is_empty() {
+                        return Ok(());
+                    }
+                    let b = contour.bounding_box();
+                    if !b.is_finite() {
+                        return Err(Error::Render("invalid marker ink bounds".into()));
+                    }
+                    index.try_reserve(1).map_err(|e| {
+                        Error::Render(format!("marker index allocation: {e}").into())
+                    })?;
+                    let i = *index.entry(slot).or_insert(self.0.len());
+                    if i == self.0.len() {
+                        reserve_text_records(&mut self.0, 1)?;
+                        self.0.push(Marker {
+                            slot,
+                            bounds: b,
+                            edge: Edge::Paths(Vec::new()),
+                        });
+                    }
+                    let marker = &mut self.0[i];
+                    marker.bounds = marker.bounds.union(b);
+                    let Edge::Paths(paths) = &mut marker.edge else {
+                        unreachable!()
+                    };
+                    reserve_text_records(paths, 1)?;
+                    paths.push(contour);
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn bounds(
+        &mut self,
+        panel: Rect,
+    ) -> Result<impl Iterator<Item = (usize, Rect)> + '_> {
+        sort_source_by(&mut self.0, |a, b| a.slot.cmp(&b.slot))?;
+        Ok(self
+            .0
+            .iter()
+            .map(move |m| (m.slot, m.bounds.intersect(panel)))
+            .filter(|(_, b)| b.width() > 0. && b.height() > 0.))
+    }
+
+    pub(super) fn contact(&self, slot: usize, anchor: Point, target: Point) -> Result<Point> {
+        let Ok(index) = self.0.binary_search_by_key(&slot, |m| m.slot) else {
+            return Ok(anchor);
+        };
+        let line = Line::new(anchor, target);
+        let step = target - anchor;
+        let t = match &self.0[index].edge {
+            Edge::Circle(r) => *r / step.hypot(),
+            Edge::Paths(paths) => {
+                let mut last = 0_f64;
+                for segment in paths.iter().flat_map(BezPath::segments) {
+                    crate::operation::check()?;
+                    for hit in segment.intersect_line(line) {
+                        last = last.max(hit.line_t);
+                    }
+                }
+                last
+            }
+        };
+        Ok(anchor + step * t.min(1.))
+    }
+}

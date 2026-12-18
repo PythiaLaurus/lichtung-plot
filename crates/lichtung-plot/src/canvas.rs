@@ -10412,6 +10412,13 @@ impl Backend for FreePanelBackend<'_> {
         self.inner.begin_mark_tag(tag);
     }
 
+    fn report_repels(
+        &mut self,
+        labels: &crate::plots::point_labels::PlacedLabels,
+    ) -> Result<(), Error> {
+        self.inner.report_repels(labels)
+    }
+
     fn hidden_label(
         &mut self,
         tag: &crate::elements::primary_emit::PrimaryMarkTag,

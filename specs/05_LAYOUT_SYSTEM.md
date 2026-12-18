@@ -892,6 +892,35 @@ Frame tile elements must be callback-free. Recipe capture rejects explicit
 frames and theme frame roles that cannot be inherited from a preset; the
 current recipe grammar has no frame declaration.
 
+### Observation Label Clearance
+
+`text::LabelRepel` is optional per `elements::PointLabels` binding. Solve in
+original member order for each actual panel occurrence, after text selection
+and marker projection. Keep the entire rotated logical and ink envelope
+(including the measured frame) inside the panel. Reserve `box_padding_px`
+(default 3) around each box and `point_padding_px` (default 2) around each
+painted marker envelope in the binding, including unlabelled points.
+Distances are finite nonnegative CSS pixels. Do not use label displacement
+to change the data window, text size or clipping.
+
+`RepelDirection::{Both,X,Y}` restricts translation in display axes, default
+Both. Search the nearest admissible panel position, branching at each blocking
+edge in order of displacement with seeded tie breaking (default seed 0).
+`max_iterations` is a positive limit per label (default 2000). Check the final
+measured placement before accepting it. `max_overlaps` is absent by default;
+when supplied, suppress a label whose starting box conflicts with more than
+this many markers and already accepted labels. Other misses are layout
+conflicts (`RepelFailure::Error`) unless `Hide` was requested. A hidden label
+does not reserve space. Leaders run from marker ink to the nearest edge of
+the final label and are omitted below `min_leader_px` (default 6).
+
+`LayoutReport::label_repels()` reports `LabelRepelReport`
+values with the actual member reference, original slot and optional row ID,
+anchor, final bounds, displacement, optional leader endpoints, hidden reason
+and `LabelConflict` records with the opposing reference, obstacle bounds
+and intersection of the clearance envelopes. Coordinates use the report's top-down page
+CSS pixels. Missing values have no label occurrence.
+
 ### Fixed Inline Formula Graphics
 
 `FormulaBox::from_asset(asset, baseline)` uses the captured `ImageAsset`'s

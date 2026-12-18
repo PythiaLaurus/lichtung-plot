@@ -262,12 +262,18 @@ Its const readers `get_color()`, `get_alpha()` and `get_radius()` preserve optio
 request presence. Radius and alpha coefficients validate immediately; color/alpha edits remain
 infallible, with alpha editing retaining its const-call capability.
 
-PointLayer labels retain the position policy from `crates/lichtung-plot/src/plots/line.rs`: add final
+Without repel, PointLayer labels retain the position policy from `crates/lichtung-plot/src/plots/line.rs`: add final
 radius plus resolved nominal gap to both projected coordinates, apply Rust
 `f64::round()` to whole CSS pixels (halfway away from zero), then canonicalize.
 Use horizontal Start, vertical Middle, zero rotation and Start-aligned lines.
 Required visible labels contribute complete unclipped ink; do not clamp to root
 origin or reinterpret the nominal gap as a painted-edge minimum.
+
+With repel, the movement starts from the projected reference with authored
+text placement applied. Color, alpha, and the layer's hue have no effect on
+the leader pen. Its directive independently inherits the effective
+`AnnotationTheme::get_label_leader`, disables the leader, or supplies a
+complete Stroke. An arrow requires an enabled leader.
 
 `BarPointLayer` owns independent category/value observations and optional
 positioned series. Its explicit Color retains complete opacity, and its explicit

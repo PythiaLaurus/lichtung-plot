@@ -204,8 +204,12 @@ validated_component!(AnnotationTheme {
     borrow waterfall_shelf: ValueShelfSpacing => get_waterfall_shelf,
     copy planning_backdrop: OpaqueColor => get_planning_backdrop,
     borrow text_frame: TextFrameTheme => get_text_frame,
+    borrow label_leader: crate::style::Stroke => get_label_leader,
 } validate |value| {
     value.get_text_frame().validate()?;
+    if value.get_label_leader().has_custom_callback() {
+        return Err(crate::Error::Data("annotation label leader cannot contain a custom callback".into()));
+    }
     value.get_significance().validate()?;
     value.get_cells().validate()?;
     value.get_estimates().validate()?;
@@ -258,6 +262,7 @@ impl AnnotationTheme {
                     f64::from(axis_width) / 2.,
                 )?),
             )?,
+            crate::style::Stroke::new(foreground, 0.75)?,
         )
     }
 

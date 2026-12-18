@@ -1038,24 +1038,35 @@ pub(crate) fn measure_marks(
     )?;
     let dimensions = context.assignment.local.dimensions;
     let (w, h) = dimensions.canvas_size().layout_dimensions()?;
-    if let Some(labels) = LabelGroup::new(context.registered) {
-        let frame =
-            crate::coordinates::space::FrameContext::from_projection(&layout.projection, w, h)
-                .with_secondary_temporal(Some(&context.registered.secondary_temporal));
-        payload.labels = labels.measure(
-            label_anchors,
-            &theme.with_text_projection(context.registered, layout, dimensions),
-            &frame,
-            payload.clip,
-            context.fit_scope(),
-        )?;
-    }
     if need_vector {
         payload.vector_override = crate::orchestrator::elements_draw::build_scatter_vector_ops(
             &point_records,
             (w, h),
             &layout.projection,
             &context.registered.appearance,
+        )?;
+    }
+    if let Some(labels) = LabelGroup::new(context.registered) {
+        let frame =
+            crate::coordinates::space::FrameContext::from_projection(&layout.projection, w, h)
+                .with_secondary_temporal(Some(&context.registered.secondary_temporal));
+        let mut markers = super::point_labels::Markers::default();
+        if labels.repels() {
+            if let Some(vector) = &payload.vector_override {
+                markers.vector(vector)?;
+            } else {
+                for ((points, style), meta) in payload.groups.iter().zip(&payload.point_meta) {
+                    markers.native(points, style, meta, h)?;
+                }
+            }
+        }
+        payload.labels = labels.measure(
+            label_anchors,
+            markers,
+            &theme.with_text_projection(context.registered, layout, dimensions),
+            &frame,
+            payload.clip,
+            context.fit_scope(),
         )?;
     }
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();

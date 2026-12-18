@@ -22,6 +22,13 @@ use crate::{
     Result, Text,
 };
 
+mod markers;
+mod repel;
+pub(crate) mod report;
+mod solver;
+
+pub(crate) use markers::Markers;
+
 /// The host supplies the effective primary window, including `axis_in`.
 /// Independent secondary assignments replace it on just the selected axis.
 pub(crate) fn label_windows(
@@ -141,6 +148,10 @@ impl<'a> LabelGroup<'a> {
             role: &reg.appearance.typography.annotations.point_layer_label,
             panel: reg.scope.source_facet_path(source),
         })
+    }
+
+    pub(crate) fn repels(&self) -> bool {
+        self.labels.options.get_repel().is_some()
     }
 
     fn rows(&self) -> Option<&crate::data::SourceRows> {
@@ -366,9 +377,57 @@ impl<'a> LabelGroup<'a> {
         Ok(())
     }
 
+    fn explicit_position(&self, label: &Label) -> bool {
+        label.local_anchor.is_some()
+            || label
+                .text
+                .appearance(self.role)
+                .layout
+                .is_some_and(|layout| {
+                    (self.supplemental.is_none() && layout.get_anchor().is_some())
+                        || layout.get_offset().is_some()
+                })
+    }
+
+    fn measure_one(
+        &self,
+        label: &Label,
+        slot: usize,
+        eligible: &[usize],
+        width: i64,
+        request: &TextRequestContext<'_, '_>,
+        scope: &fit::FitScope,
+    ) -> std::result::Result<crate::layout::ResolvedTextPlan, PlanError> {
+        let appearance = label.text.appearance(self.role);
+        let measure = |width| {
+            crate::layout::text::request::measure_authored_occurrence(
+                request,
+                &label.text,
+                appearance,
+                width,
+                label
+                    .text
+                    .resolved_alignment(crate::text::TextAlignment::Start)
+                    .into(),
+                "observation label",
+                &scope.child(crate::layout::AddressRole::Annotation, slot)?,
+                (slot, eligible),
+            )
+        };
+        // Keep the authored width and wrapping policy. When only the
+        // panel width fails, retain the full measured label so the
+        // repeller can apply its own failure policy to that member.
+        match measure(width)? {
+            fit::FitOutcome::Measured(plan) => Ok(plan),
+            fit::FitOutcome::Miss(_) if self.repels() => fit::measured(measure(i64::MAX)),
+            fit::FitOutcome::Miss(miss) => Err(miss.into()),
+        }
+    }
+
     pub(crate) fn measure(
         &self,
         anchors: Vec<(usize, LabelAnchor)>,
+        markers: Markers,
         request: &TextRequestContext<'_, '_>,
         frame: &FrameContext<'_>,
         panel: PixelRect,
@@ -383,36 +442,36 @@ impl<'a> LabelGroup<'a> {
         let width =
             crate::layout::maximum_width_quanta(panel.width()).map_err(crate::Error::from)?;
         let mut selected = PlacedLabels::default();
+        let mut repeller = self
+            .labels
+            .options
+            .get_repel()
+            .map(|policy| repel::Repeller::new(policy, request.theme, frame, panel, markers))
+            .transpose()?;
+        if repeller.is_some() {
+            reserve_source(&mut selected.decisions, anchors.len())?;
+        }
         self.visit(
             anchors,
-            |slot, anchor, size| selected.hide(self.tag(slot, anchor.data)?, size),
+            |slot, anchor, size| {
+                let tag = self.tag(slot, anchor.data)?;
+                if self.repels() {
+                    selected.decisions.push((
+                        tag.clone(),
+                        repel::hidden(repel::anchor(anchor.point, frame.figure_height)?),
+                    ));
+                }
+                selected.hide(tag, size)
+            },
             |slot, anchor, label, eligible| {
                 let Some(point) = label.reference(anchor, frame) else {
                     return Ok(None);
                 };
-                let appearance = label.text.appearance(self.role);
-                let plan =
-                    fit::measured(crate::layout::text::request::measure_authored_occurrence(
-                        request,
-                        &label.text,
-                        appearance,
-                        width,
-                        label
-                            .text
-                            .resolved_alignment(crate::text::TextAlignment::Start)
-                            .into(),
-                        "observation label",
-                        &scope.child(crate::layout::AddressRole::Annotation, slot)?,
-                        (slot, eligible),
-                    ))?;
+                let plan = self.measure_one(&label, slot, eligible, width, request, scope)?;
                 if plan.lines.is_empty() {
                     return Ok(Some(plan.style.font_size));
                 }
-                let explicit = label.local_anchor.is_some()
-                    || appearance.layout.is_some_and(|layout| {
-                        (self.supplemental.is_none() && layout.get_anchor().is_some())
-                            || layout.get_offset().is_some()
-                    });
+                let explicit = self.repels() || self.explicit_position(&label);
                 let placed = PlacedText::middle(plan, point, TextAnchor::Start, 0.)?;
                 plans.push(placed);
                 indices.push(slot);
@@ -420,27 +479,39 @@ impl<'a> LabelGroup<'a> {
                     self.tag(slot, anchor.data)?,
                     label.visible_clip,
                     (!explicit).then_some((anchor.radius, point)),
+                    anchor.point,
                 ));
                 Ok(None)
             },
         )?;
         font_fit::uniform_placed(request, &mut plans, scope)?;
-        for (placed, (_, _, radius)) in plans.iter_mut().zip(&metadata) {
+        for (placed, (_, _, radius, _)) in plans.iter_mut().zip(&metadata) {
             crate::operation::check()?;
             if let Some((radius, point)) = radius {
                 self.position_label(placed, *point, *radius, request, panel)?;
             }
         }
         visibility::apply(&mut plans, &indices, panel, false, scope)?;
-        if plans.iter().any(|p| {
-            p.plan.request.as_ref().and_then(TextLayout::get_overlap)
-                == Some(TextOverlap::RequireNonOverlap)
-        }) {
+        if !self.repels()
+            && plans.iter().any(|p| {
+                p.plan.request.as_ref().and_then(TextLayout::get_overlap)
+                    == Some(TextOverlap::RequireNonOverlap)
+            })
+        {
             visibility::require_nonoverlap(&mut plans, scope)?;
         }
         reserve_source(&mut selected.visible, plans.len())?;
-        for (mut placed, (tag, visible_clip, _)) in plans.into_iter().zip(metadata) {
+        for (mut placed, (tag, visible_clip, _, point)) in plans.into_iter().zip(metadata) {
             crate::operation::check()?;
+            let leader = if let Some(solver) = &mut repeller {
+                let slot = tag.row_slot.expect("label row");
+                let record = LabelRecord::new(self.rows(), slot);
+                solver
+                    .place(&mut placed, &tag, point, scope, &mut selected, record)
+                    .map_err(|e| record.annotate(e))?
+            } else {
+                None
+            };
             if placed.plan.lines.is_empty() {
                 selected.hide(tag, placed.plan.style.font_size)?;
             } else {
@@ -449,6 +520,7 @@ impl<'a> LabelGroup<'a> {
                     placed,
                     tag,
                     visible_clip,
+                    leader,
                 });
             }
         }
@@ -460,9 +532,14 @@ impl<'a> LabelGroup<'a> {
 pub(crate) struct PlacedLabels {
     pub(crate) visible: Vec<PlacedLabel>,
     hidden: Vec<(PrimaryMarkTag, f64)>,
+    decisions: Vec<(PrimaryMarkTag, report::Decision)>,
+    failure: Option<Box<(PrimaryMarkTag, LabelRecord, fit::FitFailure)>>,
 }
 
 impl PlacedLabels {
+    pub(crate) fn repelled(&self) -> bool {
+        !self.decisions.is_empty()
+    }
     fn hide(&mut self, tag: PrimaryMarkTag, size: f64) -> Result<()> {
         crate::render::backend::reserve_text_records(&mut self.hidden, 1)?;
         self.hidden.push((tag, size));
@@ -470,6 +547,10 @@ impl PlacedLabels {
     }
 
     pub(crate) fn record_hidden(&self, backend: &mut dyn Backend) -> Result<()> {
+        if !self.decisions.is_empty() {
+            backend.report_repels(self)?;
+        }
+        self.check_failure(None)?;
         for (tag, size) in &self.hidden {
             crate::operation::check()?;
             backend.hidden_label(tag, *size)?;
@@ -504,6 +585,7 @@ pub(crate) struct PlacedLabel {
     placed: PlacedText,
     tag: PrimaryMarkTag,
     visible_clip: bool,
+    leader: Option<repel::Leader>,
 }
 
 impl PlacedLabel {
@@ -519,6 +601,15 @@ impl PlacedLabel {
         &self.placed
     }
 
+    pub(crate) fn draw_leader(&self, backend: &mut dyn Backend) -> Result<()> {
+        if let Some(leader) = &self.leader {
+            with_mark_tag(backend, &self.tag, |b| {
+                crate::orchestrator::elements_draw::replay_draw_ops(&leader.ops, b)
+            })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn draw_in_panel(&self, backend: &mut dyn Backend) -> Result<()> {
         crate::operation::check()?;
         with_mark_tag(backend, &self.tag, |b| self.placed.draw(b))
@@ -529,6 +620,9 @@ impl PlacedLabel {
         geometry: &mut crate::render::geometry::GeometrySnapshot,
         panel: PixelRect,
     ) -> Result<()> {
+        if let Some(leader) = &self.leader {
+            geometry.record(Some(leader.ink), Some(panel))?;
+        }
         geometry.text(
             self.placed.placement,
             &self.placed.plan,
@@ -541,6 +635,11 @@ impl PlacedLabel {
         backend: &mut dyn Backend,
         panel: PixelRect,
     ) -> Result<()> {
+        if labels.iter().any(|l| l.leader.is_some()) {
+            with_clip(backend, panel, |b| {
+                labels.iter().try_for_each(|l| l.draw_leader(b))
+            })?;
+        }
         // A single panel scope for each contiguous run preserves both paint
         // order and local Visible overrides, including during frozen replay.
         for run in labels.chunk_by(|a, b| a.visible_clip == b.visible_clip) {

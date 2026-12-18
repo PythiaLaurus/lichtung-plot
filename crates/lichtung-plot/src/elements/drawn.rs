@@ -1698,6 +1698,7 @@ impl LocalCaptures {
 /// Mutable per-operation collector reset per panel on each layout feedback round.
 #[derive(Debug)]
 pub(crate) struct DrawnCollector {
+    pub(crate) label_repels: Vec<crate::layout::LabelRepelReport>,
     local: LocalCaptures,
     /// Accepted viewport of an independently trained floating source. Its
     /// content-driven height may differ from the measurement allocation.
@@ -1710,6 +1711,7 @@ impl Default for DrawnCollector {
     fn default() -> Self {
         Self {
             placement_size: None,
+            label_repels: Vec::new(),
             panels: Arc::from([]),
             entries: Vec::new(),
             local: LocalCaptures::default(),
@@ -1762,6 +1764,18 @@ impl DrawnCollector {
         local: &mut Self,
         viewport: Option<crate::composition::ClippedView>,
     ) -> Result<()> {
+        crate::layout::fit::reserve_growth(
+            &mut self.label_repels,
+            local.label_repels.len(),
+            "placed label reports",
+        )?;
+        for mut label in local.label_repels.drain(..) {
+            crate::operation::check()?;
+            if let Some(view) = viewport {
+                label.place(view)?;
+            }
+            self.label_repels.push(label);
+        }
         let placed = viewport.map(Arc::new);
         crate::layout::fit::reserve_growth(
             &mut self.entries,

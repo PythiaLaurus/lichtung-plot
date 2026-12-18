@@ -2337,6 +2337,49 @@ impl PickSceneBuilder {
     }
 }
 
+/// Painted vector contours used for label clearance and leader contacts.
+/// Reuse picking's dash phasing, gap pen, joins and degenerate caps.
+pub(crate) fn vector_contours(
+    vp: &CanonicalVectorPath,
+    mut visit: impl FnMut(BezPath) -> Result<()>,
+) -> Result<()> {
+    let mut leaves = Vec::new();
+    push_canonical_vector_path(vp, None, &mut leaves);
+    for leaf in leaves {
+        crate::operation::check()?;
+        match leaf.geom {
+            PickLeafGeom::PathFill { bez, .. } => visit(close_for_fill(&bez))?,
+            PickLeafGeom::PathStroke { bez, stroke, .. } => {
+                if !stroke.dashes.is_empty() {
+                    use crate::render::vector::{check_dash_capacity, dash_demand};
+                    check_dash_capacity(dash_demand(bez.perimeter(1e-4), &stroke.dashes))?;
+                }
+                let expanded = ExpandedStroke::build(&bez, &stroke);
+                visit(expanded.outline)?;
+                for cap in expanded.zero_caps {
+                    crate::operation::check()?;
+                    visit(match cap {
+                        ZeroCap::Disk { cx, cy, r } => {
+                            kurbo::Circle::new((cx, cy), r).to_path(1. / 1024.)
+                        }
+                        ZeroCap::OrientedSquare {
+                            cx,
+                            cy,
+                            tx,
+                            ty,
+                            half,
+                        } => {
+                            Affine::new([tx, ty, -ty, tx, cx, cy])
+                                * KRect::new(-half, -half, half, half).to_path(0.)
+                        }
+                    })?;
+                }
+            }
+            _ => unreachable!("vector path creates only fill and stroke leaves"),
+        }
+    }
+    Ok(())
+}
 fn push_canonical_vector_path(
     vp: &CanonicalVectorPath,
     owner: Option<u32>,

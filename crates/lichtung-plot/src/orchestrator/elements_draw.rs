@@ -7639,6 +7639,42 @@ fn arrow_tips(path: &Path2D) -> ArrowTips {
     }
 }
 
+/// Freeze the leader with the same pen and arrowhead construction as an
+/// authored segment. The caller owns the observation tag and clip.
+pub(crate) fn label_leader(
+    endpoints: [(f64, f64); 2],
+    stroke: &Stroke,
+    arrow: Option<ArrowStyle>,
+    frame: &FrameContext<'_>,
+    theme: &ResolvedTheme,
+) -> Result<Vec<DrawOp>> {
+    let tf = Transform2D::figure_px();
+    let pen = resolve_stroke(stroke, &tf, frame, theme)?;
+    let mut ops = Vec::new();
+    if pen.width == 0.
+        || !(pen.paint.visible()
+            || pen
+                .gap_paint
+                .as_ref()
+                .is_some_and(CanonicalSvgPaint::visible))
+    {
+        return Ok(ops);
+    }
+    let path = Path2D::from_points(endpoints, false)?;
+    let tips = arrow_tips(&path);
+    let mut shapes = vec![PreparedShape {
+        path_css: ShapePath::Plain(path),
+        base_fill: None,
+        base_stroke: Some(pen.clone()),
+        fill_rule: FillRule::NonZero,
+        member: None,
+    }];
+    if let Some(arrow) = arrow {
+        append_arrowheads(arrow, tips, Some(&pen), None, &mut shapes)?;
+    }
+    emit_shapes_pass_major(&shapes, &[], &tf, frame, theme, None, &mut ops)?;
+    Ok(ops)
+}
 fn append_arrowheads(
     arrow: ArrowStyle,
     tips: ArrowTips,

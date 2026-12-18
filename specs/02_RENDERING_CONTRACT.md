@@ -770,6 +770,15 @@ With `labels_at`, nulls suppress only their labels, and `get_point_labels`
 returns the bound options. Reading and reattaching the whole layer preserves
 the original column and local edits under a fresh layer identity.
 
+`PointLabels::repel(LabelRepel)` opts a binding into display-space
+placement. Clearing it with `None` restores the nominal placement. Both
+Scatter and supplemental PointLayer retain the original data, training
+domains, optional label values, source rows and local edits. Leader, arrow,
+frame and text use a single observation selection for picking and frozen
+extraction. Re-layout solves against the new projection; replay of an
+Output or extracted member retains its actual CSS geometry. Recipe capture
+rejects unrepresentable repel declarations and custom label leader roles.
+
 PointLayer legend_label accepts Text. Its source tree identifies the layer
 independently of block style and layout. For literal categorical names,
 aliases/humanization replace only the display source, retaining exact style/layout.

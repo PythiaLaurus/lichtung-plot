@@ -9,7 +9,9 @@ pub use crate::spec::TextWeight;
 
 mod fit;
 mod frame;
+mod repel;
 pub use frame::{TextFrame, TextFrameShape};
+pub use repel::{LabelRepel, RepelDirection, RepelFailure};
 mod markup;
 mod metrics;
 pub(crate) mod outline;

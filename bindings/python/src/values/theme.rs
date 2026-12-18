@@ -117,7 +117,7 @@ macro_rules! theme_record {
     ($wrapper:ident, $name:literal, $native:path, $module:literal, {
         $($field:ident: $input:ty $(= $default:tt)? =>
             $get:ident ($output:ty) [$($kind:ident)+]),+ $(,)?
-    }) => {
+    } $(retain $retained:ident = $initial:expr),*) => {
         #[pyclass(name = $name, module = $module, frozen, eq, skip_from_py_object)]
         #[derive(Clone, PartialEq)]
         pub(crate) struct $wrapper {
@@ -135,7 +135,7 @@ macro_rules! theme_record {
             )]
             fn new($($field: $input),+) -> PyResult<Self> {
                 Ok(Self {
-                    native: <$native>::new($(record_input!($($kind)+, $field)),+)
+                    native: <$native>::new($(record_input!($($kind)+, $field)),+ $(, $initial)*)
                         .map_err(native_error)?,
                 })
             }
@@ -162,7 +162,7 @@ macro_rules! theme_record {
                     };
                 )+
                 Ok(Self {
-                    native: <$native>::new($($field),+).map_err(native_error)?,
+                    native: <$native>::new($($field),+ $(,self.native.$retained().clone())*).map_err(native_error)?,
                 })
             }
         }

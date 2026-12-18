@@ -485,7 +485,7 @@ still use body em independently. No universal root/panel floor is implied.
 
 AnnotationTheme owns SignificanceGeometry, CellAnnotationGeometry,
 EstimateAnnotationGeometry, point_label_gap, panel_text_padding,
-ValueShelfSpacing waterfall_shelf, TextFrameTheme text_frame and opaque
+ValueShelfSpacing waterfall_shelf, TextFrameTheme text_frame, Stroke label_leader and opaque
 planning_backdrop. Text belongs to the complete typography roles;
 content/presence/targets remain policies.
 
@@ -499,6 +499,7 @@ content/presence/targets remain policies.
 | estimates.panel_inset / guide_clearance / numeric_label_gap | estimate_detail em; inset left/right only, numeric gap center-relative | 6/14 per horizontal edge;6/14;7/14 |
 | point_label_gap | point_layer_label em; nominal radius-relative offset | 2/10 |
 | panel_text_padding | panel_text em, per edge | 8/14 |
+| label_leader | independent Stroke, only for inherited repelled leaders | solid annotation foreground, 0.75 CSS px |
 | text_frame.padding | four edges in the selected block em or CSS pixels | 1/4 em each |
 | text_frame.fill / stroke | optional Paint and Stroke | white paper; solid annotation foreground at half the preset axis width |
 | waterfall_shelf.padding/gap/row_gap | waterfall_total em; padding per edge | 4/14 each |

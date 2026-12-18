@@ -4,7 +4,7 @@ use crate::{
         DataRole, IntoLabelValues, KeyValues, LabelValues, MemberAddress, SourceRows, TextValues,
     },
     errors::{Diagnostic, DiagnosticKind},
-    text::TextLayout,
+    text::{LabelRepel, TextLayout},
     Color, Error, Result, Text, TextSyntax,
 };
 
@@ -16,9 +16,20 @@ pub struct PointLabels {
     color: Option<Color>,
     alpha: Option<f64>,
     syntax: Option<TextSyntax>,
+    repel: Option<std::sync::Arc<LabelRepel>>,
 }
 
 impl PointLabels {
+    /// Enable collision avoidance in the final panel, or clear it with `None`.
+    pub fn repel(mut self, value: impl Into<Option<LabelRepel>>) -> Self {
+        self.repel = value.into().map(std::sync::Arc::new);
+        self
+    }
+    /// Authored collision policy; absent for ordinary point labels.
+    pub fn get_repel(&self) -> Option<&LabelRepel> {
+        self.repel.as_deref()
+    }
+
     /// Select the label group's layout.
     pub fn layout(mut self, layout: TextLayout) -> Self {
         self.layout = Some(layout);
@@ -119,6 +130,9 @@ impl BoundLabels {
         length: usize,
         rows: Option<&SourceRows>,
     ) -> Result<Self> {
+        if let Some(policy) = options.get_repel() {
+            policy.validate()?;
+        }
         let original = values
             .into_label_values()
             .map_err(|e| label_error(e, rows, None))?;

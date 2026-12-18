@@ -291,7 +291,7 @@ macro_rules! encode_field {
 }
 
 macro_rules! record {
-    ($type:ty { $($key:ident => $getter:ident [$mode:ident]),+ $(,)? } $(inherit $role:ident)?) => {
+    ($type:ty { $($key:ident => $getter:ident [$mode:ident]),+ $(,)? } $(inherit $role:ident)*) => {
         impl Codec for $type {
             fn schema(ctx:&mut $crate::recipe::schema::Schema) -> serde_json::Value {
                 let required=[$((stringify!($key),$crate::recipe::codec::record_required!($mode)),)+]
@@ -315,7 +315,7 @@ macro_rules! record {
 
             fn decode(item:&Item,base:Option<Self>)->Result<Self> {
                 let fields=table(item,&[$(stringify!($key)),+])?;
-                Self::new($(field(fields,stringify!($key),default_field!(base,$getter,$mode))?),+ $(,base.as_ref().ok_or_else(||invalid("missing base theme"))?.$role().clone())?)
+                Self::new($(field(fields,stringify!($key),default_field!(base,$getter,$mode))?),+ $(,base.as_ref().ok_or_else(||invalid("missing base theme"))?.$role().clone())*)
             }
         }
     };

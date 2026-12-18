@@ -633,3 +633,151 @@ fn shared_and_member_paint_and_clipped_layout_survive_extraction() -> Result<()>
     assert!(!hidden.drawn_element(&shared)?.is_empty());
     Ok(())
 }
+
+fn coincident() -> Result<Plot<crate::kind::Scatter>> {
+    Ok(Plot::scatter(
+        NumericValues::new("x", [1.; 3]),
+        NumericValues::new("y", [1.; 3]),
+    )
+    .source_rows(SourceRows::new([71, 93, 4])?)
+    .x_limits(0., 2.)
+    .y_limits(0., 2.)
+    .size(620, 290))
+}
+
+#[test]
+fn repel_uses_final_frame_and_outlined_point_for_capture_and_picking() -> Result<()> {
+    use crate::{
+        style::Stroke,
+        text::{LabelRepel, RepelDirection, TextFrame, TextLayout},
+        Theme,
+    };
+    let theme = Theme::publication();
+    let annotations = theme
+        .annotations()
+        .clone()
+        .label_leader(Stroke::new(Color::rgb(1, 23, 45), 1.)?)?;
+    let plot = coincident()?
+        .theme(theme.customize().annotations(annotations).build()?)
+        .point_outline_stroke(Stroke::new(Color::rgb(12, 34, 56), 8.)?)
+        .labels_at(
+            ["a", "much longer", "cc"],
+            PointLabels::default()
+                .layout(TextLayout::default().frame(TextFrame::square()))
+                .repel(
+                    LabelRepel::default()
+                        .direction(RepelDirection::X)
+                        .point_padding_px(12.)?,
+                ),
+        )?;
+    let frame = plot.render_for_picking()?;
+    let out = frame.output();
+    let decisions = out.layout_report()?.label_repels();
+    assert_eq!(decisions.len(), 3);
+    let root = labels(&plot, LayerSlot::Primary)?;
+    let point = frame
+        .elements()
+        .iter()
+        .find(|el| el.role() == ElementRole::Point)
+        .unwrap()
+        .ink_bounds()
+        .unwrap();
+    let mut boxes: Vec<crate::layout::Rect> = Vec::new();
+    for (item, id) in decisions.iter().zip([71, 93, 4]) {
+        assert_eq!(item.reference(), &root.row_id(id));
+        let b = item.box_rect().unwrap();
+        let actual = out
+            .text_metrics(item.reference())?
+            .page_ink_bounds()
+            .unwrap();
+        assert!(
+            (actual.left() - b.left()).abs() < 0.002 && (actual.width() - b.width()).abs() < 0.002
+        );
+        assert!(item.offset().unwrap()[1].abs() < 1e-8);
+        for other in &boxes {
+            assert!(
+                other.left() + other.width() + 6. <= b.left()
+                    || b.left() + b.width() + 6. <= other.left()
+            );
+        }
+        boxes.push(b);
+    }
+    let first = &decisions[0];
+    let (sx, sy, ex, ey) = first.leader().unwrap().bounds().unwrap();
+    assert!(
+        (sx - point.left() - point.width()).abs() < 0.01 && (ex - boxes[0].left()).abs() < 0.002
+    );
+    assert!(ex - sx >= 14.99);
+    // Coincident anchors share the horizontal ray. Only its last opaque
+    // shaft contributes at the midpoint between marker and nearest frame.
+    let top = decisions
+        .iter()
+        .rev()
+        .find(|item| item.box_rect().unwrap().left() > sx)
+        .unwrap();
+    let hits = frame.hit_test_with_radius((sx.midpoint(ex), sy.midpoint(ey)), 0.)?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+        hits[0].element().unwrap().reference(),
+        Some(top.reference())
+    );
+    let piece = out.drawn_element(first.reference())?;
+    assert!(svg(&Plot::drawing().size(400, 240).add(piece)?.render()?)?
+        .to_ascii_lowercase()
+        .contains("#01172d"));
+    Ok(())
+}
+
+#[test]
+fn repel_does_not_expand_the_window_or_discard_a_failed_member() -> Result<()> {
+    use crate::{
+        layout::LabelHideReason,
+        text::{LabelRepel, RepelDirection, RepelFailure},
+    };
+    let policy = LabelRepel::default().direction(RepelDirection::X);
+    let make = |rule| {
+        coincident()?.size(260, 240).labels_at(
+            [
+                "unbreakable_label_that_cannot_fit_beside_the_point",
+                "b",
+                "c",
+            ],
+            PointLabels::default().repel(rule),
+        )
+    };
+    let strict = make(policy.clone())?;
+    let error = strict.render().err().unwrap();
+    assert_eq!(
+        error.diagnostic().unwrap().context().element(),
+        Some(&labels(&strict, LayerSlot::Primary)?.row_id(71))
+    );
+    assert_eq!(
+        error.diagnostic().unwrap().context().member(),
+        Some(&MemberAddress::RowId(71)),
+        "{error}"
+    );
+    let plot = make(policy.failure(RepelFailure::Hide))?;
+    let out = plot.render()?;
+    let decisions = out.layout_report()?.label_repels();
+    assert_eq!(
+        decisions[0].hide_reason(),
+        Some(LabelHideReason::UnresolvedConflict)
+    );
+    assert!(out.text_metrics(decisions[0].reference())?.is_hidden());
+    let opposing = decisions[0].conflicts();
+    assert_eq!(opposing.len(), 3);
+    let other = opposing[1].reference().unwrap();
+    assert_eq!(other.role(), ElementRole::Point);
+    assert_eq!(
+        other.selection(),
+        Some(&crate::elements::ElementSelection::RowId(93))
+    );
+    assert!(!decisions[1].hidden() && !decisions[2].hidden());
+    let wider = plot.size(1100, 240).render()?;
+    assert!(wider
+        .layout_report()?
+        .label_repels()
+        .iter()
+        .all(|p| !p.hidden()));
+    Ok(())
+}

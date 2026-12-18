@@ -155,7 +155,7 @@ pub(super) fn apply_style(
     if let Some(syntax) = labels.options.get_syntax() {
         style = style.syntax(syntax);
     }
-    labels.options = style;
+    labels.options = style.repel(labels.options.get_repel().cloned());
     Ok(())
 }
 
@@ -185,6 +185,11 @@ pub(super) fn capture(
     path: &str,
     role: &str,
 ) -> Result<Value> {
+    if labels.options.get_repel().is_some() {
+        return Err(invalid(format!(
+            "{path}.labels_at.repel cannot be saved in a recipe yet"
+        )));
+    }
     let field = format!("{path}.labels_at.values");
     let mut fields = InlineTable::new();
     let values = match &labels.original {

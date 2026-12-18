@@ -1228,6 +1228,7 @@ struct LayoutReportIndex {
 
 /// Geometry of one successfully accepted native root.
 pub struct LayoutReport {
+    pub(crate) label_repels: Arc<[super::LabelRepelReport]>,
     viewport: Rect,
     root_padding: [f64; 4],
     root_paper: crate::Color,
@@ -1243,6 +1244,7 @@ pub struct LayoutReport {
 impl Clone for LayoutReport {
     fn clone(&self) -> Self {
         Self {
+            label_repels: Arc::clone(&self.label_repels),
             viewport: self.viewport,
             root_padding: self.root_padding,
             root_paper: self.root_paper,
@@ -1259,7 +1261,8 @@ impl Clone for LayoutReport {
 
 impl PartialEq for LayoutReport {
     fn eq(&self, other: &Self) -> bool {
-        self.viewport == other.viewport
+        self.label_repels == other.label_repels
+            && self.viewport == other.viewport
             && self.root_padding == other.root_padding
             && self.root_paper == other.root_paper
             && self.nodes == other.nodes
@@ -1279,6 +1282,7 @@ impl std::fmt::Debug for LayoutReport {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("LayoutReport")
+            .field("label_repels", &self.label_repels)
             .field("viewport", &self.viewport)
             .field("root_padding", &self.root_padding)
             .field("root_paper", &self.root_paper)
@@ -1304,6 +1308,7 @@ impl LayoutReport {
             viewport,
             root_padding,
             root_paper,
+            label_repels: Arc::default(),
             nodes: std::sync::Arc::from([root]),
             grid_cells: grid_cells.into(),
             named_free_panels: std::sync::Arc::from([]),
@@ -1395,6 +1400,11 @@ impl LayoutReport {
         report.named_free_panels = named_free_panels.into();
         report.canvas_levels = canvas_levels.into();
         Ok(report)
+    }
+
+    /// Accepted observation-label placements and suppressions in member order.
+    pub fn label_repels(&self) -> &[super::LabelRepelReport] {
+        &self.label_repels
     }
 
     /// The root's actual frozen viewport.

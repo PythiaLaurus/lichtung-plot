@@ -68,6 +68,45 @@ fn cell(cell: &GridCellReport) -> Value {
     })
 }
 
+fn label_reference(reference: &crate::elements::ElementRef) -> Value {
+    use crate::elements::ElementSelection;
+    let mut selector = json!({"panel":encoded(reference.panel()),"role":reference.role().as_str()});
+    if let Some(slot) = reference.layer_slot() {
+        selector["layer"] = encoded(&slot);
+    }
+    match reference.selection() {
+        Some(ElementSelection::RowSlot(slot)) => selector["row_slot"] = json!(slot),
+        Some(ElementSelection::RowId(id)) => selector["row_id"] = json!(id),
+        _ => {}
+    }
+    selector
+}
+
+fn label_repel(report: &super::LabelRepelReport) -> Result<Value> {
+    use super::LabelHideReason;
+    let reason = report.hide_reason().map(|reason| match reason {
+        LabelHideReason::Visibility => "visibility",
+        LabelHideReason::OverlapLimit => "overlap_limit",
+        LabelHideReason::UnresolvedConflict => "unresolved_conflict",
+    });
+    let conflicts = crate::data::source::collect_source(report.conflicts().iter().map(|c| {
+        Ok(json!({
+            "reference":c.reference().map(label_reference),
+            "obstacle_rect":encoded(&c.obstacle_rect()),
+            "overlap":encoded(&c.overlap()),
+        }))
+    }))?;
+    Ok(json!({
+        "reference":label_reference(report.reference()),
+        "panel":encoded(report.panel()),
+        "anchor":report.anchor(),
+        "box_rect":report.box_rect().as_ref().map(encoded),
+        "offset":report.offset(),
+        "leader":report.leader().map(|p|json_value(crate::builder::recipe::overrides::encode_path2d(p))),
+        "hidden":report.hidden(),"hide_reason":reason,"conflicts":conflicts,
+    }))
+}
+
 impl LayoutReport {
     /// Serialize the actual accepted geometry as indented JSON. Rectangular
     /// and paint references use the corresponding portable Recipe structure.
@@ -75,7 +114,7 @@ impl LayoutReport {
     pub fn to_json(&self) -> Result<String> {
         crate::operation::checkpoint()?;
         let [left, right, top, bottom] = self.root_padding();
-        let value = json!({
+        let mut value = json!({
             "viewport": encoded(&self.viewport()),
             "root_padding": {"left":left,"right":right,"top":top,"bottom":bottom},
             "nodes": self.nodes().iter().map(node).collect::<Vec<_>>(),
@@ -88,6 +127,11 @@ impl LayoutReport {
             "boundaries": self.boundaries().iter().map(encoded).collect::<Vec<_>>(),
         });
         crate::operation::checkpoint()?;
+        if !self.label_repels().is_empty() {
+            value["label_repels"] = Value::Array(crate::data::source::collect_source(
+                self.label_repels().iter().map(label_repel),
+            )?);
+        }
         serde_json::to_string_pretty(&value)
             .map_err(|error| crate::Error::Render(format!("layout report JSON: {error}").into()))
     }

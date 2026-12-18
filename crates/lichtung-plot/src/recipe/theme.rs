@@ -1097,7 +1097,7 @@ record!(AnnotationTheme {
     panel_text_padding => get_panel_text_padding [borrow],
     waterfall_shelf => get_waterfall_shelf [borrow],
     planning_backdrop => get_planning_backdrop [copy],
-} inherit get_text_frame);
+} inherit get_text_frame inherit get_label_leader);
 
 record!(StrokeTheme {
     color => get_color [copy],
@@ -1193,6 +1193,11 @@ const THEME_FIELDS: &[grammar::Field] = &[
 ];
 
 pub(super) fn check_frame_role(item: &Item) -> Result<()> {
+    if item.get("label_leader").is_some() {
+        return Err(invalid(
+            "custom annotations.label_leader cannot be saved in a recipe yet",
+        ));
+    }
     if item.get("text_frame").is_some() {
         return Err(invalid(
             "custom annotations.text_frame cannot be saved in a recipe yet",
@@ -1218,8 +1223,14 @@ impl Codec for Theme {
             // from a real preset. Fail capture validation if none can supply it.
             if let Some((preset, _)) = PRESETS.iter().find(|(_, preset)| {
                 self.annotations().get_text_frame() == preset().annotations().get_text_frame()
+                    && self.annotations().get_label_leader()
+                        == preset().annotations().get_label_leader()
             }) {
                 value.insert("preset", Value::from(*preset));
+            } else if PRESETS.iter().any(|(_, preset)| {
+                self.annotations().get_text_frame() == preset().annotations().get_text_frame()
+            }) {
+                value.insert("label_leader", Value::from(false));
             } else {
                 value.insert("text_frame", Value::from(false));
             }

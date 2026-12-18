@@ -1,6 +1,6 @@
 //! Root-prepared ordered series, trajectories, and source-ordered paths.
 
-use super::point_labels::{LabelAnchor, LabelGroup, PlacedLabel, PlacedLabels};
+use super::point_labels::{LabelAnchor, LabelGroup, PlacedLabels};
 use crate::alpha::{
     marks::{fill_style, line_style, point_ink, push_point, ObservationAlpha},
     AlphaTarget, AlphaUnitKind, ResolvedAlpha,
@@ -1693,14 +1693,19 @@ fn project(
                     },
                 ));
             }
+            let mut markers = super::point_labels::Markers::default();
+            if group.repels() {
+                markers.native(&points, &style, &meta, h)?;
+            }
             let labels = group.measure(
                 anchors,
+                markers,
                 &theme.with_text_projection(context.registered, layout, dimensions),
                 &frame,
                 payload.clip,
                 scope,
             )?;
-            for label in &labels.visible {
+            for label in labels.visible.iter().filter(|_| !group.repels()) {
                 // The prepared anchor already follows the mounted axis order.
                 let [x, y] = label.supplemental_anchor();
                 let source = label_source.get_or_insert([(x, x), (y, y)]);
@@ -1838,17 +1843,22 @@ fn project(
     }
     for layer in &payload.layers {
         geometry.scatter(&layer.points, &layer.style, clip)?;
-        let mut record = |text: &PlacedText| -> crate::Result<()> {
-            label_ink.text(text.placement, &text.plan, None)?;
-            geometry.text(text.placement, &text.plan, Some(clip))
-        };
         match &layer.labels {
-            LayerText::Literal { text, .. } => text.iter().try_for_each(&mut record)?,
-            LayerText::Bound { labels, .. } => labels
-                .visible
-                .iter()
-                .map(PlacedLabel::text)
-                .try_for_each(&mut record)?,
+            LayerText::Literal { text, .. } => {
+                for text in text {
+                    label_ink.text(text.placement, &text.plan, None)?;
+                    geometry.text(text.placement, &text.plan, Some(clip))?;
+                }
+            }
+            LayerText::Bound { labels, .. } => {
+                for label in &labels.visible {
+                    if !labels.repelled() {
+                        let text = label.text();
+                        label_ink.text(text.placement, &text.plan, None)?;
+                    }
+                    label.record(&mut geometry, clip)?;
+                }
+            }
         }
     }
     let raw_windows = context.registered.raw_windows();
@@ -2153,6 +2163,9 @@ impl LinePayload {
                             }
                             LayerText::Bound { labels } => {
                                 labels.record_hidden(backend)?;
+                                for label in &labels.visible {
+                                    label.draw_leader(backend)?;
+                                }
                                 for label in &labels.visible {
                                     label.draw_in_panel(backend)?;
                                 }
