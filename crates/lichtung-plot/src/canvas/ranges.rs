@@ -326,6 +326,7 @@ impl Canvas {
             } else if !canvas.placements.vacant(index) || depth + 1 != path.steps().len() {
                 return Err(invalid());
             }
+            canvas.validate_zoom_range_member(axis, index)?;
             if canvas.range_group_member_exists(axis, index) {
                 return Err(duplicate());
             }
@@ -379,6 +380,7 @@ impl Canvas {
 /// Resolve every declaration at this mount before preparing any marks or
 /// invoking scale functions. Automatic seeds are only available afterwards.
 pub(super) struct RangeGroup<'src> {
+    pub(super) readers: Vec<PlotOccurrenceId>,
     secondary: Vec<Cow<'src, crate::coordinates::SecondaryAxis>>,
     pub(super) members: Vec<PlotOccurrenceId>,
     pub(super) axis: AxisRef,
@@ -491,7 +493,7 @@ pub(super) fn validate_range_owner(plot: &crate::builder::PlotDescription) -> Re
     Ok(())
 }
 
-fn declare_group<'src>(
+pub(super) fn declare_group<'src>(
     panels: &mut [PlotRegistrationBuild<'src>],
     groups: &mut Vec<RangeGroup<'src>>,
     level: usize,
@@ -554,6 +556,7 @@ fn declare_group<'src>(
     }
     fit::reserve_growth(groups, 1, "Canvas range declarations")?;
     groups.push(RangeGroup {
+        readers: Vec::new(),
         secondary,
         members,
         axis,
@@ -757,6 +760,35 @@ pub(super) fn reconcile_ranges(
             let panels = &mut registry.panels;
             reconcile_primary(panels, group, &contributors, &mut resolved.ticks)
                 .map_err(|err| super::range_context(panels, &contributors, &group.axis, err))?;
+            if !group.readers.is_empty() {
+                let donor = group.members[0].slot;
+                let seed = panels[donor]
+                    .axes
+                    .as_ref()
+                    .expect("prepared donor")
+                    .sources()[side]
+                    .base_seed;
+                let window = NumericWindow {
+                    explicit: group.explicit,
+                    automatic: seed.map(DisplayExtent::pair),
+                };
+                // Readers cannot request automatic expansion. Their assigned
+                // extent still follows every consumed round of donor feedback.
+                install_primary(
+                    panels,
+                    &group.readers,
+                    side,
+                    &window,
+                    true,
+                    ["zoom x-axis", "zoom y-axis"][side],
+                )?;
+                fit::reserve_growth(
+                    &mut resolved.inherited[side],
+                    group.readers.len(),
+                    "zoom domain readers",
+                )?;
+                resolved.inherited[side].extend(group.readers.iter().map(|id| (donor, id.slot)));
+            }
         }
     }
     // A child can participate in both primary groups. Finish it exactly
@@ -1218,6 +1250,7 @@ fn reconcile_secondary(
         ordinal,
         level,
         explicit,
+        ..
     } = group;
     let AxisRef::Secondary { side, .. } = axis else {
         unreachable!()

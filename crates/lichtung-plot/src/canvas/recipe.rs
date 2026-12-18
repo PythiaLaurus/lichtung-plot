@@ -945,8 +945,13 @@ impl Canvas {
             return self.capture_style(true);
         }
         check_descent()?;
-        self.validate_recipe_canvas(path)?;
         let layout = scope == CanvasRecipeScope::Layout;
+        if !layout && !self.zoom_regions.is_empty() {
+            return Err(invalid(format!(
+                "{path}.zoom_regions: Full capture is not supported"
+            )));
+        }
+        self.validate_recipe_canvas(path)?;
         if !layout {
             self.validate_recipe_text()?;
         }

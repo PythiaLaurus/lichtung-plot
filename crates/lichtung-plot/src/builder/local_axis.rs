@@ -8,6 +8,41 @@ use crate::{
 };
 use std::collections::HashSet;
 
+impl super::Plot {
+    /// A single-area Canvas panel owns its primary window outright. Store it
+    /// on the plot before training, so a reset cannot recover a fixed seed
+    /// from the source snapshot. All other edits use ordinary local patches.
+    pub(crate) fn panel_axis(
+        mut self,
+        axis: AxisRef,
+        mut edit: AxisOptions,
+    ) -> crate::Result<Self> {
+        if self.description.is_single_scientific_area()
+            && matches!(axis, AxisRef::X | AxisRef::Y)
+            && (edit.window.is_some() || edit.temporal_window.is_some() || edit.patch.window_auto)
+        {
+            super::validate_axis_in_entry(&self.description, &ViewTarget::Each, &axis, &edit)?;
+            let payload = self.description.payload_mut();
+            let spec = &mut payload.axes[usize::from(axis == AxisRef::Y)];
+            spec.window = edit.window.take().map(crate::layout::RawWindow::from_pair);
+            spec.temporal_window = edit.temporal_window.take();
+            spec.window_type_error = None;
+            edit.patch.window_auto = false;
+            for (_, key, prior) in &mut payload.local_axis_overrides {
+                if *key == axis {
+                    prior.window = None;
+                    prior.temporal_window = None;
+                    prior.patch.window_auto = false;
+                }
+            }
+            if edit == AxisOptions::new() {
+                return Ok(self);
+            }
+        }
+        self.axis_in(ViewTarget::Each, axis, edit)
+    }
+}
+
 impl PlotDescription {
     pub(crate) fn merge_parent_axis(
         &mut self,

@@ -246,7 +246,9 @@ fn auto_axis_display(
     }
 }
 
-fn canvas_breaks(projection: &Projection) -> Result<(Vec<AxisInterval>, Vec<AxisInterval>), Error> {
+pub(crate) fn canvas_breaks(
+    projection: &Projection,
+) -> Result<(Vec<AxisInterval>, Vec<AxisInterval>), Error> {
     let mut x_breaks = Vec::new();
     let mut y_breaks = Vec::new();
     crate::data::source::reserve_source(&mut x_breaks, projection.x_gap_fractions().len())?;
@@ -299,10 +301,6 @@ fn split_segments(
     Ok(out)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one inset source mark freezes parent/child validation, projection, clipping and break splitting together"
-)]
 pub(super) fn measure_source_mark(
     root: &Root<'_>,
     parent_plot: &MeasuredPlotPlan,
@@ -316,6 +314,59 @@ pub(super) fn measure_source_mark(
         return Ok(None);
     }
     crate::operation::check()?;
+    let (parent_projection, PixelRect { x0, x1, y0, y1 }) =
+        project_source_window(root, parent_plot, region, source_window, child_plot)?;
+    let (x_breaks, y_breaks) = canvas_breaks(parent_projection)?;
+    let clip = parent_projection.panel_box();
+    let frame = split_segments(
+        [
+            (Point2D::new(x0, y1), Point2D::new(x1, y1)),
+            (Point2D::new(x0, y0), Point2D::new(x1, y0)),
+            (Point2D::new(x0, y0), Point2D::new(x0, y1)),
+            (Point2D::new(x1, y0), Point2D::new(x1, y1)),
+        ],
+        clip,
+        &x_breaks,
+        &y_breaks,
+    )?;
+    let connectors = if connectors {
+        let source_corners = [
+            Point2D::new(x0, y1),
+            Point2D::new(x1, y1),
+            Point2D::new(x1, y0),
+            Point2D::new(x0, y0),
+        ];
+        let child_corners = [
+            Point2D::new(child_outer.x0, child_outer.y1),
+            Point2D::new(child_outer.x1, child_outer.y1),
+            Point2D::new(child_outer.x1, child_outer.y0),
+            Point2D::new(child_outer.x0, child_outer.y0),
+        ];
+        split_segments(
+            source_corners.into_iter().zip(child_corners),
+            clip,
+            &x_breaks,
+            &y_breaks,
+        )?
+    } else {
+        Vec::new()
+    };
+    Ok(Some(MeasuredSourceMark { frame, connectors }))
+}
+
+/// Shared by inset indicators and Canvas zoom relations. Resolve exact
+/// temporal operands and scale correspondence against the winning plans.
+#[expect(
+    clippy::too_many_lines,
+    reason = "parent and child projection validation share one coordinate contract"
+)]
+fn project_source_window<'a>(
+    root: &Root<'_>,
+    parent_plot: &'a MeasuredPlotPlan,
+    region: Option<super::NativeRegion>,
+    source_window: Option<&AxisWindow2D>,
+    child_plot: Option<&MeasuredPlotPlan>,
+) -> Result<(&'a Projection, PixelRect), Error> {
     let parent = root.plot(&parent_plot.plot_id)?;
     let (parent_projection, parent_domains) = if let Some(region) = region {
         (region.projection(parent_plot)?, [AxisDomain::Continuous; 2])
@@ -448,40 +499,14 @@ pub(super) fn measure_source_mark(
             "inset source_window projects to an empty parent frame".into(),
         ));
     }
-    let (x_breaks, y_breaks) = canvas_breaks(parent_projection)?;
-    let clip = parent_projection.panel_box();
-    let frame = split_segments(
-        [
-            (Point2D::new(x0, y1), Point2D::new(x1, y1)),
-            (Point2D::new(x0, y0), Point2D::new(x1, y0)),
-            (Point2D::new(x0, y0), Point2D::new(x0, y1)),
-            (Point2D::new(x1, y0), Point2D::new(x1, y1)),
-        ],
-        clip,
-        &x_breaks,
-        &y_breaks,
-    )?;
-    let connectors = if connectors {
-        let source_corners = [
-            Point2D::new(x0, y1),
-            Point2D::new(x1, y1),
-            Point2D::new(x1, y0),
-            Point2D::new(x0, y0),
-        ];
-        let child_corners = [
-            Point2D::new(child_outer.x0, child_outer.y1),
-            Point2D::new(child_outer.x1, child_outer.y1),
-            Point2D::new(child_outer.x1, child_outer.y0),
-            Point2D::new(child_outer.x0, child_outer.y0),
-        ];
-        split_segments(
-            source_corners.into_iter().zip(child_corners),
-            clip,
-            &x_breaks,
-            &y_breaks,
-        )?
-    } else {
-        Vec::new()
-    };
-    Ok(Some(MeasuredSourceMark { frame, connectors }))
+    Ok((parent_projection, PixelRect::new(x0, x1, y0, y1)))
+}
+
+pub(crate) fn zoom_window(
+    root: &Root<'_>,
+    parent: &MeasuredPlotPlan,
+    child: &MeasuredPlotPlan,
+    window: Option<&AxisWindow2D>,
+) -> crate::Result<PixelRect> {
+    project_source_window(root, parent, None, window, Some(child)).map(|(_, rect)| rect)
 }

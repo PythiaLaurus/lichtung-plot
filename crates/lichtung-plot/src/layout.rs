@@ -92,7 +92,8 @@ pub(crate) use text::{
 pub use crate::builder::{PlotComponent, PlotComponentIter, PlotComponentRef, PlotComponents};
 pub use crate::canvas::{
     AxisCollection, AxisCollectionKind, CanvasCategoryLabels, CollectAxes, FacetLayout,
-    FacetMapMode, FacetPlotSource, PanelContent, PanelSlot, ReservedSlot, TextPanel,
+    FacetMapMode, FacetPlotSource, FacetZoom, PanelContent, PanelSlot, ReservedSlot, TextPanel,
+    ZoomRegion, ZoomSide,
 };
 pub use crate::spec::{
     FacetAxes, FacetDimension, FacetEmpty, FacetMarginMode, FacetScales, FacetSpace, FacetSpec,

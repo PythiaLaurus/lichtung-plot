@@ -144,13 +144,22 @@ impl ConnectorSpec {
     }
 
     fn path(&self, a: (f64, f64), b: (f64, f64)) -> Result<Path2D> {
+        Self::projected_path(a, b, self.curve, self.shrink_start_px, self.shrink_end_px)
+    }
+
+    /// Common geometry once both layout-owned targets have been projected.
+    pub(crate) fn projected_path(
+        a: (f64, f64),
+        b: (f64, f64),
+        curve: Option<CurveShape>,
+        start: f64,
+        end: f64,
+    ) -> Result<Path2D> {
         const ACCURACY: f64 = 1e-9;
-        let path = match self.curve {
+        let path = match curve {
             Some(shape) => shape.screen_path(a, b)?,
             None => Path2D::from_points([a, b], false)?,
         };
-        let start = self.shrink_start_px;
-        let end = self.shrink_end_px;
         let total = path.arc_length();
         if !total.is_finite() || start + end >= total {
             return Err(Error::Data(

@@ -4488,6 +4488,41 @@ duplicate Python lookup/validation) and retain their owner across
 `compose`/`Output.compose`, `PlacePoint`/`BoxTarget` and `ExportRegion`.
 Native unsupported nested-Canvas boundaries remain unchanged.
 
+#### Context and detail plots
+
+`Canvas::facet_zoom(source, layout::FacetZoom::x(lo, hi)?)` acquires one
+`FacetPlotSource` and creates an ordinary grid with named `context` and
+`zoom` plots. `y` selects the vertical window; `xy(x0, x1, y0, y1)` selects
+both. Windows use typed `AxisWindow` bounds. `ZoomSide` sets the detail
+track's position (default `Right`); `zoom_ratio` is its finite positive
+weight relative to the context's unit weight (default `1.5`). Both mounts
+retain the original data, source identities and theme slots. A detail
+window does not filter input observations or request a local fit.
+
+`layout::ZoomRegion::new(context, zoom)` relates two single-area Cartesian
+plots by path relative to the declaring Canvas. `set_zoom_region` replaces
+an existing pair in place or appends it. `get_zoom_regions` borrows the
+ordered declarations. `remove_zoom_region` leaves the plots in place.
+`inherit_axes` selects distinct primary axes (initially none; the factory
+selects each omitted axis). On each preparation the detail reads the
+context's resolved window, including its range group, exact temporal bounds
+and consumed automatic feedback. It contributes neither training bounds
+nor feedback to that window. Reject cycles, multiple donors and a range
+group claiming an inherited axis. A window edit through `Canvas::axis_in`
+detaches that axis. Resetting to auto then uses the detail's own data;
+reinstall the relationship to follow the context again.
+
+The optional `source_window` fixes only the marked region in context
+coordinates. Otherwise infer the bounds from the detail's winning projection
+using the inset correspondence rules and check nonempty literal units as
+for shared ranges. `show_region` and `connectors` default to true and are
+independent. Clip the reference band and boundary to the context plotting
+area excluding break gaps. Connect the two facing corners of the visible
+region to the detail plot area in the common Canvas frame. These derived
+`ReferenceBand` and `Connector` components belong to the declaring Canvas,
+have no source rows and freeze with that occurrence. Edit the relationship
+as a whole; the links are not additional user connector declarations.
+
 #### Scientific plot-area insets
 `Plot::inset(child, rect)?` snapshots an owned or borrowed exact-family child into the parent
 declaration and returns a new plot with default options; `Plot::inset_with(child, rect,

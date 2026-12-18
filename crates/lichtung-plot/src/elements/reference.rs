@@ -310,7 +310,7 @@ impl<'a> ElementScope<'a> {
             .with_authored_leaf(desc, layer, element)
     }
 
-    fn declaration(
+    pub(crate) fn declaration(
         self,
         mount: ElementMount,
         parent: Option<&InstanceId>,

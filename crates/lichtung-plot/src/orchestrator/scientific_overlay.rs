@@ -711,7 +711,7 @@ type CanvasTemporal = std::collections::HashMap<(usize, AxisRef), CollectedTempo
 
 pub(crate) fn unify_temporal_axes<'a>(
     panels: &mut [PlotRegistrationBuild<'_>],
-    groups: impl Iterator<Item = (&'a AxisRef, &'a [PlotOccurrenceId])>,
+    groups: impl Iterator<Item = (&'a AxisRef, &'a [PlotOccurrenceId], &'a [PlotOccurrenceId])>,
     partitions: &[std::ops::Range<usize>],
 ) -> Result<()> {
     let mut collected = CanvasTemporal::new();
@@ -748,8 +748,8 @@ pub(crate) fn unify_temporal_axes<'a>(
     for partition in partitions {
         pool_partition(&mut collected, &panels[partition.clone()])?;
     }
-    for (axis, members) in groups {
-        pool_temporal(&mut collected, axis, members)
+    for (axis, members, readers) in groups {
+        pool_temporal(&mut collected, axis, members, readers)
             .map_err(|err| crate::canvas::range_context(panels, members, axis, err))?;
     }
     // Install in panel/declaration order so diagnostics are deterministic.
@@ -792,6 +792,7 @@ fn pool_temporal(
     collected: &mut CanvasTemporal,
     axis: &AxisRef,
     members: &[PlotOccurrenceId],
+    readers: &[PlotOccurrenceId],
 ) -> Result<()> {
     let mut pooled = crate::coordinates::time::TemporalDomainCollector::default();
     let mut explicit = None;
@@ -822,6 +823,26 @@ fn pool_temporal(
                 ));
             }
             explicit = Some(*bounds);
+        }
+    }
+    // Detail plots consume the exact context domain before conversion,
+    // without contributing their bounds or inheriting its display zone.
+    for reader in readers {
+        crate::operation::check()?;
+        let key = (reader.slot, axis.clone());
+        if let Some((domain, window)) = collected.get_mut(&key) {
+            if domain.kind != pooled.kind {
+                return Err(Error::Data(
+                    format!("zoom {axis:?} axis kinds differ").into(),
+                ));
+            }
+            domain.bounds = pooled.bounds;
+            domain.duration_unit = pooled.duration_unit;
+            *window = explicit;
+        } else if pooled.kind.is_some() {
+            return Err(Error::Data(
+                format!("zoom {axis:?} axis kinds differ").into(),
+            ));
         }
     }
     if pooled.kind.is_none() {

@@ -288,6 +288,13 @@ impl Canvas {
                     && layout.owner.placement == *reference.placement_id()
                     && layout.owner.declaring_panel == *reference.declaring_panel() =>
             {
+                if layout
+                    .canvas
+                    .zoom_mark_info(&layout.owner, reference)
+                    .is_some()
+                {
+                    return Err(Error::Data("derived zoom marks are controlled by set_zoom_region; use Output::drawn_element for frozen ink".into()));
+                }
                 let (order, source) = layout
                     .canvas
                     .connectors
@@ -618,6 +625,9 @@ impl Canvas {
             ResolvedPanel::Element(tree, _) => tree.query(&query),
             ResolvedPanel::Layout(layout) => {
                 let mut out = Vec::new();
+                layout
+                    .canvas
+                    .query_zoom_marks(&layout.owner, &query, &mut out)?;
                 for tree in layout.trees() {
                     let matches = tree.query(&query)?;
                     reserve_growth(&mut out, matches.len(), "Canvas connector query")?;
@@ -653,6 +663,13 @@ impl Canvas {
 
     /// Read metadata for one live declaration or member-selected reference in the canvas (`02`).
     pub fn element_info(&self, reference: &ElementRef) -> Result<ElementInfo> {
+        if reference.component_root().is_some() {
+            if let Ok(ResolvedPanel::Layout(layout)) = self.resolve_panel_path(reference.panel()) {
+                if let Some(info) = layout.canvas.zoom_mark_info(&layout.owner, reference) {
+                    return Ok(info);
+                }
+            }
+        }
         let resolved = match self.resolve_ref_panel(reference)? {
             ResolvedPanel::Plot(plot) => plot,
             ResolvedPanel::Element(tree, _) => {

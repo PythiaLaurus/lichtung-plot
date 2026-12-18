@@ -3,7 +3,7 @@
 mod linked;
 mod matrix;
 mod regional;
-mod source;
+pub(crate) mod source;
 
 use std::fmt::Write as _;
 use std::sync::Arc;

@@ -4801,23 +4801,12 @@ fn emit_leaf_captured(
                     }
                 }
                 if !spliced && (layer_scales.is_some() || (!invisible_opacity && end > start)) {
-                    let picked = crate::elements::PickedElement {
-                        placement_index: None,
-                        frame_id: crate::elements::FrameId::new(),
-                        panel: panel_path.clone(),
-                        layer_slot: decl_ref.layer_slot(),
-                        role: el.role(),
-                        geometry_kinds: geometry_kind_for_element(el),
-                        declaration: Some(decl_ref.clone()),
-                        reference: Some(decl_ref),
-                        member_key: None,
-                        source_rows: layer.source_rows.clone(),
-                        data_position: None,
-                        draw_order: 0,
-                        ink_bounds: None,
-                        visible_bounds: None,
-                        parts: Vec::new(),
-                    };
+                    let picked = crate::elements::PickedElement::authored(
+                        panel_path,
+                        decl_ref,
+                        geometry_kind_for_element(el),
+                        layer.source_rows.clone(),
+                    );
                     if let Ok(mut guard) = pick_arc.lock() {
                         if let Some(oid) = guard.register_authored_owner(panel_path, picked) {
                             if !invisible_opacity && end > start && end <= ops.len() {

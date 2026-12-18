@@ -2076,7 +2076,7 @@ pub(crate) fn query_elements(
 }
 
 impl ElementQuery {
-    fn matches(&self, reference: &ElementRef, name: Option<&str>) -> bool {
+    pub(crate) fn matches(&self, reference: &ElementRef, name: Option<&str>) -> bool {
         self.slot.is_none_or(|s| reference.layer_slot() == Some(s))
             && self.name.as_deref().is_none_or(|n| name == Some(n))
             && self.role.is_none_or(|role| reference.role() == role)

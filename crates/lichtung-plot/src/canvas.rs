@@ -96,7 +96,9 @@ pub(crate) mod table;
 mod text_clear;
 pub(crate) mod text_panel;
 mod tracks;
+mod zoom;
 pub(crate) use tracks::FacetTrackCache;
+pub use zoom::{FacetZoom, ZoomRegion, ZoomSide};
 
 #[cfg(test)]
 pub(crate) mod lifecycle_tests;
@@ -1661,6 +1663,7 @@ pub struct Canvas {
     placements: Arc<placement::Placements>,
     panel_tags: Option<Arc<crate::layout::PanelTagSequence>>,
     connectors: Arc<Vec<crate::composition::Placement>>,
+    zoom_regions: Arc<Vec<ZoomRegion>>,
     theme: Option<Arc<Theme>>,
     default_theme: Option<Arc<Theme>>,
     legend_policy: CanvasLegendPolicy,
@@ -1689,6 +1692,7 @@ pub struct Canvas {
 
 #[derive(Default)]
 struct ReconciledCanvasRanges {
+    inherited: [Vec<(usize, usize)>; 2],
     x_ranges: Vec<Vec<PlotOccurrenceId>>,
     y_ranges: Vec<Vec<PlotOccurrenceId>>,
     ticks: Vec<Arc<crate::orchestrator::shared_ticks::CanvasSharedTickGroup>>,
@@ -1910,9 +1914,10 @@ fn copy_occurrence_members(
 fn fill_canvas_group_index(
     indices: &mut std::collections::HashMap<usize, usize>,
     groups: &[Vec<PlotOccurrenceId>],
+    inherited: &[(usize, usize)],
     owner: &str,
 ) -> Result<(), Error> {
-    let mut count = 0usize;
+    let mut count = inherited.len();
     for group in groups {
         crate::operation::check()?;
         count = count
@@ -1925,6 +1930,12 @@ fn fill_canvas_group_index(
             crate::operation::check()?;
             indices.insert(member.slot, group_index);
         }
+    }
+    // Read the donor's per-round cache without adding the consumer to
+    // contributors, tick groups or gutter alignment.
+    for &(donor, reader) in inherited {
+        crate::operation::check()?;
+        indices.insert(reader, indices[&donor]);
     }
     Ok(())
 }
@@ -1968,11 +1979,13 @@ fn install_shared_range_topology(
     fill_canvas_group_index(
         &mut domains.x_group_index_by_slot,
         &domains.range_groups,
+        &reconciled.inherited[0],
         "Canvas x range group slot index",
     )?;
     fill_canvas_group_index(
         &mut domains.y_group_index_by_slot,
         &domains.y_range_groups,
+        &reconciled.inherited[1],
         "Canvas y range group slot index",
     )?;
     if !tree {
@@ -2015,7 +2028,12 @@ fn install_shared_range_topology(
     }
     for (topology, (_, gutters)) in topologies.iter_mut().zip(local) {
         let mut gutter_by_slot = std::collections::HashMap::new();
-        fill_canvas_group_index(&mut gutter_by_slot, &gutters, "Canvas gutter group index")?;
+        fill_canvas_group_index(
+            &mut gutter_by_slot,
+            &gutters,
+            &[],
+            "Canvas gutter group index",
+        )?;
         topology.ranges = CanvasRanges::Tree {
             domains: Arc::clone(&domains),
             gutters,
@@ -2716,6 +2734,7 @@ impl Canvas {
             placements: Arc::new(placements),
             panel_tags: None,
             connectors: Arc::default(),
+            zoom_regions: Arc::default(),
             theme: None,
             default_theme: Theme::captured_default(),
             legend_policy: CanvasLegendPolicy::PerPlot,
@@ -3218,12 +3237,17 @@ impl Canvas {
             )?;
         }
         if overwrite
-            && !self.scale_groups.is_empty()
+            && (!self.scale_groups.is_empty() || !self.zoom_regions.is_empty())
             && self.replacement_affects_paths(
                 footprint,
                 self.scale_groups
                     .iter()
-                    .flat_map(|group| group.members.iter().map(crate::scales::ScaleRef::panel)),
+                    .flat_map(|group| group.members.iter().map(crate::scales::ScaleRef::panel))
+                    .chain(
+                        self.zoom_regions
+                            .iter()
+                            .flat_map(|region| [region.get_context(), region.get_zoom()]),
+                    ),
             )?
         {
             let previous = Arc::clone(&self.placements);
@@ -3235,7 +3259,9 @@ impl Canvas {
                 self.placements = previous;
                 return Err(error);
             }
-            if let Err(error) = scale::validate_staged_scale_groups(self, &self.scale_groups) {
+            if let Err(error) = scale::validate_staged_scale_groups(self, &self.scale_groups)
+                .and_then(|()| self.validate_zoom_dependencies())
+            {
                 self.placements = previous;
                 return Err(error);
             }
@@ -3252,6 +3278,7 @@ impl Canvas {
     /// Name an existing anchor without changing its content or footprint.
     pub fn name_panel(mut self, row: usize, column: usize, name: &str) -> Result<Self, Error> {
         Arc::make_mut(&mut self.placements).name(row, column, name)?;
+        self.validate_zoom_dependencies()?;
         Ok(self)
     }
 
@@ -3621,6 +3648,13 @@ impl Canvas {
             crate::operation::check()?;
             if let Some(axis) = self.range_dependency(index) {
                 return Err(fail(index, format!("Canvas {axis:?} range group")));
+            }
+        }
+        for region in self.zoom_regions.iter() {
+            for path in [region.get_context(), region.get_zoom()] {
+                if let Some(index) = self.free_reference_target(path, &targets) {
+                    return Err(fail(index, "Canvas zoom region".into()));
+                }
             }
         }
         for (group_index, group) in self.alignments().iter().enumerate() {
@@ -4296,6 +4330,7 @@ impl Canvas {
                 }
             };
             crate::operation::check()?;
+            self.validate_zoom_range_member(&axis, index)?;
             let duplicate = match &seen {
                 Some(set) => set.contains(&index),
                 None => indices.contains(&index),
@@ -6039,9 +6074,13 @@ impl Canvas {
             self.declare_windows(&mut registry.panels, &topology.slots, level, &mut groups)?;
             crate::orchestrator::scientific_overlay::unify_temporal_axes(
                 &mut registry.panels[panel_start..],
-                groups
-                    .iter()
-                    .map(|group| (&group.axis, group.members.as_slice())),
+                groups.iter().map(|group| {
+                    (
+                        &group.axis,
+                        group.members.as_slice(),
+                        group.readers.as_slice(),
+                    )
+                }),
                 &[],
             )?;
             Self::prepare_science(
@@ -6514,9 +6553,9 @@ impl Canvas {
         let mut registry = crate::orchestrator::registration::PlotRegistryBuilder::new(
             stage.operation().root_identity(),
         );
-        let tree_ranges = nodes
-            .iter()
-            .any(|node| node.canvas.range_groups.tree.is_some());
+        let tree_ranges = nodes.iter().any(|node| {
+            node.canvas.range_groups.tree.is_some() || !node.canvas.zoom_regions.is_empty()
+        });
         let mut topologies = Vec::new();
         let mut pending_refs = Vec::new();
         let mut insets = crate::orchestrator::insets::PreparedInsets::default();
@@ -6621,12 +6660,17 @@ impl Canvas {
             topologies[level].slots[slot] = Some(CanvasAnchor::Facets(Box::new(composition)));
         }
         let groups = if tree_ranges {
-            let groups = ranges::declare_tree(&mut registry.panels, nodes, &topologies)?;
+            let mut groups = ranges::declare_tree(&mut registry.panels, nodes, &topologies)?;
+            zoom::declare(&mut registry.panels, nodes, &topologies, &mut groups)?;
             crate::orchestrator::scientific_overlay::unify_temporal_axes(
                 &mut registry.panels,
-                groups
-                    .iter()
-                    .map(|group| (&group.axis, group.members.as_slice())),
+                groups.iter().map(|group| {
+                    (
+                        &group.axis,
+                        group.members.as_slice(),
+                        group.readers.as_slice(),
+                    )
+                }),
                 &partitions,
             )?;
             Self::prepare_science(
@@ -10049,6 +10093,15 @@ impl Canvas {
                     }
                 }
             }
+        }
+        if !self.zoom_regions.is_empty() {
+            zoom::paint(
+                scope,
+                content,
+                measured.size.dimensions()?,
+                level_clip,
+                backend,
+            )?;
         }
         self.defer_connectors(scope, content.content_box, placements, backend)
     }

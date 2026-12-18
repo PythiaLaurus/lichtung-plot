@@ -100,6 +100,31 @@ pub struct PickedElement {
 }
 
 impl PickedElement {
+    pub(crate) fn authored(
+        panel_path: &PanelPath,
+        decl_ref: ElementRef,
+        geometry_kinds: Vec<GeometryKind>,
+        source_rows: Option<SourceRows>,
+    ) -> Self {
+        Self {
+            placement_index: None,
+            frame_id: crate::elements::FrameId::new(),
+            panel: panel_path.clone(),
+            layer_slot: decl_ref.layer_slot(),
+            role: decl_ref.role(),
+            geometry_kinds,
+            declaration: Some(decl_ref.clone()),
+            reference: Some(decl_ref),
+            member_key: None,
+            source_rows,
+            data_position: None,
+            draw_order: 0,
+            ink_bounds: None,
+            visible_bounds: None,
+            parts: Vec::new(),
+        }
+    }
+
     /// Zero-based placement in declaration order across composition steps.
     /// The base and ordinary uncomposed frames have no placement index.
     #[must_use]

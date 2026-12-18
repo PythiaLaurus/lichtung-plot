@@ -13,6 +13,7 @@ mod composites;
 mod connectors;
 mod facet_map;
 mod facet_series;
+mod facet_zoom;
 mod foundations;
 mod free_panels;
 mod guides;
