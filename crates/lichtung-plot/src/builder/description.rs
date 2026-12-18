@@ -1689,6 +1689,7 @@ pub(crate) struct SharedPayload {
     pub(crate) theme: Option<Arc<Theme>>,
     pub(crate) default_theme: Option<Arc<Theme>>,
     pub(crate) panel_themes: super::panel_themes::PanelThemes,
+    pub(crate) significance_layout: Option<crate::elements::SignificanceLayout>,
     pub(crate) significance: Vec<crate::significance::SignificanceAnnotation>,
     pub(super) bar_spacing: BarSpacing,
     pub(super) histogram_bins: HistogramBins,
@@ -1886,6 +1887,7 @@ impl PlotDescription {
         dst.labels.clone_from(&src.labels);
         dst.theme.clone_from(&src.theme);
         dst.alpha.clone_from(&src.alpha);
+        dst.significance_layout = src.significance_layout;
         dst.significance.clone_from(&src.significance);
         dst.bar_spacing = src.bar_spacing;
         dst.histogram_bins.clone_from(&src.histogram_bins);
@@ -2053,6 +2055,7 @@ impl PlotDescription {
                 theme: None,
                 default_theme,
                 panel_themes: super::panel_themes::PanelThemes::default(),
+                significance_layout: None,
                 significance: Vec::new(),
                 bar_spacing: BarSpacing::default(),
                 histogram_bins: HistogramBins::default(),

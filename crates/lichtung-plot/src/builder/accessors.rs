@@ -2525,6 +2525,11 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.payload.color_label.provided()
     }
 
+    /// The local policy for pairwise brackets, if supplied.
+    pub fn get_significance_layout(&self) -> Option<crate::elements::SignificanceLayout> {
+        self.description.payload.significance_layout
+    }
+
     /// Inspect the original supplied significance annotations in declared order.
     pub fn get_significance(&self) -> Option<&[crate::elements::SignificanceAnnotation]> {
         let annotations = self.description.significance_annotations();

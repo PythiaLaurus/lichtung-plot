@@ -253,6 +253,10 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             &["histogram_bins", "histogram_stat", "histogram_composite"],
         ),
         (kind == PlotKind::Qq, &["qq_line"]),
+        (
+            kind.admits_pairwise_significance(),
+            &["significance_layout"],
+        ),
         (kind == PlotKind::Raincloud, &["raincloud_hue_label"]),
         (
             kind == PlotKind::Line,

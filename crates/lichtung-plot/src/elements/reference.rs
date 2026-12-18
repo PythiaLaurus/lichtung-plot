@@ -1306,6 +1306,14 @@ impl Layer {
         }
     }
 
+    /// Inspect the declaring layer's local pairwise bracket policy.
+    pub fn get_significance_layout(&self) -> Option<crate::elements::SignificanceLayout> {
+        match &self.declaration {
+            LayerDeclaration::Primary(description, _) => description.payload.significance_layout,
+            _ => None,
+        }
+    }
+
     /// Inspect the actual original significance annotations of this declaring layer.
     pub fn get_significance(&self) -> Option<&[crate::elements::SignificanceAnnotation]> {
         match &self.declaration {

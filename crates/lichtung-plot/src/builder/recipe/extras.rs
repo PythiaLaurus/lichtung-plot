@@ -1575,6 +1575,7 @@ pub(super) fn read(
         .transpose()?;
     let categorical = field(fields, "categorical_color_scale", Some(None))?;
     let continuous = field(fields, "continuous_color_scale", Some(None))?;
+    let significance_layout = super::significance::read_layout(fields)?;
     let significance_style = field(fields, "significance_mark_style", Some(None))?;
     let interaction = interactions(fields, path, inputs)?;
     let requirements = &mut inputs.bindings;
@@ -1623,6 +1624,7 @@ pub(super) fn read(
     Ok(Box::new(move |description, resolver| {
         description.significance_mark_style = significance_style;
         let payload = description.payload_mut();
+        payload.significance_layout = significance_layout;
         payload.categorical_color_scale = categorical;
         payload.continuous_color_scale = continuous;
         payload.interaction_styles = interaction
@@ -1683,6 +1685,9 @@ pub(super) fn capture(
                     .map_err(|error| error.with_prefix(name))?,
             );
         }
+    }
+    if let Some(value) = payload.significance_layout {
+        fields.insert("significance_layout", value.encode());
     }
     if let Some(value) = &description.significance_mark_style {
         fields.insert("significance_mark_style", value.encode());

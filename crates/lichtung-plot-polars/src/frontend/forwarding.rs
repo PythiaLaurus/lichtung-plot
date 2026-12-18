@@ -1098,6 +1098,23 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.render_with_results_with_operation(options)
     }
 
+    /// Configure pairwise bracket packing on this plot.
+    pub fn significance_layout(
+        mut self,
+        layout: impl Into<Option<crate::elements::SignificanceLayout>>,
+    ) -> crate::Result<Self>
+    where
+        K: kind::Significance<crate::elements::Pairwise>,
+    {
+        self.plot = self.plot.significance_layout(layout)?;
+        Ok(self)
+    }
+
+    /// Inspect the local pairwise bracket configuration.
+    pub fn get_significance_layout(&self) -> Option<crate::elements::SignificanceLayout> {
+        self.plot.get_significance_layout()
+    }
+
     /// Append caller-owned native significance annotations of an admitted placement.
     #[must_use]
     pub fn significance<P>(mut self, annotations: impl IntoIterator<Item = Significance<P>>) -> Self

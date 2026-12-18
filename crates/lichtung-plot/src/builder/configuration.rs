@@ -966,6 +966,18 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
+    /// Configure pairwise bracket packing, or restore theme defaults with `None`.
+    pub fn significance_layout(
+        mut self,
+        layout: impl Into<Option<crate::elements::SignificanceLayout>>,
+    ) -> crate::Result<Self>
+    where
+        K: crate::kind::Significance<crate::elements::Pairwise>,
+    {
+        self.description.payload_mut().significance_layout = layout.into();
+        Ok(self)
+    }
+
     /// Append caller-owned significance annotations of one placement.
     ///
     /// Ordinary bars accept attached and pairwise annotations through separate

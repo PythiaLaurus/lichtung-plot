@@ -379,6 +379,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom(matrix_numbers::FIELD, false, matrix_numbers::schema),
     grammar::optional::<Option<crate::scales::CategoricalColorScale>>("categorical_color_scale"),
     grammar::optional::<Option<crate::scales::ContinuousColorScale>>("continuous_color_scale"),
+    grammar::optional::<crate::elements::SignificanceLayout>("significance_layout"),
     grammar::optional::<Option<crate::elements::SignificanceMarkStyle>>("significance_mark_style"),
     grammar::custom("interaction_styles", false, extras::interaction_schema),
     grammar::optional::<Vec<crate::elements::GuideSpec>>("guides"),

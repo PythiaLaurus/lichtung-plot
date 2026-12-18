@@ -1,11 +1,13 @@
 //! Significance bracket planning and rendering for categorical plots.
 
 mod binding;
+mod layout;
 mod spec;
 pub use binding::{
     significance_attached, significance_pairwise, SignificanceBinding, SignificanceFacetInput,
     SignificanceMarkInput, SignificanceTargetInput,
 };
+pub use layout::{SignificanceLayout, SignificanceOrder};
 
 pub use spec::SignificanceAnnotation;
 pub use spec::{Attached, Pairwise, Significance, SignificanceMark, SignificanceTarget};
@@ -97,6 +99,11 @@ pub(crate) fn plan<'a>(
         panel,
         LegendAnnotationConstraint::NoObstacle,
         false,
+        registered
+            .source
+            .payload
+            .significance_layout
+            .unwrap_or_default(),
         &effective,
         theme,
         scope,
@@ -242,6 +249,7 @@ fn plan_comparisons_at_with_label<'a>(
     panel: PixelRect,
     legend_constraint: LegendAnnotationConstraint,
     horizontal: bool,
+    layout: SignificanceLayout,
     effective: &EffectiveSignificance,
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
@@ -299,7 +307,7 @@ fn plan_comparisons_at_with_label<'a>(
         annotations
             .clone()
             .enumerate()
-            .filter(|(_, annotation)| annotation.endpoints().is_some())
+            .filter(|(_, annotation)| annotation.endpoints().is_some() && !layout.hides(annotation))
             .map(|(index, _)| Ok(index)),
     )?;
     for (source_index, annotation) in annotations.enumerate() {
@@ -344,11 +352,14 @@ fn plan_comparisons_at_with_label<'a>(
             ).into()).into());
         }
         comparison_pairs.push(pair);
-        let source = annotation.mark().glyph()?.to_owned();
+        let source = annotation.mark().glyph()?;
+        if layout.hides(annotation) {
+            continue;
+        }
         let text_plan =
             crate::layout::fit::measured(crate::layout::text::request::measure_occurrence(
                 theme,
-                &source,
+                source,
                 crate::text::TextAppearance {
                     theme: &effective.label,
                     exact_override: effective.exact_override,
@@ -380,7 +391,7 @@ fn plan_comparisons_at_with_label<'a>(
                 panel,
                 rendered_maxima,
                 ceiling,
-                &bracket_metrics(effective)?,
+                &bracket_metrics(effective, layout)?,
             )?,
             _ => y_range,
         };
@@ -390,7 +401,7 @@ fn plan_comparisons_at_with_label<'a>(
         });
     }
 
-    let metrics = bracket_metrics(effective)?;
+    let metrics = bracket_metrics(effective, layout)?;
     if categorical_x_override.is_some() {
         return Err(render_error(
             "categorical x_limits cannot be used with visible significance comparisons because bracket endpoints would not align; remove x_limits or remove the comparisons",
@@ -419,9 +430,26 @@ fn plan_comparisons_at_with_label<'a>(
     for (comparison, label) in resolved.iter_mut().zip(labels) {
         comparison.label = DeferredAnnotationTextPlan::from_resolved(label);
     }
+    let anchor = |index: usize| {
+        panel.x0
+            + anchor_positions.map_or_else(
+                || (index as f64 + 0.5) / categories.len() as f64,
+                |positions| positions[index],
+            ) * panel.width()
+    };
+    // Compare projected lengths, not differences of indices in a list that
+    // also contains cluster centres and may omit individual series.
+    let span = |pair: &ResolvedComparison| match layout.get_order() {
+        SignificanceOrder::Anchor => 0.0,
+        SignificanceOrder::SpanAscending => {
+            let distance = (anchor(pair.right) - anchor(pair.left)).abs();
+            (distance * 1024.0).round_ties_even()
+        }
+    };
     resolved.sort_by(|left, right| {
-        left.left
-            .cmp(&right.left)
+        span(left)
+            .total_cmp(&span(right))
+            .then_with(|| left.left.cmp(&right.left))
             .then_with(|| left.right.cmp(&right.right))
             .then_with(|| left.label.plan.source.cmp(&right.label.plan.source))
     });
@@ -430,13 +458,6 @@ fn plan_comparisons_at_with_label<'a>(
     let mut occupied_levels = Vec::<Vec<(f64, f64)>>::new();
 
     for comparison in &mut resolved {
-        let anchor = |index: usize| {
-            panel.x0
-                + anchor_positions.map_or_else(
-                    || (index as f64 + 0.5) / categories.len() as f64,
-                    |positions| positions[index],
-                ) * panel.width()
-        };
         let start = anchor(comparison.left).min(anchor(comparison.right));
         let end = anchor(comparison.left).max(anchor(comparison.right));
         let center = f64::midpoint(start, end);
@@ -604,7 +625,7 @@ fn plan_comparisons_at_with_label<'a>(
                     label: comparison.label.plan.source.clone(),
                     orientation: BracketOrientation::Vertical,
                 },
-                style: effective.bracket_style(&comparison.label.plan)?,
+                style: effective.bracket_style(&comparison.label.plan, &metrics.tick_height)?,
                 label: comparison.label,
             })
         }),
@@ -893,6 +914,11 @@ fn plan_grouped_oriented<'a>(
         panel,
         legend_constraint,
         horizontal,
+        registered
+            .source
+            .payload
+            .significance_layout
+            .unwrap_or_default(),
         &effective,
         theme,
         scope,
@@ -1222,12 +1248,19 @@ fn data_fits_below_ceiling(
     Ok(required <= available)
 }
 
-fn bracket_metrics(effective: &EffectiveSignificance) -> Result<BracketMetrics, Error> {
+fn bracket_metrics(
+    effective: &EffectiveSignificance,
+    layout: SignificanceLayout,
+) -> Result<BracketMetrics, Error> {
     Ok(BracketMetrics {
-        tick_height: effective.tick_height()?,
+        tick_height: layout
+            .get_tick_height_px()
+            .map_or_else(|| effective.tick_height(), ExactLength::pixels)?,
         label_gap: effective.gap.clone(),
         data_gap: effective.data_gap()?,
-        level_step: effective.level_step()?,
+        level_step: layout
+            .get_step_px()
+            .map_or_else(|| effective.level_step(), ExactLength::pixels)?,
         panel_padding: effective.panel_padding()?,
     })
 }

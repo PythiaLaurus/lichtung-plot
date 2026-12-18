@@ -46,7 +46,14 @@ fn significance_recipe_retains_typed_batches_row_order_and_facet_overrides() {
         .significance([
             Significance::at("C", SignificanceMark::TwoStars).facet(FacetCell::single("south"))
         ])
-        .significance([results[0].clone()]);
+        .significance([results[0].clone()])
+        .significance_layout(
+            lichtung_plot::elements::SignificanceLayout::inside()
+                .hide_ns(true)
+                .tick_height_px(2.5)
+                .unwrap(),
+        )
+        .unwrap();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("results.toml");
     let recipe = plot.recipe(&path).unwrap();
@@ -71,6 +78,10 @@ fn significance_recipe_retains_typed_batches_row_order_and_facet_overrides() {
     let RecipeFigure::Bar(built) = restored.build_with(&bindings).unwrap() else {
         panic!("Bar")
     };
+    assert_eq!(
+        built.get_significance_layout(),
+        plot.get_significance_layout()
+    );
     assert_eq!(built.get_significance(), plot.get_significance());
     let annotations = built.get_significance().unwrap();
     assert_eq!(annotations[0].binding_row(), Some(1));

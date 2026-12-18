@@ -89,6 +89,7 @@ impl EffectiveSignificance {
     pub(crate) fn bracket_style(
         &self,
         label: &crate::layout::ResolvedTextPlan,
+        tick_height: &ExactLength,
     ) -> Result<crate::render::backend::BracketStyle> {
         Ok(crate::render::backend::BracketStyle {
             color: self.geometry.get_bracket_stroke().get_color(),
@@ -101,9 +102,7 @@ impl EffectiveSignificance {
             line_height: label.line_height(),
             weight: label.style.weight,
             label_gap: self.gap_pixels()?,
-            tick_height: self
-                .tick_height()?
-                .pixels_rounded(SpatialRounding::NearestEven)?,
+            tick_height: tick_height.pixels_rounded(SpatialRounding::NearestEven)?,
         })
     }
 }

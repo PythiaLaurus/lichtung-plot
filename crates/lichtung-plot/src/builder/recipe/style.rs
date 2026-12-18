@@ -81,6 +81,7 @@ const FIELDS: &[&str] = &[
     "categorical_color_scale",
     "continuous_color_scale",
     "significance_mark_style",
+    "significance_layout",
     "interaction_styles",
     "guides",
     "point_layers",
@@ -183,6 +184,9 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
             ));
         }
         fields.insert("continuous_color_scale", value.encode());
+    }
+    if let Some(value) = payload.significance_layout {
+        fields.insert("significance_layout", value.encode());
     }
     if let Some(value) = &description.significance_mark_style {
         fields.insert("significance_mark_style", value.encode());
@@ -523,6 +527,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         .map_err(|e| e.with_prefix("text_layouts"))?;
     let categorical = field(fields, "categorical_color_scale", Some(None))?;
     let continuous = field(fields, "continuous_color_scale", Some(None))?;
+    let significance_layout = super::significance::read_layout(fields)?;
     let significance = field(fields, "significance_mark_style", Some(None))?;
     let interaction = field(fields, "interaction_styles", Some(None))?;
     let v04_style = read_v04_style(fields, kind, outline)?;
@@ -565,6 +570,7 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         payload.color_by_sign = color_by_sign;
         payload.zero_line = zero_line;
         layouts.apply_visual(&mut payload.text_layouts);
+        payload.significance_layout = significance_layout;
         payload.categorical_color_scale = categorical;
         payload.continuous_color_scale = continuous;
         payload.interaction_styles = interaction;
@@ -901,6 +907,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "categorical_color_scale",
             "continuous_color_scale",
             "significance_mark_style",
+            "significance_layout",
             "interaction_styles",
             "primary_visible",
             "point_shape_override",

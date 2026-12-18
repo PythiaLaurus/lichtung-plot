@@ -967,8 +967,9 @@ impl PreparedTextRequirement {
                 }
             }
         }
+        let packing = plot.payload.significance_layout.unwrap_or_default();
         for (index, annotation) in plot.significance_annotations().iter().enumerate() {
-            if kind == PlotKind::Coefficient {
+            if kind == PlotKind::Coefficient || packing.hides(annotation) {
                 continue;
             }
             let override_style = annotation
@@ -985,6 +986,7 @@ impl PreparedTextRequirement {
                     .enumerate()
                     .filter(|(_, other)| {
                         other.endpoints().is_some() == annotation.endpoints().is_some()
+                            && !packing.hides(other)
                     })
                     .map(|(index, _)| Ok(index)),
             )?;

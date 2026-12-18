@@ -23,6 +23,11 @@ pub enum SignificanceMark {
 }
 
 impl SignificanceMark {
+    pub(super) fn is_ns(self) -> bool {
+        matches!(self, Self::NotSignificant)
+            || matches!(self, Self::PValue(p) if (0.05..=1.0).contains(&p))
+    }
+
     pub(crate) fn glyph(self) -> Result<&'static str, Error> {
         match self {
             Self::PValue(value) if !value.is_finite() || !(0.0..=1.0).contains(&value) => {
@@ -31,7 +36,7 @@ impl SignificanceMark {
                         .into(),
                 ))
             }
-            Self::PValue(value) if value >= 0.05 => Ok("ns"),
+            Self::PValue(_) if self.is_ns() => Ok("ns"),
             Self::PValue(value) if value < 0.0001 => Ok("****"),
             Self::PValue(value) if value < 0.001 => Ok("***"),
             Self::PValue(value) if value < 0.01 => Ok("**"),

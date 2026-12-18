@@ -95,6 +95,47 @@ fn rendered_brackets_stay_inside_axes_clear_data_and_share_only_disjoint_levels(
     );
 }
 
+#[test]
+fn packing_reorders_shelves_without_renumbering_supplied_results() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::{SignificanceLayout, SignificanceOrder};
+
+    let plot = Plot::bar(
+        CategoryValues::new("group", ["A", "B", "C", "D"])?,
+        BarInput::estimates(NumericValues::new("height", [3.; 4])),
+    )
+    .significance([
+        comparison("A", "C", 0.05),
+        comparison("A", "D", 0.04),
+        comparison("B", "C", 0.001),
+    ])
+    .size(720, 520);
+    let root = plot.element_ref(ElementQuery::root())?;
+    let marks = plot.element_ref(ElementQuery::children(&root).role(ElementRole::Significance))?;
+    let member = |i| marks.member(MemberKey::index([i]).unwrap());
+    let packing = SignificanceLayout::inside()
+        .hide_ns(true)
+        .step_px(64.)?
+        .tick_height_px(0.)?;
+    let anchored = plot.clone().significance_layout(packing)?.render()?;
+    let by_span = plot
+        .clone()
+        .significance_layout(packing.order(SignificanceOrder::SpanAscending))?;
+    let out = by_span.render()?;
+    let baseline = |out: &lichtung_plot::Output, i| {
+        out.text_metrics(member(i)).unwrap().lines()[0]
+            .page_baseline()
+            .unwrap()[0]
+            .1
+    };
+    assert!(baseline(&anchored, 1) > baseline(&anchored, 2));
+    assert!((baseline(&out, 2) - baseline(&out, 1) - 64.).abs() < 0.002);
+    assert!(out.text_metrics(member(0)).is_err());
+    assert_eq!(by_span.get_significance(), plot.get_significance());
+    let restored = by_span.significance_layout(None)?.render()?;
+    assert!(!restored.text_metrics(member(0))?.is_hidden());
+    Ok(())
+}
+
 fn bracket_line_y_values(svg: &str) -> Vec<f64> {
     svg.lines()
         .filter(|line| line.contains("class=\"significance-bracket\""))

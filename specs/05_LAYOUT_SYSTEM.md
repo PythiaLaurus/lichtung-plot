@@ -2950,7 +2950,13 @@ Visit records canonically against static parent obstacles and accepted earlier
 records. Touching at required clearance is valid. No sibling backtracking or
 obstacle feedback loop; exhausted anchors terminally miss.
 
-Significance brackets sort `(start,end,lower_target,upper_target,annotation)` and
+Significance brackets use anchor order by default. With
+`SignificanceOrder::SpanAscending`, the projected separation of the two
+actual anchors in layout quanta precedes the ordinary ordering. The local
+`step_px` is a minimum, never permission to overlap a previous label.
+`tick_height_px` sets the same end tick length for packing and painting.
+Both accept finite nonnegative CSS pixels; an omitted value inherits the
+panel theme. By default brackets sort `(start,end,lower_target,upper_target,annotation)` and
 choose first collision-free level for span union centered complete label/stroke
 ink. Step=max(selected step,label height+label gap+tick height), with complete exact
 requirements rounded once. Shelf clears target ink/data gap/half-stroke; horizontal

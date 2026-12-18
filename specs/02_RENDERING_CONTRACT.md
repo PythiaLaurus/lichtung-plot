@@ -815,8 +815,16 @@ geometry rejects significance during preflight.
 
 SignificanceMark accepts ns, one-through-four stars or one caller-selected display
 p-value. Values >=0.05 display ns; smaller values use conventional one/two/three/
-four-star thresholds. Every supplied annotation renders. Tests, adjustment,
+four-star thresholds. All results display by default. Tests, adjustment,
 familywise provenance and inferential interpretation remain caller-owned.
+
+`elements::SignificanceLayout` applies to pairwise comparisons. The plot and
+its captured primary layer expose the local request with
+`get_significance_layout`. Clearing it restores the original anchor order and
+theme geometry. `hide_ns` omits only a validated nonsignificant comparison's
+bracket and label. The original comparison, batch, slot and facet identity
+remain available. Attached marks are independent. Full and Style recipes
+carry `significance_layout`; applying Style does not replace supplied results.
 
 Facet annotations identify every configured dimension exactly once via
 FacetCell::single/grid, without repeating variable names or silently replicating

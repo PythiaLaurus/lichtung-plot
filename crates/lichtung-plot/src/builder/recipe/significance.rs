@@ -15,13 +15,77 @@ use crate::{
     },
     significance::{
         significance_attached, significance_pairwise, Significance, SignificanceAnnotation,
-        SignificanceBinding, SignificanceFacetInput, SignificanceMark, SignificanceMarkInput,
-        SignificanceTarget, SignificanceTargetInput,
+        SignificanceBinding, SignificanceFacetInput, SignificanceLayout, SignificanceMark,
+        SignificanceMarkInput, SignificanceOrder, SignificanceTarget, SignificanceTargetInput,
     },
     Result,
 };
 
 use crate::recipe::schema::{self as grammar, Schema};
+
+crate::recipe::codec::choice!(SignificanceOrder {
+    Anchor => "anchor",
+    SpanAscending => "span_ascending",
+});
+
+const LAYOUT_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<SignificanceOrder>("order"),
+    grammar::optional::<bool>("hide_ns"),
+    grammar::custom(
+        "step_px",
+        false,
+        |_| serde_json::json!({"type":"number","minimum":0}),
+    ),
+    grammar::custom(
+        "tick_height_px",
+        false,
+        |_| serde_json::json!({"type":"number","minimum":0}),
+    ),
+];
+
+impl Codec for SignificanceLayout {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, LAYOUT_FIELDS)
+    }
+
+    fn encode(&self) -> Value {
+        let mut fields = InlineTable::new();
+        fields.insert("order", self.get_order().encode());
+        fields.insert("hide_ns", self.get_hide_ns().encode());
+        if let Some(value) = self.get_step_px() {
+            fields.insert("step_px", value.encode());
+        }
+        if let Some(value) = self.get_tick_height_px() {
+            fields.insert("tick_height_px", value.encode());
+        }
+        fields.into()
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let fields = grammar::record_fields(item, LAYOUT_FIELDS)?;
+        let length = |key: &str| {
+            fields
+                .get(key)
+                .map(|v| f64::decode(v, None).map_err(|e| e.with_prefix(key)))
+                .transpose()
+        };
+        Self::inside()
+            .order(field(fields, "order", Some(SignificanceOrder::default()))?)
+            .hide_ns(field(fields, "hide_ns", Some(false))?)
+            .step_px(length("step_px")?)?
+            .tick_height_px(length("tick_height_px")?)
+    }
+}
+
+pub(super) fn read_layout(fields: &dyn TableLike) -> Result<Option<SignificanceLayout>> {
+    fields
+        .get("significance_layout")
+        .map(|value| {
+            SignificanceLayout::decode(value, None)
+                .map_err(|error| error.with_prefix("significance_layout"))
+        })
+        .transpose()
+}
 
 impl Codec for SignificanceMark {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
