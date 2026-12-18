@@ -29,6 +29,7 @@ use self::overrides::connector;
 use super::{AxisOrder, Plot, PlotDescription};
 
 mod admission;
+mod components;
 mod extras;
 pub(crate) use extras::{capture_status, read_panel_status, status_schema, StatusSupply};
 mod marginal;
@@ -323,6 +324,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     crate::recipe::table::CELLS,
     crate::recipe::table::TABLE,
     connector::LIST,
+    grammar::custom("components", false, |ctx| components::schema(ctx, false)),
     grammar::optional::<AxisOrder>("axis_order"),
     grammar::custom("row_slots", false, |_| {
         serde_json::json!({
@@ -462,6 +464,7 @@ pub(crate) struct Blueprint {
     panel_rows: Option<std::sync::Arc<crate::data::PanelRows>>,
     configure: ConfigurePlot,
     connectors: Vec<connector::Connector>,
+    components: Vec<components::Rail>,
     strips: Vec<marginal::Strip>,
     matrix: Option<Box<matrix::Plan>>,
 }
@@ -716,6 +719,13 @@ impl Blueprint {
         let matrix =
             matrix::read(fields.get("matrix"), path, &domain, fallback, inputs)?.map(Box::new);
         let connectors = connector::read_list(fields.get("connectors"), path, inputs)?;
+        let components = components::read(
+            fields.get("components"),
+            path,
+            fallback,
+            inputs,
+            connectors.len(),
+        )?;
         let axis_path = (axis_order == AxisOrder::Transposed).then(|| format!("{path}.axis_order"));
         let configure = Box::new(
             move |description: &mut PlotDescription, resolver: &mut Resolver<'_>| {
@@ -845,6 +855,7 @@ impl Blueprint {
             panel_rows,
             configure,
             connectors,
+            components,
             strips,
             matrix,
         })
@@ -898,12 +909,20 @@ impl Blueprint {
         if let Some(matrix) = self.matrix {
             matrix.install(&mut description, resolver)?;
         }
-        // Endpoint paths are relative to this Plot and require its rebound facets.
-        for link in self.connectors {
+        // Both kinds need the rebound facets. Install in public declaration
+        // order while retaining each list's own indices for diagnostics.
+        let mut rails = self.components.into_iter().peekable();
+        for (index, link) in self.connectors.into_iter().enumerate() {
+            while let Some(rail) = rails.next_if(|rail| rail.after_connectors == index) {
+                description = rail.install(description, resolver)?;
+            }
             let plot = Plot::<crate::kind::Any>::from_recipe_description(description);
             description = link
                 .install(resolver, |link| plot.add_connector(link))?
                 .into_description();
+        }
+        for rail in rails {
+            description = rail.install(description, resolver)?;
         }
         description.validate_mounted_configuration(self.kind, cell)?;
         Ok(description)
@@ -1571,10 +1590,6 @@ impl PlotDescription {
             "floating placement"
         } else if !payload.fixed_components.is_empty() {
             "fixed"
-        } else if !payload.table_components.is_empty() {
-            "Table"
-        } else if !payload.text_components.is_empty() {
-            "Text"
         } else if !payload.guide_components.is_empty() {
             "guide"
         } else {
@@ -1961,6 +1976,7 @@ impl PlotDescription {
         overrides::capture_plot_v04(writer.as_deref_mut(), self, context, path, &mut fields)?;
         marginal::capture(self, context, path, &mut fields)?;
         matrix::capture(self, context, path, &mut fields)?;
+        components::capture(self, &mut fields, path, Some(context))?;
         let axes = encode_axes(&payload.axes, writer)?;
         if axes
             .as_inline_table()

@@ -1991,6 +1991,52 @@ requires the actual matching anchor and preserves its current value source,
 display content and footprint. Tracks and header values are Full-only.
 The same fields and constraints apply to a Table panel in a Canvas.
 
+### Measured Plot components
+
+Full `plot.components` is an ordered array of measured rails. Each entry
+requires a physical `side` and accepts a finite nonnegative `gap` in CSS px
+(default zero). Use the same local destinations as Plot annotations:
+`facet` selects one original key, `target = "all"` broadcasts, and a
+nonempty `target` array selects explicit panel paths. They are mutually
+exclusive. Install each rail against the rebound host and check occupied
+facets and column alignment through the regular component API.
+
+```toml
+[[plot.components]]
+side = "bottom"
+gap = 6
+facet = "B"
+plot = { kind = "table", input = { rows = { binding = "summary" } } }
+
+[[plot.components]]
+side = "right"
+target = "all"
+text = { body = "Counts" }
+```
+
+Each entry owns exactly one Canvas-compatible `plot` (Table, including
+a standalone Cell) or `text` (body with optional title). The child retains
+its own declarations, theme slots and binding requirements, such as
+`plot.components[0].plot.input.rows`. A Table cannot host components.
+Floating positions and other payloads are unsupported. Dual-target
+connectors remain in `plot.connectors` and consume no rail index.
+
+Full `after_connectors` counts the connectors preceding this rail in
+`Plot::get_components()` declaration order. It defaults to zero and capture
+omits zero. Counts must be nondecreasing and at most the length of
+`plot.connectors`. For counts `[1, 1, 2]`, install the first connector,
+the first two rails, the second connector and the third rail, then any
+remaining connectors. TOML field order has no effect. Binding paths and
+diagnostics use the original indices within each list.
+
+Style addresses each measured rail by its ordered slot, original facet
+selection and content role. Both direct capture and projection from Full
+use child Plot Style or panel text Style. Applying a style preserves the
+receiving side, gap, selection, scientific inputs, table geometry and text
+content. Style excludes `after_connectors` and preserves the receiver's
+connector declarations and order. Missing or incompatible roles fail the
+whole edit.
+
 ### Matrix Full Recipes
 
 The optional `plot.matrix` table adds regional rules to the ordered

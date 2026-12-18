@@ -1673,6 +1673,17 @@ pub(crate) enum ComponentOrder {
     Guide(usize),
 }
 
+impl ComponentOrder {
+    // The index in this sequence is the ComponentRail address, before
+    // selecting the rails that apply to any particular facet.
+    pub(super) fn rails(order: &[Self]) -> impl Iterator<Item = Self> + '_ {
+        order
+            .iter()
+            .copied()
+            .filter(|entry| !matches!(entry, Self::GridLines(_) | Self::Placement(_)))
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct PlotGridLines {
     pub(crate) declarations: Vec<crate::coordinates::GridLines>,
@@ -3213,15 +3224,7 @@ impl PlotDescription {
         &'a self,
         cell: Option<&'a crate::layout::FacetCell>,
     ) -> impl Iterator<Item = (usize, ComponentOrder)> + 'a {
-        self.component_order_spec()
-            .iter()
-            .copied()
-            .filter(|entry| {
-                !matches!(
-                    entry,
-                    ComponentOrder::GridLines(_) | ComponentOrder::Placement(_)
-                )
-            })
+        ComponentOrder::rails(self.component_order_spec())
             .enumerate()
             .filter(move |(_, entry)| {
                 self.component_target(*entry)

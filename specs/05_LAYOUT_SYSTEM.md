@@ -5440,8 +5440,9 @@ TextPanel intrinsics, census, rich/math shaping, quantized allocation,
 width-dependent wrapping and relayout, feedback, report nodes, text targets and
 failure addresses; each rail owns a distinct rail `PanelPath`, so repeated
 attachments do not alias layout text or paint batches. Layout-text queries resolve
-only the exact owner path rather than scanning for descendant rail owners. Plot
-text component rails remain unsupported in portable recipes.
+only the exact owner path rather than scanning for descendant rail owners. Full and
+Style recipes retain the authored title and body roles as specified in
+`09_DATA_ADAPTERS.md` under Measured Plot components.
 
 Independent authored `Legend::groups` (including colorbar groups),
 `LegendGroup`, `LegendEntry` and `LegendSymbol` declarations also attach

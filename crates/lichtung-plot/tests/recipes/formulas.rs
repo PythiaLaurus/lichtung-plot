@@ -19,7 +19,7 @@ fn drawing(path: &Path, runs: &str) -> Result<Recipe> {
     Recipe::read(path)
 }
 
-fn measured(advance: f64) -> Result<FormulaBox> {
+pub(super) fn measured(advance: f64) -> Result<FormulaBox> {
     FormulaBox::with_metrics(
         ImageAsset::from_svg_bytes(SVG)?,
         advance,

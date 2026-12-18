@@ -3857,7 +3857,7 @@ pub(super) fn read_local_axis_overrides(fields: &dyn TableLike) -> Result<Vec<Lo
 }
 
 impl ViewTarget {
-    fn check_portable(&self) -> Result<()> {
+    pub(super) fn check_portable(&self) -> Result<()> {
         match self {
             Self::Each => {}
             Self::Facet(cell) => cell.check_portable()?,

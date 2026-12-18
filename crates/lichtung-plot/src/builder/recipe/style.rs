@@ -22,7 +22,7 @@ use crate::{
 use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
-    authored,
+    authored, components,
     opacity::{AlphaStyle, TARGETS},
     PlotDescription,
 };
@@ -40,6 +40,7 @@ pub(super) type StyleEdit = Box<dyn FnOnce(&mut PlotDescription) -> Result<()>>;
 const FIELDS: &[&str] = &[
     "scope",
     "kind",
+    "components",
     "cells",
     "table",
     "theme",
@@ -112,6 +113,7 @@ pub(crate) struct PlotStyle {
     theme: Option<Arc<Theme>>,
     panel_themes: super::panel_themes::Entries,
     basic: StyleEdit,
+    components: StyleEdit,
     numbers: StyleEdit,
     layers: StyleEdit,
     alpha: Vec<(AlphaTarget, AlphaStyle)>,
@@ -602,6 +604,7 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
             .map(|&field| {
                 let shape = match field {
                     "scope" => grammar::literal("style"),
+                    "components" => components::schema(ctx, true),
                     "cells"=>crate::recipe::table::style_cells_schema(ctx),
                     "table"=>crate::recipe::table::table_schema(ctx,true),
                     "point_shape_override" => ctx.reference::<crate::style::PointShape>(),
@@ -717,6 +720,7 @@ impl PlotStyle {
             theme,
             panel_themes: super::panel_themes::read(fields, path)?,
             basic,
+            components: components::read_style(fields.get("components"), path)?,
             numbers,
             layers,
             alpha,
@@ -740,6 +744,7 @@ impl PlotStyle {
         (self.basic)(description)?;
         (self.numbers)(description)?;
         (self.layers)(description)?;
+        (self.components)(description)?;
         for (target, style) in self.alpha {
             let previous = description.payload.alpha.get(target);
             let next = style.apply(previous)?;
@@ -791,6 +796,7 @@ impl PlotDescription {
             )?;
             return Ok(fields.into());
         }
+        components::capture(self, &mut fields, "plot", None)?;
         capture_basic(self, &mut fields)?;
         numbers::capture(self, &mut fields)?;
         guide_text::capture(self, &mut fields)?;
@@ -916,6 +922,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
         crate::recipe::table::project(source, &mut style)?;
         return Ok(style.into());
     }
+    components::project(source, &mut style)?;
     project_fixed_channels(source, kind, &mut style)?;
     if let Some(input) = source.get("input") {
         if let Some(endpoints) = input.get("endpoints").and_then(Item::as_table_like) {

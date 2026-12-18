@@ -17509,6 +17509,21 @@
         }
       ]
     },
+    "PanelProse": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/TextContent"
+        },
+        "title": {
+          "$ref": "#/$defs/TextContent"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "type": "object"
+    },
     "PanelRole": {
       "enum": [
         "x",
@@ -38626,6 +38641,7 @@
                     "not": {
                       "enum": [
                         "connectors",
+                        "components",
                         "axis_order",
                         "row_slots",
                         "marginal",
@@ -40516,6 +40532,121 @@
         },
         "color_label_format": {
           "$ref": "#/$defs/NumericFormat"
+        },
+        "components": {
+          "items": {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "oneOf": [
+                  {
+                    "required": [
+                      "plot"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "text"
+                    ]
+                  }
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "facet"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "target"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "facet"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "target"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "properties": {
+              "after_connectors": {
+                "$ref": "#/$defs/usize"
+              },
+              "facet": {
+                "$ref": "#/$defs/FacetCell"
+              },
+              "gap": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "plot": {
+                "$ref": "#/$defs/Plot",
+                "allOf": [
+                  {
+                    "properties": {
+                      "kind": {
+                        "const": "table"
+                      }
+                    }
+                  }
+                ]
+              },
+              "side": {
+                "enum": [
+                  "bottom",
+                  "left",
+                  "top",
+                  "right"
+                ]
+              },
+              "target": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "all"
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "minItems": 1
+                      }
+                    ],
+                    "items": {
+                      "$ref": "#/$defs/PanelPath"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "text": {
+                "$ref": "#/$defs/PanelProse"
+              }
+            },
+            "required": [
+              "side"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "connectors": {
           "items": {
@@ -47301,6 +47432,7 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "components",
                         "panel_themes",
                         "x_label",
                         "y_label",
@@ -47604,6 +47736,114 @@
         },
         "color_label_format": {
           "$ref": "#/$defs/NumericFormatStyle"
+        },
+        "components": {
+          "items": {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "oneOf": [
+                  {
+                    "required": [
+                      "plot"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "text"
+                    ]
+                  }
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "facet"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "target"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "facet"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "target"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "properties": {
+              "facet": {
+                "$ref": "#/$defs/FacetCell"
+              },
+              "plot": {
+                "$ref": "#/$defs/PlotStyleChild",
+                "allOf": [
+                  {
+                    "properties": {
+                      "kind": {
+                        "const": "table"
+                      }
+                    }
+                  }
+                ]
+              },
+              "target": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "all"
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "minItems": 1
+                      }
+                    ],
+                    "items": {
+                      "$ref": "#/$defs/PanelPath"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "text": {
+                "additionalProperties": false,
+                "properties": {
+                  "body": {
+                    "$ref": "#/$defs/ProseStyle"
+                  },
+                  "title": {
+                    "$ref": "#/$defs/ProseStyle"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "type": "array"
         },
         "continuous_color_scale": {
           "$ref": "#/$defs/Option_ContinuousColorScale"
@@ -51352,6 +51592,7 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "components",
                         "panel_themes",
                         "x_label",
                         "y_label",
@@ -51655,6 +51896,114 @@
         },
         "color_label_format": {
           "$ref": "#/$defs/NumericFormatStyle"
+        },
+        "components": {
+          "items": {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "oneOf": [
+                  {
+                    "required": [
+                      "plot"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "text"
+                    ]
+                  }
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "facet"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "target"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "facet"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "target"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "properties": {
+              "facet": {
+                "$ref": "#/$defs/FacetCell"
+              },
+              "plot": {
+                "$ref": "#/$defs/PlotStyleChild",
+                "allOf": [
+                  {
+                    "properties": {
+                      "kind": {
+                        "const": "table"
+                      }
+                    }
+                  }
+                ]
+              },
+              "target": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "all"
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "minItems": 1
+                      }
+                    ],
+                    "items": {
+                      "$ref": "#/$defs/PanelPath"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "text": {
+                "additionalProperties": false,
+                "properties": {
+                  "body": {
+                    "$ref": "#/$defs/ProseStyle"
+                  },
+                  "title": {
+                    "$ref": "#/$defs/ProseStyle"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "type": "array"
         },
         "continuous_color_scale": {
           "$ref": "#/$defs/Option_ContinuousColorScale"
