@@ -152,7 +152,7 @@ pub(crate) struct FullPlacementBase<'a> {
 }
 
 impl<'a> FullPlacementBase<'a> {
-    fn for_output(output: &'a Output) -> Result<Self> {
+    pub(super) fn for_output(output: &'a Output) -> Result<Self> {
         let report = output.layout_report().map_err(|_| {
             Error::Data("external projection_from source output has no native panel layout".into())
         })?;

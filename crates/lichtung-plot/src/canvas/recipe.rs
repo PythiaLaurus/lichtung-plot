@@ -42,12 +42,6 @@ pub(super) fn check_descent() -> Result<()> {
     crate::orchestrator::RenderStack::CanvasPlots.check()
 }
 
-pub(super) fn unsupported_axis(path: &str) -> crate::Error {
-    crate::Error::Data(
-        format!("{path}: independent Axis and Ticks recipes are not supported").into(),
-    )
-}
-
 choice!(CanvasCategoryLabels {EveryPlot=>"every_plot",FirstColumnPerRow=>"first_column_per_row"});
 choice!(AlignmentBox {PlotArea=>"plot_area", Allocated=>"allocated"});
 choice!(AlignmentEdges {Both=>"both", Start=>"start", End=>"end", Center=>"center", Baseline=>"baseline"});
@@ -737,7 +731,10 @@ impl Blueprint {
                         panel.path
                     )))
                 }
-                DeclaredContent::Axis(_) => return Err(unsupported_axis(&panel.path)),
+                DeclaredContent::Axis(axis) => {
+                    axis.category_ticks(canvas.labels.as_ref())?;
+                    placement::Payload::Axis(axis)
+                }
             };
             let placements = Arc::make_mut(&mut canvas.placements);
             placements.insert(panel.footprint, payload)?;
@@ -972,7 +969,6 @@ fn capture_panel_payload(
     panel_path: &str,
 ) -> Result<()> {
     match payload {
-        placement::Payload::Axis(_) => return Err(unsupported_axis(panel_path)),
         placement::Payload::Vacant => {
             panel.insert("vacant", true.into());
         }
@@ -980,6 +976,7 @@ fn capture_panel_payload(
         | placement::Payload::Table(_)
         | placement::Payload::Text(_)
         | placement::Payload::Element(_)
+        | placement::Payload::Axis(_)
         | placement::Payload::Canvas(_)
             if !layout && origin.is_some() =>
         {
@@ -1000,6 +997,7 @@ fn capture_panel_payload(
                 })?,
             );
         }
+        placement::Payload::Axis(axis) => axis.capture_recipe(panel, context, panel_path)?,
         placement::Payload::Text(text) => {
             panel.insert(
                 "text",
@@ -1155,7 +1153,6 @@ impl Canvas {
                 || matches!(
                     payload,
                     placement::Payload::Canvas(_)
-                        | placement::Payload::Axis(_)
                         | placement::Payload::Legend(_)
                         | placement::Payload::Symbol(_)
                         | placement::Payload::Element(_)

@@ -33,7 +33,7 @@ mod layers;
 mod native;
 mod null_rows;
 mod numbers;
-mod time;
+pub(crate) mod time;
 
 pub(super) type StyleEdit = Box<dyn FnOnce(&mut PlotDescription) -> Result<()>>;
 

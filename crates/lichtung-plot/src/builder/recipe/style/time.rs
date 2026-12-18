@@ -27,7 +27,7 @@ pub(super) fn supported(kind: PlotKind) -> bool {
     )
 }
 
-pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
+pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("TimeTickStyle", |ctx| {
         grammar::with(
             TimeTicks::schema(ctx),
@@ -36,7 +36,7 @@ pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
-pub(super) fn read(item: &Item) -> Result<TimeTicks> {
+pub(crate) fn read(item: &Item) -> Result<TimeTicks> {
     if table(item, FIELDS)?.is_empty() {
         return Err(invalid("time tick style requires format or zone"));
     }
@@ -44,7 +44,7 @@ pub(super) fn read(item: &Item) -> Result<TimeTicks> {
 }
 
 // Never serialize or replace a locator, even when it is an application callback.
-fn with_presentation(mut ticks: TimeTicks, style: &TimeTicks) -> Result<TimeTicks> {
+pub(crate) fn with_presentation(mut ticks: TimeTicks, style: &TimeTicks) -> Result<TimeTicks> {
     if let Some(zone) = style.get_zone() {
         ticks = ticks.zone(zone.clone())?;
     }
@@ -54,7 +54,7 @@ fn with_presentation(mut ticks: TimeTicks, style: &TimeTicks) -> Result<TimeTick
     Ok(ticks)
 }
 
-fn presentation(ticks: &TimeTicks) -> Result<toml_edit::Value> {
+pub(crate) fn presentation(ticks: &TimeTicks) -> Result<toml_edit::Value> {
     let mut value = ticks.recipe_value()?;
     value
         .as_inline_table_mut()

@@ -229,6 +229,13 @@ fn no_figure() -> Error {
 }
 
 pub(crate) fn check_plot(source: &crate::builder::PlotDescription) -> Result<()> {
+    check_plot_with_axes(source, &[])
+}
+
+pub(crate) fn check_plot_with_axes(
+    source: &crate::builder::PlotDescription,
+    axes: &[&crate::coordinates::AxisSource],
+) -> Result<()> {
     crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
     source.validate_configuration(source.kind())?;
     if !source.insets_spec().is_empty() {
@@ -239,6 +246,9 @@ pub(crate) fn check_plot(source: &crate::builder::PlotDescription) -> Result<()>
     let appearance = source.resolve_theme()?;
     if source.kind() == PlotKind::Table {
         source.configured_source_rows()?;
+        if !axes.is_empty() {
+            return Err(Error::Data("Table has no axes to borrow".into()));
+        }
         return Ok(());
     }
     let operation = crate::font::canonical::OperationContext::new();
@@ -249,9 +259,38 @@ pub(crate) fn check_plot(source: &crate::builder::PlotDescription) -> Result<()>
         &appearance,
         None,
     )?;
-    if !source.grid_lines_spec().is_empty() {
+    if !source.grid_lines_spec().is_empty() || !axes.is_empty() {
         let mut plots = registry.finish()?;
         crate::layout::panel::validate_local_grid_lines(&mut plots)?;
+        for axis in axes {
+            let reference = axis.borrowed_ref().expect("borrowed placement axis");
+            let fail = |message: &str| {
+                Error::Data(
+                    format!(
+                        "Axis::from_panel({:?}, {:?}): {message}",
+                        reference.path, reference.axis
+                    )
+                    .into(),
+                )
+            };
+            if plots.is_empty() || (source.has_facets() && reference.path.steps().is_empty()) {
+                return Err(fail("requires a single occupied panel"));
+            }
+            let slot = crate::orchestrator::root::BorrowedAxisTarget::local_slot(
+                &plots,
+                0,
+                0..plots.len(),
+                &reference.path,
+            )?;
+            let supplier = &plots[slot];
+            crate::layout::panel::validate_borrowed_axis_source(
+                supplier.source,
+                supplier,
+                &reference.axis,
+                axis.minor_only.then_some("Ticks::minor"),
+                &fail,
+            )?;
+        }
     }
     Ok(())
 }

@@ -11,7 +11,8 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct Categories {
     pub(super) keys: Vec<RawKey>,
-    labels: Labels,
+    pub(super) ordered: bool,
+    pub(super) labels: Labels,
     overrides: HashMap<RawKey, Text>,
     pub(super) selection: CategoryLabelSelection,
 }
@@ -128,6 +129,7 @@ impl Axis {
             ));
         }
         categories.keys = ordered;
+        categories.ordered = true;
         Ok(self)
     }
 

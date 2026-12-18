@@ -129,44 +129,32 @@ impl Ticks {
         self.labels
     }
 
-    pub(crate) fn admit(mut self) -> Result<AxisSource> {
-        self.axis.parts = Parts {
+    pub(crate) fn admit(self) -> Result<AxisSource> {
+        let mut source = self.axis.admit()?;
+        source.parts = Parts {
             labels: self.labels,
             ticks: true,
             spine: false,
             title: false,
         };
-        let mut source = self.axis.admit()?;
-        match &mut source.kind {
-            super::AxisSourceKind::Borrowed { major_only, .. } => {
-                if self.minor {
-                    source.minor_only = true;
-                } else {
-                    *major_only = true;
+        source.ticks_only = true;
+        source.minor_only = self.minor;
+        if let Some(standalone) = &mut source.standalone {
+            if self.minor {
+                if standalone.temporal.is_some()
+                    || source.declaration.categories().is_some()
+                    || !standalone.spec.minor_ticks.is_enabled()
+                {
+                    return Err(Error::Data(
+                        format!(
+                            "{NAME}: Ticks::minor requires enabled minor ticks on a numeric axis"
+                        )
+                        .into(),
+                    ));
                 }
-            }
-            super::AxisSourceKind::Standalone(standalone) => {
-                let is_categorical = standalone
-                    .data
-                    .as_deref()
-                    .is_some_and(|data| matches!(data.observed, super::Observed::Categories(_)));
-                if self.minor {
-                    if standalone.temporal.is_some()
-                        || is_categorical
-                        || !standalone.spec.minor_ticks.is_enabled()
-                    {
-                        return Err(Error::Data(
-                            format!(
-                                "{NAME}: Ticks::minor requires enabled minor ticks on a numeric axis"
-                            )
-                            .into(),
-                        ));
-                    }
-                    source.minor_only = true;
-                    standalone.spec.minor_ticks.show_labels = self.labels;
-                } else {
-                    standalone.spec.minor_ticks = crate::coordinates::MinorTicks::none();
-                }
+                standalone.spec.minor_ticks.show_labels = self.labels;
+            } else {
+                standalone.spec.minor_ticks = crate::coordinates::MinorTicks::none();
             }
         }
         Ok(source)

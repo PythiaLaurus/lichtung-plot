@@ -9,6 +9,7 @@ use std::sync::Arc;
 mod categories;
 mod input;
 mod parts;
+pub(crate) mod recipe;
 pub use input::AxisInput;
 use input::{AxisData, Observed};
 pub(crate) use parts::GridInput;
@@ -49,7 +50,7 @@ impl MajorTicks {
         }
     }
 
-    pub(super) fn validate_declaration(&self) -> Result<()> {
+    pub(crate) fn validate_declaration(&self) -> Result<()> {
         match &self.0 {
             ExactTicks::Numeric(ticks) if ticks.is_empty() => {
                 Err(Error::Data("explicit ticks must not be empty".into()))
@@ -61,7 +62,7 @@ impl MajorTicks {
         }
     }
 
-    pub(super) fn apply_to_options(self, options: AxisOptions) -> AxisOptions {
+    pub(crate) fn apply_to_options(self, options: AxisOptions) -> AxisOptions {
         match self.0 {
             ExactTicks::Temporal(ticks) => options.temporal_ticks(ticks),
             ExactTicks::Numeric(ticks) if ticks.iter().all(|t| t.label.literal_tick()) => options
@@ -453,7 +454,7 @@ impl Axis {
     }
 
     pub(crate) fn admit(self) -> Result<AxisSource> {
-        if let AxisOrigin::Panel(reference) = self.origin {
+        if self.borrowed_ref().is_some() {
             if self.options.has_borrowed_conflict() {
                 return Err(Error::Data(
                     "borrowed Canvas axis cannot override domain, scale, direction, breaks, ticks, format, or unit".into(),
@@ -467,11 +468,9 @@ impl Axis {
                 parts: self.parts,
                 minor_only: false,
                 visible: self.options.visible,
-                kind: AxisSourceKind::Borrowed {
-                    reference,
-                    title_override: self.options.label.clone().filter(|_| self.parts.title),
-                    major_only: false,
-                },
+                ticks_only: false,
+                declaration: self,
+                standalone: None,
             });
         }
         let mut spec = AuthoredAxisSpec::default();
@@ -500,22 +499,14 @@ impl Axis {
         if let Some(label) = &title {
             label.validate_content("independent axis title")?;
         }
-        let data = match self.origin {
-            AxisOrigin::Data(data) => Some(data),
-            AxisOrigin::Window => None,
-            AxisOrigin::Panel(_) => unreachable!("borrowed axis admitted above"),
-        };
         let source = AxisSource {
             side: self.side,
             parts: self.parts,
             minor_only: false,
+            ticks_only: false,
             visible,
-            kind: AxisSourceKind::Standalone(Box::new(StandaloneAxisSource {
-                spec,
-                data,
-                temporal,
-                title: title.filter(|_| self.parts.title),
-            })),
+            declaration: self,
+            standalone: Some(Box::new(StandaloneAxisSource { spec, temporal })),
         };
         if source.category_keys().is_none() && source.temporal().is_none() {
             source.validate_numeric()?;
@@ -593,87 +584,61 @@ impl Axis {
 #[derive(Clone)]
 struct StandaloneAxisSource {
     spec: AuthoredAxisSpec,
-    data: Option<Arc<AxisData>>,
     temporal: Option<PreparedTemporalAxis>,
-    title: Option<Text>,
-}
-
-#[derive(Clone)]
-enum AxisSourceKind {
-    Standalone(Box<StandaloneAxisSource>),
-    Borrowed {
-        reference: BorrowedAxisRef,
-        title_override: Option<Text>,
-        major_only: bool,
-    },
 }
 
 #[derive(Clone)]
 pub(crate) struct AxisSource {
+    // A tick band suppresses parts of the ruler and changes its minor policy.
+    // Retain the original declaration, sharing its options and training data.
+    declaration: Axis,
+    standalone: Option<Box<StandaloneAxisSource>>,
     pub(crate) side: AxisSide,
     pub(crate) parts: parts::Parts,
+    ticks_only: bool,
     pub(crate) minor_only: bool,
     pub(crate) visible: bool,
-    kind: AxisSourceKind,
 }
 
 impl AxisSource {
     pub(crate) const fn is_borrowed(&self) -> bool {
-        matches!(self.kind, AxisSourceKind::Borrowed { .. })
+        self.standalone.is_none()
     }
 
     pub(crate) fn borrowed_ref(&self) -> Option<&BorrowedAxisRef> {
-        match &self.kind {
-            AxisSourceKind::Borrowed { reference, .. } => Some(reference),
-            AxisSourceKind::Standalone(_) => None,
-        }
+        self.declaration.borrowed_ref()
     }
 
     pub(crate) fn borrowed_title_override(&self) -> Option<&Text> {
-        match &self.kind {
-            AxisSourceKind::Borrowed { title_override, .. } => title_override.as_ref(),
-            AxisSourceKind::Standalone(_) => None,
-        }
+        self.declaration
+            .options
+            .label
+            .as_ref()
+            .filter(|_| self.parts.title && self.is_borrowed())
     }
 
     pub(crate) const fn borrowed_major_only(&self) -> bool {
-        matches!(
-            self.kind,
-            AxisSourceKind::Borrowed {
-                major_only: true,
-                ..
-            }
-        )
+        self.is_borrowed() && self.ticks_only && !self.minor_only
     }
 
     pub(crate) fn standalone_spec(&self) -> &AuthoredAxisSpec {
-        match &self.kind {
-            AxisSourceKind::Standalone(standalone) => &standalone.spec,
-            AxisSourceKind::Borrowed { .. } => {
-                unreachable!("borrowed axis has no standalone authored spec")
-            }
-        }
+        &self.standalone.as_ref().expect("standalone axis").spec
     }
 
     pub(crate) fn standalone_title(&self) -> Option<&Text> {
-        match &self.kind {
-            AxisSourceKind::Standalone(standalone) => standalone.title.as_ref(),
-            AxisSourceKind::Borrowed { .. } => None,
-        }
+        self.declaration
+            .options
+            .label
+            .as_ref()
+            .filter(|_| self.parts.title && !self.is_borrowed())
     }
 
     pub(crate) fn temporal(&self) -> Option<&PreparedTemporalAxis> {
-        match &self.kind {
-            AxisSourceKind::Standalone(standalone) => standalone.temporal.as_ref(),
-            AxisSourceKind::Borrowed { .. } => None,
-        }
+        self.standalone.as_ref()?.temporal.as_ref()
     }
 
     fn standalone_data(&self) -> Option<&AxisData> {
-        match &self.kind {
-            AxisSourceKind::Standalone(standalone) => standalone.data.as_deref(),
-            AxisSourceKind::Borrowed { .. } => None,
-        }
+        self.declaration.data()
     }
 
     pub(crate) fn major_labels(&self, theme: &crate::text::TextRequestContext<'_, '_>) -> bool {

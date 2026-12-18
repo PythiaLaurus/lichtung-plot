@@ -1,6 +1,7 @@
 //! Coordinate axes, positions, domains and tick policies.
 
 mod axis;
+pub(crate) use axis::recipe as axis_recipe;
 pub use axis::{Axis, AxisInput, GridLines, MajorTicks, Ticks};
 pub(crate) use axis::{AxisSource, GridInput};
 pub(crate) mod scale;

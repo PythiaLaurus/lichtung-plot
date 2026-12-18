@@ -6,6 +6,7 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
     builder::recipe::{overrides::connector, Blueprint},
+    coordinates::axis_recipe,
     recipe::{
         capture::Capture,
         codec::{choice, field, invalid, table, Codec, Encode, TryEncode},
@@ -30,7 +31,7 @@ pub(crate) use plan::{
 use projection::Projection;
 
 pub(crate) const CONTENT_FIELDS: &[&str] = &[
-    "plot", "text", "asset", "frozen", "native", "canvas", "drawn",
+    "plot", "text", "asset", "frozen", "native", "canvas", "drawn", "axis", "ticks",
 ];
 pub(crate) const FIXED_FIELDS: &[&str] = &["width", "height", "fit", "position", "image_rendering"];
 
@@ -112,6 +113,8 @@ pub(crate) fn content_properties(ctx: &mut Schema) -> Vec<(&'static str, serde_j
                 ]),
                 "frozen" | "native" => crate::recipe::resolve::DataReference::content_schema(ctx),
                 "drawn" => drawn_source_schema(ctx),
+                "axis" => axis_recipe::axis_schema(ctx),
+                "ticks" => axis_recipe::ticks_schema(ctx),
                 _ => unreachable!("current content field"),
             };
             (name, value)
@@ -304,6 +307,7 @@ pub(crate) struct DrawnSourceBlueprint {
 }
 
 pub(crate) enum SupplyContent {
+    Axis(Box<axis_recipe::Blueprint>),
     Plot(Box<Blueprint>),
     Canvas(Box<crate::canvas::recipe::Blueprint>),
     Text(crate::canvas::PanelProse, crate::recipe::boxes::Formulas),
@@ -322,7 +326,7 @@ impl SupplyContent {
         match self {
             Self::Plot(_) | Self::Canvas(_) | Self::Text(..) => true,
             Self::Bound(binding) => binding.value_type() == BindingValueType::Native,
-            Self::Asset(_) | Self::Drawn(_) => false,
+            Self::Asset(_) | Self::Drawn(_) | Self::Axis(_) => false,
         }
     }
 
@@ -333,6 +337,10 @@ impl SupplyContent {
                 None,
             )),
             Self::Canvas(canvas) => Ok(canvas.build(resolver)?.into()),
+            Self::Axis(axis) => Ok(CompositionSource(
+                Source::Axis(Box::new(axis.build(resolver)?)),
+                None,
+            )),
             Self::Text(text, formulas) => {
                 formulas.resolve(resolver)?;
                 Ok(CompositionSource(Source::Text(text), None))
@@ -480,6 +488,10 @@ pub(crate) fn read_content(
                 formulas.finish(item, &field, &mut requirements.bindings)?,
             ))
         }
+        "axis" | "ticks" => axis_recipe::Blueprint::read(key, item, &field, fallback, requirements)
+            .map(Box::new)
+            .map(SupplyContent::Axis)
+            .map_err(|error| error.with_prefix(&field)),
         "asset" if item.is_str() => {
             let path = PathBuf::from(item.as_str().expect("local path"));
             Ok(SupplyContent::Asset(path))
@@ -578,11 +590,7 @@ pub(crate) fn capture_content(
             validate_element_snapshot_portability(snapshot, &format!("{path}.native"))?;
             fields.insert("native", context.independent("native"));
         }
-        Source::Axis(_) => {
-            return Err(invalid(format!(
-                "{path}: standalone Axis and Ticks placement recipes are unsupported"
-            )));
-        }
+        Source::Axis(axis) => axis.capture_recipe(fields, context, path)?,
     }
     Ok(())
 }
@@ -642,10 +650,12 @@ impl CompositionSource {
                     "Legend/LegendGroup/LegendEntry/LegendSymbol recipes are unsupported",
                 ))
             }
-            Source::Axis(_) => {
-                return Err(invalid(
-                    "standalone Axis and Ticks placement recipes are unsupported",
-                ));
+            Source::Axis(axis) => {
+                let mut fields = InlineTable::new();
+                axis.capture_recipe(&mut fields, &mut context, "native")?;
+                return context.warnings.first().map_or(Ok(()), |w| {
+                    Err(invalid(format!("{}: {}", w.field(), w.reason())))
+                });
             }
             _ => return Ok(()),
         };
@@ -993,7 +1003,39 @@ fn check_canvas(canvas: &crate::Canvas, parent: Option<&crate::Theme>) -> Result
 }
 
 impl CompositionSource {
-    pub(crate) fn check_recipe_science(&self, parent: Option<&crate::Theme>) -> Result<()> {
+    pub(super) fn check_recipe_base(&self, axes: &[&crate::coordinates::AxisSource]) -> Result<()> {
+        if matches!(&self.0, Source::Axis(ruler) if ruler.is_borrowed()) {
+            return Err(invalid(
+                "a borrowed Axis or Ticks cannot supply its own composition base",
+            ));
+        }
+        if axes.is_empty() {
+            return self.check_recipe_science(None);
+        }
+        match &self.0 {
+            Source::Canvas(canvas) => canvas.check_recipe_with_axes(axes),
+            Source::Faceted(root) => root.canvas.check_recipe_with_axes(axes),
+            Source::Plot(plot) => crate::recipe::figure::check_plot_with_axes(plot, axes),
+            Source::Fixed(FixedSource::Frozen { output, .. }) => {
+                let base = super::placement::FullPlacementBase::for_output(output)?;
+                for axis in axes {
+                    let reference = axis.borrowed_ref().expect("borrowed placement axis");
+                    crate::canvas::standalone_axis::resolve_frozen_axis(
+                        axis,
+                        &reference.path,
+                        &reference.axis,
+                        Some(&base),
+                    )?;
+                }
+                Ok(())
+            }
+            _ => Err(invalid(
+                "borrowed Axis or Ticks requires a base with native panel axes",
+            )),
+        }
+    }
+
+    fn check_recipe_science(&self, parent: Option<&crate::Theme>) -> Result<()> {
         match &self.0 {
             Source::Plot(plot) => {
                 let mut plot = (**plot).clone();
@@ -1005,11 +1047,6 @@ impl CompositionSource {
             Source::Canvas(canvas) => check_canvas(canvas, parent),
             Source::Faceted(root) => check_canvas(&root.canvas, parent),
             Source::Axis(axis) => {
-                if axis.is_borrowed() {
-                    return Err(invalid(
-                        "borrowed Axis/Ticks placement requires a Canvas supplier and is not yet supported",
-                    ));
-                }
                 axis.category_ticks(None)?;
                 Ok(())
             }
@@ -1019,6 +1056,13 @@ impl CompositionSource {
 }
 
 impl Placement {
+    pub(crate) fn borrowed_axis(&self) -> Option<&crate::coordinates::AxisSource> {
+        match &self.source.0 {
+            Source::Axis(axis) if axis.is_borrowed() => Some(axis),
+            _ => None,
+        }
+    }
+
     pub(crate) fn check_recipe_science(&self, parent: Option<&crate::Theme>) -> Result<()> {
         self.source.check_recipe_science(parent)
     }

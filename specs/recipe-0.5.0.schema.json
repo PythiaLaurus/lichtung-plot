@@ -2058,6 +2058,12 @@
       ],
       "type": "object"
     },
+    "Band": {
+      "enum": [
+        "major",
+        "minor"
+      ]
+    },
     "BarPointLayerDeclarations": {
       "items": {
         "additionalProperties": false,
@@ -2972,6 +2978,16 @@
                                   },
                                   {
                                     "required": [
+                                      "axis"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
+                                      "ticks"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
                                       "use"
                                     ]
                                   }
@@ -3092,6 +3108,16 @@
                                     },
                                     {
                                       "required": [
+                                        "axis"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "ticks"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
                                         "use"
                                       ]
                                     },
@@ -3182,6 +3208,16 @@
                                     },
                                     {
                                       "required": [
+                                        "axis"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "ticks"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
                                         "use"
                                       ]
                                     },
@@ -3249,6 +3285,9 @@
                           }
                         ]
                       },
+                      "axis": {
+                        "$ref": "#/$defs/IndependentAxis"
+                      },
                       "binding_map": {
                         "additionalProperties": {
                           "$ref": "#/$defs/String"
@@ -3312,6 +3351,9 @@
                       },
                       "text": {
                         "$ref": "#/$defs/TextPanel"
+                      },
+                      "ticks": {
+                        "$ref": "#/$defs/TickBand"
                       },
                       "use": {
                         "$ref": "#/$defs/String"
@@ -3900,6 +3942,16 @@
                     "required": [
                       "frozen"
                     ]
+                  },
+                  {
+                    "required": [
+                      "axis"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "ticks"
+                    ]
                   }
                 ]
               },
@@ -4051,6 +4103,9 @@
                 "required": [],
                 "type": "object"
               },
+              "axis": {
+                "$ref": "#/$defs/IndependentAxisStyle"
+              },
               "canvas": {
                 "$ref": "#/$defs/CanvasStyleChild"
               },
@@ -4094,6 +4149,9 @@
                 },
                 "required": [],
                 "type": "object"
+              },
+              "ticks": {
+                "$ref": "#/$defs/TickBandStyle"
               }
             },
             "required": [],
@@ -4252,6 +4310,16 @@
                     "required": [
                       "frozen"
                     ]
+                  },
+                  {
+                    "required": [
+                      "axis"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "ticks"
+                    ]
                   }
                 ]
               },
@@ -4403,6 +4471,9 @@
                 "required": [],
                 "type": "object"
               },
+              "axis": {
+                "$ref": "#/$defs/IndependentAxisStyle"
+              },
               "canvas": {
                 "$ref": "#/$defs/CanvasStyleChild"
               },
@@ -4446,6 +4517,9 @@
                 },
                 "required": [],
                 "type": "object"
+              },
+              "ticks": {
+                "$ref": "#/$defs/TickBandStyle"
               }
             },
             "required": [],
@@ -5065,6 +5139,16 @@
             },
             {
               "required": [
+                "axis"
+              ]
+            },
+            {
+              "required": [
+                "ticks"
+              ]
+            },
+            {
+              "required": [
                 "use"
               ]
             }
@@ -5094,6 +5178,9 @@
               "$ref": "#/$defs/ContentReference"
             }
           ]
+        },
+        "axis": {
+          "$ref": "#/$defs/IndependentAxis"
         },
         "binding_map": {
           "additionalProperties": {
@@ -5125,6 +5212,9 @@
         },
         "text": {
           "$ref": "#/$defs/TextPanel"
+        },
+        "ticks": {
+          "$ref": "#/$defs/TickBand"
         },
         "use": {
           "$ref": "#/$defs/String"
@@ -5780,6 +5870,16 @@
             },
             {
               "required": [
+                "axis"
+              ]
+            },
+            {
+              "required": [
+                "ticks"
+              ]
+            },
+            {
+              "required": [
                 "use"
               ]
             }
@@ -5810,6 +5910,9 @@
             }
           ]
         },
+        "axis": {
+          "$ref": "#/$defs/IndependentAxis"
+        },
         "binding_map": {
           "additionalProperties": {
             "$ref": "#/$defs/String"
@@ -5833,6 +5936,9 @@
         },
         "text": {
           "$ref": "#/$defs/TextPanel"
+        },
+        "ticks": {
+          "$ref": "#/$defs/TickBand"
         },
         "use": {
           "$ref": "#/$defs/String"
@@ -9661,7 +9767,7 @@
                                     "additionalProperties": false,
                                     "properties": {
                                       "label": {
-                                        "type": "string"
+                                        "$ref": "#/$defs/TextContent"
                                       },
                                       "position": {
                                         "oneOf": [
@@ -11275,6 +11381,722 @@
         "auto",
         "crisp-edges"
       ]
+    },
+    "IndependentAxis": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "side"
+              ]
+            },
+            {
+              "required": [
+                "source"
+              ]
+            }
+          ]
+        },
+        {
+          "dependentRequired": {
+            "binding": [
+              "values"
+            ],
+            "categories": [
+              "values_type"
+            ],
+            "values": [
+              "side"
+            ],
+            "values_duration_unit": [
+              "values_type"
+            ],
+            "values_type": [
+              "values"
+            ]
+          },
+          "dependentSchemas": {
+            "categories": {
+              "properties": {
+                "values_type": {
+                  "enum": [
+                    "keys",
+                    "category"
+                  ]
+                }
+              }
+            },
+            "source": {
+              "properties": {
+                "options": {
+                  "propertyNames": {
+                    "enum": [
+                      "visible",
+                      "label"
+                    ]
+                  }
+                }
+              }
+            },
+            "values_duration_unit": {
+              "properties": {
+                "values_type": {
+                  "const": "duration"
+                }
+              }
+            }
+          },
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "values"
+                  ]
+                },
+                {
+                  "required": [
+                    "source"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "options": {
+                "properties": {
+                  "window": {
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "window"
+                ]
+              }
+            },
+            "required": [
+              "options"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/String"
+        },
+        "categories": {
+          "additionalProperties": false,
+          "properties": {
+            "labels": {
+              "$ref": "#/$defs/NonGridLabels"
+            },
+            "order": {
+              "$ref": "#/$defs/Vec_RawKey"
+            },
+            "overrides": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "$ref": "#/$defs/RawKey"
+                  },
+                  "label": {
+                    "$ref": "#/$defs/TextContent"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "selection": {
+              "$ref": "#/$defs/CategoryLabelSelection"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "options": {
+          "additionalProperties": false,
+          "properties": {
+            "breaks": {
+              "items": {
+                "items": {
+                  "$ref": "#/$defs/f64"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "exact_ticks": {
+              "oneOf": [
+                {
+                  "const": false
+                },
+                {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "label": {
+                        "$ref": "#/$defs/TextContent"
+                      },
+                      "position": {
+                        "oneOf": [
+                          {
+                            "$ref": "#/$defs/f64"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "date": {
+                                "minLength": 1,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "date"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "fold": {
+                                "$ref": "#/$defs/Option_u32"
+                              },
+                              "offset_seconds": {
+                                "$ref": "#/$defs/Option_i32"
+                              },
+                              "timestamp": {
+                                "$ref": "#/$defs/String"
+                              },
+                              "timezone": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/$defs/String"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "offset_seconds": {
+                                        "$ref": "#/$defs/i32"
+                                      }
+                                    },
+                                    "required": [
+                                      "offset_seconds"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "timestamp"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "duration_ns": {
+                                "pattern": "^-?[0-9]+$",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "duration_ns"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "position",
+                      "label"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              ]
+            },
+            "format": {
+              "oneOf": [
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/NumericFormat"
+                }
+              ]
+            },
+            "generation": {
+              "$ref": "#/$defs/TickGeneration"
+            },
+            "label": {
+              "$ref": "#/$defs/TextContent"
+            },
+            "minor_format": {
+              "oneOf": [
+                {
+                  "const": false
+                },
+                {
+                  "$ref": "#/$defs/NumericFormat"
+                }
+              ]
+            },
+            "minor_ticks": {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "maximum": 20,
+                  "minimum": 2,
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": [
+                    "none",
+                    "automatic",
+                    "subdivisions",
+                    "log_subdivisions",
+                    "positions"
+                  ],
+                  "type": "string"
+                },
+                "positions": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "show_labels": {
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "result_unit": {
+              "oneOf": [
+                {
+                  "const": false
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "reversed": {
+              "type": "boolean"
+            },
+            "scale": {
+              "oneOf": [
+                {
+                  "enum": [
+                    "linear",
+                    "log10",
+                    "logit"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "base": {
+                      "exclusiveMinimum": 1.0,
+                      "type": "number"
+                    },
+                    "kind": {
+                      "const": "log"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "base"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "base": {
+                      "exclusiveMinimum": 1.0,
+                      "type": "number"
+                    },
+                    "kind": {
+                      "const": "symlog"
+                    },
+                    "linscale": {
+                      "exclusiveMinimum": 0.0,
+                      "type": "number"
+                    },
+                    "linthresh": {
+                      "exclusiveMinimum": 0.0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "linthresh"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "asinh"
+                    },
+                    "linear_width": {
+                      "exclusiveMinimum": 0.0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "linear_width"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "time_generation": {
+              "oneOf": [
+                {
+                  "const": false
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "elapsed_ns": {
+                      "pattern": "^[1-9][0-9]*$",
+                      "type": "string"
+                    },
+                    "format": {
+                      "oneOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "context_formats": {
+                              "additionalProperties": {
+                                "minLength": 0,
+                                "type": "string"
+                              },
+                              "propertyNames": {
+                                "enum": [
+                                  "year",
+                                  "month",
+                                  "day",
+                                  "hour",
+                                  "minute",
+                                  "second",
+                                  "subsecond"
+                                ]
+                              },
+                              "type": "object"
+                            },
+                            "formats": {
+                              "additionalProperties": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "propertyNames": {
+                                "enum": [
+                                  "year",
+                                  "month",
+                                  "day",
+                                  "hour",
+                                  "minute",
+                                  "second",
+                                  "subsecond"
+                                ]
+                              },
+                              "type": "object"
+                            },
+                            "kind": {
+                              "const": "concise"
+                            },
+                            "locale": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "show_context": {
+                              "type": "boolean"
+                            },
+                            "zero_formats": {
+                              "additionalProperties": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "propertyNames": {
+                                "enum": [
+                                  "year",
+                                  "month",
+                                  "day",
+                                  "hour",
+                                  "minute",
+                                  "second",
+                                  "subsecond"
+                                ]
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "enum": [
+                        "automatic",
+                        "calendar",
+                        "elapsed"
+                      ],
+                      "type": "string"
+                    },
+                    "step": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "unit": {
+                      "enum": [
+                        "year",
+                        "quarter",
+                        "month",
+                        "week",
+                        "day",
+                        "hour",
+                        "minute",
+                        "second"
+                      ],
+                      "type": "string"
+                    },
+                    "zone": {
+                      "oneOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "maximum": 86399,
+                          "minimum": -86399,
+                          "type": "integer"
+                        }
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "window": {
+              "oneOf": [
+                {
+                  "const": "auto"
+                },
+                {
+                  "items": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/f64"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "date": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "date"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "fold": {
+                            "$ref": "#/$defs/Option_u32"
+                          },
+                          "offset_seconds": {
+                            "$ref": "#/$defs/Option_i32"
+                          },
+                          "timestamp": {
+                            "$ref": "#/$defs/String"
+                          },
+                          "timezone": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/String"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "offset_seconds": {
+                                    "$ref": "#/$defs/i32"
+                                  }
+                                },
+                                "required": [
+                                  "offset_seconds"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "timestamp"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "duration_ns": {
+                            "pattern": "^-?[0-9]+$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "duration_ns"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "show_labels": {
+          "$ref": "#/$defs/bool"
+        },
+        "show_spine": {
+          "$ref": "#/$defs/bool"
+        },
+        "show_ticks": {
+          "$ref": "#/$defs/bool"
+        },
+        "show_title": {
+          "$ref": "#/$defs/bool"
+        },
+        "side": {
+          "enum": [
+            "bottom",
+            "left",
+            "top",
+            "right"
+          ]
+        },
+        "source": {
+          "additionalProperties": false,
+          "properties": {
+            "axis": {
+              "$ref": "#/$defs/AxisRef"
+            },
+            "panel": {
+              "$ref": "#/$defs/PanelPath"
+            }
+          },
+          "required": [
+            "panel",
+            "axis"
+          ],
+          "type": "object"
+        },
+        "values": {
+          "$ref": "#/$defs/VectorReference"
+        },
+        "values_duration_unit": {
+          "enum": [
+            "ns",
+            "us",
+            "ms",
+            "s",
+            "min",
+            "h",
+            "d",
+            "w"
+          ]
+        },
+        "values_type": {
+          "enum": [
+            "numeric",
+            "category",
+            "keys",
+            "date",
+            "instant",
+            "duration"
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "IndependentAxisStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "category_labels": {
+          "$ref": "#/$defs/CategoryLabelSelection"
+        },
+        "format": {
+          "$ref": "#/$defs/NumericFormatStyle"
+        },
+        "label": {
+          "$ref": "#/$defs/ProseStyle"
+        },
+        "minor_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
+        },
+        "show_labels": {
+          "$ref": "#/$defs/bool"
+        },
+        "show_spine": {
+          "$ref": "#/$defs/bool"
+        },
+        "show_ticks": {
+          "$ref": "#/$defs/bool"
+        },
+        "show_title": {
+          "$ref": "#/$defs/bool"
+        },
+        "tick_label": {
+          "$ref": "#/$defs/ProseStyle"
+        },
+        "time": {
+          "$ref": "#/$defs/TimeTickStyle"
+        },
+        "visible": {
+          "$ref": "#/$defs/bool"
+        }
+      },
+      "required": [],
+      "type": "object"
     },
     "IndependentRegionPlot": {
       "additionalProperties": false,
@@ -13768,7 +14590,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "label": {
-                          "type": "string"
+                          "$ref": "#/$defs/TextContent"
                         },
                         "position": {
                           "oneOf": [
@@ -18458,6 +19280,16 @@
                 },
                 {
                   "required": [
+                    "axis"
+                  ]
+                },
+                {
+                  "required": [
+                    "ticks"
+                  ]
+                },
+                {
+                  "required": [
                     "use"
                   ]
                 }
@@ -18626,6 +19458,9 @@
             "at": {
               "$ref": "#/$defs/PlacePoint"
             },
+            "axis": {
+              "$ref": "#/$defs/IndependentAxis"
+            },
             "binding": {
               "$ref": "#/$defs/String"
             },
@@ -18700,6 +19535,9 @@
             },
             "text": {
               "$ref": "#/$defs/TextPanel"
+            },
+            "ticks": {
+              "$ref": "#/$defs/TickBand"
             },
             "use": {
               "$ref": "#/$defs/String"
@@ -18814,6 +19652,16 @@
               "required": [
                 "native"
               ]
+            },
+            {
+              "required": [
+                "axis"
+              ]
+            },
+            {
+              "required": [
+                "ticks"
+              ]
             }
           ]
         },
@@ -18843,6 +19691,9 @@
           "properties": {},
           "required": [],
           "type": "object"
+        },
+        "axis": {
+          "$ref": "#/$defs/IndependentAxisStyle"
         },
         "canvas": {
           "$ref": "#/$defs/CanvasStyleChild"
@@ -18883,6 +19734,9 @@
           },
           "required": [],
           "type": "object"
+        },
+        "ticks": {
+          "$ref": "#/$defs/TickBandStyle"
         }
       },
       "required": [],
@@ -41511,7 +42365,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "label": {
-                              "type": "string"
+                              "$ref": "#/$defs/TextContent"
                             },
                             "position": {
                               "oneOf": [
@@ -42187,7 +43041,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "label": {
-                              "type": "string"
+                              "$ref": "#/$defs/TextContent"
                             },
                             "position": {
                               "oneOf": [
@@ -55026,6 +55880,16 @@
                 },
                 {
                   "required": [
+                    "axis"
+                  ]
+                },
+                {
+                  "required": [
+                    "ticks"
+                  ]
+                },
+                {
+                  "required": [
                     "use"
                   ]
                 }
@@ -55056,6 +55920,9 @@
                 }
               ]
             },
+            "axis": {
+              "$ref": "#/$defs/IndependentAxis"
+            },
             "binding_map": {
               "additionalProperties": {
                 "$ref": "#/$defs/String"
@@ -55079,6 +55946,9 @@
             },
             "text": {
               "$ref": "#/$defs/TextPanel"
+            },
+            "ticks": {
+              "$ref": "#/$defs/TickBand"
             },
             "use": {
               "$ref": "#/$defs/String"
@@ -56777,6 +57647,44 @@
         }
       },
       "required": [],
+      "type": "object"
+    },
+    "TickBand": {
+      "additionalProperties": false,
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/IndependentAxis"
+        },
+        "band": {
+          "$ref": "#/$defs/Band"
+        },
+        "show_labels": {
+          "$ref": "#/$defs/bool"
+        }
+      },
+      "required": [
+        "band",
+        "axis"
+      ],
+      "type": "object"
+    },
+    "TickBandStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/IndependentAxisStyle"
+        },
+        "band": {
+          "$ref": "#/$defs/Band"
+        },
+        "show_labels": {
+          "$ref": "#/$defs/bool"
+        }
+      },
+      "required": [
+        "band",
+        "axis"
+      ],
       "type": "object"
     },
     "TickGeneration": {

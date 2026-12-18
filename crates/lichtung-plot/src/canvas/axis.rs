@@ -1598,6 +1598,53 @@ pub(super) fn resolve_all_borrowed_references<'src>(
     Ok(())
 }
 
+// Final placements borrow from the actual base. Editable slot placements
+// start at the Canvas level that owns the placement, just like grid rulers.
+pub(super) fn check_placement_axes(
+    nodes: &[super::CanvasNodeMeta<'_>],
+    science: &super::CanvasScience<'_>,
+    axes: &[&AxisSource],
+) -> Result<()> {
+    let mut names = Vec::new();
+    for (level, node) in nodes.iter().enumerate() {
+        let external = if level == 0 { axes } else { &[] };
+        let local = node
+            .canvas
+            .placements
+            .free_placements()
+            .filter_map(|(_, _, item)| item.borrowed_axis());
+        for axis in local.chain(external.iter().copied()) {
+            let reference = axis.borrowed_ref().expect("borrowed placement axis");
+            let prefix = format!(
+                "Axis::from_panel({:?}, {:?})",
+                reference.path, reference.axis
+            );
+            if names.is_empty() {
+                crate::data::source::reserve_source(&mut names, nodes.len())?;
+                names.resize_with(nodes.len(), || None);
+            }
+            let resolved = resolve_borrowed_path(
+                &science.plots,
+                nodes,
+                &science.topologies,
+                &science.insets,
+                level,
+                reference.path.steps(),
+                &mut names,
+            )
+            .map_err(|error| error.with_prefix(&prefix))?;
+            resolved.validate(
+                &science.plots,
+                &science.topologies,
+                &reference.axis,
+                axis.minor_only.then_some("Ticks::minor"),
+                &|message| Error::Data(format!("{prefix}: {message}").into()),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn capture_ruler(
     plots: &mut [PlotRegistration<'_>],
     axis: &AxisSource,

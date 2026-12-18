@@ -6491,11 +6491,22 @@ impl Canvas {
     }
 
     pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
+        self.check_recipe_with_axes(&[])
+    }
+
+    pub(crate) fn check_recipe_with_axes(
+        &self,
+        axes: &[&crate::coordinates::AxisSource],
+    ) -> crate::Result<()> {
         self.root_size.validate()?;
         let nodes = collect_canvas_nodes(self)?;
-        if self.placements.slots().next().is_some() || self.placements.has_layout_free_panels() {
+        if !axes.is_empty()
+            || self.placements.slots().next().is_some()
+            || self.placements.has_layout_free_panels()
+        {
             crate::layout::kernel::prepare_only(|stage| {
-                self.prepare_canvas_science(stage, &nodes).map(drop)
+                let science = self.prepare_canvas_science(stage, &nodes)?;
+                axis::check_placement_axes(&nodes, &science, axes)
             })?;
         }
         for node in nodes {

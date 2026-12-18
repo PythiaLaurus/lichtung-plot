@@ -3971,7 +3971,7 @@ pub(crate) fn axis_options_portable_schema(
                             "type": "object",
                             "properties": {
                                 "position": axis_val,
-                                "label": { "type": "string" }
+                                "label": Text::recipe_content_schema(ctx)
                             },
                             "required": ["position", "label"],
                             "additionalProperties": false
@@ -8468,18 +8468,24 @@ pub(crate) fn encode_axis_options_portable(
         }
         t.insert("breaks", Value::from(arr));
     }
-    opts.require_recipe_ticks()?;
     if opts.patch.exact_ticks_clear {
         t.insert("exact_ticks", Value::from(false));
     } else if let Some(ticks) = &opts.exact_ticks {
         t.insert("exact_ticks", AxisOptions::encode_exact_ticks(ticks));
-    } else if let Some(tt) = &opts.temporal_exact_ticks {
+    } else if opts.has_display_ticks() {
         let mut arr = Array::new();
-        for tick in tt {
+        let mut push = |position: &crate::coordinates::AxisValue, label: &Text| -> Result<()> {
             let mut row = InlineTable::new();
-            row.insert("position", super::encode_axis_value(&tick.position)?);
-            row.insert("label", Value::from(tick.label.as_str()));
+            row.insert("position", super::encode_axis_value(position)?);
+            row.insert("label", label.try_encode(writer.as_deref_mut())?);
             arr.push(Value::from(row));
+            Ok(())
+        };
+        for tick in opts.inherited_ticks.iter().flatten() {
+            push(&tick.position.into(), &tick.label)?;
+        }
+        for tick in opts.temporal_exact_ticks.iter().flatten() {
+            push(&tick.position, &tick.label)?;
         }
         t.insert("exact_ticks", Value::from(arr));
     }
@@ -8612,49 +8618,20 @@ pub(crate) fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
         if et.as_bool() == Some(false) {
             opts = opts.clear_ticks();
         } else {
-            let arr = et
-                .as_array()
-                .ok_or_else(|| invalid("exact_ticks must be an array or false"))?;
-            let mut decoded = Vec::with_capacity(arr.len());
-            for entry in arr {
-                let it = Item::Value(entry.clone());
-                let row = table(&it, &["position", "label"])?;
+            let mut decoded = Vec::new();
+            for entry in array_items(et)? {
+                let row = table(entry, &["position", "label"])?;
                 let pos = super::decode_axis_value(
                     row.get("position")
                         .ok_or_else(|| invalid("exact tick missing position"))?,
                 )?;
-                let lbl: String = field(row, "label", None)?;
-                decoded.push((pos, lbl));
+                let label = field::<Text>(row, "label", None)?
+                    .require_recipe_content("exact tick label")?;
+                decoded.push((pos, label));
             }
-            if decoded
-                .iter()
-                .all(|(p, _)| matches!(p, crate::coordinates::AxisValue::Numeric(_)))
-            {
-                let num_ticks = decoded
-                    .into_iter()
-                    .map(|(p, l)| {
-                        crate::coordinates::AxisTick::new(p.as_numeric().expect("numeric"), l)
-                    })
-                    .collect();
-                opts = opts.ticks(num_ticks);
-            } else {
-                let first_disc = std::mem::discriminant(&decoded[0].0);
-                if decoded
-                    .iter()
-                    .any(|(p, _)| std::mem::discriminant(p) != first_disc)
-                {
-                    return Err(invalid(
-                        "exact_ticks cannot mix numeric and different temporal value kinds",
-                    ));
-                }
-                let temp_ticks = decoded
-                    .into_iter()
-                    .map(|(position, label)| {
-                        crate::coordinates::time::TemporalExactTick::new(position, label)
-                    })
-                    .collect();
-                opts = opts.temporal_ticks(temp_ticks);
-            }
+            let ticks = crate::coordinates::MajorTicks::exact(decoded);
+            ticks.validate_declaration()?;
+            opts = ticks.apply_to_options(opts);
         }
     }
     if let Some(gen) = t.get("generation") {

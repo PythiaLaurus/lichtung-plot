@@ -5,6 +5,7 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 use crate::{
     builder::recipe::style::PlotStyle,
     canvas::style::{CanvasStyle, TextPanelStyle},
+    coordinates::axis_recipe,
     recipe::codec::{field, invalid, table, Codec, Encode},
     Result,
 };
@@ -35,6 +36,8 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
                 "plot"=>crate::builder::recipe::style::schema(ctx,false),
                 "canvas"=>crate::canvas::style::schema(ctx,false),
                 "text"=>crate::canvas::style::text_panel_schema(ctx),
+                "axis"=>axis_recipe::axis_style_schema(ctx),
+                "ticks"=>axis_recipe::ticks_style_schema(ctx),
                 "asset"|"frozen"|"native"=>grammar::object([], &[]),
                 _=>unreachable!("current style content"),
             };
@@ -50,7 +53,9 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
-pub(crate) const CONTENT: &[&str] = &["plot", "canvas", "text", "asset", "frozen", "native"];
+pub(crate) const CONTENT: &[&str] = &[
+    "plot", "canvas", "text", "asset", "frozen", "native", "axis", "ticks",
+];
 
 pub(crate) struct FixedAppearance {
     frozen: bool,
@@ -89,6 +94,7 @@ impl FixedAppearance {
 }
 
 enum SourceAppearance {
+    Axis(Box<axis_recipe::Style>),
     Plot(PlotStyle),
     Canvas(Box<CanvasStyle>),
     Text(TextPanelStyle),
@@ -114,6 +120,7 @@ impl SourceAppearance {
                 .map(Box::new)
                 .map(Self::Canvas),
             "text" => TextPanelStyle::read(item).map(Self::Text),
+            "axis" | "ticks" => Ok(Self::Axis(Box::new(axis_recipe::Style::read(kind, item)?))),
             "asset" | "frozen" => {
                 table(item, &[])?;
                 Ok(Self::Fixed {
@@ -151,11 +158,7 @@ impl SourceAppearance {
             Source::Element(_) | Source::Panel(_) | Source::Local(_) | Source::DrawnRef(_) => {
                 ("native", InlineTable::new().into())
             }
-            Source::Axis(_) => {
-                return Err(invalid(
-                    "standalone Axis and Ticks placement recipes are unsupported",
-                ));
-            }
+            Source::Axis(axis) => axis_recipe::Style::capture(axis)?,
         };
         fields.insert(name, value);
         Ok(())
@@ -165,6 +168,7 @@ impl SourceAppearance {
         match (self, &mut source.0) {
             (Self::Plot(style), Source::Plot(plot)) => style.apply(plot)?,
             (Self::Canvas(style), Source::Canvas(canvas)) => style.apply(canvas)?,
+            (Self::Axis(style), Source::Axis(axis)) => style.apply(axis)?,
             (Self::Text(style), Source::Text(text)) => style.apply(text)?,
             (Self::Fixed { frozen }, Source::Fixed(target)) if frozen == target.is_frozen() => {
                 return Ok(())
@@ -253,6 +257,8 @@ pub(crate) fn project_placement(item: &Item) -> Result<Value> {
             "text",
             TextPanelStyle::capture(&crate::canvas::PanelProse::decode(text, None)?)?,
         );
+    } else if let Some((kind, appearance)) = axis_recipe::Style::project(source)? {
+        style.insert(kind, appearance);
     } else if let Some(kind) = ["asset", "frozen", "drawn"]
         .into_iter()
         .find(|name| source.contains_key(name))

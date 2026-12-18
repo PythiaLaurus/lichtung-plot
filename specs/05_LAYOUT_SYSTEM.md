@@ -4819,6 +4819,27 @@ estimate in place of a measured zero. For vertical minor labels, estimate
 the deferred gutter and allow a rotated explanation line when a formatter
 is configured. Measure the actual minor text before placing its explanation.
 
+##### Ruler declarations in recipes
+
+A grid panel, composition base or ordinary placement can declare `axis` or
+`ticks`. For example, `axis={side="top",options={window=[0,10]}}` declares a
+window. `axis={side="left",values={binding="groups"},values_type="keys"}`
+trains from the replacement vector. A configured window on a data-backed
+axis retains that binding. `categories.order` is present only for an
+authored permutation; automatic order follows the current observations.
+Category overrides use raw keys and original `Text`, as do exact tick labels
+at their typed positions. `axis={source={panel="survey",axis="x"}}` borrows
+the named supplier, which determines the side and scientific options.
+
+`ticks={band="minor",show_labels=true,axis={source={panel="survey",axis="x"}}}`
+keeps the entire axis declaration, including settings suppressed by the band.
+Grid references resolve in their own Canvas. Placement references resolve
+against the actual base; a placement list alone has no supplier until mounted.
+A borrowed ruler cannot be its own base. Canvas Layout removes the content.
+Canvas Style matches axis and major/minor band roles, transferring visibility
+and compatible text and format requests while preserving the receiving
+side, supplier, data, window, units, positions and text content.
+
 ##### Borrowed panel axes (Rust)
 
 `Axis::from_panel(path, axis)` creates a Canvas axis panel that borrows one

@@ -7,6 +7,7 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 use crate::{
     builder::recipe::style::PlotStyle,
     composition::style::{FixedAppearance, PlacementStyle},
+    coordinates::axis_recipe,
     operation::{self, OperationOptions},
     recipe::{
         codec::{array_items, field, invalid, table, Codec, Encode, TryEncode},
@@ -29,7 +30,7 @@ const TEXT_PANEL_STYLE: &[grammar::Field] = &[
     grammar::optional::<ProseStyle>("body"),
 ];
 
-const PANEL_ROLES: &[&str] = &["plot", "canvas", "text", "asset", "frozen"];
+const PANEL_ROLES: &[&str] = &["plot", "canvas", "text", "asset", "frozen", "axis", "ticks"];
 
 const PANEL_STYLE_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<String>>("name"),
@@ -40,6 +41,8 @@ const PANEL_STYLE_FIELDS: &[grammar::Field] = &[
     }),
     grammar::custom("canvas", false, |ctx| schema(ctx, false)),
     grammar::custom("text", false, text_panel_schema),
+    grammar::custom("axis", false, axis_recipe::axis_style_schema),
+    grammar::custom("ticks", false, axis_recipe::ticks_style_schema),
     grammar::custom("asset", false, crate::composition::style::fixed_schema),
     grammar::custom("frozen", false, crate::composition::style::fixed_schema),
 ];
@@ -131,6 +134,7 @@ impl TextPanelStyle {
 }
 
 enum PanelAppearance {
+    Axis(Box<axis_recipe::Style>),
     Plot(Box<PlotStyle>),
     Canvas(Box<CanvasStyle>),
     Text(TextPanelStyle),
@@ -187,6 +191,9 @@ impl PanelStyle {
             "text" => PanelAppearance::Text(
                 TextPanelStyle::read(item).map_err(|e| e.with_prefix(&format!("{path}.text")))?,
             ),
+            "axis" | "ticks" => {
+                PanelAppearance::Axis(Box::new(axis_recipe::Style::read(kind, item)?))
+            }
             "asset" | "frozen" => {
                 PanelAppearance::Fixed(FixedAppearance::read(item, kind == "frozen")?)
             }
@@ -219,6 +226,7 @@ impl PanelStyle {
                     .apply(text)
                     .map_err(|e| e.with_prefix(&format!("{:?}.text", self.address)))?;
             }
+            (PanelAppearance::Axis(style), Payload::Axis(axis)) => style.apply(axis)?,
             (PanelAppearance::Fixed(style), Payload::Fixed(fixed)) => return style.apply(fixed),
             _ => {
                 return Err(invalid(format!(
@@ -661,11 +669,7 @@ impl Canvas {
                     if fixed.is_frozen() { "frozen" } else { "asset" },
                     FixedAppearance::capture(fixed),
                 ),
-                Payload::Axis(_) => {
-                    return Err(super::recipe::unsupported_axis(&format!(
-                        "panels[{ordinal}]"
-                    )))
-                }
+                Payload::Axis(axis) => axis_recipe::Style::capture(axis)?,
                 Payload::Canvas(child) => (
                     "canvas",
                     child
@@ -841,6 +845,8 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
                     TextPanelStyle::capture(&PanelProse::decode(text, None)?)
                         .map_err(|e| e.with_prefix(&format!("panels[{index}].text")))?,
                 );
+            } else if let Some((kind, appearance)) = axis_recipe::Style::project(source)? {
+                style.insert(kind, appearance);
             } else if let Some(kind) = ["asset", "frozen", "drawn"]
                 .into_iter()
                 .find(|name| source.contains_key(name))

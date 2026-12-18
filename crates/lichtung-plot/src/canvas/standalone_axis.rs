@@ -358,7 +358,7 @@ fn axis_node(
     LayoutNode::axis_panel(root, viewport, layout_height, Some(plan))
 }
 
-fn resolve_frozen_axis<'a>(
+pub(crate) fn resolve_frozen_axis<'a>(
     axis: &AxisSource,
     path: &PanelPath,
     axis_ref: &AxisRef,

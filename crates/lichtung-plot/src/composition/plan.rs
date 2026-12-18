@@ -168,7 +168,13 @@ impl CompositionPlan {
     }
 
     pub(crate) fn check_recipe_science(&self) -> Result<()> {
-        self.base.check_recipe_science(None)?;
+        let axes = self
+            .steps
+            .iter()
+            .flat_map(|step| &step.items)
+            .filter_map(Placement::borrowed_axis)
+            .collect::<Vec<_>>();
+        self.base.check_recipe_base(&axes)?;
         for step in self.steps.iter() {
             for item in &step.items {
                 operation::check()?;
