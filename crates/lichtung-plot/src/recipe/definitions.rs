@@ -205,13 +205,7 @@ impl Resolved {
     ) -> Result<Self> {
         let fields = table(&item, CONTENT_FIELDS)?;
         let mut inputs = super::declaration::Inputs::default();
-        read_content(
-            fields,
-            &path,
-            registry.default.as_deref(),
-            &mut inputs,
-            true,
-        )?;
+        read_content(fields, &path, registry.default.as_deref(), &mut inputs)?;
         for link in inputs.sources {
             let exists = if link.name == "base" {
                 document.contains_key("base")

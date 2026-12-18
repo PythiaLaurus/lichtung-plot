@@ -358,7 +358,7 @@ fn drill_canvas_scale_ref<'a>(
 
 /// Descend from the declaring mount and retain the actual child
 /// level and placement rather than the identity of its captured source.
-fn tree_plot<'p, T: ScaleTopology>(
+fn tree_endpoint<'p, T: ScaleTopology>(
     topology: &T,
     start: usize,
     path: &'p PanelPath,
@@ -376,12 +376,12 @@ fn tree_plot<'p, T: ScaleTopology>(
         let canvas = topology.canvas(node);
         let step = &steps[step_index];
         let index = canvas.placements.resolve_step(step)?;
-        if canvas.placements.vacant(index) {
+        if canvas.placements.vacant(index) && step_index + 1 != steps.len() {
             return Err(Error::Data(
                 format!("Canvas panel path addresses vacant panel {path:?}").into(),
             ));
         }
-        if canvas.placements.plot(index).is_some() {
+        if canvas.placements.plot(index).is_some() || canvas.placements.vacant(index) {
             let rest = &steps[step_index + 1..];
             return Ok((node, index, rest));
         }
@@ -402,12 +402,12 @@ fn tree_plot<'p, T: ScaleTopology>(
     ))
 }
 
-pub(super) fn resolve_plot_path<'p>(
+pub(super) fn resolve_range_path<'p>(
     nodes: &[CanvasNodeMeta<'_>],
     start: usize,
     path: &'p PanelPath,
 ) -> Result<(usize, usize, &'p [crate::layout::PanelStep]), Error> {
-    tree_plot(&RenderScaleTopology::new(nodes), start, path)
+    tree_endpoint(&RenderScaleTopology::new(nodes), start, path)
 }
 
 fn resolve_tree_canvas_scale_ref<T: ScaleTopology>(
@@ -416,12 +416,20 @@ fn resolve_tree_canvas_scale_ref<T: ScaleTopology>(
     start: usize,
     sref: &ScaleRef,
 ) -> Result<ResolvedCanvasScaleRef, Error> {
-    let (node, index, rest) = tree_plot(topology, start, sref.panel())?;
+    let (node, index, rest) = tree_endpoint(topology, start, sref.panel())?;
     let plot = topology
         .canvas(node)
         .placements
         .plot(index)
-        .expect("resolved Plot");
+        .ok_or_else(|| {
+            Error::Data(
+                format!(
+                    "Canvas panel path addresses vacant panel {:?}",
+                    sref.panel()
+                )
+                .into(),
+            )
+        })?;
     plot.check_panel(rest)?;
     let local_panel = PanelPath::from_steps(rest);
     let resolved = resolve_plot_scale_in_panel(plot, &local_panel, sref)?;

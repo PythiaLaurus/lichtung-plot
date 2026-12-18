@@ -122,24 +122,36 @@ fn mixed_range_rebinds_the_selected_facet_instead_of_its_grid_slot() -> lichtung
         CategoryValues,
     };
     let site = CategoryValues::new("site", ["A", "B", "A"])?;
-    let selected = PanelPath::from("study").facet("B");
-    let source = Canvas::grid(1, 2)?
+    let selected = PanelPath::from("branch").panel_named("study").facet("B");
+    let child = Canvas::grid(1, 1)?
         .panel(
             0,
             0,
             line().facet(FacetSpec::column(site).scales(FacetScales::FreeX)),
         )?
-        .name_panel(0, 0, "study")?
+        .name_panel(0, 0, "study")?;
+    let source = Canvas::grid(1, 2)?
+        .panel(0, 0, child)?
+        .name_panel(0, 0, "branch")?
         .panel(0, 1, line())?
         .name_panel(0, 1, "peer")?
         .range_group(AxisRef::X, [PanelPath::from("peer"), selected.clone()])?;
-    let recipe = source.get_recipe()?;
+    // Removing B removes the whole relationship, including the direct peer.
+    let layout = source.get_recipe_with_scope(CanvasRecipeScope::Layout)?;
+    let RecipeFigure::Canvas(empty) = layout.build()? else {
+        panic!("Canvas")
+    };
+    empty.range_group(AxisRef::X, ["peer"])?;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("nested.toml");
+    source.recipe(&path)?;
+    let recipe = Recipe::read(path)?;
     let rebuild = |keys: [&str; 3]| {
         let site = CategoryValues::new("site", keys)?;
         let x = NumericValues::new("day", [0., 1., 2.]);
         let y = NumericValues::new("value", [3., 4., 2.]);
-        let mut inputs = Bindings::new().bind("study_facet_column", &site)?;
-        for name in ["study", "peer"] {
+        let mut inputs = Bindings::new().bind("branch_study_facet_column", &site)?;
+        for name in ["branch_study", "peer"] {
             inputs = inputs
                 .bind(format!("{name}_x"), &x)?
                 .bind(format!("{name}_y"), &y)?;
@@ -150,7 +162,10 @@ fn mixed_range_rebinds_the_selected_facet_instead_of_its_grid_slot() -> lichtung
         panic!("Canvas")
     };
     assert!(page.clone().range_group(AxisRef::X, [selected]).is_err());
-    page.range_group(AxisRef::X, [PanelPath::from("study").facet("A")])?;
+    page.range_group(
+        AxisRef::X,
+        [PanelPath::from("branch").panel_named("study").facet("A")],
+    )?;
     let err = rebuild(["C", "A", "A"]).err().expect("B is absent");
     assert!(err.to_string().contains("canvas.range_groups"), "{err}");
     Ok(())

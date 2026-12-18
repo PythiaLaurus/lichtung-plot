@@ -2232,7 +2232,11 @@ native-configuration or frozen-output requirements remain distinct. A supplied
 native configuration must be portable; it cannot introduce application callbacks
 through a content binding. Bindings shared by explicit declarations remain
 shared across panels. Independent sources receive names based on the actual
-owning panel or placement.
+owning panel or placement. A grid panel's `canvas` is another native Canvas
+declaration. Keep its local `theme` and `default_theme` (including absence)
+and resolve inheritance through the actual mount. The shared input registry
+covers the whole tree; a nested owner contributes its own path to an
+independent binding name.
 
 Full `canvas.connectors` is an ordered array of the dual-target declarations
 in `05` (Placement and final composition). These are editable components of
@@ -2252,9 +2256,12 @@ Canvas layout scope retains the grid, footprints, reservations and layout
 policies while removing the previous panel contents and their scientific
 requirements. A vacant slot is a fillable anchor with its full footprint,
 distinct from a deliberate reservation. Filling it by name or anchor restores
-that footprint. Range groups retain their declared members and coordinate only
-actual filled scientific peers. A complete declaration can retain a partially
-filled template through explicit vacant slots; missing content in an ordinary
+that footprint. A nested `canvas` in layout scope must itself have
+`scope="layout"`. Each level keeps its Domain and Ticks groups when every
+path addresses a retained slot, with original names or anchors at each step.
+Drop a whole group that depends on a removed facet key, and omit scientific
+scale groups. Range groups coordinate only actual filled scientific peers.
+A complete declaration can retain a partially filled template through explicit vacant slots; missing content in an ordinary
 full panel remains an error. No measured layout is serialized.
 
 ### Style Scope

@@ -11,6 +11,7 @@ use crate::{
         },
         DeclaredContent,
     },
+    layout::PanelStep,
     recipe::{
         capture::Capture,
         codec::{array_items, choice, field, invalid, table, Codec},
@@ -28,6 +29,13 @@ use super::{
     placement, Arc, AxisRef, Canvas, CanvasCategoryLabels, CanvasHeader, CanvasLegendPolicy,
     LegendComposition, PanelPath, PanelProse, ReservedSlot, TextPanel, Theme,
 };
+
+// Nested declarations share the caller's operation and synchronously
+// enter the same plot codecs as a standalone owner.
+pub(super) fn check_descent() -> Result<()> {
+    crate::operation::check()?;
+    crate::orchestrator::RenderStack::CanvasPlots.check()
+}
 
 pub(super) fn unsupported_axis(path: &str) -> crate::Error {
     crate::Error::Data(
@@ -107,59 +115,84 @@ struct PanelBuild {
 pub(crate) struct Blueprint {
     formulas: crate::recipe::boxes::Formulas,
     canvas: Canvas,
-    panels: Vec<PanelBuild>,
     connectors: Vec<connector::Connector>,
+    panels: Panels,
     floating: Vec<crate::composition::recipe::SupplyPlacement>,
     scale_groups: Vec<crate::scales::ScaleGroup>,
-    facet_ranges: Vec<FacetRange>,
+    tree_ranges: Vec<TreeRange>,
 }
 
-struct FacetRange {
+struct TreeRange {
     axis: AxisRef,
     share: RangeShare,
     paths: Vec<PanelPath>,
 }
 
-fn read_range_groups(
-    item: &Item,
-    canvas: &mut Canvas,
-    panels: &[PanelBuild],
-) -> Result<Vec<FacetRange>> {
+// Retain binding order while resolving anchors independently of that order.
+#[derive(Default)]
+struct Panels {
+    ordered: Vec<PanelBuild>,
+    by_anchor: std::collections::HashMap<usize, usize>,
+}
+
+impl Panels {
+    fn push(&mut self, columns: usize, panel: PanelBuild) -> Result<()> {
+        let index = panel.footprint.row * columns + panel.footprint.column;
+        super::reserve_canvas_range_map(&mut self.by_anchor, 1, "Canvas recipe panel index")?;
+        crate::layout::fit::reserve_growth(&mut self.ordered, 1, "Canvas recipe panels")?;
+        self.by_anchor.insert(index, self.ordered.len());
+        self.ordered.push(panel);
+        Ok(())
+    }
+
+    fn check_range_path<'a>(&'a self, mut canvas: &'a Canvas, path: &PanelPath) -> Result<()> {
+        let mut panels = self;
+        let mut steps = path.steps();
+        while let Some((step, rest)) = steps.split_first() {
+            crate::operation::check()?;
+            let index = canvas.placements.resolve_step(step)?;
+            match panels
+                .by_anchor
+                .get(&index)
+                .map(|&i| &panels.ordered[i].source)
+            {
+                Some(SupplyContent::Canvas(child)) => {
+                    canvas = &child.canvas;
+                    panels = &child.panels;
+                    steps = rest;
+                }
+                Some(source)
+                    if source.permits_plot() && matches!(rest, [] | [PanelStep::Facet(_)]) =>
+                {
+                    return Ok(())
+                }
+                None if canvas.placements.vacant(index) && rest.is_empty() => return Ok(()),
+                _ => break,
+            }
+        }
+        Err(invalid(format!(
+            "canvas.range_groups: shared scientific axes require Plot content or a vacant slot at {path:?}"
+        )))
+    }
+}
+
+fn read_range_groups(item: &Item, canvas: &mut Canvas, panels: &Panels) -> Result<Vec<TreeRange>> {
     let mut deferred = Vec::new();
-    let mut plots = None;
     for item in array_items(item)? {
         let fields = grammar::record_fields(item, RANGE_GROUP_FIELDS)?;
         let axis: AxisRef = field(fields, "axis", Some(AxisRef::X))?;
         let mode: String = field(fields, "mode", Some("domain".to_owned()))?;
         let share = RangeShare::parse(&mode)?;
         let paths: Vec<PanelPath> = field(fields, "panels", None)?;
-        if paths.iter().all(|p| p.steps().len() <= 1) {
-            canvas.declare_range_group(axis, share, paths)?;
-            continue;
-        }
-        // Occupancy depends on rebound columns. Validate the source kinds
-        // and path shape now, then install the entire mixed group together.
-        let plots = plots.get_or_insert_with(|| {
-            panels
-                .iter()
-                .filter(|p| p.source.permits_plot())
-                .map(|p| p.footprint.row * canvas.columns + p.footprint.column)
-                .collect::<std::collections::HashSet<_>>()
-        });
         for path in &paths {
-            crate::operation::check()?;
-            let ([anchor] | [anchor, crate::layout::PanelStep::Facet(_)]) = path.steps() else {
-                return Err(invalid(format!(
-                    "canvas.range_groups: expected a plot or facet path, got {path:?}"
-                )));
-            };
-            if !plots.contains(&canvas.placements.resolve_step(anchor)?) {
-                return Err(invalid(format!(
-                    "canvas.range_groups: shared scientific axes require Plot content at {path:?}"
-                )));
-            }
+            panels.check_range_path(canvas, path)?;
         }
-        deferred.push(FacetRange { axis, share, paths });
+        if paths.iter().all(|p| p.steps().len() == 1) {
+            canvas.declare_range_group(axis, share, paths)?;
+        } else {
+            // Resolve actual mounts and facet occupancy after binding.
+            deferred.push(TreeRange { axis, share, paths });
+        }
     }
     Ok(deferred)
 }
@@ -246,25 +279,38 @@ const LAYOUT_REMOVED: &[&str] = &[
     "row_headers",
     "column_headers",
     "row_titles",
+    "scale_groups",
 ];
 
 fn panel_schema(ctx: &mut Schema, layout: bool) -> serde_json::Value {
     use crate::composition::recipe::{
         content_names, content_properties, fixed_properties, placement_schema, FIXED_FIELDS,
     };
-    let geometry = grammar::record(ctx, PANEL_FIELDS);
+    let mut geometry = grammar::record(ctx, PANEL_FIELDS);
     let reserved =
         serde_json::json!({"required":["reserve","vacant"],"properties":{"vacant":{"const":true}}});
     if layout {
-        return grammar::with(geometry, serde_json::json!({"not":reserved}));
+        geometry["properties"]["canvas"] = grammar::with(
+            schema(ctx),
+            serde_json::json!({
+                "required":["scope"], "properties":{"scope":{"const":"layout"}}
+            }),
+        );
+        return grammar::with(
+            geometry,
+            serde_json::json!({
+                "not":{"anyOf":[reserved, {"required":["reserve","canvas"]},
+                    {"required":["vacant","canvas"],"properties":{"vacant":{"const":true}}}]}
+            }),
+        );
     }
     let mut properties = PANEL_FIELDS
         .iter()
         .map(|field| (field.name, geometry["properties"][field.name].clone()))
         .collect::<Vec<_>>();
-    properties.extend(content_properties(ctx, false));
+    properties.extend(content_properties(ctx));
     properties.extend(fixed_properties(ctx, true));
-    let names = content_names(false);
+    let names = content_names();
     let empty = serde_json::json!({"not":{"anyOf":names.iter().chain(FIXED_FIELDS).chain(std::iter::once(&"binding_map")).map(|name|grammar::required(&[name])).collect::<Vec<_>>() }});
     let filled = serde_json::json!({"allOf":[
         grammar::exclusive(&names),
@@ -326,6 +372,7 @@ impl Blueprint {
         fallback: Option<&str>,
         requirements: &mut Inputs,
     ) -> Result<Self> {
+        check_descent()?;
         let formulas = crate::recipe::boxes::ReadScope::begin();
         let fields = grammar::record_fields(item, FIELDS)?;
         let layout = match field::<String>(fields, "scope", Some("full".to_owned()))?.as_str() {
@@ -343,7 +390,7 @@ impl Blueprint {
         canvas.root_size = field(fields, "size", Some(crate::layout::RootRequest::Natural))?;
         let bindings = &mut requirements.bindings;
         read_configuration(&mut canvas, fields, path, fallback, bindings, layout)?;
-        let mut panels = Vec::new();
+        let mut panels = Panels::default();
         let mut floating = Vec::new();
         if let Some(items) = fields.get("panels") {
             for (index, item) in array_items(items)?.enumerate() {
@@ -372,11 +419,11 @@ impl Blueprint {
                     requirements,
                     layout,
                 )? {
-                    panels.push(panel);
+                    panels.push(canvas.columns, panel)?;
                 }
             }
         }
-        let facet_ranges = fields
+        let tree_ranges = fields
             .get("range_groups")
             .map(|groups| read_range_groups(groups, &mut canvas, &panels))
             .transpose()?
@@ -386,20 +433,14 @@ impl Blueprint {
             .map(crate::builder::recipe::overrides::decode_scale_groups)
             .transpose()?
             .unwrap_or_default();
-        for panel in &panels {
-            let index = panel.footprint.row * canvas.columns + panel.footprint.column;
-            let shared = canvas.category_labels == CanvasCategoryLabels::FirstColumnPerRow
-                || canvas.range_group_contains(index)
-                || canvas
-                    .range_groups
-                    .extra_members
-                    .values()
-                    .any(|group| group.contains(&index));
-            if shared && !panel.source.permits_plot() {
-                return Err(invalid(format!(
-                    "{}: shared scientific axes require Plot content",
-                    panel.path
-                )));
+        if canvas.category_labels == CanvasCategoryLabels::FirstColumnPerRow {
+            for panel in &panels.ordered {
+                if !panel.source.permits_plot() {
+                    return Err(invalid(format!(
+                        "{}: shared scientific axes require Plot content",
+                        panel.path
+                    )));
+                }
             }
         }
         for placement in &floating {
@@ -418,14 +459,16 @@ impl Blueprint {
             panels,
             floating,
             scale_groups,
-            facet_ranges,
+            tree_ranges,
         })
     }
 
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<Canvas> {
+        check_descent()?;
         self.formulas.resolve(resolver)?;
         let mut canvas = self.canvas;
-        for panel in self.panels {
+        for panel in self.panels.ordered {
+            crate::operation::check()?;
             let source = panel.source.build(resolver)?;
             let payload = match source.0 {
                 DeclaredContent::Plot(plot) => placement::Payload::Plot(*plot),
@@ -450,8 +493,12 @@ impl Blueprint {
                         panel.path
                     )))
                 }
-                DeclaredContent::Canvas(_) | DeclaredContent::Faceted(_) => {
-                    return Err(unsupported_nested_canvas(&panel.path))
+                DeclaredContent::Canvas(child) => placement::Payload::Canvas(Arc::from(child)),
+                DeclaredContent::Faceted(_) => {
+                    return Err(invalid(format!(
+                        "{}: Faceted requires its own native recipe root",
+                        panel.path
+                    )))
                 }
                 DeclaredContent::Guide(_) => {
                     return Err(invalid(format!(
@@ -468,7 +515,7 @@ impl Blueprint {
                 source.1,
             );
         }
-        for group in self.facet_ranges {
+        for group in self.tree_ranges {
             canvas
                 .declare_range_group(group.axis, group.share, group.paths)
                 .map_err(|error| error.with_prefix("canvas.range_groups"))?;
@@ -592,8 +639,19 @@ fn read_panel(
     } else {
         None
     };
-    if (reservation.is_some() || layout || vacant) && (content || fixed)
-        || (vacant && reservation.is_some())
+    if layout
+        && content
+        && fields
+            .get("canvas")
+            .and_then(|c| c.get("scope"))
+            .and_then(Item::as_str)
+            != Some("layout")
+    {
+        return Err(invalid(format!(
+            "{location}: layout panels may only contain a nested layout Canvas"
+        )));
+    }
+    if (reservation.is_some() || vacant) && (content || fixed) || (vacant && reservation.is_some())
     {
         return Err(invalid(format!(
             "{location}: a vacant or reserved slot cannot have content"
@@ -622,7 +680,7 @@ fn read_panel(
     if content {
         Ok(Some(PanelBuild {
             footprint,
-            source: read_content(fields, path, fallback, requirements, false)?,
+            source: read_content(fields, path, fallback, requirements)?,
             fixed: FixedOptions::read(fields)?,
             path: path.to_owned(),
         }))
@@ -686,7 +744,12 @@ fn capture_panel_payload(
         placement::Payload::Vacant => {
             panel.insert("vacant", true.into());
         }
-        placement::Payload::Plot(_) | placement::Payload::Text(_) if origin.is_some() => {
+        placement::Payload::Plot(_)
+        | placement::Payload::Text(_)
+        | placement::Payload::Element(_)
+        | placement::Payload::Canvas(_)
+            if !layout && origin.is_some() =>
+        {
             panel.insert(
                 "native",
                 context.content_reference(
@@ -710,21 +773,21 @@ fn capture_panel_payload(
         }
         placement::Payload::Legend(legend) => return Err(unsupported_legend(panel_path, legend)),
         placement::Payload::Symbol(_) => return Err(unsupported_symbol(panel_path)),
-        placement::Payload::Element(_) if !layout && origin.is_some() => {
-            panel.insert(
-                "native",
-                context.content_reference(
-                    origin.expect("actual content binding"),
-                    "native",
-                    &format!("{panel_path}.native"),
-                )?,
-            );
-        }
         placement::Payload::Element(_) => return Err(unsupported_element(panel_path)),
         placement::Payload::Fixed(fixed) => {
             capture_fixed_panel(fixed, panel, context, origin, panel_path)?;
         }
-        placement::Payload::Canvas(_) => return Err(unsupported_nested_canvas(panel_path)),
+        placement::Payload::Canvas(child) => {
+            let scope = if layout {
+                CanvasRecipeScope::Layout
+            } else {
+                CanvasRecipeScope::Full
+            };
+            panel.insert(
+                "canvas",
+                child.capture_recipe(context, &format!("{panel_path}.canvas"), scope)?,
+            );
+        }
         placement::Payload::Reserved(_) => unreachable!("actual reservation"),
     }
     Ok(())
@@ -806,6 +869,7 @@ impl Canvas {
         if scope == CanvasRecipeScope::Style {
             return self.capture_style(true);
         }
+        check_descent()?;
         self.validate_recipe_canvas(path)?;
         let layout = scope == CanvasRecipeScope::Layout;
         if !layout {
@@ -827,9 +891,6 @@ impl Canvas {
             );
             let panel_path = format!("{path}.panels[{}]", panels.len());
             let payload = self.placements.payload(index).expect("actual panel owner");
-            if matches!(payload, placement::Payload::Canvas(_)) {
-                return Err(unsupported_nested_canvas(&panel_path));
-            }
             if let placement::Payload::Plot(plot) = payload {
                 if let Some(root) = &plot.panel_root {
                     if layout || self.placements.content_origin(index).is_none() {
@@ -849,7 +910,8 @@ impl Canvas {
             } else if !layout
                 || matches!(
                     payload,
-                    placement::Payload::Axis(_)
+                    placement::Payload::Canvas(_)
+                        | placement::Payload::Axis(_)
                         | placement::Payload::Legend(_)
                         | placement::Payload::Symbol(_)
                         | placement::Payload::Element(_)
@@ -876,49 +938,88 @@ impl Canvas {
         Ok(fields.into())
     }
 
+    // Tree ranges are indexed by canonical coordinates. Recover each
+    // mount's own slot names and retain any original facet key in Full.
+    fn recipe_range_path(&self, path: &PanelPath, layout: bool) -> Result<Option<Value>> {
+        let mut canvas = self;
+        let mut steps = Vec::new();
+        crate::layout::fit::reserve(&mut steps, path.steps().len(), "Canvas recipe range path")?;
+        for step in path.steps() {
+            crate::operation::check()?;
+            let PanelStep::Cell(row, column) = step else {
+                if layout {
+                    return Ok(None);
+                }
+                steps.push(step.try_clone()?);
+                continue;
+            };
+            let index = row * canvas.columns + column;
+            let slot = canvas.placements.slot(index);
+            if layout
+                && slot
+                    .as_ref()
+                    .is_none_or(|slot| slot.reservation().is_some())
+            {
+                return Ok(None);
+            }
+            steps.push(match slot.as_ref().and_then(super::PanelSlot::name) {
+                Some(name) => PanelStep::Named(crate::data::source::copy_source_string(name)?),
+                None => step.try_clone()?,
+            });
+            if let Some(child) = canvas.placements.canvas(index) {
+                canvas = child;
+            }
+        }
+        Ok(Some(PanelPath::from_steps_owned(steps).encode()))
+    }
+
+    fn append_range_group<P: std::borrow::Borrow<PanelPath>>(
+        &self,
+        groups: &mut toml_edit::Array,
+        layout: bool,
+        axis: &AxisRef,
+        share: RangeShare,
+        paths: impl Iterator<Item = P>,
+    ) -> Result<()> {
+        let mut encoded = toml_edit::Array::new();
+        for path in paths {
+            let Some(value) = self.recipe_range_path(path.borrow(), layout)? else {
+                // A discarded endpoint removes the entire group.
+                return Ok(());
+            };
+            encoded.push(value);
+        }
+        let mut fields = InlineTable::new();
+        fields.insert("axis", axis.encode());
+        fields.insert("mode", Value::from(share.as_str()));
+        fields.insert("panels", encoded.into());
+        groups.push(Value::from(fields));
+        Ok(())
+    }
+
     fn encode_range_groups(&self, layout: bool) -> Result<toml_edit::Array> {
         let mut groups = toml_edit::Array::new();
-        let mut append = |axis: &AxisRef, share: RangeShare, paths: toml_edit::Array| {
-            let mut fields = InlineTable::new();
-            fields.insert("axis", axis.encode());
-            fields.insert("mode", Value::from(share.as_str()));
-            fields.insert("panels", paths.into());
-            groups.push(Value::from(fields));
-        };
-        let direct = |indices: &[usize]| {
-            indices
-                .iter()
-                .map(|&index| {
-                    self.placements
-                        .slot(index)
-                        .and_then(|slot| slot.name().map(PanelPath::from))
-                        .unwrap_or_else(|| {
-                            PanelPath::from((index / self.columns, index % self.columns))
-                        })
-                        .encode()
-                })
-                .collect()
-        };
+        let direct = |&index: &usize| PanelPath::from((index / self.columns, index % self.columns));
         for (group, &share) in self
             .range_groups
             .x_groups
             .iter()
             .zip(&self.range_groups.x_shares)
         {
-            append(&AxisRef::X, share, direct(group));
+            self.append_range_group(
+                &mut groups,
+                layout,
+                &AxisRef::X,
+                share,
+                group.iter().map(direct),
+            )?;
         }
         for (axis, share, group) in &self.range_groups.extra_groups {
-            append(axis, *share, direct(group));
+            self.append_range_group(&mut groups, layout, axis, *share, group.iter().map(direct))?;
         }
-        // Layout removes the contents on which descendant paths depend.
-        if let Some(tree) = self.range_groups.tree.as_deref().filter(|_| !layout) {
+        if let Some(tree) = self.range_groups.tree.as_deref() {
             for (axis, share, paths) in tree.declarations() {
-                let mut encoded = toml_edit::Array::new();
-                for path in paths {
-                    crate::operation::check()?;
-                    encoded.push(path.encode());
-                }
-                append(axis, share, encoded);
+                self.append_range_group(&mut groups, layout, axis, share, paths)?;
             }
         }
         Ok(groups)
@@ -1003,7 +1104,7 @@ impl Canvas {
         if !groups.is_empty() {
             fields.insert("range_groups", groups.into());
         }
-        if !self.scale_groups.is_empty() {
+        if !layout && !self.scale_groups.is_empty() {
             fields.insert(
                 "scale_groups",
                 crate::builder::recipe::overrides::encode_scale_groups(&self.scale_groups),

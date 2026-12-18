@@ -81,7 +81,7 @@ pub(crate) fn drawn_source_schema(ctx: &mut Schema) -> serde_json::Value {
 /// Schema for one named entry under top-level `[sources.<id>]` in a `36a` DAG composition recipe.
 pub(crate) fn source_node_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("SourceNode", |ctx| {
-        let content = content_rules(grammar::object(content_properties(ctx, true), &[]), true);
+        let content = content_rules(grammar::object(content_properties(ctx), &[]));
         let composite = serde_json::json!({
             "type": "object",
             "required": ["base"],
@@ -96,13 +96,9 @@ pub(crate) fn source_node_schema(ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
-pub(crate) fn content_properties(
-    ctx: &mut Schema,
-    allow_canvas: bool,
-) -> Vec<(&'static str, serde_json::Value)> {
+pub(crate) fn content_properties(ctx: &mut Schema) -> Vec<(&'static str, serde_json::Value)> {
     let mut properties = CONTENT_FIELDS
         .iter()
-        .filter(|&&name| allow_canvas || name != "canvas")
         .map(|&name| {
             let value = match name {
                 "plot" => crate::builder::recipe::schema(ctx),
@@ -127,17 +123,16 @@ pub(crate) fn content_properties(
     properties
 }
 
-pub(crate) fn content_names(allow_canvas: bool) -> Vec<&'static str> {
+pub(crate) fn content_names() -> Vec<&'static str> {
     CONTENT_FIELDS
         .iter()
         .copied()
-        .filter(|&name| allow_canvas || name != "canvas")
         .chain(std::iter::once("use"))
         .collect()
 }
 
-pub(crate) fn content_rules(shape: serde_json::Value, allow_canvas: bool) -> serde_json::Value {
-    let shape = grammar::with(shape, grammar::exclusive(&content_names(allow_canvas)));
+pub(crate) fn content_rules(shape: serde_json::Value) -> serde_json::Value {
+    let shape = grammar::with(shape, grammar::exclusive(&content_names()));
     grammar::with(
         shape,
         serde_json::json!({
@@ -149,19 +144,19 @@ pub(crate) fn content_rules(shape: serde_json::Value, allow_canvas: bool) -> ser
 
 pub(crate) fn definition_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("Definition", |ctx| {
-        content_rules(grammar::object(content_properties(ctx, true), &[]), true)
+        content_rules(grammar::object(content_properties(ctx), &[]))
     })
 }
 
 pub(crate) fn base_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("CompositionBase", |ctx| {
-        let mut properties = content_properties(ctx, true);
+        let mut properties = content_properties(ctx);
         let native = properties
             .iter_mut()
             .find(|(name, _)| *name == "native")
             .expect("native source");
         native.1 = grammar::any_of([grammar::literal(true), native.1.clone()]);
-        content_rules(grammar::object(properties, &[]), true)
+        content_rules(grammar::object(properties, &[]))
     })
 }
 
@@ -209,12 +204,12 @@ const CONNECTOR_PLACEMENT: &[grammar::Field] = &[
 
 pub(crate) fn placement_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("Placement",|ctx|{
-        let mut properties=content_properties(ctx,true);
+        let mut properties=content_properties(ctx);
         properties.extend(fixed_properties(ctx,false));
         let positions=grammar::record(ctx,PLACEMENT_FIELDS);
         let positions=positions["properties"].as_object().expect("placement fields");
         properties.extend(PLACEMENT_FIELDS.iter().map(|field|(field.name,positions[field.name].clone())));
-        let shape=content_rules(grammar::object(properties,&[]),true);
+        let shape=content_rules(grammar::object(properties,&[]));
         let shape=grammar::with(shape,grammar::exclusive(&["at","box","slot"]));
         let ordinary = grammar::with(shape,serde_json::json!({"allOf":[
             {"if":{"required":["at"]},"then":{"properties":{"fit":{"const":false},"position":{"const":false}}}},
@@ -445,7 +440,6 @@ pub(crate) fn read_content(
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Inputs,
-    allow_canvas: bool,
 ) -> Result<SupplyContent> {
     let mut content = CONTENT_FIELDS
         .iter()
@@ -464,12 +458,11 @@ pub(crate) fn read_content(
             let plot = Blueprint::read(item, &field, fallback, requirements)?;
             Ok(SupplyContent::Plot(Box::new(plot)))
         }
-        "canvas" if allow_canvas => {
+        "canvas" => {
             let canvas =
                 crate::canvas::recipe::Blueprint::read(item, &field, fallback, requirements)?;
             Ok(SupplyContent::Canvas(Box::new(canvas)))
         }
-        "canvas" => Err(invalid("nested Canvas recipes are unsupported")),
         "text" => {
             let formulas = crate::recipe::boxes::ReadScope::begin();
             let text = crate::canvas::PanelProse::decode(item, None)?;
@@ -921,7 +914,7 @@ pub(crate) fn read_placement(
         }
     };
     let options = SinglePlacement {
-        source: read_content(fields, path, fallback, requirements, true)?,
+        source: read_content(fields, path, fallback, requirements)?,
         target,
         fit: field(fields, "fit", Some(None))?,
         position: field(fields, "position", Some(None))?,

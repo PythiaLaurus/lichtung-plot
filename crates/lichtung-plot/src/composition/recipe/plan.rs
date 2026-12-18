@@ -49,7 +49,7 @@ impl BaseBlueprint {
             }
             return Ok(Some(Self::NativeRoot));
         }
-        read_content(source, "base", fallback, requirements, true)
+        read_content(source, "base", fallback, requirements)
             .map(Box::new)
             .map(Self::Content)
             .map(Some)
@@ -210,7 +210,6 @@ impl SourceNodeBlueprint {
                 &format!("{node_path}.base"),
                 fallback,
                 requirements,
-                true,
             )?;
             let placements = StepBlueprint::read_items(
                 tbl.get("placements"),
@@ -226,7 +225,7 @@ impl SourceNodeBlueprint {
             }
         } else {
             let _ = table(node_item, CONTENT_FIELDS)?;
-            let content = read_content(tbl, node_path, fallback, requirements, true)?;
+            let content = read_content(tbl, node_path, fallback, requirements)?;
             SourceNodeBlueprint::Content(Box::new(content))
         })
     }

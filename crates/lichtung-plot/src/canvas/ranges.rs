@@ -320,28 +320,32 @@ impl Canvas {
                 } else if !tail.is_empty() {
                     return Err(invalid());
                 }
-                if canvas.range_group_member_exists(axis, index) {
-                    return Err(duplicate());
-                }
-                let mut hasher = DefaultHasher::new();
-                for (start, step) in steps.iter().enumerate().rev() {
-                    crate::operation::check()?;
-                    step.hash(&mut hasher);
-                    if let Some((_, members)) = ancestors.pop_if(|(depth, _)| *depth == start) {
-                        if members.contains(&TreeMember::Probe {
-                            fingerprint: hasher.finish(),
-                            steps: &steps[start..],
-                        }) {
-                            return Err(duplicate());
-                        }
+            } else if let Some(child) = canvas.placements.canvas(index) {
+                canvas = child;
+                continue;
+            } else if !canvas.placements.vacant(index) || depth + 1 != path.steps().len() {
+                return Err(invalid());
+            }
+            if canvas.range_group_member_exists(axis, index) {
+                return Err(duplicate());
+            }
+            let mut hasher = DefaultHasher::new();
+            for (start, step) in steps.iter().enumerate().rev() {
+                crate::operation::check()?;
+                step.hash(&mut hasher);
+                if let Some((_, members)) = ancestors.pop_if(|(depth, _)| *depth == start) {
+                    if members.contains(&TreeMember::Probe {
+                        fingerprint: hasher.finish(),
+                        steps: &steps[start..],
+                    }) {
+                        return Err(duplicate());
                     }
                 }
-                return Ok(CanonicalPath {
-                    panel: PanelPath::from_steps_owned(steps),
-                    fingerprint: hasher.finish(),
-                });
             }
-            canvas = canvas.placements.canvas(index).ok_or_else(invalid)?;
+            return Ok(CanonicalPath {
+                panel: PanelPath::from_steps_owned(steps),
+                fingerprint: hasher.finish(),
+            });
         }
         Err(invalid())
     }
@@ -575,45 +579,63 @@ pub(super) fn declare_tree<'src>(
             continue;
         };
         for group in &tree.groups {
-            let members = crate::data::source::collect_source(group.paths.iter().map(|member| {
-                let path = &member.panel;
-                let (owner, index, tail) = super::scale::resolve_plot_path(nodes, level, path)?;
-                let anchor = topologies[owner].slots[index].as_ref();
-                if let (Some(CanvasAnchor::Plot(id)), []) = (anchor, tail) {
-                    return Ok(id.clone());
-                }
-                if let (Some(topology), [PanelStep::Facet(key)]) =
-                    (super::row_facets::topology(anchor), tail)
-                {
-                    let mount = (owner, index);
-                    if !mounts.contains_key(&mount) {
-                        let mut producers = HashMap::new();
-                        super::reserve_canvas_range_map(
-                            &mut producers,
-                            topology.producers.len(),
-                            "Canvas range producers",
-                        )?;
-                        for (_, id) in &topology.producers {
-                            crate::operation::check()?;
-                            let cell = panels[id.slot]
-                                .scope
-                                .numeric_owner
-                                .original_facet
-                                .as_ref()
-                                .expect("row partition key");
-                            producers.insert(cell.try_copy()?, id);
+            let members = crate::data::source::collect_source(
+                group
+                    .paths
+                    .iter()
+                    .map(|member| {
+                        let path = &member.panel;
+                        let (owner, index, tail) =
+                            super::scale::resolve_range_path(nodes, level, path)?;
+                        if nodes[owner].canvas.placements.vacant(index) {
+                            return Ok(None);
                         }
-                        super::reserve_canvas_range_map(&mut mounts, 1, "Canvas range mounts")?;
-                        mounts.insert(mount, producers);
-                    }
-                    if let Some(id) = mounts[&mount].get(key) {
-                        return Ok((*id).clone());
-                    }
-                }
-                Err(Error::Data(
-                    format!("Canvas range group requires a configured Plot at {path:?}").into(),
-                ))
-            }))?;
+                        let anchor = topologies[owner].slots[index].as_ref();
+                        if let (Some(CanvasAnchor::Plot(id)), []) = (anchor, tail) {
+                            return Ok(Some(id.clone()));
+                        }
+                        if let (Some(topology), [PanelStep::Facet(key)]) =
+                            (super::row_facets::topology(anchor), tail)
+                        {
+                            let mount = (owner, index);
+                            if !mounts.contains_key(&mount) {
+                                let mut producers = HashMap::new();
+                                super::reserve_canvas_range_map(
+                                    &mut producers,
+                                    topology.producers.len(),
+                                    "Canvas range producers",
+                                )?;
+                                for (_, id) in &topology.producers {
+                                    crate::operation::check()?;
+                                    let cell = panels[id.slot]
+                                        .scope
+                                        .numeric_owner
+                                        .original_facet
+                                        .as_ref()
+                                        .expect("row partition key");
+                                    producers.insert(cell.try_copy()?, id);
+                                }
+                                super::reserve_canvas_range_map(
+                                    &mut mounts,
+                                    1,
+                                    "Canvas range mounts",
+                                )?;
+                                mounts.insert(mount, producers);
+                            }
+                            if let Some(id) = mounts[&mount].get(key) {
+                                return Ok(Some((*id).clone()));
+                            }
+                        }
+                        Err(Error::Data(
+                            format!("Canvas range group requires a configured Plot at {path:?}")
+                                .into(),
+                        ))
+                    })
+                    .filter_map(std::result::Result::transpose),
+            )?;
+            if members.is_empty() {
+                continue;
+            }
             declare_group(
                 panels,
                 &mut groups,

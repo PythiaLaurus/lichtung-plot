@@ -2557,6 +2557,11 @@
                                   },
                                   {
                                     "required": [
+                                      "canvas"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
                                       "drawn"
                                     ]
                                   },
@@ -2672,6 +2677,11 @@
                                     },
                                     {
                                       "required": [
+                                        "canvas"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
                                         "drawn"
                                       ]
                                     },
@@ -2757,6 +2767,11 @@
                                     },
                                     {
                                       "required": [
+                                        "canvas"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
                                         "drawn"
                                       ]
                                     },
@@ -2834,6 +2849,9 @@
                           "$ref": "#/$defs/String"
                         },
                         "type": "object"
+                      },
+                      "canvas": {
+                        "$ref": "#/$defs/Canvas"
                       },
                       "column": {
                         "$ref": "#/$defs/usize"
@@ -3090,19 +3108,55 @@
                 "allOf": [
                   {
                     "not": {
-                      "properties": {
-                        "vacant": {
-                          "const": true
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "vacant": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "reserve",
+                            "vacant"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "reserve",
+                            "canvas"
+                          ]
+                        },
+                        {
+                          "properties": {
+                            "vacant": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "vacant",
+                            "canvas"
+                          ]
                         }
-                      },
-                      "required": [
-                        "reserve",
-                        "vacant"
                       ]
                     }
                   }
                 ],
                 "properties": {
+                  "canvas": {
+                    "$ref": "#/$defs/Canvas",
+                    "allOf": [
+                      {
+                        "properties": {
+                          "scope": {
+                            "const": "layout"
+                          }
+                        },
+                        "required": [
+                          "scope"
+                        ]
+                      }
+                    ]
+                  },
                   "column": {
                     "$ref": "#/$defs/usize"
                   },
@@ -3169,30 +3223,6 @@
             },
             "rows": {
               "$ref": "#/$defs/usize"
-            },
-            "scale_groups": {
-              "items": {
-                "additionalProperties": false,
-                "properties": {
-                  "members": {
-                    "items": {
-                      "$ref": "#/$defs/ScaleRef"
-                    },
-                    "type": "array"
-                  },
-                  "mode": {
-                    "enum": [
-                      "full",
-                      "domain"
-                    ]
-                  }
-                },
-                "required": [
-                  "members"
-                ],
-                "type": "object"
-              },
-              "type": "array"
             },
             "scope": {
               "const": "layout"
