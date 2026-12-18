@@ -393,13 +393,19 @@ impl Canvas {
         element_panels: &mut std::slice::Iter<'a, super::element_panel::ElementPanelPlan>,
         fixed_panels: &mut std::slice::Iter<'a, (usize, crate::composition::PlacedContent)>,
     ) -> Result<LayoutNode> {
+        let panel = || panel_node(&owner, allocated);
         if self.placements.canvas(index).is_some() {
-            return Ok(LayoutNode::new(
-                owner.clone(),
-                LayoutRole::Panel,
-                allocated,
-                Some(RectRef::panel(owner)),
-            ));
+            return Ok(panel());
+        }
+        if let Ok(i) = plan
+            .tables
+            .binary_search_by_key(&index, |(anchor, _)| *anchor)
+        {
+            let mut node = panel();
+            let title = &plan.tables[i].1.frame.root_text;
+            node.children
+                .extend(title.report_nodes(&owner, root_height)?);
+            return Ok(node);
         }
         if let Some(facet) = plan.facet_plan(index) {
             return facet.report_node(&owner, allocated, root_height, scope.root, measured);
@@ -419,12 +425,7 @@ impl Canvas {
         } else if let Some(payload @ (Payload::Legend(_) | Payload::Symbol(_))) =
             self.placements.payload(index)
         {
-            let mut node = LayoutNode::new(
-                owner.clone(),
-                LayoutRole::Panel,
-                allocated,
-                Some(RectRef::panel(owner.clone())),
-            );
+            let mut node = panel();
             if let Some(panel) = guide_panels.next_if(|panel| panel.anchor == index) {
                 node.children.push(panel.report_node(&owner, root_height)?);
             } else {
@@ -450,12 +451,7 @@ impl Canvas {
                 .ok_or_else(|| {
                     Error::Render("accepted Canvas element has no report owner".into())
                 })?;
-            Ok(LayoutNode::new(
-                owner.clone(),
-                LayoutRole::Panel,
-                allocated,
-                Some(RectRef::panel(owner)),
-            ))
+            Ok(panel())
         } else if let Some(fixed) = self.placements.fixed(index) {
             let (_, panel) = fixed_panels
                 .next()
@@ -492,6 +488,15 @@ impl Canvas {
             ))
         }
     }
+}
+
+fn panel_node(owner: &PanelPath, allocated: Rect) -> LayoutNode {
+    LayoutNode::new(
+        owner.clone(),
+        LayoutRole::Panel,
+        allocated,
+        Some(RectRef::panel(owner.clone())),
+    )
 }
 
 struct LocalCanvasReport {

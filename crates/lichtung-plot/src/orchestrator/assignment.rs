@@ -691,7 +691,9 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                         .canvas_domains
                         .as_deref()
                         .expect("mounted range member"),
-                    PreparedComposition::Single { .. } => unreachable!("Canvas range member"),
+                    PreparedComposition::Table(_) | PreparedComposition::Single { .. } => {
+                        unreachable!("Canvas range member")
+                    }
                 };
                 let (lower, upper) = groups.extent(plot, side)?;
                 domain.extent = DisplayExtent { lower, upper };
@@ -704,7 +706,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 continue;
             }
             match self.composition {
-                PreparedComposition::Single { .. } => {}
+                PreparedComposition::Table(_) | PreparedComposition::Single { .. } => {}
                 PreparedComposition::Facets(topology) => {
                     let members = &topology.shared_axis_members[side];
                     let mut shared = None;

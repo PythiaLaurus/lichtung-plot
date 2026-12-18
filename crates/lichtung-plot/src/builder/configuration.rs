@@ -1409,6 +1409,15 @@ impl<K: crate::kind::NumericY> Plot<K> {
 }
 
 impl<K: crate::kind::Marker> Plot<K> {
+    fn require_coordinate_plane(&self) -> crate::Result<()> {
+        if self.kind() == crate::spec::PlotKind::Table {
+            return Err(crate::Error::Data(
+                "Table has no scientific axes or projection".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Set the data-to-pixel aspect ratio constraint (`Auto`, `Equal`, or positive `Ratio`).
     #[must_use]
     pub fn aspect(mut self, aspect: crate::coordinates::Aspect) -> Self {
@@ -1458,6 +1467,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         axis: crate::coordinates::SecondaryAxis,
     ) -> crate::Result<Self> {
+        self.require_coordinate_plane()?;
         axis.validate()?;
         self.description.payload_mut().secondary_axes.push(axis);
         Ok(self)
@@ -1538,6 +1548,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         grid: crate::coordinates::CoordinateGrid,
     ) -> crate::Result<Self> {
+        self.require_coordinate_plane()?;
         if let Some(name) = &grid.name {
             if self
                 .description
@@ -1962,6 +1973,7 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Attach a floating curved axis along a constant `u` or `v` isoline.
     pub fn floating_axis(mut self, axis: crate::coordinates::FloatingAxis) -> crate::Result<Self> {
+        self.require_coordinate_plane()?;
         if let Some(name) = &axis.name {
             if self
                 .description
@@ -2095,6 +2107,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         &self,
         plane_xy: [f64; 2],
     ) -> crate::Result<crate::coordinates::Inverse2D> {
+        self.require_coordinate_plane()?;
         let coords = self.description.coordinates_spec();
         let x_scale = &self.description.x_axis_spec().scale;
         let y_scale = &self.description.y_axis_spec().scale;

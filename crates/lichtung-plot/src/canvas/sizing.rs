@@ -960,7 +960,7 @@ pub(super) fn nested_height_floor(
         for panel in level.canvas_panels().iter().flatten() {
             crate::operation::check()?;
             if match panel {
-                super::PanelIntrinsics::Text(_) => true,
+                super::PanelIntrinsics::Text(_) | super::PanelIntrinsics::Table(_) => true,
                 super::PanelIntrinsics::Element(element) => element.has_height_floor_at_width(),
                 super::PanelIntrinsics::Axis(_) => false,
             } {

@@ -1,0 +1,559 @@
+//! Operation-local native table content, shared by Plot roots and Canvas panels.
+//! No axes or scientific registry entries participate in the two Grid passes.
+
+use std::sync::Arc;
+
+use crate::builder::PlotDescription;
+use crate::decorations::title_block::plan::{
+    RootAlignments, RootTitleBlockIntrinsics, RootTitleBlockPlan,
+};
+use crate::input::PlotInput;
+use crate::layout::fit::{self, FitScope, PlanError};
+use crate::layout::kernel::{
+    allocate_grid_axis, grid_hard_minima, nearest_spatial_quanta, FeedbackRound, GridRequirement,
+    PreparedStage, TrackSpec,
+};
+use crate::layout::text::placement;
+use crate::layout::{
+    AddressRole, ComponentAddress, PaintRole, PanelPath, PixelRect, PreparedTextRequirement,
+    PreparedTextRole, ResolvedInsets, ResolvedTextPlan, RootFramePlan,
+};
+use crate::plots::CellValue;
+use crate::render::backend::{with_paint, Backend, PlacedText};
+use crate::text::{TextAlignment, TextRequestContext, TextService};
+use crate::theme::{LocalMetric, ResolvedTheme, TextTheme};
+use crate::{Error, Result, Text};
+
+use super::tracks::{pixels, table_tracks};
+
+struct Entry {
+    text: Option<Text>,
+    header: bool,
+    alignment: TextAlignment,
+    padding: ResolvedInsets,
+    row: usize,
+    column: usize,
+    span: [usize; 2],
+    scope: FitScope,
+}
+
+impl Entry {
+    fn style<'a>(&self, theme: &'a ResolvedTheme) -> &'a TextTheme {
+        let roles = theme.typography.get_composition();
+        if self.header {
+            roles.get_composition_header()
+        } else {
+            roles.get_body()
+        }
+    }
+
+    fn horizontal(&self, (hard, preferred): (i64, i64)) -> GridRequirement<'_> {
+        GridRequirement {
+            start: self.column,
+            span: self.span[1],
+            hard,
+            preferred,
+            fill: false,
+            address: &self.scope.address,
+        }
+    }
+
+    fn vertical(&self, height: i64) -> GridRequirement<'_> {
+        GridRequirement {
+            start: self.row,
+            span: self.span[0],
+            hard: height,
+            preferred: height,
+            fill: false,
+            address: &self.scope.address,
+        }
+    }
+}
+
+/// Materialize display strings once, before font discovery. Keep the
+/// presentation separate from the author's immutable typed inputs.
+pub(crate) struct TableSource {
+    pub(crate) theme: ResolvedTheme,
+    scope: FitScope,
+    entries: Vec<Entry>,
+    columns: Vec<TrackSpec>,
+    rows: Vec<TrackSpec>,
+    prose: [Option<Text>; 3],
+    alignments: RootAlignments,
+}
+
+impl TableSource {
+    pub(crate) fn prepare(
+        plot: &PlotDescription,
+        mut theme: ResolvedTheme,
+        owner: &ComponentAddress,
+        parent: Option<[Option<TextAlignment>; 2]>,
+    ) -> Result<Arc<Self>> {
+        plot.validate_display_text()?;
+        if !plot.coordinates_spec().is_cartesian()
+            || plot.aspect_spec() != crate::coordinates::Aspect::Auto
+        {
+            return Err(Error::Data(
+                "Table has no scientific axes or projection".into(),
+            ));
+        }
+        let PlotInput::Table(data) = plot.input_ref() else {
+            unreachable!("table input")
+        };
+        if parent.is_some() {
+            // Canvas owns its outer paper and padding, not each individual panel.
+            theme.composition = theme
+                .composition
+                .clone()
+                .root_padding(crate::layout::Insets::zero())?;
+        }
+        let top = !data.column_headers.anchors.is_empty();
+        let left = !data.row_headers.anchors.is_empty();
+        let columns = table_tracks(&data.columns, data.shape.1, left)?;
+        let rows = table_tracks(&data.rows, data.shape.0, top)?;
+        let mut entries = Vec::new();
+        let scope = FitScope::new(owner, 0);
+        for (cells, dr, dc, header) in [
+            (&data.column_headers, 0, usize::from(left), true),
+            (&data.row_headers, usize::from(top), 0, true),
+            (&data.body, usize::from(top), usize::from(left), false),
+        ] {
+            fit::reserve(&mut entries, cells.anchors.len(), "table anchors")?;
+            for (&(r, c), cell) in &cells.anchors {
+                crate::operation::check()?;
+                let text = cell.display_text();
+                let text = (text.needs_prose() || !text.as_str().is_empty()).then_some(text);
+                if let Some(text) = &text {
+                    text.validate_content("table cell")?;
+                }
+                let roles = theme.typography.get_composition();
+                let style = if header {
+                    roles.get_composition_header()
+                } else {
+                    roles.get_body()
+                };
+                let size = text
+                    .as_ref()
+                    .and_then(Text::get_style)
+                    .unwrap_or(style)
+                    .get_font_size();
+                let padding = match cell.get_padding() {
+                    Some(insets) => insets.resolve(LocalMetric::css_pixels(size)?, None)?,
+                    None => theme.annotations.get_cells().value_lengths(size)?,
+                };
+                let default = if !header
+                    && matches!(cell.value(), CellValue::Integer(_) | CellValue::Float(_))
+                {
+                    TextAlignment::End
+                } else {
+                    TextAlignment::Start
+                };
+                let alignment = text
+                    .as_ref()
+                    .map_or(default, |t| t.resolved_alignment(default));
+                entries.push(Entry {
+                    text,
+                    header,
+                    alignment,
+                    padding,
+                    row: r + dr,
+                    column: c + dc,
+                    span: cell.span,
+                    scope: scope.clone(),
+                });
+            }
+        }
+        entries.sort_unstable_by_key(|cell| (cell.row, cell.column));
+        for (index, cell) in entries.iter_mut().enumerate() {
+            cell.scope = scope.child(AddressRole::TableCell, index)?;
+        }
+        let alignments =
+            RootAlignments::resolve(&theme, plot.prose_alignments(), parent.unwrap_or_default());
+        Ok(Arc::new(Self {
+            theme,
+            scope,
+            entries,
+            columns,
+            rows,
+            prose: plot.prose().map(Option::<&Text>::cloned),
+            alignments,
+        }))
+    }
+
+    fn prose(&self) -> [Option<&Text>; 3] {
+        self.prose.each_ref().map(Option::as_ref)
+    }
+
+    pub(crate) fn census(
+        &self,
+        requirements: &mut Vec<PreparedTextRequirement>,
+        stage: &mut PreparedStage<'_>,
+    ) -> Result<()> {
+        let root = &self.theme.typography.root;
+        for (source, (address, role, style)) in self.prose().into_iter().zip([
+            (AddressRole::RootTitle, PreparedTextRole::Title, &root.title),
+            (
+                AddressRole::RootSubtitle,
+                PreparedTextRole::Subtitle,
+                &root.subtitle,
+            ),
+            (
+                AddressRole::RootCaption,
+                PreparedTextRole::Caption,
+                &root.caption,
+            ),
+        ]) {
+            PreparedTextRequirement::push_authored(
+                requirements,
+                self.scope.address.child(address, 0)?,
+                role,
+                source,
+                style,
+                true,
+                Some(stage),
+            )?;
+        }
+        for cell in &self.entries {
+            let role = if cell.header {
+                PreparedTextRole::Header
+            } else {
+                PreparedTextRole::Body
+            };
+            PreparedTextRequirement::push_authored(
+                requirements,
+                cell.scope.address.clone(),
+                role,
+                cell.text.as_ref(),
+                cell.style(&self.theme),
+                true,
+                Some(stage),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct TableLayout {
+    source: Arc<TableSource>,
+    widths: Vec<(i64, i64)>,
+    pub(crate) titles: RootTitleBlockIntrinsics,
+    pub(crate) minimum: (f64, f64),
+    pub(crate) preferred_width: f64,
+}
+
+fn hard_size(
+    tracks: &[TrackSpec],
+    children: &[GridRequirement<'_>],
+    scope: &FitScope,
+) -> Result<f64> {
+    let hard = fit::measured(grid_hard_minima(tracks, children, 0, None, &[], scope))
+        .map_err(PlanError::into_error)?;
+    let sum = hard
+        .iter()
+        .try_fold(0_i64, |sum, t| sum.checked_add(t.min))
+        .ok_or_else(|| Error::Render("table minimum overflows layout quanta".into()))?;
+    Ok(pixels(sum))
+}
+
+fn edges(
+    tracks: &[TrackSpec],
+    children: &[GridRequirement<'_>],
+    total: Option<i64>,
+    scope: &FitScope,
+) -> std::result::Result<Vec<f64>, PlanError> {
+    let allocation = fit::measured(allocate_grid_axis(
+        tracks,
+        children,
+        total,
+        [0, 0],
+        0,
+        None,
+        &[],
+        false,
+        scope,
+    ))?;
+    let mut edges = Vec::new();
+    fit::reserve(&mut edges, tracks.len() + 1, "table track edges")?;
+    let mut offset = 0;
+    edges.push(0.);
+    for size in allocation.sizes {
+        offset += size;
+        edges.push(pixels(offset));
+    }
+    Ok(edges)
+}
+
+impl TableLayout {
+    pub(crate) fn prepare(source: &Arc<TableSource>, text: &TextService) -> Result<Self> {
+        let request = TextRequestContext::new(&source.theme, text);
+        let titles = RootTitleBlockPlan::intrinsic_widths(&request, source.prose(), None)?;
+        let mut widths = Vec::new();
+        let mut horizontal = Vec::new();
+        let mut vertical = Vec::new();
+        fit::reserve(&mut widths, source.entries.len(), "table widths")?;
+        fit::reserve(&mut horizontal, source.entries.len(), "table columns")?;
+        fit::reserve(&mut vertical, source.entries.len(), "table rows")?;
+        for cell in &source.entries {
+            let (hard, preferred, height) = if let Some(value) = &cell.text {
+                fit::authored_intrinsics(
+                    &request,
+                    value,
+                    value.appearance(cell.style(&source.theme)),
+                    "table cell",
+                )?
+            } else {
+                (0., 0., 0.)
+            };
+            let width = |w| nearest_spatial_quanta(cell.padding.width_with_content(w)?);
+            let pair = (width(hard)?, width(preferred.max(hard))?);
+            widths.push(pair);
+            horizontal.push(cell.horizontal(pair));
+            vertical.push(cell.vertical(nearest_spatial_quanta(
+                cell.padding.height_with_content(height)?,
+            )?));
+        }
+        let hard_width = hard_size(&source.columns, &horizontal, &source.scope)?;
+        let hard_height = hard_size(&source.rows, &vertical, &source.scope)?;
+        let columns = edges(&source.columns, &horizontal, None, &source.scope)
+            .map_err(PlanError::into_error)?;
+        let (heading_min, heading_pref) = titles.widths();
+        let minimum = (
+            hard_width.max(heading_min),
+            RootTitleBlockPlan::minimum_height(&request, source.prose(), hard_height)?,
+        );
+        let preferred_width = columns[source.columns.len()]
+            .max(heading_pref)
+            .max(minimum.0);
+        Ok(Self {
+            source: source.clone(),
+            widths,
+            titles,
+            minimum,
+            preferred_width,
+        })
+    }
+
+    fn wrap(&self, width: f64, text: &TextService) -> std::result::Result<Wrapped, PlanError> {
+        let source = &self.source;
+        let request = TextRequestContext::new(&source.theme, text);
+        let children = crate::data::source::collect_source(
+            source
+                .entries
+                .iter()
+                .zip(&self.widths)
+                .map(|(cell, &pair)| Ok(cell.horizontal(pair))),
+        )?;
+        let x = edges(
+            &source.columns,
+            &children,
+            Some(nearest_spatial_quanta(width)?),
+            &source.scope,
+        )?;
+        let plans = fit::collect(
+            "table cell text",
+            source.entries.iter().map(|cell| {
+                let Some(value) = &cell.text else {
+                    return Ok(None);
+                };
+                let available = x[cell.column + cell.span[1]] - x[cell.column];
+                let width =
+                    crate::theme::composition::capacity(available, &cell.padding.horizontal())?;
+                let plan = fit::measured(fit::single_authored(
+                    &request,
+                    value,
+                    value.appearance(cell.style(&source.theme)),
+                    width,
+                    cell.alignment.into(),
+                    "table cell",
+                    &cell.scope,
+                ))?;
+                Ok(Some(placement::reserve_rotation(plan)?))
+            }),
+        )?;
+        let heights = crate::data::source::collect_source(source.entries.iter().zip(&plans).map(
+            |(cell, plan)| {
+                let height = plan.as_ref().map_or(0., |p| p.occupied_size().1);
+                nearest_spatial_quanta(cell.padding.height_with_content(height)?)
+            },
+        ))?;
+        Ok(Wrapped { x, plans, heights })
+    }
+
+    pub(crate) fn height(&self, width: f64, text: &TextService) -> Result<f64> {
+        self.height_at_width(width, text)
+            .map_err(PlanError::into_error)
+    }
+
+    fn height_at_width(
+        &self,
+        width: f64,
+        text: &TextService,
+    ) -> std::result::Result<f64, PlanError> {
+        let source = &self.source;
+        let request = TextRequestContext::new(&source.theme, text);
+        let inner = request.root_inner_width(width)?;
+        let wrapped = self.wrap(inner, text)?;
+        let y = wrapped.rows(source, None)?;
+        let prose = RootTitleBlockPlan::content_reserves(
+            &request,
+            source.prose(),
+            inner,
+            source.alignments,
+            &source.scope,
+        )?;
+        Ok(request.root_outer_height(&prose.height_with_body(y[source.rows.len()])?)?)
+    }
+
+    pub(crate) fn measure(
+        &self,
+        outer: PixelRect,
+        text: &TextService,
+        round: &mut FeedbackRound,
+    ) -> std::result::Result<TablePlan, PlanError> {
+        let source = &self.source;
+        let request = TextRequestContext::new(&source.theme, text);
+        let inner = request.root_inner_width(outer.width())?;
+        self.titles.check_width(inner, &source.scope)?;
+        let wrapped = self.wrap(inner, text)?;
+        let natural = wrapped.rows(source, None)?;
+        let frame = RootFramePlan::measure_in(
+            outer,
+            &request,
+            source.prose(),
+            source.alignments,
+            (self.minimum.0, natural[source.rows.len()]),
+            &source.scope,
+        )?
+        .into_shared();
+        let body = frame.panel_box;
+        let y = wrapped.rows(source, Some(nearest_spatial_quanta(body.height())?))?;
+        frame.root_text.observe(round)?;
+        round.observe_box(body)?;
+        let mut labels = Vec::new();
+        fit::reserve(&mut labels, source.entries.len(), "table selection")?;
+        for (cell, plan) in source.entries.iter().zip(wrapped.plans) {
+            let Some(plan) = plan else { continue };
+            let rect = PixelRect::new(
+                body.x0 + wrapped.x[cell.column],
+                body.x0 + wrapped.x[cell.column + cell.span[1]],
+                body.y1 - y[cell.row + cell.span[0]],
+                body.y1 - y[cell.row],
+            );
+            let region = cell.padding.inset(rect)?;
+            let (placement, _) = placement::place_block(&plan, region, cell.alignment, None)?;
+            let plan = placement::contain(plan, placement, region, &cell.scope)?;
+            round.observe_box(region)?;
+            round.observe_text(&plan)?;
+            labels.push(PlacedText { plan, placement });
+        }
+        Ok(TablePlan { frame, labels })
+    }
+}
+
+struct Wrapped {
+    x: Vec<f64>,
+    plans: Vec<Option<ResolvedTextPlan>>,
+    heights: Vec<i64>,
+}
+
+impl Wrapped {
+    fn rows(
+        &self,
+        source: &TableSource,
+        height: Option<i64>,
+    ) -> std::result::Result<Vec<f64>, PlanError> {
+        let children = crate::data::source::collect_source(
+            source
+                .entries
+                .iter()
+                .zip(&self.heights)
+                .map(|(cell, &height)| Ok(cell.vertical(height))),
+        )?;
+        edges(&source.rows, &children, height, &source.scope)
+    }
+}
+
+pub(crate) struct TablePlan {
+    pub(crate) frame: Arc<RootFramePlan>,
+    labels: Vec<PlacedText>,
+}
+
+impl TablePlan {
+    pub(crate) fn paint(&self, backend: &mut dyn Backend, owner: &PanelPath) -> Result<()> {
+        with_paint(backend, owner, PaintRole::Body, None, |backend| {
+            for label in &self.labels {
+                backend.draw_planned_text(label.placement, &label.plan)?;
+            }
+            Ok(())
+        })?;
+        with_paint(backend, owner, PaintRole::RootProse, None, |backend| {
+            self.frame.root_text.draw_retained(backend)
+        })
+    }
+
+    pub(super) fn geometry(
+        &self,
+        geometry: &mut crate::render::geometry::GeometrySnapshot,
+    ) -> Result<()> {
+        self.frame.root_text.geometry(geometry)?;
+        for label in &self.labels {
+            geometry.text(label.placement, &label.plan, None)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        elements::ElementQuery,
+        layout::{Insets, Length, TrackSize},
+        output::{Format, PngSizing},
+        plots::Cell,
+        Canvas, Plot, Result,
+    };
+
+    #[test]
+    fn spanned_header_and_wrapped_body_publish_exact_cells_without_scientific_layers() -> Result<()>
+    {
+        let table = Plot::table([
+            [
+                Cell::new(9_007_199_254_740_992_u64),
+                Cell::new(9_007_199_254_740_993_u64),
+            ],
+            [Cell::new("one\ntwo"), Cell::new(f64::NAN)],
+        ])?
+        .row_headers(["n", "detail"])?
+        .set_column_header(
+            0,
+            Cell::new("Repeated observations")
+                .span(1, 2)?
+                .padding(Insets::zero().left(Length::px(3.)?).right(Length::px(7.)?)),
+        )?;
+        assert!(table.elements(ElementQuery::root())?.is_empty());
+        table.preflight()?;
+        assert!(table
+            .clone()
+            .row_track(1, TrackSize::fixed(1.)?)?
+            .preflight()
+            .is_err());
+        let output = Canvas::grid(1, 1)?.panel(0, 0, &table)?.render()?;
+        let svg = output.encode(Format::svg().preserve_text(true))?;
+        let xml = std::str::from_utf8(&svg).unwrap();
+        for label in [
+            "Repeated",
+            "detail",
+            "9007199254740992",
+            "9007199254740993",
+            "NaN",
+            "one",
+            "two",
+        ] {
+            assert!(xml.contains(label), "missing {label} in {xml}");
+        }
+        assert!(output
+            .encode(Format::png().sizing(PngSizing::Source))?
+            .starts_with(b"\x89PNG"));
+        Ok(())
+    }
+}

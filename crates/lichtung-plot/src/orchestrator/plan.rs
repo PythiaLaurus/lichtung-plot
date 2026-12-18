@@ -31,6 +31,7 @@ impl MeasuredOwnedPlan {
 }
 
 pub(crate) enum MeasuredRootContent {
+    Table(crate::canvas::table::TablePlan),
     Single {
         plot: std::sync::Arc<crate::decorations::plan::MeasuredPlotPlan>,
         legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,

@@ -662,6 +662,9 @@ fn capture_panel_payload(
     panel_path: &str,
 ) -> Result<()> {
     match payload {
+        placement::Payload::Table(_) => {
+            return Err(invalid(format!("{panel_path}: unsupported Table recipe")))
+        }
         placement::Payload::Axis(_) => return Err(unsupported_axis(panel_path)),
         placement::Payload::Vacant => {
             panel.insert("vacant", true.into());

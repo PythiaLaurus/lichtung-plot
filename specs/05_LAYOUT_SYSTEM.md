@@ -5623,6 +5623,31 @@ explicit unsupported error for any `Plot` carrying attached `GridLines`
 components and any `Canvas` containing independent, borrowed, or tick-band
 axes or Plot-attached `GridLines`.
 
+### Native table grids
+
+Rust `Plot::table(rows)?` takes rectangular rows of scalars or `plots::Cell`.
+`Plot::table_empty(rows, columns)?` declares a positive sparse shape. `cell`
+reads a body anchor. `set_cell` can insert into a hole, and `set_cell_value`
+requires an existing anchor. Row and column headers occupy distinct bands;
+a spanning header changes neither the body shape nor its addresses.
+
+Standalone and Canvas tables use the same font census and two Grid passes.
+Headers use `composition_header`, body cells use `body`. Text starts at the
+physical start edge and numeric body values at the end edge unless explicitly
+aligned. The default padding is the Theme's cell value padding in the local
+font metric; `Cell::padding` supplies four independent em or px lengths.
+An explicit display overrides presentation only. Missing cells are blank
+by default, NaN remains visible, and integer text retains all digits.
+
+Column requirements include the actual hard and preferred text widths and
+padding across each anchor's span. Wrap at the allocated inner width, then
+allocate rows from the occupied heights and vertical padding. There are no
+inter-track gaps. Natural, fixed, bounded and weighted tracks use the shared
+Grid allocator. Insufficient space produces a fit failure. The table panel
+owns its body paint and prose; the report includes no synthetic plot area
+or per-cell data dump. Canvas supplies the outer allocation and inherited
+theme; an explicit table theme still owns its text.
+
 ### Fixed grid content
 
 `ImageAsset` owns one local PNG or SVG and its sealed drawing resources.

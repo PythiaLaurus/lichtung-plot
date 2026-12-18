@@ -348,6 +348,34 @@ fn fixed_spec(base: TrackSpec, size: i64) -> TrackSpec {
     }
 }
 
+/// Tables use the same declaration lowering and Grid allocator as Canvas.
+/// Undeclared tracks are content-sized, including the optional header band.
+pub(super) fn table_tracks(
+    declarations: &super::TrackDeclarations,
+    count: usize,
+    header: bool,
+) -> Result<Vec<TrackSpec>, Error> {
+    let mut tracks = base_track_specs(declarations, count, "table", ResolvedAspects::None)?;
+    let natural = TrackSpec {
+        min: 1,
+        preferred: 1,
+        max: None,
+        flexible: false,
+        sizing: TrackSizing::Natural,
+        weight: 0.0,
+    };
+    for track in &mut tracks {
+        if track.sizing == TrackSizing::Legacy {
+            *track = natural;
+        }
+    }
+    if header {
+        fit::reserve(&mut tracks, 1, "table header")?;
+        tracks.insert(0, natural);
+    }
+    Ok(tracks)
+}
+
 fn base_track_specs(
     declarations: &super::TrackDeclarations,
     count: usize,
@@ -918,6 +946,9 @@ fn measured_height_floor(
     width: f64,
     request: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<f64, Error> {
+    if let Some(super::PanelIntrinsics::Table(table)) = root.canvas_panels()[index].as_ref() {
+        return table.height(width, request.text);
+    }
     if let Some(text) = root.canvas().placements.text(index) {
         return super::text_panel::hard_height(text.as_ref(), width, request);
     }
@@ -981,6 +1012,9 @@ fn owner_hard_minimum(
                 round,
             )?,
         ));
+    }
+    if let Some(super::PanelIntrinsics::Table(table)) = root.canvas_panels()[index].as_ref() {
+        return Ok(Some(table.minimum));
     }
     if let Some(super::PanelIntrinsics::Text(text)) = root.canvas_panels()[index].as_ref() {
         return Ok(Some(text.minimum));
@@ -1183,6 +1217,10 @@ fn prepare_free_requirements(
                     hard.0
                 },
             )
+        } else if let Some(super::PanelIntrinsics::Table(text)) =
+            root.canvas_panels()[index].as_ref()
+        {
+            (text.minimum, text.preferred_width)
         } else if let Some(super::PanelIntrinsics::Text(text)) =
             root.canvas_panels()[index].as_ref()
         {
@@ -1452,6 +1490,14 @@ fn free_y_requirements<'a>(
                 .axis(index)
                 .expect("prepared axis")
                 .preferred_height(*intrinsic, &prepared.containers[pos], content.round)?
+        } else if let Some(super::PanelIntrinsics::Table(table)) =
+            root.canvas_panels()[index].as_ref()
+        {
+            if rect.is_fraction() {
+                table.height(width, request.text)?
+            } else {
+                0.
+            }
         } else if let Some(text) = placements.text(index) {
             if rect.is_fraction() {
                 super::text_panel::natural_height(text.as_ref(), width, request)?
@@ -2877,6 +2923,10 @@ fn measure_grid(
                     hard.0
                 },
             ))
+        } else if let Some(super::PanelIntrinsics::Table(text)) =
+            root.canvas_panels()[index].as_ref()
+        {
+            Some((text.minimum, text.preferred_width))
         } else if let Some(super::PanelIntrinsics::Text(text)) =
             root.canvas_panels()[index].as_ref()
         {
@@ -3730,6 +3780,10 @@ fn measure_grid(
                     content.measurements,
                     parity,
                 )?
+            } else if let Some(super::PanelIntrinsics::Table(table)) =
+                root.canvas_panels()[index].as_ref()
+            {
+                table.height(width, theme.text)?
             } else if let Some(text) = placements.text(index) {
                 super::text_panel::natural_height(text.as_ref(), width, theme)?
             } else if let Some(super::PanelIntrinsics::Element(element)) =

@@ -447,6 +447,7 @@ fn capture_winning_panel_projections(
         Ok(())
     };
     match &plan.content {
+        MeasuredRootContent::Table(_) => {}
         MeasuredRootContent::Single { plot, .. } => emit_plot(0, plot)?,
         MeasuredRootContent::Facets(facets) => {
             for plot in facets.plots() {
@@ -588,6 +589,9 @@ pub(super) fn measure_plot_root(
 ) -> Result<MeasuredOwnedPlan, Error> {
     let request = root.request();
     let route = crate::layout::interior::InteriorRoute::classify(source.kind());
+    if let PreparedComposition::Table(table) = &root.composition {
+        return super::table::measure(root, table, assigned, round);
+    }
     let size = if let Some(size) = assigned.exact_size() {
         size
     } else {
@@ -604,7 +608,9 @@ pub(super) fn measure_plot_root(
                 assigned,
                 round,
             )?,
-            PreparedComposition::Canvas(_) => unreachable!("Plot composition"),
+            PreparedComposition::Canvas(_) | PreparedComposition::Table(_) => {
+                unreachable!("scientific Plot composition")
+            }
         }
     };
     let (width, _) = size.layout_dimensions()?;
@@ -642,7 +648,9 @@ pub(super) fn measure_plot_root(
             )?;
             measure_single_plot(root, registered, measurement, &request, frame, round)
         }
-        PreparedComposition::Canvas(_) => unreachable!("Plot composition"),
+        PreparedComposition::Canvas(_) | PreparedComposition::Table(_) => {
+            unreachable!("scientific Plot composition")
+        }
     }
 }
 
@@ -658,6 +666,9 @@ pub(super) fn prepare_plot_root_with_theme<'src>(
     theme: ResolvedTheme,
     prepared_stage: &mut crate::layout::kernel::PreparedStage<'_>,
 ) -> Result<Root<'src>, Error> {
+    if source.kind() == PlotKind::Table {
+        return super::table::prepare(source, theme, prepared_stage);
+    }
     let claims = crate::canvas::guide_panel::Claims::standalone(source)?;
     let text = TextService::default();
     source.validate_configuration(source.kind())?;
@@ -770,7 +781,9 @@ pub(super) fn complete_plot_root<'src>(
                 Error::Render("Plot component rail declarations were not prepared".into())
             })?)
         }
-        PreparedComposition::Facets(_) | PreparedComposition::Canvas(_) => None,
+        PreparedComposition::Table(_)
+        | PreparedComposition::Facets(_)
+        | PreparedComposition::Canvas(_) => None,
     };
     let mut requirements = crate::layout::foundational_plot_requirements(
         Some(&plots[..parent_count]),
@@ -1176,6 +1189,7 @@ fn render_plot_scene(
         layout.root_paint,
     )?;
     match &layout.content {
+        MeasuredRootContent::Table(table) => table.paint(backend, &PanelPath::root()),
         MeasuredRootContent::Single { plot, legend } => {
             render_single_plot_owned(
                 source,

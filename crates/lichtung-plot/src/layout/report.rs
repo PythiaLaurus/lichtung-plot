@@ -869,7 +869,9 @@ pub(crate) fn append_inset_report_children(
                     .extend(inset.frame.root_text.report_nodes(owner, height)?);
                 node
             }
-            MeasuredRootContent::Canvas(_) => unreachable!("Plot inset"),
+            MeasuredRootContent::Table(_) | MeasuredRootContent::Canvas(_) => {
+                unreachable!("Plot inset")
+            }
         };
         crate::operation::check()?;
         built.try_reserve(1).map_err(|error| {
@@ -1309,6 +1311,14 @@ impl LayoutReport {
         let mut named_free_panels = Vec::new();
         let mut canvas_levels = Vec::new();
         match (&plan.content, root.source) {
+            (MeasuredRootContent::Table(_), RootSource::Plot(_)) => {
+                node.children.push(LayoutNode::new(
+                    PanelPath::root(),
+                    LayoutRole::Panel,
+                    Rect::from_panel(plan.frame.panel_box, height)?,
+                    Some(RectRef::panel(PanelPath::root())),
+                ));
+            }
             (MeasuredRootContent::Single { plot, legend }, RootSource::Plot(source)) => {
                 let mut panel = LayoutNode::from_plot(
                     plot,

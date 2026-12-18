@@ -253,7 +253,9 @@ impl MeasuredInsetPlan {
         match &self.content {
             MeasuredRootContent::Single { plot, .. } => plot,
             MeasuredRootContent::Facets(grid) => grid.plot_at(index),
-            MeasuredRootContent::Canvas(_) => unreachable!("Plot inset"),
+            MeasuredRootContent::Table(_) | MeasuredRootContent::Canvas(_) => {
+                unreachable!("Plot inset")
+            }
         }
     }
 
@@ -1056,7 +1058,9 @@ impl MeasuredInsetPlan {
                 }
                 Ok(())
             }
-            MeasuredRootContent::Canvas(_) => unreachable!("Plot inset"),
+            MeasuredRootContent::Table(_) | MeasuredRootContent::Canvas(_) => {
+                unreachable!("Plot inset")
+            }
         }
     }
 }
@@ -1514,6 +1518,7 @@ pub(crate) fn measure_plan_insets(
                 measure_parent(plot)?;
             }
         }
+        crate::orchestrator::plan::MeasuredRootContent::Table(_) => {}
         crate::orchestrator::plan::MeasuredRootContent::Canvas(canvas) => {
             canvas.visit_plots(&mut |_level, plot| measure_parent(plot))?;
         }

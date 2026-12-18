@@ -599,6 +599,11 @@ impl Canvas {
                 .payload(index)
                 .expect("actual populated owner")
             {
+                Payload::Table(_) => {
+                    return Err(invalid(format!(
+                        "panels[{ordinal}]: unsupported Table style recipe"
+                    )))
+                }
                 Payload::Plot(plot) if plot.panel_root.is_some() => {
                     return Err(invalid(format!("panels[{ordinal}]: direct Canvas declarations cannot be exported in a portable style recipe")));
                 }

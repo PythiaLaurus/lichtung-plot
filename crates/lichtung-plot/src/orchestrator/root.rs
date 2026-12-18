@@ -67,6 +67,7 @@ pub(crate) struct Root<'src> {
     reason = "Canvas topology holds root-once range/tick sharing tables without heap indirection on match sites"
 )]
 pub(crate) enum PreparedComposition {
+    Table(Box<crate::canvas::table::TableLayout>),
     Single { plot_id: PlotOccurrenceId },
     Facets(PreparedFacetTopology),
     Canvas(PreparedCanvasTopology),
@@ -380,6 +381,7 @@ pub(crate) enum CanvasAnchor {
     /// A declared Canvas legend route with no effective source on this preparation.
     DormantLegend,
     Text,
+    Table(std::sync::Arc<crate::canvas::table::TableSource>),
     Guide(Box<crate::canvas::guide_panel::GuidePanel>),
     Element,
     Fixed,

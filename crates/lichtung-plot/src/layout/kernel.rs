@@ -279,6 +279,8 @@ pub enum AddressRole {
     ComponentChild,
     /// One outside component rail attached to a Plot.
     ComponentRail,
+    /// A real native table anchor in row-major order, including headers.
+    TableCell,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

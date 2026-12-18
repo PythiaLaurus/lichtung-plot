@@ -13,6 +13,7 @@ pub(crate) mod coordinates_extras;
 pub(crate) mod elements_draw;
 pub(crate) mod facets;
 pub(crate) mod insets;
+mod table;
 pub(crate) use facets::{prepare_discrete_guide, prepare_facet_scopes};
 pub(crate) mod layers;
 mod lifecycle;

@@ -87,6 +87,7 @@ mod sizing;
 mod strip;
 pub(crate) mod style;
 pub(crate) use sizing::HeightMeasurements;
+pub(crate) mod table;
 mod text_clear;
 pub(crate) mod text_panel;
 mod tracks;
@@ -124,6 +125,7 @@ pub(crate) struct OwnedCanvasPlan {
     plots: Vec<OwnedCanvasPlot>,
     facets: Vec<row_facets::MountedPlan>,
     crossings: Vec<crate::orchestrator::facets::MeasuredCell>,
+    tables: Vec<(usize, table::TablePlan)>,
     text_panels: Vec<TextPanelPlan>,
     guide_panels: Vec<guide_panel::GuidePanelPlan>,
     element_panels: Vec<element_panel::ElementPanelPlan>,
@@ -786,6 +788,7 @@ impl OwnedCanvasPlan {
 
 #[derive(Clone)]
 pub(crate) enum PanelIntrinsics {
+    Table(Arc<table::TableLayout>),
     Text(text_panel::TextPanelIntrinsics),
     Axis(axis::AxisIntrinsics),
     Element(element_panel::ElementPanelIntrinsics),
@@ -1175,6 +1178,7 @@ fn plot_at<'v, 'src>(
         | CanvasAnchor::DormantLegend
         | CanvasAnchor::Guide(_)
         | CanvasAnchor::Text
+        | CanvasAnchor::Table(_)
         | CanvasAnchor::Element
         | CanvasAnchor::Fixed => None,
     }
@@ -1294,9 +1298,14 @@ fn resolve_appearances(
         None => Theme::publication().resolve(),
     }?;
     root.text_layouts.guide.clone_from(guide_layouts);
-    let plots = placements
-        .plots()
-        .map(|plot| {
+    let plots = (0..placements.len())
+        .map(|index| {
+            let plot = match placements.payload(index) {
+                Some(placement::Payload::Table(plot) | placement::Payload::Plot(plot)) => {
+                    Some(plot)
+                }
+                _ => None,
+            };
             plot.map(|plot| {
                 let mut theme = match plot.theme_spec() {
                     None => root.clone(),
@@ -5693,6 +5702,16 @@ impl Canvas {
                             ))
                         }
                     }
+                    Some(placement::Payload::Table(plot)) => {
+                        Some(CanvasAnchor::Table(table::TableSource::prepare(
+                            plot,
+                            appearance.expect("table theme"),
+                            &self
+                                .placements
+                                .owner_container_address_prefixed(prefix_address, index)?,
+                            Some([self.panel_title_alignment, self.panel_subtitle_alignment]),
+                        )?))
+                    }
                     Some(placement::Payload::Text(_)) => Some(CanvasAnchor::Text),
                     Some(placement::Payload::Legend(_) | placement::Payload::Symbol(_)) => {
                         // Authored guide panels materialize after all levels pass
@@ -6989,6 +7008,10 @@ impl Canvas {
                     }
                 };
                 Some(PanelIntrinsics::Axis(intrinsic))
+            } else if let Some(CanvasAnchor::Table(source)) = &slots[index] {
+                Some(PanelIntrinsics::Table(Arc::new(
+                    table::TableLayout::prepare(source, request.text)?,
+                )))
             } else if let Some(panel) = self.placements.text(index) {
                 Some(PanelIntrinsics::Text(
                     text_panel::TextPanelIntrinsics::prepare(panel.as_ref(), request)?,
@@ -7170,6 +7193,8 @@ impl Canvas {
                         )?;
                     }
                 }
+            } else if let Some(CanvasAnchor::Table(table)) = &slots[index] {
+                table.census(requirements, prepared_stage)?;
             } else if let Some(CanvasAnchor::Guide(guide)) = &slots[index] {
                 guide.slot.descriptor.append_requirements(
                     requirements,
@@ -7639,7 +7664,9 @@ impl Canvas {
                 MeasuredRootContent::Facets(grid) => {
                     grid.finish_borrowed(scope.root, supplier, round, false)?;
                 }
-                MeasuredRootContent::Canvas(_) => unreachable!("Plot inset"),
+                MeasuredRootContent::Table(_) | MeasuredRootContent::Canvas(_) => {
+                    unreachable!("Plot inset")
+                }
             }
         }
         Ok(())
@@ -9082,6 +9109,18 @@ impl Canvas {
             }
         }
 
+        let mut tables = Vec::new();
+        for (index, panel) in root.canvas_panels().iter().enumerate() {
+            let Some(PanelIntrinsics::Table(table)) = panel else {
+                continue;
+            };
+            let cell = cells[index].expect("table allocation");
+            fit::reserve_growth(&mut tables, 1, "Canvas tables")?;
+            match fit::outcome(table.measure(cell, request.text, round))? {
+                FitOutcome::Measured(plan) => tables.push((index, plan)),
+                FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
+            }
+        }
         let mut text_panels = Vec::new();
         crate::render::backend::reserve_text_records(
             &mut text_panels,
@@ -9328,6 +9367,7 @@ impl Canvas {
             plots: panels,
             facets,
             crossings,
+            tables,
             text_panels,
             guide_panels,
             element_panels,
@@ -9358,6 +9398,9 @@ impl Canvas {
         round: &mut crate::layout::kernel::FeedbackRound,
     ) -> Result<(), Error> {
         let mut geometry = crate::render::geometry::GeometrySnapshot::new();
+        for (_, table) in &content.tables {
+            table.geometry(&mut geometry)?;
+        }
         for panel in &content.text_panels {
             for (block, placement) in panel.title.iter().chain([&panel.body]) {
                 geometry.text(*placement, block.plan(), None)?;
@@ -9590,6 +9633,13 @@ impl Canvas {
                     })?;
                 }
             }
+            for (index, table) in content
+                .tables
+                .iter()
+                .take_while(|(index, _)| *index < grid_len)
+            {
+                table.paint(backend, &scope.owner_path(*index))?;
+            }
             for panel in content
                 .text_panels
                 .iter()
@@ -9698,6 +9748,11 @@ impl Canvas {
                 .axes
                 .iter()
                 .filter(|panel| panel.anchor >= grid_len)
+                .peekable();
+            let mut free_tables = content
+                .tables
+                .iter()
+                .skip_while(|(index, _)| *index < grid_len)
                 .peekable();
             let mut free_texts = content
                 .text_panels
@@ -9809,6 +9864,9 @@ impl Canvas {
                             plan.draw_panel(backend, &owner, picking)
                         })?;
                     }
+                } else if let Some((_, panel)) = free_tables.next_if(|(anchor, _)| *anchor == index)
+                {
+                    panel.paint(&mut clipped, &owner)?;
                 } else if let Some(panel) = free_texts.next_if(|panel| panel.anchor == index) {
                     with_paint(
                         &mut clipped,
@@ -10899,7 +10957,9 @@ fn capture_plot_insets(
             MeasuredRootContent::Facets(grid) => {
                 capture_grid_legends(grid.inset_topology(root)?, grid, panels)?;
             }
-            MeasuredRootContent::Canvas(_) => unreachable!("Plot inset"),
+            MeasuredRootContent::Table(_) | MeasuredRootContent::Canvas(_) => {
+                unreachable!("Plot inset")
+            }
         }
         if !node.children.is_empty() {
             crate::layout::fit::reserve_growth(

@@ -16,7 +16,7 @@ pub enum PaintRole {
     PanelSurface,
     /// Actual grid stroke batch.
     Grid,
-    /// One closed scientific body containing combined dependent parts.
+    /// One closed plot body containing combined dependent parts.
     Body,
     /// Scientific primary layer.
     Primary,

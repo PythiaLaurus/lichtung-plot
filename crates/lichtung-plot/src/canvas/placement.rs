@@ -25,6 +25,7 @@ pub(super) struct Footprint {
 #[derive(Clone)]
 pub(super) enum Payload {
     Plot(PlotDescription),
+    Table(PlotDescription),
     Axis(Box<crate::coordinates::AxisSource>),
     Text(PanelProse),
     Legend(crate::guides::Legend),
@@ -69,15 +70,25 @@ impl TryFrom<&crate::coordinates::Ticks> for PanelContent {
     }
 }
 
+impl PanelContent {
+    fn plot(plot: PlotDescription) -> Self {
+        Self(if plot.kind() == crate::plots::PlotKind::Table {
+            Payload::Table(plot)
+        } else {
+            Payload::Plot(plot)
+        })
+    }
+}
+
 impl<K: ExactFamily> From<Plot<K>> for PanelContent {
     fn from(plot: Plot<K>) -> Self {
-        Self(Payload::Plot(plot.into_description()))
+        Self::plot(plot.into_description())
     }
 }
 
 impl<K: ExactFamily> From<&Plot<K>> for PanelContent {
     fn from(plot: &Plot<K>) -> Self {
-        Self(Payload::Plot(plot.description().clone()))
+        Self::plot(plot.description().clone())
     }
 }
 
