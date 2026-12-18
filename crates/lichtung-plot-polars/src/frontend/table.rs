@@ -4,9 +4,10 @@ use crate::capture::Capture;
 use crate::error::BindingResult;
 use crate::{
     binding::ColumnsInput,
+    coordinates::{AxisRef, AxisValue},
     data::{Date, Duration, ExactInteger, LocalTimestamp, RawKey, SourceRows, Timestamp},
     kind,
-    layout::TrackSize,
+    layout::{PanelPath, TrackSize},
     plots::{Cell, CellValue, TableColumn, TableField},
     AdapterError, NumericFormat, Plot,
 };
@@ -310,6 +311,34 @@ impl<'source> PlotAdapter<'source, kind::Table> {
         let plot = Plot::table_columns(table_columns)?;
         let reference = capture.reference();
         Ok(Self::bound(plot, Some(source), Some(rows), reference))
+    }
+
+    /// Anchor body columns to one primary horizontal scientific axis in the
+    /// enclosing Canvas grid, preserving lookup and source metadata.
+    pub fn align_columns(
+        mut self,
+        panel: impl Into<PanelPath>,
+        axis: AxisRef,
+        positions: impl IntoIterator<Item = impl Into<AxisValue>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.align_columns(panel, axis, positions)?;
+        Ok(self)
+    }
+
+    /// Authored panel, axis and column positions before projection.
+    pub fn get_column_alignment(&self) -> Option<(&PanelPath, &AxisRef, &[AxisValue])> {
+        self.plot.get_column_alignment()
+    }
+
+    /// Declare the literal unit of numeric column alignment positions.
+    pub fn column_position_unit(mut self, unit: impl Into<String>) -> crate::Result<Self> {
+        self.plot = self.plot.column_position_unit(unit)?;
+        Ok(self)
+    }
+
+    /// Literal unit supplied for the column positions.
+    pub fn get_column_position_unit(&self) -> Option<&str> {
+        self.plot.get_column_position_unit()
     }
 
     /// Format the finite numeric values of one original column.

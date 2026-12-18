@@ -14,6 +14,7 @@ from ._native import (
     ElementInfo,
     ElementProperties,
     ElementRef,
+    CellHit,
     ElementSelection,
     FrameId,
     Geometry2D,
@@ -103,6 +104,14 @@ class ElementAttachment(_Enum):
     SCIENTIFIC = "scientific"
     COMPONENT = "component"
     PANEL = "panel"
+
+
+class CellRole(_Enum):
+    """Painted part of a native table cell hit."""
+
+    BODY = "body"
+    ROW_HEADER = "row_header"
+    COLUMN_HEADER = "column_header"
 
 
 class GeometryKind(_Enum):
@@ -219,6 +228,8 @@ __all__ = [
     "DomainUseValue",
     "DrawnElement",
     "DrawnSelector",
+    "CellHit",
+    "CellRole",
     "ElementAttachment",
     "ElementEditField",
     "ElementInfo",

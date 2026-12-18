@@ -277,3 +277,97 @@ def test_table_canvas_capture_retains_callback_roots() -> None:
     page.panel(0, 1, lp.table(rows=[[8]]), overwrite=True)
     gc.collect()
     assert callback_ref() is None and reached == []
+
+
+def test_table_column_alignment_preserves_exact_positions_units_and_reentry() -> None:
+    from lichtung_plot.coordinates import AxisRef
+    from lichtung_plot.data import Timestamp
+    from lichtung_plot.layout import PanelPath
+
+    t = lp.table(rows=[["a", "b", "c"]])
+    assert t.get_column_alignment() is None
+    assert t.get_column_position_unit() is None
+    with pytest.raises(TypeError):
+        t.align_columns("curve")
+    with pytest.raises(TypeError, match="axis"):
+        t.align_columns(
+            "curve", axis=[0.0, 2.0, 10.0], positions=[0.0, 2.0, 10.0]
+        )
+    assert t.align_columns("curve", axis="x", positions=[0, 2, 10]) is t
+    assert t.get_column_alignment() == (
+        PanelPath.root().panel("curve"),
+        AxisRef.x(),
+        (0.0, 2.0, 10.0),
+    )
+    assert t.column_position_unit("seconds") is t
+    assert t.get_column_position_unit() == "seconds"
+
+    stamps = (
+        Timestamp(10, 7),
+        Timestamp(11, 9),
+        Timestamp(20, 11),
+    )
+    temporal = lp.table(rows=[["a", "b", "c"]])
+    assert temporal.align_columns("curve", positions=stamps) is temporal
+    _, temporal_axis, readback = temporal.get_column_alignment()
+    assert temporal_axis == AxisRef.x()
+    assert all(type(value) is Timestamp for value in readback)
+    assert [value.unix_ns for value in readback] == [value.unix_ns for value in stamps]
+
+    class Reenter:
+        def __float__(self) -> float:
+            t.set_cell_value(0, 0, 99)
+            return 2.0
+
+    before = t.cell(0, 0).value
+    with pytest.raises(RuntimeError, match="stale edit"):
+        t.align_columns("curve", positions=[0.0, Reenter(), 10.0])
+    assert t.cell(0, 0).value == 99 and before == "a"
+    assert t.get_column_position_unit() == "seconds"
+
+
+def test_table_hit_cell_roles_identity_exact_cell_and_source() -> None:
+    from lichtung_plot.elements import CellHit, CellRole
+    from lichtung_plot.layout import PanelPath
+
+    body = lp.table(rows=[["a", 11], ["b", 22]])
+    t = (
+        body.source_rows([7, 9])
+        .column_headers(["h0", "h1"])
+        .row_headers(["r0", "r1"])
+    )
+    panel_path = PanelPath.root().panel(0, 0)
+    frame = lp.Canvas.grid(1, 1).size(300, 180).panel(0, 0, t).render_for_picking()
+    assert frame.elements == ()
+    cells: dict[tuple[CellRole, int | None, int | None], CellHit] = {}
+    for hit in frame.hit_test(0.0, 0.0, radius=1000.0):
+        cell = hit.cell
+        if cell is None:
+            continue
+        assert isinstance(cell, CellHit)
+        assert hit.element is None and hit.guide is None and hit.panel == panel_path
+        key = (cell.role, cell.row_slot, cell.column_slot)
+        assert key not in cells
+        cells[key] = cell
+    assert set(cells) == {
+        (CellRole.BODY, 0, 0),
+        (CellRole.BODY, 0, 1),
+        (CellRole.BODY, 1, 0),
+        (CellRole.BODY, 1, 1),
+        (CellRole.COLUMN_HEADER, None, 0),
+        (CellRole.COLUMN_HEADER, None, 1),
+        (CellRole.ROW_HEADER, 0, None),
+        (CellRole.ROW_HEADER, 1, None),
+    }
+    target = cells[(CellRole.BODY, 1, 1)]
+    assert target.row_id == 9 and target.column_key == 1
+    assert target.cell.value == 22
+    assert target.cell.source == t.cell(1, 1).source
+    header = cells[(CellRole.COLUMN_HEADER, None, 1)]
+    assert header.row_id is None and header.column_key == 1
+    assert header.cell.value == "h1"
+    assert header.cell.source == t.column_header(1).source
+    row_header = cells[(CellRole.ROW_HEADER, 1, None)]
+    assert row_header.row_id == 9 and row_header.column_key is None
+    assert row_header.cell.value == "r1"
+    assert row_header.cell.source == t.row_header(1).source

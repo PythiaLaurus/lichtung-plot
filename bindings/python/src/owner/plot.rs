@@ -315,6 +315,18 @@ macro_rules! prepare_all {
     };
 }
 
+macro_rules! prepare_source_rows {
+    ([$($kind:ident),+] $native:expr, $config:ident => $body:expr) => {
+        match $native {
+            $(NativePlot::$kind($config) =>
+                $body.map(|prepared| PreparedPlot::new(prepared, NativePlot::$kind))),+,
+            NativePlot::MappedMarginal(_) | NativePlot::MappedMatrix(_) => Err(
+                PyTypeError::new_err("this exact plot family does not support that input operation"),
+            ),
+        }
+    };
+}
+
 macro_rules! prepare_kinds {
     ($native:expr, [$($kind:ident),+], $config:ident => $body:expr) => {
         match $native {
@@ -330,6 +342,9 @@ macro_rules! prepare_kinds {
 macro_rules! prepare_capability {
     (All, $native:expr, $config:ident => $body:expr) => {
         ordinary_families!(prepare_all, $native, $config => $body)
+    };
+    (SourceRows, $native:expr, $config:ident => $body:expr) => {
+        all_families!(@with [Table] prepare_source_rows, $native, $config => $body)
     };
     (ColumnLabels, $native:expr, $config:ident => $body:expr) => {
         match $native {
@@ -3523,7 +3538,7 @@ owner_api! {
             return regions::rebind(slf, values, regions::Channel::SourceRows);
         }
         Self::prepare_input(slf, |native, roots| {
-            prepare_capability!(All, native, config => input::source_rows(config, roots, values))
+            prepare_capability!(SourceRows, native, config => input::source_rows(config, roots, values))
         })
     }
 
@@ -5415,6 +5430,106 @@ owner_api! {
                 .get_column_style(column)
                 .cloned()
                 .map(values::table::PyCellStyle::from_native)),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
+    }
+
+    #[pyo3(signature = (path, axis, positions))]
+    fn align_columns(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        axis: &Bound<'_, PyAny>,
+        positions: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let panel = values::data::access::panel_selector(path)?;
+            let axis = values::numeric::coords::extract_axis_ref(axis)?;
+            let entries = input::entries(positions, "table column positions")?;
+            let positions = entries
+                .iter()
+                .map(|value| values::data::capture_axis_value(value))
+                .collect::<PyResult<Vec<_>>>()?;
+            match native {
+                NativePlot::Table(mut config) => {
+                    config.native = config
+                        .native
+                        .align_columns(panel, axis, positions)
+                        .map_err(crate::native_error)?;
+                    Ok(NativePlot::Table(config))
+                }
+                _ => Err(PyTypeError::new_err(
+                    "this exact plot family does not support table operations",
+                )),
+            }
+        })
+    }
+
+    fn get_column_alignment(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let alignment = match native.as_ref() {
+            NativePlot::Table(config) => config.native.get_column_alignment(),
+            _ => {
+                return Err(PyTypeError::new_err(
+                    "this exact plot family does not support table operations",
+                ))
+            }
+        };
+        let Some((panel, axis, positions)) = alignment else {
+            return Ok(None);
+        };
+        let positions = positions
+            .iter()
+            .map(|value| values::data::axis_value_object(py, value))
+            .collect::<PyResult<Vec<_>>>()?;
+        let positions = PyTuple::new(py, positions)?;
+        let panel = Py::new(
+            py,
+            values::data::access::PyPanelPath {
+                native: panel.clone(),
+            },
+        )?;
+        let axis = Py::new(
+            py,
+            values::numeric::coords::PyAxisRef {
+                native: axis.clone(),
+            },
+        )?;
+        let result = PyTuple::new(
+            py,
+            [
+                panel.into_any(),
+                axis.into_any(),
+                positions.into_any().unbind(),
+            ],
+        )?;
+        Ok(Some(result.into_any().unbind()))
+    }
+
+    fn column_position_unit(slf: &Bound<'_, Self>, unit: &str) -> PyResult<()> {
+        let unit = unit.to_owned();
+        Self::update(slf, move |native| match native {
+            NativePlot::Table(mut config) => {
+                config.native = config
+                    .native
+                    .column_position_unit(unit)
+                    .map_err(crate::native_error)?;
+                Ok(NativePlot::Table(config))
+            }
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        })
+    }
+
+    fn get_column_position_unit(&self) -> PyResult<Option<String>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Table(config) => Ok(config
+                .native
+                .get_column_position_unit()
+                .map(str::to_owned)),
             _ => Err(PyTypeError::new_err(
                 "this exact plot family does not support table operations",
             )),

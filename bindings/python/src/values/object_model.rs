@@ -45,6 +45,7 @@ use super::{
     numeric::coords::{PyAxisRef, PyInverse2D, PySizeScale, PyWidthScale},
     placement::{parse_anchor, PyAnchor},
     policy::PySignificanceMarkStyle,
+    table::PyCellHit,
     text::{PyText, PyTextLayout},
     theme::{PyColor, PyOpaqueColor, PyTextTheme},
 };
@@ -2981,6 +2982,12 @@ impl PyHit {
     #[getter]
     fn guide(&self) -> Option<PyGuideHit> {
         self.native.guide().cloned().map(PyGuideHit)
+    }
+
+    /// Table cell from this frame, or None for an element or guide hit.
+    #[getter]
+    fn cell(&self) -> Option<PyCellHit> {
+        self.native.cell().cloned().map(PyCellHit::from_native)
     }
 
     #[getter]

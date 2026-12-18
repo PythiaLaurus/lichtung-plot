@@ -8,7 +8,7 @@ is installed; it does not supply replacement pandas declarations.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 import pandas as pd
@@ -16,10 +16,10 @@ import polars as pl
 from typing_extensions import assert_type
 
 from lichtung_plot import Canvas, Color, Element, NumericFormat, Text, Theme, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter, table
-from lichtung_plot.coordinates import CalendarUnit, SecondaryAxis, TickGeneration, TimeTicks, UnitTransform
-from lichtung_plot.elements import DrawnElement, ElementRef, SignificanceLayout
+from lichtung_plot.coordinates import AxisRef, CalendarUnit, SecondaryAxis, TickGeneration, TimeTicks, UnitTransform
+from lichtung_plot.elements import CellHit, CellRole, DrawnElement, ElementRef, Hit, SignificanceLayout
 from lichtung_plot.formatting import TimeFormat, TimeGranularity
-from lichtung_plot.layout import Insets, Length, TrackSize
+from lichtung_plot.layout import Insets, Length, PanelPath, TrackSize
 from lichtung_plot.plots import Bar, Beeswarm, Cell, CellSide, CellStyle, Heatmap, LinePath, Matrix, Table
 from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.theme import TextTheme
@@ -61,6 +61,17 @@ def table_contract() -> None:
     assert_type(t.get_column_track(0), TrackSize | None)
     assert_type(t.row_track(0, TrackSize.weight(1)), Table)
     assert_type(t.get_row_track(0), TrackSize | None)
+    assert_type(t.align_columns("curve", axis="x", positions=[0.0, 2.0]), Table)
+    assert_type(t.column_position_unit("s"), Table)
+    assert_type(t.get_column_position_unit(), str | None)
+    alignment = t.get_column_alignment()
+    if alignment is not None:
+        assert_type(alignment[0], PanelPath)
+        assert_type(alignment[1], AxisRef)
+        assert_type(
+            alignment[2],
+            tuple[float | date | datetime | Timestamp | timedelta | Duration, ...],
+        )
     fmt = NumericFormat()
     assert_type(t.table_value_format(1, fmt), Table)
     assert_type(t.numeric_format(fmt, target="table_value", owner=1), Table)
@@ -122,6 +133,15 @@ def table_style_contract() -> None:
     t.row_style(0, None)  # type: ignore[arg-type]
     t.column_style(1, "style")  # type: ignore[arg-type]
     t.table_style(style).cell(0, 0).copy_with(display=None)
+
+def cell_hit_contract(hit: Hit, cell: CellHit) -> None:
+    assert_type(hit.cell, CellHit | None)
+    assert_type(cell.role, CellRole)
+    assert_type(cell.row_slot, int | None)
+    assert_type(cell.column_slot, int | None)
+    assert_type(cell.row_id, int | None)
+    assert_type(cell.cell, Cell)
+
 
 def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[float, str]]) -> None:
     plot = scatter(x=times, y=[1., 2.])

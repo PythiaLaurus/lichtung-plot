@@ -2,6 +2,7 @@
 
 mod style;
 
+use lichtung_plot::elements::{CellHit, CellRole};
 use lichtung_plot::plots::{Cell, CellStyle, CellValue};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
@@ -326,7 +327,76 @@ impl PyCell {
     }
 }
 
+fn cell_role_name(role: CellRole) -> PyResult<&'static str> {
+    match role {
+        CellRole::Body => Ok("body"),
+        CellRole::RowHeader => Ok("row_header"),
+        CellRole::ColumnHeader => Ok("column_header"),
+        _ => Err(PyTypeError::new_err("unsupported native table cell role")),
+    }
+}
+
+/// Native table-cell hit identity, role, exact cell snapshot and original source.
+#[pyclass(
+    name = "CellHit",
+    module = "lichtung_plot.elements",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PyCellHit {
+    native: CellHit,
+}
+
+impl PyCellHit {
+    pub(crate) fn from_native(native: CellHit) -> Self {
+        Self { native }
+    }
+}
+
+#[pymethods]
+impl PyCellHit {
+    #[getter]
+    fn role(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        data::enum_member(
+            py,
+            "lichtung_plot.elements",
+            "CellRole",
+            cell_role_name(self.native.role())?,
+        )
+    }
+
+    #[getter]
+    fn row_slot(&self) -> Option<usize> {
+        self.native.row_slot()
+    }
+
+    #[getter]
+    fn column_slot(&self) -> Option<usize> {
+        self.native.column_slot()
+    }
+
+    #[getter]
+    fn row_id(&self) -> Option<usize> {
+        self.native.row_id()
+    }
+
+    #[getter]
+    fn column_key(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .column_key()
+            .map(|key| data::key_object(py, key))
+            .transpose()
+    }
+
+    #[getter]
+    fn cell(&self) -> PyCell {
+        PyCell::from_native(self.native.cell().clone())
+    }
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyCell>()?;
-    module.add_class::<PyCellStyle>()
+    module.add_class::<PyCellStyle>()?;
+    module.add_class::<PyCellHit>()
 }
