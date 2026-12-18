@@ -1797,6 +1797,47 @@ impl Placement {
         )
     }
 
+    /// Actual descendant placement declarations owned by this placement's Canvas content.
+    #[doc(hidden)]
+    pub fn content_placements(&self) -> Result<Vec<&Placement>> {
+        use crate::layout::fit::reserve_growth;
+        let mut placements = Vec::new();
+        let mut canvases = Vec::new();
+        match &self.source.0 {
+            Source::Canvas(canvas) => {
+                reserve_growth(&mut canvases, 1, "placement content canvases")?;
+                canvases.push(canvas.as_ref());
+            }
+            Source::Faceted(faceted) => {
+                reserve_growth(&mut canvases, 1, "placement content canvases")?;
+                canvases.push(&faceted.canvas);
+            }
+            _ => return Ok(placements),
+        }
+        while let Some(canvas) = canvases.pop() {
+            crate::operation::check()?;
+            let declarations = canvas.placement_declarations()?;
+            for declaration in declarations {
+                crate::operation::check()?;
+                let placement = declaration.placement;
+                reserve_growth(&mut placements, 1, "placement content declarations")?;
+                placements.push(placement);
+                match &placement.source.0 {
+                    Source::Canvas(child) => {
+                        reserve_growth(&mut canvases, 1, "placement content canvases")?;
+                        canvases.push(child.as_ref());
+                    }
+                    Source::Faceted(faceted) => {
+                        reserve_growth(&mut canvases, 1, "placement content canvases")?;
+                        canvases.push(&faceted.canvas);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(placements)
+    }
+
     /// Validate this placement's authored options without resolving a base.
     pub fn validate(&self) -> Result<()> {
         if matches!(self.target, Target::Connector) {

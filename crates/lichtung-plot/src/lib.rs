@@ -143,7 +143,10 @@ pub use builder::{InsetOptions, Plot};
 pub use canvas::PanelAtTarget;
 pub use canvas::{AlignmentBox, AlignmentEdges, AlignmentGroup, AlignmentOptions, Canvas, Faceted};
 #[doc(hidden)]
-pub use canvas::{FreePanelReplacement, IntoFreePanelReplacement};
+pub use canvas::{
+    CanvasPlacementAnchor, CanvasPlacementDeclaration, FreePanelReplacement,
+    IntoFreePanelReplacement,
+};
 pub use elements::{Element, Layer};
 pub use error::{Error, Result};
 pub use numeric::format::NumericFormat;

@@ -366,8 +366,9 @@ impl PyPlacement {
         native: Placement,
         roots: CallbackRoots,
         projection_roots: CallbackRoots,
+        supplier_projection_roots: CallbackRoots,
     ) -> Self {
-        Self::from_parts(native, roots, projection_roots, Vec::new())
+        Self::from_parts(native, roots, projection_roots, supplier_projection_roots)
     }
 
     pub(crate) fn from_parts(

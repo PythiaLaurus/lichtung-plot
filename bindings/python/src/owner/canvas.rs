@@ -561,16 +561,59 @@ fn fresh_text(intent: TextIntent) -> Text {
     text
 }
 
+pub(crate) struct RecipePlacementCapture {
+    pub(crate) anchor: lichtung_plot::CanvasPlacementAnchor,
+    pub(crate) relative: PanelPath,
+    pub(crate) supplier_roots: CallbackRoots,
+    pub(crate) projection_roots: CallbackRoots,
+}
+
 impl PyCanvasOwner {
     pub(crate) fn from_recipe(
         py: Python<'_>,
         canvas: Canvas,
         slot_roots: CallbackRoots,
         recipe_projection_roots: CallbackRoots,
+        placement_suppliers: Vec<RecipePlacementCapture>,
     ) -> PyResult<Py<PyAny>> {
+        let mut roots = PanelStore::default();
+        let entries = placement_suppliers
+            .iter()
+            .try_fold(0usize, |count, capture| {
+                let added = usize::from(!capture.projection_roots.is_empty())
+                    + usize::from(!capture.supplier_roots.is_empty());
+                count
+                    .checked_add(added)
+                    .ok_or_else(|| PyMemoryError::new_err("callback root entry count overflow"))
+            })?;
+        roots
+            .try_reserve(entries)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for capture in placement_suppliers {
+            let anchor = match capture.anchor {
+                lichtung_plot::CanvasPlacementAnchor::Grid(row, column) => {
+                    PanelAnchor::Grid(row, column)
+                }
+                lichtung_plot::CanvasPlacementAnchor::Free(path) => PanelAnchor::Free(path),
+            };
+            let mut incoming = RootCapture::plain(Vec::new(), capture.projection_roots);
+            if !capture.supplier_roots.is_empty() {
+                incoming.scoped.push((
+                    capture.relative,
+                    ElementRootSlot::PlacementSupplier,
+                    capture.supplier_roots,
+                ));
+            }
+            if !incoming.roots.is_empty()
+                || !incoming.projection_roots.is_empty()
+                || !incoming.scoped.is_empty()
+            {
+                roots.install(&anchor, &mut incoming);
+            }
+        }
         let owner = Self {
             native: Some(Arc::new(canvas)),
-            roots: PanelStore::default(),
+            roots,
             slot_roots,
             recipe_projection_roots,
             legend_content_roots: values::LegendContentRoots::default(),

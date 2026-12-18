@@ -2683,7 +2683,79 @@ impl CanvasPlacementContext<'_> {
     }
 }
 
+#[doc(hidden)]
+#[derive(Clone)]
+pub enum CanvasPlacementAnchor {
+    /// Top-level grid cell containing a nested Canvas mount.
+    Grid(usize, usize),
+    /// Top-level free panel containing a placement or nested Canvas mount.
+    Free(PanelPath),
+}
+
+#[doc(hidden)]
+pub struct CanvasPlacementDeclaration<'a> {
+    #[doc(hidden)]
+    pub placement: &'a crate::composition::Placement,
+    #[doc(hidden)]
+    pub anchor: CanvasPlacementAnchor,
+    #[doc(hidden)]
+    pub relative: PanelPath,
+}
+
 impl Canvas {
+    /// Actual placement declarations with top-level mount anchors and relative paths.
+    #[doc(hidden)]
+    pub fn placement_declarations(&self) -> crate::Result<Vec<CanvasPlacementDeclaration<'_>>> {
+        use crate::layout::fit::reserve_growth;
+        let mut placements = Vec::new();
+        let mut levels = Vec::new();
+        reserve_growth(&mut levels, 1, "canvas placement traversal")?;
+        levels.push((self, None::<CanvasPlacementAnchor>, PanelPath::root()));
+        while let Some((level, anchor, relative_prefix)) = levels.pop() {
+            crate::operation::check()?;
+            for (order, _, placement) in level.placements.free_placements() {
+                crate::operation::check()?;
+                let relative_level = level
+                    .placements
+                    .owner_path(level.placements.grid_len() + order);
+                let (anchor, relative) = match anchor.clone() {
+                    Some(anchor) => (anchor, relative_prefix.prefixed(&relative_level)),
+                    None => (
+                        CanvasPlacementAnchor::Free(relative_level),
+                        PanelPath::root(),
+                    ),
+                };
+                reserve_growth(&mut placements, 1, "canvas placement declarations")?;
+                placements.push(CanvasPlacementDeclaration {
+                    placement,
+                    anchor,
+                    relative,
+                });
+            }
+            for index in 0..level.placements.len() {
+                crate::operation::check()?;
+                let Some(placement::Payload::Canvas(child)) = level.placements.payload(index)
+                else {
+                    continue;
+                };
+                let mount = level.placements.owner_path(index);
+                let (child_anchor, child_relative) = match anchor.clone() {
+                    Some(anchor) => (anchor, relative_prefix.prefixed(&mount)),
+                    None => match mount.steps() {
+                        [crate::layout::PanelStep::Cell(row, column)] => (
+                            CanvasPlacementAnchor::Grid(*row, *column),
+                            PanelPath::root(),
+                        ),
+                        _ => (CanvasPlacementAnchor::Free(mount), PanelPath::root()),
+                    },
+                };
+                reserve_growth(&mut levels, 1, "canvas placement traversal")?;
+                levels.push((child.as_ref(), Some(child_anchor), child_relative));
+            }
+        }
+        Ok(placements)
+    }
+
     pub(crate) fn take_recursive_contents(
         self,
         pending: &mut Vec<crate::composition::release::Pending>,

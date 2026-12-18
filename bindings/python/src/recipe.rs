@@ -477,7 +477,7 @@ impl PyRecipe {
             Figure(Box<RecipeFigure>),
             Composition(lichtung_plot::composition::CompositionPlan),
         }
-        let (built, retained) = evaluate(
+        let (built, mut retained) = evaluate(
             slf,
             bindings,
             RetainMode::Plan,
@@ -495,34 +495,65 @@ impl PyRecipe {
                 }
             },
         )?;
+        let py = slf.py();
         let figure = match built {
             Rebuilt::Figure(figure) => *figure,
             Rebuilt::Composition(plan) => {
-                return Ok(Py::new(
-                    slf.py(),
-                    crate::owner::composition::PyCompositionPlan::from_recipe(
-                        plan,
-                        retained.plan_roots,
-                        retained.base_proj,
-                    ),
-                )?
-                .into_any())
+                return Ok(Py::new(py, retained.into_plan(py, plan)?)?.into_any());
             }
         };
         match figure {
-            RecipeFigure::Theme(theme) => {
-                Ok(Py::new(slf.py(), PyTheme { native: *theme })?.into_any())
+            RecipeFigure::Theme(theme) => Ok(Py::new(py, PyTheme { native: *theme })?.into_any()),
+            RecipeFigure::Canvas(canvas) => {
+                let mut placement_suppliers = Vec::new();
+                if !retained.supplier_roots.is_empty() {
+                    let declarations = canvas
+                        .placement_declarations()
+                        .map_err(crate::native_error)?;
+                    placement_suppliers
+                        .try_reserve(declarations.len())
+                        .map_err(|error| {
+                            pyo3::exceptions::PyMemoryError::new_err(error.to_string())
+                        })?;
+                    for declaration in declarations {
+                        let mut supplier_roots = Vec::new();
+                        select_own_supplier_roots(
+                            py,
+                            &retained,
+                            declaration.placement,
+                            &mut supplier_roots,
+                        )?;
+                        let mut projection_roots = Vec::new();
+                        select_content_supplier_roots(
+                            py,
+                            &retained,
+                            declaration.placement,
+                            &mut projection_roots,
+                        )?;
+                        if supplier_roots.is_empty() && projection_roots.is_empty() {
+                            continue;
+                        }
+                        placement_suppliers.push(crate::owner::RecipePlacementCapture {
+                            anchor: declaration.anchor,
+                            relative: declaration.relative,
+                            supplier_roots,
+                            projection_roots,
+                        });
+                    }
+                    retained.supplier_roots.clear();
+                }
+                crate::owner::PyCanvasOwner::from_recipe(
+                    py,
+                    canvas,
+                    retained.plan_roots,
+                    retained.base_proj,
+                    placement_suppliers,
+                )
             }
-            RecipeFigure::Canvas(canvas) => crate::owner::PyCanvasOwner::from_recipe(
-                slf.py(),
-                canvas,
-                retained.plan_roots,
-                retained.base_proj,
-            ),
             RecipeFigure::Faceted(faceted) => {
-                crate::owner::PyFacetedOwner::from_recipe(slf.py(), faceted)
+                crate::owner::PyFacetedOwner::from_recipe(py, faceted)
             }
-            figure => crate::owner::PyPlotOwner::from_recipe(slf.py(), figure),
+            figure => crate::owner::PyPlotOwner::from_recipe(py, figure),
         }
     }
 
@@ -539,11 +570,7 @@ impl PyRecipe {
             operation::options(cancel),
             |recipe, bindings, options| recipe.composition_with_operation(bindings, options),
         )?;
-        Ok(crate::owner::composition::PyCompositionPlan::from_recipe(
-            native,
-            retained.plan_roots,
-            retained.base_proj,
-        ))
+        retained.into_plan(slf.py(), native)
     }
 
     #[pyo3(signature=(bindings=None,*,cancel=None))]
@@ -559,16 +586,37 @@ impl PyRecipe {
             operation::options(cancel),
             |recipe, bindings, options| recipe.placements_with_operation(bindings, options),
         )?;
+        let py = slf.py();
+        let mut placement_roots = std::mem::take(&mut retained.placement_roots);
+        if !retained.supplier_roots.is_empty() {
+            for (index, placement) in native.iter().enumerate() {
+                let mut supplier_roots = Vec::new();
+                select_own_supplier_roots(py, &retained, placement, &mut supplier_roots)?;
+                let mut projection_roots = Vec::new();
+                select_content_supplier_roots(py, &retained, placement, &mut projection_roots)?;
+                if supplier_roots.is_empty() && projection_roots.is_empty() {
+                    continue;
+                }
+                ensure_placement_slots(&mut placement_roots, index + 1)?;
+                append_owned_roots(&mut placement_roots[index].projection, projection_roots)?;
+                append_owned_roots(&mut placement_roots[index].supplier, supplier_roots)?;
+            }
+            retained.supplier_roots.clear();
+        }
         Ok(native
             .into_iter()
             .enumerate()
             .map(|(index, placement)| {
-                let (roots, proj) = retained
-                    .placement_roots
+                let pins = placement_roots
                     .get_mut(index)
                     .map(std::mem::take)
                     .unwrap_or_default();
-                crate::owner::composition::PyPlacement::from_recipe(placement, roots, proj)
+                crate::owner::composition::PyPlacement::from_recipe(
+                    placement,
+                    pins.roots,
+                    pins.projection,
+                    pins.supplier,
+                )
             })
             .collect())
     }
@@ -754,10 +802,49 @@ enum RetainMode {
 }
 
 #[derive(Default)]
+struct PlacementRootRetention {
+    roots: callbacks::CallbackRoots,
+    projection: callbacks::CallbackRoots,
+    supplier: callbacks::CallbackRoots,
+}
+
+#[derive(Default)]
 struct RetainedRoots {
     plan_roots: callbacks::CallbackRoots,
     base_proj: callbacks::CallbackRoots,
-    placement_roots: Vec<(callbacks::CallbackRoots, callbacks::CallbackRoots)>,
+    supplier_roots: callbacks::CallbackRoots,
+    supplier_cache: callbacks::ProjectionRootCache,
+    placement_roots: Vec<PlacementRootRetention>,
+}
+
+impl RetainedRoots {
+    fn into_plan(
+        mut self,
+        py: Python<'_>,
+        plan: lichtung_plot::composition::CompositionPlan,
+    ) -> PyResult<crate::owner::composition::PyCompositionPlan> {
+        if !self.supplier_roots.is_empty() {
+            let mut selected = Vec::new();
+            for placement in plan.placement_declarations().map_err(crate::native_error)? {
+                select_own_supplier_roots(py, &self, placement, &mut selected)?;
+                select_content_supplier_roots(py, &self, placement, &mut selected)?;
+            }
+            append_owned_roots(&mut self.plan_roots, selected)?;
+        }
+        Ok(crate::owner::composition::PyCompositionPlan::from_recipe(
+            plan,
+            self.plan_roots,
+            self.base_proj,
+        ))
+    }
+
+    fn select_supplier_roots<'a>(
+        &self,
+        py: Python<'_>,
+        wanted: impl IntoIterator<Item = &'a lichtung_plot::coordinates::ProjectionTransformId>,
+    ) -> PyResult<callbacks::CallbackRoots> {
+        self.supplier_cache.retain(py, &self.supplier_roots, wanted)
+    }
 }
 
 fn is_base_projection_role(req: &BindingRequirement) -> bool {
@@ -768,12 +855,78 @@ fn is_base_projection_role(req: &BindingRequirement) -> bool {
             && (role.starts_with("base.canvas.panels[") || role.starts_with("canvas.panels[")))
 }
 
+fn is_external_supplier_role(req: &BindingRequirement) -> bool {
+    req.value_type() == lichtung_plot::recipe::BindingValueType::Frozen
+        && (req.role() == "projection_from.frozen"
+            || req.role().ends_with(".projection_from.frozen"))
+}
+
 fn placement_role_index(role: &str) -> Option<usize> {
     role.strip_prefix("placements[")?
         .split(']')
         .next()?
         .parse::<usize>()
         .ok()
+}
+
+fn extend_cloned_roots(
+    py: Python<'_>,
+    target: &mut callbacks::CallbackRoots,
+    source: &callbacks::CallbackRoots,
+) -> PyResult<()> {
+    append_owned_roots(target, callbacks::clone_roots(py, source)?)
+}
+
+fn append_owned_roots(
+    target: &mut callbacks::CallbackRoots,
+    mut incoming: callbacks::CallbackRoots,
+) -> PyResult<()> {
+    target
+        .try_reserve(incoming.len())
+        .map_err(|error| pyo3::exceptions::PyMemoryError::new_err(error.to_string()))?;
+    target.append(&mut incoming);
+    Ok(())
+}
+
+fn ensure_placement_slots(slots: &mut Vec<PlacementRootRetention>, needed: usize) -> PyResult<()> {
+    if slots.len() < needed {
+        slots
+            .try_reserve(needed - slots.len())
+            .map_err(|error| pyo3::exceptions::PyMemoryError::new_err(error.to_string()))?;
+        slots.resize_with(needed, Default::default);
+    }
+    Ok(())
+}
+
+fn select_own_supplier_roots(
+    py: Python<'_>,
+    retained: &RetainedRoots,
+    placement: &lichtung_plot::composition::Placement,
+    target: &mut callbacks::CallbackRoots,
+) -> PyResult<()> {
+    let wanted = placement
+        .external_projection_transform_ids()
+        .map_err(crate::native_error)?;
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let selected = retained.select_supplier_roots(py, wanted.iter())?;
+    append_owned_roots(target, selected)
+}
+
+fn select_content_supplier_roots(
+    py: Python<'_>,
+    retained: &RetainedRoots,
+    placement: &lichtung_plot::composition::Placement,
+    target: &mut callbacks::CallbackRoots,
+) -> PyResult<()> {
+    let content = placement
+        .content_placements()
+        .map_err(crate::native_error)?;
+    for inner in content {
+        select_own_supplier_roots(py, retained, inner, target)?;
+    }
+    Ok(())
 }
 
 /// Resolve selected named content members without invoking source protocols.
@@ -814,25 +967,31 @@ fn retain_for_requirement(
     proj: &callbacks::CallbackRoots,
     reqs: &[BindingRequirement],
 ) -> PyResult<()> {
+    if reqs.is_empty() {
+        return Ok(());
+    }
     match mode {
         RetainMode::None => {}
         RetainMode::BaseOutput => {
             if reqs.iter().any(is_base_projection_role) {
-                retained.base_proj.extend(callbacks::clone_roots(py, proj)?);
+                extend_cloned_roots(py, &mut retained.base_proj, proj)?;
             }
         }
         RetainMode::Plan => {
-            if !reqs.is_empty() {
-                retained
-                    .plan_roots
-                    .extend(callbacks::clone_roots(py, non_proj)?);
-                if reqs.iter().any(is_base_projection_role) {
-                    retained.base_proj.extend(callbacks::clone_roots(py, proj)?);
-                } else {
-                    retained
-                        .plan_roots
-                        .extend(callbacks::clone_roots(py, proj)?);
-                }
+            extend_cloned_roots(py, &mut retained.plan_roots, non_proj)?;
+            let has_base = reqs.iter().any(is_base_projection_role);
+            let has_supplier = reqs.iter().any(is_external_supplier_role);
+            let has_other = reqs
+                .iter()
+                .any(|req| !is_base_projection_role(req) && !is_external_supplier_role(req));
+            if has_base {
+                extend_cloned_roots(py, &mut retained.base_proj, proj)?;
+            }
+            if has_other {
+                extend_cloned_roots(py, &mut retained.plan_roots, proj)?;
+            }
+            if has_supplier {
+                extend_cloned_roots(py, &mut retained.supplier_roots, proj)?;
             }
         }
         RetainMode::Placements => {
@@ -852,29 +1011,37 @@ fn retain_for_requirement(
                         "callback root slot index overflows storage",
                     )
                 })?;
-                if retained.placement_roots.len() < needed {
-                    retained
-                        .placement_roots
-                        .try_reserve(needed - retained.placement_roots.len())
-                        .map_err(|error| {
-                            pyo3::exceptions::PyMemoryError::new_err(error.to_string())
-                        })?;
-                    retained
-                        .placement_roots
-                        .resize_with(needed, Default::default);
-                }
+                ensure_placement_slots(&mut retained.placement_roots, needed)?;
                 for index in indices {
-                    let slot = &mut retained.placement_roots[index];
-                    let non_proj_roots = callbacks::clone_roots(py, non_proj)?;
-                    let proj_roots = callbacks::clone_roots(py, proj)?;
-                    slot.0.try_reserve(non_proj_roots.len()).map_err(|error| {
-                        pyo3::exceptions::PyMemoryError::new_err(error.to_string())
-                    })?;
-                    slot.0.extend(non_proj_roots);
-                    slot.1.try_reserve(proj_roots.len()).map_err(|error| {
-                        pyo3::exceptions::PyMemoryError::new_err(error.to_string())
-                    })?;
-                    slot.1.extend(proj_roots);
+                    extend_cloned_roots(py, &mut retained.placement_roots[index].roots, non_proj)?;
+                }
+            }
+            let mut projection_indices = Vec::new();
+            projection_indices
+                .try_reserve(reqs.len())
+                .map_err(|error| pyo3::exceptions::PyMemoryError::new_err(error.to_string()))?;
+            if reqs.iter().any(is_external_supplier_role) {
+                extend_cloned_roots(py, &mut retained.supplier_roots, proj)?;
+            }
+            for req in reqs {
+                if is_external_supplier_role(req) || is_base_projection_role(req) {
+                    continue;
+                }
+                if let Some(index) = placement_role_index(req.role()) {
+                    projection_indices.push(index);
+                }
+            }
+            projection_indices.sort_unstable();
+            projection_indices.dedup();
+            if let Some(&last) = projection_indices.last() {
+                let needed = last.checked_add(1).ok_or_else(|| {
+                    pyo3::exceptions::PyMemoryError::new_err(
+                        "callback root slot index overflows storage",
+                    )
+                })?;
+                ensure_placement_slots(&mut retained.placement_roots, needed)?;
+                for index in projection_indices {
+                    extend_cloned_roots(py, &mut retained.placement_roots[index].projection, proj)?;
                 }
             }
         }
