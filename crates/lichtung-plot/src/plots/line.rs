@@ -1697,10 +1697,8 @@ fn project(
                 scope,
             )?;
             for label in &labels.visible {
-                let value = |column: &crate::NumericValues| {
-                    column.get(label.row()).flatten().expect("prepared point")
-                };
-                let (x, y) = (value(source.x_values()), value(source.y_values()));
+                // The prepared anchor already follows the mounted axis order.
+                let [x, y] = label.supplemental_anchor();
                 let source = label_source.get_or_insert([(x, x), (y, y)]);
                 source[0] = (source[0].0.min(x), source[0].1.max(x));
                 source[1] = (source[1].0.min(y), source[1].1.max(y));

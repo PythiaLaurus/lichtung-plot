@@ -507,8 +507,12 @@ pub(crate) struct PlacedLabel {
 }
 
 impl PlacedLabel {
-    pub(crate) fn row(&self) -> usize {
-        self.tag.row_slot.expect("observation label")
+    pub(crate) fn supplemental_anchor(&self) -> [f64; 2] {
+        self.tag
+            .data_pos
+            .as_ref()
+            .and_then(crate::coordinates::DataPosition::as_numeric)
+            .expect("supplemental label has a numeric anchor")
     }
 
     pub(crate) fn text(&self) -> &PlacedText {

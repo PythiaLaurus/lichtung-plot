@@ -24,6 +24,29 @@ fn reference(plot: &Plot<crate::kind::Line>) -> Result<ElementRef> {
 }
 
 #[test]
+fn right_label_clearance_uses_the_physical_point() -> Result<()> {
+    use crate::layout::{MarginalRegion, PanelPath};
+    use NumericValues as N;
+    let x = N::new("measurement", [101., 102., 103.]);
+    let y = N::new("statistic", [1., 2., 3.]);
+    let point = PointLayer::new(N::new("x", [103.]), N::new("y", [3.]))
+        .labels_at(["end-label"], PointLabels::default())?;
+    let plot = Plot::marginal(y.clone(), x.clone()).right(Plot::line(x, y).point_layer(point))?;
+    let child = plot.get_panel(&PanelPath::root().marginal(MarginalRegion::Right))?;
+    let frame = child.size(800, 600).render_for_picking()?;
+    let label = frame
+        .elements()
+        .iter()
+        .find(|e| e.role() == crate::elements::ElementRole::DataLabel)
+        .unwrap();
+    assert_eq!(
+        label.data_position().unwrap().as_numeric(),
+        Some([3., 103.])
+    );
+    Ok(())
+}
+
+#[test]
 fn bound_labels_use_line_positions_and_only_their_own_visible_slots() -> Result<()> {
     use crate::elements::ElementRole;
     let plot = line()
