@@ -2,12 +2,12 @@
 pub(super) mod component;
 mod edits;
 mod structure;
-pub(crate) use edits::{edit, LocalEdits, Target};
+pub(crate) use edits::{check_targets, edit, LocalEdits, Target};
 use std::{
     collections::HashMap,
     sync::{Arc, OnceLock},
 };
-pub(crate) use structure::remove;
+pub(crate) use structure::{remove, Siblings};
 
 use super::{geometry_kinds_for_role, record, stale_ref_error, unknown_key_error};
 use crate::data::InstanceId;
@@ -301,7 +301,11 @@ impl LocalNode<'_> {
             occurrence: reference
                 .is_occurrence_restricted()
                 .then(|| reference.panel().clone()),
-            geometry_kinds: geometry_kinds_for_role(reference.role()),
+            geometry_kinds: if self.element.get_connector().is_some() {
+                vec![crate::elements::GeometryKind::Path]
+            } else {
+                geometry_kinds_for_role(reference.role())
+            },
             axis: None,
             side: None,
             visible: self.element.visible.unwrap_or(true)

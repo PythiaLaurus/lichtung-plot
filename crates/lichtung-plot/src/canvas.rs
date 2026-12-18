@@ -42,6 +42,7 @@ use crate::{
 
 mod alignment;
 pub(crate) mod axis;
+mod connector;
 mod data_access;
 pub(crate) mod element_panel;
 pub(crate) mod faceted;
@@ -168,6 +169,7 @@ struct CapturedFloat {
 
 enum PlacementTask {
     Canvas(CapturedCanvasPlacement),
+    Connector(CapturedCanvasPlacement),
     Float(CapturedFloat),
 }
 
@@ -408,6 +410,22 @@ struct ScopedPlacementBase<'a, 'src> {
     panels: &'a [crate::elements::drawn::CapturedPanelProjection],
     projections: &'a crate::elements::drawn::ProjectionIndex,
     fonts: Option<&'a Arc<crate::font::canonical::FrozenFontRegistry>>,
+}
+
+impl ScopedPlacementBase<'_, '_> {
+    fn resolve_rect(
+        &self,
+        reference: &crate::layout::RectRef,
+        frames: &PlacementFrames,
+    ) -> crate::Result<crate::layout::Rect> {
+        let full = reference.prefixed(self.prefix);
+        if let Some(panel) = full.panel_path() {
+            if let Some(frame) = frames.get(&self.report.canonical_panel(panel)?) {
+                return Ok(*frame);
+            }
+        }
+        self.report.rect(&full)
+    }
 }
 
 impl crate::elements::drawn::PlacementBase for ScopedPlacementBase<'_, '_> {
@@ -1621,6 +1639,7 @@ pub struct Canvas {
     x_cuts: Vec<crate::layout::PositionComponent>,
     y_cuts: Vec<crate::layout::PositionComponent>,
     placements: Arc<placement::Placements>,
+    connectors: Arc<Vec<crate::composition::Placement>>,
     theme: Option<Arc<Theme>>,
     default_theme: Option<Arc<Theme>>,
     legend_policy: CanvasLegendPolicy,
@@ -2196,6 +2215,12 @@ fn placement_identity(
     placement: &CapturedPlacement,
 ) -> Result<(String, PanelPath), Error> {
     let placement = match &placement.task {
+        PlacementTask::Connector(item) => {
+            return Ok((
+                format!("Canvas connector {}", item.order),
+                canvas_scope_for_level(root, item.level_id)?.prefix_path(),
+            ))
+        }
         PlacementTask::Canvas(item) => item,
         PlacementTask::Float(item) => {
             return Ok((
@@ -2292,6 +2317,19 @@ fn validate_captured_placement_dependencies(
                     .map_err(|e| Error::Render(format!("placement frame index: {e}").into()))?;
                 suppliers.frames.insert(path, index);
             }
+            PlacementTask::Connector(item) if context.fonts.is_some() => {
+                let scope = canvas_scope_for_level(root, item.level_id)?;
+                let birth = scope.canvas().connectors[item.order]
+                    .component_birth()
+                    .expect("installed connector");
+                suppliers
+                    .floats
+                    .try_reserve(1)
+                    .map_err(|e| Error::Render(format!("connector index: {e}").into()))?;
+                suppliers
+                    .floats
+                    .insert((scope.prefix_path(), birth.clone()), index);
+            }
             PlacementTask::Float(item) if context.fonts.is_some() => {
                 let birth = root.plot(&item.id)?.source.floating_components_spec()[item.index]
                     .placement
@@ -2305,17 +2343,21 @@ fn validate_captured_placement_dependencies(
                     .floats
                     .insert((item.owner.clone(), birth.clone()), index);
             }
-            PlacementTask::Float(_) => {}
+            PlacementTask::Connector(_) | PlacementTask::Float(_) => {}
         }
     }
     for task in tasks {
         crate::operation::check()?;
         task.dependencies = match &task.task {
-            PlacementTask::Canvas(item) => {
+            PlacementTask::Canvas(item) | PlacementTask::Connector(item) => {
                 let scope = canvas_scope_for_level(root, item.level_id)?;
-                let placement = scope.canvas().placements.free_owners()[item.order]
-                    .placement()
-                    .expect("deferred Canvas placement");
+                let placement = if matches!(task.task, PlacementTask::Connector(_)) {
+                    &scope.canvas().connectors[item.order]
+                } else {
+                    scope.canvas().placements.free_owners()[item.order]
+                        .placement()
+                        .expect("deferred Canvas placement")
+                };
                 let prefix = scope.prefix_path();
                 suppliers
                     .dependencies(
@@ -2552,6 +2594,7 @@ impl CanvasPlacementContext<'_> {
             tasks.sort_unstable_by_key(|task| match &task.task {
                 PlacementTask::Canvas(item) => (0, item.level_id, item.order),
                 PlacementTask::Float(item) => (1, 0, item.token),
+                PlacementTask::Connector(item) => (2, item.level_id, item.order),
             });
             validate_captured_placement_dependencies(root, &mut tasks, self, report)?;
             Some(captured_placement_evaluation_order(root, &mut tasks)?)
@@ -2565,6 +2608,10 @@ impl CanvasPlacementContext<'_> {
                 PlacementTask::Float(item) => {
                     item.complete(root, self, &frames, backend)
                         .map_err(|e| item.error(e))?;
+                    continue;
+                }
+                PlacementTask::Connector(item) => {
+                    item.complete_connector(root, self, &frames, backend)?;
                     continue;
                 }
                 PlacementTask::Canvas(item) => item,
@@ -2640,6 +2687,7 @@ impl Canvas {
             x_cuts: Vec::new(),
             y_cuts: Vec::new(),
             placements: Arc::new(placements),
+            connectors: Arc::default(),
             theme: None,
             default_theme: Theme::captured_default(),
             legend_policy: CanvasLegendPolicy::PerPlot,
@@ -3580,6 +3628,15 @@ impl Canvas {
             return Err(fail(index, "Canvas legend content native reference".into()));
         }
         let mut implicit_target = false;
+        for link in self.connectors.iter() {
+            let mut dependency = None;
+            implicit_target |= link.visit_target_panel_paths(&mut |p| {
+                dependency = dependency.or_else(|| self.free_reference_target(p, &targets));
+            });
+            if let Some(index) = dependency {
+                return Err(fail(index, "Canvas connector".into()));
+            }
+        }
         let mut implicit_content = false;
         for (order, owner, placement) in self.placements.free_placements() {
             crate::operation::check()?;
@@ -3953,7 +4010,7 @@ impl Canvas {
     }
 
     pub(crate) fn has_free_placements(&self) -> bool {
-        self.placements.has_free_placements()
+        !self.connectors.is_empty() || self.placements.has_free_placements()
     }
 
     /// Fill the entire footprint of a named empty slot.
@@ -6204,16 +6261,7 @@ impl Canvas {
             projections,
             fonts: context.fonts,
         };
-        let resolve = |reference: &crate::layout::RectRef| {
-            let full = reference.prefixed(&prefix);
-            if let Some(panel) = full.panel_path() {
-                let canonical = report.canonical_panel(panel)?;
-                if let Some(frame) = frames.get(&canonical) {
-                    return Ok(*frame);
-                }
-            }
-            report.rect(&full)
-        };
+        let resolve = |reference: &crate::layout::RectRef| base.resolve_rect(reference, frames);
         let index = grid_len + order;
         let owner = scope.owner_path(index);
         let (role, frame, guide) = if let Some((panel, request)) = scope.guide_panel(index) {
@@ -9912,7 +9960,7 @@ impl Canvas {
                 }
             }
         }
-        Ok(())
+        self.defer_connectors(scope, content.content_box, placements, backend)
     }
 
     fn render_plot_content(

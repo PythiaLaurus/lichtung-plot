@@ -85,7 +85,7 @@ impl Canvas {
             .flatten()
             .flat_map(crate::builder::PlotDescription::floating_components_spec)
             .map(|float| &float.placement);
-        for placement in canvas.chain(floats) {
+        for placement in canvas.chain(floats).chain(after.connectors.iter()) {
             crate::operation::check()?;
             if placement.empty_scientific_panel() {
                 continue;
@@ -152,7 +152,9 @@ impl Canvas {
         let resolved = match self.resolve_ref_panel(reference)? {
             ResolvedPanel::Plot(plot) => plot,
             ResolvedPanel::Element(tree, _) => return tree.resolve(reference).map(|_| ()),
-            ResolvedPanel::Empty => return Err(ops::stale_ref_error(reference)),
+            ResolvedPanel::Layout(_) | ResolvedPanel::Empty => {
+                return Err(ops::stale_ref_error(reference))
+            }
         };
         let (host, _) = ops::read_host(resolved.plot, reference)?;
         if let Some(tree) = ops::local::LocalTree::component(
@@ -192,6 +194,8 @@ impl Canvas {
         while let Some((before, after, depth, changed)) = stack.pop() {
             crate::operation::check()?;
             after.validate_alignments()?;
+            // A path ending here identifies a component of this Canvas.
+            let (here, changed) = changed.split_at(changed.partition_point(|p| p.len() == depth));
             ancestors.truncate(depth);
             if after.validate_scientific_placements(depth, changed)? {
                 for ancestor in ancestors.iter_mut().rev() {
@@ -209,18 +213,19 @@ impl Canvas {
                 if reference.root_id() != &before.placements.root_id {
                     continue;
                 }
-                let Some(step) = reference.panel().steps().first() else {
-                    continue;
-                };
-                let index = match before.placements.resolve_step(step) {
-                    Ok(index) => index,
-                    Err(Error::Data(_)) => continue,
-                    Err(error) => return Err(error),
-                };
-                if changed
-                    .binary_search_by_key(&index, |path| path[depth])
-                    .is_err()
-                {
+                if let Some(step) = reference.panel().steps().first() {
+                    let index = match before.placements.resolve_step(step) {
+                        Ok(index) => index,
+                        Err(Error::Data(_)) => continue,
+                        Err(error) => return Err(error),
+                    };
+                    if changed
+                        .binary_search_by_key(&index, |path| path[depth])
+                        .is_err()
+                    {
+                        continue;
+                    }
+                } else if here.is_empty() {
                     continue;
                 }
                 // Pre-existing stale links are not a veto on unrelated edits.
@@ -240,7 +245,7 @@ impl Canvas {
                 }
             }
             for branch in changed.chunk_by(|a, b| a[depth] == b[depth]) {
-                if branch[0].len() > depth + 1 {
+                if after.placements.canvas(branch[0][depth]).is_some() {
                     if ancestors.len() == depth {
                         super::reserve_growth(&mut ancestors, 1, "Canvas frame dependencies")?;
                         ancestors.push(Some((before, after)));

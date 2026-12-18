@@ -41,13 +41,13 @@ impl LocalTree<'_> {
 
 /// The owner supplies the sibling domain and validates each address. Stable
 /// relative order and anchor semantics are identical for groups and components.
-pub(super) struct Siblings {
+pub(crate) struct Siblings {
     selected: HashSet<usize>,
     position: ops::ReorderTarget,
 }
 
 impl Siblings {
-    pub(super) fn new(
+    pub(crate) fn new(
         index: usize,
         rest: &[ElementRef],
         order: &LayerOrder,
@@ -88,7 +88,7 @@ impl Siblings {
         Ok(Self { selected, position })
     }
 
-    pub(super) fn apply<T>(self, siblings: &mut [T]) -> bool {
+    pub(crate) fn apply<T>(self, siblings: &mut [T]) -> bool {
         ops::reorder_siblings(siblings, &self.selected, self.position)
     }
 
@@ -155,7 +155,9 @@ impl Target {
                 "a local Element can only be replaced by an Element".into(),
             ));
         };
-        if !crate::orchestrator::elements_draw::element_is_standalone_local(&element)? {
+        if root.get_connector().is_some() {
+            element.validate_connector()?;
+        } else if !crate::orchestrator::elements_draw::element_is_standalone_local(&element)? {
             return Err(Error::Data(
                 "replacement requires an unhosted standalone local Element".into(),
             ));

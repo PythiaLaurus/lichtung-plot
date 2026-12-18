@@ -792,6 +792,11 @@ impl Canvas {
         self.validate_recipe_canvas(path)?;
         let layout = scope == CanvasRecipeScope::Layout;
         if !layout {
+            if !self.connectors.is_empty() {
+                return Err(invalid(format!(
+                    "{path}: Canvas connectors are not supported in recipes"
+                )));
+            }
             self.validate_recipe_text()?;
         }
         let mut fields = crate::recipe::boxes::capture(context, |context| {

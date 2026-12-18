@@ -36,8 +36,20 @@ impl ElementPanelSource {
         crate::operation::checkpoint()?;
         super::check_component_stack()?;
         let target = placement.native_target(resolve, base, origin)?;
+        let resolved;
+        let source = if let Some(link) = target.resolved_connector() {
+            resolved = ElementPanelSource {
+                layer: super::local_element_layer(link.try_snapshot()?),
+                mount: self.mount.clone(),
+                index: super::LocalIndex::default(),
+                viewport: None,
+            };
+            &resolved
+        } else {
+            self
+        };
         let theme = theme.resolve()?;
-        let mut prepared = prepare_local_element(self, &theme)?;
+        let mut prepared = prepare_local_element(source, &theme)?;
         // Owner ids go straight into the root's pick arena. Drawn entries
         // stay local until the viewport and inherited clip are both sealed.
         prepared
@@ -48,13 +60,18 @@ impl ElementPanelSource {
         let owner = mount.scope.active_panel;
         let fit = FitScope::new(address, 0);
         crate::operation::phase(OperationPhase::Layout)?;
-        let intrinsic = ElementPanelIntrinsics::prepare(self, &request, &prepared.operation)?;
+        let intrinsic = ElementPanelIntrinsics::prepare(source, &request, &prepared.operation)?;
         let (bounds, selected) = intrinsic.placement_plan(target.request(), &fit, &request)?;
-        let size = (bounds.width(), bounds.height());
+        // This self-sized cell has no track constraint. Match the ceiling
+        // used by select's fit check; the viewport keeps the precise bounds.
+        let size = (
+            super::required_length(bounds.width())?,
+            super::required_length(bounds.height())?,
+        );
         let empty = size.0 <= 0. || size.1 <= 0.;
         let plan = match ElementPanelPlan::select(
             0,
-            self,
+            source,
             &intrinsic,
             PixelRect::new(0., size.0, 0., size.1),
             size,

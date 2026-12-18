@@ -127,6 +127,22 @@ impl Element {
 }
 
 impl ConnectorSpec {
+    pub(crate) fn check_paths(
+        &self,
+        check: impl Fn(&crate::layout::PanelPath, bool) -> Result<()>,
+    ) -> Result<()> {
+        for (name, point) in [("start", &self.start), ("end", &self.end)] {
+            let mut result = Ok(());
+            point.visit_panel_paths(&mut |path| {
+                if result.is_ok() {
+                    result = check(path, point.projected_target().is_some());
+                }
+            });
+            result.map_err(|e| e.with_prefix(&format!("connector {name} {point:?}")))?;
+        }
+        Ok(())
+    }
+
     fn path(&self, a: (f64, f64), b: (f64, f64)) -> Result<Path2D> {
         const ACCURACY: f64 = 1e-9;
         let path = match self.curve {

@@ -102,6 +102,13 @@ impl Placement {
 }
 
 impl NativeTarget<'_> {
+    pub(crate) fn resolved_connector(&self) -> Option<&crate::Element> {
+        match &self.target {
+            ResolvedTarget::Connector(element) => Some(element),
+            _ => None,
+        }
+    }
+
     pub(crate) fn empty_frame(&self) -> Result<Rect> {
         match self.target {
             ResolvedTarget::Connector(_) => Rect::new(0., 0., 0., 0.),

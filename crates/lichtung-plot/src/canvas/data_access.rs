@@ -32,7 +32,29 @@ struct ResolvedPlot<'a> {
     canonical_panel: PanelPath,
 }
 
+struct LayoutOwner<'a> {
+    canvas: &'a Canvas,
+    owner: OccurrenceIdentity,
+    indices: Vec<usize>,
+}
+
+impl LayoutOwner<'_> {
+    fn trees(&self) -> impl Iterator<Item = LocalTree<'_>> {
+        self.canvas
+            .connectors
+            .iter()
+            .enumerate()
+            .map(|(order, placement)| {
+                placement
+                    .local_source()
+                    .expect("installed connector")
+                    .tree(self.owner.clone(), order)
+            })
+    }
+}
+
 enum ResolvedPanel<'a> {
+    Layout(LayoutOwner<'a>),
     Plot(ResolvedPlot<'a>),
     Element(LocalTree<'a>, Vec<usize>),
     Empty,
@@ -161,6 +183,7 @@ impl Canvas {
         match self.resolve_panel_path(panel).ok()? {
             ResolvedPanel::Plot(plot) => plot.indices.first().copied(),
             ResolvedPanel::Element(_, indices) => indices.first().copied(),
+            ResolvedPanel::Layout(layout) => layout.indices.first().copied(),
             ResolvedPanel::Empty => None,
         }
     }
@@ -175,8 +198,16 @@ impl Canvas {
         loop {
             crate::operation::check()?;
             let Some(step) = steps.get(cursor) else {
-                // The Canvas itself owns no direct Element declarations.
-                return Ok(ResolvedPanel::Empty);
+                return Ok(ResolvedPanel::Layout(LayoutOwner {
+                    canvas: current,
+                    indices,
+                    owner: OccurrenceIdentity {
+                        root: self.placements.root_id.clone(),
+                        ancestors: AncestorChain::from_slice(&ancestor_ids),
+                        placement: current.placements.root_id.clone(),
+                        declaring_panel: PanelPath::from_steps_owned(declaring_steps),
+                    },
+                }));
             };
             let idx = current.placements.resolve_step(step)?;
             reserve_growth(&mut indices, 1, "Canvas plot index path")?;
@@ -235,11 +266,44 @@ impl Canvas {
         }
     }
 
+    pub(super) fn validate_connector_targets(&self, link: &crate::Element) -> Result<()> {
+        link.validate_connector()?.check_paths(|path, projected| {
+            let resolved = self.resolve_panel_path(path)?;
+            if projected && !matches!(resolved, ResolvedPanel::Plot(p) if p.layout_panel) {
+                return Err(Error::Data(
+                    format!("no scientific panel at {path:?}").into(),
+                ));
+            }
+            Ok(())
+        })
+    }
+
     fn resolve_ref_panel(&self, reference: &ElementRef) -> Result<ResolvedPanel<'_>> {
         if reference.root_id() != &self.placements.root_id {
             return Err(stale_ref_error(reference));
         }
         match self.resolve_panel_path(reference.panel()) {
+            Ok(ResolvedPanel::Layout(layout))
+                if layout.owner.ancestors == *reference.ancestors()
+                    && layout.owner.placement == *reference.placement_id()
+                    && layout.owner.declaring_panel == *reference.declaring_panel() =>
+            {
+                let (order, source) = layout
+                    .canvas
+                    .connectors
+                    .iter()
+                    .enumerate()
+                    .find_map(|(order, placement)| {
+                        let source = placement.local_source()?;
+                        (Some(&source.root().id) == reference.component_root())
+                            .then_some((order, source))
+                    })
+                    .ok_or_else(|| stale_ref_error(reference))?;
+                Ok(ResolvedPanel::Element(
+                    source.tree(layout.owner, order),
+                    layout.indices,
+                ))
+            }
             Ok(ResolvedPanel::Plot(plot))
                 if plot.ancestors == *reference.ancestors()
                     && plot.placement == *reference.placement_id()
@@ -552,6 +616,15 @@ impl Canvas {
         match resolved {
             ResolvedPanel::Plot(plot) => self.query_resolved(&plot, &query),
             ResolvedPanel::Element(tree, _) => tree.query(&query),
+            ResolvedPanel::Layout(layout) => {
+                let mut out = Vec::new();
+                for tree in layout.trees() {
+                    let matches = tree.query(&query)?;
+                    reserve_growth(&mut out, matches.len(), "Canvas connector query")?;
+                    out.extend(matches);
+                }
+                Ok(out)
+            }
             ResolvedPanel::Empty => Ok(Vec::new()),
         }
     }
@@ -585,7 +658,9 @@ impl Canvas {
             ResolvedPanel::Element(tree, _) => {
                 return Ok(tree.resolve(reference)?.info(reference));
             }
-            ResolvedPanel::Empty => return Err(stale_ref_error(reference)),
+            ResolvedPanel::Layout(_) | ResolvedPanel::Empty => {
+                return Err(stale_ref_error(reference))
+            }
         };
         crate::elements::ops::element_info(
             resolved.plot,
@@ -604,7 +679,9 @@ impl Canvas {
             ResolvedPanel::Element(tree, _) => {
                 return Ok(tree.resolve(reference)?.properties(reference));
             }
-            ResolvedPanel::Empty => return Err(stale_ref_error(reference)),
+            ResolvedPanel::Layout(_) | ResolvedPanel::Empty => {
+                return Err(stale_ref_error(reference))
+            }
         };
         crate::elements::ops::element_properties(
             resolved.plot,
@@ -629,7 +706,9 @@ impl Canvas {
                 }
                 return Ok(ElementSnapshot::Element(node.element.try_snapshot()?));
             }
-            ResolvedPanel::Empty => return Err(stale_ref_error(reference)),
+            ResolvedPanel::Layout(_) | ResolvedPanel::Empty => {
+                return Err(stale_ref_error(reference))
+            }
         };
         crate::elements::ops::read_element(
             resolved.plot,
@@ -684,7 +763,7 @@ impl Canvas {
                     local.push(&tree, indices, &r, Some(&edit_list))?;
                     continue;
                 }
-                ResolvedPanel::Empty => return Err(stale_ref_error(&r)),
+                ResolvedPanel::Layout(_) | ResolvedPanel::Empty => return Err(stale_ref_error(&r)),
             };
             if !resolved.layout_panel
                 || r.component_root()
@@ -733,9 +812,20 @@ impl Canvas {
         let indices = match self.resolve_ref_panel(reference)? {
             ResolvedPanel::Element(tree, indices) => {
                 let target = tree.declaration(reference)?;
-                staged
-                    .local_mut_at(&indices)
-                    .replace(&target, replacement.into())?;
+                let replacement = replacement.into();
+                if tree.root.get_connector().is_some() {
+                    let canvas = staged.canvas_mut_at(&indices);
+                    if let ElementSnapshot::Element(link) = &replacement {
+                        canvas.validate_connector_targets(link)?;
+                    }
+                    canvas
+                        .connector_mut(tree.order)
+                        .replace(&target, replacement)?;
+                } else {
+                    staged
+                        .local_mut_at(&indices)
+                        .replace(&target, replacement)?;
+                }
                 indices
             }
             ResolvedPanel::Plot(resolved) => {
@@ -779,7 +869,9 @@ impl Canvas {
                 }
                 indices
             }
-            ResolvedPanel::Empty => return Err(stale_ref_error(reference)),
+            ResolvedPanel::Layout(_) | ResolvedPanel::Empty => {
+                return Err(stale_ref_error(reference))
+            }
         };
         self.validate_element_dependencies(&staged, std::iter::once(&indices))?;
         self = staged;
@@ -809,7 +901,9 @@ impl Canvas {
                         tree.declaration(anchor)?;
                         return Ok(self);
                     }
-                    ResolvedPanel::Empty => return Err(stale_ref_error(anchor)),
+                    ResolvedPanel::Layout(_) | ResolvedPanel::Empty => {
+                        return Err(stale_ref_error(anchor))
+                    }
                 };
                 crate::elements::ops::validate_move_anchor(
                     resolved.plot,
@@ -825,6 +919,32 @@ impl Canvas {
         let resolved = match self.resolve_ref_panel(first)? {
             ResolvedPanel::Plot(plot) => plot,
             ResolvedPanel::Element(tree, indices) => {
+                if tree.root.get_connector().is_some() {
+                    tree.declaration(first)?;
+                    let siblings = crate::elements::ops::local::Siblings::new(
+                        tree.order,
+                        &refs[1..],
+                        &order,
+                        |r| {
+                            if let ResolvedPanel::Element(other, parents) =
+                                self.resolve_ref_panel(r)?
+                            {
+                                if parents == indices && other.root.get_connector().is_some() {
+                                    other.declaration(r)?;
+                                    return Ok(other.order);
+                                }
+                            }
+                            Err(Error::Data(
+                                "move_elements requires connectors on the same Canvas".into(),
+                            ))
+                        },
+                    )?;
+                    siblings.apply(
+                        std::sync::Arc::make_mut(&mut self.canvas_mut_at(&indices).connectors)
+                            .as_mut_slice(),
+                    );
+                    return Ok(self);
+                }
                 let movement = tree.movement(&refs, &order)?;
                 let source = self.local_mut_at(&indices);
                 if movement.apply(&mut source.layer.elements[0]) {
@@ -832,7 +952,7 @@ impl Canvas {
                 }
                 return Ok(self);
             }
-            ResolvedPanel::Empty => return Err(stale_ref_error(first)),
+            ResolvedPanel::Layout(_) | ResolvedPanel::Empty => return Err(stale_ref_error(first)),
         };
         let indices = resolved.indices;
         let inset_slots = resolved.inset_slots;
@@ -878,7 +998,7 @@ impl Canvas {
                     local.push(&tree, indices, &r, None)?;
                     continue;
                 }
-                ResolvedPanel::Empty => return Err(stale_ref_error(&r)),
+                ResolvedPanel::Layout(_) | ResolvedPanel::Empty => return Err(stale_ref_error(&r)),
             };
             scale_plots.insert(resolved.indices.clone());
             by_panel.push((resolved.indices, resolved.inset_slots), (), r)?;

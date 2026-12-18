@@ -5794,6 +5794,16 @@ endpoint tangents. A coincident or exhausted pair fails with both targets;
 a projection failure identifies its endpoint. A frozen placement keeps
 the accepted ink, clips and insertion order, with no synthetic source rows.
 
+`Canvas::add_connector` installs the same declaration as an ordered Component
+of the declaring layout. Query that layout's path (`PanelPath::root()` for
+the outer Canvas) and `ElementRole::Connector`. The declaration owns no
+scientific slot or free-panel frame. A repeated mount prefixes both targets
+and receives its own reference identity. Resolve after layout, respecting
+frame dependencies and the declaring content clip rather than either data
+clip. Read, edit, reorder, replace or remove through ordinary element access.
+An extracted `DrawnElement` reuses the accepted ink independently of both
+scientific projections.
+
 `Placement` accepts a native Plot (including the two adapter captures), a
 Canvas, native text-panel content, a sealed image, or an existing frozen
 output. Choose one target: a CSS point (`at`), a box, or the complete

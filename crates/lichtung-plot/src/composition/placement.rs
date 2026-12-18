@@ -1642,6 +1642,18 @@ impl Placement {
         Ok(placement)
     }
 
+    pub(crate) fn install_connector(element: crate::Element) -> Result<Self> {
+        element.validate_connector()?;
+        let source = crate::canvas::element_panel::ElementPanelSource::from_component(element);
+        Ok(Self::new(
+            CompositionSource(
+                Source::Local(crate::data::source::source_arc(source)?),
+                None,
+            ),
+            Target::Connector,
+        ))
+    }
+
     pub(crate) fn install_component(self) -> Result<Self> {
         let mut placement =
             self.install_with(crate::canvas::element_panel::ElementPanelSource::floating)?;
