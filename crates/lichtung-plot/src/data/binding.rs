@@ -647,6 +647,18 @@ impl DataSourceInfo {
         self.0.selected_indices.as_deref()
     }
 
+    /// A single logical column of an unnamed two-dimensional array.
+    pub(crate) fn anonymous_column(&self) -> Option<usize> {
+        let [column] = self.selected_indices()? else {
+            return None;
+        };
+        (self.source_shape().len() == 2
+            && self.selected_shape().len() == 1
+            && self.selected_keys().is_none()
+            && matches!(self.selector(), Some(BindingSelector::Index(_))))
+        .then_some(*column)
+    }
+
     /// Original logical source shape.
     pub fn source_shape(&self) -> &[usize] {
         &self.0.source_shape

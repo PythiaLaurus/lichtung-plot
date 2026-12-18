@@ -8,6 +8,67 @@ use crate::{
     Result,
 };
 
+// A detached variable needs one field, not the parent's collection rule.
+// Prove the original column on every row before narrowing the capture evidence.
+pub(super) fn detached_column(
+    values: &crate::NumericValues,
+    slots: &[usize],
+) -> Option<DataSourceInfo> {
+    let source = values.get_source();
+    let ([rows, width], [original_rows, columns]) =
+        (source.selected_shape(), source.source_shape())
+    else {
+        return None;
+    };
+    let projection = values.vector_source();
+    if rows != original_rows || projection.panel()?.slots.as_ref() != slots {
+        return None;
+    }
+    let column = values.source_slot(0)?.checked_rem(*width)?;
+    let position = *source.selected_indices()?.get(column)?;
+    let key = match source.selected_keys() {
+        Some(keys) => Some(keys.get(column)?),
+        None => None,
+    };
+    if position >= *columns
+        || values.field_key()? != key.unwrap_or(&position.into())
+        || slots.iter().enumerate().any(|(i, &row)| {
+            let slot = projection.slot(i);
+            slot / width != row || slot % width != column
+        })
+    {
+        return None;
+    }
+    let selector = match source.selector()? {
+        BindingSelector::Keys(keys) => BindingSelector::Key(keys.get(column)?.clone()),
+        BindingSelector::Indices(indices) => BindingSelector::Index(*indices.get(column)?),
+        BindingSelector::Slice(_)
+        | BindingSelector::NumericOnly
+        | BindingSelector::All
+        | BindingSelector::Whole => match key {
+            Some(key) => BindingSelector::Key(key.clone()),
+            None => BindingSelector::Index(position.try_into().ok()?),
+        },
+        // Structured members have no selected column positions.
+        scalar @ (BindingSelector::Key(_) | BindingSelector::Index(_)) if *width == 1 => {
+            scalar.clone()
+        }
+        _ => return None,
+    };
+    let mut field = DataSourceInfo::selected(
+        source.reference().clone(),
+        selector,
+        key.map(|k| vec![k.clone()]),
+        vec![position],
+        source.source_shape().to_vec(),
+        vec![*rows],
+    );
+    if let Some(name) = source.binding_name() {
+        field = field.named(name.to_owned());
+    }
+    Some(field)
+}
+
 impl Capture {
     pub(crate) fn panel_collection(
         &mut self,

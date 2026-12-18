@@ -1380,6 +1380,17 @@ impl SourceRelation {
                     MemberAddress::Index(vec![row, column]),
                 )
             }
+        } else if let Some(column) = info
+            .anonymous_column()
+            .filter(|&column| field_key == Some(column.into()))
+        {
+            // A projected single column has row slots, but an anonymous array
+            // still addresses each original member by its full logical index.
+            (
+                SourceCoordinate::Array,
+                info.source_shape().to_vec(),
+                MemberAddress::Index(vec![slot, column]),
+            )
         } else {
             if info.generation() == Some(BindingGeneration::RowPosition)
                 || info.grid_axis() == Some(0)

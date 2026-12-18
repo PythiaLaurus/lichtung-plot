@@ -104,6 +104,49 @@ impl Snapshot {
         }
     }
 
+    // Observation slots need not be the column source slots (e.g. repeated
+    // rows, a Matrix variable, or a second gather over an unrelated column).
+    fn gathered_source(
+        &self,
+        projection: &VectorSource,
+        selection: &mut RowSelection,
+        field: &str,
+    ) -> Result<DataSourceInfo> {
+        let source = projection.info();
+        let ([len] | [len, _]) = source.selected_shape() else {
+            return Err(invalid(format!(
+                "{field}: row_slots requires a vector source"
+            )));
+        };
+        selection
+            .check_column(*len)
+            .map_err(|e| e.with_prefix(field))?;
+        let slots = &selection.rows.slots;
+        let mismatch = || {
+            invalid(format!(
+                "{field}: source projection does not match plot row_slots"
+            ))
+        };
+        if source.generation().is_some() || self.len != slots.len() {
+            return Err(mismatch());
+        }
+        match (source.selected_shape(), &self.values) {
+            ([_], _)
+                if projection.has_distinct_rows()
+                    && slots
+                        .iter()
+                        .enumerate()
+                        .all(|(i, &slot)| projection.slot(i) == slot) =>
+            {
+                Ok(source.clone())
+            }
+            ([_, _], SnapshotValues::Numeric(values)) => {
+                matrix::detached_column(values, slots).ok_or_else(mismatch)
+            }
+            _ => Err(mismatch()),
+        }
+    }
+
     fn agrees(&self, other: &Self) -> Result<Option<bool>> {
         if self.len != other.len {
             return Ok(Some(false));
@@ -481,34 +524,12 @@ impl Capture {
                 verbatim_label,
             ));
         }
+        if let Some(selection) = &mut self.gather {
+            let source = snapshot.gathered_source(projection, selection, field)?;
+            return self.reference(&source, vec![snapshot], name, role, field, verbatim_label);
+        }
         let source = projection.info();
-        let (columns, scope) = if let Some(selection) = &mut self.gather {
-            // A panel's observation slots need not be its column source slots
-            // (e.g. repeated rows, or a second gather over an unrelated column).
-            let [len] = source.selected_shape() else {
-                return Err(invalid(format!(
-                    "{field}: row_slots requires a vector source"
-                )));
-            };
-            selection
-                .check_column(*len)
-                .map_err(|e| e.with_prefix(field))?;
-            let panel = &selection.rows;
-            if source.generation().is_some()
-                || !projection.has_distinct_rows()
-                || snapshot.len != panel.slots.len()
-                || panel
-                    .slots
-                    .iter()
-                    .enumerate()
-                    .any(|(i, &slot)| projection.slot(i) != slot)
-            {
-                return Err(invalid(format!(
-                    "{field}: source projection does not match plot row_slots"
-                )));
-            }
-            (vec![snapshot], None)
-        } else if let Some(copies) = projection.row_repetition() {
+        let (columns, scope) = if let Some(copies) = projection.row_repetition() {
             let [rows] = source.member_shape() else {
                 return Err(invalid(format!(
                     "{field}: repeated rows require a one-dimensional original source"

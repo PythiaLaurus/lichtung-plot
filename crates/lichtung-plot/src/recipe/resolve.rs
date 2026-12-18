@@ -849,7 +849,13 @@ impl<'a> Resolver<'a> {
                 reference.scope == Some(ValueScope::Wide),
             );
         }
-        let values = self.vector(reference, |column, name, _| column.numeric_values(name))?;
+        let mut values = self.vector(reference, |column, name, _| column.numeric_values(name))?;
+        // Matrix variables without keys use their resolved logical position,
+        // independently of the display name and the signed selector.
+        if let (Some(_), Some(column)) = (&self.gather, values.get_source().anonymous_column()) {
+            let name = values.name().to_owned();
+            values = values.with_field_key(column.into(), name);
+        }
         self.project_rows(reference, values)
     }
 
