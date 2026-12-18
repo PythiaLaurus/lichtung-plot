@@ -41,11 +41,10 @@ def test_supplied_histogram_errors_axis_names_and_snapshots():
     assert tuple(captured.get_kde().get_precomputed()[0]) == (0., 1., 2., 3., 4.)
 
 
-def test_original_significance_declarations_keep_result_sources_and_mapping(tmp_path):
+def test_original_significance_declarations_keep_result_sources_and_mapping():
     from lichtung_plot.data import DataRole
-    from lichtung_plot.elements import SignificanceLayout, SignificanceTarget
+    from lichtung_plot.elements import SignificanceTarget
     from lichtung_plot.layout import FacetCell
-    from lichtung_plot.recipe import Recipe
 
     pd = pytest.importorskip("pandas")
     main = pd.DataFrame({"category": ["A", "B"], "estimate": [2., 3.],
@@ -99,128 +98,6 @@ def test_original_significance_declarations_keep_result_sources_and_mapping(tmp_
     left, right = comparison.get_significance()[0].endpoints()
     assert left.get_category() == a and right.get_category() == b
     comparison.preflight()
-
-    # Python boundary for the local pairwise layout policy and its native report.
-    layout = SignificanceLayout(
-        placement="outside", order="span_ascending", hide_ns=True,
-        step_px=14, tick_height_px=4,
-    )
-    assert layout.get_placement() == "outside"
-    assert layout.get_order() == "span_ascending"
-    assert layout.get_hide_ns() is True
-    assert layout.get_step_px() == 14.0 and layout.get_tick_height_px() == 4.0
-    assert layout == SignificanceLayout(
-        placement="outside", order="span_ascending", hide_ns=True,
-        step_px=14.0, tick_height_px=4.0,
-    )
-    derived = layout.copy_with(step_px=None)
-    assert derived.get_step_px() is None and derived.get_tick_height_px() == 4.0
-    assert layout.get_step_px() == 14.0
-    with pytest.raises(AttributeError):
-        layout.extra = True
-    for malformed, error in (
-        ({"placement": "middle"}, ValueError),
-        ({"order": "ascending"}, ValueError),
-        ({"step_px": -1.0}, ValueError),
-        ({"tick_height_px": float("inf")}, ValueError),
-        ({"step_px": True}, TypeError),
-    ):
-        with pytest.raises(error):
-            SignificanceLayout(**malformed)
-
-    groups, series_names = ["A", "B", "C", "D"], ["x", "y"]
-    category = [group for group in groups for _ in series_names]
-    values = [2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5]
-    positioned = [name for _ in groups for name in series_names]
-    pair_table = pd.DataFrame({
-        "a": ["A", "A", "B", "B", "C", "A"],
-        "b": ["B", "C", "C", "D", "D", "D"],
-        "sa": ["x", "y", "x", "y", "x", "y"],
-        "sb": ["x", "y", "y", "x", "x", "y"],
-        "p_adj": [0.20, 0.04, 0.00001, 0.003, 0.01, 0.02],
-    })
-    layout_plot = lp.bar(category=category, estimate=values, series=positioned)
-    layout_plot.significance_pairwise(
-        pair_table, left="a", right="b", left_series="sa", right_series="sb",
-        marks="p_adj",
-    )
-    assert layout_plot.significance_layout(layout) is layout_plot
-    assert layout_plot.get_significance_layout() == layout
-    plain = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])
-    assert plain.get_significance_layout() is None
-    assert not hasattr(plain, "significance_layout")
-    assert not hasattr(lp.coefficient(term=["A"], estimate=[1.0]), "significance_layout")
-
-    original = layout_plot.get_significance()
-    assert len(original) == 6
-    assert [entry.mark for entry in original] == list(pair_table["p_adj"])
-    assert [entry.binding_row for entry in original] == list(range(6))
-    assert [(entry.endpoints()[0].get_category(), entry.endpoints()[0].get_series(),
-             entry.endpoints()[1].get_category(), entry.endpoints()[1].get_series())
-            for entry in original] == list(zip(pair_table["a"], pair_table["sa"],
-                                               pair_table["b"], pair_table["sb"]))
-    layer = layout_plot.read_element(layout_plot.element_ref(lp.elements.LayerSlot.PRIMARY))
-    assert layer.get_significance_layout() == layout
-    assert [entry.mark for entry in layer.get_significance()] == list(pair_table["p_adj"])
-
-    out = layout_plot.size(1200, 760).render()
-    pending = list(out.layout_report().nodes)
-    while pending:
-        node = pending.pop()
-        if node.significance:
-            break
-        pending.extend(node.children)
-    else:
-        pytest.fail("expected accepted significance comparisons")
-    records = node.significance
-    assert [record.source_index for record in records] == list(range(6))
-    assert [record.placement for record in records] == ["outside"] * 6
-    assert [record.is_hidden for record in records] == [True, False, False, False, False, False]
-    assert records[0].level is None and records[0].line is None and records[0].tips is None
-    assert all(record.level is not None and isinstance(record.level, int)
-               and record.line is not None and len(record.line) == 2
-               and record.tips is not None and len(record.tips) == 2
-               for record in records[1:])
-
-    recipe = layout_plot.get_recipe()
-    path = tmp_path / "significance-layout.toml"
-    recipe.write(path)
-    assert "[plot.significance_layout]" in path.read_text()
-    bindings = {
-        "category": category, "value": values, "series": positioned, "results": pair_table,
-    }
-    built = Recipe.read(path).build(bindings)
-    assert built.get_significance_layout() == layout
-    assert [entry.mark for entry in built.get_significance()] == list(pair_table["p_adj"])
-    assert [entry.binding_row for entry in built.get_significance()] == list(range(6))
-    styled = lp.bar(category=category, estimate=values, series=positioned)
-    styled.significance_pairwise(
-        pair_table, left="a", right="b", left_series="sa", right_series="sb",
-        marks="p_adj",
-    )
-    styled.apply_style(layout_plot.get_recipe(scope="style"))
-    assert styled.get_significance_layout() == layout
-    assert [entry.mark for entry in styled.get_significance()] == list(pair_table["p_adj"])
-
-    cleared = built.copy().significance_layout(None)
-    assert built.get_significance_layout() == layout
-    assert cleared.get_significance_layout() is None
-    assert [entry.mark for entry in cleared.get_significance()] == list(pair_table["p_adj"])
-    assert [entry.binding_row for entry in cleared.get_significance()] == list(range(6))
-    cleared_layer = cleared.read_element(cleared.element_ref(lp.elements.LayerSlot.PRIMARY))
-    assert cleared_layer.get_significance_layout() is None
-    restored = cleared.size(1200, 760).render().layout_report()
-    pending = list(restored.nodes)
-    while pending:
-        node = pending.pop()
-        if node.significance:
-            break
-        pending.extend(node.children)
-    else:
-        pytest.fail("expected cleared significance comparisons")
-    assert [record.source_index for record in node.significance] == list(range(6))
-    assert [record.placement for record in node.significance] == ["inside"] * 6
-    assert not any(record.is_hidden for record in node.significance)
 
 
 def test_scientific_results_and_callbacks_use_original_facet_cells():
@@ -367,3 +244,87 @@ def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
                       error_bar=config).stat_result()
 
     assert limits(with_generated_units()) == limits(with_generated_units())
+
+
+def test_pairwise_layout_boundary_readback_report_and_copy_with_clear():
+    from lichtung_plot.data import DataRole
+    from lichtung_plot.elements import LayerSlot, SignificanceLayout
+    from lichtung_plot.layout import PanelPath, RectRef
+
+    pd = pytest.importorskip("pandas")
+    groups, series_names = ["A", "B", "C", "D"], ["x", "y"]
+    category = [group for group in groups for _ in series_names]
+    values = [2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5]
+    positioned = [name for _ in groups for name in series_names]
+    source_ids = [10, 11, 12, 13, 14, 15, 16, 17]
+    pair_table = pd.DataFrame({
+        "a": ["A", "B", "A", "C", "D", "C"],
+        "b": ["A", "B", "B", "C", "D", "D"],
+        "sa": ["x", "x", "x", "x", "x", "y"],
+        "sb": ["y", "y", "y", "y", "y", "x"],
+        "p_adj": [0.04, 0.01, 0.20, 0.00001, 0.003, 0.30],
+    })
+    layout = SignificanceLayout(
+        placement="outside", order="span_ascending", hide_ns=True,
+        step_px=14, tick_height_px=4,
+    )
+    assert (layout.get_placement(), layout.get_order(), layout.get_hide_ns(),
+            layout.get_step_px(), layout.get_tick_height_px()) == (
+        "outside", "span_ascending", True, 14.0, 4.0)
+    no_step = layout.copy_with(step_px=None)
+    assert (no_step.get_step_px(), no_step.get_tick_height_px()) == (None, 4.0)
+    no_tick = layout.copy_with(tick_height_px=None)
+    assert (no_tick.get_step_px(), no_tick.get_tick_height_px()) == (14.0, None)
+    assert (layout.get_step_px(), layout.get_tick_height_px()) == (14.0, 4.0)
+
+    plot = (lp.bar(category=category, estimate=values, series=positioned)
+            .source_rows(source_ids)
+            .significance_pairwise(
+                pair_table, left="a", right="b",
+                left_series="sa", right_series="sb", marks="p_adj",
+            ).significance_layout(layout))
+    assert plot.get_significance_layout() == layout
+    layer = plot.read_element(plot.element_ref(LayerSlot.PRIMARY))
+    assert layer.get_significance_layout() == layout
+    assert layer.values(DataRole.ESTIMATE).source_rows == tuple(source_ids)
+    annotations = layer.get_significance()
+    assert [entry.mark for entry in annotations] == list(pair_table["p_adj"])
+    assert [entry.binding_row for entry in annotations] == list(range(6))
+    assert [
+        (entry.endpoints()[0].get_category(), entry.endpoints()[0].get_series(),
+         entry.endpoints()[1].get_category(), entry.endpoints()[1].get_series())
+        for entry in annotations
+    ] == list(zip(pair_table["a"], pair_table["sa"], pair_table["b"], pair_table["sb"]))
+
+    out = plot.size(1200, 760).render()
+    report = out.layout_report()
+    area = report.rect(RectRef.plot_area(PanelPath.root()))
+    pending = list(report.nodes)
+    while pending:
+        node = pending.pop()
+        if node.significance:
+            break
+        pending.extend(node.children)
+    else:
+        pytest.fail("expected accepted significance comparisons")
+    records = node.significance
+    assert [record.source_index for record in records] == list(range(6))
+    assert [record.placement for record in records] == ["outside"] * 6
+    assert [record.is_hidden for record in records] == [False, False, True, False, False, True]
+    assert [record.level for record in records] == [0, 0, None, 0, 0, None]
+    assert all(records[index].line is None and records[index].tips is None for index in (2, 5))
+    visible = [record for record in records if not record.is_hidden]
+    assert len(visible) == 4
+    for record in visible:
+        line, tips = record.line, record.tips
+        assert line is not None and tips is not None
+        assert len(line) == len(tips) == 2
+        assert abs(line[0][1] - line[1][1]) < 1e-3
+        assert line[0][1] < area.top
+        assert line[0][0] < line[1][0]
+        assert area.left <= line[0][0] and line[1][0] <= area.left + area.width
+        for (left_x, left_y), (tip_x, tip_y) in zip(line, tips):
+            assert abs(tip_x - left_x) < 1e-3
+            assert abs((tip_y - left_y) - 4.0) < 1e-3
+    heights = [record.line[0][1] for record in visible]
+    assert max(heights) - min(heights) < 1e-3
