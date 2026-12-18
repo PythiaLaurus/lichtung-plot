@@ -340,7 +340,7 @@ impl<'a> Resolver<'a> {
                 let source = definition
                     .ok_or_else(|| invalid(format!("binding {current:?} requires an input")))?;
                 match &source.source {
-                    Source::File(_) if self.inputs.panel_only => {
+                    Source::File(_) if self.inputs.panel.is_some() => {
                         return Err(invalid(format!(
                             "panel draw requires an explicit binding for {current:?}"
                         )));
@@ -605,6 +605,10 @@ impl<'a> Resolver<'a> {
         self.gather = None;
     }
 
+    pub(crate) fn panel_regions(&self) -> &[(String, crate::data::PanelDraw)] {
+        self.inputs.panel.map_or(&[], |p| &p.region_plots)
+    }
+
     pub(crate) fn begin_plot(&mut self) {
         self.rectangle = None;
         self.gather = None;
@@ -614,7 +618,7 @@ impl<'a> Resolver<'a> {
         &mut self,
         rows: std::sync::Arc<crate::data::PanelRows>,
     ) -> Result<()> {
-        if self.inputs.panel_only {
+        if self.inputs.panel.is_some() {
             return Err(invalid(
                 "row_slots requires original columns, not a panel projection",
             ));
@@ -738,7 +742,7 @@ impl<'a> Resolver<'a> {
             &selection,
             info,
             &mut projection,
-            self.inputs.panel_only,
+            self.inputs.panel.is_some(),
             super::bindings::Column::category_values,
         )?;
         self.copies(values.len())?;
@@ -818,7 +822,7 @@ impl<'a> Resolver<'a> {
             if v.binding_type() != super::BindingValueType::EstimateStatus {
                 return Err(invalid("expected direct estimate statuses"));
             }
-            if self.inputs.panel_only {
+            if self.inputs.panel.is_some() {
                 return Ok((**v).clone());
             }
             let mut binding = (**v).clone().with_source(info)?;
@@ -833,7 +837,7 @@ impl<'a> Resolver<'a> {
             &selection,
             info,
             &mut self.projection,
-            self.inputs.panel_only,
+            self.inputs.panel.is_some(),
             super::bindings::Column::category_values,
         )?;
         crate::data::EstimateStatusBinding::from_status_names(&names)
@@ -870,7 +874,7 @@ impl<'a> Resolver<'a> {
             &selection,
             info,
             &mut super::bindings::KeyProjection::default(),
-            self.inputs.panel_only,
+            self.inputs.panel.is_some(),
             super::bindings::Column::key_category,
         )?;
         let values = self.gather_vector(values)?;
@@ -990,7 +994,7 @@ impl<'a> Resolver<'a> {
             &selection,
             info,
             &mut self.projection,
-            self.inputs.panel_only,
+            self.inputs.panel.is_some(),
             convert,
         )?;
         self.gather_vector(values)
@@ -1070,7 +1074,7 @@ impl<'a> Resolver<'a> {
                     reference.verbatim_label,
                     &mut self.projection,
                     shared,
-                    self.inputs.panel_only,
+                    self.inputs.panel.is_some(),
                 )
             })
             .map_err(|error| role.context(error))

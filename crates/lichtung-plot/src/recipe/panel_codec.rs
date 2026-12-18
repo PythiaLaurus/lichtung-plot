@@ -86,6 +86,27 @@ const DRAW: &[grammar::Field] = &[
         ]))
     }),
     grammar::custom("fields", false, |ctx| fields_schema(ctx, true)),
+    grammar::custom("region_plots", false, |ctx| {
+        let regions = [
+            "diagonal",
+            "off_diagonal",
+            "lower",
+            "upper",
+            "joint",
+            "top",
+            "right",
+        ];
+        let independent = ctx.named("IndependentRegionPlot", |ctx| {
+            grammar::with(
+                grammar::record(ctx, INDEPENDENT),
+                json!({"properties":{"plot":single_area()}}),
+            )
+        });
+        grammar::with(
+            grammar::object(regions.map(|name| (name, independent.clone())), &[]),
+            json!({"minProperties":1}),
+        )
+    }),
 ];
 const COMPONENT: &[grammar::Field] = &[grammar::custom(
     "values",
@@ -206,10 +227,12 @@ impl InputsBlueprint {
 pub(crate) struct DrawBlueprint(DrawSource);
 
 enum DrawSource {
+    Resolved(PanelDraw),
     Plot(Box<PlotBlueprint>),
     Projected {
         draw: PanelRecipe<BindingRequirement>,
         fields: Vec<Scalar>,
+        region_plots: Vec<(String, DrawBlueprint)>,
     },
 }
 
@@ -219,6 +242,10 @@ pub(crate) enum Projection {
     Value,
     Pair,
     Either,
+}
+
+fn single_area() -> serde_json::Value {
+    json!({"properties":{"kind":{"not":{"enum":["matrix","marginal"]}}}})
 }
 
 impl Projection {
@@ -255,7 +282,7 @@ impl Projection {
             Self::Pair => &["x", "y", "data"],
             Self::Either => &["value", "x", "y", "data"],
         };
-        let area = json!({"properties":{"kind":{"not":{"enum":["matrix","marginal"]}}}});
+        let area = single_area();
         grammar::with(
             DrawBlueprint::schema(ctx),
             json!({"properties":{
@@ -274,6 +301,10 @@ impl Projection {
 }
 
 impl DrawBlueprint {
+    pub(crate) fn resolved(draw: PanelDraw) -> Self {
+        Self(DrawSource::Resolved(draw))
+    }
+
     pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
         ctx.named("PanelDraw", |ctx| {
             grammar::one_of([grammar::group(ctx, DRAW), grammar::record(ctx, INDEPENDENT)])
@@ -307,8 +338,37 @@ impl DrawBlueprint {
         let fallback = group.binding().map(str::to_owned);
         let fields = group.fields;
         let draw = read_draw(fields, path, inputs).map_err(|e| e.with_prefix(path))?;
+        let regions = fields.get("region_plots");
         let fields = read_fields(fields, path, fallback.as_deref(), inputs, domain, true)?;
-        Ok(Self(DrawSource::Projected { draw, fields }))
+        // A projected recipe's namespace admits only panel roles. Independent
+        // regional plots instead belong to the enclosing binding graph.
+        let mut region_plots = Vec::new();
+        if let Some(regions) = regions {
+            let entries = regions
+                .as_table_like()
+                .filter(|t| !t.is_empty())
+                .ok_or_else(|| invalid(format!("{path}.region_plots requires a nonempty table")))?;
+            for (name, item) in entries.iter() {
+                let scope = format!("{path}.region_plots.{name}");
+                draw.check_region(name).map_err(|e| e.with_prefix(&scope))?;
+                if item.get("plot").is_none() {
+                    return Err(invalid(format!("{scope}.plot is required")));
+                }
+                let plot = Projection::Either.read(
+                    item,
+                    &scope,
+                    fallback.as_deref(),
+                    inputs,
+                    domain.observations(),
+                )?;
+                region_plots.push((name.to_owned(), plot));
+            }
+        }
+        Ok(Self(DrawSource::Projected {
+            draw,
+            fields,
+            region_plots,
+        }))
     }
 
     fn require_projection(&self, projection: Projection, path: &str) -> Result<()> {
@@ -330,6 +390,7 @@ impl DrawBlueprint {
 
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<PanelDraw> {
         match self.0 {
+            DrawSource::Resolved(draw) => Ok(draw),
             DrawSource::Plot(plot) => {
                 let child = resolver.with_nested_plot(|r| plot.build_description(r))?;
                 Ok(
@@ -337,7 +398,11 @@ impl DrawBlueprint {
                         .into_panel_draw(),
                 )
             }
-            DrawSource::Projected { draw, fields } => {
+            DrawSource::Projected {
+                draw,
+                fields,
+                region_plots,
+            } => {
                 let mut independent = Vec::new();
                 for (name, req) in draw.independent {
                     let column = match req.value_type() {
@@ -353,7 +418,11 @@ impl DrawBlueprint {
                     recipe: draw.recipe,
                     bindings: draw.bindings,
                     independent,
+                    region_plots: Vec::new(),
                 });
+                for (name, plot) in region_plots {
+                    draw = draw.region_plot(&name, plot.build(resolver)?)?;
+                }
                 for field in fields {
                     let column = field.build(resolver)?;
                     draw.attach(field.selector, column);
@@ -408,6 +477,17 @@ impl DrawBlueprint {
         );
         table.insert("bind", bind.into());
         capture_fields(&mut table, draw.fields(), path, ctx, None)?;
+        let mut regions = InlineTable::new();
+        for (name, child) in &recipe.region_plots {
+            let path = format!("{path}.region_plots.{name}");
+            regions.insert(
+                name,
+                Self::capture(child, &path, &format!("{owner}_{name}"), ctx)?,
+            );
+        }
+        if !regions.is_empty() {
+            table.insert("region_plots", regions.into());
+        }
         Ok(table.into())
     }
 }

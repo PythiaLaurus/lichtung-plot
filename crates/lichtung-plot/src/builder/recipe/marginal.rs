@@ -42,6 +42,21 @@ pub(super) struct Strip {
     edits: mounted::Edits,
 }
 
+impl Strip {
+    pub(super) fn independent(name: &str, draw: DrawBlueprint) -> Result<Self> {
+        let side = MarginalStrip::ALL
+            .into_iter()
+            .find(|s| s.field() == name)
+            .ok_or_else(|| invalid(format!("unknown Marginal region {name:?}")))?;
+        Ok(Self {
+            side,
+            path: format!("plot.{}", side.name()),
+            draw,
+            edits: mounted::Edits::default(),
+        })
+    }
+}
+
 pub(super) fn read(
     item: Option<&Item>,
     path: &str,

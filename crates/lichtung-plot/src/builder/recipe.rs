@@ -815,7 +815,20 @@ impl Blueprint {
         })
     }
 
-    pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<RecipeFigure> {
+    pub(crate) fn build(mut self, resolver: &mut Resolver<'_>) -> Result<RecipeFigure> {
+        // Install independent producers before selection. In particular an
+        // upper/lower Plot may shadow the general rule on every occupied pair.
+        for (name, draw) in resolver.panel_regions() {
+            let draw = crate::recipe::panel_codec::DrawBlueprint::resolved(draw.clone());
+            match self.kind {
+                PlotKind::Matrix => self
+                    .matrix
+                    .get_or_insert_with(matrix::Plan::empty)
+                    .add(name, draw)?,
+                PlotKind::Marginal => self.strips.push(marginal::Strip::independent(name, draw)?),
+                _ => return Err(invalid("independent regions require a composite host")),
+            }
+        }
         self.build_description(resolver)
             .map(RecipeFigure::from_description)
     }

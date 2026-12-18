@@ -116,6 +116,7 @@ impl Mark {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Plan {
     path: String,
     diagonal: Option<Mark>,
@@ -232,6 +233,25 @@ pub(super) fn read(
 }
 
 impl Plan {
+    pub(super) fn empty() -> Box<Self> {
+        Box::new(Self {
+            path: "plot.matrix".into(),
+            ..Self::default()
+        })
+    }
+
+    pub(super) fn add(&mut self, name: &str, draw: DrawBlueprint) -> Result<()> {
+        let target = match name {
+            "diagonal" => &mut self.diagonal,
+            "off_diagonal" => &mut self.off_diagonal,
+            "lower" => &mut self.lower,
+            "upper" => &mut self.upper,
+            _ => return Err(invalid(format!("unknown Matrix region {name:?}"))),
+        };
+        *target = Some(Mark::Draw(Box::new(draw)));
+        Ok(())
+    }
+
     pub(super) fn install(
         self,
         host: &mut PlotDescription,

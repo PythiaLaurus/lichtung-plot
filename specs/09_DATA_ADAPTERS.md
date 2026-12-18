@@ -648,6 +648,13 @@ native columns, not the auxiliary tables. The ordinary completeness,
 sample/geometry exclusion and within-component length rules apply.
 Selecting geometry excludes implicit sample roles from an existing split.
 
+For a projected Matrix supply `variables` or both `x_vars` and `y_vars`
+as explicit ordered column selections. Discovery requires a logical table
+axis, which the panel projection does not supply. Marginal takes `x` and
+`y` or inherits the available positional roles. Regional constructor and
+recipe inputs are projected again on each host's actual members. A regional
+factory makes the draw process-local even if currently masked.
+
 Python `facet_map`, `plot.map_facets`, `Faceted.map_facets` (replace and
 overlay) and `facet_margins` also accept an existing `Plot` instance as
 `draw`. Snapshot its native configuration, independent source bindings,
@@ -1919,8 +1926,20 @@ determines its type and component row domain. The outer selector is editable
 and runs once per build, before drawing panels. Neither a panel role nor
 an enclosing table default supplies a missing component source.
 References inside the inner namespace remain local; file defaults are
-removed, never read on a panel. `shrink` is optional and
-an explicit `false` survives the round trip. Each `margins` entry records
+removed, never read on a panel.
+
+An optional nonempty `draw.region_plots` table supplies independent Plot
+rules alongside a projected host. Each entry is an independent `{plot=...}`
+draw in the **outer** binding graph, for example
+`faceted.map.draw.region_plots.upper.plot`. Resolve it once per declaration;
+its observations and IDs are independent of the host. Matrix allows
+`diagonal`, `off_diagonal`, `lower` and `upper`; Marginal allows `joint`,
+`top` and `right`. Each must be a single scientific area. A rule must not
+also be specified inside the host recipe. Install all rules before applying
+Matrix precedence, pair overrides or the corner mask.
+
+`shrink` is optional and an explicit `false` survives the round trip.
+Each `margins` entry records
 its original `over` fields, `mode` (`nested` by default or `independent`)
 and optional alternate `draw`. Recompute each subtotal from its members.
 

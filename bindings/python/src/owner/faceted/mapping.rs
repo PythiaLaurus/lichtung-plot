@@ -565,7 +565,7 @@ impl<'py> Declaration<'py> {
     }
 
     fn bind(
-        self,
+        mut self,
         inputs: PanelInputs,
         parent: Option<&PanelInputs>,
         overlay: bool,
@@ -587,20 +587,48 @@ impl<'py> Declaration<'py> {
                 plot: Some(FacetedPanelRoots { roots, inputs }),
             });
         }
+        let mut independent = Vec::new();
         let callable = if self.composite.active() {
             if overlay {
                 return Err(PyValueError::new_err(
                     "a composite is not a single overlay layer",
                 ));
             }
-            self.callable
-                .call1((Py::new(self.callable.py(), self.composite)?,))?
+            let py = self.callable.py();
+            let (bind, plots) = self
+                .callable
+                .extract::<(Bound<'_, PyAny>, Bound<'_, PyTuple>)>()?;
+            if matches!(self.mode, DrawMode::Constructor) {
+                for item in plots.iter() {
+                    let (name, plot) = item.extract::<(String, Bound<'_, PyAny>)>()?;
+                    let owner = plot.getattr("_owner")?.cast_into::<super::PyPlotOwner>()?;
+                    let (native, pins) = owner.try_borrow()?.snapshot(py)?;
+                    if !pins.is_empty() {
+                        // A live prototype needs its Python roots on every
+                        // occurrence, including newly unmasked cells.
+                        self.mode = DrawMode::Function;
+                        break;
+                    }
+                    let plot = all_families!(erase_panel_plot, native.as_ref());
+                    independent.push((name, plot.into_panel_draw()));
+                }
+            }
+            bind.call1((
+                Py::new(py, self.composite)?,
+                matches!(self.mode, DrawMode::Function),
+            ))?
         } else {
             self.callable
         };
         let (draw, pin) = match self.mode {
             DrawMode::Recipe => (self.recipe.expect("resolved recipe"), None),
-            DrawMode::Constructor => (constructor_draw(&callable, &inputs, parent)?, None),
+            DrawMode::Constructor => {
+                let mut draw = constructor_draw(&callable, &inputs, parent)?;
+                for (name, plot) in independent {
+                    draw = draw.region_plot(&name, plot).map_err(crate::native_error)?;
+                }
+                (draw, None)
+            }
             DrawMode::Function => {
                 let (draw, pin) = callbacks::panel_function(&callable, overlay)?;
                 (draw, Some(pin))

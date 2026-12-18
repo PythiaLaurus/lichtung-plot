@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::{
     data::{
-        AxisValueType, DataRole, PanelColumn, PanelData, PanelInputs, PanelRole, RawKey,
+        AxisValueType, DataRole, PanelColumn, PanelData, PanelDraw, PanelInputs, PanelRole, RawKey,
         VectorSource,
     },
     plots::PlotKind,
@@ -19,6 +19,7 @@ use super::{
 pub(crate) struct PanelRecipe<T = PanelColumn> {
     pub(crate) recipe: Arc<Recipe>,
     pub(crate) bindings: Vec<(String, PanelRole)>,
+    pub(crate) region_plots: Vec<(String, PanelDraw)>,
     pub(super) independent: Vec<(String, T)>,
 }
 
@@ -57,7 +58,32 @@ impl<T> PanelRecipe<T> {
             recipe: Arc::new(recipe),
             bindings: Vec::new(),
             independent: Vec::new(),
+            region_plots: Vec::new(),
         }
+    }
+
+    pub(crate) fn check_region(&self, name: &str) -> Result<()> {
+        let plot = self
+            .recipe
+            .document
+            .get("plot")
+            .ok_or_else(|| invalid("expected a Full Plot"))?;
+        let group = match (validate_child(plot)?, name) {
+            (PlotKind::Matrix, "diagonal" | "off_diagonal" | "lower" | "upper") => "matrix",
+            (PlotKind::Marginal, "joint" | "top" | "right") => "marginal",
+            _ => return Err(invalid(format!("invalid projected region {name:?}"))),
+        };
+        if plot
+            .get(group)
+            .and_then(|fields| fields.get(name))
+            .is_some()
+            || self.region_plots.iter().any(|(key, _)| key == name)
+        {
+            return Err(invalid(format!(
+                "duplicate regional drawing {group}.{name}"
+            )));
+        }
+        Ok(())
     }
 
     pub(crate) fn bind(&mut self, name: String, role: PanelRole) -> Result<()> {
@@ -244,10 +270,10 @@ impl PanelRecipe {
 
     pub(crate) fn build(&self, panel: &PanelData) -> Result<Plot> {
         let mut inputs = Bindings::new();
-        inputs.panel_only = true;
         for (name, column) in &self.independent {
             inputs = inputs.bind(name.as_str(), column)?;
         }
+        inputs.panel = Some(self);
         for (name, role) in &self.bindings {
             inputs = if let Some(position) = role.positional() {
                 inputs.bind(name.as_str(), panel.column(position.into())?.0)?

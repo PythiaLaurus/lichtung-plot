@@ -23,7 +23,8 @@ class _Builder(Protocol):
     def recipe(self, panel: PanelData, name: str) -> _PanelRecipe: ...
 
 
-_Bind: TypeAlias = Callable[[_Builder], Callable[[PanelData], "Plot"]]
+_Factory: TypeAlias = Callable[[_Builder, bool], Callable[[PanelData], "Plot"]]
+_Bind: TypeAlias = tuple[_Factory, tuple[tuple[str, "Plot"], ...]]
 
 
 def _field(builder: _Builder, panel: PanelData, name: str) -> DataSelector:
@@ -61,15 +62,19 @@ def prepare(
     if not isinstance(corner, bool):
         raise TypeError("matrix corner must be bool")
     names = ("diagonal", "lower", "upper", "off_diagonal") if matrix else ("joint", "top", "right")
+    plots = {name: child.copy() for name in names
+             if isinstance(child := kwargs.get(name), _owners.Plot)}
     regions = {name: _region(name, kwargs[name], fields) for name in names
-               if kwargs.get(name) is not None}
+               if kwargs.get(name) is not None and name not in plots}
     roles = {key for _, key, _ in fields}
 
-    def bind(build: _Builder) -> Callable[[PanelData], Plot]:
+    def bind(build: _Builder, live: bool) -> Callable[[PanelData], Plot]:
         def projected(panel: PanelData) -> Plot:
             hue = panel.category(_field(build, panel, "hue")) if "hue" in roles else None
             group = panel.category(_field(build, panel, "group")) if "group" in roles else None
             draws = {name: resolve(build, panel) for name, resolve in regions.items()}
+            if live:
+                draws.update(plots)
             if matrix:
                 plot = build(panel, corner)
                 if hue is not None:
@@ -92,16 +97,12 @@ def prepare(
         return projected
 
     live = any(_needs_factory(kwargs[name]) for name in regions)
-    return bind, tuple(fields), "composite_function" if live else "composite"
+    return (bind, tuple(plots.items())), tuple(fields), "composite_function" if live else "composite"
 
 
 def _needs_factory(draw: object) -> bool:
-    from . import _owners
-
     if isinstance(draw, PanelDraw):
         return not isinstance(draw._draw, _PanelRecipe)
-    if isinstance(draw, _owners.Plot):
-        return True
     return not isinstance(draw, str) and constructor_name(draw) is None
 
 
@@ -112,9 +113,6 @@ def _region(
 
     if draw is _owners.matrix or draw is _owners.marginal:
         raise TypeError(f"{name} requires a single scientific region")
-    if isinstance(draw, _owners.Plot):
-        snapshot = draw.copy()
-        return lambda _, __: snapshot
     if isinstance(draw, PanelDraw) and isinstance(draw._draw, _PanelRecipe):
         fields.append(("recipe", name, draw._draw))
         return lambda builder, panel: PanelDraw(builder.recipe(panel, name), ())

@@ -10261,6 +10261,36 @@
         "crisp-edges"
       ]
     },
+    "IndependentRegionPlot": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "properties": {
+            "plot": {
+              "properties": {
+                "kind": {
+                  "not": {
+                    "enum": [
+                      "matrix",
+                      "marginal"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "plot": {
+          "$ref": "#/$defs/Plot"
+        }
+      },
+      "required": [
+        "plot"
+      ],
+      "type": "object"
+    },
     "Inherited_AnnotationTextRoles": {
       "additionalProperties": false,
       "properties": {
@@ -15346,6 +15376,39 @@
                 "recipe_version",
                 "plot"
               ],
+              "type": "object"
+            },
+            "region_plots": {
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "minProperties": 1
+                }
+              ],
+              "properties": {
+                "diagonal": {
+                  "$ref": "#/$defs/IndependentRegionPlot"
+                },
+                "joint": {
+                  "$ref": "#/$defs/IndependentRegionPlot"
+                },
+                "lower": {
+                  "$ref": "#/$defs/IndependentRegionPlot"
+                },
+                "off_diagonal": {
+                  "$ref": "#/$defs/IndependentRegionPlot"
+                },
+                "right": {
+                  "$ref": "#/$defs/IndependentRegionPlot"
+                },
+                "top": {
+                  "$ref": "#/$defs/IndependentRegionPlot"
+                },
+                "upper": {
+                  "$ref": "#/$defs/IndependentRegionPlot"
+                }
+              },
+              "required": [],
               "type": "object"
             }
           },

@@ -139,6 +139,32 @@ impl PanelDraw {
         Ok(self)
     }
 
+    /// Supply an independently bound regional Plot on a projected host.
+    /// Its observation domain is never part of the panel projection.
+    #[doc(hidden)]
+    pub fn region_plot(mut self, name: &str, draw: PanelDraw) -> Result<Self> {
+        let Factory::Recipe(recipe) = &mut self.factory else {
+            return Err(Error::Data(
+                "regional plots require a projected recipe".into(),
+            ));
+        };
+        recipe.check_region(name)?;
+        if !draw
+            .get_plot()
+            .is_some_and(|p| p.description().is_single_scientific_area())
+            || !draw.fields.is_empty()
+        {
+            return Err(Error::Data(
+                format!("{name} requires an independent plot with one scientific area").into(),
+            ));
+        }
+        Arc::make_mut(recipe)
+            .region_plots
+            .push((name.to_owned(), draw));
+        self.declaration = super::InstanceId::new();
+        Ok(self)
+    }
+
     /// Distinguish an existing plot from either kind of projected draw.
     pub fn kind(&self) -> PanelDrawKind {
         match self.factory {
@@ -160,8 +186,19 @@ impl PanelDraw {
         self,
         pending: &mut Vec<crate::composition::release::Pending>,
     ) {
-        if let Factory::Plot(plot) = self.factory {
-            plot.release(pending);
+        match self.factory {
+            Factory::Plot(plot) => plot.release(pending),
+            Factory::Recipe(recipe) => {
+                if let Some(recipe) = Arc::into_inner(recipe) {
+                    for (_, region) in recipe.region_plots {
+                        // region_plot accepts only independent, single-area plots.
+                        if let Factory::Plot(plot) = region.factory {
+                            plot.release(pending);
+                        }
+                    }
+                }
+            }
+            Factory::Function(_) => {}
         }
     }
 

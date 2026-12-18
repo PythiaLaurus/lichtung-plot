@@ -39,11 +39,14 @@ pub(crate) const FIELDS: &[grammar::Field] = &[
     }),
 ];
 
+#[derive(Default)]
 pub(crate) enum ThemeEdit {
+    #[default]
     Retain,
     Set(Option<std::sync::Arc<Theme>>),
 }
 
+#[derive(Default)]
 pub(crate) struct Edits {
     pub(crate) theme: ThemeEdit,
     pub(crate) axes: Vec<overrides::LocalAxisOverride>,

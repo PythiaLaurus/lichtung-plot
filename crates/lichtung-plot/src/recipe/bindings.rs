@@ -40,7 +40,8 @@ impl<T: BindingInput<M>, M> Provider for Input<T, M> {
 /// It can also supply a structured object as one binding.
 #[derive(Default)]
 pub struct Bindings<'a> {
-    pub(super) panel_only: bool,
+    // A panel recipe can use only declared projections and independent regions.
+    pub(super) panel: Option<&'a super::panel::PanelRecipe>,
     inputs: Vec<(RawKey, Box<dyn Provider + 'a>)>,
 }
 

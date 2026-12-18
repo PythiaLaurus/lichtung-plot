@@ -271,16 +271,18 @@ def test_matrix_axes_share_original_keys_across_full_table_replacement():
         assert isinstance(upper, Line) and tuple(upper.data(DataRole.Y)) == (12., 13.)
 
 
-def test_marginal_subtotal_projects_regional_recipe_fields_and_parent_ids():
+def test_marginal_subtotal_projects_recipe_but_keeps_independent_strip_ids(tmp_path):
     from lichtung_plot.data import PanelRole
     from lichtung_plot.layout import MarginalRegion
+    from lichtung_plot.recipe import Recipe
 
     table = pd.DataFrame(dict(g=["a", "b", "a"], x=[1., 2., 3.], y=[4., 5., 6.],
                               v=[7., 8., 9.], rid=[10, 20, 30]))
     recipe = lp.line(table, x="x", y="v").get_recipe()
     joint = PanelDraw.recipe(recipe, bind={"data": PanelRole.DATA})
     split = lp.scatter(table, x="x", y="y").facet_row("g")
-    root = split.map_facets(lp.marginal, draw_options={"joint": joint})
+    top = lp.histogram(table, samples="y").source_rows("rid")
+    root = split.map_facets(lp.marginal, draw_options={"joint": joint, "top": top})
     changed = table.assign(g=["b", "a", "a"], v=[11., 12., 13.])
     table["v"] = -1.
     root.source_rows("rid").facet_margins(over=["g"])
@@ -292,9 +294,17 @@ def test_marginal_subtotal_projects_regional_recipe_fields_and_parent_ids():
         child = host.get_panel(PanelPath.root().marginal(MarginalRegion.JOINT))
         values = child.data(DataRole.Y)
         assert tuple(values) == expected and values.source_rows == ids
-    rebuilt = root.get_recipe().build({"data": changed}).get_panel(PanelPath.root().facet("a"))
+    path = tmp_path / "regions.toml"
+    root.recipe(path)
+    recipe = Recipe.read(path)
+    extra = pd.DataFrame(dict(y=[31., 32., 33., 34.], rid=[61, 62, 63, 64]))
+    inputs = {b.name: extra if ".region_plots." in b.requirements[0].role else changed
+              for b in recipe.bindings()}
+    rebuilt = recipe.build(inputs).get_panel(PanelPath.root().facet("a"))
     v = rebuilt.get_panel(PanelPath.root().marginal(MarginalRegion.JOINT)).data(DataRole.Y)
     assert tuple(v) == (12., 13.) and v.source_rows == (20, 30)
+    samples = rebuilt.get_panel(PanelPath.root().marginal(MarginalRegion.TOP)).data(DataRole.SAMPLES)
+    assert tuple(samples) == (31., 32., 33., 34.) and samples.source_rows == (61, 62, 63, 64)
 
 
 def test_wide_split_separates_row_fields_from_unique_cell_ids():
