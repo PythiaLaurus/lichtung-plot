@@ -26,9 +26,9 @@ mod status;
 mod tests;
 mod wide;
 
-pub use panel::PanelDraw;
 #[doc(hidden)]
 pub use panel::PanelIdInput;
+pub use panel::{MatrixMark, PanelDraw};
 pub(crate) use wide::numeric_names;
 
 /// Source-free binding state paired with one exact-family native [`Plot`].
@@ -174,11 +174,11 @@ families!(
     Marginal,
     MappedMarginal,
     Matrix,
+    MappedMatrix,
     Beeswarm,
     Waterfall
 );
 impl AdapterExactFamily for kind::Drawing {}
-impl AdapterExactFamily for kind::MappedMatrix {}
 
 impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
     fn bound(

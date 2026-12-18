@@ -15,6 +15,7 @@ use crate::{
     error::{binding, unsupported, BindingResult},
     kind,
     layout::{FacetDimension, FacetPlotSource, FacetSpec, FacetVars, MarginalRegion, PanelPath},
+    plots::MatrixMark as CoreMatrixMark,
     AdapterError, BooleanValues, CategoryValues, Faceted, NumericValues, Plot,
 };
 
@@ -216,6 +217,74 @@ impl<T: IntoPanelDraw> From<T> for PanelDraw {
             draw: draw.into_panel_draw(),
             entries: Vec::new(),
         }
+    }
+}
+
+/// Adapter-side Matrix regional mark or draw declaration.
+///
+/// `Blank` and `Pair` retain the native [`crate::plots::MatrixMark`] semantics. A
+/// `Draw` keeps adapter selectors and attached fields until the receiving
+/// Matrix binds them to its parent observation rows.
+pub enum MatrixMark {
+    Blank,
+    Pair,
+    Draw(PanelDraw),
+}
+
+impl From<PanelDraw> for MatrixMark {
+    fn from(draw: PanelDraw) -> Self {
+        Self::Draw(draw)
+    }
+}
+
+impl From<CoreMatrixMark> for MatrixMark {
+    fn from(mark: CoreMatrixMark) -> Self {
+        match mark {
+            CoreMatrixMark::Blank => Self::Blank,
+            CoreMatrixMark::Pair => Self::Pair,
+            CoreMatrixMark::Draw(draw) => Self::Draw(PanelDraw::from(draw)),
+        }
+    }
+}
+
+impl From<CorePanelDraw> for MatrixMark {
+    fn from(draw: CorePanelDraw) -> Self {
+        Self::Draw(PanelDraw::from(draw))
+    }
+}
+
+impl<K: kind::Marker> From<Plot<K>> for MatrixMark {
+    fn from(plot: Plot<K>) -> Self {
+        Self::Draw(PanelDraw::from(plot))
+    }
+}
+
+impl<K: kind::Marker> From<&Plot<K>> for MatrixMark {
+    fn from(plot: &Plot<K>) -> Self {
+        Self::Draw(PanelDraw::from(plot))
+    }
+}
+
+impl<K: kind::Marker> From<PlotAdapter<'_, K>> for MatrixMark {
+    fn from(adapter: PlotAdapter<'_, K>) -> Self {
+        let plot: Plot<K> = adapter.into();
+        Self::Draw(PanelDraw::from(plot))
+    }
+}
+
+impl<K: kind::Marker> From<&PlotAdapter<'_, K>> for MatrixMark {
+    fn from(adapter: &PlotAdapter<'_, K>) -> Self {
+        Self::Draw(PanelDraw::from(adapter.plot.clone()))
+    }
+}
+
+impl<F, S> From<F> for MatrixMark
+where
+    F: Fn(&PanelData) -> lichtung_plot::Result<S> + Send + Sync + 'static,
+    S: FacetPlotSource,
+{
+    fn from(function: F) -> Self {
+        Self::Draw(PanelDraw::function(function))
     }
 }
 

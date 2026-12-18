@@ -1,5 +1,5 @@
 //! Local inventory of native configuration; scientific behavior stays in core.
-use super::PlotAdapter;
+use super::{MatrixMark, PlotAdapter};
 use crate::{
     coordinates::{
         Aspect, AxisInterval, AxisScale, CategoryLabelSelection, CategoryOrder, MinorTicks,
@@ -19,7 +19,7 @@ use crate::{
     scales::{CategoricalColorScale, ContinuousColorScale},
     stats::{HistogramBins, HistogramStat, RegressionBand},
     text::{TextAlignment, TextLayout},
-    NumericFormat, Output, Text, Theme,
+    NumericFormat, Output, Plot, Text, Theme,
 };
 use std::path::Path;
 
@@ -797,8 +797,17 @@ family_forward!(Interaction,styles(styles:impl IntoIterator<Item=InteractionStyl
 family_forward!(Waterfall,total_format(format: impl Into<Option<NumericFormat>>));
 family_forward!(Waterfall,total_labels(labels:WaterfallLabels));
 family_forward!(Waterfall,total_text_layout(layout:TextLayout));
-family_forward!(Matrix,matrix_row_text_layout(layout:TextLayout));
-family_forward!(Matrix,matrix_column_text_layout(layout:TextLayout));
+macro_rules! matrix_family_forward {
+    ($name:ident($($arg:ident:$ty:ty),*)) => {
+        impl<K: kind::MatrixFamily> PlotAdapter<'_, K> {
+            #[doc=concat!("Forward native Matrix ",stringify!($name)," configuration.")]
+            #[must_use]
+            pub fn $name(mut self,$($arg:$ty),*)->Self { self.plot=self.plot.$name($($arg),*); self }
+        }
+    };
+}
+matrix_family_forward!(matrix_row_text_layout(layout:TextLayout));
+matrix_family_forward!(matrix_column_text_layout(layout:TextLayout));
 macro_rules! layer_forward {
     ($family:ident,$layer:ty) => {
         impl PlotAdapter<'_, kind::$family> {
@@ -1332,7 +1341,9 @@ impl PlotAdapter<'_, kind::Matrix> {
         self.plot = self.plot.corner(corner);
         self
     }
+}
 
+impl<K: kind::MatrixFamily> PlotAdapter<'_, K> {
     /// Forward the original variable's numeric tick format to both Matrix axes.
     pub fn matrix_tick_format(
         mut self,
@@ -1340,6 +1351,98 @@ impl PlotAdapter<'_, kind::Matrix> {
         format: impl Into<Option<NumericFormat>>,
     ) -> crate::Result<Self> {
         self.plot = self.plot.matrix_tick_format(variable, format)?;
+        Ok(self)
+    }
+}
+
+impl<'source, K: kind::MatrixFamily> PlotAdapter<'source, K> {
+    fn region(
+        self,
+        mark: impl Into<MatrixMark>,
+        apply: impl FnOnce(Plot<K>, crate::plots::MatrixMark) -> crate::Result<Plot<kind::MappedMatrix>>,
+    ) -> std::result::Result<PlotAdapter<'source, kind::MappedMatrix>, crate::AdapterError> {
+        let mark = match mark.into() {
+            MatrixMark::Blank => crate::plots::MatrixMark::Blank,
+            MatrixMark::Pair => crate::plots::MatrixMark::Pair,
+            MatrixMark::Draw(draw) => {
+                crate::plots::MatrixMark::Draw(self.bind_regional_draw(draw)?)
+            }
+        };
+        self.with_plot_kind(|plot| apply(plot, mark))
+    }
+
+    /// Replace the univariate drawing at occupied equal-key pairs.
+    pub fn diagonal(
+        self,
+        mark: impl Into<MatrixMark>,
+    ) -> std::result::Result<PlotAdapter<'source, kind::MappedMatrix>, crate::AdapterError> {
+        self.region(mark, Plot::diagonal)
+    }
+
+    /// Replace the default bivariate drawing, including unequal keys at equal positions.
+    pub fn off_diagonal(
+        self,
+        mark: impl Into<MatrixMark>,
+    ) -> std::result::Result<PlotAdapter<'source, kind::MappedMatrix>, crate::AdapterError> {
+        self.region(mark, Plot::off_diagonal)
+    }
+
+    /// Replace unequal-key pairs strictly below the positional diagonal.
+    pub fn lower(
+        self,
+        mark: impl Into<MatrixMark>,
+    ) -> std::result::Result<PlotAdapter<'source, kind::MappedMatrix>, crate::AdapterError> {
+        self.region(mark, Plot::lower)
+    }
+
+    /// Replace unequal-key pairs strictly above the positional diagonal.
+    pub fn upper(
+        self,
+        mark: impl Into<MatrixMark>,
+    ) -> std::result::Result<PlotAdapter<'source, kind::MappedMatrix>, crate::AdapterError> {
+        self.region(mark, Plot::upper)
+    }
+
+    /// Replace one occupied cell by original keys, ahead of every regional rule.
+    pub fn pair_mark(
+        self,
+        x: impl Into<crate::data::RawKey>,
+        y: impl Into<crate::data::RawKey>,
+        mark: impl Into<MatrixMark>,
+    ) -> std::result::Result<PlotAdapter<'source, kind::MappedMatrix>, crate::AdapterError> {
+        let x = x.into();
+        let y = y.into();
+        self.region(mark, |plot, mark| plot.pair_mark(x, y, mark))
+    }
+}
+
+impl PlotAdapter<'_, kind::MappedMatrix> {
+    /// Resume the effective regional rule at an occupied pair.
+    pub fn clear_pair_mark(
+        mut self,
+        x: impl Into<crate::data::RawKey>,
+        y: impl Into<crate::data::RawKey>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.clear_pair_mark(x, y)?;
+        Ok(self)
+    }
+
+    /// Effective original draw before local edits, if the selected cell has one.
+    pub fn panel_draw(
+        &self,
+        panel: &crate::layout::PanelPath,
+    ) -> crate::Result<Option<&crate::data::PanelDraw>> {
+        self.plot.panel_draw(panel)
+    }
+
+    /// Snapshot the bound child at a Matrix path.
+    pub fn get_panel(&self, panel: &crate::layout::PanelPath) -> crate::Result<Plot> {
+        self.plot.get_panel(panel)
+    }
+
+    /// Change occupancy by position, binding only newly occupied children.
+    pub fn corner(mut self, corner: bool) -> crate::Result<Self> {
+        self.plot = self.plot.corner(corner)?;
         Ok(self)
     }
 }

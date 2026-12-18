@@ -26,9 +26,9 @@ mod projection_tests;
 mod status;
 mod wide;
 
-pub use panel::PanelDraw;
 #[doc(hidden)]
 pub use panel::PanelIdInput;
+pub use panel::{MatrixMark, PanelDraw};
 
 pub(crate) type Context<'source> = Option<Rc<dyn ArraySource + 'source>>;
 pub(crate) fn context<'source>(
@@ -219,11 +219,11 @@ families!(
     Marginal,
     MappedMarginal,
     Matrix,
+    MappedMatrix,
     Beeswarm,
     Waterfall
 );
 impl AdapterExactFamily for kind::Drawing {}
-impl AdapterExactFamily for kind::MappedMatrix {}
 
 impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
     fn bound(

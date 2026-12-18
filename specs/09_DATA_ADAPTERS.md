@@ -787,6 +787,31 @@ reads the declaration and `get_panel(&path)` snapshots the actual child.
 `into_parts` and `from_parts` preserve the declaration and binding metadata.
 After disconnection, new fields must use direct inputs, not table selectors.
 
+### Matrix Draws
+
+The ndarray and Polars `Matrix` and `MappedMatrix` adapters accept
+`diagonal(mark)?`, `off_diagonal(mark)?`, `lower(mark)?`, `upper(mark)?`
+and `pair_mark(x, y, mark)?` by original typed `RawKey`. Each returns
+`MappedMatrix`. A mark accepts the adapter or core `PanelDraw`, a bare panel
+function, a native or adapter plot, a structural core `plots::MatrixMark`, or
+the adapter `MatrixMark` (`Blank`, `Pair` or `Draw`). Named fields bind once
+against the Matrix observation domain before mounting; only the parent can
+supply observation IDs. Native selection order, corner masking and revival,
+strict original-key paths, and `Blank`/`Pair` semantics follow
+`02_RENDERING_CONTRACT.md`.
+
+`MappedMatrix` adds `clear_pair_mark(x, y)?`, fallible `corner(bool)?`,
+`panel_draw(&path)` and `get_panel(&path)`; `source_rows`, `hue` and
+`group` regenerate only affected projected children and preserve independent
+drawings. `panel_draw` reads the effective core declaration, and
+`get_panel` snapshots the actual child. Bound region draws are native core
+`PanelDraw` declarations, so Full capture retains their rules, attached
+fields and original selectors, and rebuilding with a replacement table applies
+the new binding domain; process-local functions still fail capture at their
+rule path. `into_parts` and `from_parts` preserve the declarations and binding
+metadata. After disconnection, new fields must use direct inputs, not table
+selectors.
+
 PointInterval/Coefficient/Forest status is explicit: Boolean true/false maps to
 Estimated/NotEstimable; categorical status uses an exact supplied mapping.
 Null/unmapped status fails at binding; numeric absence never infers availability.

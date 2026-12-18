@@ -55,9 +55,9 @@ pub use error::AdapterError;
 pub use frontend::PanelIdInput;
 pub use frontend::{
     Bar, Beeswarm, Boxplot, Coefficient, Density, Dumbbell, Forest, Heatmap, Histogram,
-    HorizontalBar, Interaction, Line, LinePath, MappedMarginal, Marginal, Matrix, PanelDraw,
-    PlotAdapter, PointInterval, Qq, Raincloud, Regression, Scatter, StackedBar,
-    StackedHorizontalBar, Trajectory, Violin, Waterfall,
+    HorizontalBar, Interaction, Line, LinePath, MappedMarginal, MappedMatrix, Marginal, Matrix,
+    MatrixMark, PanelDraw, PlotAdapter, PointInterval, Qq, Raincloud, Regression, Scatter,
+    StackedBar, StackedHorizontalBar, Trajectory, Violin, Waterfall,
 };
 pub use layers::LayerAdapter;
 pub use lichtung_plot::{
