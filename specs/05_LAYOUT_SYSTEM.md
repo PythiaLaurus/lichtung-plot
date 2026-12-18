@@ -5695,6 +5695,16 @@ font metric; `Cell::padding` supplies four independent em or px lengths.
 An explicit display overrides presentation only. Missing cells are blank
 by default, NaN remains visible, and integer text retains all digits.
 
+`plots::CellStyle` is the partial declaration at each scope. `Cell::style`,
+`row_style`, `column_style` and `table_style` replace the corresponding
+declaration. Resolve each property independently in that order before font
+discovery; unset typography and padding use the theme roles above. Explicit
+typography and alignment in the displayed `Text` take precedence. An em is
+relative to the selected text size. A spanning cell uses its anchor. Row
+styles include the row header, column styles include the column header and
+any numeric explanation. These rules never populate holes. `apply_cell_edits`
+also transfers styles by the row and column selectors captured at declaration.
+
 Column requirements include the actual hard and preferred text widths and
 padding across each anchor's span. Wrap at the allocated inner width, then
 allocate rows from the occupied heights and vertical padding. There are no

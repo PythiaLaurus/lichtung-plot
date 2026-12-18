@@ -8,7 +8,7 @@ use crate::{
     layout::{TrackSize, TrackSizeKind},
     plots::{
         table::{Cells, TableData},
-        Cell, CellValue, TableColumn, TableField,
+        Cell, CellStyle, CellValue, TableColumn, TableField,
     },
     Error, Result,
 };
@@ -167,7 +167,7 @@ impl Plot<Table> {
         self.set_cell(row, column, cell)
     }
 
-    /// Apply explicit body edits to this new table by their captured keys
+    /// Apply body edits and table, row and column styles by their captured keys
     /// or slots. A presentation-only edit retains the receiving observation.
     /// Missing IDs, keys, and anchors fail the whole operation.
     pub fn apply_cell_edits(mut self, previous: &Self) -> Result<Self> {
@@ -232,6 +232,46 @@ impl Plot<Table> {
             "row header",
         )?;
         Ok(self)
+    }
+
+    /// Replace table-wide cell defaults, including headers.
+    pub fn table_style(mut self, style: CellStyle) -> Result<Self> {
+        self.table_mut().styles.set_table(style)?;
+        Ok(self)
+    }
+
+    /// Explicit table-wide cell defaults.
+    pub fn get_table_style(&self) -> Option<&CellStyle> {
+        self.table_data().styles.table()
+    }
+
+    /// Style a body row and its row header. A spanning cell uses its anchor.
+    pub fn row_style(mut self, row: usize, style: CellStyle) -> Result<Self> {
+        if row >= self.table_shape().0 {
+            return Err(Error::Data(
+                format!("table row {row} outside {} rows", self.table_shape().0).into(),
+            ));
+        }
+        let id = self.get_source_rows()?.and_then(|rows| rows.get(row));
+        self.table_mut().styles.set_row(row, id, style)?;
+        Ok(self)
+    }
+
+    /// Explicit row declaration.
+    pub fn get_row_style(&self, row: usize) -> Option<&CellStyle> {
+        self.table_data().styles.row(row)
+    }
+
+    /// Style a body column and its header by current slot. Preserve its original key.
+    pub fn column_style(mut self, column: usize, style: CellStyle) -> Result<Self> {
+        self.table_field(column)?;
+        self.table_mut().set_column_style(column, style)?;
+        Ok(self)
+    }
+
+    /// Explicit column declaration.
+    pub fn get_column_style(&self, column: usize) -> Option<&CellStyle> {
+        self.table_data().styles.column(column)
     }
 
     /// Set a body column's Grid policy, shared with column headers.
@@ -317,10 +357,13 @@ mod tests {
         ])?
         .source_rows(SourceRows::new([10, 20])?)
         .column_headers(["B", "A"])?;
-        let label = first.cell(1, 0)?.display("pending");
+        let start = CellStyle::new().alignment(crate::text::TextAlignment::Start);
+        let label = first.cell(1, 0)?.display("pending").style(start.clone());
         let old = first.cell_by_key(10, "B")?;
         let edited = first
             .clone()
+            .row_style(0, start.clone())?
+            .column_style(1, start.clone())?
             .set_cell(1, 0, label)?
             .set_cell_value(0, 1, 3)?;
         let changed = edited.cell(0, 1)?;
@@ -340,6 +383,9 @@ mod tests {
         assert_eq!(moved.source(), changed.source());
         assert_eq!(moved.row_slot(), Some(1));
         let labelled = applied.cell_by_key(20, "A")?;
+        assert_eq!(applied.get_row_style(1), Some(&start));
+        assert_eq!(applied.get_column_style(0), Some(&start));
+        assert_eq!(labelled.get_style(), Some(&start));
         assert_eq!(labelled.value(), &20.into());
         assert_eq!(labelled.source(), next.cell(0, 1)?.source());
         assert_eq!(labelled.display_text().as_str(), "pending");

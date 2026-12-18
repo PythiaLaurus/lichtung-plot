@@ -33,23 +33,8 @@ impl CellEdit {
     }
 
     fn resolve(&self, table: &TableData, rows: Option<&SourceRows>) -> Result<Position> {
-        let row = match self.row {
-            MemberAddress::RowId(id) => rows.and_then(|rows| rows.slot(id)).ok_or_else(|| {
-                Error::Data(format!("missing table row ID {id} for cell edit").into())
-            })?,
-            MemberAddress::Slot(slot) => slot,
-            _ => unreachable!("table row selector"),
-        };
-        let column = match &self.column {
-            MemberAddress::Key(key) => {
-                if matches!(table.body, Body::Rows(_)) {
-                    return Err(Error::Data("keyed cell edit requires bound columns".into()));
-                }
-                table.column_slot(key)?
-            }
-            MemberAddress::Slot(slot) => *slot,
-            _ => unreachable!("table column selector"),
-        };
+        let row = table.resolve_row(&self.row, rows)?;
+        let column = table.resolve_column(&self.column)?;
         Ok((row, column))
     }
 }
@@ -67,6 +52,47 @@ impl CellSource {
 }
 
 impl TableData {
+    pub(super) fn column_address(&self, slot: usize) -> MemberAddress {
+        self.field(slot).map_or(MemberAddress::Slot(slot), |field| {
+            MemberAddress::Key(field.key().clone())
+        })
+    }
+
+    pub(super) fn resolve_row(
+        &self,
+        address: &MemberAddress,
+        rows: Option<&SourceRows>,
+    ) -> Result<usize> {
+        match *address {
+            MemberAddress::RowId(id) => rows
+                .and_then(|rows| rows.slot(id))
+                .ok_or_else(|| Error::Data(format!("missing table row ID {id} for edit").into())),
+            MemberAddress::Slot(slot) if slot < self.shape.0 => Ok(slot),
+            MemberAddress::Slot(slot) => Err(Error::Data(
+                format!("table row {slot} outside {} rows", self.shape.0).into(),
+            )),
+            _ => unreachable!("table row selector"),
+        }
+    }
+
+    pub(super) fn resolve_column(&self, address: &MemberAddress) -> Result<usize> {
+        match address {
+            MemberAddress::Key(key) => {
+                if matches!(self.body, Body::Rows(_)) {
+                    return Err(Error::Data(
+                        "keyed table edit requires bound columns".into(),
+                    ));
+                }
+                self.column_slot(key)
+            }
+            MemberAddress::Slot(slot) if *slot < self.shape.1 => Ok(*slot),
+            MemberAddress::Slot(slot) => Err(Error::Data(
+                format!("table column {slot} outside {} columns", self.shape.1).into(),
+            )),
+            _ => unreachable!("table column selector"),
+        }
+    }
+
     pub(crate) fn edit_cell(
         &mut self,
         at: Position,
@@ -83,9 +109,7 @@ impl TableData {
                 || !old.source.same_observation(&cell.source)
         });
         let row = row_id.map_or(MemberAddress::Slot(at.0), MemberAddress::RowId);
-        let column = self.field(at.1).map_or(MemberAddress::Slot(at.1), |field| {
-            MemberAddress::Key(field.key().clone())
-        });
+        let column = self.column_address(at.1);
         cell.edit = Some(Arc::new(CellEdit {
             row,
             column,
@@ -95,6 +119,7 @@ impl TableData {
     }
 
     pub(crate) fn apply_edits(&mut self, previous: &Self, rows: Option<&SourceRows>) -> Result<()> {
+        self.apply_styles(&previous.styles, rows)?;
         let mut targets = std::collections::BTreeSet::new();
         for (_, cell) in previous.body_cells() {
             crate::operation::check()?;
@@ -112,7 +137,7 @@ impl TableData {
                 target = cell.clone();
             } else {
                 target.display.clone_from(&cell.display);
-                target.padding.clone_from(&cell.padding);
+                target.style.clone_from(&cell.style);
                 target.span = cell.span;
                 if !target.edit().is_some_and(CellEdit::replaces_value) {
                     target.edit.clone_from(&cell.edit);

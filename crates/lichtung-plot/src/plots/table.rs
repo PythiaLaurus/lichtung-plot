@@ -5,12 +5,14 @@ use std::{collections::BTreeMap, sync::Arc};
 use crate::{
     canvas::TrackDeclarations,
     data::{DataSourceInfo, RawKey},
-    layout::Insets,
     Error, Result, Text,
 };
 
 mod column;
 mod edit;
+mod style;
+pub use style::CellStyle;
+pub(crate) use style::Styles;
 mod value;
 pub use column::{TableColumn, TableField};
 pub use edit::CellEdit;
@@ -32,7 +34,7 @@ pub struct Cell {
     edit: Option<Arc<CellEdit>>,
     display: Option<Text>,
     pub(crate) span: [usize; 2],
-    padding: Option<Insets>,
+    style: Option<Arc<CellStyle>>,
 }
 
 impl<T: Into<CellValue>> From<T> for Cell {
@@ -58,7 +60,7 @@ impl Cell {
             edit: None,
             display: None,
             span: [1, 1],
-            padding: None,
+            style: None,
         }
     }
 
@@ -122,8 +124,8 @@ impl Cell {
             column::validate_key(key)
                 .map_err(|e| Error::Data(format!("table cell ({row}, {column}): {e}").into()))?;
         }
-        if let Some(padding) = self.get_padding() {
-            padding.validate_em_px()?;
+        if let Some(style) = self.get_style() {
+            style.validate()?;
         }
         Ok(())
     }
@@ -170,18 +172,6 @@ impl Cell {
     /// Row and column extent, including the anchor.
     pub const fn get_span(&self) -> (usize, usize) {
         (self.span[0], self.span[1])
-    }
-
-    /// Physical insets in CSS pixels or local font em.
-    #[must_use]
-    pub fn padding(mut self, padding: Insets) -> Self {
-        self.padding = Some(padding);
-        self
-    }
-
-    /// The explicit insets, if supplied.
-    pub fn get_padding(&self) -> Option<&Insets> {
-        self.padding.as_ref()
     }
 }
 
@@ -267,6 +257,7 @@ impl Cells {
 pub(crate) struct TableData {
     pub(crate) shape: Position,
     body: Body,
+    pub(crate) styles: style::Styles,
     pub(crate) row_headers: Arc<Cells>,
     pub(crate) column_headers: Arc<Cells>,
     pub(crate) rows: TrackDeclarations,
@@ -284,6 +275,7 @@ impl TableData {
         Ok(Self {
             shape: (rows, columns),
             body: Body::Rows(Arc::default()),
+            styles: style::Styles::default(),
             row_headers: Arc::default(),
             column_headers: Arc::default(),
             rows: TrackDeclarations::default(),

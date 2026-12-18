@@ -20,7 +20,7 @@ use crate::layout::{
     AddressRole, ComponentAddress, PaintRole, PanelPath, PixelRect, PreparedTextRequirement,
     PreparedTextRole, ResolvedInsets, ResolvedTextPlan, RootFramePlan,
 };
-use crate::plots::CellValue;
+use crate::plots::{table::Styles, Cell, CellStyle, CellValue};
 use crate::render::backend::{with_paint, Backend, PlacedText};
 use crate::text::{TextAlignment, TextRequestContext, TextService};
 use crate::theme::{LocalMetric, ResolvedTheme, TextTheme};
@@ -28,9 +28,30 @@ use crate::{Error, Result, Text};
 
 use super::tracks::{pixels, table_tracks};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CellAt {
+    Body(usize, usize),
+    RowHeader(usize),
+    ColumnHeader(usize),
+    Explanation(usize),
+}
+
+impl CellAt {
+    fn header(self) -> bool {
+        !matches!(self, Self::Body(..))
+    }
+    fn axes(self) -> (Option<usize>, Option<usize>) {
+        match self {
+            Self::Body(r, c) => (Some(r), Some(c)),
+            Self::RowHeader(r) => (Some(r), None),
+            Self::ColumnHeader(c) | Self::Explanation(c) => (None, Some(c)),
+        }
+    }
+}
+
 struct Entry {
     text: Option<Text>,
-    header: bool,
+    at: CellAt,
     alignment: TextAlignment,
     padding: ResolvedInsets,
     row: usize,
@@ -41,23 +62,27 @@ struct Entry {
 
 impl Entry {
     fn capture(
-        cell: &crate::plots::Cell,
-        label: Option<&str>,
-        header: bool,
+        at: CellAt,
+        cell: Option<&Cell>,
+        mut text: Text,
         (row, column): (usize, usize),
+        styles: &Styles,
         theme: &ResolvedTheme,
         scope: &FitScope,
     ) -> Result<Self> {
-        let text = match (cell.get_display(), label) {
-            (None, Some(label)) => Text::new(label),
-            _ => cell.display_text(),
-        };
+        let (r, c) = at.axes();
+        let layers = styles.cascade(cell, r, c);
+        if text.get_style().is_none() {
+            if let Some(style) = layers.iter().flatten().find_map(|s| s.get_text_style()) {
+                text = text.style(style.clone());
+            }
+        }
         let text = (text.needs_prose() || !text.as_str().is_empty()).then_some(text);
         if let Some(text) = &text {
             text.validate_content("table cell")?;
         }
         let roles = theme.typography.get_composition();
-        let style = if header {
+        let style = if at.header() {
             roles.get_composition_header()
         } else {
             roles.get_body()
@@ -67,37 +92,45 @@ impl Entry {
             .and_then(Text::get_style)
             .unwrap_or(style)
             .get_font_size();
-        let padding = match cell.get_padding() {
+        let padding = match layers.iter().flatten().find_map(|s| s.get_padding()) {
             Some(insets) => insets.resolve(LocalMetric::css_pixels(size)?, None)?,
             None => theme.annotations.get_cells().value_lengths(size)?,
         };
-        let default = if !header
-            && matches!(
-                cell.value(),
-                CellValue::Integer(_) | CellValue::Float(_) | CellValue::Decimal { .. }
-            ) {
-            TextAlignment::End
-        } else {
-            TextAlignment::Start
-        };
+        let numeric = matches!(at, CellAt::Explanation(_))
+            || (!at.header()
+                && cell.is_some_and(|cell| {
+                    matches!(
+                        cell.value(),
+                        CellValue::Integer(_) | CellValue::Float(_) | CellValue::Decimal { .. }
+                    )
+                }));
+        let default = layers
+            .into_iter()
+            .flatten()
+            .find_map(CellStyle::get_alignment)
+            .unwrap_or(if numeric {
+                TextAlignment::End
+            } else {
+                TextAlignment::Start
+            });
         let alignment = text
             .as_ref()
             .map_or(default, |t| t.resolved_alignment(default));
         Ok(Self {
             text,
-            header,
+            at,
             alignment,
             padding,
             row,
             column,
-            span: cell.span,
+            span: cell.map_or([1, 1], |cell| cell.span),
             scope: scope.clone(),
         })
     }
 
     fn style<'a>(&self, theme: &'a ResolvedTheme) -> &'a TextTheme {
         let roles = theme.typography.get_composition();
-        if self.header {
+        if self.at.header() {
             roles.get_composition_header()
         } else {
             roles.get_body()
@@ -182,49 +215,50 @@ impl TableSource {
         let scope = FitScope::new(owner, 0);
         let dc = usize::from(left);
         fit::reserve(&mut entries, data.anchor_count()?, "table anchors")?;
-        for (cells, dr, dc) in [
-            (&data.column_headers, 0, dc),
-            (&data.row_headers, body_start, 0),
-        ] {
-            for (&(r, c), cell) in &cells.anchors {
-                crate::operation::check()?;
-                entries.push(Entry::capture(
-                    cell,
-                    None,
-                    true,
-                    (r + dr, c + dc),
-                    &theme,
-                    &scope,
-                )?);
-            }
+        let capture = |at, cell, text, position| {
+            Entry::capture(at, cell, text, position, &data.styles, &theme, &scope)
+        };
+        for (&(_, c), cell) in &data.column_headers.anchors {
+            crate::operation::check()?;
+            entries.push(capture(
+                CellAt::ColumnHeader(c),
+                Some(cell),
+                cell.display_text(),
+                (0, c + dc),
+            )?);
+        }
+        for (&(r, _), cell) in &data.row_headers.anchors {
+            crate::operation::check()?;
+            entries.push(capture(
+                CellAt::RowHeader(r),
+                Some(cell),
+                cell.display_text(),
+                (r + body_start, 0),
+            )?);
         }
         for ((r, c), cell) in data.body_cells() {
             crate::operation::check()?;
             let label = labels.get_mut(&c).and_then(|column| column.at(r));
-            entries.push(Entry::capture(
-                cell,
-                label,
-                false,
+            let text = match (cell.get_display(), label) {
+                (None, Some(label)) => Text::new(label),
+                _ => cell.display_text(),
+            };
+            entries.push(capture(
+                CellAt::Body(r, c),
+                Some(cell),
+                text,
                 (r + body_start, c + dc),
-                &theme,
-                &scope,
             )?);
         }
-        for (&column, presentation) in &numeric {
+        for (&c, presentation) in &numeric {
             if let Some(text) = &presentation.set.explanation {
                 fit::reserve_growth(&mut entries, 1, "numeric column explanation")?;
-                let style = theme.typography.get_composition().get_composition_header();
-                let size = text.get_style().unwrap_or(style).get_font_size();
-                entries.push(Entry {
-                    text: Some(text.clone()),
-                    header: true,
-                    alignment: text.resolved_alignment(TextAlignment::End),
-                    padding: theme.annotations.get_cells().value_lengths(size)?,
-                    row: usize::from(top),
-                    column: column + usize::from(left),
-                    span: [1, 1],
-                    scope: scope.clone(),
-                });
+                entries.push(capture(
+                    CellAt::Explanation(c),
+                    None,
+                    text.clone(),
+                    (usize::from(top), c + dc),
+                )?);
             }
         }
         entries.sort_unstable_by_key(|cell| (cell.row, cell.column));
@@ -279,7 +313,7 @@ impl TableSource {
             )?;
         }
         for cell in &self.entries {
-            let role = if cell.header {
+            let role = if cell.at.header() {
                 PreparedTextRole::Header
             } else {
                 PreparedTextRole::Body
