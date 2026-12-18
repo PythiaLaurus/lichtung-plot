@@ -15,6 +15,7 @@ use crate::{
 };
 use std::sync::Arc;
 
+mod frame;
 mod text;
 pub(crate) use text::{
     outline_design_glyph, validate_design_glyph, CanonicalImage, CanonicalRule, CanonicalTextLine,
@@ -23,6 +24,7 @@ pub(crate) use text::{
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct CanonicalTextPayload {
+    pub(crate) frame: Option<Box<frame::PlacedFrame>>,
     pub(crate) text: crate::layout::text::FrozenText,
     pub(crate) reading: Option<crate::text::value::Reading>,
     pub(crate) center: CanonicalPoint,
@@ -142,8 +144,15 @@ impl CanonicalPlannedText {
             })
             .transpose()?;
         let center = canonical.position.inverted(height)?;
+        let rotation_sin_cos = canonical.rotation.value().to_radians().sin_cos();
+        let frame = plan
+            .frame
+            .as_deref()
+            .map(|frame| frame.place(center, rotation_sin_cos, anchor, reference))
+            .transpose()?;
         Ok(Self(
             Arc::new(CanonicalTextPayload {
+                frame,
                 reading: if let Some(original) =
                     plan.inline_coverage.as_ref().and_then(|c| c.original())
                 {
@@ -159,7 +168,7 @@ impl CanonicalPlannedText {
                 text: plan.freeze_selected(),
                 center,
                 rotation: canonical.rotation,
-                rotation_sin_cos: canonical.rotation.value().to_radians().sin_cos(),
+                rotation_sin_cos,
                 lines,
                 clip,
                 suppressed,

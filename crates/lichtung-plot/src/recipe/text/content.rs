@@ -140,6 +140,11 @@ impl Text {
 
     pub(crate) fn validate_recipe_text(&self, role: &str) -> Result<()> {
         self.validate_content(role)?;
+        if self.get_layout().and_then(TextLayout::get_frame).is_some() {
+            return Err(invalid(format!(
+                "{role}: TextLayout.frame cannot be saved in a recipe yet"
+            )));
+        }
         if self.get_markup_source().is_some() {
             return Ok(());
         }

@@ -80,7 +80,11 @@ fn text_extent(text: &CanonicalPlannedText, clip: Rect) -> Result<InkExtent> {
         clip
     };
     let center = text.center.value();
-    let mut ink = InkExtent::Empty;
+    let mut ink = if let Some(frame) = &text.frame {
+        frame.ink(Some(clip), &[])?
+    } else {
+        InkExtent::Empty
+    };
     if crate::layout::text::path::needs_path_ink(&text.text.paths) {
         let local = Rect::new(
             clip.left() - center.x,

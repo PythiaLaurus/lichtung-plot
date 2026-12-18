@@ -777,6 +777,7 @@ impl GeometryBackend {
     ) -> Result<ResolvedTextPlan, Error> {
         self.font_environment
             .plan_text(TextPlanInput {
+                frame: None,
                 size_trace: None,
                 direction: crate::text::TextDirection::Auto,
                 source: text,
@@ -1079,6 +1080,23 @@ fn visit_ink(
         90.0 => (1.0, 0.0),
         _ => rotation.to_radians().sin_cos(),
     };
+    if plan
+        .frame
+        .as_ref()
+        .is_some_and(|frame| frame.fill.is_some() || frame.stroke.is_some())
+    {
+        let b = crate::layout::text::placement::logical_bounds(placement, plan).ok()?;
+        let painted = GeometryBox {
+            left: b.x0,
+            right: b.x1,
+            bottom: b.y0,
+            top: b.y1,
+            weight,
+        };
+        if let Some(bounds) = painted.outward().clipped(clip) {
+            visit(bounds);
+        }
+    }
     for line in &plan.lines {
         let Some(ink) = line.ink_quanta else { continue };
         let line_x = line.translation_x_quanta as f64 / quanta;

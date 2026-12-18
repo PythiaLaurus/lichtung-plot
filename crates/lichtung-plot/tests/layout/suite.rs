@@ -8,3 +8,4 @@ mod rich_numbers;
 mod rich_ticks;
 mod rich_titles;
 mod root_sizing;
+mod text_frame;

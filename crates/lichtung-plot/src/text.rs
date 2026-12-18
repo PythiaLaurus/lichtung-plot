@@ -8,6 +8,8 @@ pub use crate::font::canonical::{
 pub use crate::spec::TextWeight;
 
 mod fit;
+mod frame;
+pub use frame::{TextFrame, TextFrameShape};
 mod markup;
 mod metrics;
 pub(crate) mod outline;
@@ -53,6 +55,7 @@ pub struct TextLayout {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct TextInstructions {
+    frame: Option<frame::SharedFrame>,
     pub(crate) fit: Option<TextFit>,
     pub(crate) fit_priority: Option<TextFitPriority>,
     pub(crate) direction: Option<TextDirection>,
@@ -159,6 +162,7 @@ impl TextLayout {
 
     pub(crate) fn instructions(&self) -> &TextInstructions {
         static EMPTY: TextInstructions = TextInstructions {
+            frame: None,
             fit: None,
             fit_priority: None,
             direction: None,

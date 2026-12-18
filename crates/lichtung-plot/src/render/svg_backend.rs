@@ -334,11 +334,16 @@ impl<S: SvgSink> SvgSerializer<S> {
         if let Some(clip) = text.0.clip {
             self.begin_canonical_clip(clip)?;
         }
-        let result = if let Some(reading) = &text.0.reading {
-            self.draw_prose(text, reading)
-        } else {
-            self.draw_planned_lines(text)
-        };
+        let result = (|| {
+            if let Some(frame) = &text.0.frame {
+                self.draw_vector_path(&frame.vector)?;
+            }
+            if let Some(reading) = &text.0.reading {
+                self.draw_prose(text, reading)
+            } else {
+                self.draw_planned_lines(text)
+            }
+        })();
         let end = if text.0.clip.is_some() {
             self.end_clip()
         } else {

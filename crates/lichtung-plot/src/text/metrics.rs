@@ -229,7 +229,11 @@ pub struct TextMetrics {
     lines: Vec<TextLineMetrics>,
     logical: Rect,
     ink: Option<Rect>,
+    text_ink: Option<Rect>,
     width: f64,
+    height: f64,
+    frame: Option<Rect>,
+    page_text_ink: Option<Rect>,
     font_size: f64,
     page_logical: Option<Rect>,
     page_ink: Option<Rect>,
@@ -262,7 +266,17 @@ impl TextMetrics {
     pub const fn logical_bounds(&self) -> Rect {
         self.logical
     }
-    /// Union of all outward ink bounds before clipping, including decorations.
+    /// Outward bounds of the selected text alone, including rules and images.
+    pub const fn text_ink_bounds(&self) -> Option<Rect> {
+        self.text_ink
+    }
+
+    /// The local background path box, before stroke expansion or rotation.
+    pub const fn frame_bounds(&self) -> Option<Rect> {
+        self.frame
+    }
+
+    /// Union of text, decoration and painted frame bounds before clipping.
     pub const fn ink_bounds(&self) -> Option<Rect> {
         self.ink
     }
@@ -272,6 +286,10 @@ impl TextMetrics {
         self.page_logical
     }
     /// Page envelope of nontransparent glyph ink, graphics and rules before clipping.
+    pub const fn page_text_ink_bounds(&self) -> Option<Rect> {
+        self.page_text_ink
+    }
+    /// Page envelope including the painted frame, before clipping.
     pub const fn page_ink_bounds(&self) -> Option<Rect> {
         self.page_ink
     }
@@ -280,13 +298,13 @@ impl TextMetrics {
     pub const fn visible_bounds(&self) -> Option<Rect> {
         self.visible
     }
-    /// Selected alignment width (the widest line's ink span).
+    /// Selected alignment width including any frame padding and stroke outsets.
     pub const fn width(&self) -> f64 {
         self.width
     }
-    /// Full block height including interline leading.
+    /// Full block height including leading and any frame padding and stroke outsets.
     pub const fn height(&self) -> f64 {
-        self.logical.height()
+        self.height
     }
     /// First local baseline, absent for hidden text.
     pub fn first_baseline(&self) -> Option<f64> {
@@ -307,7 +325,11 @@ impl TextMetrics {
             lines: Vec::new(),
             logical: Edges::default().rect()?,
             ink: None,
+            text_ink: None,
             width: 0.,
+            height: 0.,
+            frame: None,
+            page_text_ink: None,
             font_size,
             page_logical: None,
             page_ink: None,
@@ -329,9 +351,14 @@ impl TextMetrics {
         crate::data::source::reserve_source(&mut lines, content.lines.len())?;
         let mut ink = None;
         let mut logical = None;
-        let ascent = content.first_baseline_quanta.unwrap_or(0);
+        let edges = content
+            .frame
+            .as_ref()
+            .map(|frame| frame.edges)
+            .unwrap_or_default();
+        let ascent = difference(content.first_baseline_quanta.unwrap_or(0), edges.top)?;
         let descent = difference(
-            content.height_quanta,
+            difference(content.height_quanta, edges.bottom)?,
             content.last_baseline_quanta.unwrap_or(0),
         )?;
         for (index, line) in content.lines.iter().enumerate() {
@@ -383,11 +410,28 @@ impl TextMetrics {
                 path: None,
             });
         }
+        let text_ink = ink.map(Edges::rect).transpose()?;
+        let mut block_ink = text_ink;
+        if let Some(frame) = &content.frame {
+            match frame.ink()? {
+                crate::layout::InkExtent::Empty => {}
+                crate::layout::InkExtent::Bounds(bounds) => {
+                    block_ink = Some(text_ink.map_or(bounds, |body| body.union(bounds)));
+                }
+                crate::layout::InkExtent::Unknown => {
+                    return Err(Error::Render("cannot establish text frame ink".into()))
+                }
+            }
+        }
         Ok(Self {
             lines,
+            text_ink,
             logical: logical.unwrap_or_default().rect()?,
-            ink: ink.map(Edges::rect).transpose()?,
+            ink: block_ink,
             width: px(content.width_quanta),
+            height: px(content.height_quanta),
+            frame: content.frame.as_ref().map(|frame| frame.bounds),
+            page_text_ink: None,
             font_size: content.style.font_size,
             page_logical: None,
             page_ink: None,

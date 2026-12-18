@@ -6,7 +6,7 @@ use crate::style::{ColorStop, FillRule, LineCap, LineJoin, SpreadMode};
 use crate::Color;
 
 /// Resolved top-down SVG paint operand.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CanonicalSvgPaint {
     /// Solid RGBA paint.
     Solid(Color),
@@ -83,7 +83,7 @@ impl CanonicalSvgPaint {
 }
 
 /// Resolved top-down SVG stroke operand.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CanonicalSvgStroke {
     pub(crate) paint: CanonicalSvgPaint,
     pub(crate) width: f64,
@@ -100,7 +100,7 @@ mod gap;
 pub(crate) use gap::GapStroke;
 
 /// One resolved top-down CSS-pixel vector path with optional fill and stroke.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CanonicalVectorPath {
     pub(crate) svg_d: String,
     pub(crate) fill: Option<CanonicalSvgPaint>,

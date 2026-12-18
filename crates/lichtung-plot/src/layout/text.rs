@@ -20,6 +20,7 @@ use crate::theme::Color;
 
 pub(crate) mod ellipsis;
 pub(crate) mod font_fit;
+pub(crate) mod frame;
 pub(crate) mod inline;
 pub(crate) mod path;
 pub(crate) mod placement;
@@ -89,6 +90,7 @@ pub(crate) struct TextPlanProvenance {
 
 #[derive(Debug, Clone)]
 pub(crate) struct TextPlanInput<'a> {
+    pub(crate) frame: Option<frame::Input<'a>>,
     pub(crate) size_trace: Option<std::sync::Arc<font_fit::stability::Stability>>,
     pub(crate) direction: crate::text::TextDirection,
     pub(crate) source: &'a str,
@@ -442,6 +444,7 @@ pub(crate) struct DisplayFragment {
 #[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(Clone))]
 pub(crate) struct ResolvedTextContent {
+    pub(crate) frame: Option<std::sync::Arc<frame::Measured>>,
     pub(crate) source: String,
     pub(crate) style: ResolvedTextStyle,
     pub(crate) pair_provenance: PairProvenance,
@@ -639,6 +642,7 @@ impl ResolvedTextPlan {
                 selected_rotation: None,
                 occupied_rotation: None,
                 content: std::sync::Arc::new(ResolvedTextContent {
+                    frame: None,
                     source: crate::data::source::copy_source_string(source)?,
                     style: ResolvedTextStyle {
                         stack_source: theme
@@ -726,6 +730,7 @@ impl ResolvedTextPlan {
             exact_override: original.exact_override,
         };
         let content = ResolvedTextContent {
+            frame: None,
             source: crate::data::source::copy_source_string(&self.source)?,
             style,
             inline_coverage: self.inline_coverage.clone(),
@@ -852,6 +857,16 @@ impl ResolvedTextPlan {
             }
         }
         result.preferred_width_quanta = result.preferred_width_quanta.max(result.hard_width_quanta);
+        if let Some(frame) = &self.frame {
+            let extra = frame.edges.horizontal()?;
+            for extent in [
+                &mut result.hard_width_quanta,
+                &mut result.natural_width_quanta,
+                &mut result.preferred_width_quanta,
+            ] {
+                *extent = frame::add(*extent, extra)?;
+            }
+        }
         Ok(result)
     }
 
@@ -973,7 +988,12 @@ impl ResolvedTextPlan {
             .map(|line| line.logical_advance_quanta)
             .max()
             .unwrap_or(0);
-        let conservative_ceil = rounded_advance.saturating_add(i64::from(rounded_advance > 0));
+        let conservative_ceil = rounded_advance
+            .saturating_add(i64::from(rounded_advance > 0))
+            .saturating_add(self.frame.as_ref().map_or(0, |frame| {
+                // The checked block width already contains both edges.
+                frame.edges.left + frame.edges.right
+            }));
         self.clip_size
             .map_or(conservative_ceil, |(width, _)| width.min(conservative_ceil)) as f64
             / CSS_PIXEL_QUANTA as f64
@@ -2942,6 +2962,12 @@ fn finalize_plan(
         Ok::<_, TextPlanError>(width.max(span))
     })?;
 
+    let edges = input
+        .frame
+        .as_ref()
+        .map(|frame| frame.edges)
+        .unwrap_or_default();
+    let first = frame::add(ascent, edges.top)?;
     for (line_index, line) in built_lines.iter_mut().enumerate() {
         let (line_left, line_span) = line.plan.ink_quanta.map_or(Ok((0, 0)), |ink| {
             Ok::<_, TextPlanError>((
@@ -2960,14 +2986,14 @@ fn finalize_plan(
                 .nearest_even_i64("center line alignment")?,
             PhysicalTextAlignment::End => alignment_space,
         };
-        line.plan.translation_x_quanta = alignment_offset
+        line.plan.translation_x_quanta = frame::add(alignment_offset, edges.left)?
             .checked_sub(line_left)
             .ok_or(TextPlanError::Arithmetic("line x translation"))?;
         let line_index =
             i64::try_from(line_index).map_err(|_| TextPlanError::Arithmetic("line index"))?;
         line.plan.translation_y_quanta = line_pitch_quanta
             .checked_mul(line_index)
-            .and_then(|offset| ascent.checked_add(offset))
+            .and_then(|offset| first.checked_add(offset))
             .ok_or(TextPlanError::Arithmetic("line baseline"))?;
     }
 
@@ -3000,14 +3026,20 @@ fn finalize_plan(
                 ),
         )?;
     }
-    let first_baseline_quanta = (line_count > 0).then_some(ascent);
+    let width_quanta = frame::add(width_quanta, edges.horizontal()?)?;
+    let height_quanta = frame::add(height_quanta, edges.vertical()?)?;
+    let frame = input
+        .frame
+        .map(|frame| frame.finish(width_quanta, height_quanta))
+        .transpose()?;
+    let first_baseline_quanta = (line_count > 0).then_some(first);
     let last_baseline_quanta = if line_count == 0 {
         None
     } else {
         Some(
             line_pitch_quanta
                 .checked_mul(line_count - 1)
-                .and_then(|pitch| ascent.checked_add(pitch))
+                .and_then(|pitch| first.checked_add(pitch))
                 .ok_or(TextPlanError::Arithmetic("last baseline"))?,
         )
     };
@@ -3033,6 +3065,7 @@ fn finalize_plan(
             selected_rotation: None,
             occupied_rotation: None,
             content: std::sync::Arc::new(ResolvedTextContent {
+                frame,
                 source,
                 style: ResolvedTextStyle {
                     stack_source,
@@ -3208,6 +3241,7 @@ mod tests {
         alignment: PhysicalTextAlignment,
     ) -> TextPlanInput<'_> {
         TextPlanInput {
+            frame: None,
             size_trace: None,
             direction: crate::text::TextDirection::Auto,
             source,

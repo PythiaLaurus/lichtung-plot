@@ -192,7 +192,7 @@ theme_record!(PyAnnotationTheme, "AnnotationTheme", core::theme::AnnotationTheme
     panel_text_padding: &Bound<'_,PyAny> => get_panel_text_padding (PyInsets) [coerce PyInsets parse_insets],
     waterfall_shelf: PyRef<'_, PyValueShelfSpacing> => get_waterfall_shelf (PyValueShelfSpacing) [borrow PyValueShelfSpacing],
     planning_backdrop: PyRef<'_, PyOpaqueColor> => get_planning_backdrop (PyOpaqueColor) [value PyOpaqueColor],
-});
+} retain get_text_frame = core::Theme::publication().annotations().get_text_frame().clone());
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySizedPointTheme>()?;

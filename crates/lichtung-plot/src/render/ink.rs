@@ -363,7 +363,7 @@ pub(crate) fn append_dot(
 /// A dashed curve can leave the clip entirely in a blank
 /// interval. Stream the same painted runs as picking, keeping only the
 /// outline of one run at a time.
-fn dashed_outline_ink(
+pub(super) fn dashed_outline_ink(
     path: &BezPath,
     stroke: &super::vector::CanonicalSvgStroke,
     array: &str,
@@ -374,7 +374,7 @@ fn dashed_outline_ink(
     })
 }
 
-fn dashed_outline_masked(
+pub(super) fn dashed_outline_masked(
     path: &BezPath,
     stroke: &super::vector::CanonicalSvgStroke,
     array: &str,
@@ -393,7 +393,17 @@ fn dashed_runs(
     mut measure: impl FnMut(&BezPath) -> Result<InkExtent>,
 ) -> Result<InkExtent> {
     use kurbo::ParamCurveArclen;
-    let cycle = super::vector::butt_dashes(array);
+    let cycle = if stroke.cap == LineCap::Butt {
+        super::vector::butt_dashes(array)
+    } else {
+        let cycle = super::vector::parse_svg_dasharray(array);
+        // A zero-length painted interval can leave a standalone cap,
+        // which cannot be inferred from the positive-length runs.
+        if cycle.iter().step_by(2).any(|&len| len == 0.) {
+            return Ok(InkExtent::Unknown);
+        }
+        cycle
+    };
     if cycle.is_empty() {
         return Ok(InkExtent::Unknown);
     }

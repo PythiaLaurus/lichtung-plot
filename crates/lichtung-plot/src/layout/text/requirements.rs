@@ -2056,6 +2056,7 @@ mod tests {
 
         environment
             .plan_text(crate::layout::TextPlanInput {
+                frame: None,
                 size_trace: None,
                 direction: crate::text::TextDirection::Auto,
                 source: "A",
@@ -2078,6 +2079,7 @@ mod tests {
         environment.operation().unwrap().seal_fonts().unwrap();
         let missing = environment
             .plan_text(crate::layout::TextPlanInput {
+                frame: None,
                 size_trace: None,
                 direction: crate::text::TextDirection::Auto,
                 source: "B",

@@ -2252,6 +2252,9 @@ impl PickSceneBuilder {
         if let Some(rect) = payload.clip {
             self.text_clip(PickClipKind::Rect(canonical_box_to_krect(rect)))?;
         }
+        if let Some(frame) = &payload.frame {
+            self.draw_vector_path(&frame.vector)?;
+        }
         for (index, (line, geometry)) in payload.text.lines.iter().zip(&payload.lines).enumerate() {
             let strip = payload.travel_clip(index);
             let clipped = strip.is_some();

@@ -325,11 +325,10 @@ pub(super) fn measure_current(
     };
     let planned = fit::outcome(theme.plan_text_quanta_scoped(
         source,
-        appearance.theme,
+        appearance,
         maximum,
         alignment,
         owner,
-        appearance.exact_override,
         instructions.direction.unwrap_or_default(),
         scope,
     ))?;
@@ -339,11 +338,10 @@ pub(super) fn measure_current(
             theme
                 .plan_text_quanta_scoped(
                     source,
-                    appearance.theme,
+                    appearance,
                     i64::MAX,
                     alignment,
                     owner,
-                    appearance.exact_override,
                     instructions.direction.unwrap_or_default(),
                     scope,
                 )
@@ -367,11 +365,10 @@ pub(super) fn measure_current(
             }
             match fit::outcome(theme.plan_text_quanta_scoped(
                 source,
-                appearance.theme,
+                appearance,
                 next,
                 alignment,
                 owner,
-                appearance.exact_override,
                 instructions.direction.unwrap_or_default(),
                 scope,
             ))? {
@@ -437,10 +434,14 @@ pub(super) fn measure_current(
                 .map_or(height, |count| {
                     if count == 0 {
                         0
+                    } else if plan.frame.is_some() && count >= plan.lines.len() {
+                        height
                     } else {
+                        let top = plan.frame.as_ref().map_or(0, |frame| frame.edges.top);
                         i64::try_from(count)
                             .ok()
                             .and_then(|count| plan.line_pitch_quanta.checked_mul(count))
+                            .and_then(|extent| extent.checked_add(top))
                             .unwrap_or(i64::MAX)
                             .min(height)
                     }

@@ -320,11 +320,13 @@ fn intrinsic_extents<'a>(
         theme
             .plan_text_quanta_scoped(
                 source,
-                style,
+                crate::text::TextAppearance {
+                    theme: style,
+                    ..appearance
+                },
                 i64::MAX,
                 PhysicalTextAlignment::Start,
                 owner,
-                appearance.exact_override,
                 direction,
                 &ROOT_SCOPE,
             )

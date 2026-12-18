@@ -846,9 +846,40 @@ projected directions require an actual owner context.
 baselines, logical and optional ink rectangles, and per-line `TextLineMetrics`
 including advances. Coordinates are CSS pixels from the aligned block's top
 left, right and down, before placement, rotation and clipping. Line advance
-includes whitespace; block width is the widest ink span. Empty text has a
-line; hidden text has none and neither baseline. Standalone measurements do
-not establish the placed geometry of an output.
+includes whitespace; unframed block width is the widest ink span. Empty text
+has a line; hidden text has none and neither baseline. Standalone measurements
+do not establish the placed geometry of an output.
+
+### Measured Text Frames
+
+`TextLayout::frame(TextFrame)` enables one background on the selected rectangular
+block. `get_frame` reads the declaration and `clear_frame` removes it. Square is
+the default. `round(radius_px)` accepts a finite nonnegative radius, capped at
+half the shorter padded path side; `pill()` uses that limit. Curved path text
+has no single rectangular block and rejects a frame.
+
+Resolve missing padding and inherited paint against the actual host's
+`AnnotationTheme::get_text_frame()` (Publication for standalone text).
+Explicit zero insets and `StyleOverride::Disabled` are structural choices.
+For each candidate font size, round each em or CSS pixel edge outward, add
+the outward half-width of the visible stroke, and subtract the resulting
+horizontal extent from the local wrap capacity. Align lines in the selected
+content width. Add the four edges once around the complete measured block,
+leaving the pitch and line metrics intact. Anchor, rotate, fit, clip and
+test overlap on the resulting block. Baseline anchors use the actual shifted
+baselines.
+
+`TextMetrics::width` and `height` include these edges. `frame_bounds` is the
+local unstroked path box. The line metrics and `logical_bounds` describe
+the text, relative to the outer block. `text_ink_bounds` and
+`page_text_ink_bounds` exclude the frame; `ink_bounds`, `page_ink_bounds`
+and `visible_bounds` include its paint. Freeze a separate vector path behind
+the text in the same clip and group. Picking and publication consume that
+path; `Text::outline` and `Output::text_outline` never include it.
+
+Frame tile elements must be callback-free. Recipe capture rejects explicit
+frames and theme frame roles that cannot be inherited from a preset; the
+current recipe grammar has no frame declaration.
 
 ### Fixed Inline Formula Graphics
 

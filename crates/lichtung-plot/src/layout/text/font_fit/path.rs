@@ -249,11 +249,13 @@ impl Paragraph<'_, '_> {
         let plan = trial
             .plan_text_quanta_scoped(
                 display,
-                &style,
+                TextAppearance {
+                    theme: &style,
+                    ..self.appearance
+                },
                 i64::MAX,
                 PhysicalTextAlignment::Start,
                 "pathtext",
-                self.appearance.exact_override,
                 direction,
                 self.scope,
             )
@@ -515,6 +517,11 @@ pub(crate) fn measure(
     use crate::text::TextFailure;
     let preferred = appearance.theme.get_font_size();
     let layout = appearance.layout.unwrap_or(&TextLayout::EMPTY);
+    if layout.get_frame().is_some() {
+        return Err(crate::Error::Data(
+            "TextFrame requires a rectangular text block; pathtext follows a carrier".into(),
+        ));
+    }
     let failure = layout
         .get_overflow()
         .map_or(TextFailure::Error, crate::text::TextOverflow::get_failure);

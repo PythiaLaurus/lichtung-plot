@@ -105,7 +105,7 @@ impl Paint {
         clippy::cast_possible_truncation,
         reason = "check the raster device's f32 frame"
     )]
-    fn anchor(&mut self, bounds: Option<(f64, f64, f64, f64)>) -> Result<bool> {
+    pub(crate) fn anchor(&mut self, bounds: Option<(f64, f64, f64, f64)>) -> Result<bool> {
         if matches!(self, Self::Radial {user_space: false, r, ..}
             if *r as f32 <= 0. || !(*r as f32).is_finite())
         {

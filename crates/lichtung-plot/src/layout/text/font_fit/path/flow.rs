@@ -398,6 +398,7 @@ impl Trial {
         let style = &plan.style;
         let line_height = resolve_line_height(TextLineHeight::Multiplier(line_height), size)?;
         let input = TextPlanInput {
+            frame: None,
             size_trace: None,
             direction: analysis.direction,
             source: &plan.source,

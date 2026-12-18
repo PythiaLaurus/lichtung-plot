@@ -531,6 +531,7 @@ impl super::CanonicalTextPayload {
             )?);
         }
         Ok(Self {
+            frame: None,
             text: plan.freeze_selected(),
             lines,
             reading: None,

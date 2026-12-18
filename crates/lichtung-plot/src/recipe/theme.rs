@@ -1097,7 +1097,7 @@ record!(AnnotationTheme {
     panel_text_padding => get_panel_text_padding [borrow],
     waterfall_shelf => get_waterfall_shelf [borrow],
     planning_backdrop => get_planning_backdrop [copy],
-});
+} inherit get_text_frame);
 
 record!(StrokeTheme {
     color => get_color [copy],
@@ -1149,7 +1149,7 @@ record!(ColorScales {
 });
 
 // The author can start from any actual built-in Theme, including a
-// complete custom value expressed as a Publication base plus all fields.
+// complete custom value expressed as a matching preset plus all fields.
 type Preset = (&'static str, fn() -> Theme);
 const PRESETS: [Preset; 4] = [
     ("publication", Theme::publication),
@@ -1192,6 +1192,15 @@ const THEME_FIELDS: &[grammar::Field] = &[
     grammar::custom("color_scales", false, ColorScales::schema_with_default),
 ];
 
+pub(super) fn check_frame_role(item: &Item) -> Result<()> {
+    if item.get("text_frame").is_some() {
+        return Err(invalid(
+            "custom annotations.text_frame cannot be saved in a recipe yet",
+        ));
+    }
+    Ok(())
+}
+
 impl Codec for Theme {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::record(ctx, THEME_FIELDS)
@@ -1205,7 +1214,15 @@ impl Codec for Theme {
         {
             value.insert("preset", Value::from(*name));
         } else {
-            value.insert("preset", Value::from("publication"));
+            // A complete custom theme still inherits its unencoded frame role
+            // from a real preset. Fail capture validation if none can supply it.
+            if let Some((preset, _)) = PRESETS.iter().find(|(_, preset)| {
+                self.annotations().get_text_frame() == preset().annotations().get_text_frame()
+            }) {
+                value.insert("preset", Value::from(*preset));
+            } else {
+                value.insert("text_frame", Value::from(false));
+            }
             value.insert("surfaces", self.surfaces().encode());
             value.insert("typography", self.typography().encode());
             value.insert("axes", self.axes().encode());
@@ -1219,6 +1236,7 @@ impl Codec for Theme {
     }
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
+        check_frame_role(item)?;
         let fields = grammar::record_fields(item, THEME_FIELDS)?;
         let initial = if let Some(preset) = fields.get("preset") {
             let name = String::decode(preset, None)?;

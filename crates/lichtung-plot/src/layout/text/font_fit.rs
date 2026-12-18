@@ -60,7 +60,9 @@ pub(crate) fn measure(
         .overflow
         .as_ref()
         .and_then(|overflow| overflow.ellipsis.as_ref());
-    let mut basis_request = complete.clone();
+    // The basis estimates glyph slopes, not the size-independent CSS insets.
+    // BoundsEvidence and each real trial resolve the frame at their own size.
+    let mut basis_request = complete.clone().clear_frame();
     let instructions = basis_request.edit_instructions();
     instructions.bounds = None;
     instructions.orientation = None;
@@ -185,7 +187,7 @@ pub(crate) fn measure(
             width,
             minimum,
             maximum,
-            theme.trial.height,
+            theme,
             layout
                 .instructions()
                 .overflow
@@ -196,20 +198,23 @@ pub(crate) fn measure(
             continue;
         };
         let target = permitted.min(ceiling);
+        let edges = super::frame::Edges::at(theme.theme, layout, target)?;
+        let horizontal = pixels(edges.horizontal()?);
         let mut proposal = target;
         if basis.width() > 0.0 {
-            proposal = proposal.min(basis_size * (pixels(width) / basis.width()));
+            proposal = proposal.min(basis_size * ((pixels(width) - horizontal) / basis.width()));
         }
         if let Some(height) = layout
             .instructions()
             .bounds
             .and_then(|bounds| bounds.height)
         {
-            proposal = proposal.min(basis_size * (height.get() / basis.height()));
+            proposal = proposal
+                .min(basis_size * ((height.get() - pixels(edges.vertical()?)) / basis.height()));
         }
         if let Some(width) = layout.instructions().bounds.and_then(|bounds| bounds.width) {
             if basis.width() > 0.0 {
-                proposal = proposal.min(basis_size * (width.get() / basis.width()));
+                proposal = proposal.min(basis_size * ((width.get() - horizontal) / basis.width()));
             }
         }
         proposal = proposal.clamp(minimum, ceiling);
@@ -526,7 +531,7 @@ impl BoundsEvidence {
         width: i64,
         minimum: f64,
         maximum: f64,
-        assigned_height: Option<i64>,
+        theme: &crate::text::TextRequestContext<'_, '_>,
         complete: bool,
     ) -> Result<Option<f64>, Error> {
         let bounds = request.instructions().bounds;
@@ -540,6 +545,7 @@ impl BoundsEvidence {
         }
         let possible = |size: f64| -> Result<bool, TextPlanError> {
             let factor = ExactRational::design(1, size, 1024)?;
+            let edges = super::frame::Edges::at(theme.theme, request, size)?;
             // A reached marker can introduce a different face. Do not admit it
             // early, or use the original source's nominal floor for marked views.
             let metric = if !complete {
@@ -558,8 +564,14 @@ impl BoundsEvidence {
                 },
                 1,
             )?)?;
+            let metric = metric.add(
+                &ExactRational::Small(edges.vertical()?.into(), 1),
+                "frame height",
+            )?;
             if request.instructions().orientation.is_none()
-                && assigned_height
+                && theme
+                    .trial
+                    .height
                     .is_some_and(|height| metric.greater(&ExactRational::Small(height.into(), 1)))
             {
                 return Ok(false);
@@ -574,15 +586,20 @@ impl BoundsEvidence {
                     return Ok(false);
                 }
             }
-            if complete
+            let no_wrap = request.get_wrapping() == Some(crate::text::TextWrapping::NoSoftWrap);
+            let full_span = complete
                 && (self.unbreakable
-                    || bounds.and_then(|bounds| bounds.lines) == Some(self.paragraphs)
-                    || request.instructions().wrapping
-                        == Some(crate::text::TextWrapping::NoSoftWrap))
-            {
-                let span = self.span(
-                    &factor,
-                    request.instructions().wrapping == Some(crate::text::TextWrapping::NoSoftWrap),
+                    || bounds.and_then(|b| b.lines) == Some(self.paragraphs)
+                    || no_wrap);
+            if request.get_frame().is_some() || full_span {
+                let span = if full_span {
+                    self.span(&factor, no_wrap)?
+                } else {
+                    ExactRational::ZERO
+                };
+                let span = span.add(
+                    &ExactRational::Small(edges.horizontal()?.into(), 1),
+                    "frame width",
                 )?;
                 if let Some(bound) = bounds.and_then(|bounds| bounds.width) {
                     let limit = if bound.get() == 0.0 {
@@ -1054,7 +1071,8 @@ pub(crate) fn minimum_height(
         .len();
     let count = i128::try_from(count)
         .map_err(|_| Error::Render("text minimum paragraph count overflow".into()))?;
-    Ok(Some(
+    let edges = super::frame::Edges::at(theme.theme, request, minimum)?.vertical()?;
+    Ok(Some(super::frame::add(
         metric
             .multiply(&ExactRational::design(1, minimum, 1024).map_err(metric_error)?)
             .map_err(metric_error)?
@@ -1062,7 +1080,8 @@ pub(crate) fn minimum_height(
             .map_err(metric_error)?
             .ceil_i64("minimum text height")
             .map_err(metric_error)?,
-    ))
+        edges,
+    )?))
 }
 
 pub(crate) fn assign_height(

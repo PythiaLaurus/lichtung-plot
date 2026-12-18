@@ -6857,7 +6857,7 @@ fn resolve_stroke_simple(stroke: &Stroke) -> Option<CanonicalSvgStroke> {
     })
 }
 
-fn resolve_stroke(
+pub(crate) fn resolve_stroke(
     stroke: &Stroke,
     tf: &Transform2D,
     frame: &FrameContext<'_>,
@@ -6920,7 +6920,7 @@ fn resolve_stroke(
     clippy::too_many_lines,
     reason = "resolves solid, coordinate and object gradients, hatch and tile paints under the outer framing affine"
 )]
-fn resolve_paint(
+pub(crate) fn resolve_paint(
     paint: &Paint,
     _tf: &Transform2D,
     frame: &FrameContext<'_>,

@@ -189,6 +189,12 @@ impl ValueShelfSpacing {
     }
 }
 
+validated_component!(TextFrameTheme {
+    borrow padding: Insets => get_padding,
+    optional fill: crate::style::Paint => get_fill,
+    optional stroke: crate::style::Stroke => get_stroke,
+} validate |value| {value.get_padding().validate_em_px()?;});
+
 validated_component!(AnnotationTheme {
     borrow significance: SignificanceGeometry => get_significance,
     borrow cells: CellAnnotationGeometry => get_cells,
@@ -197,7 +203,9 @@ validated_component!(AnnotationTheme {
     borrow panel_text_padding: Insets => get_panel_text_padding,
     borrow waterfall_shelf: ValueShelfSpacing => get_waterfall_shelf,
     copy planning_backdrop: OpaqueColor => get_planning_backdrop,
+    borrow text_frame: TextFrameTheme => get_text_frame,
 } validate |value| {
+    value.get_text_frame().validate()?;
     value.get_significance().validate()?;
     value.get_cells().validate()?;
     value.get_estimates().validate()?;
@@ -206,7 +214,11 @@ validated_component!(AnnotationTheme {
 });
 
 impl AnnotationTheme {
-    pub(crate) fn builtin(foreground: super::Color, bracket_width: f32) -> Result<Self> {
+    pub(crate) fn builtin(
+        foreground: super::Color,
+        bracket_width: f32,
+        axis_width: f32,
+    ) -> Result<Self> {
         let ratio = RelativeSpacing::ratio;
         Self::new(
             SignificanceGeometry::new(
@@ -238,6 +250,14 @@ impl AnnotationTheme {
                 ratio(4, 14)?,
             )?,
             OpaqueColor::rgb(255, 255, 255),
+            TextFrameTheme::new(
+                Insets::all(Length::Em(ratio(1, 4)?)),
+                Some(OpaqueColor::rgb(255, 255, 255).into()),
+                Some(crate::style::Stroke::new(
+                    foreground,
+                    f64::from(axis_width) / 2.,
+                )?),
+            )?,
         )
     }
 

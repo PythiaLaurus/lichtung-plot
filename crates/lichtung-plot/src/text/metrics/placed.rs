@@ -65,6 +65,7 @@ impl TextMetrics {
             )
         };
         metrics.page_logical = metrics.page_logical.map(shift).transpose()?;
+        metrics.page_text_ink = ink.text_only.map(shift).transpose()?;
         metrics.page_ink = ink.full.map(shift).transpose()?;
         metrics.visible = ink.visible.map(shift).transpose()?;
         Ok(metrics)
@@ -118,6 +119,7 @@ struct PageInk<'a> {
     paths: &'a mut Vec<ClipPath>,
     unbounded: bool,
     full: Option<Rect>,
+    text_only: Option<Rect>,
     visible: Option<Rect>,
 }
 
@@ -133,6 +135,7 @@ impl<'a> PageInk<'a> {
             paths,
             unbounded: unbounded && !command.0.suppressed,
             full: None,
+            text_only: None,
             visible: None,
         };
         let text = &command.0;
@@ -147,8 +150,32 @@ impl<'a> PageInk<'a> {
                 None => Some(local),
             };
         }
+        ink.lines(text, fonts, clips)?;
+        ink.text_only = ink.full;
+        if let Some(frame) = &text.frame {
+            match frame.ink(None, &[])? {
+                InkExtent::Bounds(bounds) => {
+                    ink.add(bounds, clips, None, |clip, _, boundary, _| {
+                        frame.ink(Some(clip), boundary)
+                    })?;
+                }
+                InkExtent::Empty => {}
+                InkExtent::Unknown => {
+                    return Err(Error::Render("cannot establish text frame ink".into()))
+                }
+            }
+        }
+        Ok(ink)
+    }
+
+    fn lines(
+        &mut self,
+        text: &crate::render::primitives::CanonicalTextPayload,
+        fonts: Option<&FrozenFontRegistry>,
+        clips: ClipBox,
+    ) -> Result<()> {
         for (index, (line, placed)) in text.text.lines.iter().zip(&text.lines).enumerate() {
-            let depth = ink.paths.len();
+            let depth = self.paths.len();
             let line_result = (|| -> Result<()> {
                 let line_clips = if let Some(path) = text.travel_clip(index) {
                     let mask = ClipPath {
@@ -156,11 +183,11 @@ impl<'a> PageInk<'a> {
                         rule: crate::style::FillRule::NonZero,
                     };
                     let bounds = mask.bounds()?;
-                    crate::data::source::reserve_source(ink.paths, 1)?;
-                    ink.paths.push(mask);
+                    crate::data::source::reserve_source(self.paths, 1)?;
+                    self.paths.push(mask);
                     // A frozen fragment need not have an enclosing page clip.
                     // Never fold the travel mask's auxiliary bbox into `hard`.
-                    let cull = if ink.unbounded {
+                    let cull = if self.unbounded {
                         Some(bounds)
                     } else {
                         clips.cull.and_then(|r| r.intersection(bounds))
@@ -173,8 +200,8 @@ impl<'a> PageInk<'a> {
                     clips
                 };
                 let origin = placed.origin.value();
-                ink.images(&placed.images, text, line_clips)?;
-                ink.rules(&placed.rules, text, line_clips)?;
+                self.images(&placed.images, text, line_clips)?;
+                self.rules(&placed.rules, text, line_clips)?;
                 for placed_run in &placed.runs {
                     let run = placed_run.shaped(line);
                     if run
@@ -200,7 +227,7 @@ impl<'a> PageInk<'a> {
                             px(edges.right) - px(edges.left),
                             px(edges.top) - px(edges.bottom),
                         )?;
-                        ink.add(
+                        self.add(
                             project(rect, rotation)?,
                             line_clips,
                             text.unit_clip(placed_run.unit),
@@ -227,10 +254,10 @@ impl<'a> PageInk<'a> {
                 }
                 Ok(())
             })();
-            ink.paths.truncate(depth);
+            self.paths.truncate(depth);
             line_result?;
         }
-        Ok(ink)
+        Ok(())
     }
 }
 

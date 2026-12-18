@@ -774,6 +774,7 @@ impl crate::text::TextRequestContext<'_, '_> {
         let mut width = 1_i64;
         for source in labels {
             let mut input = crate::layout::TextPlanInput {
+                frame: None,
                 size_trace: None,
                 direction: crate::text::TextDirection::Auto,
                 source,
@@ -873,11 +874,14 @@ impl crate::text::TextRequestContext<'_, '_> {
     ) -> Result<ResolvedTextPlan, Error> {
         self.plan_text_quanta_scoped(
             source,
-            appearance,
+            crate::text::TextAppearance {
+                theme: appearance,
+                layout: None,
+                exact_override,
+            },
             maximum_width_quanta,
             alignment,
             owner,
-            exact_override,
             crate::text::TextDirection::Auto,
             &crate::layout::fit::ROOT_SCOPE,
         )
@@ -891,15 +895,24 @@ impl crate::text::TextRequestContext<'_, '_> {
     pub(crate) fn plan_text_quanta_scoped(
         &self,
         source: &str,
-        appearance: &TextTheme,
+        appearance: crate::text::TextAppearance<'_>,
         maximum_width_quanta: i64,
         alignment: PhysicalTextAlignment,
         owner: &str,
-        exact_override: bool,
         direction: crate::text::TextDirection,
         scope: &crate::layout::fit::FitScope,
     ) -> Result<ResolvedTextPlan, crate::layout::fit::PlanError> {
+        let frame = crate::layout::text::frame::Input::resolve(self, appearance)?;
+        let maximum_width_quanta = match &frame {
+            Some(frame) => maximum_width_quanta
+                .saturating_sub(frame.edges.horizontal().map_err(Error::from)?)
+                .max(0),
+            None => maximum_width_quanta,
+        };
+        let exact_override = appearance.exact_override;
+        let appearance = appearance.theme;
         let mut input = TextPlanInput {
+            frame,
             size_trace: self.trial.size_trace.cloned(),
             direction,
             source,
@@ -931,7 +944,8 @@ impl crate::text::TextRequestContext<'_, '_> {
         }
         // Size trials release failed arrays and certificates immediately.
         // The literal cache key cannot stand in for an inline style map.
-        if self.trial.size_trace.is_some()
+        if input.frame.is_some()
+            || self.trial.size_trace.is_some()
             || self.trial.styles.is_some()
             || self.trial.paragraph_bases.is_some()
         {
@@ -1475,7 +1489,7 @@ fn resolved_theme(
             )?,
         )?,
         marks: MarkTheme::builtin(accents, opaque(&foreground), axis_width)?,
-        annotations: AnnotationTheme::builtin(foreground_paint, bracket_width)?,
+        annotations: AnnotationTheme::builtin(foreground_paint, bracket_width, axis_width)?,
         composition: super::CompositionTheme::builtin(
             title_font_size,
             subtitle_font_size,
@@ -1593,6 +1607,7 @@ mod tests {
         owner: &str,
     ) -> TextPlanInput<'a> {
         TextPlanInput {
+            frame: None,
             size_trace: None,
             direction: crate::text::TextDirection::Auto,
             source,

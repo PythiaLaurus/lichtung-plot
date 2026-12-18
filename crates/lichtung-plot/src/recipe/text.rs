@@ -50,12 +50,18 @@ macro_rules! layout_codec {
             }
             fn encode(&self) -> Value {
                 let mut fields = InlineTable::new();
+                // Codec::encode is infallible. Keep the unsupported field
+                // present so both Full and Style capture fail validation.
+                if self.get_frame().is_some() {fields.insert("frame",Value::from(false));}
                 $(if let Some(value) = self.$getter() {
                     fields.insert(stringify!($name), value.encode());
                 })+
                 fields.into()
             }
             fn decode(item:&Item, _:Option<Self>)->Result<Self>{
+                if item.get("frame").is_some() {
+                    return Err(invalid("TextLayout.frame cannot be saved in a recipe yet"));
+                }
                 let fields = table(item, &[$(stringify!($name)),+])?;
                 let mut value = Self::default();
                 $(if let Some(item)=fields.get(stringify!($name)) {

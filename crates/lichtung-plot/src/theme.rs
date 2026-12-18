@@ -22,7 +22,7 @@ pub(crate) mod value;
 
 pub use annotation::{
     AnnotationTheme, CellAnnotationGeometry, EstimateAnnotationGeometry, SignificanceGeometry,
-    ValueShelfSpacing,
+    TextFrameTheme, ValueShelfSpacing,
 };
 pub(crate) use axis::AxisLengths;
 pub use axis::{AxisSpacing, AxisTheme, FrameSides, FrameTheme, TickTheme};

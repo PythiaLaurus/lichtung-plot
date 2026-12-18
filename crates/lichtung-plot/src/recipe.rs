@@ -166,19 +166,20 @@ impl RecipeWarning {
 }
 
 impl Recipe {
-    fn from_theme(theme: &Theme) -> Self {
+    fn from_theme(theme: &Theme) -> Result<Self> {
         let mut document = DocumentMut::new();
         document["recipe_version"] = toml_edit::value(RECIPE_VERSION);
         let toml_edit::Value::InlineTable(value) = theme.encode() else {
             unreachable!("complete theme table")
         };
         document["theme"] = Item::Table(section(value));
-        Self {
+        theme::check_frame_role(&document["theme"])?;
+        Ok(Self {
             document,
             base: PathBuf::new(),
             bindings: Vec::new(),
             warnings: Vec::new(),
-        }
+        })
     }
 
     /// Read a versioned recipe from a real local TOML file.
@@ -276,7 +277,7 @@ impl Theme {
     /// Capture the Theme under one declaration operation.
     pub fn get_recipe_with_operation(&self, options: &OperationOptions) -> Result<Recipe> {
         operation::run(options, || {
-            let recipe = Recipe::from_theme(self);
+            let recipe = Recipe::from_theme(self)?;
             operation::checkpoint()?;
             Ok(recipe)
         })
@@ -294,7 +295,7 @@ impl Theme {
         options: &OperationOptions,
     ) -> Result<Recipe> {
         operation::run(options, || {
-            let recipe = Recipe::from_theme(self);
+            let recipe = Recipe::from_theme(self)?;
             recipe.write_document(path.as_ref())?;
             Ok(recipe)
         })
