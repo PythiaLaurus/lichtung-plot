@@ -815,7 +815,10 @@ pub(crate) fn bind_polars_date(
         .map_err(|error| binding(role, error.to_string()))
 }
 
-fn parse_polars_tz(raw: &str, role: &'static str) -> BindingResult<lichtung_plot::data::TimeZone> {
+pub(crate) fn parse_polars_tz(
+    raw: &str,
+    role: &'static str,
+) -> BindingResult<lichtung_plot::data::TimeZone> {
     if raw == "UTC" || raw == "Etc/UTC" {
         return Ok(lichtung_plot::data::TimeZone::Iana(raw.to_owned()));
     }

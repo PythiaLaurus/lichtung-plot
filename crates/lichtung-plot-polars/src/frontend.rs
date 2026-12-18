@@ -22,6 +22,7 @@ mod geometry;
 mod grid;
 mod panel;
 mod status;
+mod table;
 #[cfg(test)]
 mod tests;
 mod wide;
@@ -176,7 +177,8 @@ families!(
     Matrix,
     MappedMatrix,
     Beeswarm,
-    Waterfall
+    Waterfall,
+    Table,
 );
 impl AdapterExactFamily for kind::Drawing {}
 
