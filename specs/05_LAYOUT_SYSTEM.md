@@ -3689,8 +3689,8 @@ Use the effective shared or local tick policy, exact temporal bounds and display
 zone, projection, direction, breaks, units, formats and actual selected major
 and minor positions, text, visibility and explanatory context. Domain sharing
 alone leaves incompatible displays separate. Asking for a single explicit
-Canvas title over incompatible neighboring displays in the same range group
-fails with the group, axis, panel paths and reason. The existing `Ticks`
+Canvas title over incompatible neighbors or distinct collected runs fails
+with the groups, axis, panel paths and reason. The existing `Ticks`
 declaration checks precede locator and formatter execution.
 
 Apply omissions once to the winning plan, without calling locators, formatters

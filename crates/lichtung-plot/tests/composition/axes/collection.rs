@@ -269,3 +269,34 @@ fn parallel_outer_axes_share_only_the_title_and_skip_a_spanning_anchor() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn a_single_title_must_not_relabel_distinct_unit_groups() -> Result<()> {
+    use lichtung_plot::formatting::{NumericUnit, NumericUnitPlacement};
+    let measured = |unit| -> Result<_> {
+        let format = NumericFormat::default()
+            .unit(Some(NumericUnit::new(unit, NumericUnitPlacement::Shared)))?;
+        Ok(weather().y_label("Measurement").y_tick_format(format))
+    };
+    let page = Canvas::grid(2, 2)?
+        .size(900, 650)
+        .panel(0, 0, measured("°C")?)?
+        .panel(0, 1, measured("°C")?)?
+        .panel(1, 0, measured("mm")?)?
+        .panel(1, 1, measured("mm")?)?
+        .range_group(AxisRef::Y, [(0, 0), (0, 1)])?
+        .range_group(AxisRef::Y, [(1, 0), (1, 1)])?
+        .collect_axis_titles(CollectAxes::Y)?;
+    let report = page.layout_report()?;
+    assert_eq!(report.axis_collections().len(), 2);
+    let error = page
+        .y_label("Temperature (°C)")
+        .layout_report()
+        .expect_err("one total title would relabel rainfall")
+        .to_string();
+    assert!(
+        error.contains("groups 0 and 1") && error.contains('Y') && error.contains("units"),
+        "{error}"
+    );
+    Ok(())
+}

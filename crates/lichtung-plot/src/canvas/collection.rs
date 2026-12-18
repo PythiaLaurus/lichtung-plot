@@ -146,13 +146,36 @@ struct Member<'a> {
     neighbors: [Option<Link>; 4],
     ticks: bool,
     title: bool,
-    visited: bool,
+    visited: Option<AxisCollectionKind>,
 }
 
 impl Member<'_> {
+    fn title_error(&self, other: &Self, side: usize, reason: &str) -> Error {
+        let (a, b) = (self.group.ordinal, other.group.ordinal);
+        let groups = if a == b {
+            format!("group {a}")
+        } else {
+            format!("groups {a} and {b}")
+        };
+        Error::Data(
+            format!(
+                "Canvas range {groups} {:?} at {:?} and {:?}: cannot collect one title: {reason}",
+                [AxisRef::X, AxisRef::Y][side],
+                self.plot.panel_path,
+                other.plot.panel_path
+            )
+            .into(),
+        )
+    }
+
     fn conflict(&self, other: &Self, root: &Root<'_>, side: usize) -> Result<Option<&'static str>> {
         let a = root.plot(&self.plot.plot_id)?;
         let b = root.plot(&other.plot.plot_id)?;
+        if self.group.ordinal != other.group.ordinal
+            && a.axes.categories(side).map(|c| &c.keys) != b.axes.categories(side).map(|c| &c.keys)
+        {
+            return Ok(Some("different raw category keys or order"));
+        }
         if let Some(reason) = policy_conflict(a, b, side) {
             return Ok(Some(reason));
         }
@@ -222,6 +245,7 @@ type Anchor = (usize, usize);
 struct Level {
     parent: Option<Anchor>,
     titles: [bool; 2],
+    title_source: [Option<usize>; 2],
 }
 
 fn connect(
@@ -288,10 +312,7 @@ fn connect(
                 }
                 if let Some(reason) = a.conflict(b, root, side)? {
                     if explicit && title {
-                        return Err(Error::Data(format!(
-                            "Canvas range group {} {:?} at {:?} and {:?}: cannot collect one title: {reason}",
-                            group.ordinal, [AxisRef::X, AxisRef::Y][side], b.plot.panel_path, a.plot.panel_path,
-                        ).into()));
+                        return Err(b.title_error(a, side, reason));
                     }
                     continue;
                 }
@@ -323,11 +344,33 @@ struct Selection {
     omit: HashMap<usize, [AxisOmissions; 2]>,
 }
 
+impl Level {
+    // A single Canvas band cannot silently conflate otherwise independent
+    // components. Compare only runs actually using the same visible title.
+    fn claim_title(
+        &mut self,
+        side: usize,
+        index: usize,
+        members: &[Member<'_>],
+        root: &Root<'_>,
+    ) -> Result<()> {
+        let Some(first) = self.title_source[side] else {
+            self.title_source[side] = Some(index);
+            return Ok(());
+        };
+        let (a, b) = (&members[first], &members[index]);
+        if let Some(reason) = a.conflict(b, root, side)? {
+            return Err(a.title_error(b, side, reason));
+        }
+        Ok(())
+    }
+}
+
 impl Selection {
     fn resolve(
         &mut self,
         root: &Root<'_>,
-        levels: &[Level],
+        levels: &mut [Level],
         members: &mut [Member<'_>],
         side: usize,
         kind: AxisCollectionKind,
@@ -337,7 +380,7 @@ impl Selection {
         for first in 0..members.len() {
             crate::operation::check()?;
             let member = &members[first];
-            if member.visited
+            if member.visited == Some(kind)
                 || member
                     .neighbors
                     .iter()
@@ -351,7 +394,7 @@ impl Selection {
             component.clear();
             fit::reserve_growth(&mut component, 1, "Canvas collection members")?;
             component.push(first);
-            members[first].visited = true;
+            members[first].visited = Some(kind);
             let mut next = 0;
             while next < component.len() {
                 let index = component[next];
@@ -359,12 +402,12 @@ impl Selection {
                 crate::operation::check()?;
                 for link in members[index].neighbors.into_iter().flatten() {
                     let peer = link.peer;
-                    if members[peer].visited || !link.includes(kind) {
+                    if members[peer].visited == Some(kind) || !link.includes(kind) {
                         continue;
                     }
                     fit::reserve_growth(&mut component, 1, "Canvas collection members")?;
                     component.push(peer);
-                    members[peer].visited = true;
+                    members[peer].visited = Some(kind);
                 }
             }
             debug_assert!(component.len() >= 2);
@@ -379,6 +422,7 @@ impl Selection {
                 })
                 .expect("nonempty collection");
             let owner = if explicit {
+                levels[level].claim_title(side, outer, members, root)?;
                 canvas_scope_for_level(root, level)?.level.map_or_else(
                     || Ok(PanelPath::root()),
                     |level| level.prefix_path.try_clone(),
@@ -480,7 +524,7 @@ impl OwnedCanvasPlan {
                         neighbors: [None; 4],
                         ticks,
                         title,
-                        visited: false,
+                        visited: None,
                     });
                     connect(
                         root,
@@ -492,11 +536,9 @@ impl OwnedCanvasPlan {
                     )?;
                 }
             }
-            selected.resolve(root, &meta, &mut members, side, AxisCollectionKind::Ticks)?;
-            for member in &mut members {
-                member.visited = false;
+            for kind in [AxisCollectionKind::Ticks, AxisCollectionKind::Title] {
+                selected.resolve(root, &mut meta, &mut members, side, kind)?;
             }
-            selected.resolve(root, &meta, &mut members, side, AxisCollectionKind::Title)?;
         }
         if !selected.groups.is_empty() {
             self.collections = Some(Box::new(Collections {
