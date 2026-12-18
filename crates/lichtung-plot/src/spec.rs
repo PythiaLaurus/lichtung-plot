@@ -1088,7 +1088,10 @@ impl PlotRenderResult {
                 )?;
             }
         }
-        if source.primary_present_spec() {
+        // Line and Bar prepare independent point layers in the same mark
+        // plan. Removing the primary retires only its part of that plan.
+        let primary = source.primary_present_spec();
+        if primary || !source.point_layers().is_empty() || !source.bar_point_layers().is_empty() {
             let marks = self
                 .marks
                 .as_ref()
@@ -1108,12 +1111,12 @@ impl PlotRenderResult {
                         .as_ref()
                         .and_then(|a| a.primary_gaps.as_ref()),
                 );
-                if let Some(plan) = &self.significance {
+                if let Some(plan) = self.significance.as_ref().filter(|_| primary) {
                     wrapped.bind_brackets(plan, significance_visible)?;
                 }
                 marks.draw(owner, source, &mut wrapped)?;
                 wrapped.finish();
-            } else if source.primary_visible_spec() {
+            } else if !primary || source.primary_visible_spec() {
                 marks.draw(owner, source, backend)?;
             }
         }

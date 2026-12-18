@@ -17,6 +17,8 @@ use crate::builder::PlotDescription;
 use crate::coordinates::{CategoryOrder, ValueSort};
 use crate::decorations::legend::source::{FillRole, LiteralDomain};
 use crate::decorations::legend::{GuideEntryIdentity, GuideSourceKey};
+use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+use crate::elements::{ElementRole, LayerSlot, MemberKey};
 use crate::orchestrator::registration::CategoricalBinding;
 use crate::render::backend::{FillStyle, PointStyle};
 use crate::spec::{
@@ -638,76 +640,79 @@ pub(crate) fn automatic_numeric_ink_expansion(
 }
 
 impl BarPayload {
+    fn draw_primary(&self, backend: &mut dyn crate::render::backend::Backend) -> Result<(), Error> {
+        if let Some(line) = &self.zero {
+            with_mark_tag(
+                backend,
+                &PrimaryMarkTag::role(ElementRole::ReferenceLine),
+                |b| b.draw_line(line, &self.zero_style),
+            )?;
+        }
+        for (idx, bar) in self.bars.iter().enumerate() {
+            let mk = MemberKey::index(vec![idx])?;
+            with_mark_tag(
+                backend,
+                &PrimaryMarkTag::role(ElementRole::Bar)
+                    .with_row(idx, None)
+                    .with_member(mk.clone()),
+                |b| b.draw_polygon(&bar.polygon, &bar.fill),
+            )?;
+            for (seg_idx, line) in bar.interval.iter().flatten().enumerate() {
+                let role = if seg_idx == 0 {
+                    ElementRole::ErrorBar
+                } else {
+                    ElementRole::ErrorCap
+                };
+                with_mark_tag(
+                    backend,
+                    &PrimaryMarkTag::role(role)
+                        .with_row(idx, None)
+                        .with_member(mk.clone()),
+                    |b| b.draw_line(line, &bar.interval_style),
+                )?;
+            }
+        }
+        for (index, text) in &self.text {
+            PrimaryMarkTag::role(ElementRole::Significance)
+                .with_member(MemberKey::index([*index])?)
+                .draw_label(backend, text)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn draw(
         &self,
         source: &PlotDescription,
         backend: &mut dyn crate::render::backend::Backend,
     ) -> Result<(), Error> {
-        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
-        use crate::elements::{ElementRole, LayerSlot, MemberKey};
         crate::render::backend::with_clip(backend, self.clip, |backend| {
-            if let Some(line) = &self.zero {
-                with_mark_tag(
-                    backend,
-                    &PrimaryMarkTag::role(ElementRole::ReferenceLine),
-                    |b| b.draw_line(line, &self.zero_style),
-                )?;
+            if source.primary_present_spec() {
+                self.draw_primary(backend)?;
             }
-            for (idx, bar) in self.bars.iter().enumerate() {
-                let mk = MemberKey::index(vec![idx])?;
-                with_mark_tag(
-                    backend,
-                    &PrimaryMarkTag::role(ElementRole::Bar)
-                        .with_row(idx, None)
-                        .with_member(mk.clone()),
-                    |b| b.draw_polygon(&bar.polygon, &bar.fill),
-                )?;
-                for (seg_idx, line) in bar.interval.iter().flatten().enumerate() {
-                    let role = if seg_idx == 0 {
-                        ElementRole::ErrorBar
-                    } else {
-                        ElementRole::ErrorCap
-                    };
-                    with_mark_tag(
-                        backend,
-                        &PrimaryMarkTag::role(role)
-                            .with_row(idx, None)
-                            .with_member(mk.clone()),
-                        |b| b.draw_line(line, &bar.interval_style),
-                    )?;
-                }
-            }
-            for (index, text) in &self.text {
-                PrimaryMarkTag::role(ElementRole::Significance)
-                    .with_member(MemberKey::index([*index])?)
-                    .draw_label(backend, text)?;
-            }
-            if !self.points.is_empty() {
-                for entry in &self.points {
-                    let aux_tag = match source
-                        .payload
-                        .bar_point_layers
-                        .get(entry.layer_index)
-                        .zip(source.payload.bar_point_layer_slots.get(entry.layer_index))
-                    {
-                        Some((layer, &slot)) => PrimaryMarkTag::auxiliary(
-                            LayerSlot::Added(slot),
-                            layer.identity.clone(),
-                            ElementRole::Point,
-                        )
-                        .with_group(
-                            layer
-                                .series_values()
-                                .and_then(|s| s.key_at(entry.row_index))
-                                .map(crate::data::GroupKey::single),
-                        ),
-                        None => PrimaryMarkTag::chrome(),
-                    };
-                    let tag = aux_tag.with_row(entry.row_index, None);
-                    with_mark_tag(backend, &tag, |b| {
-                        b.draw_scatter(std::slice::from_ref(&entry.point), &entry.style)
-                    })?;
-                }
+            for entry in &self.points {
+                let aux_tag = match source
+                    .payload
+                    .bar_point_layers
+                    .get(entry.layer_index)
+                    .zip(source.payload.bar_point_layer_slots.get(entry.layer_index))
+                {
+                    Some((layer, &slot)) => PrimaryMarkTag::auxiliary(
+                        LayerSlot::Added(slot),
+                        layer.identity.clone(),
+                        ElementRole::Point,
+                    )
+                    .with_group(
+                        layer
+                            .series_values()
+                            .and_then(|s| s.key_at(entry.row_index))
+                            .map(crate::data::GroupKey::single),
+                    ),
+                    None => PrimaryMarkTag::chrome(),
+                };
+                let tag = aux_tag.with_row(entry.row_index, None);
+                with_mark_tag(backend, &tag, |b| {
+                    b.draw_scatter(std::slice::from_ref(&entry.point), &entry.style)
+                })?;
             }
             Ok(())
         })

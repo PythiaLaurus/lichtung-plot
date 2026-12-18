@@ -122,7 +122,7 @@ pub(crate) fn draw_body(
     let mode = plan
         .result
         .draw_body(&plan.panel_path, source, backend, sig_visible)?;
-    if sig_visible {
+    if source.primary_present_spec() && sig_visible {
         with_paint(
             backend,
             &plan.panel_path,

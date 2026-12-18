@@ -47,6 +47,26 @@ fn right_label_clearance_uses_the_physical_point() -> Result<()> {
 }
 
 #[test]
+fn removing_the_line_keeps_the_supplemental_row_and_its_label_pickable() -> Result<()> {
+    let plot = line()
+        .point_layer(layer().labels_at([None, Some("middle"), None], PointLabels::default())?)
+        .into_drawing();
+    let primary = plot.element_ref(LayerSlot::Primary)?;
+    let plot = plot.remove_elements([primary])?;
+    let layer = plot.element_ref(LayerSlot::Added(0))?;
+    let frame = plot.render_for_picking()?;
+    let hits = frame.hit_test(frame.project((5., 5.))?.unwrap())?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+        hits[0].element().unwrap().reference(),
+        Some(&layer.row_slot(1))
+    );
+    assert!(hits[0].source_rows().is_none());
+    frame.output().text_metrics(layer.row_slot(1))?;
+    Ok(())
+}
+
+#[test]
 fn bound_labels_use_line_positions_and_only_their_own_visible_slots() -> Result<()> {
     use crate::elements::ElementRole;
     let plot = line()

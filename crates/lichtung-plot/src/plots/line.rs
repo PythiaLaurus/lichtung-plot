@@ -10,9 +10,13 @@ use crate::coordinates::scale::SegmentPiece;
 use crate::data::{category::CategoryKey, CollectivePair, GroupKey, PlotData};
 use crate::decorations::legend::source::{FillRole, LayerLabelContext, LineRole, PointRole};
 use crate::decorations::legend::GuideSourceKey;
+use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+use crate::elements::{ElementRole, LayerSlot};
 use crate::layout::interior::MeasuredCoordinateMarks;
+use crate::layout::PaintRole;
 use crate::render::backend::{
-    with_clip, Backend, FillStyle, LineStyle, PlacedText, Point2D, PointStyle, TextAnchor,
+    with_clip, with_paint, Backend, FillStyle, LineStyle, PlacedText, Point2D, PointStyle,
+    TextAnchor,
 };
 use crate::spec::{LinePathStyle, PlotMeasureContext};
 use crate::theme::{AccentColors, CategoryColors};
@@ -2033,22 +2037,11 @@ impl LinePayload {
         Ok(route)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "emits primary line ribbons, connectors, tagged markers, and attached overlay point layers under shared clip"
-    )]
-    pub(crate) fn draw(
+    fn draw_primary(
         &self,
         owner: &crate::layout::PanelPath,
-        source: &PlotDescription,
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
-        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
-        use crate::{
-            elements::{ElementRole, LayerSlot},
-            layout::PaintRole,
-            render::backend::with_paint,
-        };
         with_paint(
             backend,
             owner,
@@ -2093,7 +2086,18 @@ impl LinePayload {
                     Ok(())
                 })
             },
-        )?;
+        )
+    }
+
+    pub(crate) fn draw(
+        &self,
+        owner: &crate::layout::PanelPath,
+        source: &PlotDescription,
+        backend: &mut dyn Backend,
+    ) -> Result<(), Error> {
+        if source.primary_present_spec() {
+            self.draw_primary(owner, backend)?;
+        }
         if !self.layers.is_empty() {
             // These layers share the actual single closed clip. Its complete
             // group stays intact, including independently attached labels.
