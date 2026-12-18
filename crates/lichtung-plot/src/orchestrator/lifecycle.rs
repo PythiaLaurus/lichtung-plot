@@ -428,7 +428,10 @@ fn capture_winning_panel_projections(
         while let Some(index) = stack.pop() {
             crate::operation::check()?;
             let node = plan.inset_plan(index);
-            push_plot(level_id, &node.plot)?;
+            for producer in node.plots() {
+                crate::operation::check()?;
+                push_plot(level_id, producer)?;
+            }
             if !node.children.is_empty() {
                 crate::layout::fit::reserve_growth(
                     &mut stack,
@@ -436,7 +439,7 @@ fn capture_winning_panel_projections(
                     "winning inset projection traversal stack",
                 )?;
             }
-            for &child in node.children.iter().rev() {
+            for &(_, child) in node.children.iter().rev() {
                 crate::operation::check()?;
                 stack.push(child);
             }
@@ -670,7 +673,12 @@ pub(super) fn prepare_plot_root_with_theme<'src>(
         None,
     )?;
     let mut root = complete_plot_root(source, theme, text, registry, composition, prepared_stage)?;
-    root.floating_guides = claims.install(&mut root.plots, &mut [], Some(&mut root.composition))?;
+    root.floating_guides = claims.install(
+        &mut root.plots,
+        &mut [],
+        Some(&mut root.composition),
+        &mut root.insets,
+    )?;
     Ok(root)
 }
 

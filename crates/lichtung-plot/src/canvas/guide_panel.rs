@@ -195,23 +195,37 @@ fn inset_path(
     owner: &PanelPath,
     steps: &[PanelStep],
 ) -> Result<(PanelPath, LegendPolicy)> {
-    for step in steps {
+    let mut tail = steps;
+    let mut cell = match owner.steps().last() {
+        Some(PanelStep::Facet(cell)) if plot.has_facets() => Some(cell),
+        _ => None,
+    };
+    while let Some((step, rest)) = tail.split_first() {
         crate::operation::check()?;
         let PanelStep::Inset(index) = step else {
             return Err(Error::Data(format!("no actual inset at {steps:?}").into()));
         };
-        let cell = match owner.steps().last() {
-            Some(PanelStep::Facet(cell)) if plot.has_facets() => Some(cell),
-            _ => None,
-        };
         plot = plot
             .insets_spec()
             .get(*index)
-            .and_then(|inset| inset.child_at(cell))
+            .and_then(|inset| inset.child_at(cell.take()))
             .ok_or_else(|| Error::Data(format!("no actual inset at {steps:?}").into()))?;
+        tail = rest;
+        if plot.has_facets() {
+            if let [PanelStep::Facet(key), more @ ..] = rest {
+                plot.check_panel(&rest[..1])?;
+                cell = Some(key);
+                tail = more;
+            } else if individual_guides(plot) || !rest.is_empty() {
+                return Err(Error::Data(
+                    format!("inset legend requires an occupied facet at {steps:?}").into(),
+                ));
+            }
+        }
     }
+    let length = steps.len() - usize::from(cell.is_some() && !individual_guides(plot));
     Ok((
-        owner.prefixed(&PanelPath::from_steps(steps)),
+        owner.prefixed(&PanelPath::from_steps(&steps[..length])),
         plot.legend_policy_spec(),
     ))
 }
@@ -338,10 +352,27 @@ fn take_local_guide(plots: &mut [PlotRegistration<'_>], id: usize) -> Result<Opt
     Ok(slot.map(|slot| GuidePanel::routed(slot, Some(id))))
 }
 
+// A merged inset legend belongs to the partition, never an arbitrary cell.
+fn take_registered_guide(
+    plots: &mut [PlotRegistration<'_>],
+    id: usize,
+    insets: &mut crate::orchestrator::insets::PreparedInsets,
+) -> Result<Option<GuidePanel>> {
+    if let Some(level) = plots[id].scope.inset_partition {
+        if !individual_guides(plots[id].source) {
+            return Ok(take_parent_guide(
+                insets.levels[level].facets_mut().expect("inset partition"),
+            ));
+        }
+    }
+    take_local_guide(plots, id)
+}
+
 pub(super) fn install_legend_routes(
     routes: Vec<LegendRoutes>,
     topologies: &mut [PreparedCanvasTopology],
     plots: &mut [PlotRegistration<'_>],
+    prepared: &mut crate::orchestrator::insets::PreparedInsets,
     nodes: &[super::CanvasNodeMeta<'_>],
 ) -> Result<()> {
     // An inset slot is independent of the parent guide, even on a
@@ -359,7 +390,7 @@ pub(super) fn install_legend_routes(
     if !insets.is_empty() {
         for plot in plots.iter() {
             crate::operation::check()?;
-            if let Some(slot) = insets.get_mut(&plot.scope.occurrence.declaring_panel) {
+            if let Some(slot) = insets.get_mut(floating::guide_path(plot).as_ref()) {
                 *slot = Some(plot.scope.id.slot);
             }
         }
@@ -381,7 +412,7 @@ pub(super) fn install_legend_routes(
                     let id = insets[&route.owner].ok_or_else(|| {
                         Error::Data(format!("no mounted inset at {:?}", route.owner).into())
                     })?;
-                    take_local_guide(plots, id)?
+                    take_registered_guide(plots, id, prepared)?
                 }
                 Source::Plot { level, index } => {
                     if nodes[level].canvas.legend_policy != CanvasLegendPolicy::PerPlot {
@@ -428,19 +459,8 @@ impl Root<'_> {
         if !host.source.has_facets() {
             return Ok(false);
         }
-        let grid = match &self.composition {
-            super::PreparedComposition::Facets(grid) => grid,
-            super::PreparedComposition::Canvas(_) => {
-                let level = host
-                    .scope
-                    .numeric_owner
-                    .canvas_occurrence
-                    .expect("facet level");
-                let slot = host.scope.canvas_slot.expect("facet anchor");
-                let topology = super::canvas_scope_for_level(self, level)?.canvas_topology();
-                super::row_facets::topology(topology.slots[slot].as_ref()).expect("facet mount")
-            }
-            super::PreparedComposition::Single { .. } => unreachable!("faceted host"),
+        let super::PreparedComposition::Facets(grid) = self.plot_composition(host) else {
+            unreachable!("faceted host")
         };
         let Some(guide) = &grid.parent_guide else {
             return Ok(false);

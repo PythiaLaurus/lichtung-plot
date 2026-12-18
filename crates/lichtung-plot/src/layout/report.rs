@@ -759,6 +759,7 @@ pub(crate) fn append_inset_report_children(
     parent_node: &mut LayoutNode,
     height: f64,
 ) -> Result<()> {
+    use crate::orchestrator::plan::MeasuredRootContent;
     let roots = plan.inset_roots_for(parent_id);
     if roots.is_empty() {
         return Ok(());
@@ -783,46 +784,61 @@ pub(crate) fn append_inset_report_children(
                 "inset report traversal stack",
             )?;
             stack.push((index, true));
-            for &child in inset.children.iter().rev() {
+            for &(_, child) in inset.children.iter().rev() {
                 stack.push((child, false));
             }
             continue;
         }
-        let registered = root.plot(&inset.plot.plot_id)?;
-        let mut node = LayoutNode::from_plot(
-            &inset.plot,
-            &inset.borrowed_rails,
-            registered.source,
-            Rect::from_panel(inset.outer, height)?,
-            height,
-        )?;
-        let owner = inset.plot.panel_path.clone();
-        let legend_node = match &inset.legend {
-            Some((_, legend)) => Some(legend.report_node(&owner, height, false)?),
-            None => None,
-        };
-        let root_text_nodes = inset.frame.root_text.report_nodes(&owner, height)?;
-        let additional = root_text_nodes
-            .len()
-            .checked_add(inset.children.len())
-            .and_then(|n| n.checked_add(usize::from(legend_node.is_some())))
-            .ok_or_else(|| Error::Render("inset report children overflowed".into()))?;
-        if additional > 0 {
-            crate::layout::fit::reserve_growth(
-                &mut node.children,
-                additional,
-                "inset report children",
-            )?;
-        }
-        if let Some(legend_node) = legend_node {
-            node.children.push(legend_node);
-        }
-        node.children.extend(root_text_nodes);
-        for &child in &inset.children {
-            if let Some(child_node) = built.remove(&child) {
-                node.children.push(child_node);
+        let outer = Rect::from_panel(inset.outer, height)?;
+        // Children are in producer order, irrespective of holes in the grid.
+        let mut children = inset.children.iter().peekable();
+        let mut append = |producer: usize, node: &mut LayoutNode| -> Result<()> {
+            while let Some(&(_, child)) = children.next_if(|(owner, _)| *owner == producer) {
+                crate::operation::check()?;
+                crate::layout::fit::reserve_growth(&mut node.children, 1, "inset report children")?;
+                node.children
+                    .push(built.remove(&child).expect("measured inset child"));
             }
-        }
+            Ok(())
+        };
+        let node = match &inset.content {
+            MeasuredRootContent::Single { plot, legend } => {
+                let registered = root.plot(&plot.plot_id)?;
+                let mut node = LayoutNode::from_plot(
+                    plot,
+                    &inset.borrowed_rails,
+                    registered.source,
+                    outer,
+                    height,
+                )?;
+                if let Some((_, legend)) = legend {
+                    node.children
+                        .push(legend.report_node(&plot.panel_path, height, false)?);
+                }
+                node.children.extend(
+                    inset
+                        .frame
+                        .root_text
+                        .report_nodes(&plot.panel_path, height)?,
+                );
+                append(0, &mut node)?;
+                node
+            }
+            MeasuredRootContent::Facets(grid) => {
+                let owner = &grid.inset_topology(root)?.owner;
+                let mut node = LayoutNode::new(
+                    owner.clone(),
+                    LayoutRole::Panel,
+                    outer,
+                    Some(RectRef::panel(owner.clone())),
+                );
+                node.children.push(grid.report_with(root, height, append)?);
+                node.children
+                    .extend(inset.frame.root_text.report_nodes(owner, height)?);
+                node
+            }
+            MeasuredRootContent::Canvas(_) => unreachable!("Plot inset"),
+        };
         crate::operation::check()?;
         built.try_reserve(1).map_err(|error| {
             Error::Render(format!("inset report node reservation: {error}").into())

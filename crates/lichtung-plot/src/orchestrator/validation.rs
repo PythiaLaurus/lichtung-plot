@@ -25,16 +25,11 @@ impl PlotDescription {
         !self.has_facets() && !matches!(self.kind(), PlotKind::Matrix | PlotKind::Marginal)
     }
 
-    pub(crate) fn validate_inset_attachment(&self, child: &PlotDescription) -> Result<(), Error> {
+    pub(crate) fn validate_inset_parent(&self) -> Result<(), Error> {
         if !self.has_facets() && !self.is_single_scientific_area() {
             return Err(Error::Data(
                 "inset parent must have a scientific plotting area; Matrix and Marginal parents are unsupported"
                     .into(),
-            ));
-        }
-        if child.has_facets() {
-            return Err(Error::Data(
-                "row-faceted inset children require a facet layout and are unsupported".into(),
             ));
         }
         Ok(())
@@ -169,10 +164,10 @@ impl PlotDescription {
                 visit(&panel.child).map_err(|e| e.with_prefix(panel.binding.strip.name()))?;
             }
             for inset in plot.insets_spec() {
+                plot.validate_inset_parent()?;
                 plot.validate_destination(inset.target.as_ref(), "inset")?;
                 plot.validate_inset_window_options(inset.source_window.as_ref())?;
                 for child in std::iter::once(&inset.child).chain(inset.edits.values()) {
-                    plot.validate_inset_attachment(child)?;
                     visit(child)?;
                 }
             }

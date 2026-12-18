@@ -171,6 +171,63 @@ pub(crate) struct FacetMount<'a> {
     pub(crate) slot: usize,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum FacetHost<'a> {
+    Standalone,
+    Canvas(&'a FacetMount<'a>),
+    Inset {
+        level: usize,
+        address: &'a crate::layout::ComponentAddress,
+        occurrence: &'a crate::elements::OccurrenceIdentity,
+        name: &'a str,
+    },
+}
+
+impl FacetHost<'_> {
+    fn location(self) -> (crate::layout::ComponentAddress, crate::layout::PanelPath) {
+        let (address, occurrence) = match self {
+            Self::Standalone => {
+                return (
+                    crate::layout::ComponentAddress::root(),
+                    crate::layout::PanelPath::root(),
+                )
+            }
+            Self::Canvas(mount) => (&mount.address, &mount.occurrence),
+            Self::Inset {
+                address,
+                occurrence,
+                ..
+            } => (address, occurrence),
+        };
+        (address.clone(), occurrence.declaring_panel.clone())
+    }
+
+    fn install(self, scope: &mut super::registration::Scope) -> crate::Result<()> {
+        match self {
+            Self::Standalone => {}
+            Self::Canvas(mount) => mount.install(scope),
+            Self::Inset {
+                level,
+                occurrence,
+                name,
+                ..
+            } => {
+                scope.inset_partition = Some(level);
+                scope.panel_prefix = occurrence.declaring_panel.clone();
+                scope.occurrence = occurrence.clone();
+                scope.numeric_owner.canvas_occurrence = Some(scope.id.slot);
+                scope.axis_numeric_owner.canvas_occurrence = Some(scope.id.slot);
+                scope.set_render_name(format!(
+                    "{name}-{}",
+                    scope.render_name.as_deref().expect("facet name")
+                ))?;
+            }
+        }
+
+        Ok(())
+    }
+}
+
 impl FacetMount<'_> {
     fn install(&self, scope: &mut super::registration::Scope) {
         for info in [&mut scope.numeric_owner, &mut scope.axis_numeric_owner] {
@@ -219,7 +276,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
     builder: &mut super::registration::PlotRegistryBuilder<'src>,
     appearance: &crate::theme::ResolvedTheme,
     operation: &crate::font::canonical::OperationContext,
-    mount: Option<&FacetMount<'_>>,
+    mount: FacetHost<'_>,
 ) -> Result<PreparedFacetTopology, Error> {
     validate_significance_support(source)?;
     let data::Partition {
@@ -237,10 +294,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
             crate::data::source::reserve_source(axis, panels.len())?;
         }
     }
-    let address = mount.map_or_else(crate::layout::ComponentAddress::root, |m| m.address.clone());
-    let owner = mount.map_or_else(crate::layout::PanelPath::root, |m| {
-        m.occurrence.declaring_panel.clone()
-    });
+    let (address, owner) = mount.location();
     let mut shared_titles_from = None;
     let edges = super::registration::FacetEdges::new(
         source.facet_spec().expect("facet plot").get_axes(),
@@ -274,7 +328,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
             policy.gutter_owner = super::registration::GutterOwner::LocalPanel;
         }
         edges.apply(&mut policy, grid_slot.0 / columns, grid_slot.0 % columns);
-        if let Some(mount) = mount {
+        if let FacetHost::Canvas(mount) = mount {
             mount.canvas.configure_mounted_guides(source, &mut policy);
         }
         let panel_theme =
@@ -290,9 +344,7 @@ pub(crate) fn prepare_facet_scopes<'src>(
             panel_theme,
             operation,
         )?;
-        if let Some(mount) = mount {
-            mount.install(&mut builder.panels[id.slot].scope);
-        }
+        mount.install(&mut builder.panels[id.slot].scope)?;
         shared_titles_from.get_or_insert_with(|| id.clone());
         for (axis, fixed) in shared_axis_members.iter_mut().zip(shared) {
             if fixed {
@@ -409,6 +461,43 @@ impl OwnedFacetChild {
 }
 
 impl PreparedFacetTopology {
+    pub(crate) fn append_mounted_requirements(
+        &self,
+        plots: &[super::registration::PlotRegistration<'_>],
+        plot_intrinsics: &[(PlotOccurrenceId, super::root::PlotIntrinsics)],
+        text: &crate::text::TextService,
+        requirements: &mut Vec<crate::layout::PreparedTextRequirement>,
+        prepared_stage: &mut crate::layout::kernel::PreparedStage<'_>,
+    ) -> crate::Result<()> {
+        let start = self.shared_titles_from.slot;
+        let producers = &plots[start..start + self.producers.len()];
+        let plot = producers[0].source;
+        let theme = &crate::text::TextRequestContext::new(&self.appearance, text);
+        crate::layout::PreparedTextRequirement::append_plot(
+            Some(producers),
+            self.parent_guide.as_ref().map(|g| &g.descriptor),
+            requirements,
+            plot,
+            plot.kind(),
+            theme,
+            &self.address,
+            true,
+            true,
+            true,
+            Some(prepared_stage),
+            None,
+        )?;
+        self.append_rail_requirements(plots, plot_intrinsics, theme, requirements, prepared_stage)?;
+        self.append_empty_requirements(plot, theme, requirements, prepared_stage)?;
+        crate::layout::PreparedTextRequirement::append_preference_metrics(
+            requirements,
+            theme,
+            &self.address,
+            prepared_stage,
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn append_rail_requirements(
         &self,
         plots: &[super::registration::PlotRegistration<'_>],
@@ -537,8 +626,44 @@ pub(crate) struct FacetScene<'a, 'src> {
 impl OwnedFacetPlan {
     pub(crate) fn plots(
         &self,
-    ) -> impl Iterator<Item = &std::sync::Arc<crate::decorations::plan::MeasuredPlotPlan>> {
+    ) -> impl ExactSizeIterator<Item = &std::sync::Arc<crate::decorations::plan::MeasuredPlotPlan>>
+    {
         self.children.iter().map(|child| &child.plot)
+    }
+
+    pub(crate) fn inset_topology<'a>(
+        &self,
+        root: &'a Root<'_>,
+    ) -> crate::Result<&'a PreparedFacetTopology> {
+        let registered = root.plot(&self.plot_at(0).plot_id)?;
+        let level = registered.scope.inset_partition.expect("mounted facet");
+        Ok(root.inset_level(level).facets().expect("row partition"))
+    }
+
+    pub(crate) fn plot_at(
+        &self,
+        index: usize,
+    ) -> &std::sync::Arc<crate::decorations::plan::MeasuredPlotPlan> {
+        &self.children[index].plot
+    }
+
+    pub(crate) fn finish_local(
+        &mut self,
+        root: &Root<'_>,
+        round: &mut crate::layout::kernel::FeedbackRound,
+        content_sizing: bool,
+    ) -> Result<(), fit::PlanError> {
+        for i in 0..self.children.len() {
+            let supplier = |slot| {
+                self.children
+                    .binary_search_by_key(&slot, |child| child.plot.plot_id.slot)
+                    .ok()
+                    .map(|index| &self.children[index].plot.result)
+            };
+            self.children[i].borrowed =
+                self.children[i].select_borrowed(root, supplier, round, content_sizing)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn finish_borrowed<'a>(
@@ -560,6 +685,23 @@ impl OwnedFacetPlan {
         measured: &crate::orchestrator::plan::MeasuredOwnedPlan,
         height: f64,
     ) -> Result<crate::layout::LayoutNode, Error> {
+        self.report_with(root, height, |index, node| {
+            crate::layout::append_inset_report_children(
+                root,
+                measured,
+                &self.plot_at(index).plot_id,
+                node,
+                height,
+            )
+        })
+    }
+
+    pub(crate) fn report_with(
+        &self,
+        root: &Root<'_>,
+        height: f64,
+        mut append: impl FnMut(usize, &mut crate::layout::LayoutNode) -> crate::Result<()>,
+    ) -> crate::Result<crate::layout::LayoutNode> {
         use crate::layout::{LayoutNode, LayoutRole, Rect, RectRef};
         let mut grid = LayoutNode::new(
             self.owner.clone(),
@@ -604,13 +746,7 @@ impl OwnedFacetPlan {
                         height,
                     )?);
             }
-            crate::layout::append_inset_report_children(
-                root,
-                measured,
-                &child.plot.plot_id,
-                &mut node,
-                height,
-            )?;
+            append(index, &mut node)?;
             grid.children.push(node);
         }
         if let Some((_, guide)) = &self.parent_guide {
@@ -1112,20 +1248,7 @@ impl OwnedFacetPlan {
                     parent_guide,
                 };
                 if assigned.is_none() {
-                    for i in 0..plan.children.len() {
-                        let supplier = |slot| {
-                            plan.children
-                                .binary_search_by_key(&slot, |child| child.plot.plot_id.slot)
-                                .ok()
-                                .map(|index| &plan.children[index].plot.result)
-                        };
-                        plan.children[i].borrowed = plan.children[i].select_borrowed(
-                            root,
-                            supplier,
-                            round,
-                            content_sizing,
-                        )?;
-                    }
+                    plan.finish_local(root, round, content_sizing)?;
                 }
                 plan.observe_arranged(
                     &grid_owner,
@@ -1200,6 +1323,15 @@ impl OwnedFacetPlan {
         rendering::observe_arranged_chrome(self, round)
     }
 
+    pub(crate) fn render_frame(
+        &self,
+        source: &PlotDescription,
+        frame: &crate::layout::RootFramePlan,
+        backend: &mut dyn Backend,
+    ) -> Result<(), Error> {
+        rendering::render_scene(source, source.kind(), self, frame, backend)
+    }
+
     pub(crate) fn render(
         &self,
         source: &PlotDescription,
@@ -1207,7 +1339,7 @@ impl OwnedFacetPlan {
         backend: &mut dyn Backend,
         scene: &FacetScene<'_, '_>,
     ) -> Result<(), Error> {
-        rendering::render_scene(source, source.kind(), self, frame, backend)?;
+        self.render_frame(source, frame, backend)?;
         if !source.insets_spec().is_empty() || !source.floating_components_spec().is_empty() {
             for plot in self.plots() {
                 scene.placements.defer_plot(source, plot, backend)?;

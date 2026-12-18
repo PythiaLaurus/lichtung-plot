@@ -361,7 +361,7 @@ pub(super) fn prepare_minima(
             let super::ChildArea::Matrix(target) = level.area else {
                 continue;
             };
-            let slot = level.plot_id.slot;
+            let slot = level.single_id().slot;
             let child = &plots[slot];
             let request = TextRequestContext::new(&child.appearance, text);
             let sizes = Target::minimum(

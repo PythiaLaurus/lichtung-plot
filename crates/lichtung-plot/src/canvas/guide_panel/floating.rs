@@ -48,6 +48,14 @@ pub(super) fn registered_path<'a>(plot: &'a PlotRegistration<'_>) -> Cow<'a, Pan
     }
 }
 
+pub(super) fn guide_path<'a>(plot: &'a PlotRegistration<'_>) -> Cow<'a, PanelPath> {
+    if plot.scope.inset_partition.is_some() && !super::individual_guides(plot.source) {
+        Cow::Borrowed(&plot.scope.occurrence.declaring_panel)
+    } else {
+        registered_path(plot)
+    }
+}
+
 struct Origin<'a> {
     plot: &'a PlotDescription,
     base: PanelPath,
@@ -107,8 +115,12 @@ impl<'src> Origin<'src> {
             (owner, Some(source), policy)
         } else {
             // An inset resolves sibling slots from its parent Plot.
-            let scope =
-                PanelPath::from_steps(host.steps().split_last().map_or(&[], |(_, parent)| parent));
+            let scope = PanelPath::from_steps(
+                self.base
+                    .steps()
+                    .split_last()
+                    .map_or(&[], |(_, parent)| parent),
+            );
             let (owner, policy) =
                 inset_path(self.parent.unwrap_or(self.plot), &scope, path.steps())?;
             (owner, None, policy)
@@ -134,6 +146,7 @@ impl Pin {
         levels: &mut [PreparedCanvasTopology],
         standalone: Option<&mut PreparedComposition>,
         location: &str,
+        insets: &mut crate::orchestrator::insets::PreparedInsets,
     ) -> Result<GuidePanel> {
         if let Some(level) = self.shared {
             let slot = levels[level].shared_guide.take().ok_or_else(|| {
@@ -144,7 +157,7 @@ impl Pin {
             return Ok(GuidePanel::routed(slot, None));
         }
         let panel = if let Some(id) = slot {
-            super::take_local_guide(plots, id)?
+            super::take_registered_guide(plots, id, insets)?
         } else {
             let composition = match self.anchor {
                 Some(Source::Plot { level, index }) => match levels[level].slots[index].as_mut() {
@@ -308,6 +321,7 @@ impl Claims {
         plots: &mut [PlotRegistration<'_>],
         levels: &mut [PreparedCanvasTopology],
         mut standalone: Option<&mut PreparedComposition>,
+        insets: &mut crate::orchestrator::insets::PreparedInsets,
     ) -> Result<FloatingGuides> {
         use crate::decorations::legend::discrete::scoped::GuideUse;
         let mut guides = HashMap::new();
@@ -334,6 +348,11 @@ impl Claims {
         }
         for entry in plots.iter() {
             crate::operation::check()?;
+            if entry.scope.inset_partition.is_some() && !super::individual_guides(entry.source) {
+                if let Some(slot) = registered.get_mut(&entry.scope.occurrence.declaring_panel) {
+                    *slot = Some(entry.scope.id.slot);
+                }
+            }
             if let Some(slot) = registered.get_mut(registered_path(entry).as_ref()) {
                 *slot = Some(entry.scope.id.slot);
             }
@@ -366,6 +385,7 @@ impl Claims {
                 levels,
                 standalone.as_deref_mut(),
                 &self.locations[source],
+                insets,
             )?;
             guides.insert(
                 (host_id, ordinal),

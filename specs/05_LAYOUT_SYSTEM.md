@@ -4294,8 +4294,8 @@ measured from the parent final scientific plotting-area top-left (not the parent
 numeric axes, or matching date/instant/duration bounds for the corresponding temporal axis.
 Repeated attaches append declaration slots in declaration order; nested insets use further
 original slots. The public child `PanelPath` appends `PanelPath::inset(index)` to the parent
-panel path. A child can be a single scientific plot, a Matrix, or a Marginal.
-A row-partitioned child is unsupported. Matrix and Marginal cannot host insets
+panel path. A child can be a single scientific plot, a row-partitioned Plot,
+a Matrix, or a Marginal. Matrix and Marginal cannot host insets
 on their composite frames. A row-partitioned parent requires an explicit
 `InsetOptions::facet(original_key)` or `InsetOptions::target(ViewTarget)`. Each
 occupied parent selected by a declaration gets one separate occurrence; duplicate
@@ -4305,6 +4305,19 @@ slot, including gaps left by declarations targeting other panels. The child
 inherits from that actual parent and uses that parent's projection for source
 marks. Edits are isolated by mount and original key; replacing the split retires
 the derived occurrences and their local edits, while display reordering keeps them.
+
+A row-partitioned inset owns a single assigned frame, with its native facet
+tracks, strips, shared titles and guide. Only occupied cells register producers.
+Each consumes its selected original rows and IDs; the partition coordinates
+fixed and free axes, local overrides, and measured domain and gutter feedback
+within this mount. Retained empty intersections keep their panel rectangles,
+themes and decorations without a scientific area, axis, result or data owner.
+The inset frame itself has no scientific projection. Append `.facet(original_key)`
+to its path to select an occupied producer for projection, borrowing or editing.
+A further `.inset(slot)` is relative to that producer's final plot area.
+Resolve local selections on the partition before mounting; display order and
+empty cells never renumber keys or nested declaration slots. The same root
+operation measures and freezes all levels, including repeated mounts.
 
 A composite inset measures one outer frame. Append `.matrix(x_key, y_key)`
 or `.marginal(Joint | Top | Right)` to the inset path to address its actual
@@ -4332,9 +4345,9 @@ child window and without expanding the parent domain; (3) `connectors(true)` wit
 correspond and the child has a single scientific area; (4) an explicit `source_window`
 with `connectors(true)` marks that parent region and
 draws four corner connectors, allowing different parent/child scientific coordinates while
-leaving the child window untouched. Matrix and Marginal require an explicit
-parent window for connectors; neither a variable pair nor Joint is selected
-implicitly. Explicit windows are projected on the winning parent axes
+leaving the child window untouched. Row partitions, Matrix and Marginal require
+an explicit parent window for connectors; no facet, variable pair or Joint is
+selected implicitly. Explicit windows are projected on the winning parent axes
 (including reversed, temporal and built-in log/nonlinear scales), remain clipped to the parent
 plotting area and ancestor inset clips, and never retrain or expand a domain. Frame and connector
 segments are clipped exactly to the visible parent plotting area, so even a source window far
@@ -4781,7 +4794,7 @@ non-Cartesian target Plots, unsupported specialized grid families
 subpaths (including unoccupied facet
 keys, matrix cells or marginal regions), inset steps without a
 preceding placed Plot, missing inset declaration slots, non-Plot inset parents,
-subpaths after an inset step, covered cells at any level, dangling anchors, and
+missing occupied keys on row-partitioned insets, covered cells at any level, dangling anchors, and
 non-Plot targets.
 
 ##### Plot component rails (Rust)

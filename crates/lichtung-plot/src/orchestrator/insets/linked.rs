@@ -166,7 +166,7 @@ pub(super) fn reconcile(
     for &index in insets.roots_for(parent) {
         let level = &insets.levels[index];
         if let super::ChildArea::Strip { strip, .. } = level.area {
-            let child = &mut panels[level.plot_id.slot];
+            let child = &mut panels[level.single_id().slot];
             if !child.has_canvas_axis() {
                 crate::plots::shared_x::finish_panel(child, resources)
                     .map_err(|e| e.with_prefix(strip.name()))?;

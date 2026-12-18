@@ -1,13 +1,15 @@
 use lichtung_plot::{
     coordinates::{AxisInterval, AxisWindow2D, Inverse2D},
+    data::SourceRows,
     elements::{ElementEdit, ElementQuery, ElementRole, LayerSlot},
     formatting::NumericLabels,
     guides::{LegendContent, LegendGroup, LegendSymbol},
-    layout::{InkExtent, LayoutRect, PaintRole, PanelPath, Rect, RectRef},
+    layout::{FacetEmpty, FacetSpec, InkExtent, LayoutRect, PaintRole, PanelPath, Rect, RectRef},
     output::Format,
     plots::HistogramInput,
     scales::AlphaMapping,
-    Canvas, Color, InsetOptions, NumericFormat, NumericValues, Plot,
+    stats::HistogramBins,
+    Canvas, CategoryValues, Color, InsetOptions, NumericFormat, NumericValues, Plot,
 };
 use std::sync::{Arc, Mutex};
 
@@ -88,8 +90,63 @@ fn standalone_inset_matches_exact_geometry_projection_and_picking() -> lichtung_
 }
 
 #[test]
+fn inset_partition_keeps_empty_tracks_without_training_empty_cells() -> lichtung_plot::Result<()> {
+    let split = FacetSpec::grid(
+        CategoryValues::new("site", ["N", "S", "N", "S"])?,
+        CategoryValues::new("trial", ["a", "b", "a", "b"])?,
+    )?
+    .empty(FacetEmpty::Keep);
+    let values = NumericValues::new("v", [1., 101., 3., 103.]);
+    let child = Plot::histogram(HistogramInput::samples(values))
+        .bins(HistogramBins::Count(1))
+        .source_rows(SourceRows::new([56, 12, 18, 4])?)
+        .facet(split);
+    let plot = line([0., 1.], [0., 1.])
+        .size(1400, 1000)
+        .inset(child, LayoutRect::fraction(0., 0., 1., 1.)?)?;
+    let grid = PanelPath::root().inset(0);
+    let hole = grid.clone().facet(("N", "b"));
+    let frame = plot.render_for_picking()?;
+    let report = frame.output().layout_report()?;
+    report.rect(&RectRef::panel(&hole))?;
+    assert!(frame.project_in(&hole, (2., 1.)).is_err());
+    let north = grid.facet(("N", "a"));
+    let p = frame.project_in(&north, (2., 1.))?.unwrap();
+    let hits = frame.hit_test(p)?;
+    assert_eq!(hits[0].panel(), &north);
+    assert_eq!(hits[0].source_rows().unwrap().as_slice(), [56, 18]);
+    Ok(())
+}
+
+#[test]
+fn nested_insets_use_the_selected_producers_final_area() -> lichtung_plot::Result<()> {
+    let rect = LayoutRect::fraction(0.1, 0.1, 0.8, 0.8)?;
+    let split = FacetSpec::column(CategoryValues::new("site", ["A", "A", "B", "B"])?);
+    let inner = line([0., 1.], [1., 2.]);
+    let child = line([0., 1., 100., 101.], [1., 2., 1., 2.])
+        .facet(split)
+        .inset_with(&inner, rect, InsetOptions::default().facet("B"))?;
+    let frame = inner
+        .size(1500, 800)
+        .inset(child, rect)?
+        .render_for_picking()?;
+    let grid = PanelPath::root().inset(0);
+    let b = grid.clone().facet("B");
+    let report = frame.output().layout_report()?;
+    let area = report.rect(&RectRef::plot_area(&b))?;
+    let nested = report.rect(&RectRef::panel(b.clone().inset(0)))?;
+    assert!(close(nested.left(), area.left() + 0.1 * area.width()));
+    let absent = grid.facet("A").inset(0);
+    assert!(frame.project_in(&absent, (0., 1.)).is_err());
+    // Both producers consume the shared domain, not just B's [100, 101].
+    let mid = frame.project_in(&b, (50.5, 1.5))?.unwrap();
+    assert!(close(mid.0, area.left() + area.width() * 0.5));
+    Ok(())
+}
+
+#[test]
 fn nested_composite_insets_keep_the_actual_mounted_owner() -> lichtung_plot::Result<()> {
-    use lichtung_plot::{data::SourceRows, layout::MarginalRegion::Joint};
+    use lichtung_plot::layout::MarginalRegion::Joint;
     let x = NumericValues::new("x", [1., 2., 3.]);
     let y = NumericValues::new("y", [4., 5., 6.]);
     let points = Plot::scatter(x.clone(), y.clone()).source_rows(SourceRows::new([8, 6, 9])?);
@@ -395,8 +452,6 @@ fn targeted_insets_keep_original_slots_and_follow_the_split_birth() -> lichtung_
     use lichtung_plot::{
         coordinates::{Axis, AxisRef},
         elements::ViewTarget,
-        layout::FacetSpec,
-        CategoryValues,
     };
     let split = || CategoryValues::new("station", ["A", "A", "B", "B"]).map(FacetSpec::column);
     let child = Plot::scatter(

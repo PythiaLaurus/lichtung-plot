@@ -7,9 +7,12 @@ mod source;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use super::facets::{FacetHost, OwnedFacetPlan};
+use super::plan::MeasuredRootContent;
+use super::root::PreparedFacetTopology;
 use crate::builder::PlotDescription;
 use crate::decorations::legend::discrete::scoped::GuideConsumption;
-use crate::decorations::plan::MeasuredPlotPlan;
+use crate::decorations::plan::{children::ChildPlans, MeasuredPlotPlan};
 use crate::decorations::title_block::plan::{RootTitleBlockIntrinsics, RootTitleBlockPlan};
 use crate::layout::fit::FitScope;
 use crate::layout::kernel::{FeedbackRound, FitKind};
@@ -35,11 +38,63 @@ enum ChildArea {
     Matrix(matrix::Target),
 }
 
+enum PreparedChild {
+    Single(PlotOccurrenceId),
+    Partition(Box<PreparedComposition>),
+}
+
+impl PreparedInsetLevel {
+    pub(crate) fn single_id(&self) -> &PlotOccurrenceId {
+        let PreparedChild::Single(id) = &self.content else {
+            unreachable!("single scientific area")
+        };
+        id
+    }
+
+    pub(crate) fn partition(&self) -> &PreparedComposition {
+        let PreparedChild::Partition(grid) = &self.content else {
+            unreachable!("registered partition")
+        };
+        grid
+    }
+
+    pub(crate) fn facets(&self) -> Option<&PreparedFacetTopology> {
+        match &self.content {
+            PreparedChild::Single(_) => None,
+            PreparedChild::Partition(grid) => {
+                let PreparedComposition::Facets(grid) = grid.as_ref() else {
+                    unreachable!("row partition")
+                };
+                Some(grid)
+            }
+        }
+    }
+
+    pub(crate) fn facets_mut(&mut self) -> Option<&mut PreparedFacetTopology> {
+        let PreparedChild::Partition(composition) = &mut self.content else {
+            return None;
+        };
+        let PreparedComposition::Facets(grid) = composition.as_mut() else {
+            unreachable!("row partition")
+        };
+        Some(grid)
+    }
+
+    pub(crate) fn slots(&self) -> std::ops::Range<usize> {
+        if let Some(grid) = self.facets() {
+            grid.plot_slots().expect("occupied partition")
+        } else {
+            let slot = self.single_id().slot;
+            slot..slot + 1
+        }
+    }
+}
+
 /// One prepared scientific child level. Levels live in a flat arena so arbitrarily
 /// nested declarations are traversed without recursive ownership.
 pub(crate) struct PreparedInsetLevel {
     area: ChildArea,
-    pub(crate) plot_id: PlotOccurrenceId,
+    content: PreparedChild,
     pub(crate) root_text: RootTitleBlockIntrinsics,
     pub(crate) source_window: Option<crate::coordinates::AxisWindow2D>,
     pub(crate) connectors: bool,
@@ -108,7 +163,7 @@ impl PreparedInsets {
         self.roots_for(parent).iter().filter_map(move |&i| {
             let level = &self.levels[i];
             matches!(level.area, ChildArea::Strip { strip, .. } if strip.measurements().contains(&side))
-                .then_some(&level.plot_id)
+                .then(|| level.single_id())
         })
     }
 
@@ -124,10 +179,6 @@ impl PreparedInsets {
             .map(|i| roots[i])
     }
 
-    pub(crate) fn child_level(&self, parent: usize, slot: usize) -> Option<usize> {
-        self.root_level(&self.levels.get(parent)?.plot_id, slot)
-    }
-
     pub(crate) fn require_inset_root(&mut self, root: usize) {
         if let Some(level) = self.levels.get_mut(root) {
             level.required = true;
@@ -139,12 +190,32 @@ impl PreparedInsets {
 pub(crate) struct MeasuredInsetPlan {
     linked: bool,
     pub(crate) outer: PixelRect,
-    pub(crate) plot: Arc<crate::decorations::plan::MeasuredPlotPlan>,
+    pub(crate) content: MeasuredRootContent,
     pub(crate) borrowed_rails: Box<[crate::canvas::plot_rail::PlotRailPlan]>,
     pub(crate) frame: Arc<RootFramePlan>,
-    pub(crate) legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
     pub(crate) source_mark: Option<source::MeasuredSourceMark>,
-    pub(crate) children: Vec<usize>,
+    /// (occupied producer ordinal in this frame, measured arena index).
+    pub(crate) children: Vec<(usize, usize)>,
+}
+
+impl MeasuredInsetPlan {
+    fn plot_at(&self, index: usize) -> &Arc<MeasuredPlotPlan> {
+        match &self.content {
+            MeasuredRootContent::Single { plot, .. } => plot,
+            MeasuredRootContent::Facets(grid) => grid.plot_at(index),
+            MeasuredRootContent::Canvas(_) => unreachable!("Plot inset"),
+        }
+    }
+
+    pub(crate) fn plots(
+        &self,
+    ) -> impl ExactSizeIterator<Item = &Arc<MeasuredPlotPlan>> + DoubleEndedIterator {
+        let count = match &self.content {
+            MeasuredRootContent::Facets(grid) => grid.plots().len(),
+            _ => 1,
+        };
+        (0..count).map(|index| self.plot_at(index))
+    }
 }
 
 struct MeasuredInsetsLog {
@@ -212,6 +283,7 @@ impl MeasuredInsets {
         parent: &MeasuredPlotPlan,
         full_root_size: RootSize,
         round: &mut FeedbackRound,
+        cache: &mut ChildPlans,
     ) -> Result<(), Error> {
         let parent_id = &parent.plot_id;
         if self.has_parent(parent_id) {
@@ -225,8 +297,15 @@ impl MeasuredInsets {
             .inset_roots(parent_id)
             .iter()
             .any(|&index| root.inset_level(index).required);
-        let (mut tree, mut measured_roots) =
-            measure_inset_forest(root, prepared_roots, parent, full_root_size, round)?;
+        let (mut tree, mut measured_roots) = measure_inset_forest(
+            root,
+            prepared_roots,
+            parent,
+            full_root_size,
+            round,
+            cache,
+            store_suppliers,
+        )?;
         if tree.is_empty() {
             return Ok(());
         }
@@ -238,15 +317,6 @@ impl MeasuredInsets {
             )?;
             self.suppliers.resize_with(root.plots.len(), || None);
         }
-        if store_suppliers {
-            for node in &tree {
-                if node.plot.plot_id.slot >= self.suppliers.len() {
-                    return Err(Error::Render(
-                        "measured inset supplier slot is out of bounds".into(),
-                    ));
-                }
-            }
-        }
         let levels_start = self.levels.len();
         let previous_roots = self
             .roots
@@ -256,18 +326,19 @@ impl MeasuredInsets {
             .unwrap_or(None);
         let mut previous_suppliers = Vec::new();
         if store_suppliers {
-            crate::layout::fit::reserve(
-                &mut previous_suppliers,
-                tree.len(),
-                "measured inset supplier rollback",
-            )?;
-            for node in &tree {
-                let slot = node.plot.plot_id.slot;
+            for plot in tree.iter().flat_map(MeasuredInsetPlan::plots) {
+                crate::operation::check()?;
+                let slot = plot.plot_id.slot;
+                crate::layout::fit::reserve_growth(
+                    &mut previous_suppliers,
+                    1,
+                    "measured inset supplier rollback",
+                )?;
                 previous_suppliers.push((slot, self.suppliers[slot].clone()));
             }
         }
         for node in &mut tree {
-            for child in &mut node.children {
+            for (_, child) in &mut node.children {
                 *child = child
                     .checked_add(levels_start)
                     .ok_or_else(|| Error::Render("measured inset index overflowed".into()))?;
@@ -289,8 +360,9 @@ impl MeasuredInsets {
         let result = {
             for node in tree {
                 if store_suppliers {
-                    let slot = node.plot.plot_id.slot;
-                    self.suppliers[slot] = Some(Arc::clone(&node.plot));
+                    for plot in node.plots() {
+                        self.suppliers[plot.plot_id.slot] = Some(Arc::clone(plot));
+                    }
                 }
                 self.levels.push(node);
             }
@@ -546,6 +618,44 @@ fn pending_children<'src>(
     Ok(stack)
 }
 
+fn prepare_partition<'src>(
+    pending: &PendingInset<'src>,
+    mount: FacetHost<'_>,
+    appearance: &ResolvedTheme,
+    registry: &mut PlotRegistryBuilder<'src>,
+    resources: &crate::font::canonical::OperationContext,
+) -> Result<PreparedChild, Error> {
+    let source = pending.source;
+    source.sizing_request().validate()?;
+    source.configured_source_rows()?;
+    let start = registry.panels.len();
+    let mut composition = Box::new(PreparedComposition::Facets(super::prepare_facet_scopes(
+        source, registry, appearance, resources, mount,
+    )?));
+    let panels = &mut registry.panels[start..];
+    crate::plots::shared_x::prepared::prepare_independent(
+        panels,
+        &composition,
+        resources,
+        appearance,
+    )?;
+    crate::layout::interior::guide::validate_categorical_scale(source, panels, appearance, None)?;
+    let PreparedComposition::Facets(grid) = composition.as_mut() else {
+        unreachable!("row partition")
+    };
+    grid.parent_guide = super::prepare_discrete_guide(source, appearance, panels, resources)?
+        .descriptor
+        .map(|descriptor| {
+            crate::decorations::legend::discrete::GuideSlot::new(
+                descriptor,
+                &grid.address,
+                source.legend_position_spec(),
+            )
+        })
+        .transpose()?;
+    Ok(PreparedChild::Partition(composition))
+}
+
 pub(crate) fn prepare_children(
     parent_slot: usize,
     registry: &mut PlotRegistryBuilder<'_>,
@@ -575,40 +685,59 @@ pub(crate) fn prepare_children(
         };
         let appearance = child_appearance(pending.source, &pending.parent_appearance)?;
         let (address, render_name) = pending.address()?;
-        let id = prepare_child_registration(
-            &pending,
-            address,
-            &render_name,
-            &appearance,
-            registry,
-            resources,
-        )
-        .map_err(|error| match pending.area {
-            ChildArea::Strip { strip, .. } => error.with_prefix(strip.name()),
-            ChildArea::Matrix(_) => {
-                error.with_prefix(&format!("matrix {:?}", pending.occurrence.declaring_panel))
+        let start = registry.panels.len();
+        let content = if pending.source.has_facets() {
+            prepare_partition(
+                &pending,
+                FacetHost::Inset {
+                    level: insets.levels.len(),
+                    address: &address,
+                    occurrence: &pending.occurrence,
+                    name: &render_name,
+                },
+                &appearance,
+                registry,
+                resources,
+            )?
+        } else {
+            let id = prepare_child_registration(
+                &pending,
+                address,
+                &render_name,
+                &appearance,
+                registry,
+                resources,
+            )
+            .map_err(|error| match pending.area {
+                ChildArea::Strip { strip, .. } => error.with_prefix(strip.name()),
+                ChildArea::Matrix(_) => {
+                    error.with_prefix(&format!("matrix {:?}", pending.occurrence.declaring_panel))
+                }
+                ChildArea::Inset { .. } => error,
+            })?;
+            if let ChildArea::Matrix(target) = pending.area {
+                target.link(registry, id.slot)?;
             }
-            ChildArea::Inset { .. } => error,
-        })?;
-        if let ChildArea::Matrix(target) = pending.area {
-            target.link(registry, id.slot)?;
-        }
-        let slot = id.slot;
+            PreparedChild::Single(id)
+        };
         crate::layout::fit::reserve_growth(roots, 1, "prepared inset roots")?;
         roots.push(insets.levels.len());
         crate::layout::fit::reserve_growth(&mut insets.levels, 1, "prepared inset levels")?;
         insets.levels.push(PreparedInsetLevel {
             area: pending.area,
-            plot_id: id,
+            content,
             root_text: RootTitleBlockIntrinsics::default(),
             source_window: pending.source_window,
             connectors: pending.connectors,
             required: false,
         });
-        let children = pending_children(slot, registry)?;
-        if !children.is_empty() {
-            crate::layout::fit::reserve_growth(&mut stack, 1, "prepared inset stack")?;
-            stack.push((slot, children, Vec::new()));
+        for slot in (start..registry.panels.len()).rev() {
+            crate::operation::check()?;
+            let children = pending_children(slot, registry)?;
+            if !children.is_empty() {
+                crate::layout::fit::reserve_growth(&mut stack, 1, "prepared inset stack")?;
+                stack.push((slot, children, Vec::new()));
+            }
         }
     }
     Ok(())
@@ -624,14 +753,18 @@ pub(crate) fn append_text_requirements(
 ) -> Result<(), Error> {
     for level in &insets.levels {
         crate::operation::checkpoint()?;
-        let slot = level.plot_id.slot;
+        if let Some(grid) = level.facets() {
+            grid.append_mounted_requirements(plots, plot_intrinsics, text, requirements, stage)?;
+            continue;
+        }
+        let slot = level.single_id().slot;
         let registered = plots
             .get(slot)
-            .filter(|plot| plot.scope.id == level.plot_id)
+            .filter(|plot| plot.scope.id == *level.single_id())
             .ok_or_else(|| Error::Render("prepared inset occurrence missing".into()))?;
         let intrinsic = plot_intrinsics
             .get(slot)
-            .filter(|(id, _)| id == &level.plot_id)
+            .filter(|(id, _)| id == level.single_id())
             .map(|(_, intrinsic)| intrinsic)
             .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))?;
         let rails = intrinsic.rail_set().ok_or_else(|| {
@@ -671,10 +804,13 @@ pub(crate) fn prepare_root_text_intrinsics(
     operation: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
     for level in &mut insets.levels {
-        let slot = level.plot_id.slot;
+        if level.facets().is_some() {
+            continue;
+        }
+        let slot = level.single_id().slot;
         let registered = plots
             .get(slot)
-            .filter(|plot| plot.scope.id == level.plot_id)
+            .filter(|plot| plot.scope.id == *level.single_id())
             .ok_or_else(|| Error::Render("prepared inset occurrence missing".into()))?;
         let request = TextRequestContext::new(&registered.appearance, text);
         level.root_text = RootTitleBlockPlan::intrinsic_widths(
@@ -704,17 +840,10 @@ pub(crate) fn prepare_plot_intrinsics_for_insets(
     text: &TextService,
     operation: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
-    for level in &insets.levels {
-        let slot = level.plot_id.slot;
-        let registered = plots
-            .get(slot)
-            .filter(|plot| plot.scope.id == level.plot_id)
-            .ok_or_else(|| Error::Render("prepared inset occurrence missing".into()))?;
-        let intrinsic = plot_intrinsics
-            .get(slot)
-            .filter(|(id, _)| id == &level.plot_id)
-            .map(|(_, value)| value)
-            .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))?;
+    for slot in insets.levels.iter().flat_map(PreparedInsetLevel::slots) {
+        crate::operation::check()?;
+        let registered = &plots[slot];
+        let intrinsic = &plot_intrinsics[slot].1;
         let request = TextRequestContext::new(&registered.appearance, text);
         let inputs = crate::orchestrator::root::PlotIntrinsicInputs {
             registered,
@@ -819,6 +948,65 @@ fn paint_source_mark(
     )
 }
 
+impl MeasuredInsetPlan {
+    fn render(
+        &self,
+        root: &Root<'_>,
+        clip: PixelRect,
+        placements: &crate::canvas::CanvasPlacementContext<'_>,
+        backend: &mut dyn crate::render::backend::Backend,
+        picking: Option<&std::sync::Mutex<crate::elements::picking::PickCollector>>,
+    ) -> Result<(), Error> {
+        use crate::render::backend::{with_paint, SurfaceRole};
+        match &self.content {
+            MeasuredRootContent::Single { plot, legend } => {
+                let registered = root.plot(&plot.plot_id)?;
+                let mut clipped =
+                    crate::canvas::FreePanelBackend::scoped(backend, &plot.panel_path, clip)?;
+                super::lifecycle::render_single_plot_owned(
+                    registered.source,
+                    registered.kind(),
+                    plot,
+                    &self.borrowed_rails,
+                    legend.as_ref(),
+                    &self.frame,
+                    &plot.panel_path,
+                    placements,
+                    &mut clipped,
+                    picking,
+                )
+            }
+            MeasuredRootContent::Facets(grid) => {
+                let topology = grid.inset_topology(root)?;
+                let registered = root.plot(&topology.shared_titles_from)?;
+                let owner = &topology.owner;
+                let mut clipped = crate::canvas::FreePanelBackend::scoped(backend, owner, clip)?;
+                clipped.layer_prefix = Some(format!("inset-{}-", topology.shared_titles_from.slot));
+                with_paint(
+                    &mut clipped,
+                    owner,
+                    crate::layout::PaintRole::PanelSurface,
+                    None,
+                    |backend| {
+                        backend.draw_surface(
+                            self.outer,
+                            topology.appearance.surfaces.canvas_root,
+                            SurfaceRole::InlinePanel,
+                        )
+                    },
+                )?;
+                grid.render_frame(registered.source, &self.frame, &mut clipped)?;
+                for plot in grid.plots() {
+                    crate::operation::check()?;
+                    placements.defer_plot(registered.source, plot, &mut clipped)?;
+                }
+                Ok(())
+            }
+            MeasuredRootContent::Canvas(_) => unreachable!("Plot inset"),
+        }
+    }
+}
+
 pub(crate) fn render_parent_insets(
     root: &Root<'_>,
     plan: &crate::orchestrator::plan::MeasuredOwnedPlan,
@@ -859,23 +1047,7 @@ pub(crate) fn render_parent_insets(
                 paint_source_mark(root, &work.parent_id, mark, source_clip, backend)?;
             }
         }
-        let registered = root.plot(&node.plot.plot_id)?;
-        {
-            let mut clipped =
-                crate::canvas::FreePanelBackend::scoped(backend, &node.plot.panel_path, work.clip)?;
-            super::lifecycle::render_single_plot_owned(
-                registered.source,
-                registered.kind(),
-                &node.plot,
-                &node.borrowed_rails,
-                node.legend.as_ref(),
-                &node.frame,
-                &node.plot.panel_path,
-                placement_context,
-                &mut clipped,
-                picking,
-            )?;
-        }
+        node.render(root, work.clip, placement_context, backend, picking)?;
         if !node.children.is_empty() {
             crate::layout::fit::reserve_growth(
                 &mut stack,
@@ -883,9 +1055,10 @@ pub(crate) fn render_parent_insets(
                 "inset render traversal stack",
             )?;
         }
-        let child_area = node.plot.result.layout.projection.panel_box();
-        let child_source_clip = clip_for_inset(child_area, work.clip);
-        for &child in node.children.iter().rev() {
+        for &(producer, child) in node.children.iter().rev() {
+            let plot = node.plot_at(producer);
+            let child_source_clip =
+                clip_for_inset(plot.result.layout.projection.panel_box(), work.clip);
             crate::operation::check()?;
             let child_node = plan.inset_plan(child);
             // Linked tracks can extend outside the central plotting area.
@@ -901,7 +1074,7 @@ pub(crate) fn render_parent_insets(
             stack.push(InsetRenderWork {
                 index: child,
                 clip,
-                parent_id: node.plot.plot_id.clone(),
+                parent_id: plot.plot_id.clone(),
                 source_clip: child_source_clip,
             });
         }
@@ -921,7 +1094,7 @@ fn measure_child(
     round: &mut FeedbackRound,
 ) -> Result<MeasuredInsetPlan, Error> {
     crate::operation::checkpoint()?;
-    let plot_id = &prepared.plot_id;
+    let plot_id = prepared.single_id();
     let root_text = prepared.root_text;
     let registered = root.plot(plot_id)?;
     let source = registered.source;
@@ -1098,10 +1271,54 @@ fn measure_child(
     Ok(MeasuredInsetPlan {
         linked: !matches!(prepared.area, ChildArea::Inset { .. }),
         outer,
-        plot: panel_plan,
+        content: MeasuredRootContent::Single {
+            plot: panel_plan,
+            legend,
+        },
         borrowed_rails: Box::default(),
         frame: frame.into_shared(),
-        legend,
+        source_mark: None,
+        children: Vec::new(),
+    })
+}
+
+fn measure_partition(
+    root: &Root<'_>,
+    grid: &PreparedFacetTopology,
+    outer: PixelRect,
+    full_root_size: RootSize,
+    round: &mut FeedbackRound,
+    cache: &mut ChildPlans,
+    deferred: bool,
+) -> Result<MeasuredInsetPlan, Error> {
+    let source = root.plot(&grid.shared_titles_from)?.source;
+    let request = TextRequestContext::new(&grid.appearance, &root.text);
+    let assignment = root.assignment_factory().assign(full_root_size);
+    let mut plan = OwnedFacetPlan::measure(
+        source,
+        root,
+        grid,
+        assignment,
+        &request,
+        round,
+        cache,
+        false,
+        Some(outer),
+    )
+    .map_err(crate::layout::fit::PlanError::into_error)?;
+    if !deferred {
+        let MeasuredRootContent::Facets(grid) = &mut plan.content else {
+            unreachable!("row partition")
+        };
+        grid.finish_local(root, round, false)
+            .map_err(crate::layout::fit::PlanError::into_error)?;
+    }
+    Ok(MeasuredInsetPlan {
+        linked: false,
+        outer,
+        content: plan.content,
+        borrowed_rails: Box::default(),
+        frame: plan.frame,
         source_mark: None,
         children: Vec::new(),
     })
@@ -1109,7 +1326,7 @@ fn measure_child(
 
 struct MeasuredInsetWork {
     index: usize,
-    parent_measured: Option<usize>,
+    parent_measured: Option<(usize, usize)>,
 }
 
 fn measure_inset_forest(
@@ -1118,6 +1335,8 @@ fn measure_inset_forest(
     parent: &MeasuredPlotPlan,
     full_root_size: RootSize,
     round: &mut FeedbackRound,
+    cache: &mut ChildPlans,
+    deferred: bool,
 ) -> Result<(Vec<MeasuredInsetPlan>, Vec<usize>), Error> {
     let mut levels: Vec<MeasuredInsetPlan> = Vec::new();
     let mut measured_roots = Vec::new();
@@ -1134,45 +1353,56 @@ fn measure_inset_forest(
         crate::operation::check()?;
         let prepared = root.inset_level(work.index);
         let parent_plot = match work.parent_measured {
-            Some(index) => levels[index].plot.as_ref(),
+            Some((index, producer)) => levels[index].plot_at(producer).as_ref(),
             None => parent,
         };
-        let mut node = measure_child(root, prepared, parent_plot, full_root_size, round)?;
+        let mut node = if let Some(grid) = prepared.facets() {
+            let ChildArea::Inset { rect, .. } = prepared.area else {
+                unreachable!("partition mount")
+            };
+            let outer = inset_target_outer(parent_plot.result.layout.projection.panel_box(), rect)?;
+            measure_partition(root, grid, outer, full_root_size, round, cache, deferred)?
+        } else {
+            measure_child(root, prepared, parent_plot, full_root_size, round)?
+        };
         if !node.linked {
             node.source_mark = source::measure_source_mark(
                 root,
                 parent_plot,
                 prepared.source_window.as_ref(),
                 prepared.connectors,
-                node.plot.as_ref(),
+                match &node.content {
+                    MeasuredRootContent::Single { plot, .. } => Some(plot),
+                    _ => None,
+                },
                 node.outer,
             )?;
         }
-        let children = root.inset_roots(&prepared.plot_id);
-        if !children.is_empty() {
-            crate::data::source::reserve_source(&mut node.children, children.len())?;
-        }
         let index = levels.len();
-        crate::layout::fit::reserve_growth(&mut levels, 1, "measured inset levels")?;
-        levels.push(node);
-        if let Some(parent_measured) = work.parent_measured {
-            levels[parent_measured].children.push(index);
-        } else {
-            measured_roots.push(index);
-        }
-        if !children.is_empty() {
+        for (producer, plot) in node.plots().enumerate().rev() {
+            crate::operation::check()?;
+            let children = root.inset_roots(&plot.plot_id);
             crate::layout::fit::reserve_growth(
                 &mut stack,
                 children.len(),
                 "measured inset traversal stack",
             )?;
+            for &child_index in children.iter().rev() {
+                crate::operation::check()?;
+                stack.push(MeasuredInsetWork {
+                    index: child_index,
+                    parent_measured: Some((index, producer)),
+                });
+            }
         }
-        for &child_index in children.iter().rev() {
-            crate::operation::check()?;
-            stack.push(MeasuredInsetWork {
-                index: child_index,
-                parent_measured: Some(index),
-            });
+        crate::layout::fit::reserve_growth(&mut levels, 1, "measured inset levels")?;
+        levels.push(node);
+        if let Some((parent_measured, producer)) = work.parent_measured {
+            let children = &mut levels[parent_measured].children;
+            crate::layout::fit::reserve_growth(children, 1, "measured inset children")?;
+            children.push((producer, index));
+        } else {
+            measured_roots.push(index);
         }
     }
     Ok((levels, measured_roots))
@@ -1183,13 +1413,14 @@ pub(crate) fn measure_plan_insets(
     root: &Root<'_>,
     plan: &mut crate::orchestrator::plan::MeasuredOwnedPlan,
     round: &mut FeedbackRound,
+    cache: &mut ChildPlans,
 ) -> Result<(), Error> {
     if root.insets.is_empty() {
         return Ok(());
     }
     let full_root_size = plan.size;
     let mut measure_parent = |parent: &MeasuredPlotPlan| {
-        measurements.measure_parent(root, parent, full_root_size, round)
+        measurements.measure_parent(root, parent, full_root_size, round, cache)
     };
     match &plan.content {
         crate::orchestrator::plan::MeasuredRootContent::Single { plot, .. } => {

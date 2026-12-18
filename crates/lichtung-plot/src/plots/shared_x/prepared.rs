@@ -819,13 +819,22 @@ pub(crate) fn prepare_plot<'src>(
             &mut registry,
             appearance,
             resources,
-            None,
+            crate::orchestrator::facets::FacetHost::Standalone,
         )?)
     };
-    crate::orchestrator::scientific_overlay::unify_plot_temporal_axes(
-        &mut registry.panels,
-        &composition,
-    )?;
+    prepare_independent(&mut registry.panels, &composition, resources, appearance)?;
+    Ok((registry, composition))
+}
+
+/// A standalone or inset Plot owns one independent set of scale groups.
+pub(crate) fn prepare_independent(
+    panels: &mut [PlotRegistrationBuild<'_>],
+    composition: &PreparedComposition,
+    resources: &crate::font::canonical::OperationContext,
+    appearance: &crate::theme::ResolvedTheme,
+) -> Result<(), Error> {
+    let source = panels[0].source;
+    crate::orchestrator::scientific_overlay::unify_plot_temporal_axes(panels, composition)?;
     let mut reconciled_scales = if source.scale_groups_spec().is_empty() {
         crate::scales::resolve::ReconciledScales::default()
     } else {
@@ -838,16 +847,11 @@ pub(crate) fn prepare_plot<'src>(
             appearance.color_scales().get_qualitative().clone(),
         ))
     })?;
-    prepare_registered(
-        &mut registry.panels,
-        &composition,
-        resources,
-        (&reconciled_scales, 0),
-    )?;
+    prepare_registered(panels, composition, resources, (&reconciled_scales, 0))?;
     if source.has_facets() {
-        finish_facets(&mut registry.panels, resources)?;
+        finish_facets(panels, resources)?;
     }
-    Ok((registry, composition))
+    Ok(())
 }
 
 /// Prepare one complete partition after all its occurrence windows are known.

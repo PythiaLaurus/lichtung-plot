@@ -787,7 +787,9 @@ impl BorrowedAxisTarget {
                 cell.require_raw_levels("borrowed axis")?;
                 for index in siblings {
                     crate::operation::check()?;
-                    if plots[index].scope.numeric_owner.original_facet.as_ref() == Some(cell) {
+                    if plots[index].scope.inset_partition == plots[slot].scope.inset_partition
+                        && plots[index].scope.numeric_owner.original_facet.as_ref() == Some(cell)
+                    {
                         return Ok(index);
                     }
                 }

@@ -328,6 +328,7 @@ fn build_overlay_scope(
         address: host_scope.address.child(AddressRole::MarkLayer, slot_u32)?,
         panel_prefix: host_scope.panel_prefix.clone(),
         canvas_slot: host_scope.canvas_slot,
+        inset_partition: host_scope.inset_partition,
         occurrence: host_scope.occurrence.clone(),
         numeric_owner,
         axis_numeric_owner,

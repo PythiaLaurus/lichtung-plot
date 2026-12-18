@@ -308,7 +308,7 @@ pub(crate) fn measure_source_mark(
     parent_plot: &MeasuredPlotPlan,
     source_window: Option<&AxisWindow2D>,
     connectors: bool,
-    child_plot: &MeasuredPlotPlan,
+    child_plot: Option<&MeasuredPlotPlan>,
     child_outer: PixelRect,
 ) -> Result<Option<MeasuredSourceMark>, Error> {
     if source_window.is_none() && !connectors {
@@ -316,11 +316,8 @@ pub(crate) fn measure_source_mark(
     }
     crate::operation::check()?;
     let parent = root.plot(&parent_plot.plot_id)?;
-    let child = root.plot(&child_plot.plot_id)?;
     let parent_projection = &parent_plot.result.layout.projection;
-    let child_projection = &child_plot.result.layout.projection;
     let parent_domains = [parent_plot.result.x_domain, parent_plot.result.y_domain];
-    let child_domains = [child_plot.result.x_domain, child_plot.result.y_domain];
     if parent.axes.coordinate().is_none() {
         return Err(Error::Data(
             "inset source_window requires a projected parent scientific coordinate axis".into(),
@@ -376,6 +373,12 @@ pub(crate) fn measure_source_mark(
             explicit_parent_input(parent, 1, y_upper)?,
         )
     } else {
+        let Some(child_plot) = child_plot else {
+            return Err(Error::Data("inset connectors cannot infer a unique facet window; provide an explicit source_window in parent coordinates or disable connectors".into()));
+        };
+        let child = root.plot(&child_plot.plot_id)?;
+        let child_projection = &child_plot.result.layout.projection;
+        let child_domains = [child_plot.result.x_domain, child_plot.result.y_domain];
         if !child.source.is_single_scientific_area() || child.axes.coordinate().is_none() {
             return Err(Error::Data(
                 "inset connectors without source_window require a unique projected child axis pair; provide an explicit source_window in parent coordinates or disable connectors".into(),

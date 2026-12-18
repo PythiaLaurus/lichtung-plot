@@ -6535,7 +6535,7 @@ impl Canvas {
                     &mut registry,
                     appearance,
                     &operation,
-                    Some(&mount),
+                    crate::orchestrator::facets::FacetHost::Canvas(&mount),
                 )?);
             if source.has_scientific_children() {
                 let mounted = &registry.panels[start..];
@@ -6794,8 +6794,14 @@ impl Canvas {
             &text,
             &operation,
         )?;
-        guide_panel::install_legend_routes(level_routes, &mut topologies, &mut plots, &nodes)?;
-        let floating_guides = claims.install(&mut plots, &mut topologies, None)?;
+        guide_panel::install_legend_routes(
+            level_routes,
+            &mut topologies,
+            &mut plots,
+            &mut insets,
+            &nodes,
+        )?;
+        let floating_guides = claims.install(&mut plots, &mut topologies, None, &mut insets)?;
         let mut nodes_iter = nodes.into_iter();
         let mut themes_iter = themes.into_iter();
         let mut topologies_iter = topologies.into_iter();
@@ -7219,36 +7225,11 @@ impl Canvas {
             let Some(plot) = plot else { continue };
 
             if let Some(topology) = row_facets::topology(slots[index].as_ref()) {
-                let start = topology.shared_titles_from.slot;
-                let producers = &plots[start..start + topology.producers.len()];
-                let theme =
-                    &crate::text::TextRequestContext::new(&topology.appearance, request.text);
-                crate::layout::PreparedTextRequirement::append_plot(
-                    Some(producers),
-                    topology.parent_guide.as_ref().map(|g| &g.descriptor),
-                    requirements,
-                    plot,
-                    plot.kind(),
-                    theme,
-                    &topology.address,
-                    true,
-                    true,
-                    true,
-                    Some(prepared_stage),
-                    None,
-                )?;
-                topology.append_rail_requirements(
+                topology.append_mounted_requirements(
                     plots,
                     plot_intrinsics,
-                    theme,
+                    request.text,
                     requirements,
-                    prepared_stage,
-                )?;
-                topology.append_empty_requirements(plot, theme, requirements, prepared_stage)?;
-                crate::layout::PreparedTextRequirement::append_preference_metrics(
-                    requirements,
-                    theme,
-                    &topology.address,
                     prepared_stage,
                 )?;
                 continue;
@@ -7671,13 +7652,17 @@ impl Canvas {
                 .finish_borrowed(scope.root, supplier, round, content_sizing)?;
         }
         for inset in new_insets {
-            inset.borrowed_rails = select(plot_rail::select_borrowed(
-                scope.root,
-                &inset.plot,
-                supplier,
-                round,
-                false,
-            ))?;
+            match &mut inset.content {
+                MeasuredRootContent::Single { plot, .. } => {
+                    inset.borrowed_rails = select(plot_rail::select_borrowed(
+                        scope.root, plot, supplier, round, false,
+                    ))?;
+                }
+                MeasuredRootContent::Facets(grid) => {
+                    grid.finish_borrowed(scope.root, supplier, round, false)?;
+                }
+                MeasuredRootContent::Canvas(_) => unreachable!("Plot inset"),
+            }
         }
         Ok(())
     }
@@ -8213,7 +8198,13 @@ impl Canvas {
                         .iter()
                         .any(|&index| scope_root.inset_level(index).required);
                     if required {
-                        insets.measure_parent(scope_root, panel, full_root_size, round)?;
+                        insets.measure_parent(
+                            scope_root,
+                            panel,
+                            full_root_size,
+                            round,
+                            children,
+                        )?;
                     }
                 }
             }
@@ -10152,7 +10143,7 @@ pub(crate) struct FreePanelBackend<'a> {
     inner: &'a mut dyn Backend,
     clip: PixelRect,
     clip_open: bool,
-    layer_prefix: Option<String>,
+    pub(crate) layer_prefix: Option<String>,
 }
 
 impl<'a> FreePanelBackend<'a> {
@@ -10852,17 +10843,26 @@ fn push_plot_captured_legend(
 }
 
 fn capture_facet_legends(
+    root: &Root<'_>,
     plan: &MeasuredOwnedPlan,
     topology: &crate::orchestrator::root::PreparedFacetTopology,
     grid: &crate::orchestrator::facets::OwnedFacetPlan,
     panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
 ) -> crate::Result<()> {
-    use crate::decorations::legend::FrozenLegend;
     if !plan.inset_levels.is_empty() {
         for child in grid.plots() {
-            capture_plot_insets(plan, panels, &child.plot_id)?;
+            capture_plot_insets(root, plan, panels, &child.plot_id)?;
         }
     }
+    capture_grid_legends(topology, grid, panels)
+}
+
+fn capture_grid_legends(
+    topology: &crate::orchestrator::root::PreparedFacetTopology,
+    grid: &crate::orchestrator::facets::OwnedFacetPlan,
+    panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
+) -> crate::Result<()> {
+    use crate::decorations::legend::FrozenLegend;
     if let Some(slot) = &topology.parent_guide {
         // An outside guide belongs to the frame; an inside guide was
         // measured in one real child but still describes the whole Plot.
@@ -10892,6 +10892,7 @@ fn capture_facet_legends(
 }
 
 fn capture_plot_insets(
+    root: &Root<'_>,
     plan: &MeasuredOwnedPlan,
     panels: &mut Vec<(PanelPath, crate::decorations::legend::FrozenLegend)>,
     plot_id: &crate::orchestrator::registration::PlotOccurrenceId,
@@ -10910,9 +10911,17 @@ fn capture_plot_insets(
     while let Some(index) = stack.pop() {
         crate::operation::checkpoint()?;
         let node = plan.inset_plan(index);
-        if let Some((descriptor, placement)) = native_plot_legend(&node.plot) {
-            let legend = FrozenLegend::from_live(&descriptor, placement)?;
-            push_plot_captured_legend(panels, &node.plot, &legend)?;
+        match &node.content {
+            MeasuredRootContent::Single { plot, .. } => {
+                if let Some((descriptor, placement)) = native_plot_legend(plot) {
+                    let legend = FrozenLegend::from_live(&descriptor, placement)?;
+                    push_plot_captured_legend(panels, plot, &legend)?;
+                }
+            }
+            MeasuredRootContent::Facets(grid) => {
+                capture_grid_legends(grid.inset_topology(root)?, grid, panels)?;
+            }
+            MeasuredRootContent::Canvas(_) => unreachable!("Plot inset"),
         }
         if !node.children.is_empty() {
             crate::layout::fit::reserve_growth(
@@ -10920,7 +10929,7 @@ fn capture_plot_insets(
                 node.children.len(),
                 "captured inset stack",
             )?;
-            for &child in node.children.iter().rev() {
+            for &(_, child) in node.children.iter().rev() {
                 crate::operation::check()?;
                 stack.push(child);
             }
@@ -10984,7 +10993,7 @@ fn capture_level_legends(
     for mount in &level_content.facets {
         let partition = row_facets::topology(topology.slots[mount.slot].as_ref())
             .expect("measured row partition");
-        capture_facet_legends(plan, partition, &mount.grid, panels)?;
+        capture_facet_legends(root, plan, partition, &mount.grid, panels)?;
     }
     for panel in &level_content.plots {
         crate::operation::checkpoint()?;
@@ -10998,7 +11007,7 @@ fn capture_level_legends(
                 push_plot_captured_legend(panels, &panel.plot, &legend)?;
             }
         }
-        capture_plot_insets(plan, panels, &panel.plot.plot_id)?;
+        capture_plot_insets(root, plan, panels, &panel.plot.plot_id)?;
     }
     Ok(())
 }
@@ -11105,14 +11114,14 @@ pub(crate) fn captured_legends(
             let PreparedComposition::Facets(topology) = &root.composition else {
                 unreachable!("measured row partition")
             };
-            capture_facet_legends(plan, topology, grid, &mut panels)?;
+            capture_facet_legends(root, plan, topology, grid, &mut panels)?;
         }
         (MeasuredRootContent::Single { plot, .. }, RootSource::Plot(_)) => {
             if let Some((descriptor, placement)) = native_plot_legend(plot) {
                 let legend = FrozenLegend::from_live(&descriptor, placement)?;
                 push_plot_captured_legend(&mut panels, plot, &legend)?;
             }
-            capture_plot_insets(plan, &mut panels, &plot.plot_id)?;
+            capture_plot_insets(root, plan, &mut panels, &plot.plot_id)?;
         }
         _ => return Ok(None),
     }

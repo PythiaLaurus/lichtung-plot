@@ -269,32 +269,43 @@ impl<'src> Root<'src> {
             .ok_or_else(|| Error::Render("prepared plot intrinsic scope missing".into()))
     }
 
+    pub(crate) fn plot_composition(
+        &self,
+        registered: &PlotRegistration<'_>,
+    ) -> &PreparedComposition {
+        if let Some(level) = registered.scope.inset_partition {
+            self.inset_level(level).partition()
+        } else {
+            match (
+                registered.scope.canvas_slot,
+                registered.scope.numeric_owner.canvas_occurrence,
+            ) {
+                (Some(slot), Some(level)) if registered.source.has_facets() => {
+                    let parent = if level == 0 {
+                        &self.composition
+                    } else {
+                        &self.nested_canvases[level - 1].composition
+                    };
+                    let PreparedComposition::Canvas(canvas) = parent else {
+                        unreachable!("mounted facet parent")
+                    };
+                    let Some(CanvasAnchor::Facets(facets)) = &canvas.slots[slot] else {
+                        unreachable!("mounted facet topology")
+                    };
+                    facets.as_ref()
+                }
+                _ => &self.composition,
+            }
+        }
+    }
+
     pub(crate) fn plot_assignment_factory<'v>(
         &'v self,
         root: &'v RootAssignment,
         plot_id: &PlotOccurrenceId,
     ) -> Result<PlotMeasureAssignmentFactory<'v, 'src>, Error> {
         let registered = self.plot(plot_id)?;
-        let composition = match (
-            registered.scope.canvas_slot,
-            registered.scope.numeric_owner.canvas_occurrence,
-        ) {
-            (Some(slot), Some(level)) if registered.source.has_facets() => {
-                let parent = if level == 0 {
-                    &self.composition
-                } else {
-                    &self.nested_canvases[level - 1].composition
-                };
-                let PreparedComposition::Canvas(canvas) = parent else {
-                    unreachable!("mounted facet parent")
-                };
-                let Some(CanvasAnchor::Facets(facets)) = &canvas.slots[slot] else {
-                    unreachable!("mounted facet topology")
-                };
-                facets.as_ref()
-            }
-            _ => &self.composition,
-        };
+        let composition = self.plot_composition(registered);
         Ok(PlotMeasureAssignmentFactory {
             issuer: self.assignment_factory(),
             root,
@@ -342,7 +353,7 @@ impl<'src> Root<'src> {
                 &mut inset_measurements,
             )?,
         };
-        super::insets::measure_plan_insets(inset_measurements, self, &mut plan, round)?;
+        super::insets::measure_plan_insets(inset_measurements, self, &mut plan, round, children)?;
         children.finish_round(round);
         Ok(MeasuredLayout::new(plan.size, plan))
     }
