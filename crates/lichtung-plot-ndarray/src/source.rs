@@ -33,6 +33,18 @@ pub trait ArraySource: sealed::Sealed {
     ) -> BindingResult<Vec<Option<crate::data::ExactInteger>>>;
     #[doc(hidden)]
     fn axis_column(&self, index: usize, role: &'static str) -> BindingResult<AxisValues>;
+    #[doc(hidden)]
+    fn table_column(
+        &self,
+        index: usize,
+        role: &'static str,
+    ) -> BindingResult<Vec<crate::plots::CellValue>>;
+    #[doc(hidden)]
+    fn table_dtype(&self, index: usize, role: &'static str) -> BindingResult<&'static str>;
+    #[doc(hidden)]
+    fn table_columns(&self) -> BindingResult<Vec<usize>> {
+        Ok((0..self.shape().1).collect())
+    }
 }
 
 pub(crate) fn name(index: usize) -> String {
@@ -210,6 +222,24 @@ macro_rules! array_source {
                 } else {
                     Err(unsupported_column::<T>(role, index))
                 }
+            }
+            fn table_column(
+                &self,
+                index: usize,
+                role: &'static str,
+            ) -> BindingResult<Vec<crate::plots::CellValue>> {
+                let (values, present) = self.parts();
+                check(values, present, index, role)?;
+                crate::snapshot::table_values(
+                    values.index_axis(Axis(1), index),
+                    present.as_ref().map(|mask| mask.index_axis(Axis(1), index)),
+                    role,
+                )
+            }
+            fn table_dtype(&self, index: usize, role: &'static str) -> BindingResult<&'static str> {
+                let (values, present) = self.parts();
+                check(values, present, index, role)?;
+                Ok(T::table_dtype())
             }
         }
     };

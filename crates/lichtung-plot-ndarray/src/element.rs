@@ -117,6 +117,12 @@ pub trait ArrayElement: sealed::Sealed + std::fmt::Debug {
         None
     }
     #[doc(hidden)]
+    fn table_value(&self) -> crate::plots::CellValue;
+    #[doc(hidden)]
+    fn table_dtype() -> &'static str {
+        std::any::type_name::<Self>()
+    }
+    #[doc(hidden)]
     fn recipe_key(&self) -> Option<crate::data::RawKey>;
 }
 
@@ -130,6 +136,9 @@ macro_rules! source_numeric {
             fn exact_integer(&self) -> Option<crate::data::ExactInteger> {
                 Some(crate::data::ExactInteger::from(*self))
             }
+            fn table_value(&self) -> crate::plots::CellValue {
+                crate::plots::CellValue::Integer(crate::data::ExactInteger::from(*self))
+            }
             fn recipe_key(&self)->Option<crate::data::RawKey>{Some(crate::data::RawKey::Integer((*self).into()))}
         }
     )+};
@@ -140,6 +149,9 @@ macro_rules! source_float {
         impl ArrayElement for $ty {
             const NUMERIC: bool = true;
             fn numeric(&self) -> Option<f64> { self.to_f64() }
+            fn table_value(&self) -> crate::plots::CellValue {
+                crate::plots::CellValue::Float(f64::from(*self))
+            }
             fn recipe_key(&self)->Option<crate::data::RawKey>{Some(crate::data::RawKey::Float(f64::from(*self)))}
         }
     )+};
@@ -150,6 +162,12 @@ impl ArrayElement for bool {
     fn boolean(&self) -> Option<bool> {
         Some(*self)
     }
+    fn table_value(&self) -> crate::plots::CellValue {
+        crate::plots::CellValue::Boolean(*self)
+    }
+    fn table_dtype() -> &'static str {
+        "bool"
+    }
     fn recipe_key(&self) -> Option<crate::data::RawKey> {
         Some(crate::data::RawKey::Boolean(*self))
     }
@@ -159,6 +177,12 @@ impl ArrayElement for String {
     fn category(&self) -> Option<&str> {
         Some(self)
     }
+    fn table_value(&self) -> crate::plots::CellValue {
+        crate::plots::CellValue::Text(self.clone())
+    }
+    fn table_dtype() -> &'static str {
+        "String"
+    }
     fn recipe_key(&self) -> Option<crate::data::RawKey> {
         Some(crate::data::RawKey::String(self.clone()))
     }
@@ -167,6 +191,12 @@ impl ArrayElement for &str {
     const CATEGORY: bool = true;
     fn category(&self) -> Option<&str> {
         Some(self)
+    }
+    fn table_value(&self) -> crate::plots::CellValue {
+        crate::plots::CellValue::Text((*self).to_owned())
+    }
+    fn table_dtype() -> &'static str {
+        "str"
     }
     fn recipe_key(&self) -> Option<crate::data::RawKey> {
         Some(crate::data::RawKey::String(self.to_string()))
@@ -194,6 +224,13 @@ where
     }
     fn exact_integer(&self) -> Option<crate::data::ExactInteger> {
         self.as_ref().and_then(ArrayElement::exact_integer)
+    }
+    fn table_value(&self) -> crate::plots::CellValue {
+        self.as_ref()
+            .map_or(crate::plots::CellValue::Missing, ArrayElement::table_value)
+    }
+    fn table_dtype() -> &'static str {
+        T::table_dtype()
     }
     fn recipe_key(&self) -> Option<crate::data::RawKey> {
         self.as_ref().and_then(ArrayElement::recipe_key)

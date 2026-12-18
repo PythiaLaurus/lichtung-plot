@@ -24,6 +24,7 @@ mod panel;
 #[cfg(test)]
 mod projection_tests;
 mod status;
+mod table;
 mod wide;
 
 #[doc(hidden)]
@@ -221,7 +222,8 @@ families!(
     Matrix,
     MappedMatrix,
     Beeswarm,
-    Waterfall
+    Waterfall,
+    Table
 );
 impl AdapterExactFamily for kind::Drawing {}
 

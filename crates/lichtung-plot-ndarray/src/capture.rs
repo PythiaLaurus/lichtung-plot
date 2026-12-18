@@ -103,6 +103,14 @@ impl<'source> Capture<'source> {
         self.reference.clone()
     }
 
+    pub(crate) fn table_origin(
+        &self,
+        selector: BindingSelector,
+        indices: Vec<usize>,
+    ) -> BindingResult<DataSourceInfo> {
+        self.selected(selector, indices, false)
+    }
+
     fn selected(
         &self,
         selector: BindingSelector,

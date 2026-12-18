@@ -284,6 +284,26 @@ impl ArraySource for ColumnProjection<'_> {
     projected_column!(id_column, usize);
     projected_column!(integer_column, Option<crate::data::ExactInteger>);
 
+    fn table_column(
+        &self,
+        index: usize,
+        role: &'static str,
+    ) -> BindingResult<Vec<crate::plots::CellValue>> {
+        self.column(index, role)?
+            .table_column(0, role)
+            .map_err(|error| original_column(error, index))
+    }
+
+    fn table_dtype(&self, index: usize, role: &'static str) -> BindingResult<&'static str> {
+        self.column(index, role)?
+            .table_dtype(0, role)
+            .map_err(|error| original_column(error, index))
+    }
+
+    fn table_columns(&self) -> BindingResult<Vec<usize>> {
+        Ok(self.columns.iter().map(|(index, _)| *index).collect())
+    }
+
     fn axis_column(&self, index: usize, role: &'static str) -> BindingResult<AxisValues> {
         match sealed::Sealed::axis_kind(self, index, role)? {
             AxisKind::Numeric => {

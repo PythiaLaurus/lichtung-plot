@@ -7,7 +7,7 @@ use ndarray::{ArrayView, ArrayView1, ArrayView2, Dimension, Ix1, Ix2};
 use crate::error::{binding, length, unsupported, BindingResult};
 use crate::{
     binding::{ArrayElement, ArraySource},
-    data::{AxisValues, SourceRows},
+    data::{AxisValues, BindingSelector, SourceRows},
     BooleanValues, CategoryValues, NumericValues,
 };
 
@@ -601,6 +601,17 @@ pub trait ColumnsInput: sealed::Sealed {
         let (rows, columns) = self.bind_columns(source)?;
         Ok((rows, Vec::new(), Some(columns)))
     }
+    #[doc(hidden)]
+    fn table_selection(
+        self,
+        source: Option<&dyn ArraySource>,
+    ) -> BindingResult<(usize, Vec<usize>, BindingSelector)>
+    where
+        Self: Sized,
+    {
+        let _ = source;
+        Err(binding("table", "unsupported table column selection"))
+    }
 }
 
 fn resolve_selected(
@@ -662,6 +673,20 @@ impl ColumnsInput for &[usize] {
         let (rows, indices) = resolve_selected(source, self)?;
         Ok((rows, indices, None))
     }
+    fn table_selection(
+        self,
+        source: Option<&dyn ArraySource>,
+    ) -> BindingResult<(usize, Vec<usize>, BindingSelector)> {
+        let (rows, indices) = resolve_selected(source, self)?;
+        let positions = indices
+            .iter()
+            .map(|&index| {
+                isize::try_from(index)
+                    .map_err(|_| binding("table", "column index exceeds signed index range"))
+            })
+            .collect::<BindingResult<Vec<_>>>()?;
+        Ok((rows, indices, BindingSelector::Indices(positions)))
+    }
 }
 impl<const N: usize> ColumnsInput for [usize; N] {
     fn bind_columns(self, source: Option<&dyn ArraySource>) -> BindingResult<Columns> {
@@ -669,6 +694,12 @@ impl<const N: usize> ColumnsInput for [usize; N] {
     }
     fn resolve_columns(self, source: Option<&dyn ArraySource>) -> BindingResult<ResolvedColumns> {
         self.as_slice().resolve_columns(source)
+    }
+    fn table_selection(
+        self,
+        source: Option<&dyn ArraySource>,
+    ) -> BindingResult<(usize, Vec<usize>, BindingSelector)> {
+        self.as_slice().table_selection(source)
     }
 }
 impl ColumnsInput for RangeFull {
@@ -686,6 +717,20 @@ impl ColumnsInput for RangeFull {
         indices.extend(0..source.shape().1);
         let (rows, indices) = resolve_selected(Some(source), &indices)?;
         Ok((rows, indices, None))
+    }
+    fn table_selection(
+        self,
+        source: Option<&dyn ArraySource>,
+    ) -> BindingResult<(usize, Vec<usize>, BindingSelector)> {
+        let source = source
+            .ok_or_else(|| binding("selected columns", "all columns require an array source"))?;
+        let (rows, width) = source.shape();
+        if width == 0 {
+            return Err(binding("selected columns", "select at least one variable"));
+        }
+        let mut indices = crate::snapshot::allocate(width, "selected columns")?;
+        indices.extend(0..width);
+        Ok((rows, indices, BindingSelector::All))
     }
 }
 pub(crate) struct NumericColumns;
