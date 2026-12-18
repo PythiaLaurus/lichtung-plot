@@ -69,12 +69,14 @@ pub enum NumericRangeOrigin {
     ParentResolved,
 }
 
-/// Exact operand representation, retaining binary64 source bits and power exponents.
+/// Exact operand representation, borrowing arbitrary-size values from the source.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub enum NumericOperand<'a> {
     /// The represented finite ordinary operand.
     Binary64(f64),
+    /// An exact signed integer of arbitrary magnitude.
+    Integer(&'a crate::data::ExactInteger),
     /// A mathematical power, not a rounded physical `powf` result.
     PowerOfTen {
         /// The exact represented exponent.

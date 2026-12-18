@@ -28,8 +28,8 @@ pub(crate) struct NumericPresentation {
 
 impl NumericPresentation {
     /// Materialize a complete non-distinct numeric annotation source.
-    /// The omitted format uses the native automatic magnitude profile;
-    /// it is independent of an explicitly supplied NumericFormat::default().
+    /// Omission preserves full decimal integers and uses the automatic magnitude
+    /// profile for binary64 values, independently of NumericFormat::default().
     pub(crate) fn annotations(
         format: Option<&std::sync::Arc<NumericFormat>>,
         binding: super::source::NumericBinding<'_>,
@@ -40,15 +40,14 @@ impl NumericPresentation {
                 .materialize(binding.operation, info, false)?
                 .ok_or_else(|| Error::Render("numeric annotation source was not retained".into()))?
         } else {
-            let profile = super::profiles::BuiltinProfile::Automatic(None);
+            let mut formatter = PowerFormatter::default();
             let members = crate::data::source::collect_source(
                 info.values.iter().map(|value| Ok(value.operand.clone())),
             )?;
-            let labels = crate::data::source::collect_source(
-                members
-                    .iter()
-                    .map(|value| profile.format(value.binary64()?)),
-            )?;
+            let labels =
+                crate::data::source::collect_source(members.iter().map(|value| {
+                    super::profiles::format_operand(value, false, 0, &mut formatter)
+                }))?;
             FormattedSet {
                 members,
                 labels,
@@ -82,7 +81,7 @@ impl FormattedSet {
         round.observe_count(usize::from(self.precision))?;
         round.observe_count(self.members.len())?;
         for member in &self.members {
-            member.observe(round)?;
+            round.observe_numeric_operand(member)?;
         }
         round.observe_count(self.labels.len())?;
         for label in &self.labels {
@@ -520,6 +519,39 @@ mod tests {
                 .unwrap()
                 .labels,
             ["3.16"]
+        );
+    }
+
+    #[test]
+    fn integer_radix_and_scaled_ties_preserve_bits_beyond_machine_precision() {
+        use crate::data::ExactInteger;
+        use crate::formatting::{NumericFactor, NumericPrefixes, NumericRounding};
+
+        let mut magnitude = [0; 17];
+        magnitude[0] = 1;
+        magnitude[16] = 0xef;
+        let large = ExactInteger::from_parts(true, &magnitude).unwrap();
+        let hex = NumericFormat::from_specifier("#x").unwrap();
+        assert_eq!(
+            hex.function_builtin(&[large.into()]).unwrap().labels,
+            ["-0x1000000000000000000000000000000ef"]
+        );
+
+        // 0.125 × 100 / 25 × 10^-2 = 1/200; a two-place tie depends on the original low bit.
+        let percent = NumericFormat::from_specifier(",.2%")
+            .unwrap()
+            .decimal_scale(-2)
+            .unwrap()
+            .multiplier(0.125)
+            .unwrap()
+            .prefixes(NumericPrefixes::factor(NumericFactor::Value(25.0)).unwrap())
+            .unwrap()
+            .rounding(NumericRounding::NearestAway)
+            .unwrap();
+        let odd = ExactInteger::from((1_u64 << 53) + 1);
+        assert_eq!(
+            percent.function_builtin(&[odd.into()]).unwrap().labels,
+            ["45,035,996,273,704.97%"]
         );
     }
 }

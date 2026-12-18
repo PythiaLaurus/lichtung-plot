@@ -279,3 +279,99 @@ fn ignored_helpers_never_allocate_fields_and_used_helpers_keep_exposed_factors()
         assert_eq!(set.precision, 3);
     });
 }
+
+#[test]
+fn integer_annotations_preserve_adjacent_values_and_distinguish_explicit_precision() {
+    use crate::data::ExactInteger;
+    use crate::numeric::{operand::Operand, set::NumericPresentation};
+
+    with_source(|source| {
+        let members = [
+            Operand::from(ExactInteger::from(1_u64 << 53)),
+            Operand::from(ExactInteger::from((1_u64 << 53) + 1)),
+            Operand::number(12345.0, false),
+        ];
+        let context = source
+            .indexed(
+                &members,
+                NumericRole::XAxis,
+                NumericPurpose::ActualSet,
+                None,
+            )
+            .unwrap();
+        let omitted = NumericPresentation::annotations(None, source, context.clone()).unwrap();
+        assert_eq!(
+            omitted.set.labels,
+            ["9007199254740992", "9007199254740993", "12.3k"]
+        );
+        let explicit = NumericPresentation::annotations(
+            Some(&Arc::new(NumericFormat::default())),
+            source,
+            context,
+        )
+        .unwrap();
+        assert_eq!(
+            explicit.set.labels,
+            ["9007199254740992.00", "9007199254740993.00", "12345.00"]
+        );
+    });
+}
+
+#[test]
+fn integer_callback_and_signed_prefix_carry_see_the_same_low_bit() {
+    use crate::data::ExactInteger;
+    use crate::formatting::{NumericPrefixes, NumericPromotion, NumericRounding, NumericSelection};
+    use crate::numeric::operand::Operand;
+
+    with_source(|source| {
+        let format = NumericFormat::from_specifier(".0f")
+            .unwrap()
+            .prefixes(
+                NumericPrefixes::si(
+                    NumericSelection::WholeSet,
+                    NumericPromotion::PromoteOnRounding,
+                )
+                .unwrap(),
+            )
+            .unwrap()
+            .rounding(NumericRounding::Floor)
+            .unwrap()
+            .set_function(|context| {
+                let NumericOperand::Integer(value) = context.values()[0].operand() else {
+                    panic!("lost exact integer");
+                };
+                let suffix = context.common_factors().unwrap().suffix();
+                let builtin = context.format_builtin()?;
+                Ok(NumericLabels::new(vec![format!(
+                    "{}:{suffix}:{}",
+                    value.to_i128().unwrap(),
+                    builtin.labels()[0]
+                )]))
+            });
+        // Both inputs would be identical as binary64. Only the second crosses
+        // the signed floor boundary, even with the same occurrence and policy.
+        let label = |value: i64| {
+            let context = source
+                .indexed(
+                    &[Operand::from(ExactInteger::from(value))],
+                    NumericRole::XAxis,
+                    NumericPurpose::ActualSet,
+                    None,
+                )
+                .unwrap();
+            format
+                .materialize(source.operation, context, false)
+                .unwrap()
+                .unwrap()
+                .labels
+        };
+        assert_eq!(
+            label(-999_000_000_000_000_000),
+            ["-999000000000000000:P:-999P"]
+        );
+        assert_eq!(
+            label(-999_000_000_000_000_001),
+            ["-999000000000000001:E:-1E"]
+        );
+    });
+}

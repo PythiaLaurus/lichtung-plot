@@ -1,4 +1,4 @@
-//! Exact finite-binary64 decimal conversion and one-round decimal emission.
+//! Exact integer and finite-binary64 conversion with one-round decimal emission.
 //!
 //! A finite dyadic m*2^e is an integer when e>=0, otherwise
 //! (m*5^-e)*10^e. Decimal scaling shifts that exponent exactly. Quantization
@@ -286,6 +286,19 @@ impl ExactDecimal {
         })
     }
 
+    pub(super) fn integer(
+        value: &crate::data::ExactInteger,
+        format: &ResolvedFormat<'_>,
+    ) -> Result<Self> {
+        let factor = Self::effective_factor(format)?;
+        Self::ratio(
+            value.is_negative() ^ factor.negative,
+            BigUint::from_bytes_be(value.magnitude_be()) * factor.coefficient,
+            factor.denominator,
+            factor.exponent + format.decimal_scale,
+        )
+    }
+
     pub(super) fn decode(value: f64, scale: i16) -> Result<Self> {
         if !value.is_finite() {
             return Err(Error::Data(
@@ -393,6 +406,18 @@ impl ExactDecimal {
             top *= power;
         }
         Ok(top.cmp(&bottom))
+    }
+
+    pub(super) fn format(self, format: &ResolvedFormat<'_>) -> Result<String> {
+        let plan = super::power::PowerPlan::new(
+            &self.decade,
+            &self.exponent,
+            self.coefficient.bits(),
+            true,
+            self.negative,
+            format,
+        )?;
+        self.round(format)?.emit_reserved(format, plan.output)
     }
 
     pub(super) fn round(self, format: &ResolvedFormat<'_>) -> Result<RoundedDecimal> {
@@ -514,16 +539,7 @@ pub(super) fn round_integer(
 
 pub(crate) fn format_finite(value: f64, format: &ResolvedFormat<'_>) -> Result<String> {
     format.validate()?;
-    let operand = finite_operand(value, format)?;
-    let plan = super::power::PowerPlan::new(
-        &operand.decade,
-        &operand.exponent,
-        operand.coefficient.bits(),
-        true,
-        operand.negative,
-        format,
-    )?;
-    operand.round(format)?.emit_reserved(format, plan.output)
+    finite_operand(value, format)?.format(format)
 }
 
 pub(super) fn finite_operand(value: f64, format: &ResolvedFormat<'_>) -> Result<ExactDecimal> {

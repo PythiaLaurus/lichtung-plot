@@ -259,6 +259,7 @@ def test_scoped_nested_views_bound_methods_threads_and_nonreused_keys() -> None:
             old_checked_in_new_scope = True
         enclosing = view.set
         if not saved:
+            assert view.value.operand.integer is None
             saved.extend(
                 [
                     (view, "index"),
@@ -266,6 +267,7 @@ def test_scoped_nested_views_bound_methods_threads_and_nonreused_keys() -> None:
                     (enclosing.owner, "plot_kind"),
                     (view.value, "operand"),
                     (view.value.operand, "binary64"),
+                    (view.value.operand, "integer"),
                     (view.value.identity, "kind"),
                     (view.factors, "rate"),
                     (view.factors.divisor, "kind"),

@@ -15,22 +15,20 @@ impl PowerFormatter {
         value: &Operand,
         format: &ResolvedFormat<'_>,
     ) -> Result<Option<BigInt>> {
-        let factor = ExactDecimal::effective_factor(format)?;
-        if factor.coefficient.bits() == 0
-            || matches!(value,Operand::Binary64(bits) if bits&!(1_u64<<63)==0)
-        {
-            return Ok(None);
-        }
-        match value {
+        let decimal = match value {
+            Operand::Binary64(bits) => finite_operand(f64::from_bits(*bits), format)?,
+            Operand::Integer(value) => ExactDecimal::integer(value, format)?,
             Operand::PowerOfTen(bits) => {
+                let factor = ExactDecimal::effective_factor(format)?;
+                if factor.coefficient.bits() == 0 {
+                    return Ok(None);
+                }
                 let operand = Log10Operand::new(f64::from_bits(*bits), format.decimal_scale)?;
-                self.factored_decade(&operand, &factor).map(Some)
+                return self.factored_decade(&operand, &factor).map(Some);
             }
-            Operand::Binary64(bits) => {
-                Ok(Some(finite_operand(f64::from_bits(*bits), format)?.decade))
-            }
-            Operand::Multiplicative(value) => Self::lattice_decade(value, format),
-        }
+            Operand::Multiplicative(value) => return Self::lattice_decade(value, format),
+        };
+        Ok((decimal.coefficient.bits() != 0).then_some(decimal.decade))
     }
 
     pub(in crate::numeric) fn compare_magnitude(
@@ -39,14 +37,17 @@ impl PowerFormatter {
         format: &ResolvedFormat<'_>,
         threshold: &ExactDecimal,
     ) -> Result<Ordering> {
-        if let Operand::Binary64(bits) = value {
-            return finite_operand(f64::from_bits(*bits), format)?.compare_abs(threshold);
-        }
-        if let Operand::Multiplicative(value) = value {
-            return Self::compare_lattice(value, format, threshold);
-        }
-        let Operand::PowerOfTen(bits) = value else {
-            return Err(arithmetic_error());
+        let bits = match value {
+            Operand::Binary64(bits) => {
+                return finite_operand(f64::from_bits(*bits), format)?.compare_abs(threshold);
+            }
+            Operand::Integer(value) => {
+                return ExactDecimal::integer(value, format)?.compare_abs(threshold);
+            }
+            Operand::Multiplicative(value) => {
+                return Self::compare_lattice(value, format, threshold);
+            }
+            Operand::PowerOfTen(bits) => *bits,
         };
         let factor = ExactDecimal::effective_factor(format)?;
         if factor.coefficient.bits() == 0 {
@@ -56,7 +57,7 @@ impl PowerFormatter {
                 Ordering::Less
             });
         }
-        let operand = Log10Operand::new(f64::from_bits(*bits), format.decimal_scale)?;
+        let operand = Log10Operand::new(f64::from_bits(bits), format.decimal_scale)?;
         if operand.fraction.bits() == 0 {
             return ExactDecimal::ratio(
                 false,

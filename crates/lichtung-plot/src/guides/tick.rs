@@ -34,9 +34,7 @@ impl AxisTickHit {
         operand.validate()?;
         let value = match operand {
             Operand::Binary64(bits) => TickValue::Axis(AxisValue::Numeric(f64::from_bits(bits))),
-            operand @ (Operand::PowerOfTen(_) | Operand::Multiplicative(_)) => {
-                TickValue::Mathematical(operand)
-            }
+            operand => TickValue::Mathematical(operand),
         };
         Ok(Self {
             axis,

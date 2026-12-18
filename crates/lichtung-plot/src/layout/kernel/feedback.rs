@@ -66,6 +66,7 @@ enum Observation {
     Count(usize),
     Text(String),
     AuthoredText(crate::Text),
+    NumericOperand(crate::numeric::operand::Operand),
     NumericEmitter(crate::numeric::function::Emitter),
     PositionFunction(crate::spec::ticks::function::Function),
     TextLayout(Option<crate::text::TextLayout>),
@@ -633,6 +634,14 @@ impl FeedbackRound {
 
     pub(crate) fn observe_authored_text(&mut self, value: &crate::Text) -> Result<(), Error> {
         self.observe(Observation::AuthoredText(value.try_copy()?))
+    }
+
+    pub(crate) fn observe_numeric_operand(
+        &mut self,
+        value: &crate::numeric::operand::Operand,
+    ) -> Result<(), Error> {
+        value.validate()?;
+        self.observe(Observation::NumericOperand(value.clone()))
     }
 
     pub(crate) fn observe_numeric_emitter(

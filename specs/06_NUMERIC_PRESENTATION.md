@@ -44,7 +44,10 @@ Borrowed NumericSetContext exposes owner, role, ActualSet/IntrinsicProbe purpose
 ordered values/identities including duplicates, optional resolved domain, locale
 and common factors. Value contexts add original occurrence index and member factors.
 Raw Canvas cells, FacetCell single/grid levels, category keys and signed operand
-bits precede any aliases. Ordinary operands are Binary64; Forest positions and
+bits precede any aliases. Floating-point inputs are Binary64. Exact integers use
+`NumericOperand::Integer(&ExactInteger)`; Python exposes `kind="integer"` and
+the full `int` in `integer`, leaving `binary64` unset. The `integer` property is
+`None` for every other kind. Forest positions and
 logarithmic domain endpoints are mathematical PowerOfTen exponents. Geometric
 members retain the original anchor/ratio and canonical arbitrary-size signed index
 in NumericOperand::Multiplicative, borrowing its decimal index text. Raw bounds are
@@ -342,9 +345,16 @@ the rendering contract, not a formatter expansion.
 | Operand | Number to round |
 | --- | --- |
 | Ordinary finite binary64 v | Exact represented rational v times exact 10^scale |
+| Exact signed integer n | Full signed magnitude n times exact 10^scale |
 | Configured Forest Log10 position e | Mathematical10^(exact(e)+scale), preserving exponent-space geometry |
 | Private default compact derivation | Exact rational of its prescribed rounded binary64 division result |
 | Omitted-format Forest expression | Default power grammar using the exponent operand |
+
+For integers, compose the full magnitude directly with the exact multiplier,
+rate, decimal shift and divisor. Prefix selection, rounding, built-in callback
+helpers and feedback never approximate the integer as binary64. An omitted
+annotation format spells the full signed decimal integer; an explicit default
+retains two fractional places.
 
 Decode binary64 sign/significand/exponent for both the ordinary source and multiplier.
 Derive their exact decimal coefficient/exponent using powers of2/5, multiply those
@@ -852,7 +862,7 @@ invented domain midpoint. There are at most B+1 candidates; each is a complete
 sublattice with the same formatting/admission/fit boundary. Actual arithmetic,
 coordinate, font and storage failures remain fatal rather than becoming recovery.
 
-FormattedSet stores one canonical Binary64/PowerOfTen/Multiplicative member enum
+FormattedSet stores one canonical Binary64/Integer/PowerOfTen/Multiplicative member enum
 and the whole resolved text/precision/factors/unit/explanation/context. All numeric
 axis feedback observes that complete set, including omitted-format mathematical
 members, rather than factors alone. Optional layout reuse cannot replace source

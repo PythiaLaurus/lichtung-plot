@@ -1,18 +1,25 @@
 //! One retained representation for ordinary and mathematical numeric operands.
 
 use super::{
-    decimal::ResolvedFormat,
+    decimal::{ExactDecimal, ResolvedFormat},
     lattice::LatticeOperand,
     power::{certified::PowerFormatter, Log10Operand},
 };
-use crate::{Error, Result};
+use crate::{data::ExactInteger, Error, Result};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Operand {
     Binary64(u64),
+    Integer(ExactInteger),
     PowerOfTen(u64),
     Multiplicative(Arc<LatticeOperand>),
+}
+
+impl From<ExactInteger> for Operand {
+    fn from(value: ExactInteger) -> Self {
+        Self::Integer(value)
+    }
 }
 
 impl Operand {
@@ -35,6 +42,7 @@ impl Operand {
     pub(crate) fn view(&self) -> super::context::NumericOperand<'_> {
         match self {
             Self::Binary64(bits) => super::context::NumericOperand::Binary64(f64::from_bits(*bits)),
+            Self::Integer(value) => super::context::NumericOperand::Integer(value),
             Self::PowerOfTen(bits) => super::context::NumericOperand::PowerOfTen {
                 exponent: f64::from_bits(*bits),
             },
@@ -56,7 +64,11 @@ impl Operand {
         }
     }
     pub(crate) fn negative(&self) -> bool {
-        matches!(self,Self::Binary64(bits) if bits>>63!=0)
+        match self {
+            Self::Binary64(bits) => bits >> 63 != 0,
+            Self::Integer(value) => value.is_negative(),
+            Self::PowerOfTen(_) | Self::Multiplicative(_) => false,
+        }
     }
     pub(crate) fn scientifically_equal(&self, other: &Self) -> bool {
         self == other
@@ -75,6 +87,7 @@ impl Operand {
     ) -> Result<String> {
         match self {
             Self::Binary64(bits) => super::decimal::format_finite(f64::from_bits(*bits), format),
+            Self::Integer(value) => ExactDecimal::integer(value, format)?.format(format),
             Self::PowerOfTen(bits) => Ok(formatter
                 .format(
                     &Log10Operand::new(f64::from_bits(*bits), format.decimal_scale)?,
@@ -82,21 +95,6 @@ impl Operand {
                 )?
                 .text),
             Self::Multiplicative(value) => formatter.format_lattice(value, format),
-        }
-    }
-    pub(crate) fn observe(&self, round: &mut crate::layout::kernel::FeedbackRound) -> Result<()> {
-        match self {
-            Self::Binary64(bits) | Self::PowerOfTen(bits) => {
-                round.observe_count(usize::from(matches!(self, Self::PowerOfTen(_))))?;
-                round.observe_count(usize::from(bits >> 63 != 0))?;
-                round.observe_number(f64::from_bits(*bits))
-            }
-            Self::Multiplicative(value) => {
-                round.observe_count(2)?;
-                round.observe_number(f64::from_bits(value.anchor_bits))?;
-                round.observe_number(f64::from_bits(value.ratio_bits))?;
-                round.observe_string(&value.index_text)
-            }
         }
     }
 }

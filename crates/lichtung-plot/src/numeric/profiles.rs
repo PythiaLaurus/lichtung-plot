@@ -18,6 +18,13 @@ pub(crate) fn format_operand(
         super::operand::Operand::Binary64(bits) => {
             BuiltinProfile::Automatic(digits).format(f64::from_bits(*bits))
         }
+        super::operand::Operand::Integer(_) => value.format(
+            &ResolvedFormat {
+                precision: ResolvedPrecision::Fractional(0),
+                ..ResolvedFormat::default()
+            },
+            formatter,
+        ),
         super::operand::Operand::PowerOfTen(bits) => if integral {
             BuiltinProfile::ForestIntegral
         } else {
