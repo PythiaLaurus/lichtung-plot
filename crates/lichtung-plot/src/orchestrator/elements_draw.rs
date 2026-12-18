@@ -1052,7 +1052,7 @@ pub(crate) fn element_uses_data_space(el: &Element, inherited: Option<&Transform
     }
 }
 
-fn paint_is_local_only(paint: &Paint) -> bool {
+pub(crate) fn paint_is_local_only(paint: &Paint) -> bool {
     match paint {
         Paint::Linear(g) => match &g.space {
             PaintSpace::ObjectBoundingBox => true,
@@ -1066,7 +1066,7 @@ fn paint_is_local_only(paint: &Paint) -> bool {
     }
 }
 
-fn stroke_is_local_only(stroke: &Stroke) -> bool {
+pub(crate) fn stroke_is_local_only(stroke: &Stroke) -> bool {
     paint_is_local_only(stroke.get_paint())
         && stroke
             .get_pattern()

@@ -108,6 +108,11 @@ impl TableData {
             old.edit().is_some_and(CellEdit::replaces_value)
                 || !old.source.same_observation(&cell.source)
         });
+        if let Some(old) = previous.filter(|old| old.same_edges(&cell)) {
+            cell.style_order = old.style_order;
+        } else {
+            cell = self.styles.stamp(cell)?;
+        }
         let row = row_id.map_or(MemberAddress::Slot(at.0), MemberAddress::RowId);
         let column = self.column_address(at.1);
         cell.edit = Some(Arc::new(CellEdit {
@@ -138,6 +143,7 @@ impl TableData {
             } else {
                 target.display.clone_from(&cell.display);
                 target.style.clone_from(&cell.style);
+                target.style_order = cell.style_order;
                 target.span = cell.span;
                 if !target.edit().is_some_and(CellEdit::replaces_value) {
                     target.edit.clone_from(&cell.edit);

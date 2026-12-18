@@ -78,7 +78,12 @@ pub(super) fn measure(
     };
     let (width, height) = size.layout_dimensions()?;
     let plan = table
-        .measure(PixelRect::new(0., width, 0., height), &root.text, round)
+        .measure(
+            PixelRect::new(0., width, 0., height),
+            height,
+            &root.text,
+            round,
+        )
         .map_err(PlanError::into_error)?;
     Ok(MeasuredOwnedPlan {
         measurement: root.assignment_factory().assign(size),

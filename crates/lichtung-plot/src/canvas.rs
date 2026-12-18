@@ -9216,6 +9216,7 @@ impl Canvas {
             }
         }
 
+        let (width, height) = dimensions.canvas_size().layout_dimensions()?;
         let mut tables = Vec::new();
         for (index, panel) in root.canvas_panels().iter().enumerate() {
             let Some(PanelIntrinsics::Table(table)) = panel else {
@@ -9223,7 +9224,7 @@ impl Canvas {
             };
             let cell = cells[index].expect("table allocation");
             fit::reserve_growth(&mut tables, 1, "Canvas tables")?;
-            match fit::outcome(table.measure(cell, request.text, round))? {
+            match fit::outcome(table.measure(cell, height, request.text, round))? {
                 FitOutcome::Measured(plan) => tables.push((index, plan)),
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             }
@@ -9357,7 +9358,6 @@ impl Canvas {
                 };
             }
         }
-        let (width, height) = dimensions.canvas_size().layout_dimensions()?;
         let element_count = self.placements.elements().flatten().count();
         let mut element_panels = Vec::new();
         fit::reserve(&mut element_panels, element_count, "Canvas element panels")?;

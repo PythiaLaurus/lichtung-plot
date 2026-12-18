@@ -1,6 +1,8 @@
 //! Operation-local native table content, shared by Plot roots and Canvas panels.
 //! No axes or scientific registry entries participate in the two Grid passes.
 
+mod borders;
+mod ink;
 mod numbers;
 
 use std::sync::Arc;
@@ -37,6 +39,23 @@ enum CellAt {
 }
 
 impl CellAt {
+    fn observe(self, round: &mut FeedbackRound) -> Result<()> {
+        let (row, column) = self.axes();
+        round.observe_count(match self {
+            Self::Body(..) => 0,
+            Self::RowHeader(_) => 1,
+            Self::ColumnHeader(_) => 2,
+            Self::Explanation(_) => 3,
+        })?;
+        if let Some(row) = row {
+            round.observe_count(row)?;
+        }
+        if let Some(column) = column {
+            round.observe_count(column)?;
+        }
+        Ok(())
+    }
+
     fn header(self) -> bool {
         !matches!(self, Self::Body(..))
     }
@@ -50,6 +69,9 @@ impl CellAt {
 }
 
 struct Entry {
+    fill: Option<Arc<crate::style::Paint>>,
+    claims: borders::Claims,
+    styled: bool,
     text: Option<Text>,
     at: CellAt,
     alignment: TextAlignment,
@@ -72,6 +94,18 @@ impl Entry {
     ) -> Result<Self> {
         let (r, c) = at.axes();
         let layers = styles.cascade(cell, r, c);
+        let fill = layers
+            .iter()
+            .flatten()
+            .map(|style| style.get_fill())
+            .find(|fill| !matches!(fill, crate::style::StyleOverride::Inherited));
+        let fill = match fill {
+            Some(crate::style::StyleOverride::Set(p)) if !p.is_fully_transparent() => {
+                Some(Arc::new(p.clone()))
+            }
+            _ => None,
+        };
+        let claims = borders::Claims::new(layers, styles.orders(cell, r, c));
         if text.get_style().is_none() {
             if let Some(style) = layers.iter().flatten().find_map(|s| s.get_text_style()) {
                 text = text.style(style.clone());
@@ -117,6 +151,9 @@ impl Entry {
             .as_ref()
             .map_or(default, |t| t.resolved_alignment(default));
         Ok(Self {
+            fill,
+            claims,
+            styled: layers.iter().any(Option::is_some),
             text,
             at,
             alignment,
@@ -166,6 +203,7 @@ pub(crate) struct TableSource {
     pub(crate) theme: ResolvedTheme,
     scope: FitScope,
     entries: Vec<Entry>,
+    borders: Vec<borders::Segment>,
     numeric: numbers::Columns,
     columns: Vec<TrackSpec>,
     rows: Vec<TrackSpec>,
@@ -265,12 +303,14 @@ impl TableSource {
         for (index, cell) in entries.iter_mut().enumerate() {
             cell.scope = scope.child(AddressRole::TableCell, index)?;
         }
+        let borders = borders::resolve(&mut entries)?;
         let alignments =
             RootAlignments::resolve(&theme, plot.prose_alignments(), parent.unwrap_or_default());
         Ok(Arc::new(Self {
             theme,
             scope,
             entries,
+            borders,
             numeric,
             columns,
             rows,
@@ -506,6 +546,7 @@ impl TableLayout {
     pub(crate) fn measure(
         &self,
         outer: PixelRect,
+        root_height: f64,
         text: &TextService,
         round: &mut FeedbackRound,
     ) -> std::result::Result<TablePlan, PlanError> {
@@ -531,24 +572,48 @@ impl TableLayout {
         }
         frame.root_text.observe(round)?;
         round.observe_box(body)?;
+        let grid = ink::Grid {
+            body,
+            x: &wrapped.x,
+            y: &y,
+            height: root_height,
+        };
         let mut labels = Vec::new();
+        let mut ink = Vec::new();
         fit::reserve(&mut labels, source.entries.len(), "table selection")?;
         for (cell, plan) in source.entries.iter().zip(wrapped.plans) {
+            let rect = grid.rect(cell);
+            if let Some(fill) = grid.fill(source, cell, rect)? {
+                fit::reserve_growth(&mut ink, 1, "table fills")?;
+                ink.push(fill);
+            }
             let Some(plan) = plan else { continue };
-            let rect = PixelRect::new(
-                body.x0 + wrapped.x[cell.column],
-                body.x0 + wrapped.x[cell.column + cell.span[1]],
-                body.y1 - y[cell.row + cell.span[0]],
-                body.y1 - y[cell.row],
-            );
             let region = cell.padding.inset(rect)?;
             let (placement, _) = placement::place_block(&plan, region, cell.alignment, None)?;
             let plan = placement::contain(plan, placement, region, &cell.scope)?;
             round.observe_box(region)?;
-            round.observe_text(&plan)?;
-            labels.push(PlacedText { plan, placement });
+            labels.push(CellLabel {
+                at: cell.at,
+                clip: cell.styled.then_some(region),
+                text: PlacedText { plan, placement },
+            });
         }
-        Ok(TablePlan { frame, labels })
+        fit::reserve(&mut ink, source.borders.len(), "table borders")?;
+        for border in &source.borders {
+            if let Some(segment) = grid.border(source, border)? {
+                ink.push(segment);
+            }
+        }
+        round.observe_count(ink.len())?;
+        for part in &ink {
+            part.observe(round)?;
+        }
+        for label in &labels {
+            label.at.observe(round)?;
+            round.observe_placement(label.text.placement)?;
+            round.observe_text(&label.text.plan)?;
+        }
+        Ok(TablePlan { frame, labels, ink })
     }
 }
 
@@ -575,16 +640,36 @@ impl Wrapped {
     }
 }
 
+struct CellLabel {
+    at: CellAt,
+    clip: Option<PixelRect>,
+    text: PlacedText,
+}
+
 pub(crate) struct TablePlan {
     pub(crate) frame: Arc<RootFramePlan>,
-    labels: Vec<PlacedText>,
+    labels: Vec<CellLabel>,
+    ink: Vec<ink::Ink>,
 }
 
 impl TablePlan {
     pub(crate) fn paint(&self, backend: &mut dyn Backend, owner: &PanelPath) -> Result<()> {
         with_paint(backend, owner, PaintRole::Body, None, |backend| {
-            for label in &self.labels {
-                backend.draw_planned_text(label.placement, &label.plan)?;
+            for part in &self.ink {
+                part.paint(backend)?;
+            }
+            for CellLabel {
+                clip, text: label, ..
+            } in &self.labels
+            {
+                let draw = |backend: &mut dyn Backend| {
+                    backend.draw_planned_text(label.placement, &label.plan)
+                };
+                if let Some(rect) = clip {
+                    crate::render::backend::with_clip(backend, *rect, draw)?;
+                } else {
+                    draw(backend)?;
+                }
             }
             Ok(())
         })?;
@@ -598,8 +683,14 @@ impl TablePlan {
         geometry: &mut crate::render::geometry::GeometrySnapshot,
     ) -> Result<()> {
         self.frame.root_text.geometry(geometry)?;
-        for label in &self.labels {
-            geometry.text(label.placement, &label.plan, None)?;
+        for part in &self.ink {
+            part.geometry(geometry)?;
+        }
+        for CellLabel {
+            clip, text: label, ..
+        } in &self.labels
+        {
+            geometry.text(label.placement, &label.plan, *clip)?;
         }
         Ok(())
     }
@@ -614,6 +705,47 @@ mod tests {
         plots::Cell,
         Canvas, Plot, Result,
     };
+
+    #[test]
+    fn span_edges_choose_one_pen_per_neighbor_before_publishing() -> Result<()> {
+        use crate::{
+            plots::{CellSide, CellStyle},
+            style::{Stroke, StyleOverride},
+            Color,
+        };
+        let pen = |color, width| Stroke::new(Color::hex(color)?, width);
+        let left = |stroke| Cell::missing().style(CellStyle::new().edge(CellSide::Left, stroke));
+        // The later left anchor beats the wider column rule and the equal
+        // right-hand declaration, but loses to the wider individual pen.
+        let table = Plot::table_empty(4, 2)?
+            .column_style(
+                1,
+                CellStyle::new().edge(CellSide::Left, pen("#555555", 10.)?),
+            )?
+            .set_cell(0, 1, Cell::missing())?
+            .set_cell(1, 1, left(pen("#222222", 4.)?))?
+            .set_cell(2, 1, left(pen("#333333", 6.)?))?
+            .set_cell(
+                3,
+                1,
+                Cell::missing()
+                    .style(CellStyle::new().edge(CellSide::Left, StyleOverride::Disabled)),
+            )?
+            .set_cell(
+                0,
+                0,
+                Cell::missing()
+                    .span(4, 1)?
+                    .style(CellStyle::new().edge(CellSide::Right, pen("#111111", 4.)?)),
+            )?
+            .set_cell_value(1, 1, "new")?;
+        let svg = table.render()?.encode(Format::svg().preserve_text(true))?;
+        let xml = std::str::from_utf8(&svg).unwrap();
+        assert_eq!(xml.matches("stroke=\"#111111\"").count(), 3);
+        assert_eq!(xml.matches("stroke=\"#333333\"").count(), 1);
+        assert!(!xml.contains("#222222") && !xml.contains("#555555"));
+        Ok(())
+    }
 
     #[test]
     fn spanned_header_and_wrapped_body_publish_exact_cells_without_scientific_layers() -> Result<()>

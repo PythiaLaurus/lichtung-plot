@@ -11,8 +11,8 @@ use crate::{
 mod column;
 mod edit;
 mod style;
-pub use style::CellStyle;
 pub(crate) use style::Styles;
+pub use style::{CellSide, CellStyle};
 mod value;
 pub use column::{TableColumn, TableField};
 pub use edit::CellEdit;
@@ -35,6 +35,7 @@ pub struct Cell {
     display: Option<Text>,
     pub(crate) span: [usize; 2],
     style: Option<Arc<CellStyle>>,
+    pub(crate) style_order: u64,
 }
 
 impl<T: Into<CellValue>> From<T> for Cell {
@@ -61,12 +62,14 @@ impl Cell {
             display: None,
             span: [1, 1],
             style: None,
+            style_order: 0,
         }
     }
 
     pub(crate) fn placed(mut self, row: Option<usize>) -> Self {
         self.row_slot = row;
         self.edit = None;
+        self.style_order = 0;
         self
     }
 

@@ -5,11 +5,25 @@ use super::{Cell, TableData};
 use crate::{
     data::{MemberAddress, SourceRows},
     layout::Insets,
+    style::{Paint, Stroke, StyleOverride},
     text::TextAlignment,
     theme::TextTheme,
     Error, Result,
 };
 use std::{collections::BTreeMap, sync::Arc};
+
+/// One physical edge of a table cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellSide {
+    /// Upper edge.
+    Top,
+    /// Right edge.
+    Right,
+    /// Lower edge.
+    Bottom,
+    /// Left edge.
+    Left,
+}
 
 /// Partial cell appearance, shared by table, column, row and cell declarations.
 /// Omitted properties inherit independently. An explicit style or alignment
@@ -19,6 +33,8 @@ pub struct CellStyle {
     text: Option<TextTheme>,
     alignment: Option<TextAlignment>,
     padding: Option<Insets>,
+    fill: StyleOverride<Paint>,
+    edges: Option<Arc<[StyleOverride<Stroke>; 4]>>,
 }
 
 impl CellStyle {
@@ -63,7 +79,46 @@ impl CellStyle {
         self.padding.as_ref()
     }
 
+    /// Replace, disable or inherit the fill of the entire occupied cell.
+    #[must_use]
+    pub fn fill(mut self, paint: impl Into<StyleOverride<Paint>>) -> Self {
+        self.fill = paint.into();
+        self
+    }
+
+    /// Local fill, including explicit disablement.
+    pub fn get_fill(&self) -> &StyleOverride<Paint> {
+        &self.fill
+    }
+
+    /// Declare all four edge strokes at once.
+    #[must_use]
+    pub fn border(mut self, stroke: impl Into<StyleOverride<Stroke>>) -> Self {
+        let stroke = stroke.into();
+        self.edges = Some(Arc::new(std::array::from_fn(|_| stroke.clone())));
+        self
+    }
+
+    /// Replace, disable or inherit just one physical edge.
+    #[must_use]
+    pub fn edge(mut self, side: CellSide, stroke: impl Into<StyleOverride<Stroke>>) -> Self {
+        Arc::make_mut(self.edges.get_or_insert_with(Arc::default))[side as usize] = stroke.into();
+        self
+    }
+
+    /// Local edge stroke, before inheritance or shared-edge selection.
+    pub fn get_edge(&self, side: CellSide) -> &StyleOverride<Stroke> {
+        self.edges
+            .as_ref()
+            .map_or(&StyleOverride::Inherited, |edges| &edges[side as usize])
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
+        use crate::orchestrator::elements_draw::{paint_is_local_only, stroke_is_local_only};
+        if matches!(&self.fill,StyleOverride::Set(p) if p.has_custom_callback()||!paint_is_local_only(p))
+          || self.edges.as_deref().is_some_and(|edges|edges.iter().any(|s|matches!(s,StyleOverride::Set(s) if s.has_custom_callback()||!stroke_is_local_only(s)))) {
+            return Err(Error::Data("table paints require callback-free local coordinates or an object bounding box".into()));
+        }
         if let Some(padding) = &self.padding {
             padding.validate_em_px()?;
         }
@@ -91,6 +146,12 @@ impl Cell {
         self
     }
 
+    // Value, fill and text edits must not reorder existing border declarations.
+    pub(super) fn same_edges(&self, other: &Self) -> bool {
+        let edges = |cell: &Self| cell.get_style().and_then(|style| style.edges.clone());
+        edges(self) == edges(other)
+    }
+
     /// Explicit cell padding.
     pub fn get_padding(&self) -> Option<&Insets> {
         self.get_style()?.get_padding()
@@ -99,18 +160,51 @@ impl Cell {
 
 #[derive(Debug, Clone)]
 struct Rule {
+    order: u64,
     address: MemberAddress,
     style: Arc<CellStyle>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Styles {
+    clock: u64,
     table: Option<Arc<CellStyle>>,
     rows: Arc<BTreeMap<usize, Rule>>,
     columns: Arc<BTreeMap<usize, Rule>>,
 }
 
 impl Styles {
+    fn next_order(&mut self) -> Result<u64> {
+        self.clock = self
+            .clock
+            .checked_add(1)
+            .ok_or_else(|| Error::Data("table declaration order overflow".into()))?;
+        Ok(self.clock)
+    }
+
+    pub(crate) fn stamp(&mut self, mut cell: Cell) -> Result<Cell> {
+        if cell.get_style().is_some_and(|s| s.edges.is_some()) {
+            cell.style_order = self.next_order()?;
+        }
+        Ok(cell)
+    }
+
+    pub(crate) fn orders(
+        &self,
+        cell: Option<&Cell>,
+        row: Option<usize>,
+        column: Option<usize>,
+    ) -> [u64; 4] {
+        [
+            cell.map_or(0, |c| c.style_order),
+            row.and_then(|r| self.rows.get(&r)).map_or(0, |r| r.order),
+            column
+                .and_then(|c| self.columns.get(&c))
+                .map_or(0, |c| c.order),
+            0,
+        ]
+    }
+
     pub(crate) fn table(&self) -> Option<&CellStyle> {
         self.table.as_deref()
     }
@@ -135,9 +229,11 @@ impl Styles {
     ) -> Result<()> {
         style.validate()?;
         let address = id.map_or(MemberAddress::Slot(slot), MemberAddress::RowId);
+        let order = self.next_order()?;
         Arc::make_mut(&mut self.rows).insert(
             slot,
             Rule {
+                order,
                 address,
                 style: Arc::new(style),
             },
@@ -164,9 +260,11 @@ impl TableData {
     pub(crate) fn set_column_style(&mut self, slot: usize, style: CellStyle) -> Result<()> {
         style.validate()?;
         let address = self.column_address(slot);
+        let order = self.styles.next_order()?;
         Arc::make_mut(&mut self.styles.columns).insert(
             slot,
             Rule {
+                order,
                 address,
                 style: Arc::new(style),
             },
@@ -179,6 +277,7 @@ impl TableData {
         previous: &Styles,
         rows: Option<&SourceRows>,
     ) -> Result<()> {
+        self.styles.clock = self.styles.clock.max(previous.clock);
         if previous.table.is_some() {
             self.styles.table.clone_from(&previous.table);
         }

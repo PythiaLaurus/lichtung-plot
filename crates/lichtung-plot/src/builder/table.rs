@@ -184,7 +184,7 @@ impl Plot<Table> {
         values: impl IntoIterator<Item = impl Into<Cell>>,
     ) -> Result<Self> {
         let data = self.table_mut();
-        data.column_headers = headers(values, data.shape.1, true)?;
+        data.column_headers = headers(values, data.shape.1, true, &mut data.styles)?;
         Ok(self)
     }
 
@@ -194,7 +194,7 @@ impl Plot<Table> {
         values: impl IntoIterator<Item = impl Into<Cell>>,
     ) -> Result<Self> {
         let data = self.table_mut();
-        data.row_headers = headers(values, data.shape.0, false)?;
+        data.row_headers = headers(values, data.shape.0, false, &mut data.styles)?;
         Ok(self)
     }
 
@@ -213,9 +213,10 @@ impl Plot<Table> {
     /// Insert or replace a column header. It may span adjacent columns.
     pub fn set_column_header(mut self, column: usize, cell: impl Into<Cell>) -> Result<Self> {
         let data = self.table_mut();
+        let cell = data.styles.stamp(cell.into().placed(None))?;
         Arc::make_mut(&mut data.column_headers).set(
             (0, column),
-            cell.into().placed(None),
+            cell,
             (1, data.shape.1),
             "column header",
         )?;
@@ -225,9 +226,10 @@ impl Plot<Table> {
     /// Insert or replace a row header. It may span adjacent rows.
     pub fn set_row_header(mut self, row: usize, cell: impl Into<Cell>) -> Result<Self> {
         let data = self.table_mut();
+        let cell = data.styles.stamp(cell.into().placed(None))?;
         Arc::make_mut(&mut data.row_headers).set(
             (row, 0),
-            cell.into().placed(None),
+            cell,
             (data.shape.0, 1),
             "row header",
         )?;
@@ -319,6 +321,7 @@ fn headers(
     values: impl IntoIterator<Item = impl Into<Cell>>,
     expected: usize,
     columns: bool,
+    styles: &mut crate::plots::table::Styles,
 ) -> Result<Arc<Cells>> {
     let mut cells = Cells::default();
     let mut count = 0;
@@ -333,7 +336,7 @@ fn headers(
         } else {
             ((i, 0), (expected, 1))
         };
-        cells.set(at, value.into().placed(None), shape, owner)?;
+        cells.set(at, styles.stamp(value.into().placed(None))?, shape, owner)?;
         count += 1;
     }
     if count != expected {

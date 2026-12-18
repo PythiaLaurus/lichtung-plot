@@ -5705,6 +5705,28 @@ styles include the row header, column styles include the column header and
 any numeric explanation. These rules never populate holes. `apply_cell_edits`
 also transfers styles by the row and column selectors captured at declaration.
 
+Fill and each `CellSide` use the native `StyleOverride<Paint>` and
+`StyleOverride<Stroke>` contracts. `border` sets all four edges and `edge`
+sets one. Default cells are transparent and unruled. A missing observation
+can paint a cell; a hole cannot. Object gradients are relative to the owning
+cell, including its split edges. Coordinate paints must be local and tile
+sources callback-free.
+
+Split boundaries at actual adjacent anchor endpoints. For each interval,
+resolve each incident side independently, then select one declaration:
+more specific scope, greater CSS width, then later declaration. `Disabled`
+claims zero width at its scope. A remaining tie within one declaration uses
+the later row-major anchor. A value-only edit does not reorder pens.
+The winning visible pen occupies half its width in each neighbor, or its
+full width inward on an exposed edge. Reserve the maximum inward extent
+on each side of a span in addition to padding before Grid measurement.
+A fixed track cannot silently crop required text or border clearance.
+
+The measured plan retains fills, edge intervals and selected labels with
+their body, row-header, column-header or numeric-explanation addresses.
+Replay fills, then clipped edge segments, then labels. Geometry and feedback
+use the same local boxes and placements. No cell paint is a scientific mark.
+
 Column requirements include the actual hard and preferred text widths and
 padding across each anchor's span. Wrap at the allocated inner width, then
 allocate rows from the occupied heights and vertical padding. There are no
