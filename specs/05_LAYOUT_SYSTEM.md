@@ -4534,6 +4534,17 @@ region to the detail plot area in the common Canvas frame. These derived
 have no source rows and freeze with that occurrence. Edit the relationship
 as a whole; the links are not additional user connector declarations.
 
+Full Canvas recipes retain ordered `[[canvas.zoom_regions]]` declarations
+with `context` and `zoom` panel paths, `inherit_axes`, optional explicit
+`source_window`, `show_region` and `connectors`. Linked context and zoom mounts
+share bindings for the same captured inputs, including direct vectors.
+Unrelated mounts keep independent implicit bindings.
+Inferred source windows and derived bands or connectors are never
+serialized separately, so rebinding retrains the live relationship. Layout
+retains the ordinary fillable panels and track weights without the
+relationship; Style omits the relationship and preserves the receiver's
+declarations.
+
 #### Scientific plot-area insets
 `Plot::inset(child, rect)?` snapshots an owned or borrowed exact-family child into the parent
 declaration and returns a new plot with default options; `Plot::inset_with(child, rect,

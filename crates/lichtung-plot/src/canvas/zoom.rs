@@ -2,6 +2,7 @@
 //! the layout; windows, styles and bindings belong to the two ordinary plots.
 mod domains;
 mod paint;
+pub(super) mod recipe;
 pub(super) use domains::declare;
 pub(super) use paint::paint;
 

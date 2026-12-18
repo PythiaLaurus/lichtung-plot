@@ -33,10 +33,13 @@ pub(crate) struct Capture {
     collection: Option<DataSourceInfo>,
     pub(super) constructor: Option<Vec<(String, crate::data::PanelColumn)>>,
     gather: Option<RowSelection>,
+    zoom_scope: Option<crate::data::InstanceId>,
     pub(crate) warnings: Vec<RecipeWarning>,
 }
 
 struct Group {
+    direct: bool,
+    zoom_scope: Option<crate::data::InstanceId>,
     name: String,
     owner: String,
     sources: Vec<Captured>,
@@ -245,6 +248,7 @@ impl Capture {
             collection: None,
             constructor: None,
             gather: None,
+            zoom_scope: None,
             warnings: Vec::new(),
         }
     }
@@ -257,8 +261,20 @@ impl Capture {
             collection: None,
             constructor: None,
             gather: None,
+            zoom_scope: None,
             warnings: Vec::new(),
         }
+    }
+
+    pub(crate) fn zoom_owner<T>(
+        &mut self,
+        group: Option<crate::data::InstanceId>,
+        call: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let previous = std::mem::replace(&mut self.zoom_scope, group);
+        let result = call(self);
+        self.zoom_scope = previous;
+        result
     }
 
     pub(crate) fn owner<T>(
@@ -299,19 +315,27 @@ impl Capture {
 
     fn group(&mut self, capture: Captured, role: &str) -> Result<String> {
         let source = &capture.source;
-        if source.selector().is_some() || source.binding_name().is_some() {
+        let direct = source.selector().is_none() && source.binding_name().is_none();
+        if !direct || self.zoom_scope.is_some() {
             // A capture that needed its own group should keep its other
             // compatible fields there, before considering older snapshots.
             for same_batch in [true, false] {
                 'groups: for group in self.namespace.borrow_mut().groups.iter_mut().rev() {
-                    if group.owner != self.prefix
-                        && !source.binding_name().is_some_and(|name| {
+                    if group.direct != direct {
+                        continue;
+                    }
+                    let linked = self.zoom_scope.is_some() && self.zoom_scope == group.zoom_scope;
+                    if direct && !linked {
+                        continue;
+                    }
+                    let cross_owner = linked
+                        || source.binding_name().is_some_and(|name| {
                             group.sources.iter().any(|previous| {
                                 previous.source.binding_name() == Some(name)
                                     && source.reference().same_source(previous.source.reference())
                             })
-                        })
-                    {
+                        });
+                    if group.owner != self.prefix && !cross_owner {
                         continue;
                     }
                     if group
@@ -332,11 +356,15 @@ impl Capture {
                     return Ok(name);
                 }
             }
-            let base = source
-                .binding_name()
-                .or(self.table_base.as_deref())
-                .unwrap_or("data")
-                .to_owned();
+            let base = if direct {
+                role.to_owned()
+            } else {
+                source
+                    .binding_name()
+                    .or(self.table_base.as_deref())
+                    .unwrap_or("data")
+                    .to_owned()
+            };
             let name = self.name(&base);
             if let Some(explicit) = source.binding_name() {
                 self.namespace
@@ -345,6 +373,8 @@ impl Capture {
                     .push((name.clone(), explicit.to_owned()));
             }
             self.namespace.borrow_mut().groups.push(Group {
+                direct,
+                zoom_scope: self.zoom_scope.clone(),
                 name: name.clone(),
                 owner: self.prefix.clone(),
                 sources: vec![capture],

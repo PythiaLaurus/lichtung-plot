@@ -450,3 +450,235 @@ fn canvas_style_does_not_replace_panel_tags_or_collection_policies() -> lichtung
     }
     Ok(())
 }
+
+fn zoom_plot(max: f64) -> Plot<lichtung_plot::kind::Line> {
+    Plot::line(
+        NumericValues::new("time", [1., 12., 13., 14.5, 30.]),
+        NumericValues::new("value", [0., 1., 2., 3., max]),
+    )
+    .x_limits(0., 30.)
+}
+
+fn bind_zoom<'a>(
+    recipe: &Recipe,
+    x: &'a NumericValues,
+    y: &'a NumericValues,
+) -> lichtung_plot::Result<lichtung_plot::recipe::Bindings<'a>> {
+    let mut inputs = lichtung_plot::recipe::Bindings::new();
+    for info in recipe.bindings() {
+        let role = info.requirements()[0].role();
+        let values = if role.ends_with(".xy.x") { x } else { y };
+        inputs = inputs.bind(info.name(), values)?;
+    }
+    Ok(inputs)
+}
+
+fn normalized_y(canvas: &Canvas, panel: &str, value: f64) -> lichtung_plot::Result<f64> {
+    use lichtung_plot::layout::{PanelPath, RectRef};
+    let frame = canvas.render_for_picking()?;
+    let area = frame
+        .output()
+        .layout_report()?
+        .rect(&RectRef::plot_area(panel))?;
+    let (_, y) = frame
+        .project_in(&PanelPath::from(panel), (13., value))?
+        .unwrap();
+    Ok((y - area.top()) / area.height())
+}
+
+#[test]
+fn zoom_full_recipe_shares_source_and_rebuilds_live_inheritance() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::AxisRef,
+        elements::{ElementQuery, ElementRole},
+        layout::{FacetZoom, PanelPath},
+    };
+
+    let source = zoom_plot(4.);
+    let page = Canvas::facet_zoom(&source, FacetZoom::x(12., 14.5)?.zoom_ratio(2.)?)?;
+    let composite = Canvas::grid(1, 3)?
+        .panel(0, 0, &source)?
+        .panel(0, 1, &page)?
+        .panel(0, 2, &page)?;
+    let grouped = composite.get_recipe()?;
+    assert_eq!(
+        grouped.bindings().len(),
+        6,
+        "independent mounts must retain separate bindings"
+    );
+    let recipe = page.get_recipe()?;
+    assert_eq!(recipe.bindings().len(), 2);
+    for info in recipe.bindings() {
+        assert_eq!(
+            info.requirements().len(),
+            2,
+            "context and zoom install each shared source binding once"
+        );
+    }
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("zoom.toml");
+    recipe.write(&file)?;
+    let toml = std::fs::read_to_string(&file)?;
+    assert!(toml.contains("zoom_regions"), "{toml}");
+    assert!(!toml.contains("source_window"), "{toml}");
+    assert!(!toml.contains("connectors = ["), "{toml}");
+
+    let x = NumericValues::new("time", [1., 12., 13., 14.5, 30.]);
+    let old_y = NumericValues::new("value", [0., 1., 2., 3., 4.]);
+    let inputs = bind_zoom(&recipe, &x, &old_y)?;
+    let RecipeFigure::Canvas(rebuilt) = Recipe::read(&file)?.build_with(&inputs)? else {
+        panic!("Canvas")
+    };
+    let regions = rebuilt.get_zoom_regions();
+    assert_eq!(regions.len(), 1);
+    assert_eq!(regions[0].get_inherit_axes(), [AxisRef::Y]);
+    assert!(regions[0].get_source_window().is_none());
+    assert!(regions[0].get_show_region() && regions[0].get_connectors());
+    assert_eq!(rebuilt.get_column_track(1), page.get_column_track(1));
+    let links = || {
+        ElementQuery::root()
+            .panel(PanelPath::root())
+            .role(ElementRole::Connector)
+    };
+    assert_eq!(rebuilt.elements(links())?.len(), 2);
+    assert_eq!(rebuilt.get_recipe()?.bindings().len(), 2);
+
+    let old_context = normalized_y(&rebuilt, "context", 2.)?;
+    let old_zoom = normalized_y(&rebuilt, "zoom", 2.)?;
+    assert!((old_context - old_zoom).abs() < 1e-6);
+
+    let new_y = NumericValues::new("value", [0., 1., 2., 3., 20.]);
+    let new_inputs = bind_zoom(&recipe, &x, &new_y)?;
+    let RecipeFigure::Canvas(changed) = Recipe::read(&file)?.build_with(&new_inputs)? else {
+        panic!("Canvas")
+    };
+    let new_context = normalized_y(&changed, "context", 2.)?;
+    let new_zoom = normalized_y(&changed, "zoom", 2.)?;
+    assert!((new_context - new_zoom).abs() < 1e-6);
+    assert!((new_context - old_context).abs() > 1e-3);
+    assert_eq!(changed.elements(links())?.len(), 2);
+    let recaptured = changed.get_recipe()?;
+    assert_eq!(recaptured.bindings().len(), 2);
+    let recaptured_text = {
+        let path = dir.path().join("again.toml");
+        recaptured.write(&path)?;
+        std::fs::read_to_string(path)?
+    };
+    assert!(recaptured_text.contains("zoom_regions"));
+    assert!(!recaptured_text.contains("source_window"));
+
+    let layout = page.get_recipe_with_scope(CanvasRecipeScope::Layout)?;
+    assert!(layout.bindings().is_empty());
+    let RecipeFigure::Canvas(template) = layout.build()? else {
+        panic!("Canvas")
+    };
+    assert!(template.get_zoom_regions().is_empty());
+    assert_eq!(template.get_column_track(1), page.get_column_track(1));
+
+    let style = page.get_recipe_with_scope(CanvasRecipeScope::Style)?;
+    assert!(style.bindings().is_empty());
+    let style_path = dir.path().join("style.toml");
+    style.write(&style_path)?;
+    let style_text = std::fs::read_to_string(style_path)?;
+    assert!(!style_text.contains("zoom_regions"));
+    assert!(!style_text.contains("source_window"));
+    let receiver = Canvas::facet_zoom(zoom_plot(9.), FacetZoom::x(2., 16.)?)?;
+    let receiver_regions = receiver.get_zoom_regions().to_vec();
+    let receiver_track = receiver.get_column_track(1);
+    let styled = receiver.apply_style(&style)?;
+    assert_eq!(styled.get_zoom_regions(), receiver_regions.as_slice());
+    assert_eq!(styled.get_column_track(1), receiver_track);
+    Ok(())
+}
+
+#[test]
+fn zoom_recipe_preserves_explicit_window_and_rejects_conflicting_relations(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        coordinates::{AxisRef, AxisWindow2D},
+        elements::{ElementQuery, ElementRole},
+        layout::{FacetZoom, PanelPath, ZoomRegion},
+        recipe::Recipe,
+    };
+
+    let source = zoom_plot(4.);
+    let window = AxisWindow2D::new((2., 30.), (1., 3.))?;
+    let page = Canvas::facet_zoom(&source, FacetZoom::x(12., 14.5)?)?.set_zoom_region(
+        ZoomRegion::new("context", "zoom")
+            .inherit_axes([AxisRef::Y])?
+            .source_window(window.clone())
+            .show_region(false)
+            .connectors(false),
+    )?;
+    let recipe = page.get_recipe()?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("explicit.toml");
+    recipe.write(&file)?;
+    let x = NumericValues::new("time", [1., 12., 13., 14.5, 30.]);
+    let y = NumericValues::new("value", [0., 1., 2., 3., 4.]);
+    let inputs = bind_zoom(&recipe, &x, &y)?;
+    let RecipeFigure::Canvas(rebuilt) = Recipe::read(&file)?.build_with(&inputs)? else {
+        panic!("Canvas")
+    };
+    let region = &rebuilt.get_zoom_regions()[0];
+    assert_eq!(region.get_source_window(), Some(&window));
+    assert_eq!(region.get_inherit_axes(), [AxisRef::Y]);
+    assert!(!region.get_show_region() && !region.get_connectors());
+    let mark = |role| ElementQuery::root().panel(PanelPath::root()).role(role);
+    assert!(rebuilt
+        .elements(mark(ElementRole::ReferenceBand))?
+        .is_empty());
+    assert!(rebuilt.elements(mark(ElementRole::Connector))?.is_empty());
+
+    let prefix = r#"recipe_version = "0.5.0"
+[bindings.xy]
+[canvas]
+rows = 1
+columns = 2
+"#;
+    let panels = r#"[[canvas.panels]]
+row = 0
+column = 0
+name = "context"
+plot = { kind = "line", input = { xy = { binding = "xy", x = "time", y = "value" } } }
+[[canvas.panels]]
+row = 0
+column = 1
+name = "zoom"
+plot = { kind = "line", input = { xy = { binding = "xy", x = "time", y = "value" } } }
+"#;
+    let table = lichtung_plot::recipe::Bindings::new()
+        .bind("time", &x)?
+        .bind("value", &y)?;
+    let build = |tail: &str| -> lichtung_plot::Result<Result<RecipeFigure, String>> {
+        let path = dir.path().join("case.toml");
+        std::fs::write(&path, format!("{prefix}{tail}"))?;
+        let recipe = Recipe::read(&path)?;
+        let inputs = lichtung_plot::recipe::Bindings::new().bind("xy", &table)?;
+        Ok(recipe
+            .build_with(&inputs)
+            .map_err(|error| error.to_string()))
+    };
+    let error = build(&format!(
+        "range_groups = [{{ axis = \"y\", panels = [\"context\", \"zoom\"] }}]\n{panels}[[canvas.zoom_regions]]\ncontext = \"context\"\nzoom = \"zoom\"\ninherit_axes = [\"y\"]\n"
+    ))?
+    .err()
+    .expect("conflicting range group must fail");
+    assert!(error.contains("inherited zoom Y axis"), "{error}");
+    let duplicate = match build(&format!(
+        "{panels}[[canvas.zoom_regions]]\ncontext = \"context\"\nzoom = \"zoom\"\n[[canvas.zoom_regions]]\ncontext = \"context\"\nzoom = \"zoom\"\n"
+    )) {
+        Err(error) => error.to_string(),
+        Ok(Ok(_)) => panic!("duplicate relation unexpectedly built"),
+        Ok(Err(error)) => error,
+    };
+    assert!(duplicate.contains("duplicate"), "{duplicate}");
+    let layout_path = dir.path().join("layout.toml");
+    std::fs::write(
+        &layout_path,
+        "recipe_version = \"0.5.0\"\n[canvas]\nscope = \"layout\"\nrows = 1\ncolumns = 2\n[[canvas.zoom_regions]]\ncontext = \"context\"\nzoom = \"zoom\"\n",
+    )?;
+    let error = Recipe::read(&layout_path).unwrap_err().to_string();
+    assert!(error.contains("zoom_regions"), "{error}");
+    Ok(())
+}

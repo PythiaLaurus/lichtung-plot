@@ -29,7 +29,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     placement, Arc, AxisRef, Canvas, CanvasCategoryLabels, CanvasHeader, CanvasLegendPolicy,
-    LegendComposition, PanelPath, PanelProse, ReservedSlot, TextPanel, Theme,
+    LegendComposition, PanelPath, PanelProse, ReservedSlot, TextPanel, Theme, ZoomRegion,
 };
 
 // Nested declarations share the caller's operation and synchronously
@@ -176,6 +176,7 @@ pub(crate) struct Blueprint {
     floating: Vec<crate::composition::recipe::SupplyPlacement>,
     scale_groups: Vec<crate::scales::ScaleGroup>,
     tree_ranges: Vec<TreeRange>,
+    zoom_regions: Vec<ZoomRegion>,
 }
 
 struct TreeRange {
@@ -245,6 +246,46 @@ impl Panels {
             "canvas.range_groups: shared scientific axes require Plot content or a vacant slot at {path:?}"
         )))
     }
+
+    fn check_zoom_path<'a>(&'a self, canvas: &'a Canvas, path: &PanelPath) -> Result<()> {
+        let mut panels = self;
+        let mut canvas = canvas;
+        let mut steps = path.steps();
+        if steps.is_empty() {
+            return Err(invalid("canvas.zoom_regions: zoom requires a plot path"));
+        }
+        while let Some((step, rest)) = steps.split_first() {
+            crate::operation::check()?;
+            let index = canvas.placements.resolve_step(step)?;
+            match panels
+                .by_anchor
+                .get(&index)
+                .map(|&i| &panels.ordered[i].source)
+            {
+                Some(SupplyContent::Canvas(child)) if !rest.is_empty() => {
+                    canvas = &child.canvas;
+                    panels = &child.panels;
+                    steps = rest;
+                }
+                Some(SupplyContent::Plot(_)) if rest.is_empty() => return Ok(()),
+                Some(source @ SupplyContent::Bound(_)) if source.permits_plot() => {
+                    // A native binding can supply the whole child grid or plot.
+                    // Only the path grammar is known before that source arrives.
+                    if rest
+                        .iter()
+                        .all(|step| matches!(step, PanelStep::Cell(..) | PanelStep::Named(_)))
+                    {
+                        return Ok(());
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+        Err(invalid(format!(
+            "canvas.zoom_regions: zoom requires a plot at {path:?}"
+        )))
+    }
 }
 
 fn read_range_groups(item: &Item, canvas: &mut Canvas, panels: &Panels) -> Result<Vec<TreeRange>> {
@@ -266,6 +307,30 @@ fn read_range_groups(item: &Item, canvas: &mut Canvas, panels: &Panels) -> Resul
         }
     }
     Ok(deferred)
+}
+
+fn read_zoom_regions(item: &Item, canvas: &Canvas, panels: &Panels) -> Result<Vec<ZoomRegion>> {
+    let regions = super::zoom::recipe::decode_list(item, "canvas.zoom_regions")?;
+    for (index, region) in regions.iter().enumerate() {
+        crate::operation::check()?;
+        for (role, path) in [
+            ("context", region.get_context()),
+            ("zoom", region.get_zoom()),
+        ] {
+            panels.check_zoom_path(canvas, path).map_err(|error| {
+                error.with_prefix(&format!("canvas.zoom_regions[{index}].{role}"))
+            })?;
+        }
+        if regions[..index].iter().any(|previous| {
+            previous.get_context() == region.get_context()
+                && previous.get_zoom() == region.get_zoom()
+        }) {
+            return Err(invalid(format!(
+                "canvas.zoom_regions[{index}]: duplicate zoom relationship for the same context and zoom panels"
+            )));
+        }
+    }
+    Ok(regions)
 }
 
 const FIELDS: &[grammar::Field] = &[
@@ -304,6 +369,7 @@ const FIELDS: &[grammar::Field] = &[
     grammar::custom("range_groups", false, |ctx| {
         grammar::array(grammar::record(ctx, RANGE_GROUP_FIELDS))
     }),
+    super::zoom::recipe::LIST,
     grammar::custom(
         "scale_groups",
         false,
@@ -358,6 +424,7 @@ const LAYOUT_REMOVED: &[&str] = &[
     "column_headers",
     "row_titles",
     "scale_groups",
+    "zoom_regions",
 ];
 
 fn panel_schema(ctx: &mut Schema, layout: bool) -> serde_json::Value {
@@ -532,6 +599,11 @@ impl Blueprint {
             .map(crate::builder::recipe::overrides::decode_scale_groups)
             .transpose()?
             .unwrap_or_default();
+        let zoom_regions = fields
+            .get("zoom_regions")
+            .map(|regions| read_zoom_regions(regions, &canvas, &panels))
+            .transpose()?
+            .unwrap_or_default();
         if canvas.category_labels == CanvasCategoryLabels::FirstColumnPerRow {
             for panel in &panels.ordered {
                 if !panel.source.permits_plot() {
@@ -559,6 +631,7 @@ impl Blueprint {
             floating,
             scale_groups,
             tree_ranges,
+            zoom_regions,
         })
     }
 
@@ -626,6 +699,7 @@ impl Blueprint {
             canvas = canvas.scale_group_with(sg.share, sg.members)?;
         }
         canvas.validate_recipe_topology()?;
+        canvas = super::zoom::recipe::install(canvas, self.zoom_regions, "canvas.zoom_regions")?;
         for link in self.connectors {
             canvas = link.install(resolver, |link| canvas.add_connector(link))?;
         }
@@ -830,6 +904,7 @@ pub(super) fn unsupported_element(path: &str) -> crate::Error {
 }
 
 fn capture_panel_payload(
+    zoom: Option<(&super::zoom::recipe::SourceGroups, PanelPath)>,
     payload: &placement::Payload,
     origin: Option<&crate::data::DataSourceInfo>,
     layout: bool,
@@ -861,7 +936,9 @@ fn capture_panel_payload(
         placement::Payload::Plot(plot) | placement::Payload::Table(plot) => {
             panel.insert(
                 "plot",
-                plot.capture_recipe(context, &format!("{panel_path}.plot"))?,
+                context.zoom_owner(zoom.and_then(|(groups, path)| groups.group(&path)), |ctx| {
+                    plot.capture_recipe(ctx, &format!("{panel_path}.plot"))
+                })?,
             );
         }
         placement::Payload::Text(text) => {
@@ -884,7 +961,7 @@ fn capture_panel_payload(
             };
             panel.insert(
                 "canvas",
-                child.capture_recipe(context, &format!("{panel_path}.canvas"), scope)?,
+                child.capture_with_zoom(context, &format!("{panel_path}.canvas"), scope, zoom)?,
             );
         }
         placement::Payload::Reserved(_) => unreachable!("actual reservation"),
@@ -955,16 +1032,21 @@ impl Canvas {
         path: &str,
         scope: CanvasRecipeScope,
     ) -> Result<Value> {
+        self.capture_with_zoom(context, path, scope, None)
+    }
+
+    fn capture_with_zoom(
+        &self,
+        context: &mut Capture,
+        path: &str,
+        scope: CanvasRecipeScope,
+        zoom: Option<(&super::zoom::recipe::SourceGroups, PanelPath)>,
+    ) -> Result<Value> {
         if scope == CanvasRecipeScope::Style {
             return self.capture_style(true);
         }
         check_descent()?;
         let layout = scope == CanvasRecipeScope::Layout;
-        if !layout && !self.zoom_regions.is_empty() {
-            return Err(invalid(format!(
-                "{path}.zoom_regions: Full capture is not supported"
-            )));
-        }
         self.validate_recipe_canvas(path)?;
         if !layout {
             self.validate_recipe_text()?;
@@ -975,6 +1057,13 @@ impl Canvas {
         if layout {
             fields.insert("scope", "layout".into());
         }
+        let groups;
+        let zoom = if !layout && zoom.is_none() && !self.zoom_regions.is_empty() {
+            groups = super::zoom::recipe::SourceGroups::collect(self)?;
+            Some((&groups, PanelPath::root()))
+        } else {
+            zoom
+        };
         let mut panels = toml_edit::Array::new();
         for slot in self.placements.slots() {
             crate::operation::check()?;
@@ -1013,6 +1102,9 @@ impl Canvas {
             {
                 context.owner(&prefix, |context| {
                     capture_panel_payload(
+                        zoom.as_ref().map(|(groups, parent)| {
+                            (*groups, self.placements.owner_path_prefixed(parent, index))
+                        }),
                         payload,
                         self.placements.content_origin(index),
                         layout,
@@ -1228,6 +1320,9 @@ impl Canvas {
         let groups = self.encode_range_groups(layout)?;
         if !groups.is_empty() {
             fields.insert("range_groups", groups.into());
+        }
+        if !layout && !self.zoom_regions.is_empty() {
+            fields.insert("zoom_regions", super::zoom::recipe::encode_list(self)?);
         }
         if !layout && !self.scale_groups.is_empty() {
             fields.insert(

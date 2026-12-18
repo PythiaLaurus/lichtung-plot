@@ -1768,6 +1768,166 @@
       },
       "type": "array"
     },
+    "AxisWindow2D": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/f64"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "date": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "date"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "fold": {
+                    "$ref": "#/$defs/Option_u32"
+                  },
+                  "offset_seconds": {
+                    "$ref": "#/$defs/Option_i32"
+                  },
+                  "timestamp": {
+                    "$ref": "#/$defs/String"
+                  },
+                  "timezone": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/String"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "offset_seconds": {
+                            "$ref": "#/$defs/i32"
+                          }
+                        },
+                        "required": [
+                          "offset_seconds"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "timestamp"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "duration_ns": {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "duration_ns"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "y": {
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/f64"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "date": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "date"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "fold": {
+                    "$ref": "#/$defs/Option_u32"
+                  },
+                  "offset_seconds": {
+                    "$ref": "#/$defs/Option_i32"
+                  },
+                  "timestamp": {
+                    "$ref": "#/$defs/String"
+                  },
+                  "timezone": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/String"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "offset_seconds": {
+                            "$ref": "#/$defs/i32"
+                          }
+                        },
+                        "required": [
+                          "offset_seconds"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "timestamp"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "duration_ns": {
+                    "pattern": "^-?[0-9]+$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "duration_ns"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
     "BarPointLayerDeclarations": {
       "items": {
         "additionalProperties": false,
@@ -3123,6 +3283,12 @@
             },
             "y_label": {
               "$ref": "#/$defs/Text"
+            },
+            "zoom_regions": {
+              "items": {
+                "$ref": "#/$defs/ZoomRegion"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -14661,6 +14827,16 @@
         },
         {
           "$ref": "#/$defs/Anchor"
+        }
+      ]
+    },
+    "Option_AxisWindow2D": {
+      "anyOf": [
+        {
+          "const": false
+        },
+        {
+          "$ref": "#/$defs/AxisWindow2D"
         }
       ]
     },
@@ -56375,6 +56551,42 @@
       "required": [
         "base",
         "terminal"
+      ],
+      "type": "object"
+    },
+    "ZoomRegion": {
+      "additionalProperties": false,
+      "properties": {
+        "connectors": {
+          "$ref": "#/$defs/bool"
+        },
+        "context": {
+          "$ref": "#/$defs/PanelPath"
+        },
+        "inherit_axes": {
+          "items": {
+            "enum": [
+              "x",
+              "y"
+            ]
+          },
+          "maxItems": 2,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "show_region": {
+          "$ref": "#/$defs/bool"
+        },
+        "source_window": {
+          "$ref": "#/$defs/Option_AxisWindow2D"
+        },
+        "zoom": {
+          "$ref": "#/$defs/PanelPath"
+        }
+      },
+      "required": [
+        "context",
+        "zoom"
       ],
       "type": "object"
     },
