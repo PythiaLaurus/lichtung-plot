@@ -2479,6 +2479,9 @@
         {
           "additionalProperties": false,
           "properties": {
+            "auto_panel_tags": {
+              "$ref": "#/$defs/PanelTagSequence"
+            },
             "caption": {
               "$ref": "#/$defs/Text"
             },
@@ -3078,6 +3081,9 @@
             }
           ],
           "properties": {
+            "auto_panel_tags": {
+              "$ref": "#/$defs/PanelTagSequence"
+            },
             "category_labels": {
               "$ref": "#/$defs/CanvasCategoryLabels"
             },
@@ -12285,6 +12291,7 @@
         "facet_strip",
         "x_label",
         "y_label",
+        "panel_tag",
         "component_rail"
       ]
     },
@@ -16451,6 +16458,69 @@
         "value",
         "data"
       ]
+    },
+    "PanelTagKind": {
+      "enum": [
+        "lower_alpha",
+        "upper_alpha",
+        "decimal",
+        "lower_roman",
+        "upper_roman"
+      ]
+    },
+    "PanelTagSequence": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "lower_roman",
+                  "upper_roman"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "start": {
+                "maximum": 3999,
+                "type": "integer"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "direction": {
+          "$ref": "#/$defs/ReadingDirection"
+        },
+        "kind": {
+          "$ref": "#/$defs/PanelTagKind"
+        },
+        "nested": {
+          "$ref": "#/$defs/TagNesting"
+        },
+        "prefix": {
+          "$ref": "#/$defs/String"
+        },
+        "start": {
+          "$ref": "#/$defs/usize",
+          "allOf": [
+            {
+              "minimum": 1
+            }
+          ]
+        },
+        "suffix": {
+          "$ref": "#/$defs/String"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
     },
     "PanelVectorFields": {
       "properties": {
@@ -49872,6 +49942,12 @@
         "jittered"
       ]
     },
+    "ReadingDirection": {
+      "enum": [
+        "left_to_right",
+        "right_to_left"
+      ]
+    },
     "Rect": {
       "additionalProperties": false,
       "properties": {
@@ -51493,6 +51569,12 @@
     },
     "String": {
       "type": "string"
+    },
+    "TagNesting": {
+      "enum": [
+        "flatten",
+        "restart"
+      ]
     },
     "Text": {
       "anyOf": [

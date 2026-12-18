@@ -760,6 +760,7 @@ pub(crate) struct SelectedAnnotationPlan {
     pub(crate) authored:
         Option<std::sync::Arc<crate::orchestrator::elements_draw::AuthoredElementsSnapshot>>,
     pub(crate) panel_layer: Option<String>,
+    pub(crate) auto_tag: Option<Box<crate::render::backend::PlacedText>>,
     pub(crate) panel_clip: crate::layout::PixelRect,
     pub(crate) text: Vec<crate::orchestrator::elements_draw::panel_annotation::Command>,
     pub(crate) geometry: crate::render::geometry::GeometrySnapshot,
@@ -804,6 +805,9 @@ impl SelectedAnnotationPlan {
             crate::render::backend::with_layer(backend, layer, |backend| {
                 replay_added_ops(notes, backend, self)
             })?;
+        }
+        if let Some(tag) = &self.auto_tag {
+            backend.draw_planned_text(tag.placement, &tag.plan)?;
         }
         Ok(())
     }

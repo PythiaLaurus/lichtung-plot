@@ -21,6 +21,7 @@ mod length;
 mod paint;
 mod panel_placement;
 mod panel_selection;
+pub use crate::canvas::tags::{PanelTagKind, PanelTagSequence, ReadingDirection, TagNesting};
 pub use panel_selection::PanelSelection;
 pub(crate) mod rail;
 pub use layout_rect::{FreePanel, FreePanelTarget, LayoutRect};

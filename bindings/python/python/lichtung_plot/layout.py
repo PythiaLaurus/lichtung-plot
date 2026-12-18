@@ -92,6 +92,7 @@ class LayoutRole(_Enum):
     SHARED_LEGEND = "shared_legend"
     COLUMN_HEADER = "column_header"
     ROW_HEADER = "row_header"
+    PANEL_TAG = "panel_tag"
     X_LABEL = "x_label"
     Y_LABEL = "y_label"
     ROW_TITLE = "row_title"

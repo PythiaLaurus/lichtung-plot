@@ -323,6 +323,7 @@ fn finish(
         })?),
         panel_layer: Some("panel-annotations".into()),
         panel_clip: clip,
+        auto_tag: None,
         text,
         geometry,
         explanation: None,

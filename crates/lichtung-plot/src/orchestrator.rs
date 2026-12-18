@@ -492,6 +492,21 @@ fn finish_selected_interior(
         result.layout.projection.panel_box()
     };
     let canonical_clip = crate::render::backend::validate_clip_region(panel_clip)?.panel();
+    let auto_tag = if let Some(tag) = &context.registered.policy.auto_tag {
+        let selected = request.with_text_projection(
+            context.registered,
+            &result.layout,
+            context.assignment.local.dimensions,
+        );
+        let tag = crate::decorations::panel_text::measure(tag, &selected, context.fit_scope)?;
+        geometry.text(tag.placement, &tag.text_plan, Some(canonical_clip))?;
+        let paint = Box::new(tag.retained_placement());
+        crate::layout::fit::reserve_growth(&mut result.panel_text, 1, "automatic panel tag")?;
+        result.panel_text.push(tag);
+        Some(paint)
+    } else {
+        None
+    };
     let text = notes.finish(
         &mut result.panel_text,
         context.fit_scope,
@@ -522,6 +537,7 @@ fn finish_selected_interior(
             extras,
             authored,
             panel_layer,
+            auto_tag,
             panel_clip,
             text,
             geometry,

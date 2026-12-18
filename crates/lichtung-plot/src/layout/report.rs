@@ -320,6 +320,8 @@ pub enum LayoutRole {
     ReservedSlot,
     /// A declared, currently unfilled template slot.
     VacantSlot,
+    /// An authored or automatically numbered panel identifier.
+    PanelTag,
     /// Measured plot or root title.
     Title,
     /// Measured plot or root subtitle.
@@ -388,6 +390,7 @@ pub struct LayoutNode {
     pub(crate) clips: Vec<Rect>,
     pub(crate) rect_ref: Option<RectRef>,
     pub(crate) children: Vec<Self>,
+    tag: Option<std::sync::Arc<crate::Text>>,
     significance: Box<[super::SignificanceComparison]>,
 }
 
@@ -407,6 +410,7 @@ impl LayoutNode {
             clips: Vec::new(),
             rect_ref,
             children: Vec::new(),
+            tag: None,
             significance: Box::default(),
         }
     }
@@ -414,6 +418,11 @@ impl LayoutNode {
     /// Actual native panel address.
     pub fn owner(&self) -> &PanelPath {
         &self.owner
+    }
+
+    /// Selected identifier on a panel tag node. Its owner is the actual panel path.
+    pub fn panel_tag(&self) -> Option<&crate::Text> {
+        self.tag.as_deref()
     }
 
     /// This node's layout role.
@@ -472,6 +481,7 @@ impl LayoutNode {
                 | LayoutRole::Caption
                 | LayoutRole::ColumnHeader
                 | LayoutRole::RowHeader
+                | LayoutRole::PanelTag
                 | LayoutRole::XLabel
                 | LayoutRole::YLabel
                 | LayoutRole::RowTitle
@@ -588,6 +598,7 @@ impl LayoutNode {
             | LayoutRole::Caption
             | LayoutRole::ColumnHeader
             | LayoutRole::RowHeader
+            | LayoutRole::PanelTag
             | LayoutRole::XLabel
             | LayoutRole::YLabel
             | LayoutRole::RowTitle
@@ -668,6 +679,26 @@ impl LayoutNode {
             allocated,
             Some(RectRef::panel(owner.clone())),
         );
+        for (index, (plan, text)) in plot
+            .result
+            .panel_text
+            .iter()
+            .filter_map(|plan| plan.tag.as_ref().map(|text| (plan, text)))
+            .enumerate()
+        {
+            let mut tag = Self::text_decoration(
+                &owner,
+                LayoutRole::PanelTag,
+                index,
+                plan.bounds,
+                plan.placement,
+                &plan.text_plan,
+                root_height,
+            )?;
+            tag.tag = Some(text.clone());
+            crate::layout::fit::reserve_growth(&mut node.children, 1, "panel tag report")?;
+            node.children.push(tag);
+        }
         if let Some(plan) = &plot.result.significance {
             node.significance = plan.report(source, root_height)?;
         }

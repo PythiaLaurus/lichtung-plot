@@ -1086,6 +1086,29 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   and reattachment. A plain corner note never becomes an identifier. Full
   authored layers use kind `panel_tag` and a corner `text_position`; Style
   projects appearance by ordinal separately for tags and ordinary notes.
+
+  `Canvas::auto_panel_tags` takes a `layout::PanelTagSequence` or `None`.
+  The five constructors are `lower_alpha`, `upper_alpha`, `decimal`,
+  `lower_roman` and `upper_roman`. The first ordinal defaults to 1; zero
+  is invalid. Alphabetic ordinals continue from z to aa. Roman ordinals
+  must fit 1 through 3999. Prefix and suffix are literal text.
+  At preparation, visit actual plot occurrences in grid row order,
+  counting each anchor once. `ReadingDirection::RightToLeft` reverses
+  columns within each row. Free panels follow in declaration order.
+  Vacancies, reservations, pure prose and empty facet crossings contribute
+  no number. Descend into each nested grid and occupied facet partition
+  at its anchor. `TagNesting::Flatten` shares the counter by default;
+  `Restart` starts each child group at the declared first ordinal.
+  A child's own sequence has its own counter. An explicit identifier
+  consumes its ordinal and suppresses automatic text on that occurrence.
+
+  Prepare the automatic identifier as top-left panel text with the actual
+  panel appearance and collision policy. It has no observation or selectable
+  element. Each selected identifier has a `LayoutRole::PanelTag` node with
+  the panel owner, `panel_tag()` text and measured ink. Full and Layout
+  retain `canvas.auto_panel_tags` with kind, start, prefix, suffix, direction
+  and nested policy; Style does not replace the rule. Refill or reorder
+  before preparing to recompute labels. Frozen output retains its own text.
   `TextTarget::panel_annotation(i)`, its owned `ElementRef` (or an eligible
   layer ref with one text declaration, counting hidden siblings) and
   `TextTarget::Element(ref)` address the same frozen occurrence and measured

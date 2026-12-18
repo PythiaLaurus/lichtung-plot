@@ -316,6 +316,7 @@ fn layout_role(py: Python<'_>, role: LayoutRole) -> PyResult<Py<PyAny>> {
         LayoutRole::SharedLegend => "shared_legend",
         LayoutRole::ColumnHeader => "column_header",
         LayoutRole::RowHeader => "row_header",
+        LayoutRole::PanelTag => "panel_tag",
         LayoutRole::XLabel => "x_label",
         LayoutRole::YLabel => "y_label",
         LayoutRole::RowTitle => "row_title",

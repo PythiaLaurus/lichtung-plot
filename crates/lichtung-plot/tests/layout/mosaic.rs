@@ -167,3 +167,53 @@ fn mosaic_declares_named_vacant_spans_fills_and_round_trips_normal_recipes() -> 
     );
     Ok(())
 }
+
+#[test]
+fn tags_follow_nested_reading_order_and_count_an_explicit_identifier() -> Result<()> {
+    use lichtung_plot::layout::{LayoutNode, PanelTagSequence, ReadingDirection, TagNesting};
+    fn tags(nodes: &[LayoutNode]) -> Vec<&str> {
+        let mut found = Vec::new();
+        for node in nodes {
+            if let Some(text) = node.panel_tag() {
+                found.push(text.as_str());
+            }
+            found.extend(tags(node.children()));
+        }
+        found.sort_unstable();
+        found
+    }
+    let child = Canvas::mosaic([["a", "b"]])?
+        .panel_named("b", line().panel_tag("custom")?)?
+        .panel_named("a", line())?;
+    let page = Canvas::mosaic([["wide", "wide"], ["left", "child"], ["vacant", "."]])?
+        .panel_named("left", line())?
+        .panel_named("child", child)?
+        .panel_named("wide", line())?
+        .size(1180, 980);
+    let seq = PanelTagSequence::lower_alpha()
+        .prefix("(")
+        .suffix(")")
+        .start(26)?
+        .direction(ReadingDirection::RightToLeft);
+    let flat = page.clone().auto_panel_tags(seq.clone()).render()?;
+    assert_eq!(
+        tags(flat.layout_report()?.nodes()),
+        ["(ab)", "(ac)", "(z)", "custom"]
+    );
+    let reset = page.auto_panel_tags(seq.nested(TagNesting::Restart));
+    assert_eq!(
+        tags(reset.render()?.layout_report()?.nodes()),
+        ["(aa)", "(aa)", "(z)", "custom"]
+    );
+    assert_eq!(
+        tags(
+            reset
+                .auto_panel_tags(None)
+                .render()?
+                .layout_report()?
+                .nodes()
+        ),
+        ["custom"]
+    );
+    Ok(())
+}

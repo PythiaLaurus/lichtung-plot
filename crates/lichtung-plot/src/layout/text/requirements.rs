@@ -1173,6 +1173,16 @@ fn push_deferred_plot_requirements(
             use crate::orchestrator::coordinates_extras::{
                 channel_titles, collect_channel_guide_census_texts,
             };
+            if let Some(tag) = &registered.policy.auto_tag {
+                push_annotation(
+                    requirements,
+                    &body_address,
+                    &mut body_index,
+                    tag.get_text().expect("automatic identifier"),
+                    &registered.appearance.typography.annotations.panel_text,
+                    prepared_stage.as_deref_mut(),
+                )?;
+            }
             let filter = [
                 filter_point_label_x_to_limits,
                 filter_point_label_y_to_limits,

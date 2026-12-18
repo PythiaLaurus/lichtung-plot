@@ -17,9 +17,10 @@ mod tests;
 
 #[derive(Debug, Clone)]
 pub(crate) struct PlotTextAnnotationPlan {
+    pub(crate) tag: Option<std::sync::Arc<crate::Text>>,
     pub(crate) text_plan: ResolvedTextPlan,
     pub(crate) placement: PlannedTextPlacement,
-    bounds: PixelRect,
+    pub(crate) bounds: PixelRect,
     source: TextPosition,
     reference: PlotTextAnnotationReference,
     panel: PixelRect,
@@ -362,6 +363,8 @@ pub(crate) fn measure_block(
         )
     };
     Ok(PlotTextAnnotationPlan {
+        tag: (element.role() == crate::elements::ElementRole::PanelTag)
+            .then(|| std::sync::Arc::new(text.clone())),
         text_plan,
         placement,
         bounds,

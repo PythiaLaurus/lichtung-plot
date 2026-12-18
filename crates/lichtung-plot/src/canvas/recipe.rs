@@ -11,7 +11,7 @@ use crate::{
         },
         DeclaredContent,
     },
-    layout::PanelStep,
+    layout::{PanelStep, PanelTagKind, PanelTagSequence, ReadingDirection, TagNesting},
     recipe::{
         capture::Capture,
         codec::{array_items, choice, field, invalid, table, Codec},
@@ -45,6 +45,52 @@ pub(super) fn unsupported_axis(path: &str) -> crate::Error {
 
 choice!(CanvasCategoryLabels {EveryPlot=>"every_plot",FirstColumnPerRow=>"first_column_per_row"});
 choice!(CanvasLegendPolicy {PerPlot=>"per_plot",Shared=>"shared",Hidden=>"hidden"});
+
+choice!(PanelTagKind {LowerAlpha=>"lower_alpha", UpperAlpha=>"upper_alpha", Decimal=>"decimal", LowerRoman=>"lower_roman", UpperRoman=>"upper_roman"});
+choice!(ReadingDirection {LeftToRight=>"left_to_right", RightToLeft=>"right_to_left"});
+choice!(TagNesting {Flatten=>"flatten", Restart=>"restart"});
+
+const TAG_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<PanelTagKind>("kind"),
+    grammar::custom("start", false, |ctx| {
+        grammar::with(ctx.reference::<usize>(), serde_json::json!({"minimum":1}))
+    }),
+    grammar::optional::<String>("prefix"),
+    grammar::optional::<String>("suffix"),
+    grammar::optional::<ReadingDirection>("direction"),
+    grammar::optional::<TagNesting>("nested"),
+];
+
+impl Codec for PanelTagSequence {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, TAG_FIELDS),
+            serde_json::json!({
+                "if":{"properties":{"kind":{"enum":["lower_roman","upper_roman"]}}},
+                "then":{"properties":{"start":{"type":"integer","maximum":3999}}}
+            }),
+        )
+    }
+    fn encode(&self) -> Value {
+        let mut t = InlineTable::new();
+        t.insert("kind", self.kind().encode());
+        t.insert("start", self.get_start().encode());
+        t.insert("prefix", self.get_prefix().into());
+        t.insert("suffix", self.get_suffix().into());
+        t.insert("direction", self.get_direction().encode());
+        t.insert("nested", self.get_nested().encode());
+        t.into()
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let t = grammar::record_fields(item, TAG_FIELDS)?;
+        Self::new(field(t, "kind", None)?)
+            .prefix(field(t, "prefix", Some(String::new()))?)
+            .suffix(field(t, "suffix", Some(String::new()))?)
+            .direction(field(t, "direction", Some(ReadingDirection::default()))?)
+            .nested(field(t, "nested", Some(TagNesting::default()))?)
+            .start(field(t, "start", Some(1))?)
+    }
+}
 
 const TEXT_PANEL_FIELDS: &[grammar::Field] = &[
     grammar::custom("title", false, crate::Text::recipe_content_schema),
@@ -232,6 +278,7 @@ const FIELDS: &[grammar::Field] = &[
         crate::builder::recipe::non_grid_labels_schema,
     ),
     grammar::optional::<CanvasCategoryLabels>("category_labels"),
+    grammar::optional::<PanelTagSequence>("auto_panel_tags"),
     grammar::optional::<Option<crate::text::TextAlignment>>("panel_title_alignment"),
     grammar::optional::<Option<crate::text::TextAlignment>>("panel_subtitle_alignment"),
     grammar::custom("guide_text_layouts", false, guide_layouts_schema),
@@ -563,6 +610,10 @@ fn read_configuration(
         "legend_composition",
         Some(LegendComposition::Combined),
     )?;
+    canvas.panel_tags = fields
+        .get("auto_panel_tags")
+        .map(|item| PanelTagSequence::decode(item, None).map(Arc::new))
+        .transpose()?;
     canvas.category_labels = field(
         fields,
         "category_labels",
@@ -1060,6 +1111,9 @@ impl Canvas {
         fields.insert("legend_policy", self.legend_policy.encode());
         fields.insert("legend_composition", self.legend_composition.encode());
         fields.insert("category_labels", self.category_labels.encode());
+        if let Some(rule) = self.get_auto_panel_tags() {
+            fields.insert("auto_panel_tags", rule.encode());
+        }
         if let Some(value) = self.panel_title_alignment {
             fields.insert("panel_title_alignment", value.encode());
         }

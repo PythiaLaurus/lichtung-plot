@@ -52,6 +52,7 @@ mod mosaic;
 mod placement;
 pub(crate) mod plot_rail;
 pub(crate) mod standalone_axis;
+pub(crate) mod tags;
 pub(crate) use alignment::PreparedAlignment;
 pub use alignment::{AlignmentBox, AlignmentEdges, AlignmentGroup, AlignmentOptions};
 pub(crate) use placement::{panel_host, panel_host_named, Placements};
@@ -1651,6 +1652,7 @@ pub struct Canvas {
     x_cuts: Vec<crate::layout::PositionComponent>,
     y_cuts: Vec<crate::layout::PositionComponent>,
     placements: Arc<placement::Placements>,
+    panel_tags: Option<Arc<crate::layout::PanelTagSequence>>,
     connectors: Arc<Vec<crate::composition::Placement>>,
     theme: Option<Arc<Theme>>,
     default_theme: Option<Arc<Theme>>,
@@ -2703,6 +2705,7 @@ impl Canvas {
             x_cuts: Vec::new(),
             y_cuts: Vec::new(),
             placements: Arc::new(placements),
+            panel_tags: None,
             connectors: Arc::default(),
             theme: None,
             default_theme: Theme::captured_default(),
@@ -6742,6 +6745,7 @@ impl Canvas {
             )?;
         }
         let mut plots = registry.finish()?;
+        tags::assign(&nodes, &topologies, &mut plots)?;
         axis::resolve_all_borrowed_references(
             nodes,
             &mut plots,

@@ -26,7 +26,7 @@ fn rects(rects: &[Rect]) -> Vec<Value> {
 }
 
 fn node(node: &LayoutNode) -> Value {
-    json!({
+    let mut out = json!({
         "owner": encoded(node.owner()),
         "role": encoded(&node.role()),
         "allocated": encoded(&node.allocated()),
@@ -35,7 +35,11 @@ fn node(node: &LayoutNode) -> Value {
         "clips": rects(node.clips()),
         "rect_ref": node.rect_ref().map(encoded),
         "children": node.children().iter().map(self::node).collect::<Vec<_>>(),
-    })
+    });
+    if let Some(tag) = node.panel_tag() {
+        out["panel_tag"] = json!(tag.as_str());
+    }
+    out
 }
 
 fn slot(slot: &PanelSlot) -> Value {

@@ -6,6 +6,7 @@ pub(crate) struct LinkedAxis {
 }
 
 pub(crate) struct PlotScopePolicy {
+    pub(crate) auto_tag: Option<Box<crate::Element>>,
     pub(crate) matrix_measurements: [bool; 2],
     /// A mounted measurement axis publishes clearance to its actual owner.
     pub(crate) linked_axes: [Option<Box<LinkedAxis>>; 2],
@@ -76,6 +77,7 @@ impl PlotScopePolicy {
             crate::decorations::legend::discrete::scoped::GuideUse::Local
         };
         Self {
+            auto_tag: None,
             matrix_measurements: [false; 2],
             linked_axes: [None, None],
             labels: source.get_labels().clone(),
