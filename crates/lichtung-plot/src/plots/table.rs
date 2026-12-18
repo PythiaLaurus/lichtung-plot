@@ -164,6 +164,14 @@ impl Cell {
         self
     }
 
+    /// Remove an explicit display override while retaining the value, value
+    /// source, span, style and edit identity.
+    #[must_use]
+    pub fn clear_display(mut self) -> Self {
+        self.display = None;
+        self
+    }
+
     /// Explicit display override, if any.
     pub fn get_display(&self) -> Option<&Text> {
         self.display.as_ref()

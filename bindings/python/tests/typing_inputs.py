@@ -15,12 +15,14 @@ import pandas as pd
 import polars as pl
 from typing_extensions import assert_type
 
-from lichtung_plot import Canvas, Color, Element, NumericFormat, Text, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter, table
+from lichtung_plot import Canvas, Color, Element, NumericFormat, Text, Theme, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter, table
 from lichtung_plot.coordinates import CalendarUnit, SecondaryAxis, TickGeneration, TimeTicks, UnitTransform
 from lichtung_plot.elements import DrawnElement, ElementRef, SignificanceLayout
 from lichtung_plot.formatting import TimeFormat, TimeGranularity
 from lichtung_plot.layout import Insets, Length, TrackSize
-from lichtung_plot.plots import Bar, Beeswarm, Cell, Heatmap, LinePath, Matrix, Table
+from lichtung_plot.plots import Bar, Beeswarm, Cell, CellSide, CellStyle, Heatmap, LinePath, Matrix, Table
+from lichtung_plot.style import Paint, Stroke
+from lichtung_plot.theme import TextTheme
 from lichtung_plot.data import DateValues, Duration, Timestamp, TimeValues, Wide
 from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
@@ -69,6 +71,57 @@ def table_contract() -> None:
     t.x_limits(0.0, 1.0)  # type: ignore[attr-defined]
     t.x_tick_format(None)  # type: ignore[attr-defined]
     t.facet_row("A")  # type: ignore[attr-defined]
+
+def table_style_contract() -> None:
+    stroke = Stroke(Color(240, 59, 99), width=2)
+    fill = Paint.solid(Color(23, 112, 201))
+    style = CellStyle(
+        text_style=Theme.publication().typography.composition.body,
+        alignment="center",
+        padding=Insets.symmetric(horizontal=Length.px(6), vertical=Length.px(3)),
+        fill=fill,
+        border=stroke,
+        top=False,
+        edges={CellSide.LEFT: stroke},
+    )
+    assert_type(style, CellStyle)
+    assert_type(style.text_style, TextTheme | None)
+    assert_type(style.alignment, Literal["start", "center", "end"] | None)
+    assert_type(style.padding, Insets | None)
+    assert_type(style.fill, Paint | Literal[False] | None)
+    assert_type(style.left, Stroke | Literal[False] | None)
+    assert_type(style.get_edge(CellSide.RIGHT), Stroke | Literal[False] | None)
+    assert_type(style.edge(CellSide.LEFT, None), CellStyle)
+    assert_type(style.border(False), CellStyle)
+    assert_type(style.copy_with(fill=None, top=None, left=False), CellStyle)
+    CellSide.LEFT.value == "left"
+    style.edge("side", stroke)  # type: ignore[arg-type]
+    style.copy_with(alignment="middle")  # type: ignore[arg-type]
+    cell = Cell("value", display=Text("shown"), style=style, column_span=2, padding=None)
+    assert_type(cell.style, CellStyle | None)
+    assert_type(cell.copy_with(value=False), Cell)
+    assert_type(
+        cell.copy_with(
+            value=None,
+            display=None,
+            style=None,
+            row_span=None,
+            column_span=2,
+            padding=Insets(left=Length.px(3)),
+        ),
+        Cell,
+    )
+    cell.copy_with(style=False)  # type: ignore[arg-type]
+    t = Table.empty(2, 2)
+    assert_type(t.table_style(style), Table)
+    assert_type(t.get_table_style(), CellStyle | None)
+    assert_type(t.row_style(0, style), Table)
+    assert_type(t.get_row_style(0), CellStyle | None)
+    assert_type(t.column_style(1, style), Table)
+    assert_type(t.get_column_style(1), CellStyle | None)
+    t.row_style(0, None)  # type: ignore[arg-type]
+    t.column_style(1, "style")  # type: ignore[arg-type]
+    t.table_style(style).cell(0, 0).copy_with(display=None)
 
 def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[float, str]]) -> None:
     plot = scatter(x=times, y=[1., 2.])

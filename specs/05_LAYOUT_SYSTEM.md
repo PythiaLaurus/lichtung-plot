@@ -5837,14 +5837,20 @@ Headers use `composition_header`, body cells use `body`. Text starts at the
 physical start edge and numeric body values at the end edge unless explicitly
 aligned. The default padding is the Theme's cell value padding in the local
 font metric; `Cell::padding` supplies four independent em or px lengths.
-An explicit display overrides presentation only. Missing cells are blank
-by default, NaN remains visible, and integer text retains all digits.
+An explicit display overrides presentation only; `Cell::clear_display`
+removes that override while retaining the value, value source, span, style
+and edit identity, and Python `Cell.copy_with(display=None)` uses it.
+Missing cells are blank by default, NaN remains visible, and integer text
+retains all digits.
 
 `plots::CellStyle` is the partial declaration at each scope. `Cell::style`,
 `row_style`, `column_style` and `table_style` replace the corresponding
-declaration. Resolve each property independently in that order before font
-discovery; unset typography and padding use the theme roles above. Explicit
-typography and alignment in the displayed `Text` take precedence. An em is
+declaration; an explicit empty `CellStyle()` remains an explicit declaration,
+while `Cell::clear_style` removes the local declaration and Python
+`Cell.copy_with(style=None)` uses it. Resolve each property independently in
+that order before font discovery; unset typography and padding use the theme
+roles above. Explicit typography and alignment in the displayed `Text` take
+precedence. An em is
 relative to the selected text size. A spanning cell uses its anchor. Row
 styles include the row header, column styles include the column header and
 any numeric explanation. These rules never populate holes. `apply_cell_edits`

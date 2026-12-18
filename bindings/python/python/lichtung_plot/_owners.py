@@ -3502,6 +3502,30 @@ class Table(Plot):
     def get_row_track(self, row: SupportsIndex) -> TrackSize | None:
         return self._owner.get_row_track(row)
 
+    def table_style(self, style: _native.CellStyle) -> Table:
+        """Replace the table-wide cell style inherited by every table cell."""
+        self._owner.table_style(style)
+        return self
+
+    def get_table_style(self) -> _native.CellStyle | None:
+        return self._owner.get_table_style()
+
+    def row_style(self, row: SupportsIndex, style: _native.CellStyle) -> Table:
+        """Replace a body row's style, also inherited by its row header."""
+        self._owner.row_style(row, style)
+        return self
+
+    def get_row_style(self, row: SupportsIndex) -> _native.CellStyle | None:
+        return self._owner.get_row_style(row)
+
+    def column_style(self, column: SupportsIndex, style: _native.CellStyle) -> Table:
+        """Replace a body column's style, also inherited by its column header."""
+        self._owner.column_style(column, style)
+        return self
+
+    def get_column_style(self, column: SupportsIndex) -> _native.CellStyle | None:
+        return self._owner.get_column_style(column)
+
     def table_value_format(self, column_key: RawKey, format: NumericFormat | None) -> Table:
         """Set or clear the numeric presentation policy of one original column."""
         return self.numeric_format(format, target="table_value", owner=column_key)

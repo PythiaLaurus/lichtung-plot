@@ -4,6 +4,7 @@ from enum import Enum as _Enum
 
 from ._native import (
     Cell,
+    CellStyle,
     HeatmapNullRowAnnotation,
     WaterfallLabels,
     RaincloudGeometry,
@@ -48,6 +49,15 @@ from ._owners import (
     Waterfall,
 )
 
+class CellSide(_Enum):
+    """Physical edge of a table cell."""
+
+    TOP = "top"
+    RIGHT = "right"
+    BOTTOM = "bottom"
+    LEFT = "left"
+
+
 class PlotKind(_Enum):
     SCATTER = "scatter"
     HISTOGRAM = "histogram"
@@ -80,6 +90,8 @@ class PlotKind(_Enum):
 
 __all__ = [
     "Cell",
+    "CellSide",
+    "CellStyle",
     "HeatmapNullRowAnnotation",
     "WaterfallLabels",
     "PlotKind",

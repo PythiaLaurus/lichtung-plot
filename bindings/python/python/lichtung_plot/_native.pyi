@@ -48,7 +48,7 @@ from .formatting import NumericTarget, TimeGranularity
 from .text import (
     FontDiscovery, FontStyle, FontSupport, MathBreaks, MathDirection, MathStyle, TextRunKind, TextSyntax,
 )
-from .plots import PlotKind
+from .plots import CellSide, PlotKind
 from .scales import Alpha, ScaleChannel
 from .stats import StatField, ScientificResult, Kernel, FitResponse
 from .style import BlendValue
@@ -440,6 +440,7 @@ __all__: list[str] = [
 _Path = str | bytes | PathLike[str] | PathLike[bytes]
 _Text = str | Text
 _Alignment = Literal["start", "center", "end"]
+_CellSide = CellSide | Literal["top", "right", "bottom", "left"]
 _Weight = Literal["normal", "semibold", "bold"]
 _Direction = Literal["auto", "left_to_right", "right_to_left"]
 _FitPriority = Literal["content_first", "preferred_size_first"]
@@ -5987,12 +5988,67 @@ class NumericExplanation:
     ) -> NumericExplanation: ...
 
 @final
+class CellStyle:
+    def __new__(
+        cls,
+        *,
+        text_style: TextTheme | None = None,
+        alignment: _Alignment | None = None,
+        padding: Insets | _LengthInput | None = None,
+        fill: _PaintInput | Literal[False] | None = None,
+        border: Stroke | Literal[False] | None = None,
+        top: Stroke | Literal[False] | None = None,
+        right: Stroke | Literal[False] | None = None,
+        bottom: Stroke | Literal[False] | None = None,
+        left: Stroke | Literal[False] | None = None,
+        edges: Mapping[_CellSide, Stroke | Literal[False] | None]
+            | Sequence[Stroke | Literal[False] | None] | None = None,
+    ) -> CellStyle: ...
+    @property
+    def text_style(self) -> TextTheme | None: ...
+    @property
+    def alignment(self) -> _Alignment | None: ...
+    @property
+    def padding(self) -> Insets | None: ...
+    @property
+    def fill(self) -> Paint | Literal[False] | None: ...
+    @property
+    def top(self) -> Stroke | Literal[False] | None: ...
+    @property
+    def right(self) -> Stroke | Literal[False] | None: ...
+    @property
+    def bottom(self) -> Stroke | Literal[False] | None: ...
+    @property
+    def left(self) -> Stroke | Literal[False] | None: ...
+    def get_edge(self, side: _CellSide) -> Stroke | Literal[False] | None: ...
+    def border(self, stroke: Stroke | Literal[False] | None) -> CellStyle: ...
+    def edge(
+        self, side: _CellSide, stroke: Stroke | Literal[False] | None
+    ) -> CellStyle: ...
+    def copy_with(
+        self,
+        *,
+        text_style: TextTheme | None = ...,
+        alignment: _Alignment | None = ...,
+        padding: Insets | _LengthInput | None = ...,
+        fill: _PaintInput | Literal[False] | None = ...,
+        border: Stroke | Literal[False] | None = ...,
+        top: Stroke | Literal[False] | None = ...,
+        right: Stroke | Literal[False] | None = ...,
+        bottom: Stroke | Literal[False] | None = ...,
+        left: Stroke | Literal[False] | None = ...,
+        edges: Mapping[_CellSide, Stroke | Literal[False] | None]
+            | Sequence[Stroke | Literal[False] | None] | None = ...,
+    ) -> CellStyle: ...
+
+@final
 class Cell:
     def __new__(
         cls,
         value: bool | int | float | str | None,
         *,
         display: _Text | None = None,
+        style: CellStyle | None = None,
         row_span: SupportsIndex = 1,
         column_span: SupportsIndex = 1,
         padding: Insets | _LengthInput | None = None,
@@ -6012,11 +6068,23 @@ class Cell:
     @property
     def padding(self) -> Insets | None: ...
     @property
+    def style(self) -> CellStyle | None: ...
+    @property
     def source(self) -> DataSourceInfo: ...
     def get_span(self) -> tuple[int, int]: ...
     def with_value(self, value: bool | int | float | str | None) -> Cell: ...
     def with_display(self, text: _Text) -> Cell: ...
     def span(self, row_span: SupportsIndex, column_span: SupportsIndex) -> Cell: ...
+    def copy_with(
+        self,
+        *,
+        value: bool | int | float | str | None = ...,
+        display: _Text | None = ...,
+        style: CellStyle | None = ...,
+        row_span: SupportsIndex | None = ...,
+        column_span: SupportsIndex | None = ...,
+        padding: Insets | _LengthInput | None = ...,
+    ) -> Cell: ...
 
 @final
 class NumericFormat:
@@ -7697,6 +7765,12 @@ class _PlotOwner:
     def get_column_track(self, column: SupportsIndex) -> TrackSize | None: ...
     def row_track(self, row: SupportsIndex, size: TrackSize) -> None: ...
     def get_row_track(self, row: SupportsIndex) -> TrackSize | None: ...
+    def table_style(self, style: CellStyle) -> None: ...
+    def get_table_style(self) -> CellStyle | None: ...
+    def row_style(self, row: SupportsIndex, style: CellStyle) -> None: ...
+    def get_row_style(self, row: SupportsIndex) -> CellStyle | None: ...
+    def column_style(self, column: SupportsIndex, style: CellStyle) -> None: ...
+    def get_column_style(self, column: SupportsIndex) -> CellStyle | None: ...
     def set_drawing_axes(self, axes: Sequence[Literal["x", "y"] | AxisRef]) -> None: ...
     def get_drawing_axes(self) -> list[AxisRef]: ...
     def as_drawing(self) -> _PlotOwner: ...

@@ -134,6 +134,14 @@ impl Cell {
         self
     }
 
+    /// Remove the cell's local style declaration while retaining the value,
+    /// value source, display, span and edit identity.
+    #[must_use]
+    pub fn clear_style(mut self) -> Self {
+        self.style = None;
+        self
+    }
+
     /// Local declaration, before inheritance from the receiving table.
     pub fn get_style(&self) -> Option<&CellStyle> {
         self.style.as_deref()
