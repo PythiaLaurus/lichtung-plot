@@ -4277,8 +4277,13 @@ invalid owners, and frozen paint boundaries). In `36a` recipes,
 (`slot = [row, column]` stays root; omitting `owner` defaults to root,
 `PanelPath` segments decode and validate `{ free_panel = id }` for canonical
 `PanelStep::Free` paths alongside grid/named segments, and round-trips preserve
-non-root owners); Canvas recipes still reject free panels and non-root
-floating slot owners without falling back to the root grid. Nested grid and split Canvases (including under free-panel ancestors)
+non-root owners). A floating placement in an editable Canvas can borrow
+a nested reservation. Admission descends through the corresponding child
+declarations. If an owner comes from a native binding, the rebound Canvas
+must supply the actual reservation. Missing owners never fall back to the
+root grid.
+
+Nested grid and split Canvases (including under free-panel ancestors)
 also own local `column_header`, `row_header`, and `row_title` declarations
 inside their assigned content box without hoisting them to the root or
 occupying outer tracks: they share root registration, font census, intrinsic

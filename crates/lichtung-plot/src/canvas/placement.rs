@@ -2022,12 +2022,15 @@ impl Placements {
     pub(super) fn insert_free_placement(
         &mut self,
         name: Option<String>,
+        restored_id: Option<usize>,
         placement: crate::composition::Placement,
     ) -> crate::Result<PanelPath> {
-        if let Some(name) = name.as_deref() {
-            self.validate_new_free_name(name)?;
+        let decl_id = restored_id.unwrap_or(self.next_free_id);
+        if restored_id.is_some() && self.free_order_by_id(decl_id).is_some() {
+            return Err(Error::Data(
+                format!("duplicate free_panel {decl_id}").into(),
+            ));
         }
-        let decl_id = self.next_free_id;
         if u32::try_from(decl_id).is_err() {
             return Err(Error::Data("Canvas free-panel identity overflowed".into()));
         }
@@ -2039,7 +2042,7 @@ impl Placements {
         self.push_free_item(
             name,
             decl_id,
-            next_id,
+            next_id.max(self.next_free_id),
             identity,
             FreeItem::Placement(Box::new(placement.install_local()?)),
         )?;

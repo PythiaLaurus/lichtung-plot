@@ -308,7 +308,7 @@ fn nested_slot_owner_and_free_panel_recipe_round_trip() -> lichtung_plot::Result
     let one = Bindings::new().bind("placement_0_asset", &badge)?;
     let restored_free = free_item.get_recipe()?.placements_with(&one)?.remove(0);
 
-    // slot=[0,1], named owner, and free_panel owner all round-trip; Canvas rejects non-root owner.
+    // The frozen base exposes the root, named and free-panel reservations.
     let plan = dir.path().join("slots.toml");
     std::fs::write(
         &plan,
@@ -326,6 +326,23 @@ fn nested_slot_owner_and_free_panel_recipe_round_trip() -> lichtung_plot::Result
         restored_free,
     ])?;
     assert_eq!(got.encode(Format::svg())?, direct.encode(Format::svg())?);
+
+    // In an editable Canvas the nested slot belongs to a child blueprint.
+    // The same cell in the parent is an ordinary hole.
+    let nested = Canvas::grid(1, 2)?
+        .size(800, 440)
+        .subgrid(0, 0, &sub)?
+        .name_panel(0, 0, "results")?
+        .panel_placement(
+            Placement::in_slot(lichtung_plot::Text::new("child"), 0, 1)?.slot_owner("results")?,
+        )?;
+    let RecipeFigure::Canvas(copy) = nested.get_recipe()?.build()? else {
+        panic!("expected Canvas")
+    };
+    assert_eq!(
+        nested.render()?.encode(Format::svg())?,
+        copy.render()?.encode(Format::svg())?
+    );
 
     let bad = dir.path().join("bad.toml");
     std::fs::write(
@@ -416,5 +433,40 @@ connector={start=[10,20],end={project=[1,2],panel="B"}}
             "{error}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn free_canvas_replays_named_placements_in_paint_order_with_sparse_addresses(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        layout::{PanelOrder, PanelPlacement},
+        Text,
+    };
+    let note =
+        |name: &str, x: f64| PanelPlacement::named(name, Placement::at(Text::new(name), (x, 40.))?);
+    let mut source = Canvas::free()
+        .size(500, 350)
+        .panel_placement(note("kept", 20.)?)?
+        .panel_placement(note("gone", 50.)?)?
+        .panel_placement(note("front", 80.)?)?
+        .remove_free_panels(["gone"])?
+        .move_free_panels(["front"], PanelOrder::Below)?;
+    let RecipeFigure::Canvas(mut copy) = source.get_recipe()?.build()? else {
+        panic!("expected Canvas")
+    };
+    assert_eq!(copy.free_panels(), source.free_panels());
+    assert_eq!(
+        copy.free_panel_path("front"),
+        source.free_panel_path("front")
+    );
+    assert_eq!(
+        copy.render()?.encode(Format::svg())?,
+        source.render()?.encode(Format::svg())?
+    );
+    assert_eq!(
+        copy.place_panel_placement(note("new", 140.)?)?,
+        source.place_panel_placement(note("new", 140.)?)?
+    );
     Ok(())
 }

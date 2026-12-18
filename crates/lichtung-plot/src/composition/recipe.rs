@@ -211,22 +211,39 @@ const CONNECTOR_PLACEMENT: &[grammar::Field] = &[
 ];
 
 pub(crate) fn placement_schema(ctx: &mut Schema) -> serde_json::Value {
-    ctx.named("Placement",|ctx|{
-        let mut properties=content_properties(ctx);
-        properties.extend(fixed_properties(ctx,false));
-        let positions=grammar::record(ctx,PLACEMENT_FIELDS);
-        let positions=positions["properties"].as_object().expect("placement fields");
-        properties.extend(PLACEMENT_FIELDS.iter().map(|field|(field.name,positions[field.name].clone())));
-        let shape=content_rules(grammar::object(properties,&[]));
-        let shape=grammar::with(shape,grammar::exclusive(&["at","box","slot"]));
-        let ordinary = grammar::with(shape,serde_json::json!({"allOf":[
+    ctx.named("Placement", |ctx| {
+        grammar::one_of([
+            ordinary_schema(ctx, &[]),
+            grammar::record(ctx, CONNECTOR_PLACEMENT),
+        ])
+    })
+}
+
+/// The receiving owner supplies any local address fields. They never become
+/// options of the standalone Placement.
+pub(crate) fn ordinary_schema(ctx: &mut Schema, mount: &[grammar::Field]) -> serde_json::Value {
+    let mut properties = content_properties(ctx);
+    properties.extend(fixed_properties(ctx, false));
+    let spec = [PLACEMENT_FIELDS, mount].concat();
+    let positions = grammar::record(ctx, &spec);
+    let positions = positions["properties"]
+        .as_object()
+        .expect("placement fields");
+    properties.extend(
+        spec.iter()
+            .map(|field| (field.name, positions[field.name].clone())),
+    );
+    let shape = content_rules(grammar::object(properties, &[]));
+    let shape = grammar::with(shape, grammar::exclusive(&["at", "box", "slot"]));
+    grammar::with(
+        shape,
+        serde_json::json!({"allOf":[
             {"if":{"anyOf":[{"required":["projection_from"]},{"required":["x_axis"]},{"required":["y_axis"]}]},"then":{"anyOf":[{"required":["native"]},{"required":["use"]}]}},
             {"if":{"required":["at"]},"then":{"properties":{"fit":{"const":false},"position":{"const":false}}}},
             {"if":{"anyOf":[{"required":["box"]},{"required":["slot"]}]},"then":{"properties":{"anchor":{"const":false},"width":{"const":false},"height":{"const":false}}}},
             {"if":{"required":["image_rendering"],"properties":{"image_rendering":{"not":{"const":false}}}},"then":{"anyOf":[{"required":["asset"]},{"required":["use"]}]}}
-        ]}));
-        grammar::one_of([ordinary, grammar::record(ctx, CONNECTOR_PLACEMENT)])
-    })
+        ]}),
+    )
 }
 
 choice!(ObjectFit {Contain=>"contain",Cover=>"cover",Fill=>"fill",None=>"none",ScaleDown=>"scale-down"});
@@ -851,7 +868,9 @@ pub(crate) struct SinglePlacement {
 }
 
 impl SupplyPlacement {
-    pub(crate) fn slot_target(&self) -> Result<(&crate::layout::PanelPath, usize, usize)> {
+    pub(crate) fn editable_slot_target(
+        &self,
+    ) -> Result<Option<(&crate::layout::PanelPath, usize, usize)>> {
         let Self::Single(item) = self else {
             return Err(invalid("layout connectors belong in canvas.connectors"));
         };
@@ -860,11 +879,10 @@ impl SupplyPlacement {
                 "editable Canvas placements cannot use a frozen paint boundary",
             ));
         }
-        match &item.target {
+        Ok(match &item.target {
             Target::Box(target) => target.reservation_slot(),
             Target::Connector | Target::At(_) => None,
-        }
-        .ok_or_else(|| invalid("editable Canvas placements must borrow an actual reservation"))
+        })
     }
 
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<Placement> {
@@ -923,7 +941,33 @@ pub(crate) fn read_placement(
             field(fields, "boundary", Some(None))?,
         ));
     }
+    read_ordinary(item, path, fallback, requirements, &[])
+}
+
+pub(crate) fn read_slot(slot: &Item) -> Result<BoxTarget> {
+    let reference = if slot.is_array() {
+        let [row, column]: [usize; 2] = Vec::<usize>::decode(slot, None)?
+            .try_into()
+            .map_err(|_| invalid("slot requires a row and column"))?;
+        crate::layout::RectRef::slot(row, column)
+    } else {
+        crate::layout::RectRef::decode(slot, None)?
+    };
+    if reference.reservation_slot().is_none() {
+        return Err(invalid("slot placement requires a reserved-grid RectRef"));
+    }
+    Ok(reference.into())
+}
+
+pub(crate) fn read_ordinary(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Inputs,
+    mount: &[grammar::Field],
+) -> Result<SupplyPlacement> {
     let mut allowed = grammar::names(PLACEMENT_FIELDS);
+    allowed.extend(grammar::names(mount));
     allowed.extend(CONTENT_FIELDS);
     allowed.extend(FIXED_FIELDS);
     let fields = table(item, &allowed)?;
@@ -935,20 +979,7 @@ pub(crate) fn read_placement(
     let target = match (fields.get("at"), fields.get("box"), fields.get("slot")) {
         (Some(at), None, None) => Target::At(PlacePoint::decode(at, None)?),
         (None, Some(target), None) => Target::Box(BoxTarget::decode(target, None)?),
-        (None, None, Some(slot)) => {
-            let reference = if slot.is_array() {
-                let [row, column]: [usize; 2] = Vec::<usize>::decode(slot, None)?
-                    .try_into()
-                    .map_err(|_| invalid("slot requires a row and column"))?;
-                crate::layout::RectRef::slot(row, column)
-            } else {
-                crate::layout::RectRef::decode(slot, None)?
-            };
-            if reference.reservation_slot().is_none() {
-                return Err(invalid("slot placement requires a reserved-grid RectRef"));
-            }
-            Target::Box(reference.into())
-        }
+        (None, None, Some(slot)) => Target::Box(read_slot(slot)?),
         _ => {
             return Err(invalid(format!(
                 "{path}: placement requires exactly one point, box or slot"

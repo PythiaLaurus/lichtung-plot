@@ -2460,7 +2460,8 @@ each use, including a mounted drawing or a themed facet.
 
 Complete Canvas declarations retain actual named anchors, footprints, independent
 theme slots, prose, guide policies, automatic panel-tag rules, independent
-axis-collection policies, range groups and ordered reservation placements. Plot declarations, text panels, local image paths and typed asset,
+axis-collection policies, range groups and ordered floating placements.
+Plot declarations, text panels, local image paths and typed asset,
 native-configuration or frozen-output requirements remain distinct. A supplied
 native configuration must be portable; it cannot introduce application callbacks
 through a content binding. Bindings shared by explicit declarations remain
@@ -2471,6 +2472,29 @@ and resolve inheritance through the actual mount. The shared input registry
 covers the whole tree; a nested owner contributes its own path to an
 independent binding name. For `native` supplying a whole grid, keep the
 original binding and resolve descendant range paths on its rebound grid.
+
+A grid declares both `rows` and `columns`. Use `free = true` for a
+gridless Canvas; omit grid dimensions, cuts, tracks and headers. Both
+kinds accept ordinary editable placements in `canvas.panels`. Each has
+exactly one of `at`, `box` or `slot` and a single content source. The
+target is resolved against this Canvas during layout. Frozen paint
+boundaries and dual-target connectors cannot be mounted as panels.
+
+The optional `name` is unique across the level. `free_panel` is the
+unsigned 32-bit declaration ID used by panel paths. It defaults to the
+zero-based order among free items. Full writes the actual IDs in paint
+order, including after moves and removals. IDs must be unique; the next
+new item follows the greatest restored ID. A reservation may belong to a
+nested Canvas selected by `owner`. Covered cells, ordinary holes and
+vacant template slots cannot supply a reservation.
+
+Layout drops floating items and retains the receiving Canvas declarations
+and reservations. Style stores ordered floating appearances under
+`canvas.placements`. It matches their content roles in paint order and
+leaves receiver targets, names and declaration IDs in place. Selecting a
+floating Plot or Canvas from Full by name or free path uses the mount's
+effective theme. An exact slot borrower inherits from the owner of the
+reservation; an inset box uses the Canvas declaring the placement.
 
 Full `canvas.connectors` is an ordered array of the dual-target declarations
 in `05` (Placement and final composition). These are editable components of

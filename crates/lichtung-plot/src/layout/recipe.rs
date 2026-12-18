@@ -923,13 +923,6 @@ const INSET_BOX: &[grammar::Field] = &[
     grammar::custom("inset", false, crate::recipe::theme::absolute_insets_schema),
 ];
 
-pub(crate) fn slot_box_schema(ctx: &mut Schema) -> serde_json::Value {
-    let mut inset = grammar::record(ctx, INSET_BOX);
-    let slot = slot_reference_schema(ctx);
-    grammar::declare_property(&mut inset, "box", slot.clone());
-    grammar::one_of([slot, inset])
-}
-
 impl Encode for BoxTarget {
     fn encode(&self) -> Value {
         let value = match &self.target {

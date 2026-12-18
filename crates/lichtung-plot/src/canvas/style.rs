@@ -426,7 +426,7 @@ const FIELDS: &[grammar::Field] = &[
     grammar::custom("panels", false, |ctx| {
         grammar::array(panel_style_schema(ctx))
     }),
-    grammar::custom("slot_placements", false, |ctx| {
+    grammar::custom("placements", false, |ctx| {
         grammar::array(crate::composition::style::schema(ctx))
     }),
 ];
@@ -466,11 +466,11 @@ impl CanvasStyle {
             }
         }
         let mut placements = Vec::new();
-        if let Some(item) = fields.get("slot_placements") {
+        if let Some(item) = fields.get("placements") {
             for (index, item) in array_items(item)?.enumerate() {
                 placements.push(PlacementStyle::read(
                     item,
-                    &format!("{path}.slot_placements[{index}]"),
+                    &format!("{path}.placements[{index}]"),
                 )?);
             }
         }
@@ -500,31 +500,15 @@ impl CanvasStyle {
         floating: Vec<PlacementStyle>,
         canvas: &mut Canvas,
     ) -> Result<()> {
-        if !canvas.placements.is_grid() || canvas.placements.has_layout_free_panels() {
+        if canvas.placements.has_layout_free_panels() {
             return Err(invalid(
-                "Canvas styles do not support Canvas::free() or free LayoutRect panels",
+                "Canvas styles do not support free LayoutRect panels",
             ));
         }
         if canvas.placements.free_count() != floating.len() {
             return Err(invalid(
-                "Canvas style requires the corresponding ordered reservation placements",
+                "Canvas style requires the corresponding ordered floating placements",
             ));
-        }
-        for (_, owner, placement) in canvas.placements.free_placements() {
-            if owner.name.is_some() {
-                return Err(invalid(
-                    "Canvas styles do not support named free placement panels",
-                ));
-            }
-            if placement
-                .editable_slot_target()
-                .map_err(|error| invalid(format!("Canvas style placement: {error}")))?
-                .is_none()
-            {
-                return Err(invalid(
-                    "Canvas styles only support reserved-slot placements",
-                ));
-            }
         }
         let placements = Arc::make_mut(&mut canvas.placements);
         if placements
@@ -558,12 +542,12 @@ impl CanvasStyle {
         {
             let Some(placement) = owner.placement_mut() else {
                 return Err(invalid(
-                    "Canvas style requires reserved-slot placement free items",
+                    "Canvas style requires floating placement free items",
                 ));
             };
             style
                 .apply(placement)
-                .map_err(|error| error.with_prefix(&format!("slot_placements[{index}]")))?;
+                .map_err(|error| error.with_prefix(&format!("placements[{index}]")))?;
         }
         Ok(())
     }
@@ -572,33 +556,17 @@ impl CanvasStyle {
 impl Canvas {
     #[expect(
         clippy::too_many_lines,
-        reason = "style capture retains grid panels, headers, prose, guides and reserved-slot placement requests in one ordered declaration"
+        reason = "style capture retains grid panels, headers, prose, guides and floating placement requests in one ordered declaration"
     )]
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
         super::recipe::check_descent()?;
         if self.placements.facets.is_some() {
             return Err(invalid("Faceted style recipes are unsupported"));
         }
-        if !self.placements.is_grid() || self.placements.has_layout_free_panels() {
+        if self.placements.has_layout_free_panels() {
             return Err(invalid(
-                "Canvas style recipes do not support Canvas::free() or free LayoutRect panels",
+                "Canvas style recipes do not support free LayoutRect panels",
             ));
-        }
-        for (_, owner, placement) in self.placements.free_placements() {
-            if owner.name.is_some() {
-                return Err(invalid(
-                    "Canvas style recipes do not support named free placement panels",
-                ));
-            }
-            if placement
-                .editable_slot_target()
-                .map_err(|error| invalid(format!("Canvas style placement: {error}")))?
-                .is_none()
-            {
-                return Err(invalid(
-                    "Canvas style recipes only support reserved-slot placements",
-                ));
-            }
         }
         let mut fields = InlineTable::new();
         fields.insert("scope", "style".into());
@@ -689,10 +657,10 @@ impl Canvas {
                 .enumerate()
                 .map(|(index, (_, _, placement))| {
                     PlacementStyle::capture(placement)
-                        .map_err(|e| e.with_prefix(&format!("slot_placements[{index}]")))
+                        .map_err(|e| e.with_prefix(&format!("placements[{index}]")))
                 })
                 .collect::<Result<toml_edit::Array>>()?;
-            fields.insert("slot_placements", placements.into());
+            fields.insert("placements", placements.into());
         }
         Ok(fields.into())
     }
@@ -863,7 +831,7 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
     }
     style.insert("panels", panels.into());
     if !placements.is_empty() {
-        style.insert("slot_placements", placements.into());
+        style.insert("placements", placements.into());
     }
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! Native grid declarations, independent of a measured or frozen layout.
+//! Native Canvas declarations, independent of a measured or frozen layout.
 
 use toml_edit::{InlineTable, Item, Value};
 
@@ -172,10 +172,51 @@ pub(crate) struct Blueprint {
     canvas: Canvas,
     connectors: Vec<connector::Connector>,
     panels: Panels,
-    floating: Vec<crate::composition::recipe::SupplyPlacement>,
+    floating: Vec<Floating>,
     scale_groups: Vec<crate::scales::ScaleGroup>,
     tree_ranges: Vec<TreeRange>,
     zoom_regions: Vec<ZoomRegion>,
+}
+
+struct Floating {
+    name: Option<String>,
+    id: usize,
+    source: crate::composition::recipe::SupplyPlacement,
+    path: String,
+}
+
+const FREE_ADDRESS: &[grammar::Field] = &[
+    grammar::optional::<String>("name"),
+    grammar::optional::<u32>("free_panel"),
+];
+
+impl Floating {
+    fn read(
+        item: &Item,
+        path: &str,
+        ordinal: usize,
+        fallback: Option<&str>,
+        inputs: &mut Inputs,
+    ) -> Result<Self> {
+        let source =
+            crate::composition::recipe::read_ordinary(item, path, fallback, inputs, FREE_ADDRESS)?;
+        let fields = item.as_table_like().expect("validated placement");
+        let name = fields
+            .get("name")
+            .map(|v| String::decode(v, None))
+            .transpose()?;
+        let id = fields
+            .get("free_panel")
+            .map(|v| u32::decode(v, None))
+            .transpose()?
+            .map_or(ordinal, |id| id as usize);
+        Ok(Self {
+            name,
+            id,
+            source,
+            path: path.to_owned(),
+        })
+    }
 }
 
 struct TreeRange {
@@ -198,6 +239,91 @@ impl Panels {
         crate::layout::fit::reserve_growth(&mut self.ordered, 1, "Canvas recipe panels")?;
         self.by_anchor.insert(index, self.ordered.len());
         self.ordered.push(panel);
+        Ok(())
+    }
+
+    // Occupied grid panels are still placeholders during admission. Descend
+    // through the actual child blueprints, then use native reservation rules.
+    fn check_reservation<'a>(
+        &'a self,
+        mut canvas: &'a Canvas,
+        owner: &PanelPath,
+        row: usize,
+        column: usize,
+    ) -> Result<()> {
+        let mut panels = self;
+        for step in owner.steps() {
+            crate::operation::check()?;
+            let index = canvas.placements.resolve_step(step)?;
+            match panels
+                .by_anchor
+                .get(&index)
+                .map(|&i| &panels.ordered[i].source)
+            {
+                Some(SupplyContent::Canvas(child)) => {
+                    canvas = &child.canvas;
+                    panels = &child.panels;
+                }
+                // The rebound native Canvas is checked by mount_placement.
+                Some(source @ SupplyContent::Bound(_)) if source.permits_native_layout() => {
+                    return Ok(())
+                }
+                _ => {
+                    return Err(invalid(format!(
+                        "slot owner {owner:?} is not a nested Canvas"
+                    )))
+                }
+            }
+        }
+        canvas.resolve_reserved_slot(&PanelPath::root(), row, column)?;
+        Ok(())
+    }
+
+    fn validate_floating(&self, canvas: &Canvas, floating: &[Floating]) -> Result<()> {
+        let mut ids = std::collections::HashSet::new();
+        let mut names = std::collections::HashSet::new();
+        ids.try_reserve(floating.len())
+            .map_err(|e| invalid(format!("Canvas recipe placement IDs: {e}")))?;
+        // Scan the grid once even if many named placements precede its panels.
+        if floating.iter().any(|f| f.name.is_some()) {
+            for index in 0..canvas.placements.grid_len() {
+                crate::operation::check()?;
+                if let Some(name) = canvas.placements.owner_name(index) {
+                    names
+                        .try_reserve(1)
+                        .map_err(|e| invalid(format!("Canvas recipe panel names: {e}")))?;
+                    names.insert(name);
+                }
+            }
+        }
+        for f in floating {
+            crate::operation::check()?;
+            if !ids.insert(f.id) {
+                return Err(invalid(format!(
+                    "{}: duplicate free_panel {}",
+                    f.path, f.id
+                )));
+            }
+            if let Some(name) = &f.name {
+                names
+                    .try_reserve(1)
+                    .map_err(|e| invalid(format!("Canvas recipe panel names: {e}")))?;
+                if name.is_empty() || !names.insert(name.as_str()) {
+                    return Err(invalid(format!(
+                        "{}: empty or duplicate free panel name {name:?}",
+                        f.path
+                    )));
+                }
+            }
+            if let Some((owner, row, column)) = f
+                .source
+                .editable_slot_target()
+                .map_err(|e| e.with_prefix(&f.path))?
+            {
+                self.check_reservation(canvas, owner, row, column)
+                    .map_err(|e| e.with_prefix(&f.path))?;
+            }
+        }
         Ok(())
     }
 
@@ -369,8 +495,9 @@ fn read_zoom_regions(item: &Item, canvas: &Canvas, panels: &Panels) -> Result<Ve
 
 const FIELDS: &[grammar::Field] = &[
     grammar::custom("scope", false, |_| grammar::choices(&["full", "layout"])),
-    grammar::mandatory::<usize>("rows"),
-    grammar::mandatory::<usize>("columns"),
+    grammar::custom("free", false, |_| grammar::literal(true)),
+    grammar::optional::<usize>("rows"),
+    grammar::optional::<usize>("columns"),
     grammar::optional::<crate::layout::RootRequest>("size"),
     grammar::optional::<Vec<crate::layout::PositionComponent>>("x_cuts"),
     grammar::optional::<Vec<crate::layout::PositionComponent>>("y_cuts"),
@@ -489,7 +616,7 @@ const LAYOUT_REMOVED: &[&str] = &[
 
 fn panel_schema(ctx: &mut Schema, layout: bool) -> serde_json::Value {
     use crate::composition::recipe::{
-        content_names, content_properties, fixed_properties, placement_schema, FIXED_FIELDS,
+        content_names, content_properties, fixed_properties, ordinary_schema, FIXED_FIELDS,
     };
     let mut geometry = grammar::record(ctx, PANEL_FIELDS);
     let reserved =
@@ -534,13 +661,28 @@ fn panel_schema(ctx: &mut Schema, layout: bool) -> serde_json::Value {
             serde_json::json!({"allOf":[empty,vacant]}),
         ]),
     );
-    let floating = serde_json::json!({"allOf":[placement_schema(ctx),{
-        "oneOf":[{"required":["slot"]},{"required":["box"],"properties":{"box":crate::layout::recipe::slot_box_schema(ctx)}}],
-        "not":{"required":["at"]},
-        "properties":{"boundary":{"const":false}}
-    }]});
+    let floating = ctx.named("CanvasPlacement", |ctx| {
+        grammar::with(
+            ordinary_schema(ctx, FREE_ADDRESS),
+            serde_json::json!({
+                "properties":{"boundary":{"const":false}}
+            }),
+        )
+    });
     grammar::one_of([solid, floating])
 }
+
+const GRID_ONLY: &[&str] = &[
+    "rows",
+    "columns",
+    "x_cuts",
+    "y_cuts",
+    "row_tracks",
+    "column_tracks",
+    "row_headers",
+    "column_headers",
+    "row_titles",
+];
 
 pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("Canvas", |ctx| {
@@ -561,6 +703,11 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
                 "panels",
                 grammar::array(panel_schema(ctx, layout)),
             );
+            let shape=grammar::with(shape,serde_json::json!({
+                "if":{"required":["free"]},
+                "then":{"allOf":[grammar::forbidden(GRID_ONLY),{"properties":{"panels":{"items":grammar::forbidden(&["row","column"])}}}]},
+                "else":{"required":["rows","columns"]}
+            }));
             if layout {
                 grammar::with(shape, grammar::required(&["scope"]))
             } else {
@@ -571,6 +718,15 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
 }
 
 fn read_grid(fields: &dyn toml_edit::TableLike) -> Result<Canvas> {
+    if fields.contains_key("free") {
+        if !field::<bool>(fields, "free", None)? {
+            return Err(invalid("free must be true"));
+        }
+        if let Some(key) = GRID_ONLY.iter().find(|key| fields.contains_key(key)) {
+            return Err(invalid(format!("free Canvas cannot declare {key}")));
+        }
+        return Ok(Canvas::free());
+    }
     let rows = field(fields, "rows", None)?;
     let columns = field(fields, "columns", None)?;
     let mut canvas = if fields.contains_key("x_cuts") || fields.contains_key("y_cuts") {
@@ -631,12 +787,15 @@ impl Blueprint {
                             "{panel_path}: layout scope cannot contain floating content"
                         )));
                     }
-                    floating.push(crate::composition::recipe::read_placement(
-                        item,
-                        &panel_path,
-                        fallback,
-                        requirements,
-                    )?);
+                    crate::layout::fit::reserve_growth(&mut floating, 1, "Canvas floating panels")?;
+                    floating.push(
+                        Floating::read(item, &panel_path, floating.len(), fallback, requirements)
+                            .map_err(|e| e.with_prefix(&panel_path))?,
+                    );
+                } else if !canvas.placements.is_grid() {
+                    return Err(invalid(format!(
+                        "{panel_path}: a free Canvas has no grid cells"
+                    )));
                 } else if let Some(panel) = read_panel(
                     item,
                     &mut canvas,
@@ -677,12 +836,7 @@ impl Blueprint {
                 }
             }
         }
-        for placement in &floating {
-            let (owner, row, column) = placement.slot_target()?;
-            canvas
-                .resolve_reserved_slot(owner, row, column)
-                .map_err(|error| invalid(format!("{path}: {error}")))?;
-        }
+        panels.validate_floating(&canvas, &floating)?;
         // Header cuts and occupancy are checked without opening bound data.
         canvas.validate_recipe_topology()?;
         let connectors = connector::read_list(fields.get("connectors"), path, requirements)?;
@@ -753,8 +907,14 @@ impl Blueprint {
                 .declare_range_group(group.axis, group.share, group.paths)
                 .map_err(|error| error.with_prefix("canvas.range_groups"))?;
         }
-        for placement in self.floating {
-            let _ = canvas.place_panel_placement(placement.build(resolver)?)?;
+        for f in self.floating {
+            let placement = f
+                .source
+                .build(resolver)
+                .map_err(|e| e.with_prefix(&f.path))?;
+            canvas
+                .mount_placement(f.name, Some(f.id), placement)
+                .map_err(|e| e.with_prefix(&f.path))?;
         }
         for sg in self.scale_groups {
             canvas = canvas.scale_group_with(sg.share, sg.members)?;
@@ -1045,48 +1205,37 @@ impl Canvas {
         self.root_size.validate()?;
         // The structural checks for empty owners are shared with ordinary
         // preparation. An empty grid may be a legitimate editable layout.
-        if self.placements.slots().next().is_some() {
+        if self.placements.slots().next().is_some() || self.placements.has_free_items() {
             self.validate_structure()?;
         }
         Ok(())
     }
 
     fn validate_recipe_canvas(&self, path: &str) -> Result<()> {
-        if !self.placements.is_grid() || self.placements.has_layout_free_panels() {
+        if self.placements.has_layout_free_panels() {
             return Err(invalid(format!(
-                "{path}: Canvas::free() and free LayoutRect panels are not supported in recipes"
+                "{path}: free LayoutRect panels are not supported in recipes"
             )));
-        }
-        for (_, owner, placement) in self.placements.free_placements() {
-            crate::operation::check()?;
-            if owner.name.is_some() {
-                return Err(invalid(format!(
-                    "{path}: named free placement panels are not supported in recipes"
-                )));
-            }
-            let borrow = placement
-                .editable_slot_target()
-                .map_err(|error| invalid(format!("{path}: {error}")))?;
-            if borrow.is_none() {
-                return Err(invalid(format!(
-                    "{path}: at/box free placements are not supported in recipes; only reserved-slot placements can round-trip"
-                )));
-            }
         }
         Ok(())
     }
 
-    fn append_slot_placements(
+    fn append_placements(
         &self,
         context: &mut Capture,
         path: &str,
         panels: &mut toml_edit::Array,
     ) -> Result<()> {
-        for (index, (_, _, placement)) in self.placements.free_placements().enumerate() {
+        for (index, owner, placement) in self.placements.free_placements() {
             let panel_path = format!("{path}.panels[{}]", panels.len());
-            let value = context.owner(&format!("placement_{index}"), |context| {
+            let mut value = context.owner(&format!("placement_{index}"), |context| {
                 placement.capture_recipe(context, &panel_path)
             })?;
+            let fields = value.as_inline_table_mut().expect("placement table");
+            fields.insert("free_panel", owner.decl_id.encode());
+            if let Some(name) = &owner.name {
+                fields.insert("name", name.as_ref().into());
+            }
             panels.push(value);
         }
         Ok(())
@@ -1184,7 +1333,7 @@ impl Canvas {
             panels.push(Value::from(panel));
         }
         if !layout {
-            self.append_slot_placements(context, path, &mut panels)?;
+            self.append_placements(context, path, &mut panels)?;
             connector::capture_list(&mut fields, context, path, self.connectors.iter())?;
         }
         fields.insert("panels", panels.into());
@@ -1321,8 +1470,12 @@ impl Canvas {
         layout: bool,
     ) -> Result<InlineTable> {
         let mut fields = InlineTable::new();
-        fields.insert("rows", self.rows.encode());
-        fields.insert("columns", self.columns.encode());
+        if self.placements.is_grid() {
+            fields.insert("rows", self.rows.encode());
+            fields.insert("columns", self.columns.encode());
+        } else {
+            fields.insert("free", true.into());
+        }
         for (name, cuts) in [("x_cuts", &self.x_cuts), ("y_cuts", &self.y_cuts)] {
             if !cuts.is_empty() {
                 fields.insert(name, cuts.encode());

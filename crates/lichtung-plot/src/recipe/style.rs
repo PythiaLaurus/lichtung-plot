@@ -187,12 +187,14 @@ impl Recipe {
             let mut canvas = document
                 .get("canvas")
                 .and_then(Item::as_table_like)
-                .ok_or_else(|| invalid("a selected grid style requires a Canvas declaration"))?;
+                .ok_or_else(|| invalid("a selected panel style requires a Canvas declaration"))?;
             let (leaf, mounts) = owner.steps().split_last().expect("non-root owner");
             let mut parent = effective_theme(canvas, None)?;
             for step in mounts {
                 crate::operation::check()?;
-                canvas = style_panel(canvas, step)?
+                let panel = style_panel(canvas, step)?;
+                parent = mount_theme(canvas, panel, parent)?;
+                canvas = panel
                     .get("canvas")
                     .and_then(Item::as_table_like)
                     .ok_or_else(|| {
@@ -201,6 +203,7 @@ impl Recipe {
                 parent = effective_theme(canvas, Some(&parent))?;
             }
             let panel = style_panel(canvas, leaf)?;
+            parent = mount_theme(canvas, panel, parent)?;
             let (kind, value) = super::boxes::ReadScope::project(|| {
                 if let Some(plot) = panel.get("plot") {
                     Ok((
@@ -239,12 +242,45 @@ impl Recipe {
     }
 }
 
+// An exact reserved-slot borrower uses the reservation's owner, which
+// may be a descendant of the Canvas declaring the placement. Insetting
+// the box or merely borrowing coordinates does not transfer that theme.
+fn mount_theme(mut canvas: &dyn TableLike, panel: &Item, mut theme: Theme) -> Result<Theme> {
+    use crate::layout::BoxTarget;
+    let target = if let Some(item) = panel.get("box") {
+        BoxTarget::decode(item, None)?
+    } else if let Some(slot) = panel.get("slot") {
+        crate::composition::recipe::read_slot(slot)?
+    } else {
+        return Ok(theme);
+    };
+    if target.has_inset() {
+        return Ok(theme);
+    }
+    if let Some((owner, _, _)) = target.reservation_slot() {
+        for step in owner.steps() {
+            crate::operation::check()?;
+            canvas = style_panel(canvas, step)?
+                .get("canvas")
+                .and_then(Item::as_table_like)
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "missing declared Canvas theme at slot owner {owner:?}"
+                    ))
+                })?;
+            theme = effective_theme(canvas, Some(&theme))?;
+        }
+    }
+    Ok(theme)
+}
+
 fn style_panel<'a>(canvas: &'a dyn TableLike, step: &crate::layout::PanelStep) -> Result<&'a Item> {
     use crate::layout::PanelStep;
     let Some(panels) = canvas.get("panels") else {
         return Err(invalid("Canvas has no declared panel styles"));
     };
     let mut matched = None;
+    let mut free_ordinal = 0;
     for item in super::codec::array_items(panels)? {
         crate::operation::check()?;
         let equal = match step {
@@ -258,6 +294,21 @@ fn style_panel<'a>(canvas: &'a dyn TableLike, step: &crate::layout::PanelStep) -
                         .and_then(|value| usize::try_from(value).ok())
                 };
                 coordinate("row") == Some(*row) && coordinate("column") == Some(*column)
+            }
+            PanelStep::Free(id) => {
+                if !["at", "box", "slot", "rect"]
+                    .iter()
+                    .any(|name| item.get(name).is_some())
+                {
+                    continue;
+                }
+                let current = item
+                    .get("free_panel")
+                    .map(|v| u32::decode(v, None))
+                    .transpose()?
+                    .map_or(free_ordinal, |n| n as usize);
+                free_ordinal += 1;
+                current == *id
             }
             _ => return Err(invalid("style selection requires a direct Canvas panel")),
         };

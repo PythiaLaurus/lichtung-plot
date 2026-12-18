@@ -214,6 +214,10 @@ fn fragment_styles_follow_roles_without_transferring_formula_content() -> lichtu
 #[test]
 fn canvas_style_restores_child_inheritance_by_real_names_without_replacing_grid(
 ) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        composition::Placement,
+        layout::{PanelPlacement, ReservedSlot},
+    };
     use lichtung_plot::{layout::PanelPath, recipe::Recipe};
 
     let line = || Plot::line(series("x", [1., 2., 3.]), series("y", [2., 3., 4.]));
@@ -258,6 +262,29 @@ fn canvas_style_restores_child_inheritance_by_real_names_without_replacing_grid(
     assert_eq!(main.get_theme(), Some(&Theme::chi()));
     assert_eq!(main.get_default_theme(), Some(&Theme::nature()));
     assert_eq!(detail.get_theme(), Some(&Theme::nature()));
+
+    // A full-slot placement is declared here but borrows its child's
+    // parent chain. The receiving Plot keeps its own default.
+    let holder = Canvas::grid(1, 1)?.theme(Theme::nature()).reserve(
+        0,
+        0,
+        ReservedSlot::at_least(120., 80.)?,
+    )?;
+    let page = Canvas::mosaic([["region"]])?
+        .theme(Theme::chi())
+        .panel_named("region", holder)?
+        .panel_placement(PanelPlacement::named(
+            "trace",
+            Placement::in_slot(line(), 0, 0)?.slot_owner("region")?,
+        )?)?;
+    let selected = page
+        .get_recipe()?
+        .style_in(page.free_panels()[0].path().clone())?;
+    let trace = line()
+        .default_theme(Theme::science())
+        .apply_style(&selected)?;
+    assert_eq!(trace.get_theme(), Some(&Theme::nature()));
+    assert_eq!(trace.get_default_theme(), Some(&Theme::science()));
     Ok(())
 }
 

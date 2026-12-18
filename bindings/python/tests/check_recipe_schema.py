@@ -450,7 +450,7 @@ columns=1
 [[canvas.panels]]
 asset="asset.svg"
 box=[0,0,80,60]
-''', False, False, False),
+''', True, True, True),
         ("composition", '''
 [base]
 asset="asset.svg"

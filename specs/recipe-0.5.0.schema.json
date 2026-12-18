@@ -2796,6 +2796,58 @@
       "oneOf": [
         {
           "additionalProperties": false,
+          "allOf": [
+            {
+              "else": {
+                "required": [
+                  "rows",
+                  "columns"
+                ]
+              },
+              "if": {
+                "required": [
+                  "free"
+                ]
+              },
+              "then": {
+                "allOf": [
+                  {
+                    "propertyNames": {
+                      "not": {
+                        "enum": [
+                          "rows",
+                          "columns",
+                          "x_cuts",
+                          "y_cuts",
+                          "row_tracks",
+                          "column_tracks",
+                          "row_headers",
+                          "column_headers",
+                          "row_titles"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "panels": {
+                        "items": {
+                          "propertyNames": {
+                            "not": {
+                              "enum": [
+                                "row",
+                                "column"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ],
           "properties": {
             "alignments": {
               "items": {
@@ -2910,6 +2962,9 @@
             },
             "default_theme": {
               "$ref": "#/$defs/Option_Theme"
+            },
+            "free": {
+              "const": true
             },
             "guide_text_layouts": {
               "$ref": "#/$defs/GuideTextLayouts"
@@ -3390,59 +3445,7 @@
                     "type": "object"
                   },
                   {
-                    "allOf": [
-                      {
-                        "$ref": "#/$defs/Placement"
-                      },
-                      {
-                        "not": {
-                          "required": [
-                            "at"
-                          ]
-                        },
-                        "oneOf": [
-                          {
-                            "required": [
-                              "slot"
-                            ]
-                          },
-                          {
-                            "properties": {
-                              "box": {
-                                "oneOf": [
-                                  {
-                                    "$ref": "#/$defs/SlotReference"
-                                  },
-                                  {
-                                    "additionalProperties": false,
-                                    "properties": {
-                                      "box": {
-                                        "$ref": "#/$defs/SlotReference"
-                                      },
-                                      "inset": {
-                                        "$ref": "#/$defs/AbsoluteInsets"
-                                      }
-                                    },
-                                    "required": [
-                                      "box"
-                                    ],
-                                    "type": "object"
-                                  }
-                                ]
-                              }
-                            },
-                            "required": [
-                              "box"
-                            ]
-                          }
-                        ],
-                        "properties": {
-                          "boundary": {
-                            "const": false
-                          }
-                        }
-                      }
-                    ]
+                    "$ref": "#/$defs/CanvasPlacement"
                   }
                 ]
               },
@@ -3558,15 +3561,62 @@
               "type": "array"
             }
           },
-          "required": [
-            "rows",
-            "columns"
-          ],
+          "required": [],
           "type": "object"
         },
         {
           "additionalProperties": false,
           "allOf": [
+            {
+              "else": {
+                "required": [
+                  "rows",
+                  "columns"
+                ]
+              },
+              "if": {
+                "required": [
+                  "free"
+                ]
+              },
+              "then": {
+                "allOf": [
+                  {
+                    "propertyNames": {
+                      "not": {
+                        "enum": [
+                          "rows",
+                          "columns",
+                          "x_cuts",
+                          "y_cuts",
+                          "row_tracks",
+                          "column_tracks",
+                          "row_headers",
+                          "column_headers",
+                          "row_titles"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "panels": {
+                        "items": {
+                          "propertyNames": {
+                            "not": {
+                              "enum": [
+                                "row",
+                                "column"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
             {
               "required": [
                 "scope"
@@ -3675,6 +3725,9 @@
             },
             "default_theme": {
               "$ref": "#/$defs/Option_Theme"
+            },
+            "free": {
+              "const": true
             },
             "guide_text_layouts": {
               "$ref": "#/$defs/GuideTextLayouts"
@@ -3848,10 +3901,7 @@
               "$ref": "#/$defs/Vec_PositionComponent"
             }
           },
-          "required": [
-            "rows",
-            "columns"
-          ],
+          "required": [],
           "type": "object"
         }
       ]
@@ -3887,6 +3937,390 @@
         "shared",
         "hidden"
       ]
+    },
+    "CanvasPlacement": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "plot"
+              ]
+            },
+            {
+              "required": [
+                "text"
+              ]
+            },
+            {
+              "required": [
+                "asset"
+              ]
+            },
+            {
+              "required": [
+                "frozen"
+              ]
+            },
+            {
+              "required": [
+                "native"
+              ]
+            },
+            {
+              "required": [
+                "canvas"
+              ]
+            },
+            {
+              "required": [
+                "faceted"
+              ]
+            },
+            {
+              "required": [
+                "drawn"
+              ]
+            },
+            {
+              "required": [
+                "axis"
+              ]
+            },
+            {
+              "required": [
+                "ticks"
+              ]
+            },
+            {
+              "required": [
+                "use"
+              ]
+            }
+          ]
+        },
+        {
+          "dependentRequired": {
+            "binding_map": [
+              "use"
+            ]
+          },
+          "not": {
+            "required": [
+              "use",
+              "binding"
+            ]
+          }
+        },
+        {
+          "oneOf": [
+            {
+              "required": [
+                "at"
+              ]
+            },
+            {
+              "required": [
+                "box"
+              ]
+            },
+            {
+              "required": [
+                "slot"
+              ]
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "if": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "projection_from"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "x_axis"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "y_axis"
+                    ]
+                  }
+                ]
+              },
+              "then": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "native"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "use"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "at"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "fit": {
+                    "const": false
+                  },
+                  "position": {
+                    "const": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "box"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "slot"
+                    ]
+                  }
+                ]
+              },
+              "then": {
+                "properties": {
+                  "anchor": {
+                    "const": false
+                  },
+                  "height": {
+                    "const": false
+                  },
+                  "width": {
+                    "const": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "image_rendering": {
+                    "not": {
+                      "const": false
+                    }
+                  }
+                },
+                "required": [
+                  "image_rendering"
+                ]
+              },
+              "then": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "asset"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "use"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "properties": {
+            "boundary": {
+              "const": false
+            }
+          }
+        }
+      ],
+      "properties": {
+        "anchor": {
+          "$ref": "#/$defs/Option_Anchor"
+        },
+        "asset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/String"
+            },
+            {
+              "$ref": "#/$defs/ContentReference"
+            }
+          ]
+        },
+        "at": {
+          "$ref": "#/$defs/PlacePoint"
+        },
+        "axis": {
+          "$ref": "#/$defs/IndependentAxis"
+        },
+        "binding": {
+          "$ref": "#/$defs/String"
+        },
+        "binding_map": {
+          "additionalProperties": {
+            "$ref": "#/$defs/String"
+          },
+          "type": "object"
+        },
+        "boundary": {
+          "$ref": "#/$defs/Option_BoundaryRef"
+        },
+        "box": {
+          "$ref": "#/$defs/BoxTarget"
+        },
+        "canvas": {
+          "$ref": "#/$defs/Canvas"
+        },
+        "drawn": {
+          "$ref": "#/$defs/DrawnSource"
+        },
+        "faceted": {
+          "$ref": "#/$defs/Faceted"
+        },
+        "fit": {
+          "$ref": "#/$defs/Option_ObjectFit"
+        },
+        "free_panel": {
+          "$ref": "#/$defs/u32"
+        },
+        "frozen": {
+          "$ref": "#/$defs/ContentReference"
+        },
+        "height": {
+          "$ref": "#/$defs/Option_f64"
+        },
+        "image_rendering": {
+          "$ref": "#/$defs/Option_ImageRendering"
+        },
+        "name": {
+          "$ref": "#/$defs/String"
+        },
+        "native": {
+          "$ref": "#/$defs/ContentReference"
+        },
+        "plot": {
+          "$ref": "#/$defs/Plot"
+        },
+        "position": {
+          "$ref": "#/$defs/Option_ObjectPosition"
+        },
+        "projection_from": {
+          "additionalProperties": false,
+          "properties": {
+            "frozen": {
+              "$ref": "#/$defs/ContentReference"
+            },
+            "panel": {
+              "$ref": "#/$defs/PanelPath"
+            }
+          },
+          "required": [
+            "panel"
+          ],
+          "type": "object"
+        },
+        "slot": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/usize"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/SlotReference"
+            }
+          ]
+        },
+        "text": {
+          "$ref": "#/$defs/TextPanel"
+        },
+        "ticks": {
+          "$ref": "#/$defs/TickBand"
+        },
+        "use": {
+          "$ref": "#/$defs/String"
+        },
+        "width": {
+          "$ref": "#/$defs/Option_f64"
+        },
+        "x_axis": {
+          "$ref": "#/$defs/AxisRef",
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "const": "x"
+                },
+                {
+                  "properties": {
+                    "side": {
+                      "enum": [
+                        "bottom",
+                        "top"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "side"
+                  ],
+                  "type": "object"
+                }
+              ]
+            }
+          ]
+        },
+        "y_axis": {
+          "$ref": "#/$defs/AxisRef",
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "const": "y"
+                },
+                {
+                  "properties": {
+                    "side": {
+                      "enum": [
+                        "left",
+                        "right"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "side"
+                  ],
+                  "type": "object"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
     },
     "CanvasStyleChild": {
       "additionalProperties": false,
@@ -4177,6 +4611,12 @@
           },
           "type": "array"
         },
+        "placements": {
+          "items": {
+            "$ref": "#/$defs/PlacementStyle"
+          },
+          "type": "array"
+        },
         "row_headers": {
           "items": {
             "additionalProperties": false,
@@ -4221,12 +4661,6 @@
         },
         "scope": {
           "const": "style"
-        },
-        "slot_placements": {
-          "items": {
-            "$ref": "#/$defs/PlacementStyle"
-          },
-          "type": "array"
         },
         "subtitle": {
           "$ref": "#/$defs/ProseStyle"
@@ -4545,6 +4979,12 @@
           },
           "type": "array"
         },
+        "placements": {
+          "items": {
+            "$ref": "#/$defs/PlacementStyle"
+          },
+          "type": "array"
+        },
         "row_headers": {
           "items": {
             "additionalProperties": false,
@@ -4589,12 +5029,6 @@
         },
         "scope": {
           "const": "style"
-        },
-        "slot_placements": {
-          "items": {
-            "$ref": "#/$defs/PlacementStyle"
-          },
-          "type": "array"
         },
         "subtitle": {
           "$ref": "#/$defs/ProseStyle"

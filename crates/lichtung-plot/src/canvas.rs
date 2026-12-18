@@ -3971,13 +3971,22 @@ impl Canvas {
         placement: impl Into<crate::layout::PanelPlacement>,
     ) -> Result<PanelPath, Error> {
         let (name, placement) = placement.into().into_parts();
+        self.mount_placement(name, None, placement)
+    }
+
+    fn mount_placement(
+        &mut self,
+        name: Option<String>,
+        restored_id: Option<usize>,
+        placement: crate::composition::Placement,
+    ) -> Result<PanelPath, Error> {
         if let Some(name) = name.as_deref() {
             self.placements.validate_new_free_name(name)?;
         }
         if let Some((owner, row, column)) = placement.editable_slot_target()? {
             self.resolve_reserved_slot(owner, row, column)?;
         }
-        Arc::make_mut(&mut self.placements).insert_free_placement(name, placement)
+        Arc::make_mut(&mut self.placements).insert_free_placement(name, restored_id, placement)
     }
 
     fn resolve_canvas_owner_with_theme(
@@ -6501,6 +6510,10 @@ impl Canvas {
         let nodes = collect_canvas_nodes(self)?;
         if !axes.is_empty()
             || self.placements.slots().next().is_some()
+            || self
+                .placements
+                .free_placements()
+                .any(|(_, _, item)| item.borrowed_axis().is_some())
             || self.placements.has_layout_free_panels()
         {
             crate::layout::kernel::prepare_only(|stage| {
