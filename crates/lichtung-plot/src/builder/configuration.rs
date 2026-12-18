@@ -1621,7 +1621,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// `Polygon`, `MultiPolygon`, or `Geometry2D` declarations converted to
     /// the same real Element rail, fixed `ImageAsset`, local image path,
     /// `Output`, `Composite` or `DrawnElement` rails, [`crate::Text`],
-    /// [`crate::layout::TextPanel`] and authored legend rails require a
+    /// [`crate::layout::TextPanel`], Table, Cell and authored legend rails require a
     /// physical side: bare declarations are rejected here with a guiding error
     /// through [`Self::component_with`], while a view obtained from
     /// [`Self::get_components`] carries its original rail options or floating
@@ -1684,34 +1684,36 @@ impl<K: crate::kind::Marker> Plot<K> {
         {
             self.description.validate_destination(None, context)?;
         }
+        let missing_side = |name: &str| {
+            let message = format!(
+                "{name} components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
+            );
+            crate::Error::Data(message.into())
+        };
         match component.kind {
-            PlotComponentKind::GridLines {
-                declaration,
-                input,
-            } => {
+            PlotComponentKind::GridLines { declaration, input } => {
                 self.attach_grid_lines(declaration, input, target)
             }
             PlotComponentKind::Element {
                 declaration,
                 options: Some(options),
             } => self.attach_element_rail(*declaration, options, target),
-            PlotComponentKind::Element {
-                options: None, ..
-            } => Err(crate::Error::Data(
-                "Element components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
-                    .into(),
-            )),
-            PlotComponentKind::Placement(placement) => self.attach_floating_component(*placement, target),
+            PlotComponentKind::Element { options: None, .. } => Err(missing_side("Element")),
+            PlotComponentKind::Placement(placement) => {
+                self.attach_floating_component(*placement, target)
+            }
+            PlotComponentKind::Table {
+                declaration,
+                options,
+            } => {
+                let options = options.ok_or_else(|| missing_side("Table"))?;
+                self.attach_table_rail(declaration, options, target)
+            }
             PlotComponentKind::Fixed {
                 declaration,
                 options: Some(options),
             } => self.attach_fixed_rail(*declaration, options, target),
-            PlotComponentKind::Fixed {
-                options: None, ..
-            } => Err(crate::Error::Data(
-                "Fixed components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
-                    .into(),
-            )),
+            PlotComponentKind::Fixed { options: None, .. } => Err(missing_side("Fixed")),
             PlotComponentKind::Text {
                 declaration,
                 options: Some(options),
@@ -1720,12 +1722,7 @@ impl<K: crate::kind::Marker> Plot<K> {
                 options,
                 target,
             ),
-            PlotComponentKind::Text {
-                options: None, ..
-            } => Err(crate::Error::Data(
-                "Text components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
-                    .into(),
-            )),
+            PlotComponentKind::Text { options: None, .. } => Err(missing_side("Text")),
             PlotComponentKind::TextPanel {
                 declaration,
                 options: Some(options),
@@ -1734,22 +1731,12 @@ impl<K: crate::kind::Marker> Plot<K> {
                 options,
                 target,
             ),
-            PlotComponentKind::TextPanel {
-                options: None, ..
-            } => Err(crate::Error::Data(
-                "TextPanel components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
-                    .into(),
-            )),
+            PlotComponentKind::TextPanel { options: None, .. } => Err(missing_side("TextPanel")),
             PlotComponentKind::Guide {
                 declaration,
                 options: Some(options),
             } => self.attach_guide_rail(declaration, options, target),
-            PlotComponentKind::Guide {
-                options: None, ..
-            } => Err(crate::Error::Data(
-                "Legend components require an explicit side; use Plot::component_with(item, layout::ComponentOptions::side(...))"
-                    .into(),
-            )),
+            PlotComponentKind::Guide { options: None, .. } => Err(missing_side("Legend")),
         }
     }
 
@@ -1763,6 +1750,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// [`crate::guides::Legend`], [`crate::guides::LegendGroup`],
     /// [`crate::guides::LegendEntry`] and [`crate::guides::LegendSymbol`]
     /// rails accept one of the four physical sides and an exact CSS-pixel gap.
+    /// A [`crate::plots::Cell`] fills its own track. A native Table accepts all
+    /// four sides, or top/bottom when its columns use
+    /// `align_columns(PanelPath::root(), AxisRef::X, positions)` on this host.
     /// Explicit options override any side or gap carried by a reattached view.
     /// An independent [`crate::coordinates::Axis`] or [`crate::coordinates::Ticks`]
     /// rail must match its declared side. A borrowed axis or tick band can
@@ -1791,6 +1781,7 @@ impl<K: crate::kind::Marker> Plot<K> {
                 "Plot floating placements do not accept side or gap options; pass Placement::at or Placement::boxed directly to Plot::component".into(),
             )),
             PlotComponentKind::Element { options, .. }
+            | PlotComponentKind::Table { options, .. }
             | PlotComponentKind::Fixed { options, .. }
             | PlotComponentKind::Text { options, .. }
             | PlotComponentKind::TextPanel { options, .. }
@@ -1925,6 +1916,37 @@ impl<K: crate::kind::Marker> Plot<K> {
         payload
             .component_order
             .push(super::description::ComponentOrder::Fixed(index));
+        Ok(self)
+    }
+
+    fn attach_table_rail(
+        mut self,
+        source: std::sync::Arc<Plot<crate::kind::Table>>,
+        options: crate::layout::ComponentOptions,
+        target: Option<PanelTarget>,
+    ) -> crate::Result<Self> {
+        let side = options.get_side();
+        if let Some((path, _, _)) = source.get_column_alignment() {
+            if !path.is_root() || !side.is_horizontal() {
+                return Err(crate::Error::Data(
+                    "aligned Table rails require PanelPath::root() and the top or bottom side of the host Plot".into(),
+                ));
+            }
+        }
+        let payload = self.description.payload_mut();
+        reserve_components(&mut payload.table_components, &mut payload.component_order)?;
+        let index = payload.table_components.len();
+        payload
+            .table_components
+            .push(super::description::PlotTableComponent {
+                source,
+                target,
+                side,
+                gap: options.get_gap(),
+            });
+        payload
+            .component_order
+            .push(super::description::ComponentOrder::Table(index));
         Ok(self)
     }
 

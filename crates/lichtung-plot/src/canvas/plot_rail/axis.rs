@@ -6,7 +6,7 @@ use crate::coordinates::{AxisSide, AxisSource};
 use crate::font::canonical::OperationContext;
 use crate::layout::canvas::MINIMUM_PANEL_SPAN;
 use crate::layout::fit::{self, FitKind, FitOutcome, FitScope};
-use crate::layout::kernel::{FeedbackKind, FeedbackRound};
+use crate::layout::kernel::FeedbackRound;
 use crate::layout::panel::AxisPanelPlan;
 use crate::layout::{ComponentAddress, DisplayTick, PanelPath, PixelRect, RootRequest};
 use crate::numeric::context::OwnerInfo;
@@ -287,40 +287,15 @@ impl AxisRail {
                 "axis rail requires its measured bands",
             )?;
         }
-        // The endpoints cannot move independently of the data area. Spend
-        // existing plot margins first, including the pending host gutters.
-        let mut extra = if self.source.side.is_horizontal() {
-            [
-                bands[0] - (area.x0 - track.x0),
-                bands[1] - (track.x1 - area.x1),
-                0.,
-                0.,
-            ]
-        } else {
-            [
-                0.,
-                0.,
-                bands[2] - (area.y0 - track.y0),
-                bands[3] - (track.y1 - area.y1),
-            ]
-        };
-        let old = round.assigned_axis_gutters(&self.plot);
-        let next = round.next_axis_gutters(&self.plot);
-        for (i, value) in extra.iter_mut().enumerate() {
-            *value = (*value - (next[i] - old[i]).max(0.)).max(0.);
-        }
-        if extra.iter().any(|v| *v > 0.) {
-            let previous = round.insets(&self.plot, FeedbackKind::OwnedInk);
-            let reserve = std::array::from_fn(|i| previous[i] + extra[i]);
-            let change =
-                round.request_insets(&self.address, &self.plot, FeedbackKind::OwnedInk, reserve)?;
-            round.miss(
-                &self.address,
-                FitKind::Tick,
-                &[change],
-                "axis rail endpoint ink exceeds its track",
-            )?;
-        }
+        super::reserve_endpoints(
+            round,
+            &self.address,
+            &self.plot,
+            track,
+            area,
+            self.source.side.is_horizontal(),
+            bands,
+        )?;
         Ok(FitOutcome::Measured(Some(Box::new(plan))))
     }
 }

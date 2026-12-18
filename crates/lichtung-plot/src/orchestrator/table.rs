@@ -24,9 +24,8 @@ pub(super) fn prepare<'src>(
         theme,
         &owner,
         crate::layout::PanelPath::root(),
-        None,
+        crate::canvas::table::Mount::Root,
         &stage.operation(),
-        None,
     )?;
     let text = TextService::default();
     let mut requirements = Vec::new();

@@ -7,11 +7,14 @@ use std::sync::{Arc, OnceLock};
 use crate::builder::description::{PlotGuideDeclaration, PlotRuler, PlotTextSource};
 use crate::canvas::element_panel::{ElementPanelIntrinsics, ElementPanelPlan, ElementPanelSource};
 use crate::canvas::guide_panel::{GuidePanel, GuidePanelPlan};
+use crate::canvas::table::{Mount, TableLayout, TablePlan, TableSource};
 use crate::canvas::text_panel::{self, TextPanelIntrinsics};
 use crate::canvas::TextPanelPlan;
 use crate::font::canonical::OperationContext;
-use crate::layout::fit::{self, FitOutcome, FitScope};
-use crate::layout::kernel::{AddressRole, ComponentAddress, FeedbackRound, PreparedStage};
+use crate::layout::fit::{self, FitKind, FitOutcome, FitScope};
+use crate::layout::kernel::{
+    AddressRole, ComponentAddress, FeedbackKind, FeedbackRound, PreparedStage,
+};
 use crate::layout::{
     LayoutNode, LayoutRole, PaintRole, PanelPath, PixelRect, PreparedTextRequirement, Rect,
     RectRef, Requirements,
@@ -38,6 +41,7 @@ pub(crate) struct GuideRailState {
 
 pub(crate) enum PlotRailIntrinsic {
     Axis(Box<axis::AxisRail>),
+    Table(Box<TableRail>),
     Element {
         source: Arc<ElementPanelSource>,
         prepared: OnceLock<ElementPanelIntrinsics>,
@@ -63,6 +67,18 @@ impl PlotRailIntrinsic {
     ) -> Option<((f64, f64), (f64, f64))> {
         match self {
             Self::Axis(axis) => Some(axis.dimensions(round)),
+            Self::Table(table) => {
+                let layout = table.layout();
+                let (width, height) = layout.grid_minimum(round);
+                let ends = layout
+                    .alignment
+                    .as_ref()
+                    .map_or(0., |c| c.overhang.iter().sum());
+                Some((
+                    (width + ends, height),
+                    (width.max(layout.preferred_width) + ends, height),
+                ))
+            }
             Self::Element { prepared, .. } => prepared
                 .get()
                 .expect("Plot rail intrinsics are finalized before layout")
@@ -90,6 +106,7 @@ impl PlotRailIntrinsic {
                 .get()
                 .expect("Plot rail intrinsics are finalized before layout")
                 .width_dependent(),
+            Self::Table(table) => table.source.supplier().is_none(),
             Self::Text { .. } | Self::Guide { .. } => true,
             Self::Axis(_) | Self::Fixed { .. } => false,
         }
@@ -106,6 +123,7 @@ impl PlotRailIntrinsic {
                 .get()
                 .expect("Plot rail intrinsics are finalized before layout")
                 .natural_height(width, scope, request),
+            Self::Table(table) => fit::outcome(table.layout().height_at_width(width, request.text)),
             Self::Text { source, .. } => {
                 crate::operation::check()?;
                 Ok(FitOutcome::Measured(text_panel::natural_height(
@@ -166,6 +184,13 @@ impl PlotRailIntrinsic {
                     })
                     .map_err(|_| Error::Render("Plot rail intrinsics were already prepared".into()))
             }
+            Self::Table(table) => {
+                let supplier = table.source.supplier().map(|slot| &plots[slot]);
+                let layout = TableLayout::prepare(&table.source, request.text, supplier)?;
+                table.prepared.set(layout).map_err(|_| {
+                    Error::Render("Table rail intrinsics were already prepared".into())
+                })
+            }
             Self::Axis(axis) => axis.prepare(plots, request, operation),
             Self::Fixed { .. } => Ok(()),
             Self::Guide { panel, prepared } => {
@@ -207,6 +232,7 @@ impl PlotRailIntrinsic {
                     .prose()
                     .append_census_requirements(request, address, 0, requirements, stage)
             }
+            Self::Table(table) => table.source.census(requirements, stage),
             Self::Axis(axis) => axis.census(plots, address, request, requirements, stage),
             Self::Guide { panel, .. } => panel.append_requirements(requirements, request, stage),
             Self::Fixed { .. } => Ok(()),
@@ -251,21 +277,30 @@ impl std::fmt::Debug for PlotRailSet {
 }
 
 impl PlotRailSet {
-    /// All rulers share one span. Different rulers can determine the two
+    /// Rulers and projected tables share one span. Different rails can set the two
     /// endpoint margins. Width is selected once; automatic height already
     /// adds its measured endpoint insets outside the preferred body height.
     pub(crate) fn preferred_axis_span(&self, horizontal: bool, mut margins: [f64; 2]) -> f64 {
         let mut span = 0_f64;
         for rail in &self.rails {
-            if let PlotRailIntrinsic::Axis(axis) = &rail.intrinsic {
-                if axis.source.visible && rail.side.is_horizontal() == horizontal {
-                    let (preferred, ends) = axis.preferred_span();
-                    span = span.max(preferred);
-                    if horizontal {
-                        margins[0] = margins[0].max(ends[0]);
-                        margins[1] = margins[1].max(ends[1]);
-                    }
+            if rail.side.is_horizontal() != horizontal {
+                continue;
+            }
+            let (preferred, ends) = match &rail.intrinsic {
+                PlotRailIntrinsic::Axis(axis) if axis.source.visible => axis.preferred_span(),
+                PlotRailIntrinsic::Table(table) => {
+                    let layout = table.layout();
+                    let Some(cols) = &layout.alignment else {
+                        continue;
+                    };
+                    (layout.preferred_width, cols.overhang)
                 }
+                _ => continue,
+            };
+            span = span.max(preferred);
+            if horizontal {
+                margins[0] = margins[0].max(ends[0]);
+                margins[1] = margins[1].max(ends[1]);
             }
         }
         span + margins[0] + margins[1]
@@ -319,6 +354,10 @@ impl PlotRailSet {
                         .get(position)
                         .ok_or_else(|| Error::Render("Plot fixed rail index is missing".into()))?;
                     rails.push(prepare_fixed_rail(component, index)?);
+                }
+                crate::builder::description::ComponentOrder::Table(position) => {
+                    let table = &plot.payload.table_components[position];
+                    rails.push(prepare_table_rail(table, index, registered, operation)?);
                 }
                 crate::builder::description::ComponentOrder::Text(position) => {
                     let component = plot
@@ -399,6 +438,87 @@ impl PlotRailSet {
         }
         Ok(())
     }
+}
+
+pub(crate) struct TableRail {
+    source: Arc<TableSource>,
+    prepared: OnceLock<TableLayout>,
+    host: ComponentAddress,
+}
+
+impl TableRail {
+    fn layout(&self) -> &TableLayout {
+        self.prepared.get().expect("prepared Table rail")
+    }
+
+    fn select(
+        &self,
+        cell: PixelRect,
+        host: &crate::spec::PlotRenderResult,
+        root_height: f64,
+        request: &TextRequestContext<'_, '_>,
+        scope: &FitScope,
+        round: &mut FeedbackRound,
+    ) -> crate::Result<FitOutcome<Option<PlotRailPlan>>> {
+        let owner = &scope.address;
+        let projection = &host.layout.projection;
+        round.begin_owner(owner)?;
+        round.observe_box(cell)?;
+        let layout = self.layout();
+        if let Some(columns) = &layout.alignment {
+            let [left, right] = columns.overhang;
+            if !reserve_endpoints(
+                round,
+                owner,
+                &self.host,
+                cell,
+                projection.panel_box(),
+                true,
+                [left, right, 0., 0.],
+            )? {
+                return Ok(FitOutcome::Measured(None));
+            }
+        }
+        Ok(
+            match fit::outcome(layout.measure(
+                cell,
+                root_height,
+                request.text,
+                round,
+                Some(projection),
+            ))? {
+                FitOutcome::Measured(plan) => FitOutcome::Measured(plan.map(PlotRailPlan::Table)),
+                FitOutcome::Miss(reason) => FitOutcome::Miss(reason),
+            },
+        )
+    }
+}
+
+fn prepare_table_rail(
+    component: &crate::builder::description::PlotTableComponent,
+    index: usize,
+    host: &PlotRegistration<'_>,
+    operation: &OperationContext,
+) -> crate::Result<PreparedPlotRail> {
+    let table = component.source.description();
+    let source = TableSource::prepare(
+        table,
+        super::mounted_theme(table, &host.appearance)?,
+        &rail_address(&host.scope.address, index)?,
+        host.scope.panel_path().component_rail(index),
+        Mount::Rail { host, index },
+        operation,
+    )?;
+    Ok(PreparedPlotRail {
+        index,
+        side: component.side,
+        gap: component.gap,
+        intrinsic: PlotRailIntrinsic::Table(Box::new(TableRail {
+            source,
+            prepared: OnceLock::new(),
+            host: host.scope.address.clone(),
+        })),
+    })
 }
 
 fn prepare_fixed_rail(
@@ -502,6 +622,7 @@ pub(crate) enum PlotRailPlan {
     Axis(Option<Box<crate::layout::panel::AxisPanelPlan>>),
     Element(ElementPanelPlan),
     Fixed(crate::composition::PlacedContent),
+    Table(TablePlan),
     Text(TextPanelPlan),
     Guide(GuidePanelPlan),
 }
@@ -562,6 +683,7 @@ pub(crate) fn select_borrowed<'a>(
 impl PlotRailPlan {
     pub(crate) fn observe_geometry(&self, geometry: &mut GeometrySnapshot) -> crate::Result<()> {
         match self {
+            Self::Table(plan) => plan.geometry(geometry),
             Self::Element(plan) => plan.observe_geometry(geometry),
             // AxisPanelPlan::requirements already observes the full geometry.
             Self::Axis(_) | Self::Fixed(_) => Ok(()),
@@ -590,6 +712,7 @@ impl PlotRailPlan {
                 None,
                 |backend| plan.draw_panel(backend, owner, picking),
             ),
+            Self::Table(plan) => plan.paint(backend),
             Self::Element(plan) => plan.paint(backend, owner),
             Self::Fixed(content) => {
                 let role = if content.is_frozen() {
@@ -624,7 +747,9 @@ impl PlotRailPlan {
             Rect::from_panel(track, root_height)?,
             match self {
                 Self::Axis(_) | Self::Element(_) | Self::Text(_) => None,
-                Self::Fixed(_) | Self::Guide(_) => Some(RectRef::panel(owner.clone())),
+                Self::Fixed(_) | Self::Table(_) | Self::Guide(_) => {
+                    Some(RectRef::panel(owner.clone()))
+                }
             },
         );
         node.measured = Some((track.width(), track.height()));
@@ -636,6 +761,9 @@ impl PlotRailPlan {
                 plan.as_deref(),
             )?),
             Self::Element(_) | Self::Fixed(_) => {}
+            Self::Table(plan) => node
+                .children
+                .extend(plan.frame.root_text.report_nodes(owner, root_height)?),
             Self::Text(plan) => {
                 let mut child = LayoutNode::new(
                     owner.clone(),
@@ -654,6 +782,54 @@ impl PlotRailPlan {
     }
 }
 
+/// Return whether the current track already clears both ends. If it does
+/// not, the parent must consume the gutter or ink request before freezing.
+fn reserve_endpoints(
+    round: &mut FeedbackRound,
+    address: &ComponentAddress,
+    plot: &ComponentAddress,
+    track: PixelRect,
+    area: PixelRect,
+    horizontal: bool,
+    bands: [f64; 4],
+) -> crate::Result<bool> {
+    // The endpoints cannot move independently of the data area. Spend
+    // existing plot margins first, including the pending host gutters.
+    let mut extra = if horizontal {
+        [
+            bands[0] - (area.x0 - track.x0),
+            bands[1] - (track.x1 - area.x1),
+            0.,
+            0.,
+        ]
+    } else {
+        [
+            0.,
+            0.,
+            bands[2] - (area.y0 - track.y0),
+            bands[3] - (track.y1 - area.y1),
+        ]
+    };
+    let fits = extra.iter().all(|v| *v <= 0.);
+    let old = round.assigned_axis_gutters(plot);
+    let next = round.next_axis_gutters(plot);
+    for (i, value) in extra.iter_mut().enumerate() {
+        *value = (*value - (next[i] - old[i]).max(0.)).max(0.);
+    }
+    if extra.iter().any(|v| *v > 0.) {
+        let previous = round.insets(plot, FeedbackKind::OwnedInk);
+        let reserve = std::array::from_fn(|i| previous[i] + extra[i]);
+        let change = round.request_insets(address, plot, FeedbackKind::OwnedInk, reserve)?;
+        round.miss(
+            address,
+            FitKind::Tick,
+            &[change],
+            "scientific rail endpoint ink exceeds its track",
+        )?;
+    }
+    Ok(fits)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "one rail selection carries the allocated track, actual owner ancestry and feedback round"
@@ -661,7 +837,6 @@ impl PlotRailPlan {
 pub(crate) fn select_plot_rail(
     rail: &PreparedPlotRail,
     cell: PixelRect,
-    area: PixelRect,
     host: &crate::spec::PlotRenderResult,
     root_size: (f64, f64),
     owner: &crate::elements::OccurrenceIdentity,
@@ -670,16 +845,18 @@ pub(crate) fn select_plot_rail(
     request: &TextRequestContext<'_, '_>,
     operation: &OperationContext,
     scope: &FitScope,
-    owner_address: &ComponentAddress,
     round: &mut FeedbackRound,
     automatic_height: bool,
-) -> crate::Result<FitOutcome<PlotRailPlan>> {
+) -> crate::Result<FitOutcome<Option<PlotRailPlan>>> {
     crate::operation::check()?;
-    match &rail.intrinsic {
+    let plan = match &rail.intrinsic {
+        PlotRailIntrinsic::Table(table) => {
+            return table.select(cell, host, root_size.1, request, scope, round)
+        }
         PlotRailIntrinsic::Axis(axis) => {
             let plan = axis.select(
                 cell,
-                area,
+                host.layout.projection.panel_box(),
                 &rail.owner_panel(panel_path),
                 host,
                 request,
@@ -688,10 +865,10 @@ pub(crate) fn select_plot_rail(
                 round,
                 automatic_height,
             )?;
-            Ok(match plan {
-                FitOutcome::Measured(plan) => FitOutcome::Measured(PlotRailPlan::Axis(plan)),
-                FitOutcome::Miss(failure) => FitOutcome::Miss(failure),
-            })
+            match plan {
+                FitOutcome::Measured(plan) => PlotRailPlan::Axis(plan),
+                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+            }
         }
         PlotRailIntrinsic::Element { source, prepared } => {
             let intrinsic = prepared
@@ -707,22 +884,22 @@ pub(crate) fn select_plot_rail(
                 request,
                 operation,
                 scope,
-                owner_address,
+                &scope.address,
                 None,
                 automatic_height,
                 Some(round),
                 true,
             )?;
-            Ok(match plan {
-                FitOutcome::Measured(plan) => FitOutcome::Measured(PlotRailPlan::Element(plan)),
-                FitOutcome::Miss(failure) => FitOutcome::Miss(failure),
-            })
+            match plan {
+                FitOutcome::Measured(plan) => PlotRailPlan::Element(plan),
+                FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
+            }
         }
         PlotRailIntrinsic::Text { source, prepared } => {
             let state = prepared
                 .get()
                 .expect("Plot rail intrinsics are finalized before layout");
-            let plan = match fit::outcome(TextPanelPlan::measure(
+            let mut plan = match fit::outcome(TextPanelPlan::measure(
                 source.prose(),
                 0,
                 cell,
@@ -733,7 +910,6 @@ pub(crate) fn select_plot_rail(
                 FitOutcome::Measured(plan) => plan,
                 FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
             };
-            let mut plan = plan;
             plan.layer = layer;
             round.observe_box(cell)?;
             let prose = source.prose();
@@ -745,7 +921,7 @@ pub(crate) fn select_plot_rail(
                 round.observe_text_block(title)?;
             }
             round.observe_text_block(&plan.body.0)?;
-            Ok(FitOutcome::Measured(PlotRailPlan::Text(plan)))
+            PlotRailPlan::Text(plan)
         }
         PlotRailIntrinsic::Fixed { panel, .. } => {
             crate::operation::check()?;
@@ -754,7 +930,7 @@ pub(crate) fn select_plot_rail(
                 error.with_prefix(&format!("Plot component rail {}", rail.index))
             })?;
             round.observe_box(cell)?;
-            Ok(FitOutcome::Measured(PlotRailPlan::Fixed(content)))
+            PlotRailPlan::Fixed(content)
         }
         PlotRailIntrinsic::Guide { panel, prepared } => {
             prepared.get().ok_or_else(|| {
@@ -765,7 +941,11 @@ pub(crate) fn select_plot_rail(
                 FitOutcome::Measured(plan) => plan,
                 FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
             };
-            Ok(FitOutcome::Measured(PlotRailPlan::Guide(plan)))
+            PlotRailPlan::Guide(plan)
         }
-    }
+    };
+    Ok(FitOutcome::Measured(Some(plan)))
 }
+
+#[cfg(test)]
+mod tests;

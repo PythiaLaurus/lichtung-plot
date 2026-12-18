@@ -569,6 +569,8 @@ impl LayoutNode {
                     && matches!(
                         batch.role(),
                         PaintRole::Annotation
+                            | PaintRole::Body
+                            | PaintRole::RootProse
                             | PaintRole::Axes
                             | PaintRole::TextPanel
                             | PaintRole::Legend

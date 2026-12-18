@@ -185,7 +185,8 @@ impl Plot<Table> {
     }
 
     /// Anchor body columns to strictly increasing positions on the primary
-    /// horizontal axis of a plot in the same Canvas grid column(s).
+    /// horizontal axis of a plot in the same Canvas grid column(s), or use
+    /// `PanelPath::root()` for the host of a top or bottom Plot component.
     /// Use exact date, timestamp or duration values on temporal axes.
     pub fn align_columns(
         mut self,

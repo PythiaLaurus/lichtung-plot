@@ -1,8 +1,7 @@
 //! Column positions belong to the supplier. Only text requirements and
 //! scale-space operands survive across trials, never pixel coordinates.
-use super::{CellAt, Entry, TableSource};
+use super::{CellAt, Entry, Mount, TableSource};
 use crate::{
-    canvas::placement::Placements,
     coordinates::{scale::PiecewiseBreakMap, AxisScale},
     data::source::collect_source,
     layout::{
@@ -22,15 +21,23 @@ pub(super) struct Binding {
 }
 
 impl Binding {
-    pub(super) fn resolve(
-        request: &Arc<ColumnAlignment>,
-        canvas: Option<(&Placements, usize, usize)>,
-    ) -> Result<Self> {
-        let Some((placements, index, _)) = canvas else {
-            return Err(Error::Data(
-                "aligned table requires a Canvas grid with a horizontal scientific projection"
-                    .into(),
-            ));
+    pub(super) fn resolve(request: &Arc<ColumnAlignment>, mount: Mount<'_, '_>) -> Result<Self> {
+        let (placements, index) = match mount {
+            Mount::Root => {
+                return Err(Error::Data(
+                    "aligned table requires a Canvas grid or a horizontal Plot rail".into(),
+                ))
+            }
+            Mount::Rail { host, .. } => {
+                return Ok(Self {
+                    request: request.clone(),
+                    supplier: host.scope.id.slot,
+                    reversed: host.local_ticks(0).0.reversed,
+                })
+            }
+            Mount::Grid {
+                placements, index, ..
+            } => (placements, index),
         };
         let [step] = request.panel.steps() else {
             return Err(Error::Data(

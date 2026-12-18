@@ -229,7 +229,7 @@ fn build_envelope(
                 "preferred width sum",
             )?;
             out.left_right_hard_h = out.left_right_hard_h.max(req.hard_h);
-            out.left_right_pref_h = out.left_right_pref_h.max(req.pref_h);
+            out.left_right_pref_h = out.left_right_pref_h.max(pref_h);
         }
     }
     Ok(FitOutcome::Measured(out.into_envelope()))

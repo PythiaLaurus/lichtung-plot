@@ -279,15 +279,29 @@ pub(crate) struct TableSource {
     alignments: RootAlignments,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Mount<'a, 'src> {
+    Root,
+    Grid {
+        placements: &'a super::placement::Placements,
+        index: usize,
+        level: usize,
+        alignments: [Option<TextAlignment>; 2],
+    },
+    Rail {
+        host: &'a crate::orchestrator::registration::PlotRegistration<'src>,
+        index: usize,
+    },
+}
+
 impl TableSource {
     pub(crate) fn prepare(
         plot: &PlotDescription,
         mut theme: ResolvedTheme,
         owner: &ComponentAddress,
         panel: PanelPath,
-        parent: Option<[Option<TextAlignment>; 2]>,
+        mount: Mount<'_, '_>,
         operation: &crate::font::canonical::OperationContext,
-        canvas: Option<(&super::placement::Placements, usize, usize)>,
     ) -> Result<Arc<Self>> {
         plot.validate_display_text()?;
         if !plot.coordinates_spec().is_cartesian()
@@ -299,6 +313,11 @@ impl TableSource {
         }
         let PlotInput::Table(data) = plot.input_ref() else {
             unreachable!("table input")
+        };
+        let parent = match mount {
+            Mount::Root => None,
+            Mount::Grid { alignments, .. } => Some(alignments),
+            Mount::Rail { .. } => Some([None; 2]),
         };
         if data.standalone_cell {
             theme.surfaces.canvas_root = crate::Color::TRANSPARENT;
@@ -316,14 +335,9 @@ impl TableSource {
         let binding = data
             .alignment
             .as_ref()
-            .map(|request| alignment::Binding::resolve(request, canvas))
+            .map(|request| alignment::Binding::resolve(request, mount))
             .transpose()?;
-        let numeric = numbers::prepare(
-            plot,
-            data,
-            operation,
-            canvas.map(|(placements, index, level)| (placements.owner_origin(index), level)),
-        )?;
+        let numeric = numbers::prepare(plot, data, operation, mount)?;
         let explained = numeric.values().any(|p| p.set.explanation.is_some());
         let body_start = usize::from(top) + usize::from(explained);
         let rows = table_tracks(&data.rows, data.shape.0, body_start)?;
@@ -721,7 +735,7 @@ impl TableLayout {
             .map_err(PlanError::into_error)
     }
 
-    fn height_at_width(
+    pub(super) fn height_at_width(
         &self,
         width: f64,
         text: &TextService,

@@ -202,6 +202,8 @@ pub(crate) struct MeasuredPlotRail {
     pub(crate) owner: crate::layout::PanelPath,
     /// External axes are selected by the enclosing Canvas after all suppliers
     /// have measured. Their plans belong to the trial, not this cached child.
+    /// A Table can also defer selection in a rejected trial with an outstanding
+    /// gutter or height request. Only external axes can be absent at replay.
     panel: Option<crate::canvas::plot_rail::PlotRailPlan>,
 }
 
@@ -2083,7 +2085,6 @@ fn plan_plot_attempt(
             let plan = match crate::canvas::plot_rail::select_plot_rail(
                 rail,
                 track,
-                axes,
                 &result,
                 (root_w, root_h),
                 &factory.registered.scope.occurrence,
@@ -2092,7 +2093,6 @@ fn plan_plot_attempt(
                 &request,
                 factory.operation,
                 &rail_scope,
-                &rail_address,
                 round,
                 automatic_height,
             )? {
@@ -2102,7 +2102,7 @@ fn plan_plot_attempt(
             rails.push(MeasuredPlotRail {
                 track,
                 owner,
-                panel: Some(plan),
+                panel: plan,
             });
         }
         let mut rail_geometry = GeometrySnapshot::new();

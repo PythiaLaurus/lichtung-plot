@@ -1341,28 +1341,32 @@ fn resolve_appearances(
                 }
                 _ => None,
             };
-            plot.map(|plot| {
-                let mut theme = match plot.theme_spec() {
-                    None => root.clone(),
-                    Some(theme) => {
-                        let mut theme = theme.resolve()?;
-                        theme.canvas_surface_override = Some(root.surfaces.canvas_root);
-                        theme
-                    }
-                };
-                // A directly mounted Layer or Element has no panel paper.
-                // Only the enclosing Canvas supplies a background.
-                if plot.panel_root.is_some() {
-                    theme.surfaces.plot_panel = crate::Color::TRANSPARENT;
-                }
-                theme.text_layouts = plot.text_layouts().clone();
-                theme.apply_text_defaults(plot.kind());
-                Ok(theme)
-            })
-            .transpose()
+            plot.map(|plot| mounted_theme(plot, &root)).transpose()
         })
         .collect::<Result<Vec<_>, Error>>()?;
     Ok((root, plots))
+}
+
+fn mounted_theme(
+    plot: &crate::builder::PlotDescription,
+    root: &ResolvedTheme,
+) -> Result<ResolvedTheme, Error> {
+    let mut theme = match plot.theme_spec() {
+        None => root.clone(),
+        Some(theme) => {
+            let mut theme = theme.resolve()?;
+            theme.canvas_surface_override = Some(root.surfaces.canvas_root);
+            theme
+        }
+    };
+    // A directly mounted Layer or Element has no panel paper.
+    // Only the enclosing Canvas supplies a background.
+    if plot.panel_root.is_some() {
+        theme.surfaces.plot_panel = crate::Color::TRANSPARENT;
+    }
+    theme.text_layouts = plot.text_layouts().clone();
+    theme.apply_text_defaults(plot.kind());
+    Ok(theme)
 }
 
 struct CanvasHeaderPlan {
@@ -5890,9 +5894,16 @@ impl Canvas {
                                 .placements
                                 .owner_container_address_prefixed(prefix_address, index)?,
                             self.placements.owner_path_prefixed(prefix_path, index),
-                            Some([self.panel_title_alignment, self.panel_subtitle_alignment]),
+                            table::Mount::Grid {
+                                placements: &self.placements,
+                                index,
+                                level,
+                                alignments: [
+                                    self.panel_title_alignment,
+                                    self.panel_subtitle_alignment,
+                                ],
+                            },
                             &resources,
-                            Some((&self.placements, index, level)),
                         )?))
                     }
                     Some(placement::Payload::Text(_)) => Some(CanvasAnchor::Text),

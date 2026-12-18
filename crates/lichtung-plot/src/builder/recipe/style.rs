@@ -757,37 +757,7 @@ impl PlotDescription {
                 "Plot inset children cannot be exported in a portable style recipe".into(),
             ));
         }
-        if self.payload.grid_lines.is_some() {
-            return Err(crate::Error::Data(
-                "Plot GridLines components cannot be exported in a portable style recipe".into(),
-            ));
-        }
-        if !self.payload.element_components.is_empty() {
-            return Err(crate::Error::Data(
-                "Plot Element components cannot be exported in a portable style recipe".into(),
-            ));
-        }
-        if self.has_ordinary_floats() {
-            return Err(crate::Error::Data(
-                "Plot floating placement components cannot be exported in a portable style recipe"
-                    .into(),
-            ));
-        }
-        if !self.payload.fixed_components.is_empty() {
-            return Err(crate::Error::Data(
-                "Plot fixed components cannot be exported in a portable style recipe".into(),
-            ));
-        }
-        if !self.payload.text_components.is_empty() {
-            return Err(crate::Error::Data(
-                "Plot Text components cannot be exported in a portable style recipe".into(),
-            ));
-        }
-        if !self.payload.guide_components.is_empty() {
-            return Err(crate::Error::Data(
-                "Plot guide components cannot be exported in a portable style recipe".into(),
-            ));
-        }
+        self.validate_recipe_components("style")?;
         let mut fields = InlineTable::new();
         fields.insert("scope", "style".into());
         fields.insert("kind", self.kind().name().into());

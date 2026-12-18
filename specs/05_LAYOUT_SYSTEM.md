@@ -5875,6 +5875,31 @@ lower ink reachable. Numeric explanations and panel prose have no cell.
 Ordinary `render()` builds no pick index. Reusing a sealed `Output` paints
 its frozen content without restoring cell owners.
 
+#### Native Table and Cell rails
+
+`plot.component_with(&table, ComponentOptions::side(AxisSide::Bottom).gap(6.)?)?`
+mounts a native Table in a Plot rail. Owned and borrowed Tables and Cells
+accept all four sides. A Cell uses the independent one-anchor table above.
+`PlotComponentRef::get_table()` borrows the mounted table declaration.
+Reattaching the view preserves the side, gap and facet target. On a faceted
+Plot select occupied cells by their original keys with `options.target(...)`.
+
+The table inherits the actual host panel theme unless it has an explicit
+theme. Prepare its values and text census once per rail occurrence, using
+the mounting Plot, facet and rail identity, and the table's own row and
+column identities. Its requirements participate in the host rail allocation.
+The selected table plan owns body and prose paint under the rail path.
+`RectRef::panel` on that path addresses the rail allocation. Cell hits
+carry the same path and original cell source. Publication reuses the frozen
+plan, including when the same declaration was mounted more than once.
+
+For a top or bottom rail, `table.align_columns(PanelPath::root(), AxisRef::X,
+positions)?` uses that occurrence's actual host X projection. Other paths
+and perpendicular sides are errors. Share endpoint clearance with host
+gutters and other scientific rails, including space for row headings.
+Supply the wrapped height from the projected partition back to the parent
+before accepting the rail. The table does not train the host domain.
+
 #### Columns at scientific positions
 
 `table.align_columns(path, AxisRef::X, [0., 2., 10.])?` addresses a direct

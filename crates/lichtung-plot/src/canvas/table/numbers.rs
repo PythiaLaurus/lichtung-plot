@@ -7,9 +7,7 @@ use crate::{
     builder::PlotDescription,
     font::canonical::OperationContext,
     numeric::{
-        context::{
-            CanvasPanelOrigin, ContextValue, Identity, NumericPurpose, NumericRole, OwnerInfo,
-        },
+        context::{ContextValue, Identity, NumericPurpose, NumericRole, OwnerInfo},
         operand::Operand,
         set::NumericPresentation,
         source::NumericBinding,
@@ -24,18 +22,38 @@ pub(super) fn prepare(
     plot: &PlotDescription,
     data: &TableData,
     operation: &OperationContext,
-    canvas: Option<(CanvasPanelOrigin, usize)>,
+    mount: super::Mount<'_, '_>,
 ) -> Result<Columns> {
-    let mut owner = OwnerInfo::for_source(plot, None)?;
-    if let Some((origin, level)) = canvas {
-        owner.canvas = origin.grid_cell();
-        owner.free_panel = origin.free_panel();
-        owner.canvas_occurrence = Some(level);
-    }
+    let (owner, plot_id) = match mount {
+        super::Mount::Root => (OwnerInfo::for_source(plot, None)?, None),
+        super::Mount::Grid {
+            placements,
+            index,
+            level,
+            ..
+        } => {
+            let mut owner = OwnerInfo::for_source(plot, None)?;
+            let origin = placements.owner_origin(index);
+            owner.canvas = origin.grid_cell();
+            owner.free_panel = origin.free_panel();
+            owner.canvas_occurrence = Some(level);
+            (owner, None)
+        }
+        super::Mount::Rail { host, index } => {
+            let mut owner = host.scope.numeric_owner.try_copy()?;
+            owner.kind = Some(plot.kind());
+            owner.component_rail = Some(
+                u32::try_from(index)
+                    .map_err(|_| crate::Error::Render("table rail index overflowed".into()))?,
+            );
+            owner.plot_occurrence = Some(host.scope.id.slot);
+            (owner, Some(&host.scope.id))
+        }
+    };
     let binding = NumericBinding {
         operation,
         owner: &owner,
-        plot_id: None,
+        plot_id,
     };
     let ids = plot.configured_source_rows()?;
     let mut columns = BTreeMap::<usize, Vec<ContextValue>>::new();

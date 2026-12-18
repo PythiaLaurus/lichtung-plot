@@ -418,6 +418,10 @@ pub(crate) enum PlotComponentKind {
         options: Option<crate::layout::ComponentOptions>,
     },
     Placement(Box<crate::composition::Placement>),
+    Table {
+        declaration: Arc<crate::Plot<crate::kind::Table>>,
+        options: Option<crate::layout::ComponentOptions>,
+    },
     Fixed {
         declaration: Box<crate::composition::PlotFixedSource>,
         options: Option<crate::layout::ComponentOptions>,
@@ -438,7 +442,7 @@ pub(crate) enum PlotComponentKind {
 
 /// Borrowed view of one attached Plot component in declaration order.
 ///
-/// The view borrows the unique GridLines, Element, fixed-content, text,
+/// The view borrows the unique GridLines, Element, fixed-content, table, text,
 /// axis, ticks, authored legend rail or floating placement declaration without
 /// cloning its payload. `Plot::component` reattaches the exact source and
 /// placement or rail options. `Plot::component_with` accepts rail views only;
@@ -458,6 +462,7 @@ pub(crate) enum PlotComponentRefKind<'a> {
         gap: f64,
     },
     Placement(&'a crate::composition::Placement),
+    Table(&'a PlotTableComponent),
     Fixed {
         declaration: &'a PlotFixedComponent,
     },
@@ -479,6 +484,15 @@ pub(crate) enum PlotComponentRefKind<'a> {
 }
 
 impl PlotComponentRef<'_> {
+    /// The native Table declaration, including its typed cells and column alignment.
+    #[must_use]
+    pub fn get_table(&self) -> Option<&crate::Plot<crate::kind::Table>> {
+        match self.kind {
+            PlotComponentRefKind::Table(table) => Some(&table.source),
+            _ => None,
+        }
+    }
+
     /// Plot-relative target as declared, or `None` for an untargeted component.
     #[must_use]
     pub const fn get_target(&self) -> Option<&crate::elements::ViewTarget> {
@@ -516,6 +530,7 @@ impl PlotComponentRef<'_> {
             PlotComponentRefKind::GridLines(declaration) => Some(declaration),
             PlotComponentRefKind::Element { .. }
             | PlotComponentRefKind::Placement(_)
+            | PlotComponentRefKind::Table(_)
             | PlotComponentRefKind::Fixed { .. }
             | PlotComponentRefKind::Text { .. }
             | PlotComponentRefKind::TextPanel { .. }
@@ -529,6 +544,7 @@ impl PlotComponentRef<'_> {
         match self.kind {
             PlotComponentRefKind::GridLines(_)
             | PlotComponentRefKind::Placement(_)
+            | PlotComponentRefKind::Table(_)
             | PlotComponentRefKind::Fixed { .. }
             | PlotComponentRefKind::Text { .. }
             | PlotComponentRefKind::TextPanel { .. }
@@ -665,6 +681,7 @@ impl PlotComponentRef<'_> {
     pub fn get_side(&self) -> Option<crate::coordinates::AxisSide> {
         match self.kind {
             PlotComponentRefKind::GridLines(_) | PlotComponentRefKind::Placement(_) => None,
+            PlotComponentRefKind::Table(table) => Some(table.side),
             PlotComponentRefKind::Fixed { declaration } => Some(declaration.side),
             PlotComponentRefKind::Element { side, .. }
             | PlotComponentRefKind::Text { side, .. }
@@ -678,6 +695,7 @@ impl PlotComponentRef<'_> {
     pub fn get_gap(&self) -> f64 {
         match self.kind {
             PlotComponentRefKind::GridLines(_) | PlotComponentRefKind::Placement(_) => 0.0,
+            PlotComponentRefKind::Table(table) => table.gap,
             PlotComponentRefKind::Fixed { declaration } => declaration.gap,
             PlotComponentRefKind::Element { gap, .. }
             | PlotComponentRefKind::Text { gap, .. }
@@ -932,6 +950,44 @@ macro_rules! image_path_component {
     )+};
 }
 image_path_component!(&str, String, &Path, PathBuf, &PathBuf);
+
+impl TryFrom<crate::plots::Cell> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(cell: crate::plots::Cell) -> crate::Result<Self> {
+        Self::try_from(cell.into_component_table()?)
+    }
+}
+
+impl TryFrom<&crate::plots::Cell> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(cell: &crate::plots::Cell) -> crate::Result<Self> {
+        Self::try_from(cell.clone())
+    }
+}
+
+impl TryFrom<crate::Plot<crate::kind::Table>> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(table: crate::Plot<crate::kind::Table>) -> crate::Result<Self> {
+        Ok(Self {
+            target: None,
+            kind: PlotComponentKind::Table {
+                declaration: crate::data::source::source_arc(table)?,
+                options: None,
+            },
+        })
+    }
+}
+
+impl TryFrom<&crate::Plot<crate::kind::Table>> for PlotComponent {
+    type Error = crate::Error;
+
+    fn try_from(table: &crate::Plot<crate::kind::Table>) -> crate::Result<Self> {
+        Self::try_from(table.clone())
+    }
+}
 
 impl TryFrom<crate::Text> for PlotComponent {
     type Error = crate::Error;
@@ -1218,6 +1274,15 @@ impl TryFrom<PlotComponentRef<'_>> for PlotComponent {
                 component.target = value.target.cloned();
                 Ok(component)
             }
+            PlotComponentRefKind::Table(table) => Ok(Self {
+                target: value.target.cloned(),
+                kind: PlotComponentKind::Table {
+                    declaration: Arc::clone(&table.source),
+                    options: Some(
+                        crate::layout::ComponentOptions::side(table.side).gap(table.gap)?,
+                    ),
+                },
+            }),
             PlotComponentRefKind::Fixed { declaration } => {
                 let options =
                     crate::layout::ComponentOptions::side(declaration.side).gap(declaration.gap)?;
@@ -1303,6 +1368,24 @@ pub(crate) struct PlotElementComponent {
     pub(crate) source: std::sync::Arc<crate::canvas::element_panel::ElementPanelSource>,
     pub(crate) side: crate::coordinates::AxisSide,
     pub(crate) gap: f64,
+}
+
+#[derive(Clone)]
+pub(crate) struct PlotTableComponent {
+    pub(crate) target: Option<PanelTarget>,
+    pub(crate) source: Arc<crate::Plot<crate::kind::Table>>,
+    pub(crate) side: crate::coordinates::AxisSide,
+    pub(crate) gap: f64,
+}
+
+impl std::fmt::Debug for PlotTableComponent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlotTableComponent")
+            .field("shape", &self.source.table_shape())
+            .field("side", &self.side)
+            .field("gap", &self.gap)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone)]
@@ -1523,6 +1606,13 @@ impl SharedPayload {
                     kind: PlotComponentRefKind::Placement(&component.placement),
                 })
             }
+            ComponentOrder::Table(index) => {
+                let table = self.table_components.get(index)?;
+                Some(PlotComponentRef {
+                    target: table.target.as_ref().map(PanelTarget::declaration),
+                    kind: PlotComponentRefKind::Table(table),
+                })
+            }
             ComponentOrder::Fixed(index) => {
                 let component = self.fixed_components.get(index)?;
                 Some(PlotComponentRef {
@@ -1577,6 +1667,7 @@ pub(crate) enum ComponentOrder {
     GridLines(usize),
     Element(usize),
     Fixed(usize),
+    Table(usize),
     Placement(usize),
     Text(usize),
     Guide(usize),
@@ -1729,6 +1820,7 @@ pub(crate) struct SharedPayload {
     pub(crate) element_component_orders: std::collections::HashMap<crate::data::InstanceId, usize>,
     pub(crate) fixed_components: Vec<PlotFixedComponent>,
     pub(crate) floating_components: Vec<PlotFloat>,
+    pub(crate) table_components: Vec<PlotTableComponent>,
     pub(crate) text_components: Vec<PlotTextComponent>,
     pub(crate) guide_components: Vec<PlotGuideComponent>,
     pub(crate) component_order: Vec<ComponentOrder>,
@@ -2132,6 +2224,7 @@ impl PlotDescription {
                 element_component_orders: std::collections::HashMap::new(),
                 fixed_components: Vec::new(),
                 floating_components: Vec::new(),
+                table_components: Vec::new(),
                 text_components: Vec::new(),
                 guide_components: Vec::new(),
                 component_order: Vec::new(),
@@ -3087,6 +3180,7 @@ impl PlotDescription {
             ComponentOrder::Element(index) => {
                 self.payload.element_components[index].target.as_ref()
             }
+            ComponentOrder::Table(index) => self.payload.table_components[index].target.as_ref(),
             ComponentOrder::Fixed(index) => self.payload.fixed_components[index].target.as_ref(),
             ComponentOrder::Text(index) => self.payload.text_components[index].target.as_ref(),
             ComponentOrder::Guide(index) => self.payload.guide_components[index].target.as_ref(),
@@ -3158,14 +3252,20 @@ impl PlotDescription {
     }
 
     pub(crate) fn has_axis_rails(&self) -> bool {
-        self.guide_components_spec()
+        self.payload
+            .table_components
             .iter()
-            .any(|component| component.source.axis().is_some_and(|axis| axis.visible))
+            .any(|table| table.source.get_column_alignment().is_some())
+            || self
+                .guide_components_spec()
+                .iter()
+                .any(|component| component.source.axis().is_some_and(|axis| axis.visible))
     }
 
     pub(crate) fn has_rail_components(&self) -> bool {
         !self.payload.element_components.is_empty()
             || !self.payload.fixed_components.is_empty()
+            || !self.payload.table_components.is_empty()
             || !self.payload.text_components.is_empty()
             || !self.payload.guide_components.is_empty()
     }
