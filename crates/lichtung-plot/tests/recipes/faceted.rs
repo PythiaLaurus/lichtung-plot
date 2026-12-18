@@ -1,3 +1,5 @@
+mod content;
+
 use lichtung_plot::{
     coordinates::{AxisOptions, AxisRef, DataAreaCorner},
     data::DataRole,
@@ -460,7 +462,7 @@ fn native_composition_recaptures_the_ordered_base_and_picks_rebound_points() -> 
 }
 
 #[test]
-fn faceted_recipe_content_fails_explicitly_outside_the_native_base() -> Result<()> {
+fn faceted_placement_keeps_the_series_and_rejects_style_and_frozen_base_reads() -> Result<()> {
     use lichtung_plot::{
         composition::{CompositionPlan, Placement},
         recipe::PlotRecipeScope,
@@ -468,8 +470,26 @@ fn faceted_recipe_content_fails_explicitly_outside_the_native_base() -> Result<(
     let plot = Plot::scatter(N::new("x", [1., 2.]), N::new("y", [1., 2.]));
     let root = Plot::facet_series([(("N", 1), &plot), (("S", 2), &plot)], FacetLayout::grid())?;
     let item = Placement::at(&RecipeFigure::Faceted(root.clone()), (0., 0.))?;
-    let err = item.get_recipe().unwrap_err().to_string();
-    assert!(err.contains("Faceted"), "{err}");
+    let placed = item.get_recipe()?;
+    assert_eq!(placed.bindings().len(), 4);
+    assert!(binding_roles(&placed)
+        .iter()
+        .all(|(_, role)| role.starts_with("placements[0].faceted.panels[")));
+    let bindings = Bindings::new()
+        .bind("placement_0_facet_0_x", N::new("x", [1.]))?
+        .bind("placement_0_facet_0_y", N::new("y", [10.]))?
+        .bind("placement_0_facet_1_x", N::new("x", [2.]))?
+        .bind("placement_0_facet_1_y", N::new("y", [90.]))?;
+    let frame =
+        CompositionPlan::new(&plot, placed.placements_with(&bindings)?)?.render_for_picking()?;
+    let key = PanelPath::root().facet(("S", 2));
+    let point = lichtung_plot::coordinates::IntoDataPosition::into_data_position((2., 90.))?;
+    assert!(frame
+        .elements()
+        .iter()
+        .any(|e| e.placement_index() == Some(0)
+            && e.panel() == &key
+            && e.data_position() == Some(&point)));
     assert!(plot
         .component(item)?
         .get_recipe_with_scope(PlotRecipeScope::Style)

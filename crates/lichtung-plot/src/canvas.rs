@@ -4122,7 +4122,6 @@ impl Canvas {
                 suffix.push(PanelStep::Cell(row, column));
             }
             let placements = Arc::make_mut(&mut canvas.placements);
-            placements.set_content_origin(index, None);
             canvas = placements.canvas_mut(index).ok_or_else(|| {
                 Error::Data(format!("expected a nested Canvas at {step:?}").into())
             })?;

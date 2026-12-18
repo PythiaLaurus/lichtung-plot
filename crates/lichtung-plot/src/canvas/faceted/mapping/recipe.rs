@@ -124,16 +124,19 @@ impl Blueprint {
     pub(crate) fn read(
         item: &Item,
         layout: FacetLayout,
+        owner: &str,
         fallback: Option<&str>,
         inputs: &mut Inputs,
     ) -> Result<Self> {
-        let fields = grammar::record_fields(item, FIELDS)?;
+        let fields = grammar::record_fields(item, FIELDS)
+            .map_err(|e| e.with_prefix(&format!("{owner}.map")))?;
         let base_item = fields
             .get("inputs")
-            .ok_or_else(|| invalid("missing faceted.map.inputs"))?;
-        let domain = PanelDomain::read(base_item)?;
+            .ok_or_else(|| invalid(format!("missing {owner}.map.inputs")))?;
+        let row_domain = format!("{owner}.rows");
+        let domain = PanelDomain::read(base_item, owner, &row_domain)?;
         let mut side = |name: &str, required: bool| -> Result<Vec<Dimension>> {
-            let path = format!("faceted.map.{name}");
+            let path = format!("{owner}.map.{name}");
             let Some(side) = fields.get(name) else {
                 if required {
                     return Err(invalid(format!("missing {path}")));
@@ -167,49 +170,27 @@ impl Blueprint {
             matches!(layout, FacetLayout::Row | FacetLayout::Grid),
         )?;
         let columns = side("columns", layout != FacetLayout::Row)?;
-        let base =
-            InputsBlueprint::read(base_item, "faceted.map.inputs", fallback, inputs, domain)?;
-        let draw = DrawBlueprint::read(
-            fields
-                .get("draw")
-                .ok_or_else(|| invalid("missing faceted.map.draw"))?,
-            "faceted.map.draw",
+        let base = InputsBlueprint::read(
+            base_item,
+            &format!("{owner}.map.inputs"),
             fallback,
             inputs,
             domain,
         )?;
-        let mut margins = Vec::new();
-        if let Some(items) = fields.get("margins") {
-            margins = collect_source(array_items(items)?.enumerate().map(|(i, entry)| {
-                let path = format!("faceted.map.margins[{i}]");
-                let table = grammar::record_fields(entry, MARGIN)?;
-                let over: Vec<RawKey> = field(table, "over", None)?;
-                if over.is_empty() {
-                    return Err(invalid(format!(
-                        "{path}.over must name at least one dimension"
-                    )));
-                }
-                let mode = match table.get("mode") {
-                    None => FacetMarginMode::Nested,
-                    Some(m) => match m.as_str() {
-                        Some("independent") => FacetMarginMode::Independent,
-                        Some("nested") => FacetMarginMode::Nested,
-                        _ => {
-                            return Err(invalid(format!(
-                                "{path}.mode must be nested or independent"
-                            )))
-                        }
-                    },
-                };
-                let draw = table
-                    .get("draw")
-                    .map(|d| {
-                        DrawBlueprint::read(d, &format!("{path}.draw"), fallback, inputs, domain)
-                    })
-                    .transpose()?;
-                Ok(Margin { over, mode, draw })
-            }))?;
-        }
+        let draw = DrawBlueprint::read(
+            fields
+                .get("draw")
+                .ok_or_else(|| invalid(format!("missing {owner}.map.draw")))?,
+            &format!("{owner}.map.draw"),
+            fallback,
+            inputs,
+            domain,
+        )?;
+        let margins = fields
+            .get("margins")
+            .map(|items| read_margins(items, owner, fallback, inputs, domain))
+            .transpose()?
+            .unwrap_or_default();
         Ok(Self {
             rows,
             columns,
@@ -220,11 +201,16 @@ impl Blueprint {
                 .map(|v| bool::decode(v, None))
                 .transpose()?,
             margins,
-            edits: edits::read(fields.get("edits"), fallback, inputs, domain)?,
+            edits: edits::read(fields.get("edits"), owner, fallback, inputs, domain)?,
         })
     }
 
-    pub(crate) fn build(self, layout: FacetLayout, resolver: &mut Resolver<'_>) -> Result<Faceted> {
+    pub(crate) fn build(
+        self,
+        layout: FacetLayout,
+        owner: &str,
+        resolver: &mut Resolver<'_>,
+    ) -> Result<Faceted> {
         resolver.begin_plot();
         let primary = self.inputs.primary(resolver)?;
         let mut side = |fields: Vec<Dimension>| {
@@ -240,9 +226,9 @@ impl Blueprint {
         let draw = self
             .draw
             .build(resolver)
-            .map_err(|e| e.with_prefix("faceted.map.draw"))?;
+            .map_err(|e| e.with_prefix(&format!("{owner}.map.draw")))?;
         let mut root = Plot::mapped_root(source_arc(dimensions)?, inputs, draw)
-            .map_err(|e| e.with_prefix("faceted.map.draw"))?;
+            .map_err(|e| e.with_prefix(&format!("{owner}.map.draw")))?;
         if let Some(shrink) = self.shrink {
             root = root.facet_shrink(shrink)?;
         }
@@ -250,28 +236,35 @@ impl Blueprint {
             let draw = m.draw.map(|d| d.build(resolver)).transpose()?;
             root = root
                 .add_margins(m.over, m.mode, draw)
-                .map_err(|e| e.with_prefix(&format!("faceted.map.margins[{i}]")))?;
+                .map_err(|e| e.with_prefix(&format!("{owner}.map.margins[{i}]")))?;
         }
-        edits::apply(root, self.edits, resolver)
+        edits::apply(root, self.edits, owner, resolver)
     }
 }
 
 impl Mapping {
-    pub(crate) fn capture(&self, root: &Faceted, ctx: &mut Capture) -> Result<Value> {
-        self.draw.draw.reject_function("faceted.map.draw")?;
+    pub(crate) fn capture(
+        &self,
+        root: &crate::Canvas,
+        owner: &str,
+        ctx: &mut Capture,
+    ) -> Result<Value> {
+        self.draw
+            .draw
+            .reject_function(&format!("{owner}.map.draw"))?;
         ctx.table_group("data", |ctx| {
             let mut fields = InlineTable::new();
             ctx.begin_panel(&self.inputs);
             let (rows, columns) = self.dimensions.fields();
-            capture_side(&mut fields, "rows", rows, ctx)?;
-            capture_side(&mut fields, "columns", columns, ctx)?;
+            capture_side(&mut fields, owner, "rows", rows, ctx)?;
+            capture_side(&mut fields, owner, "columns", columns, ctx)?;
             fields.insert(
                 "inputs",
-                InputsBlueprint::capture(&self.inputs, "faceted.map.inputs", ctx)?,
+                InputsBlueprint::capture(&self.inputs, &format!("{owner}.map.inputs"), ctx)?,
             );
             fields.insert(
                 "draw",
-                DrawBlueprint::capture(&self.draw.draw, "faceted.map.draw", "draw", ctx)?,
+                DrawBlueprint::capture(&self.draw.draw, &format!("{owner}.map.draw"), "draw", ctx)?,
             );
             if let Some(shrink) = self.shrink {
                 fields.insert("shrink", shrink.into());
@@ -289,18 +282,18 @@ impl Mapping {
                         entry.insert("mode", "independent".into());
                     }
                     if !Arc::ptr_eq(&m.draw, &self.draw) {
-                        let path = format!("faceted.map.margins[{i}].draw");
-                        let owner = format!("margin_{i}");
+                        let path = format!("{owner}.map.margins[{i}].draw");
+                        let prefix = format!("margin_{i}");
                         entry.insert(
                             "draw",
-                            DrawBlueprint::capture(&m.draw.draw, &path, &owner, ctx)?,
+                            DrawBlueprint::capture(&m.draw.draw, &path, &prefix, ctx)?,
                         );
                     }
                     list.push(Value::from(entry));
                 }
                 fields.insert("margins", list.into());
             }
-            edits::capture(self, root, ctx, &mut fields)?;
+            edits::capture(self, root, owner, ctx, &mut fields)?;
             Ok(fields.into())
         })
     }
@@ -308,6 +301,7 @@ impl Mapping {
 
 fn capture_side(
     fields: &mut InlineTable,
+    owner: &str,
     name: &str,
     columns: &[CategoryValues],
     ctx: &mut Capture,
@@ -323,7 +317,7 @@ fn capture_side(
                     ctx.category(
                         c,
                         &format!("facet_{name}_{i}"),
-                        &format!("faceted.map.{name}[{i}].field"),
+                        &format!("{owner}.map.{name}[{i}].field"),
                     )?,
                     c.original_name(),
                 ),
@@ -333,4 +327,40 @@ fn capture_side(
         fields.insert(name, list.into());
     }
     Ok(())
+}
+
+fn read_margins(
+    items: &Item,
+    owner: &str,
+    fallback: Option<&str>,
+    inputs: &mut Inputs,
+    domain: PanelDomain<'_>,
+) -> Result<Vec<Margin>> {
+    collect_source(array_items(items)?.enumerate().map(|(i, entry)| {
+        let path = format!("{owner}.map.margins[{i}]");
+        let table = grammar::record_fields(entry, MARGIN)?;
+        let over: Vec<RawKey> = field(table, "over", None)?;
+        if over.is_empty() {
+            return Err(invalid(format!(
+                "{path}.over must name at least one dimension"
+            )));
+        }
+        let mode = match table.get("mode") {
+            None => FacetMarginMode::Nested,
+            Some(m) => match m.as_str() {
+                Some("independent") => FacetMarginMode::Independent,
+                Some("nested") => FacetMarginMode::Nested,
+                _ => {
+                    return Err(invalid(format!(
+                        "{path}.mode must be nested or independent"
+                    )))
+                }
+            },
+        };
+        let draw = table
+            .get("draw")
+            .map(|d| DrawBlueprint::read(d, &format!("{path}.draw"), fallback, inputs, domain))
+            .transpose()?;
+        Ok(Margin { over, mode, draw })
+    }))
 }

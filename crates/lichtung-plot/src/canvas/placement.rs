@@ -767,10 +767,12 @@ impl Drop for Placements {
 impl Placements {
     // Inspect only direct edges, never descend into a child in this scan.
     pub(super) fn has_recursive_contents(&self) -> bool {
-        self.owners
-            .iter()
-            .flatten()
-            .any(|owner| owner.payload.has_recursive_contents())
+        self.facets.as_ref().is_some_and(|f| f.has_mapping())
+            || self
+                .owners
+                .iter()
+                .flatten()
+                .any(|owner| owner.payload.has_recursive_contents())
             || self.free_owners.iter().any(|owner| match &owner.item {
                 FreeItem::Layout(layout) => layout.payload.has_recursive_contents(),
                 FreeItem::Placement(pin) => pin.has_recursive_contents(),
@@ -781,6 +783,9 @@ impl Placements {
         &mut self,
         pending: &mut Vec<crate::composition::release::Pending>,
     ) {
+        if let Some(facets) = self.facets.take().and_then(Arc::into_inner) {
+            facets.take_recursive_contents(pending);
+        }
         for owner in self.owners.drain(..).flatten() {
             owner.payload.take_recursive_contents(pending);
         }
@@ -1302,6 +1307,10 @@ impl Placements {
         }
     }
     pub fn canvas_mut(&mut self, index: usize) -> Option<&mut Canvas> {
+        // A descendant edit detaches this occurrence from its native binding.
+        if self.content_origin(index).is_some() {
+            self.set_content_origin(index, None);
+        }
         match self.payload_mut(index)? {
             Payload::Canvas(canvas) => Some(Arc::make_mut(canvas)),
             _ => None,

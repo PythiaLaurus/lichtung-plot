@@ -217,6 +217,9 @@ impl Panels {
                     panels = &child.panels;
                     steps = rest;
                 }
+                Some(SupplyContent::Faceted(_)) if matches!(rest, [PanelStep::Facet(_)]) => {
+                    return Ok(())
+                }
                 Some(SupplyContent::Plot(_)) if matches!(rest, [] | [PanelStep::Facet(_)]) => {
                     return Ok(())
                 }
@@ -266,11 +269,18 @@ impl Panels {
                     panels = &child.panels;
                     steps = rest;
                 }
+                Some(SupplyContent::Faceted(_)) if matches!(rest, [PanelStep::Facet(_)]) => {
+                    return Ok(())
+                }
                 Some(SupplyContent::Plot(_)) if rest.is_empty() => return Ok(()),
                 Some(source @ SupplyContent::Bound(_)) if source.permits_plot() => {
                     // A native binding can supply the whole child grid or plot.
                     // Only the path grammar is known before that source arrives.
-                    if rest
+                    let mounts = match rest {
+                        [mounts @ .., PanelStep::Facet(_)] => mounts,
+                        _ => rest,
+                    };
+                    if mounts
                         .iter()
                         .all(|step| matches!(step, PanelStep::Cell(..) | PanelStep::Named(_)))
                     {
@@ -719,12 +729,7 @@ impl Blueprint {
                     )))
                 }
                 DeclaredContent::Canvas(child) => placement::Payload::Canvas(Arc::from(child)),
-                DeclaredContent::Faceted(_) => {
-                    return Err(invalid(format!(
-                        "{}: Faceted requires its own native recipe root",
-                        panel.path
-                    )))
-                }
+                DeclaredContent::Faceted(root) => placement::PanelContent::try_from(*root)?.0,
                 DeclaredContent::Guide(_) => {
                     return Err(invalid(format!(
                         "{}: Legend/LegendGroup/LegendEntry/LegendSymbol recipes are unsupported",
@@ -1010,6 +1015,15 @@ fn capture_panel_payload(
         placement::Payload::Fixed(fixed) => {
             capture_fixed_panel(fixed, panel, context, origin, panel_path)?;
         }
+        placement::Payload::Canvas(child) if child.placements.facets.is_some() => {
+            // Layout retains only the enclosing refillable footprint.
+            if !layout {
+                panel.insert(
+                    "faceted",
+                    child.capture_faceted(context, &format!("{panel_path}.faceted"))?,
+                );
+            }
+        }
         placement::Payload::Canvas(child) => {
             let scope = if layout {
                 CanvasRecipeScope::Layout
@@ -1038,11 +1052,6 @@ impl Canvas {
     }
 
     fn validate_recipe_canvas(&self, path: &str) -> Result<()> {
-        if self.placements.facets.is_some() {
-            return Err(invalid(format!(
-                "{path}: Faceted requires its own native recipe root"
-            )));
-        }
         if !self.placements.is_grid() || self.placements.has_layout_free_panels() {
             return Err(invalid(format!(
                 "{path}: Canvas::free() and free LayoutRect panels are not supported in recipes"

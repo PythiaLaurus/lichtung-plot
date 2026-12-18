@@ -2166,8 +2166,15 @@ mounts and edits intact.
 or mapped scientific root. Both have `_with_operation` forms. The exclusive `[faceted]`
 figure declaration builds `RecipeFigure::Faceted`, with the same native
 check, layout, render, results, publication and recapture path as a Canvas.
-This is a Full root, distinct from `plot` with a row partition. The root
-does not declare a Canvas panel payload or a Style or Layout scope.
+The same Full `faceted` declaration can supply a Canvas grid panel or
+ordinary composition content. It retains the independent series or mapped
+draws, both theme slots and the edits on the mounted occurrences. Binding
+roles and dimensions start at the actual owner, for example
+`canvas.panels[0].faceted.panels[1].plot.input.xy.y` or
+`placements[0].faceted.map.inputs.fields[0].values` with the mapped row
+domain `placements[0].faceted.rows`. Independent mounts have independent
+inputs unless the author shares a binding. A Canvas Layout retains the
+external footprint as a refillable slot. Faceted itself has Full scope only.
 
 `layout` is `"row"`, `"column"`, `"grid"` or `{wrap=N}` with the original
 positive native column request. `scales` defaults to `"fixed"` and also
@@ -2840,8 +2847,10 @@ A `Faceted` base, whether supplied directly or through `RecipeFigure`,
 is captured as the full `[faceted]` root and `[base] native = true`.
 The base and placements share one binding graph. Recapturing a rebuilt
 plan preserves the acquisition roles, typed panel paths, display requests
-and parent edits. A Faceted declaration cannot be embedded as recipe
-placement content, a native content binding or a Style. Using this base
+and parent edits. A `native={binding="model"}` content reference can
+instead receive a portable `Faceted` configuration. Recapture retains that
+whole-object requirement until the mounted configuration is edited.
+Using the editable Faceted root base
 as a frozen scene supplier (`drawn` or `text_outline` with `source="base"`)
 is rejected before input resolution; ordinary keyed placement targets and
 picking still address the live base.

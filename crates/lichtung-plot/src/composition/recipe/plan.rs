@@ -312,7 +312,7 @@ impl CompositionPlan {
         let mut context = Capture::new();
         let mut fields = InlineTable::new();
         let mut base = InlineTable::new();
-        if let super::Source::Faceted(root) = &self.base.0 {
+        if let CompositionSource(super::Source::Faceted(root), None) = &self.base {
             // Keep the editable root and the plan on the same binding graph.
             fields.insert("faceted", root.capture_recipe(&mut context)?);
             base.insert("native", true.into());

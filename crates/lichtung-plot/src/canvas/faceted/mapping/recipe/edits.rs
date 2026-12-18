@@ -106,6 +106,7 @@ fn read_annotation(v: &Item) -> Result<Annotation> {
 
 pub(super) fn read(
     item: Option<&Item>,
+    owner: &str,
     fallback: Option<&str>,
     inputs: &mut Inputs,
     domain: PanelDomain<'_>,
@@ -118,8 +119,8 @@ pub(super) fn read(
     seen.try_reserve(items.len())
         .map_err(|e| invalid(format!("mapped edits: {e}")))?;
     collect_source(items.enumerate().map(|(i, item)| {
-        let path = format!("faceted.map.edits[{i}]");
-        let fields = grammar::record_fields(item, FIELDS)?;
+        let path = format!("{owner}.map.edits[{i}]");
+        let fields = grammar::record_fields(item, FIELDS).map_err(|e| e.with_prefix(&path))?;
         let cell: FacetCell = field(fields, "facet", None)?;
         if fields.len() == 1 || !seen.insert(cell.try_copy()?) {
             return Err(invalid(format!(
@@ -244,6 +245,7 @@ impl Contribution {
 pub(super) fn apply(
     mut root: Faceted,
     edits: Vec<Edit>,
+    owner: &str,
     resolver: &mut Resolver<'_>,
 ) -> Result<Faceted> {
     for (i, edit) in edits.into_iter().enumerate() {
@@ -251,7 +253,7 @@ pub(super) fn apply(
         let path = PanelPath::root().facet(edit.cell.try_copy()?);
         let index = root
             .index(&path)
-            .map_err(|e| e.with_prefix(&format!("faceted.map.edits[{i}]")))?;
+            .map_err(|e| e.with_prefix(&format!("{owner}.map.edits[{i}]")))?;
         if let Some(plot) = edit.plot {
             let plot = resolver.with_nested_plot(|r| plot.build_mounted_description(r, None))?;
             root = root.replace_panel(
@@ -263,7 +265,7 @@ pub(super) fn apply(
             root = draw
                 .build(resolver)
                 .and_then(|draw| root.map_facets(draw, path.clone(), FacetMapMode::Replace))
-                .map_err(|e| e.with_prefix(&format!("faceted.map.edits[{i}].replace")))?;
+                .map_err(|e| e.with_prefix(&format!("{owner}.map.edits[{i}].replace")))?;
         }
         root = regions::apply(root, index, edit.regions, resolver)?;
         if let ThemeEdit::Set(theme) = edit.theme {
@@ -338,10 +340,12 @@ pub(super) fn apply(
 
 pub(super) fn capture(
     mapping: &Mapping,
-    root: &Faceted,
+    root: &crate::Canvas,
+    owner: &str,
     ctx: &mut Capture,
     fields: &mut InlineTable,
 ) -> Result<()> {
+    let positions = root.placements.facets.as_deref().expect("facet root");
     let mut entries = Array::new();
     let mut initial = &mapping.draw;
     let mut margins = mapping.margins.iter().peekable();
@@ -350,21 +354,19 @@ pub(super) fn capture(
         if let Some(margin) = margins.next_if(|m| m.start == ordinal) {
             initial = &margin.draw;
         }
-        let index = root.positions().authored[ordinal];
+        let index = positions.authored[ordinal];
         let cell = &member.group.cell;
-        let path = format!("faceted.map.edits[{}]", entries.len());
+        let path = format!("{owner}.map.edits[{}]", entries.len());
         let mut edit = InlineTable::new();
         let mut slots = Vec::new();
         let mut overlays = Array::new();
         let mut removed = Vec::new();
-        let plot = root.canvas.placements.plot(index).expect("mounted plot");
-        let mut active = HashSet::new();
-        if !member.overlays.is_empty() {
-            active
-                .try_reserve(plot.added_layers_spec().len())
-                .map_err(|e| invalid(format!("{path}: {e}")))?;
-            active.extend(plot.added_layers_spec().iter().map(|e| e.slot));
-        }
+        let plot = root.placements.plot(index).expect("mounted plot");
+        let active = if member.overlays.is_empty() {
+            HashSet::new()
+        } else {
+            super::super::installed_slots(plot)?
+        };
         for layer in &member.overlays {
             let live = layer.slots.iter().filter(|s| active.contains(s)).count();
             if live == 0 {
@@ -384,7 +386,7 @@ pub(super) fn capture(
         match &member.primary {
             None => {
                 let mut child = plot.clone();
-                if let Some(owner) = root.positions().edits.get(&index) {
+                if let Some(owner) = positions.edits.get(&index) {
                     child = owner.snapshot(child)?;
                 }
                 crate::canvas::faceted::strip_layers(&mut child, |slot| {
@@ -419,10 +421,10 @@ pub(super) fn capture(
         if !removed.is_empty() {
             edit.insert("removed_overlay_slots", removed.encode());
         }
-        if let Some(owner) = root.positions().edits.get(&index) {
+        if let Some(owner) = positions.edits.get(&index) {
             regions::capture(owner, plot, member.primary.is_some(), &path, &mut edit)?;
+            capture_controls(owner, plot, &mut edit, &mut slots)?;
         }
-        capture_controls(root, index, &mut edit, &mut slots)?;
         if !slots.is_empty() {
             edit.insert("contribution_slots", slots.encode());
             edit.insert(
@@ -445,15 +447,11 @@ pub(super) fn capture(
 }
 
 fn capture_controls(
-    root: &Faceted,
-    index: usize,
+    owner: &crate::canvas::faceted::PanelEdits,
+    plot: &crate::builder::PlotDescription,
     edit: &mut InlineTable,
     slots: &mut Vec<usize>,
 ) -> Result<()> {
-    let Some(owner) = root.positions().edits.get(&index) else {
-        return Ok(());
-    };
-    let plot = root.canvas.placements.plot(index).expect("mounted member");
     if owner.root.theme {
         if let Some(theme) = &plot.payload.theme {
             edit.insert("theme", theme.encode_field(None, "faceted theme")?);

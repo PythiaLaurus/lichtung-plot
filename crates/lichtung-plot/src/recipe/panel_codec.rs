@@ -37,16 +37,16 @@ choice!(PanelRole {X=>"x", Y=>"y", Value=>"value", Data=>"data"});
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PanelDomain<'a> {
     Rows(&'a str),
-    Wide,
-    Grid,
+    Wide(&'a str),
+    Grid(&'a str),
 }
 
 impl<'a> PanelDomain<'a> {
-    pub(crate) fn read(item: &Item) -> Result<Self> {
+    pub(crate) fn read(item: &Item, owner: &'a str, rows: &'a str) -> Result<Self> {
         let mut domain = if item.get("grid").is_some() {
-            Self::Grid
+            Self::Grid(owner)
         } else {
-            Self::Rows("faceted.rows")
+            Self::Rows(rows)
         };
         let Some(fields) = item.get("fields") else {
             return Ok(domain);
@@ -55,34 +55,36 @@ impl<'a> PanelDomain<'a> {
             crate::operation::check()?;
             if field.get("column_identity").is_some() {
                 if !matches!(domain, Self::Rows(_)) {
-                    return Err(invalid("faceted.map.inputs: multiple primary collections"));
+                    return Err(invalid(format!(
+                        "{owner}.map.inputs: multiple primary collections"
+                    )));
                 }
-                domain = Self::Wide;
+                domain = Self::Wide(owner);
             }
         }
         Ok(domain)
     }
 
-    pub(crate) fn observations(self) -> &'a str {
+    pub(crate) fn observations(self) -> String {
         match self {
-            Self::Rows(domain) => domain,
-            Self::Grid | Self::Wide => "faceted.cells",
+            Self::Rows(domain) => domain.to_owned(),
+            Self::Grid(owner) | Self::Wide(owner) => format!("{owner}.cells"),
         }
     }
 
-    fn collection_rows(self) -> &'a str {
+    fn collection_rows(self) -> String {
         match self {
-            Self::Rows(domain) => domain,
-            Self::Grid | Self::Wide => "faceted.rows",
+            Self::Rows(domain) => domain.to_owned(),
+            Self::Grid(owner) | Self::Wide(owner) => format!("{owner}.rows"),
         }
     }
 
     pub(crate) fn scope<'g, 'r>(self, group: Group<'g, 'r>) -> Group<'g, 'r> {
         match self {
             Self::Rows(_) => group,
-            Self::Wide | Self::Grid => group
-                .rectangular("faceted")
-                .with_generated_columns(self == Self::Wide),
+            Self::Wide(owner) | Self::Grid(owner) => group
+                .rectangular(owner)
+                .with_generated_columns(matches!(self, Self::Wide(_))),
         }
     }
 }
@@ -194,7 +196,7 @@ impl InputsBlueprint {
             &mut inputs.bindings,
         )?;
         let mut group = domain.scope(group);
-        let grid = if domain == PanelDomain::Grid {
+        let grid = if matches!(domain, PanelDomain::Grid(_)) {
             let fill = group
                 .nested("grid", &["fill"])?
                 .required("fill", BindingValueType::NumericVariables)?;
@@ -484,7 +486,7 @@ impl DrawBlueprint {
                     &scope,
                     fallback.as_deref(),
                     inputs,
-                    domain.observations(),
+                    &domain.observations(),
                 )?;
                 region_plots.push((name.to_owned(), plot));
             }
@@ -996,7 +998,7 @@ fn read_fields(
             let role = DataRole::from_name(name)
                 .filter(|role| original_role_accepts(*role, kind))
                 .ok_or_else(|| invalid(format!("{path}: invalid role {name:?} for field type")))?;
-            if domain == PanelDomain::Grid && GRID_ROLES.contains(&role) {
+            if matches!(domain, PanelDomain::Grid(_)) && GRID_ROLES.contains(&role) {
                 return Err(invalid(format!("{path}: grid already supplies {name}")));
             }
             DataSelector::Role(role)

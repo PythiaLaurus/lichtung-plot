@@ -31,7 +31,7 @@ pub(crate) use plan::{
 use projection::Projection;
 
 pub(crate) const CONTENT_FIELDS: &[&str] = &[
-    "plot", "text", "asset", "frozen", "native", "canvas", "drawn", "axis", "ticks",
+    "plot", "text", "asset", "frozen", "native", "canvas", "faceted", "drawn", "axis", "ticks",
 ];
 pub(crate) const FIXED_FIELDS: &[&str] = &["width", "height", "fit", "position", "image_rendering"];
 
@@ -106,6 +106,7 @@ pub(crate) fn content_properties(ctx: &mut Schema) -> Vec<(&'static str, serde_j
             let value = match name {
                 "plot" => crate::builder::recipe::schema(ctx),
                 "canvas" => crate::canvas::recipe::schema(ctx),
+                "faceted" => crate::canvas::faceted::recipe::schema(ctx),
                 "text" => ctx.named("TextPanel", crate::canvas::PanelProse::schema),
                 "asset" => grammar::any_of([
                     ctx.reference::<String>(),
@@ -310,6 +311,7 @@ pub(crate) enum SupplyContent {
     Axis(Box<axis_recipe::Blueprint>),
     Plot(Box<Blueprint>),
     Canvas(Box<crate::canvas::recipe::Blueprint>),
+    Faceted(Box<crate::canvas::faceted::recipe::Blueprint>),
     Text(crate::canvas::PanelProse, crate::recipe::boxes::Formulas),
     Asset(PathBuf),
     Bound(BindingRequirement),
@@ -324,7 +326,7 @@ impl SupplyContent {
 
     pub(crate) fn permits_native_layout(&self) -> bool {
         match self {
-            Self::Plot(_) | Self::Canvas(_) | Self::Text(..) => true,
+            Self::Plot(_) | Self::Canvas(_) | Self::Faceted(_) | Self::Text(..) => true,
             Self::Bound(binding) => binding.value_type() == BindingValueType::Native,
             Self::Asset(_) | Self::Drawn(_) | Self::Axis(_) => false,
         }
@@ -341,6 +343,7 @@ impl SupplyContent {
                 Source::Axis(Box::new(axis.build(resolver)?)),
                 None,
             )),
+            Self::Faceted(root) => resolver.with_nested_plot(|r| Ok(root.build(r)?.into())),
             Self::Text(text, formulas) => {
                 formulas.resolve(resolver)?;
                 Ok(CompositionSource(Source::Text(text), None))
@@ -480,6 +483,15 @@ pub(crate) fn read_content(
                 crate::canvas::recipe::Blueprint::read(item, &field, fallback, requirements)?;
             Ok(SupplyContent::Canvas(Box::new(canvas)))
         }
+        "faceted" => {
+            let root = crate::canvas::faceted::recipe::Blueprint::read(
+                item,
+                &field,
+                fallback,
+                requirements,
+            )?;
+            Ok(SupplyContent::Faceted(Box::new(root)))
+        }
         "text" => {
             let formulas = crate::recipe::boxes::ReadScope::begin();
             let text = crate::canvas::PanelProse::decode(item, None)?;
@@ -542,10 +554,12 @@ pub(crate) fn capture_content(
                 plot.capture_recipe(context, &format!("{path}.plot"))?,
             );
         }
-        Source::Faceted(_) => {
-            return Err(invalid(format!(
-                "{path}: Faceted recipes require a native composition base, not embedded content"
-            )))
+        Source::Faceted(root) => {
+            fields.insert(
+                "faceted",
+                root.canvas
+                    .capture_faceted(context, &format!("{path}.faceted"))?,
+            );
         }
         Source::Canvas(canvas) => {
             fields.insert(
@@ -618,11 +632,7 @@ impl CompositionSource {
         let mut context = Capture::new();
         let (root, value) = match &self.0 {
             Source::Text(text) => return text.validate_recipe_text(),
-            Source::Faceted(_) => {
-                return Err(invalid(
-                    "Faceted recipes require a native composition base, not a content binding",
-                ))
-            }
+            Source::Faceted(root) => ("faceted", root.capture_recipe(&mut context)?),
             Source::Plot(plot) => ("plot", plot.capture_recipe(&mut context, "plot")?),
             Source::Canvas(canvas) => (
                 "canvas",

@@ -2973,6 +2973,11 @@
                                   },
                                   {
                                     "required": [
+                                      "faceted"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
                                       "drawn"
                                     ]
                                   },
@@ -3103,6 +3108,11 @@
                                     },
                                     {
                                       "required": [
+                                        "faceted"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
                                         "drawn"
                                       ]
                                     },
@@ -3199,6 +3209,11 @@
                                     {
                                       "required": [
                                         "canvas"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "faceted"
                                       ]
                                     },
                                     {
@@ -3305,6 +3320,9 @@
                       },
                       "drawn": {
                         "$ref": "#/$defs/DrawnSource"
+                      },
+                      "faceted": {
+                        "$ref": "#/$defs/Faceted"
                       },
                       "fit": {
                         "$ref": "#/$defs/ObjectFit"
@@ -5134,6 +5152,11 @@
             },
             {
               "required": [
+                "faceted"
+              ]
+            },
+            {
+              "required": [
                 "drawn"
               ]
             },
@@ -5193,6 +5216,9 @@
         },
         "drawn": {
           "$ref": "#/$defs/DrawnSource"
+        },
+        "faceted": {
+          "$ref": "#/$defs/Faceted"
         },
         "frozen": {
           "$ref": "#/$defs/ContentReference"
@@ -5865,6 +5891,11 @@
             },
             {
               "required": [
+                "faceted"
+              ]
+            },
+            {
+              "required": [
                 "drawn"
               ]
             },
@@ -5924,6 +5955,9 @@
         },
         "drawn": {
           "$ref": "#/$defs/DrawnSource"
+        },
+        "faceted": {
+          "$ref": "#/$defs/Faceted"
         },
         "frozen": {
           "$ref": "#/$defs/ContentReference"
@@ -19275,6 +19309,11 @@
                 },
                 {
                   "required": [
+                    "faceted"
+                  ]
+                },
+                {
+                  "required": [
                     "drawn"
                   ]
                 },
@@ -19481,6 +19520,9 @@
             },
             "drawn": {
               "$ref": "#/$defs/DrawnSource"
+            },
+            "faceted": {
+              "$ref": "#/$defs/Faceted"
             },
             "fit": {
               "$ref": "#/$defs/Option_ObjectFit"
@@ -55875,6 +55917,11 @@
                 },
                 {
                   "required": [
+                    "faceted"
+                  ]
+                },
+                {
+                  "required": [
                     "drawn"
                   ]
                 },
@@ -55934,6 +55981,9 @@
             },
             "drawn": {
               "$ref": "#/$defs/DrawnSource"
+            },
+            "faceted": {
+              "$ref": "#/$defs/Faceted"
             },
             "frozen": {
               "$ref": "#/$defs/ContentReference"

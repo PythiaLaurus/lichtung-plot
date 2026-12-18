@@ -31,7 +31,7 @@ use crate::{
         schema::{self as grammar, Schema},
         Recipe,
     },
-    Plot, Result, Theme,
+    Canvas, Plot, Result, Theme,
 };
 
 const WRAP: &[grammar::Field] = &[grammar::custom("wrap", true, |ctx| {
@@ -102,6 +102,7 @@ struct EmptyPanel {
 
 fn read_empty_panels(
     item: &Item,
+    path: &str,
     panels: Option<&[Panel]>,
     mut seen: HashSet<FacetCell>,
 ) -> Result<Vec<EmptyPanel>> {
@@ -122,15 +123,15 @@ fn read_empty_panels(
             || !seen.insert(cell.try_copy()?)
         {
             return Err(invalid(format!(
-                "faceted.empty_panels: expected a unique unoccupied crossing, got {cell:?}"
+                "{path}.empty_panels: expected a unique unoccupied crossing, got {cell:?}"
             )));
         }
         let theme = field(fields, "theme", Some(None))?;
         let notes: Vec<PlotTextAnnotation> = field(fields, "annotations", Some(Vec::new()))?;
         if theme.is_none() && notes.is_empty() {
-            return Err(invalid(
-                "faceted.empty_panels requires a theme or annotations",
-            ));
+            return Err(invalid(format!(
+                "{path}.empty_panels requires a theme or annotations"
+            )));
         }
         for note in &notes {
             if note.get_target().is_some() {
@@ -203,6 +204,7 @@ enum Order {
 }
 
 pub(crate) struct Blueprint {
+    path: String,
     layout: FacetLayout,
     rows: Option<Order>,
     columns: Option<Order>,
@@ -220,24 +222,34 @@ pub(crate) struct Blueprint {
 }
 
 impl Blueprint {
-    pub(crate) fn read(item: &Item, fallback: Option<&str>, inputs: &mut Inputs) -> Result<Self> {
-        let fields = grammar::record_fields(item, FIELDS)?;
+    pub(crate) fn read(
+        item: &Item,
+        path: &str,
+        fallback: Option<&str>,
+        inputs: &mut Inputs,
+    ) -> Result<Self> {
+        crate::canvas::recipe::check_descent()?;
+        let fields = grammar::record_fields(item, FIELDS).map_err(|e| e.with_prefix(path))?;
         if fields
             .get("scope")
             .is_some_and(|s| s.as_str() != Some("full"))
         {
-            return Err(invalid("Faceted requires full scope"));
+            return Err(invalid(format!("{path}: Faceted requires full scope")));
         }
-        let layout = field(fields, "layout", None)?;
+        let layout = field(fields, "layout", None).map_err(|e| e.with_prefix(path))?;
         let (source, seen) = match (fields.get("panels"), fields.get("map")) {
-            (Some(items), None) => read_panels(layout, items, fallback, inputs)?,
+            (Some(items), None) => read_panels(layout, items, path, fallback, inputs)?,
             (None, Some(item)) => (
                 Source::Mapped(Box::new(mapped::Blueprint::read(
-                    item, layout, fallback, inputs,
+                    item, layout, path, fallback, inputs,
                 )?)),
                 HashSet::new(),
             ),
-            _ => return Err(invalid("faceted requires exactly one of panels or map")),
+            _ => {
+                return Err(invalid(format!(
+                    "{path} requires exactly one of panels or map"
+                )))
+            }
         };
         let panels = match &source {
             Source::Panels(panels) => Some(panels.as_slice()),
@@ -265,15 +277,16 @@ impl Blueprint {
         let empty_panels = match fields.get("empty_panels") {
             None => Vec::new(),
             Some(item) if layout == FacetLayout::Grid && empty == FacetEmpty::Keep => {
-                read_empty_panels(item, panels, seen)?
+                read_empty_panels(item, path, panels, seen)?
             }
             Some(_) => {
-                return Err(invalid(
-                    "faceted.empty_panels requires a grid with empty = keep",
-                ))
+                return Err(invalid(format!(
+                    "{path}.empty_panels requires a grid with empty = keep"
+                )))
             }
         };
         Ok(Self {
+            path: path.to_owned(),
             layout,
             empty,
             empty_panels,
@@ -296,9 +309,10 @@ impl Blueprint {
     }
 
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<Faceted> {
+        crate::canvas::recipe::check_descent()?;
         let mut root = match self.source {
-            Source::Panels(panels) => build_panels(self.layout, panels, resolver)?,
-            Source::Mapped(map) => map.build(self.layout, resolver)?,
+            Source::Panels(panels) => build_panels(self.layout, panels, &self.path, resolver)?,
+            Source::Mapped(map) => map.build(self.layout, &self.path, resolver)?,
         }
         .facet_axes(self.axes)
         .facet_space(self.space)
@@ -315,8 +329,8 @@ impl Blueprint {
                     || root.positions().slots.contains_key(&panel.cell)
                 {
                     return Err(invalid(format!(
-                        "faceted.empty_panels: absent or occupied crossing {:?}",
-                        panel.cell
+                        "{}.empty_panels: absent or occupied crossing {:?}",
+                        self.path, panel.cell
                     )));
                 }
             }
@@ -330,7 +344,7 @@ impl Blueprint {
                 Ok(())
             })?;
         }
-        if self.scales != root.scales {
+        if self.scales != root.positions().scales {
             root = root.facet_scales(self.scales)?;
         }
         let resolve = |item: Option<Order>, side| {
@@ -349,12 +363,13 @@ impl Blueprint {
 fn read_panels(
     layout: FacetLayout,
     items: &Item,
+    owner: &str,
     fallback: Option<&str>,
     inputs: &mut Inputs,
 ) -> Result<(Source, HashSet<FacetCell>)> {
     let mut seen = HashSet::new();
     let panels = collect_source(array_items(items)?.enumerate().map(|(index, item)| {
-        let path = format!("faceted.panels[{index}]");
+        let path = format!("{owner}.panels[{index}]");
         let panel = grammar::record_fields(item, PANEL).map_err(|e| e.with_prefix(&path))?;
         let cell: FacetCell = field(panel, "facet", None).map_err(|e| e.with_prefix(&path))?;
         if (layout == FacetLayout::Grid) != cell.grid_levels().is_some() {
@@ -400,7 +415,9 @@ fn read_panels(
         })
     }))?;
     if panels.is_empty() {
-        return Err(invalid("faceted.panels requires at least one plot"));
+        return Err(invalid(format!(
+            "{owner}.panels requires at least one plot"
+        )));
     }
     Ok((Source::Panels(panels), seen))
 }
@@ -408,6 +425,7 @@ fn read_panels(
 fn build_panels(
     layout: FacetLayout,
     panels: Vec<Panel>,
+    owner: &str,
     resolver: &mut Resolver<'_>,
 ) -> Result<Faceted> {
     let mut owners = Vec::new();
@@ -424,7 +442,7 @@ fn build_panels(
                 edits.validate(&source, &cell)?;
                 Ok(source)
             })
-            .map_err(|e| e.with_prefix(&format!("faceted.panels[{index}] {cell:?}")))?;
+            .map_err(|e| e.with_prefix(&format!("{owner}.panels[{index}] {cell:?}")))?;
         if edits.root.axes != 0
             || edits.root.theme
             || !edits.annotation_slots.is_empty()
@@ -503,16 +521,26 @@ impl PanelEdits {
 }
 
 impl Faceted {
-    fn capture_empty(&self, fields: &mut InlineTable) -> Result<()> {
-        if self.get_facet_empty() == FacetEmpty::Drop {
+    pub(crate) fn capture_recipe(&self, context: &mut Capture) -> Result<Value> {
+        self.canvas.capture_faceted(context, "faceted")
+    }
+}
+
+impl Canvas {
+    fn capture_empty(
+        &self,
+        positions: &super::FacetPositions,
+        fields: &mut InlineTable,
+    ) -> Result<()> {
+        if positions.retained.mode == FacetEmpty::Drop {
             return Ok(());
         }
-        fields.insert("empty", self.get_facet_empty().encode());
-        let edits = &self.positions().retained.edits;
+        fields.insert("empty", positions.retained.mode.encode());
+        let edits = &positions.retained.edits;
         if edits.is_empty() {
             return Ok(());
         }
-        let levels = super::empty::Levels::new(&self.canvas.placements)?;
+        let levels = super::empty::Levels::new(&self.placements)?;
         let mut entries = collect_source(
             edits
                 .iter()
@@ -544,59 +572,63 @@ impl Faceted {
         Ok(())
     }
 
-    pub(crate) fn capture_recipe(&self, context: &mut Capture) -> Result<Value> {
-        let positions = self.positions();
-        positions.validate_targets()?;
-        self.canvas.root_size.validate()?;
+    pub(crate) fn capture_faceted(&self, context: &mut Capture, owner: &str) -> Result<Value> {
+        crate::canvas::recipe::check_descent()?;
+        context.with_nested_plot(|ctx| self.capture_faceted_body(ctx, owner))
+    }
+
+    fn capture_faceted_body(&self, context: &mut Capture, owner: &str) -> Result<Value> {
+        let positions = self.placements.facets.as_deref().expect("facet root");
+        positions
+            .validate_targets()
+            .map_err(|e| e.with_prefix(owner))?;
+        self.root_size.validate()?;
         let mut fields = InlineTable::new();
-        fields.insert("layout", self.layout.encode());
+        fields.insert("layout", positions.layout.encode());
         for (name, keys) in [
-            ("row_order", &self.row_order),
-            ("column_order", &self.column_order),
+            ("row_order", &positions.row_order),
+            ("column_order", &positions.column_order),
         ] {
             if let Some(keys) = keys {
                 fields.insert(name, keys.encode());
             }
         }
-        fields.insert("scales", self.scales.encode());
-        self.capture_empty(&mut fields)?;
+        fields.insert("scales", positions.scales.encode());
+        self.capture_empty(positions, &mut fields)?;
         if positions.space != FacetSpace::Equal {
             fields.insert("space", positions.space.encode());
         }
         if positions.axes != FacetAxes::All {
             fields.insert("axes", positions.axes.encode());
         }
-        if self.canvas.legend_policy != CanvasLegendPolicy::PerPlot {
-            fields.insert("legend_policy", self.canvas.legend_policy.encode());
+        if self.legend_policy != CanvasLegendPolicy::PerPlot {
+            fields.insert("legend_policy", self.legend_policy.encode());
         }
-        if self.canvas.legend_composition != LegendComposition::Combined {
-            fields.insert(
-                "legend_composition",
-                self.canvas.legend_composition.encode(),
-            );
+        if self.legend_composition != LegendComposition::Combined {
+            fields.insert("legend_composition", self.legend_composition.encode());
         }
-        fields.insert("size", self.canvas.root_size.encode());
+        fields.insert("size", self.root_size.encode());
         if let Some(theme) = self.get_theme() {
             fields.insert("theme", theme.try_encode(None)?);
         }
         if let Some(theme) = self.get_default_theme() {
             fields.insert("default_theme", theme.try_encode(None)?);
         }
-        if let Some(mapping) = &self.mapping {
-            fields.insert("map", mapping.capture(self, context)?);
+        if let Some(mapping) = &positions.mapping {
+            fields.insert("map", mapping.capture(self, owner, context)?);
             return Ok(fields.into());
         }
         let mut panels = toml_edit::Array::new();
         for (ordinal, &index) in positions.authored.iter().enumerate() {
             operation::check()?;
             let cell = &positions.cells[index].cell;
-            let path = format!("faceted.panels[{ordinal}]");
+            let path = format!("{owner}.panels[{ordinal}]");
             let mut panel = InlineTable::new();
             panel.insert(
                 "facet",
                 cell.portable_value().map_err(|e| e.with_prefix(&path))?,
             );
-            let plot = self.canvas.placements.plot(index).expect("occupied facet");
+            let plot = self.placements.plot(index).expect("occupied facet");
             let mut child = plot.clone();
             if let Some(edits) = positions.edits.get(&index) {
                 edits.strip_region_axes(&mut child)?;
@@ -618,7 +650,9 @@ impl Faceted {
         fields.insert("panels", panels.into());
         Ok(fields.into())
     }
+}
 
+impl Faceted {
     fn capture(&self) -> Result<Recipe> {
         let mut context = Capture::new();
         let value = self.capture_recipe(&mut context)?;

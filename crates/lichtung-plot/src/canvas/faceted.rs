@@ -99,16 +99,17 @@ impl<S: FacetPlotSource + ?Sized> FacetPlotSource for &S {
 #[derive(Clone)]
 pub struct Faceted {
     pub(crate) canvas: Canvas,
+}
+
+/// Keep the declaration with the occupied slots so a Canvas snapshot
+/// shares the same mapping and edits. Only occupied slots are addressable.
+#[derive(Clone)]
+pub(super) struct FacetPositions {
     layout: FacetLayout,
     mapping: Option<Arc<mapping::Mapping>>,
     scales: FacetScales,
     row_order: Option<Arc<Vec<FacetKey>>>,
     column_order: Option<Arc<Vec<FacetKey>>>,
-}
-
-/// The layout solver uses physical slots. Only occupied slots are addressable.
-#[derive(Clone, Default)]
-pub(super) struct FacetPositions {
     pub(super) axes: crate::layout::FacetAxes,
     pub(super) space: FacetSpace,
     retained: empty::Retained,
@@ -279,7 +280,21 @@ impl Plot {
     ) -> Result<Faceted> {
         let mut rows = HashMap::new();
         let mut columns = HashMap::new();
-        let mut positions = FacetPositions::default();
+        let mut positions = FacetPositions {
+            layout,
+            mapping: None,
+            scales: FacetScales::Fixed,
+            row_order: None,
+            column_order: None,
+            axes: crate::layout::FacetAxes::default(),
+            space: FacetSpace::default(),
+            retained: empty::Retained::default(),
+            slots: HashMap::new(),
+            cells: Vec::new(),
+            authored: Vec::new(),
+            guide_error: None,
+            edits: HashMap::new(),
+        };
         let mut panels = collect_source(panels.enumerate().map(|(i, item)| {
             let (key, source) = item?;
             let cell = Arc::new(key.into());
@@ -345,15 +360,29 @@ impl Plot {
             )
         });
         let canvas = Canvas::from_placements(Placements::faceted(height, width, positions, plots)?);
-        Faceted {
-            canvas,
-            layout,
-            mapping: None,
-            scales: FacetScales::Fixed,
-            row_order: None,
-            column_order: None,
-        }
-        .facet_scales(FacetScales::Fixed)
+        Faceted { canvas }.facet_scales(FacetScales::Fixed)
+    }
+}
+
+impl Placements {
+    // A Canvas edit at a facet address belongs to this occurrence too.
+    // For a mapped member, the next build generates a new child.
+    pub(super) fn set_facet_axis(
+        &mut self,
+        index: usize,
+        axis: AxisRef,
+        edit: AxisOptions,
+    ) -> Result<()> {
+        let plot = self.plot(index).expect("occupied facet");
+        self.facets
+            .as_ref()
+            .expect("facet root")
+            .require_axes(index, plot)?;
+        crate::builder::validate_axis_in_entry(plot, &ViewTarget::Each, &axis, &edit)
+            .map_err(|err| err.with_prefix(&self.owner_label(index)))?;
+        let (plot, edits) = self.facet_edit(index);
+        edits.root.axis(plot, axis, edit);
+        Ok(())
     }
 }
 
@@ -389,8 +418,7 @@ impl Faceted {
     /// Control primary tick marks and labels without changing shared domains.
     #[must_use]
     pub fn facet_axes(mut self, axes: crate::layout::FacetAxes) -> Self {
-        let placements = Arc::make_mut(&mut self.canvas.placements);
-        Arc::make_mut(placements.facets.as_mut().expect("facet root")).axes = axes;
+        self.positions_mut().axes = axes;
         self
     }
 
@@ -402,8 +430,7 @@ impl Faceted {
     /// Size physical tracks by visible scientific spans, independently of domain sharing.
     #[must_use]
     pub fn facet_space(mut self, space: FacetSpace) -> Self {
-        let placements = Arc::make_mut(&mut self.canvas.placements);
-        Arc::make_mut(placements.facets.as_mut().expect("facet root")).space = space;
+        self.positions_mut().space = space;
         self
     }
 
@@ -414,7 +441,7 @@ impl Faceted {
 
     /// Share only the selected raw domains. Child formatting and direction remain local.
     pub fn facet_scales(mut self, scales: FacetScales) -> Result<Self> {
-        self.scales = scales;
+        self.positions_mut().scales = scales;
         self.canvas.clear_range_groups_in_place();
         // Store dense candidate slots, so reordering or replacing a child does
         // not stale the group. Registration resolves the actual axis owners.
@@ -467,8 +494,8 @@ impl Faceted {
     /// Replace one plot with a fresh occurrence at the same address.
     pub fn replace_panel(mut self, path: &PanelPath, source: impl FacetPlotSource) -> Result<Self> {
         let index = self.index(path)?;
-        if let Some(mapping) = &mut self.mapping {
-            let positions = self.canvas.placements.facets.as_ref().expect("facet root");
+        let positions = self.positions_mut();
+        if let Some(mapping) = &mut positions.mapping {
             Arc::make_mut(mapping).detach(positions.cells[index].ordinal);
         }
         self.replace_child(index, source)?;
@@ -493,6 +520,11 @@ impl Faceted {
         placements.replace_facet(index, plot)
     }
 
+    fn positions_mut(&mut self) -> &mut FacetPositions {
+        let placements = Arc::make_mut(&mut self.canvas.placements);
+        Arc::make_mut(placements.facets.as_mut().expect("facet root"))
+    }
+
     fn positions(&self) -> &FacetPositions {
         self.canvas
             .placements
@@ -503,14 +535,12 @@ impl Faceted {
 
     /// Resolve a reusable original-key filter to the current occupied paths.
     pub fn select_panels(&self, selection: &crate::layout::PanelSelection) -> Result<ViewTarget> {
+        let positions = self.positions();
         selection
             .resolve(
-                matches!(self.layout, FacetLayout::Row | FacetLayout::Grid),
-                !matches!(self.layout, FacetLayout::Row),
-                self.positions()
-                    .cells
-                    .iter()
-                    .map(|entry| entry.cell.as_ref()),
+                matches!(positions.layout, FacetLayout::Row | FacetLayout::Grid),
+                !matches!(positions.layout, FacetLayout::Row),
+                positions.cells.iter().map(|entry| entry.cell.as_ref()),
             )
             .map(ViewTarget::Members)
     }
@@ -618,21 +648,11 @@ impl Faceted {
         }
         let targets = self.targets(target)?;
         let (&last, others) = targets.split_last().expect("nonempty facet target");
-        for &index in &targets {
-            let plot = self.canvas.placements.plot(index).expect("occupied facet");
-            self.positions().require_axes(index, plot)?;
-            crate::builder::validate_axis_in_entry(plot, &ViewTarget::Each, &axis, &edit)
-                .map_err(|err| err.with_prefix(&self.canvas.placements.owner_label(index)))?;
-        }
-        let mut install = |index, axis, edit| {
-            self.edit_at(index, |plot, edits| {
-                edits.root.axis(plot, axis, edit);
-            });
-        };
+        let placements = Arc::make_mut(&mut self.canvas.placements);
         for &index in others {
-            install(index, axis.clone(), edit.clone());
+            placements.set_facet_axis(index, axis.clone(), edit.clone())?;
         }
-        install(last, axis, edit);
+        placements.set_facet_axis(last, axis, edit)?;
         Ok(self)
     }
 

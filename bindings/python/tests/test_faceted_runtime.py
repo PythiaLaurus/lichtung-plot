@@ -44,7 +44,7 @@ def test_canvas_mounts_faceted_roots_callbacks_and_recipe_errors():
     assert tick_ref() is not None
     assert page.encode("svg") and nested.encode("svg") and free.encode("svg")
     assert calls
-    with pytest.raises(lp.DataError, match="nested Canvas"):
+    with pytest.raises(lp.DataError, match=r"faceted\.panels\[0\].*numeric formatting callback"):
         page.get_recipe()
     replacement = lp.facet_series([("C", _line("C"))], layout=FacetLayout.row())
     assert free.replace_free_panel("sheet", replacement) is free
@@ -103,8 +103,13 @@ def test_composition_faceted_base_roots_recipe_and_embedding_errors(tmp_path):
     assert isinstance(rebuilt_plan, CompositionPlan)
     expected = recipe_plan.compose().encode("svg", preserve_text=True)
     assert rebuilt_plan.compose().encode("svg", preserve_text=True) == expected
-    with pytest.raises(lp.DataError, match="Faceted recipes require a native composition base"):
-        Placement(plain, at=(0., 0.)).get_recipe()
+    placed = Placement(plain, box=(0., 0., 500., 350.))
+    recipe = placed.get_recipe()
+    rebound, = recipe.placements({
+        binding.name: ([0., 1., 2.] if binding.name.endswith("_x") else [1., 2., 3.])
+        for binding in recipe.bindings()
+    })
+    assert plain.compose([rebound]).encode("svg") == plain.compose([placed]).encode("svg")
     with pytest.raises(lp.DataError, match="Faceted"):
         recipe_plan.get_recipe().style()
 

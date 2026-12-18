@@ -68,7 +68,7 @@ impl Faceted {
     ) -> Result<FacetOrder> {
         let positions = self.positions();
         resolve(
-            self.layout,
+            positions.layout,
             side,
             positions
                 .authored
@@ -88,13 +88,14 @@ impl Faceted {
         }
         // Faceted range groups cover every occupied slot in physical order
         // or none. Their dense membership is invariant under this permutation.
+        let layout = self.positions().layout;
         Arc::make_mut(&mut self.canvas.placements).reorder_facets(|ordinal, footprint| {
             if let Some(rows) = &rows {
                 footprint.row = rows.ranks[ordinal];
             }
             if let Some(columns) = &columns {
                 let rank = columns.ranks[ordinal];
-                if let FacetLayout::Wrap(width) = self.layout {
+                if let FacetLayout::Wrap(width) = layout {
                     footprint.row = rank / width.get();
                     footprint.column = rank % width.get();
                 } else {
@@ -103,10 +104,10 @@ impl Faceted {
             }
         })?;
         if let Some(rows) = rows {
-            self.row_order = Some(source_arc(rows.keys)?);
+            self.positions_mut().row_order = Some(source_arc(rows.keys)?);
         }
         if let Some(columns) = columns {
-            self.column_order = Some(source_arc(columns.keys)?);
+            self.positions_mut().column_order = Some(source_arc(columns.keys)?);
         }
         Ok(self)
     }

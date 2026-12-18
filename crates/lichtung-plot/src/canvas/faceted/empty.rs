@@ -25,7 +25,7 @@ use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone, Default)]
 pub(super) struct Retained {
-    mode: FacetEmpty,
+    pub(super) mode: FacetEmpty,
     // Only explicitly addressed crossings need persistent state.
     pub(super) edits: HashMap<FacetCell, Edit>,
 }
@@ -56,7 +56,7 @@ impl Faceted {
                         .into(),
                 ));
             }
-        } else if self.layout == FacetLayout::Grid {
+        } else if self.positions().layout == FacetLayout::Grid {
             capacity(&self.canvas.placements)?;
         }
         self.retained_mut().mode = mode;
@@ -69,8 +69,7 @@ impl Faceted {
     }
 
     fn retained_mut(&mut self) -> &mut Retained {
-        let placements = Arc::make_mut(&mut self.canvas.placements);
-        &mut Arc::make_mut(placements.facets.as_mut().expect("facet root")).retained
+        &mut self.positions_mut().retained
     }
 
     pub(super) fn edit_empty(
@@ -101,7 +100,7 @@ impl Faceted {
         target: ViewTarget,
     ) -> Result<(Vec<usize>, Vec<FacetCell>)> {
         if self.get_facet_empty() != FacetEmpty::Keep
-            || self.layout != FacetLayout::Grid
+            || self.positions().layout != FacetLayout::Grid
             || matches!(target, ViewTarget::Each)
         {
             return Ok((self.targets(target)?, Vec::new()));

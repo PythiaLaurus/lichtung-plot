@@ -440,6 +440,10 @@ impl Canvas {
             }
             let placements = Arc::make_mut(&mut canvas.placements);
             if depth + 1 == indices.len() {
+                if placements.facets.is_some() {
+                    placements.set_facet_axis(index, axis, edit)?;
+                    break;
+                }
                 let plot = placements.plot_mut(index).expect("resolved plot");
                 *plot = Plot::<crate::kind::Any>::from_recipe_description(plot.clone())
                     .panel_axis(axis, edit)?

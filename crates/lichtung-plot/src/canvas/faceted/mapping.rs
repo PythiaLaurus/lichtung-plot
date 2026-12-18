@@ -164,13 +164,13 @@ impl Plot {
             .facet_axes(spec.get_axes())
             .facet_space(spec.get_space())
             .facet_empty(spec.get_empty())?;
-        if spec.scale_policy() != root.scales {
+        if spec.scale_policy() != root.positions().scales {
             root = root.facet_scales(spec.scale_policy())?;
         }
         // Initial grid coordinates are first-observation dictionary ordinals.
         // The shared mover takes one rank per occupied cell in acquisition order.
         let mut orders = spec.into_orders();
-        if root.layout == FacetLayout::Grid {
+        if root.positions().layout == FacetLayout::Grid {
             for (side, order) in orders.iter_mut().enumerate() {
                 if let Some(order) = order {
                     order.ranks = collect_source(root.positions().authored.iter().map(|&slot| {
@@ -231,17 +231,20 @@ impl Plot {
             ))
         });
         let mut root = Plot::collect_facets(plots, mapping.dimensions.layout)?;
-        root.mapping = Some(source_arc(mapping)?);
+        root.positions_mut().mapping = Some(source_arc(mapping)?);
         Ok(root)
     }
 }
 
-impl Faceted {
-    pub(crate) fn take_recursive_contents(
+impl super::FacetPositions {
+    pub(in crate::canvas) fn has_mapping(&self) -> bool {
+        self.mapping.is_some()
+    }
+
+    pub(in crate::canvas) fn take_recursive_contents(
         self,
         pending: &mut Vec<crate::composition::release::Pending>,
     ) {
-        self.canvas.take_recursive_contents(pending);
         // Replaced plots can leave the last native share in a draw rather
         // than in the mounted canvas. Consume every draw edge on this stack.
         if let Some(mapping) = self.mapping.and_then(Arc::into_inner) {
@@ -258,22 +261,25 @@ impl Faceted {
             }
         }
     }
+}
 
+impl Faceted {
     /// Original role inventory for resolving new draw declarations.
     #[doc(hidden)]
     pub fn mapped_inputs(&self) -> Option<&PanelInputs> {
-        self.mapping.as_ref().map(|m| &m.inputs)
+        self.positions().mapping.as_ref().map(|m| &m.inputs)
     }
 
     /// The declaration used for new members, including future default subtotals.
     #[doc(hidden)]
     pub fn mapped_default_draw(&self) -> Option<&PanelDraw> {
-        self.mapping.as_ref().map(|m| &m.draw.draw)
+        self.positions().mapping.as_ref().map(|m| &m.draw.draw)
     }
 
     fn mapped_member(&self, path: &PanelPath) -> Result<&Member> {
         let ordinal = self.positions().cells[self.index(path)?].ordinal;
         let mapping = self
+            .positions()
             .mapping
             .as_ref()
             .ok_or_else(|| Error::Data("not a data facet".into()))?;
@@ -343,7 +349,7 @@ impl Faceted {
     }
 
     fn take_mapping(&mut self, operation: &str) -> Result<Arc<Mapping>> {
-        self.mapping.take().ok_or_else(|| {
+        self.positions_mut().mapping.take().ok_or_else(|| {
             let message = format!(
                 "{operation} requires a data facet; facet_series plots own independent row domains"
             );
@@ -370,7 +376,7 @@ impl Faceted {
                 }
             }
         }
-        self.mapping = Some(mapping);
+        self.positions_mut().mapping = Some(mapping);
         Ok(self)
     }
 
@@ -378,7 +384,8 @@ impl Faceted {
     /// Individual draws may specify their own policy until explicitly overridden.
     #[must_use]
     pub fn get_facet_shrink(&self) -> Option<bool> {
-        self.mapping
+        self.positions()
+            .mapping
             .as_ref()
             .map(|mapping| mapping.shrink.unwrap_or(true))
     }
@@ -411,7 +418,7 @@ impl Faceted {
                 }
             }
         }
-        self.mapping = Some(mapping);
+        self.positions_mut().mapping = Some(mapping);
         Ok(self)
     }
 
@@ -509,7 +516,7 @@ impl Faceted {
             .get_source_rows()
             .is_some_and(|bound| bound.get_source() == rows.get_source() && bound == &rows)
         {
-            self.mapping = Some(mapping);
+            self.positions_mut().mapping = Some(mapping);
             return Ok(self);
         }
         let inputs = mapping.inputs.clone().source_rows(rows)?;
@@ -519,7 +526,7 @@ impl Faceted {
             crate::operation::check()?;
             self.rebind_member(data, ordinal)?;
         }
-        self.mapping = Some(mapping);
+        self.positions_mut().mapping = Some(mapping);
         Ok(self)
     }
 
@@ -663,10 +670,10 @@ impl Faceted {
                 start: data.members.len(),
             });
             self.extend_members(data, groups, &draw)?;
-            let scales = self.scales;
+            let scales = self.positions().scales;
             self = self.facet_scales(scales)?;
         }
-        self.mapping = Some(mapping);
+        self.positions_mut().mapping = Some(mapping);
         Ok(self)
     }
 
@@ -680,7 +687,8 @@ impl Faceted {
         // fixed. A new side key starts one track, never a dense set of holes.
         let mut rows = HashMap::new();
         let mut columns = HashMap::new();
-        if self.layout == FacetLayout::Grid {
+        let layout = self.positions().layout;
+        if layout == FacetLayout::Grid {
             let old = self.positions();
             super::super::reserve_canvas_range_map(&mut rows, self.canvas.rows, "facet rows")?;
             super::super::reserve_canvas_range_map(
@@ -705,27 +713,28 @@ impl Faceted {
         for group in groups {
             let plot = child_plot(&group.cell, mapping.draw(&group, draw)?)?;
             let index = placements.grid_len();
-            let (row, column) = match self.layout {
+            let positions = Arc::make_mut(placements.facets.as_mut().expect("facet root"));
+            let (row, column) = match layout {
                 FacetLayout::Grid => {
                     let (r, c) = group.cell.grid_levels().expect("crossed key");
                     (
-                        next_track(&mut rows, &mut self.row_order, r)?,
-                        next_track(&mut columns, &mut self.column_order, c)?,
+                        next_track(&mut rows, &mut positions.row_order, r)?,
+                        next_track(&mut columns, &mut positions.column_order, c)?,
                     )
                 }
                 FacetLayout::Row => {
                     append_order(
-                        &mut self.row_order,
+                        &mut positions.row_order,
                         group.cell.single_level().expect("single key"),
                     )?;
                     (index, 0)
                 }
                 FacetLayout::Column | FacetLayout::Wrap(_) => {
                     append_order(
-                        &mut self.column_order,
+                        &mut positions.column_order,
                         group.cell.single_level().expect("single key"),
                     )?;
-                    if let FacetLayout::Wrap(width) = self.layout {
+                    if let FacetLayout::Wrap(width) = layout {
                         (index / width.get(), index % width.get())
                     } else {
                         (0, index)
@@ -744,7 +753,7 @@ impl Faceted {
             )?;
             mapping.members.push(Member::new(group, draw)?);
         }
-        if self.layout == FacetLayout::Grid {
+        if layout == FacetLayout::Grid {
             placements.reorder_facets(|_, _| {})?;
         }
         (self.canvas.rows, self.canvas.columns) = placements.shape();

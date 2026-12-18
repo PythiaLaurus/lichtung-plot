@@ -698,6 +698,7 @@ content_inputs!(
     crate::composition::ImageAsset,
     crate::Output,
     crate::Canvas,
+    crate::Faceted,
     crate::layout::TextPanel,
     crate::elements::DrawnElement,
     crate::Element,

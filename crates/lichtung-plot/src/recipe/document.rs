@@ -541,10 +541,15 @@ impl FigureBlueprint {
             .map(Some);
         }
         if let Some(item) = fields.get("faceted") {
-            return crate::canvas::faceted::recipe::Blueprint::read(item, fallback, requirements)
-                .map(Box::new)
-                .map(Self::Faceted)
-                .map(Some);
+            return crate::canvas::faceted::recipe::Blueprint::read(
+                item,
+                "faceted",
+                fallback,
+                requirements,
+            )
+            .map(Box::new)
+            .map(Self::Faceted)
+            .map(Some);
         }
         Ok(None)
     }
@@ -689,8 +694,10 @@ fn rebase_content_assets(item: &mut Item, base: &Path) -> Result<()> {
     if let Some(plot) = fields.get_mut("plot") {
         rebase_plot_assets(plot, base)?;
     }
-    if let Some(canvas) = fields.get_mut("canvas") {
-        rebase_panel_assets(canvas, base)?;
+    for name in ["canvas", "faceted"] {
+        if let Some(owner) = fields.get_mut(name) {
+            rebase_panel_assets(owner, base)?;
+        }
     }
     Ok(())
 }
