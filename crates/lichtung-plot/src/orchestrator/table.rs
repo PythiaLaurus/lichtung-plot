@@ -19,7 +19,7 @@ pub(super) fn prepare<'src>(
     stage: &mut PreparedStage<'_>,
 ) -> Result<Root<'src>> {
     let owner = ComponentAddress::root();
-    let source = TableSource::prepare(plot, theme, &owner, None)?;
+    let source = TableSource::prepare(plot, theme, &owner, None, &stage.operation(), None)?;
     let text = TextService::default();
     let mut requirements = Vec::new();
     source.census(&mut requirements, stage)?;

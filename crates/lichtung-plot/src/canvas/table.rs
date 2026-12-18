@@ -1,6 +1,8 @@
 //! Operation-local native table content, shared by Plot roots and Canvas panels.
 //! No axes or scientific registry entries participate in the two Grid passes.
 
+mod numbers;
+
 use std::sync::Arc;
 
 use crate::builder::PlotDescription;
@@ -38,6 +40,58 @@ struct Entry {
 }
 
 impl Entry {
+    fn capture(
+        cell: &crate::plots::Cell,
+        label: Option<&str>,
+        header: bool,
+        (row, column): (usize, usize),
+        theme: &ResolvedTheme,
+        scope: &FitScope,
+    ) -> Result<Self> {
+        let text = match (cell.get_display(), label) {
+            (None, Some(label)) => Text::new(label),
+            _ => cell.display_text(),
+        };
+        let text = (text.needs_prose() || !text.as_str().is_empty()).then_some(text);
+        if let Some(text) = &text {
+            text.validate_content("table cell")?;
+        }
+        let roles = theme.typography.get_composition();
+        let style = if header {
+            roles.get_composition_header()
+        } else {
+            roles.get_body()
+        };
+        let size = text
+            .as_ref()
+            .and_then(Text::get_style)
+            .unwrap_or(style)
+            .get_font_size();
+        let padding = match cell.get_padding() {
+            Some(insets) => insets.resolve(LocalMetric::css_pixels(size)?, None)?,
+            None => theme.annotations.get_cells().value_lengths(size)?,
+        };
+        let default =
+            if !header && matches!(cell.value(), CellValue::Integer(_) | CellValue::Float(_)) {
+                TextAlignment::End
+            } else {
+                TextAlignment::Start
+            };
+        let alignment = text
+            .as_ref()
+            .map_or(default, |t| t.resolved_alignment(default));
+        Ok(Self {
+            text,
+            header,
+            alignment,
+            padding,
+            row,
+            column,
+            span: cell.span,
+            scope: scope.clone(),
+        })
+    }
+
     fn style<'a>(&self, theme: &'a ResolvedTheme) -> &'a TextTheme {
         let roles = theme.typography.get_composition();
         if self.header {
@@ -76,6 +130,7 @@ pub(crate) struct TableSource {
     pub(crate) theme: ResolvedTheme,
     scope: FitScope,
     entries: Vec<Entry>,
+    numeric: numbers::Columns,
     columns: Vec<TrackSpec>,
     rows: Vec<TrackSpec>,
     prose: [Option<Text>; 3],
@@ -88,6 +143,8 @@ impl TableSource {
         mut theme: ResolvedTheme,
         owner: &ComponentAddress,
         parent: Option<[Option<TextAlignment>; 2]>,
+        operation: &crate::font::canonical::OperationContext,
+        canvas: Option<(crate::numeric::context::CanvasPanelOrigin, usize)>,
     ) -> Result<Arc<Self>> {
         plot.validate_display_text()?;
         if !plot.coordinates_spec().is_cartesian()
@@ -109,56 +166,53 @@ impl TableSource {
         }
         let top = !data.column_headers.anchors.is_empty();
         let left = !data.row_headers.anchors.is_empty();
-        let columns = table_tracks(&data.columns, data.shape.1, left)?;
-        let rows = table_tracks(&data.rows, data.shape.0, top)?;
+        let columns = table_tracks(&data.columns, data.shape.1, usize::from(left))?;
+        let numeric = numbers::prepare(plot, data, operation, canvas)?;
+        let explained = numeric.values().any(|p| p.set.explanation.is_some());
+        let body_start = usize::from(top) + usize::from(explained);
+        let rows = table_tracks(&data.rows, data.shape.0, body_start)?;
+        let mut labels = numeric
+            .iter()
+            .map(|(&col, p)| (col, numbers::Labels::new(p)))
+            .collect::<std::collections::BTreeMap<_, _>>();
         let mut entries = Vec::new();
         let scope = FitScope::new(owner, 0);
         for (cells, dr, dc, header) in [
             (&data.column_headers, 0, usize::from(left), true),
-            (&data.row_headers, usize::from(top), 0, true),
-            (&data.body, usize::from(top), usize::from(left), false),
+            (&data.row_headers, body_start, 0, true),
+            (&data.body, body_start, usize::from(left), false),
         ] {
             fit::reserve(&mut entries, cells.anchors.len(), "table anchors")?;
             for (&(r, c), cell) in &cells.anchors {
                 crate::operation::check()?;
-                let text = cell.display_text();
-                let text = (text.needs_prose() || !text.as_str().is_empty()).then_some(text);
-                if let Some(text) = &text {
-                    text.validate_content("table cell")?;
-                }
-                let roles = theme.typography.get_composition();
-                let style = if header {
-                    roles.get_composition_header()
+                let label = if header {
+                    None
                 } else {
-                    roles.get_body()
+                    labels.get_mut(&c).and_then(|column| column.at(r))
                 };
-                let size = text
-                    .as_ref()
-                    .and_then(Text::get_style)
-                    .unwrap_or(style)
-                    .get_font_size();
-                let padding = match cell.get_padding() {
-                    Some(insets) => insets.resolve(LocalMetric::css_pixels(size)?, None)?,
-                    None => theme.annotations.get_cells().value_lengths(size)?,
-                };
-                let default = if !header
-                    && matches!(cell.value(), CellValue::Integer(_) | CellValue::Float(_))
-                {
-                    TextAlignment::End
-                } else {
-                    TextAlignment::Start
-                };
-                let alignment = text
-                    .as_ref()
-                    .map_or(default, |t| t.resolved_alignment(default));
-                entries.push(Entry {
-                    text,
+                entries.push(Entry::capture(
+                    cell,
+                    label,
                     header,
-                    alignment,
-                    padding,
-                    row: r + dr,
-                    column: c + dc,
-                    span: cell.span,
+                    (r + dr, c + dc),
+                    &theme,
+                    &scope,
+                )?);
+            }
+        }
+        for (&column, presentation) in &numeric {
+            if let Some(text) = &presentation.set.explanation {
+                fit::reserve(&mut entries, 1, "numeric column explanation")?;
+                let style = theme.typography.get_composition().get_composition_header();
+                let size = text.get_style().unwrap_or(style).get_font_size();
+                entries.push(Entry {
+                    text: Some(text.clone()),
+                    header: true,
+                    alignment: text.resolved_alignment(TextAlignment::End),
+                    padding: theme.annotations.get_cells().value_lengths(size)?,
+                    row: usize::from(top),
+                    column: column + usize::from(left),
+                    span: [1, 1],
                     scope: scope.clone(),
                 });
             }
@@ -173,6 +227,7 @@ impl TableSource {
             theme,
             scope,
             entries,
+            numeric,
             columns,
             rows,
             prose: plot.prose().map(Option::<&Text>::cloned),
@@ -427,6 +482,9 @@ impl TableLayout {
         .into_shared();
         let body = frame.panel_box;
         let y = wrapped.rows(source, Some(nearest_spatial_quanta(body.height())?))?;
+        for presentation in source.numeric.values() {
+            presentation.observe_feedback(round)?;
+        }
         frame.root_text.observe(round)?;
         round.observe_box(body)?;
         let mut labels = Vec::new();
@@ -554,6 +612,68 @@ mod tests {
         assert!(output
             .encode(Format::png().sizing(PngSizing::Source))?
             .starts_with(b"\x89PNG"));
+        Ok(())
+    }
+
+    #[test]
+    fn column_formatter_receives_only_actual_body_operands_at_their_original_slots() -> Result<()> {
+        use crate::formatting::{NumericIdentity, NumericOperand, NumericRole, NumericTarget};
+        use crate::NumericFormat;
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let fmt = NumericFormat::from_specifier(".0f")?.set_function(move |context| {
+            count.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(context.role(), NumericRole::TableValues);
+            assert_eq!(context.owner().canvas_cell(), Some((0, 1)));
+            assert_eq!(context.values().len(), 2);
+            for (v, slot) in context.values().iter().zip([1, 4]) {
+                let NumericIdentity::TableCell {
+                    row_slot,
+                    row_id,
+                    column_key,
+                } = v.identity()
+                else {
+                    panic!("not a table cell")
+                };
+                assert_eq!((row_slot, row_id), (slot, None));
+                assert_eq!(column_key, &1usize.into());
+                assert!(matches!(v.operand(), NumericOperand::Integer(_)));
+            }
+            let labels = context.format_builtin()?;
+            assert_eq!(labels.labels(), ["9007199254740992", "9007199254740993"]);
+            Ok(labels.explanation("count"))
+        });
+        let t = Plot::table_empty(6, 2)?
+            .column_headers([1, 2])?
+            .set_cell(0, 0, 42)?
+            .set_cell(1, 1, Cell::new(1_u64 << 53).display("baseline"))?
+            .set_cell(2, 1, Cell::missing())?
+            .set_cell(3, 1, f64::NAN)?
+            .set_cell(4, 1, (1_u64 << 53) + 1)?
+            .set_cell(5, 1, "note")?
+            .table_value_format(1, fmt.clone())?;
+        let target = NumericTarget::table_value(1);
+        assert_eq!(t.get_numeric_format(&target)?, Some(&fmt));
+        assert!(t
+            .get_numeric_format(NumericTarget::table_value(true))
+            .is_err());
+        let cleared = t.clone().numeric_format(None, target.clone())?;
+        assert!(cleared.get_numeric_format(target)?.is_none());
+        let out = Canvas::grid(1, 2)?
+            .panel(0, 0, cleared)?
+            .panel(0, 1, t)?
+            .render()?;
+        let svg = out.encode(Format::svg().preserve_text(true))?;
+        let xml = std::str::from_utf8(&svg).unwrap();
+        assert_eq!(xml.matches(">count</text>").count(), 1);
+        assert_eq!(xml.matches(">baseline</text>").count(), 2);
+        out.encode(Format::png())?;
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
         Ok(())
     }
 }

@@ -251,9 +251,24 @@ pub(crate) struct TableData {
     pub(crate) column_headers: Arc<Cells>,
     pub(crate) rows: TrackDeclarations,
     pub(crate) columns: TrackDeclarations,
+    pub(crate) formats: std::collections::HashMap<crate::data::RawKey, Arc<crate::NumericFormat>>,
 }
 
 impl TableData {
+    pub(crate) fn column_key(&self, slot: usize) -> crate::data::RawKey {
+        debug_assert!(slot < self.shape.1);
+        slot.into()
+    }
+
+    pub(crate) fn column_slot(&self, key: &crate::data::RawKey) -> Result<usize> {
+        if let crate::data::RawKey::Integer(index) = key {
+            if let Some(slot) = index.to_usize().filter(|&slot| slot < self.shape.1) {
+                return Ok(slot);
+            }
+        }
+        Err(Error::Data(format!("table_value owner {key:?} is not an original column key; use table_value_format with a zero-based integer in 0..{}", self.shape.1).into()))
+    }
+
     pub(crate) fn empty(rows: usize, columns: usize) -> Result<Self> {
         if rows == 0 || columns == 0 {
             return Err(Error::Data(
@@ -267,6 +282,7 @@ impl TableData {
             column_headers: Arc::default(),
             rows: TrackDeclarations::default(),
             columns: TrackDeclarations::default(),
+            formats: std::collections::HashMap::new(),
         })
     }
 }

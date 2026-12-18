@@ -27,6 +27,7 @@ pub(crate) enum Target {
     PointSizeLabel,
     LineWidthLabel,
     CellValue,
+    TableValue(RawKey),
     EstimateLabel,
     Total,
     AlphaLabel(AlphaTarget),
@@ -98,6 +99,12 @@ impl NumericTarget {
             Target::ColorLabelFor(owner) => Some(owner),
             _ => None,
         }
+    }
+
+    /// Numeric body values in a table column selected by its original key.
+    #[must_use]
+    pub fn table_value(column: impl Into<RawKey>) -> Self {
+        Self(Target::TableValue(column.into()))
     }
 
     /// Generated horizontal and vertical ticks belonging to one original

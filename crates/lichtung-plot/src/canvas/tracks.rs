@@ -353,7 +353,7 @@ fn fixed_spec(base: TrackSpec, size: i64) -> TrackSpec {
 pub(super) fn table_tracks(
     declarations: &super::TrackDeclarations,
     count: usize,
-    header: bool,
+    headers: usize,
 ) -> Result<Vec<TrackSpec>, Error> {
     let mut tracks = base_track_specs(declarations, count, "table", ResolvedAspects::None)?;
     let natural = TrackSpec {
@@ -369,8 +369,8 @@ pub(super) fn table_tracks(
             *track = natural;
         }
     }
-    if header {
-        fit::reserve(&mut tracks, 1, "table header")?;
+    fit::reserve(&mut tracks, headers, "table headers")?;
+    for _ in 0..headers {
         tracks.insert(0, natural);
     }
     Ok(tracks)

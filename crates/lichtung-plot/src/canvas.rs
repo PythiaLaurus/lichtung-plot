@@ -5710,6 +5710,8 @@ impl Canvas {
                                 .placements
                                 .owner_container_address_prefixed(prefix_address, index)?,
                             Some([self.panel_title_alignment, self.panel_subtitle_alignment]),
+                            &resources,
+                            Some((self.placements.owner_origin(index), level)),
                         )?))
                     }
                     Some(placement::Payload::Text(_)) => Some(CanvasAnchor::Text),

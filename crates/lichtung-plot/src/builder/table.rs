@@ -71,6 +71,19 @@ impl Plot<Table> {
         data
     }
 
+    /// Format the finite numeric values of one original column. Header
+    /// text never selects a column. Pass `None` to restore its default.
+    pub fn table_value_format(
+        self,
+        column: impl Into<crate::data::RawKey>,
+        format: impl Into<Option<crate::NumericFormat>>,
+    ) -> Result<Self> {
+        self.numeric_format(
+            format.into().as_ref(),
+            crate::formatting::NumericTarget::table_value(column),
+        )
+    }
+
     /// Number of body rows and columns, including holes.
     pub fn table_shape(&self) -> (usize, usize) {
         self.table_data().shape

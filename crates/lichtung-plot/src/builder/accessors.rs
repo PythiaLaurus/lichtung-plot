@@ -1151,6 +1151,12 @@ impl PlotDescription {
             }
             Target::PointSizeLabel => &payload.point_size_label_format,
             Target::LineWidthLabel => &payload.line_width_label_format,
+            Target::TableValue(key) => {
+                let PlotInput::Table(data) = self.input_ref() else {
+                    return None;
+                };
+                return data.formats.get(key).map(Arc::as_ref);
+            }
             Target::CellValue => &payload.cell_value_format,
             Target::EstimateLabel => &payload.estimate_label_format,
             Target::Total => &payload.total_format,
@@ -1214,6 +1220,14 @@ impl PlotDescription {
                     kind,
                     PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath
                 ) && self.payload.line_width.is_some()
+            }
+            Target::TableValue(key) => {
+                if let PlotInput::Table(data) = self.input_ref() {
+                    data.column_slot(key)?;
+                    true
+                } else {
+                    false
+                }
             }
             Target::CellValue => Capability::HeatmapOptions.admits(kind),
             Target::EstimateLabel => Capability::CoefficientOptions.admits(kind),

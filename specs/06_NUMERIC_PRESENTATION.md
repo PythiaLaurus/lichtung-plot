@@ -30,6 +30,24 @@ Source owners are `crates/lichtung-plot/src/numeric/format.rs`,
 display is specified in [certified conversion](07_LOG10_DISPLAY.md); geometric fitting
 and sealed text preparation in [layout](05_LAYOUT_SYSTEM.md).
 
+## Numeric table columns
+
+`NumericTarget::table_value(key)` and `Plot<Table>::table_value_format`
+address the same local column policy. A directly supplied rectangle uses
+the zero-based integer column, never a header label. Clearing that policy
+restores native omission for that column alone.
+
+Each occupied column with numeric values supplies one `TableValues`
+actual set, in body row order. `NumericIdentity::TableCell` carries
+the original `row_slot`, optional bound `row_id`, and `column_key`.
+Only exact integers and finite floating values enter this set. Holes,
+covered positions, headers, missing values, nonfinite floats, booleans
+and strings do not acquire numeric occurrences. A display override leaves
+its source operand in the set and wins over the final formatted label.
+A common explanation occupies its own measured row under the headers.
+The operation prepares labels and explanations before font discovery;
+layout retries and frozen exports reuse them.
+
 ## Formatting Functions And Semantic Materialization
 
 `value_function` and `set_function` replace only emission, retaining the normalized

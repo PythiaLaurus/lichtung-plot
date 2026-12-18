@@ -23,6 +23,8 @@ pub enum NumericRole {
     ContinuousColor,
     /// Active finite cell values.
     HeatmapValues,
+    /// Finite body values in one original table column.
+    TableValues,
     /// Available point-only estimates.
     CoefficientLabels,
     /// Eligible base/terminal totals.
@@ -115,6 +117,15 @@ pub enum NumericIdentity<'a> {
         row: &'a str,
         /// Raw column level.
         column: &'a str,
+    },
+    /// Original address of a numeric table body cell.
+    TableCell {
+        /// Zero-based body row, independent of headers and spans.
+        row_slot: usize,
+        /// Bound observation ID, if present.
+        row_id: Option<usize>,
+        /// Original column key, independent of the displayed heading.
+        column_key: &'a crate::data::RawKey,
     },
     /// Raw available estimate category.
     EstimateRow {
@@ -213,6 +224,7 @@ pub(crate) enum Identity {
     Tick(AxisRef, usize),
     GuideTick(usize),
     Heatmap(String, String),
+    Table(usize, Option<usize>, crate::data::RawKey),
     Estimate(String),
     Base,
     Terminal,
@@ -229,6 +241,11 @@ impl Identity {
                 source_index: *index,
             },
             Self::Heatmap(row, column) => NumericIdentity::HeatmapCell { row, column },
+            Self::Table(row_slot, row_id, column_key) => NumericIdentity::TableCell {
+                row_slot: *row_slot,
+                row_id: *row_id,
+                column_key,
+            },
             Self::Estimate(category) => NumericIdentity::EstimateRow { category },
             Self::Base => NumericIdentity::WaterfallBase,
             Self::Terminal => NumericIdentity::WaterfallTerminal,

@@ -183,6 +183,19 @@ impl<K: crate::kind::Marker> Plot<K> {
             Target::EstimateLabel => &mut payload.estimate_label_format,
             Target::Total => &mut payload.total_format,
             Target::AlphaLabel(target) => &mut payload.alpha_label_formats[target.index()],
+            Target::TableValue(key) => {
+                let crate::input::PlotInput::Table(data) =
+                    std::sync::Arc::make_mut(&mut payload.input)
+                else {
+                    unreachable!("validated table target")
+                };
+                if let Some(format) = format {
+                    data.formats.insert(key, std::sync::Arc::new(format));
+                } else {
+                    data.formats.remove(&key);
+                }
+                return self;
+            }
             Target::MatrixTick(variable) => {
                 if let Some(format) = format {
                     payload
