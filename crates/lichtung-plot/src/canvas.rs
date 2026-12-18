@@ -6745,7 +6745,7 @@ impl Canvas {
             )?;
         }
         let mut plots = registry.finish()?;
-        tags::assign(&nodes, &topologies, &mut plots)?;
+        tags::assign(nodes, &topologies, &mut plots)?;
         axis::resolve_all_borrowed_references(
             nodes,
             &mut plots,
