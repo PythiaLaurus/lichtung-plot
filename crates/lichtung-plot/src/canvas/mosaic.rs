@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::{placement, Canvas};
-use crate::data::source::{copy_source_string, reserve_source};
+use crate::data::source::copy_source_string;
+use crate::layout::fit::reserve_growth;
 use crate::Error;
 
 const EMPTY: usize = usize::MAX;
@@ -39,7 +40,12 @@ where
     for (row_index, row) in rows.into_iter().enumerate() {
         crate::operation::check()?;
         let mut row_length = 0usize;
-        for (column_index, cell) in row.into_iter().enumerate() {
+        let row = row.into_iter();
+        let (minimum, _) = row.size_hint();
+        if minimum > 0 {
+            reserve_growth(&mut cells, minimum, "Canvas mosaic cells")?;
+        }
+        for (column_index, cell) in row.enumerate() {
             crate::operation::check()?;
             row_length = row_length
                 .checked_add(1)
@@ -91,7 +97,7 @@ where
                     id
                 }
             };
-            reserve_source(&mut cells, 1)?;
+            reserve_growth(&mut cells, 1, "Canvas mosaic cells")?;
             cells.push(region);
         }
         if row_length == 0 {
@@ -143,6 +149,7 @@ fn validate_regions(parsed: &ParsedMosaic, key: &str) -> Result<(), Error> {
         let mut conflict = None;
         'bbox: for row in region.min_row..=region.max_row {
             for column in region.min_column..=region.max_column {
+                crate::operation::check()?;
                 let index = row
                     .checked_mul(parsed.columns)
                     .and_then(|offset| offset.checked_add(column))

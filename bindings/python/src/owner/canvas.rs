@@ -433,38 +433,20 @@ impl TryInto<PositionComponent> for SplitCut {
 }
 
 fn parse_mosaic_rows(rows: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<String>>> {
-    if rows.is_instance_of::<PyString>()
-        || rows.is_instance_of::<PyBytes>()
-        || rows.is_instance_of::<PyByteArray>()
-    {
-        return Err(PyTypeError::new_err(
-            "mosaic rows must be a sequence of rows, not a string or bytes",
-        ));
-    }
+    let rows = values::ordered_sequence(rows)?;
+    let length = rows.len()?;
     let mut parsed: Vec<Vec<String>> = Vec::new();
-    if rows.is_exact_instance_of::<PyList>() || rows.is_exact_instance_of::<PyTuple>() {
-        let length = rows.len()?;
-        parsed
-            .try_reserve(length)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-    }
+    parsed
+        .try_reserve(length)
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
     for (row_index, row) in rows.try_iter()?.enumerate() {
         let row = row?;
-        if row.is_instance_of::<PyString>()
-            || row.is_instance_of::<PyBytes>()
-            || row.is_instance_of::<PyByteArray>()
-        {
-            return Err(PyTypeError::new_err(format!(
-                "mosaic row {row_index} must be a sequence of names, not a string or bytes"
-            )));
-        }
+        let row = values::ordered_sequence(&row)?;
+        let length = row.len()?;
         let mut names: Vec<String> = Vec::new();
-        if row.is_exact_instance_of::<PyList>() || row.is_exact_instance_of::<PyTuple>() {
-            let length = row.len()?;
-            names
-                .try_reserve(length)
-                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        }
+        names
+            .try_reserve(length)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
         for (column_index, cell) in row.try_iter()?.enumerate() {
             let cell = cell?;
             let Ok(name) = cell.cast::<PyString>() else {

@@ -131,14 +131,13 @@ def test_theme_context_is_captured_before_foreign_input_conversion():
 def test_canvas_mosaic_named_slots_fill_and_capture_theme_before_rows():
     paper, detail = Theme.nature(), Theme.science()
 
-    class Rows:
-        def __iter__(self):
+    class Rows(list):
+        def __len__(self):
             with Theme.context(detail):
-                yield ["总览", "总览"]
-                yield ["left", "."]
+                return super().__len__()
 
     with Theme.context(paper):
-        page = Canvas.mosaic(Rows())
+        page = Canvas.mosaic(Rows([["总览", "总览"], ["left", "."]]))
     assert page.get_default_theme() == paper
     assert [
         (slot.name, slot.row, slot.column, slot.row_span, slot.column_span, slot.is_filled)
