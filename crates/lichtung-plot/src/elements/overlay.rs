@@ -1392,7 +1392,7 @@ pub(crate) fn build_overlay_entries(
         }
     }
 
-    OverlayBatch::from_plot(other, result, options)
+    OverlayBatch::from_plot(other, result, options, None)
 }
 
 pub(crate) fn facet_mask_for_spec(spec: &FacetSpec, cell: &FacetCell) -> Vec<bool> {

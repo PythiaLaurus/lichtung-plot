@@ -1,5 +1,7 @@
 //! A bound scientific child and edits made through its host.
 
+mod rebind;
+
 use super::PlotDescription;
 use crate::{
     coordinates::Orientation,
@@ -124,7 +126,22 @@ pub(crate) struct MountEdits {
     pub(crate) properties: std::collections::HashMap<OverrideKey, (LayerSlot, LocalEditRecord)>,
     pub(crate) removed: Vec<LayerSlot>,
     pub(crate) reordered: bool,
-    pub(crate) unsupported: Option<String>,
+    pub(crate) unsupported: Vec<(Option<LayerSlot>, CaptureFailure)>,
+}
+
+#[derive(Clone)]
+pub(crate) enum CaptureFailure {
+    Structure(&'static str),
+    Property(crate::elements::ElementEditField),
+}
+
+impl std::fmt::Display for CaptureFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Structure(reason) => f.write_str(reason),
+            Self::Property(field) => write!(f, "mapped or cleared property {}", field.as_str()),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -134,42 +151,55 @@ pub(crate) enum MountEdit<'a> {
     Properties(&'a [ElementRef], &'a [ElementEdit]),
     Move(&'a [ElementRef]),
     Remove(&'a [ElementRef]),
-    Replace,
+    Replace(Option<LayerSlot>),
 }
 
 impl MountEdits {
+    fn reject_capture(&mut self, slot: Option<LayerSlot>, reason: CaptureFailure) {
+        if let Some((_, prior)) = self.unsupported.iter_mut().find(|(s, _)| *s == slot) {
+            if matches!(reason, CaptureFailure::Structure(_)) {
+                *prior = reason;
+            }
+        } else {
+            self.unsupported.push((slot, reason));
+        }
+    }
+
     pub(crate) fn record(
         &mut self,
         child: &PlotDescription,
         overlays: &[MountedOverlay],
         edit: MountEdit<'_>,
     ) {
+        use CaptureFailure::{Property, Structure};
         match edit {
             MountEdit::FacetControl => {}
             MountEdit::RestoreOrder => self.reordered = true,
             MountEdit::Properties(refs, edits) => {
                 for r in refs {
                     let Some(slot) = r.layer_slot() else {
-                        self.unsupported = Some("editing non-layer content".into());
+                        self.reject_capture(None, Structure("editing non-layer content"));
                         continue;
                     };
                     for edit in edits {
+                        let key = OverrideKey {
+                            instance: crate::elements::ops::declaration_edit_instance(
+                                child, r, edit.field,
+                            ),
+                            occurrence: r.local_occurrence(),
+                            selection: r.selection().cloned(),
+                        };
                         if crate::elements::ops::edit_is_mapped(edit)
                             || matches!(&edit.value, ElementEditValue::Clear)
                             || matches!(&edit.value, ElementEditValue::Alpha(a) if a.is_theme())
                         {
-                            self.unsupported = Some(format!(
-                                "mapped or cleared property {}",
-                                edit.field.as_str()
-                            ));
+                            // A later non-portable value supersedes any recorded
+                            // value of this field, not the other declarations.
+                            if let Some((_, record)) = self.properties.get_mut(&key) {
+                                record.apply(&ElementEdit::clear(edit.field));
+                            }
+                            self.reject_capture(Some(slot), Property(edit.field));
                         } else {
-                            let key = OverrideKey {
-                                instance: crate::elements::ops::declaration_edit_instance(
-                                    child, r, edit.field,
-                                ),
-                                occurrence: r.local_occurrence(),
-                                selection: r.selection().cloned(),
-                            };
                             let (_, record) = self
                                 .properties
                                 .entry(key)
@@ -186,10 +216,11 @@ impl MountEdits {
                 for r in refs {
                     let Some(slot) = r.layer_slot().filter(|_| r.role() == ElementRole::Layer)
                     else {
-                        self.unsupported = Some("removing nested elements".into());
+                        self.reject_capture(r.layer_slot(), Structure("removing nested elements"));
                         continue;
                     };
                     self.properties.retain(|_, (layer, _)| *layer != slot);
+                    self.unsupported.retain(|(s, _)| *s != Some(slot));
                     // Overlay ownership (including partial deletions) is tracked
                     // by the live contributed slots, not by the draw.
                     if !matches!(slot, LayerSlot::Added(s) if overlays.iter().any(|o| o.slots.contains(&s)))
@@ -198,10 +229,14 @@ impl MountEdits {
                     }
                 }
             }
-            MountEdit::Move(_) => {
-                self.unsupported = Some("reordering nested elements".into());
+            MountEdit::Move(refs) => {
+                for r in refs {
+                    self.reject_capture(r.layer_slot(), Structure("reordering nested elements"));
+                }
             }
-            MountEdit::Replace => self.unsupported = Some("replacing an element".into()),
+            MountEdit::Replace(slot) => {
+                self.reject_capture(slot, Structure("replacing an element"));
+            }
         }
     }
 }
@@ -249,6 +284,7 @@ impl<D> MountedPanel<D> {
         binding: D,
         measurement: Option<Orientation>,
         previous: Option<&Self>,
+        same_recipe: bool,
     ) -> Result<Self> {
         child.validate_value_alignment()?;
         let axes_swapped = match measurement {
@@ -256,6 +292,7 @@ impl<D> MountedPanel<D> {
             None => false,
         };
         let mut overlays = Vec::new();
+        let mut edits = MountEdits::default();
         let mut axis_edits = 0;
         let mut theme_edited = false;
         if let Some(previous) = previous {
@@ -266,7 +303,10 @@ impl<D> MountedPanel<D> {
                     .theme
                     .clone_from(&previous.child.payload.theme);
             }
-            overlays = previous.reattach_overlays(&mut child)?;
+            if same_recipe {
+                previous.rebind_declarations(&mut child, &mut edits)?;
+            }
+            overlays = previous.reattach_overlays(&mut child, &mut edits, same_recipe)?;
             axis_edits = previous.axis_edits;
             let axes = previous.child.local_axis_overrides_spec();
             for (target, axis, options) in &axes[axes.len() - axis_edits..] {
@@ -279,7 +319,7 @@ impl<D> MountedPanel<D> {
             }
         }
         Ok(Self {
-            edits: MountEdits::default(),
+            edits,
             overlays,
             axis_edits,
             theme_edited,
@@ -288,45 +328,6 @@ impl<D> MountedPanel<D> {
             axes_swapped,
             identity: InstanceId::new(),
         })
-    }
-
-    fn reattach_overlays(&self, child: &mut PlotDescription) -> Result<Vec<MountedOverlay>> {
-        let mut retained = Vec::new();
-        crate::data::source::reserve_source(&mut retained, self.overlays.len())?;
-        for overlay in &self.overlays {
-            let live = |slot: &usize| {
-                self.child
-                    .added_layers_spec()
-                    .iter()
-                    .any(|e| e.slot == *slot)
-            };
-            if !overlay.slots.iter().any(live) {
-                continue;
-            }
-            let axes = child.secondary_axes_spec().len();
-            let slots = child.apply_plot_overlay(&overlay.source, &overlay.options)?;
-            // A new child can start numbering at a different slot. Preserve
-            // deletions by the source layer's ordinal in this overlay.
-            if slots.len() != overlay.slots.len() {
-                return Err(Error::Data(
-                    "mounted overlay changed its layer count".into(),
-                ));
-            }
-            if !overlay.slots.iter().all(live) {
-                crate::builder::strip_layers(child, |slot| {
-                    slots
-                        .binary_search(&slot)
-                        .is_ok_and(|i| !live(&overlay.slots[i]))
-                });
-            }
-            retained.push(MountedOverlay {
-                adds_axes: child.secondary_axes_spec().len() != axes,
-                source: overlay.source.clone(),
-                options: overlay.options.clone(),
-                slots,
-            });
-        }
-        Ok(retained)
     }
 }
 

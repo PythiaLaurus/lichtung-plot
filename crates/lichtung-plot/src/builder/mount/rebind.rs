@@ -1,0 +1,174 @@
+//! Reacquire a producer without treating a reused child slot as a declaration.
+use super::{CaptureFailure, LayerSlot, MountEdits, MountedOverlay, MountedPanel, PlotDescription};
+use crate::{
+    elements::{overlay::OverlayBatch, LayerOrder, Overlay},
+    Error, Result,
+};
+use std::collections::{HashMap, HashSet};
+
+impl<D> MountedPanel<D> {
+    // Only an unchanged projected recipe supplies stable draw declarations.
+    // Its observations and membership are resolved anew, never copied.
+    pub(super) fn rebind_declarations(
+        &self,
+        child: &mut PlotDescription,
+        edits: &mut MountEdits,
+    ) -> Result<()> {
+        let mut plot = crate::Plot::<crate::kind::Any>::from_recipe_description(child.clone());
+        if !self.edits.removed.is_empty() {
+            let refs = crate::data::source::collect_source(
+                self.edits.removed.iter().map(|s| plot.element_ref(*s)),
+            )?;
+            plot = plot.remove_elements(refs)?;
+            edits.removed.clone_from(&self.edits.removed);
+        }
+        for (key, (slot, record)) in &self.edits.properties {
+            if key.selection.is_some()
+                || key.occurrence.is_some()
+                || record.is_empty()
+                || self.edits.unsupported.iter().any(|(s, reason)| {
+                    *s == Some(*slot) && matches!(reason, CaptureFailure::Structure(_))
+                })
+                || matches!(slot, LayerSlot::Added(s) if self.overlays.iter().any(|o| o.slots.contains(s)))
+            {
+                continue;
+            }
+            crate::operation::check()?;
+            let (target, actions) = crate::builder::recipe::overrides::rebind_declaration(
+                &self.child,
+                &key.instance,
+                &plot,
+                *slot,
+                record,
+            )?;
+            let mut rebound = key.clone();
+            rebound.instance = target.instance().clone();
+            for edit in actions {
+                plot = plot.edit_elements([target.clone()], edit)?;
+            }
+            edits.properties.insert(rebound, (*slot, record.clone()));
+        }
+        *child = plot.into_description();
+        Ok(())
+    }
+
+    pub(super) fn reattach_overlays(
+        &self,
+        child: &mut PlotDescription,
+        edits: &mut MountEdits,
+        same_recipe: bool,
+    ) -> Result<Vec<MountedOverlay>> {
+        let mut retained = Vec::new();
+        let mut rebound = HashMap::new();
+        let mut restore_order = self.edits.reordered;
+        let active: HashMap<_, _> = self
+            .child
+            .added_layers_spec()
+            .iter()
+            .map(|entry| (entry.slot, &entry.content))
+            .collect();
+        for overlay in &self.overlays {
+            crate::operation::check()?;
+            if !overlay.slots.iter().any(|s| active.contains_key(s)) {
+                continue;
+            }
+            // Reserve the whole declaration, even when its first contribution
+            // was deleted. Full capture uses the same ordinal gaps.
+            let first = child.payload.next_added_slot;
+            let end = first
+                .checked_add(overlay.slots.len())
+                .ok_or_else(|| Error::Data("mounted overlay slot overflow".into()))?;
+            let mut items = Vec::new();
+            let mut live = Vec::new();
+            for (&old, new) in overlay.slots.iter().zip(first..end) {
+                if let Some(&content) = active.get(&old) {
+                    items.push((content.clone(), false));
+                    live.push(new);
+                    rebound.insert(old, new);
+                }
+            }
+            // A surviving guide must not become a new single-guide attachment
+            // with a different automatic position after a partial deletion.
+            restore_order |= live.len() != overlay.slots.len();
+            let mut options = overlay.options.clone();
+            if matches!(
+                options.order,
+                Some(LayerOrder::Before(_) | LayerOrder::After(_))
+            ) {
+                // A relative anchor may itself have moved, been deleted, or
+                // belonged to the retired producer. Preserve the resolved order.
+                options.order = None;
+                restore_order = true;
+            }
+            let axes = child.secondary_axes_spec().len();
+            // The source view was already selected at attachment. Mint fresh
+            // identities for the edited content and its sparse member records.
+            let batch =
+                OverlayBatch::from_plot(&self.child, items, &Overlay::default(), Some(live))?;
+            let transfer = batch.transfer.as_ref().expect("retained contributions");
+            for (key, (slot, record)) in &self.edits.properties {
+                if let (LayerSlot::Added(old), Some(id)) = (slot, transfer.rebound(&key.instance)) {
+                    let mut key = key.clone();
+                    key.instance.clone_from(id);
+                    edits
+                        .properties
+                        .insert(key, (LayerSlot::Added(rebound[old]), record.clone()));
+                }
+            }
+            child.install_plot_overlay(&overlay.source, &options, batch)?;
+            child.payload_mut().next_added_slot = end;
+            retained.push(MountedOverlay {
+                adds_axes: child.secondary_axes_spec().len() != axes,
+                source: overlay.source.clone(),
+                options,
+                slots: (first..end).collect(),
+            });
+        }
+        for (slot, reason) in &self.edits.unsupported {
+            if let Some(LayerSlot::Added(old)) = slot {
+                if let Some(&new) = rebound.get(old) {
+                    restore_order |= matches!(reason, CaptureFailure::Structure(_));
+                    edits.reject_capture(Some(LayerSlot::Added(new)), reason.clone());
+                }
+            }
+        }
+        if restore_order && (same_recipe || !retained.is_empty()) {
+            self.restore_order(child, &rebound, same_recipe)?;
+            edits.reordered = true;
+        }
+        Ok(retained)
+    }
+
+    fn restore_order(
+        &self,
+        child: &mut PlotDescription,
+        rebound: &HashMap<usize, usize>,
+        same_recipe: bool,
+    ) -> Result<()> {
+        let mut order = Vec::new();
+        let mut below = 0;
+        for &slot in self.child.layer_draw_order_spec() {
+            match slot {
+                LayerSlot::Added(old) if rebound.contains_key(&old) => {
+                    order.push(LayerSlot::Added(rebound[&old]));
+                }
+                _ if same_recipe => order.push(slot),
+                LayerSlot::Primary => below = order.len(),
+                _ => {}
+            }
+        }
+        if !same_recipe {
+            // Keep the replacement's own layers together in their native order.
+            let independent: HashSet<_> = order.iter().copied().collect();
+            order.splice(
+                below..below,
+                child
+                    .layer_draw_order_spec()
+                    .iter()
+                    .copied()
+                    .filter(|s| !independent.contains(s)),
+            );
+        }
+        crate::builder::recipe::mounted::install_order(child, order)
+    }
+}

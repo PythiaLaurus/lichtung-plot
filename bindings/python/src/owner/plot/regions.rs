@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 
 use lichtung_plot::{
     data::{PanelDraw, PanelDrawKind},
-    elements::ViewTarget,
+    elements::{LayerSlot, ViewTarget},
     kind::{MappedMarginal, MarginalFamily},
     layout::{MarginalRegion, PanelPath},
     Plot,
@@ -20,7 +20,10 @@ use super::{native_snapshot, NativePlot, PlotRoots, PyPlotOwner};
 use crate::{
     callbacks::{self, CallbackHolder, CallbackRoots},
     input::{self, Config, InputRoots},
-    owner::{faceted, CallbackSlot, DrawnPanel, PlotInsetDeclaration, PlotScopeRoots},
+    owner::{
+        components::{self, Owner as _},
+        faceted, CallbackSlot, DrawnPanel, PlotInsetDeclaration, PlotScopeRoots,
+    },
 };
 
 pub(in crate::owner) struct RegionBinding {
@@ -412,7 +415,7 @@ pub(super) fn rebind(
         })?;
         // Native recipes emit no Python draw event. Only a new occurrence
         // retires its local inset edits and replays the host declarations.
-        if staged.roots.declarations.is_empty() {
+        if staged.roots.declarations.is_empty() && staged.roots.insets.is_empty() {
             return Ok((plot, events));
         }
         for side in [
@@ -486,11 +489,24 @@ pub(super) fn install_overlay(
             continue;
         }
         changed = true;
-        let scope = staged.roots.roots_at_mut_or_insert(&path)?;
-        for &id in &slots[prior..] {
+        // Each contribution can later be removed or replaced independently.
+        // A surviving sibling must not pin the retired layer's callbacks.
+        for root in incoming.roots(&path).map_err(crate::native_error)? {
+            let Some(LayerSlot::Added(id)) = root.layer_slot() else {
+                continue;
+            };
+            if !slots[prior..].contains(&id) {
+                continue;
+            }
+            let snapshot = incoming.snapshot(&root).map_err(crate::native_error)?;
+            let selected = components::select_pins(slf.py(), &snapshot, pins.iter())?;
+            if selected.is_empty() {
+                continue;
+            }
+            let scope = staged.roots.roots_at_mut_or_insert(&path)?;
             let slot = CallbackSlot::LayerExtra(id);
-            scope.prepare_slot(&slot, pins)?;
-            scope.replace(slot, callbacks::clone_roots(slf.py(), pins)?);
+            scope.prepare_slot(&slot, &selected)?;
+            scope.replace(slot, selected);
         }
     }
     if !changed {
@@ -511,7 +527,7 @@ fn replay_overlays(
         .roots
         .insets
         .iter()
-        .any(|e| !e.roots.layer_extra.is_empty())
+        .any(|e| !e.roots.layer_extra.is_empty() || !e.roots.layer_point_color.is_empty())
     {
         return Ok(());
     }
@@ -530,9 +546,18 @@ fn replay_overlays(
             ));
         }
         for (old_slot, &new_slot) in old_slots.iter().zip(current) {
-            if let Some(pins) = old.layer_extra.get(old_slot) {
+            for (pins, slot) in [
+                (
+                    old.layer_extra.get(old_slot),
+                    CallbackSlot::ReplaceLayerExtra(new_slot),
+                ),
+                (
+                    old.layer_point_color.get(old_slot),
+                    CallbackSlot::LayerPointColor(new_slot),
+                ),
+            ] {
+                let Some(pins) = pins else { continue };
                 let scope = staged.roots.roots_at_mut_or_insert(&path)?;
-                let slot = CallbackSlot::ReplaceLayerExtra(new_slot);
                 scope.prepare_slot(&slot, pins)?;
                 scope.replace(slot, callbacks::clone_roots(slf.py(), pins)?);
             }

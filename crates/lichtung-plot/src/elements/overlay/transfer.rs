@@ -17,6 +17,8 @@ type Edits = HashMap<OverrideKey, LocalEditRecord>;
 pub(crate) struct OverlayBatch {
     pub(crate) items: Vec<(AddedLayerContent, bool)>,
     pub(crate) transfer: Option<Transfer>,
+    /// Already attached contributions, including gaps left by removals.
+    pub(crate) retained_slots: Option<Vec<usize>>,
 }
 
 impl OverlayBatch {
@@ -24,13 +26,15 @@ impl OverlayBatch {
         Self {
             items: vec![(content, true)],
             transfer: None,
+            retained_slots: None,
         }
     }
 
-    pub(super) fn from_plot(
+    pub(crate) fn from_plot(
         source: &PlotDescription,
         mut items: Vec<(AddedLayerContent, bool)>,
         options: &Overlay,
+        retained_slots: Option<Vec<usize>>,
     ) -> Result<Self> {
         let panel = options
             .source_view
@@ -124,15 +128,17 @@ impl OverlayBatch {
             authored.get(id).cloned()
         });
         authored.extend(scientific);
+        let transfer = references || !edits.is_empty() || retained_slots.is_some();
         Ok(Self {
             items,
-            transfer: (references || !edits.is_empty()).then_some(Transfer {
+            transfer: transfer.then_some(Transfer {
                 births: authored,
                 edits,
                 slots: HashMap::new(),
                 carriers,
                 axes,
             }),
+            retained_slots,
         })
     }
 }
@@ -173,6 +179,10 @@ pub(crate) struct Transfer {
 }
 
 impl Transfer {
+    pub(crate) fn rebound(&self, instance: &InstanceId) -> Option<&InstanceId> {
+        self.births.get(instance)
+    }
+
     pub(crate) fn install_axes(&mut self, existing: &mut Vec<SecondaryAxis>) -> Result<()> {
         // A higher index may only follow a real lower index, not a placeholder.
         self.axes.sort_by_key(|a| a.index);

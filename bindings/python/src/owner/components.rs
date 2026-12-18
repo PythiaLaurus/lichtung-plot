@@ -248,25 +248,20 @@ impl<'a> Edit<'a> {
     }
 }
 
-impl Retained<'_> {
-    /// A child replacement imports its template, not the donor's bindings.
-    /// Re-select the entire surviving declaration exactly once, retaining
-    /// primary transforms and mark formatters with the detached Layer.
-    fn select(
-        &self,
-        py: Python<'_>,
-        snapshot: &ElementSnapshot,
-        incoming: Pins<'_>,
-    ) -> PyResult<CallbackRoots> {
-        let sources = self.content.iter().chain(incoming);
-        let mut pins = ElementCallbacks::index(py, sources.clone())?.direct(py, snapshot)?;
-        if let ElementSnapshot::Layer(layer) = snapshot {
-            let projection = ElementCallbacks::panel_dependencies(py, sources, layer, &mut pins)?;
-            pins.try_reserve(projection.len()).map_err(|e| memory(&e))?;
-            pins.extend(projection);
-        }
-        Ok(pins)
+/// Select the surviving declaration's bindings, transforms and mark
+/// formatters, without retaining the donor's sibling declarations.
+pub(super) fn select_pins<'a>(
+    py: Python<'_>,
+    snapshot: &ElementSnapshot,
+    sources: impl Iterator<Item = &'a Py<CallbackHolder>> + Clone,
+) -> PyResult<CallbackRoots> {
+    let mut pins = ElementCallbacks::index(py, sources.clone())?.direct(py, snapshot)?;
+    if let ElementSnapshot::Layer(layer) = snapshot {
+        let projection = ElementCallbacks::panel_dependencies(py, sources, layer, &mut pins)?;
+        pins.try_reserve(projection.len()).map_err(|e| memory(&e))?;
+        pins.extend(projection);
     }
+    Ok(pins)
 }
 
 #[derive(Default)]
@@ -365,7 +360,7 @@ impl Changes {
             callbacks::clone_live_roots(py, incoming)?
         } else {
             let snapshot = after.snapshot(&declaration).map_err(crate::native_error)?;
-            retained.select(py, &snapshot, incoming)?
+            select_pins(py, &snapshot, retained.content.iter().chain(incoming))?
         };
         scope.writes.insert(order, content);
         Ok(true)

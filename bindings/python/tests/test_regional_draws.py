@@ -7,31 +7,34 @@ import pytest
 
 import lichtung_plot as lp
 from lichtung_plot.data import DataRole
+from lichtung_plot.elements import LayerSlot
 from lichtung_plot.layout import MarginalRegion, PanelPath
 
 
-def test_marginal_binds_later_inputs_before_the_joint_factory_runs():
-    from lichtung_plot.data import PanelDraw
+def test_joint_reprojects_its_recipe_but_keeps_the_overlay_row():
+    joint = PanelPath.root().marginal(MarginalRegion.JOINT)
+    chart = lp.marginal(x=[1., 2.], y=[3., 4.], joint=lp.scatter)
+    chart.overlay(lp.scatter(x=[1.5], y=[3.5]).source_rows([80]), target=joint)
+    chart.edit_elements(chart.element_ref(LayerSlot.PRIMARY, panel=joint), point_size=7.)
+    chart.edit_elements(chart.element_ref(0, panel=joint).row_id(80), visible=False)
+    child = chart.source_rows([10, 11]).get_panel(joint)
+    assert child.data(DataRole.X).source_rows == (10, 11)
+    assert child.element_properties(child.element_ref(LayerSlot.PRIMARY)).point_size == 7.
+    assert child.element_properties(child.element_ref(0).row_id(80)).visible is False
 
-    weights = [2., 3., 5.]
-    observed = []
 
-    def joint(s):
-        weights[0] = 99.
-        return lp.scatter(x=s.x, y=s.y)
-
-    def right(s):
-        observed.append(tuple(s.numeric("w")))
-        return lp.histogram(samples=s.value)
-
-    draw = PanelDraw.function(right, numeric={"w": weights})
-    lp.marginal(x=[1., 2., 3.], y=[4., 6., 5.], joint=joint, right=draw)
-    assert observed == [(2., 3., 5.)]
-
-    weights[:] = [1.]
-    with pytest.raises(lp.DataError, match="w"):
-        lp.marginal(x=[1., 2., 3.], y=[4., 6., 5.], joint=joint, right=draw)
-    assert weights == [1.]
+def test_pair_change_moves_only_the_surviving_overlay_contribution():
+    frame = pytest.importorskip("pandas").DataFrame({"x": [1., 2.], "y": [3., 4.]})
+    path = PanelPath.root().matrix("x", "y")
+    chart = lp.matrix(frame, variables=lp.cols["x", "y"], off_diagonal=lp.scatter)
+    chart.overlay(lp.scatter(x=[1.5], y=[3.5]).guide_horizontal(3.), target=path)
+    chart.remove_elements(chart.element_ref(0, panel=path))
+    chart.edit_elements(chart.elements(panel=path), visible=False)
+    chart.move_elements(chart.element_ref(1, panel=path), to="below")
+    chart.pair_mark("x", "y", lp.scatter(frame, x="x", y="y").guide_horizontal(4.))
+    layers = chart.elements(panel=path)
+    assert [r.layer_slot for r in layers] == [2, LayerSlot.PRIMARY, 0]
+    assert [chart.element_info(r).visible for r in layers] == [False, True, True]
 
 
 def test_detached_right_keeps_parent_axis_callback_but_releases_factory():
@@ -153,3 +156,27 @@ def test_matrix_shadowed_plot_has_a_prototype_independent_of_the_last_cell():
     del child
     gc.collect()
     assert pin() is None
+
+
+def test_marginal_binds_later_inputs_before_the_joint_factory_runs():
+    from lichtung_plot.data import PanelDraw
+
+    weights = [2., 3., 5.]
+    observed = []
+
+    def joint(s):
+        weights[0] = 99.
+        return lp.scatter(x=s.x, y=s.y)
+
+    def right(s):
+        observed.append(tuple(s.numeric("w")))
+        return lp.histogram(samples=s.value)
+
+    draw = PanelDraw.function(right, numeric={"w": weights})
+    lp.marginal(x=[1., 2., 3.], y=[4., 6., 5.], joint=joint, right=draw)
+    assert observed == [(2., 3., 5.)]
+
+    weights[:] = [1.]
+    with pytest.raises(lp.DataError, match="w"):
+        lp.marginal(x=[1., 2., 3.], y=[4., 6., 5.], joint=joint, right=draw)
+    assert weights == [1.]

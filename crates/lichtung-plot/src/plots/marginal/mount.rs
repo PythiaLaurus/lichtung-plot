@@ -120,11 +120,15 @@ impl StripPanel {
             MarginalStrip::Right => Some(Orientation::Vertical),
             MarginalStrip::Joint => None,
         };
+        let previous = chart.payload.strips[strip.slot()].as_deref();
+        let same_recipe = draw.kind() == crate::data::PanelDrawKind::Recipe
+            && previous.is_some_and(|p| p.binding.draw.same_declaration(&draw));
         let mut panel = Self::acquire(
             child,
             StripBinding { strip, draw },
             measurement,
-            chart.payload.strips[strip.slot()].as_deref(),
+            previous,
+            same_recipe,
         )
         .map_err(|e| e.with_prefix(strip.name()))?;
         chart.install_region_insets(

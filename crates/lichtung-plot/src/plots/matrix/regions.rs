@@ -249,6 +249,7 @@ fn mount(
     path: &PanelPath,
     [x, y]: [usize; 2],
     previous: Option<&Cell>,
+    same_recipe: bool,
 ) -> Result<Cell> {
     let child = match draw {
         None => Plot::drawing()
@@ -268,7 +269,7 @@ fn mount(
     }
     let measurement =
         (input == Input::Value).then_some(crate::coordinates::Orientation::Horizontal);
-    let mut cell = Cell::acquire(child, input, measurement, previous)?;
+    let mut cell = Cell::acquire(child, input, measurement, previous, same_recipe)?;
     chart.install_region_insets(path, &mut cell.child)?;
     Ok(cell)
 }
@@ -300,22 +301,19 @@ impl Regions {
         }
     }
 
-    fn reusable(
+    fn same_draw(
         &self,
         grid: &VariableValues,
         row: usize,
         x: usize,
         draw: Option<&PanelDraw>,
-        members_changed: bool,
     ) -> bool {
         let Some(draw) = draw else {
             return true;
         };
-        (!members_changed || draw.kind() == PanelDrawKind::Plot)
-            && self
-                .rules
-                .panel_draw(grid, row, x)
-                .is_some_and(|old| old.same_declaration(draw))
+        self.rules
+            .panel_draw(grid, row, x)
+            .is_some_and(|old| old.same_declaration(draw))
     }
 
     pub(crate) fn bind(
@@ -355,27 +353,32 @@ impl Regions {
                     }
                     Selection::Child(input, draw) => (input, draw),
                 };
+                let mut same_recipe = false;
                 if let (Some(previous), Some(cell)) = (previous, old) {
-                    if cell.binding == input
-                        && previous.reusable(grid, row, x, draw, members_changed)
+                    let same = cell.binding == input && previous.same_draw(grid, row, x, draw);
+                    if same
+                        && (!members_changed
+                            || draw.is_none_or(|d| d.kind() == PanelDrawKind::Plot))
                     {
                         regions.cells.insert((y, x), cell.clone());
                         continue;
                     }
+                    same_recipe = same && draw.is_some_and(|d| d.kind() == PanelDrawKind::Recipe);
                 }
                 let [a, b] = [x, y].map(|i| grid.variables()[i].key.clone());
                 let path = PanelPath::root().matrix(a, b);
-                let cell = mount(chart, draw, input, &path, [x, y], old).map_err(|e| {
-                    let rule = draw.map_or_else(
-                        || "blank".to_owned(),
-                        |d| regions.rules.draw_path(d, pair_order),
-                    );
-                    let mut error = e.with_prefix(&format!("{owner}.{rule} at {path:?}"));
-                    if let Error::Data(d) = &mut error {
-                        *d = d.clone().with_context(d.context().clone().with_panel(path));
-                    }
-                    error
-                })?;
+                let cell =
+                    mount(chart, draw, input, &path, [x, y], old, same_recipe).map_err(|e| {
+                        let rule = draw.map_or_else(
+                            || "blank".to_owned(),
+                            |d| regions.rules.draw_path(d, pair_order),
+                        );
+                        let mut error = e.with_prefix(&format!("{owner}.{rule} at {path:?}"));
+                        if let Error::Data(d) = &mut error {
+                            *d = d.clone().with_context(d.context().clone().with_panel(path));
+                        }
+                        error
+                    })?;
                 regions.cells.insert((y, x), cell);
             }
         }

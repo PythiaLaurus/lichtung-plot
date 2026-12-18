@@ -743,8 +743,9 @@ impl Canvas {
                 let inset_slots = resolved.inset_slots;
                 let (ancestors, id, declaring) = staged.plot_identity_at(&indices, &inset_slots)?;
                 let root_id = staged.placements.root_id.clone();
+                let replacement_edit = MountEdit::Replace(reference.layer_slot());
                 let fresh =
-                    staged.edit_plot_at(&indices, &inset_slots, MountEdit::Replace, |plot| {
+                    staged.edit_plot_at(&indices, &inset_slots, replacement_edit, |plot| {
                         if plot.panel_root.is_some() && reference.parent_id().is_none() {
                             crate::elements::ops::replace_placement_root(
                                 plot,

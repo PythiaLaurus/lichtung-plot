@@ -6193,12 +6193,38 @@ fn decode_local_record(
     }
     // Restoring a declaration is not a sequence of public edit calls.
     // Complete blocks precede the explicit, independently clearable fields.
-    fields.sort_by_key(|field| match field {
-        F::Text => 0,
-        F::TextStyle | F::TextLayout => 1,
-        _ => 2,
-    });
+    fields.sort_by_key(|field| restoration_order(*field));
     Ok((rec, fields, text_appearance))
+}
+
+fn restoration_order(field: ElementEditField) -> u8 {
+    match field {
+        ElementEditField::Text => 0,
+        ElementEditField::TextStyle | ElementEditField::TextLayout => 1,
+        _ => 2,
+    }
+}
+
+/// Resolve an unchanged draw's declaration directly on the regenerated plot.
+/// Use the same role/side or authored path and typed fields as Full binding.
+pub(crate) fn rebind_declaration(
+    previous: &PlotDescription,
+    instance: &InstanceId,
+    plot: &crate::Plot,
+    slot: LayerSlot,
+    record: &LocalEditRecord,
+) -> Result<(ElementRef, Vec<ElementEdit>)> {
+    let (_, role, side, path) = instance_to_portable_target(previous, instance, false)
+        .ok_or_else(|| invalid("missing original mounted declaration"))?;
+    let target = mounted_descendant(plot.element_ref(slot)?, role, side, &path, |q| {
+        plot.elements(q)
+    })?;
+    let mut edits: Vec<_> = ElementEditField::ALL
+        .into_iter()
+        .filter_map(|field| record_field_to_edit(record, field))
+        .collect();
+    edits.sort_by_key(|edit| restoration_order(edit.field));
+    Ok((target, edits))
 }
 
 /// Both extraction routes serialize the same sparse records. In particular, a
@@ -6253,7 +6279,7 @@ pub(super) fn capture_mount_edits(
     child: &PlotDescription,
     edits: &crate::builder::mount::MountEdits,
 ) -> Result<Option<Value>> {
-    if let Some(reason) = &edits.unsupported {
+    if let Some((_, reason)) = edits.unsupported.first() {
         return Err(invalid(format!(
             "element_overrides: {reason} is not portable on a mounted drawing"
         )));
@@ -8757,6 +8783,31 @@ pub(super) fn resolve_mount_edits(
     Ok(())
 }
 
+fn mounted_descendant(
+    mut target: ElementRef,
+    role: Option<ElementRole>,
+    side: Option<ElementSide>,
+    path: &[usize],
+    elements: impl Fn(ElementQuery) -> Result<Vec<ElementRef>>,
+) -> Result<ElementRef> {
+    if let Some(role) = role {
+        let mut query = ElementQuery::children(&target).role(role);
+        if let Some(side) = side {
+            query = query.side(side);
+        }
+        target = crate::builder::data_access::unique_element(elements(query)?)?;
+    } else if side.is_some() {
+        return Err(invalid("mounted edit side requires a role"));
+    }
+    for &index in path {
+        target = elements(ElementQuery::children(&target))?
+            .into_iter()
+            .nth(index)
+            .ok_or_else(|| invalid("unknown mounted element path"))?;
+    }
+    Ok(target)
+}
+
 pub(crate) fn apply_mount_edits<T>(
     mut plot: T,
     path: &PanelPath,
@@ -8775,7 +8826,7 @@ pub(crate) fn apply_mount_edits<T>(
             ));
         }
         let query = ElementQuery::root().panel(path.clone());
-        let mut target = unique_element(elements(
+        let root = unique_element(elements(
             &plot,
             match &sel.layer {
                 LayerAddress::Primary => query.slot(LayerSlot::Primary),
@@ -8783,21 +8834,9 @@ pub(crate) fn apply_mount_edits<T>(
                 LayerAddress::AddedName(name) => query.name(name),
             },
         )?)?;
-        if let Some(role) = sel.role {
-            let mut query = ElementQuery::children(&target).role(role);
-            if let Some(side) = sel.side {
-                query = query.side(side);
-            }
-            target = unique_element(elements(&plot, query)?)?;
-        } else if sel.side.is_some() {
-            return Err(invalid("mounted edit side requires a role"));
-        }
-        for &index in &sel.element_path {
-            target = elements(&plot, ElementQuery::children(&target))?
-                .into_iter()
-                .nth(index)
-                .ok_or_else(|| invalid("unknown mounted element path"))?;
-        }
+        let target = mounted_descendant(root, sel.role, sel.side, &sel.element_path, |q| {
+            elements(&plot, q)
+        })?;
         let target = sel.select_member(target);
         for field in entry.set_fields {
             let edit = record_field_to_edit(&entry.record, field)

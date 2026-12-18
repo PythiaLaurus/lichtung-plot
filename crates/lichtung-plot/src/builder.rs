@@ -1794,6 +1794,15 @@ impl PlotDescription {
         let ordinal = self.added_layers_spec().len();
         let entries =
             crate::elements::overlay::build_overlay_entries(self, other_desc, options, ordinal)?;
+        self.install_plot_overlay(other_desc, options, entries)
+    }
+
+    fn install_plot_overlay(
+        &mut self,
+        other_desc: &PlotDescription,
+        options: &crate::elements::Overlay,
+        entries: crate::elements::overlay::OverlayBatch,
+    ) -> crate::Result<Vec<usize>> {
         let inherited_x = if matches!(
             options.x_axis,
             Some(crate::coordinates::AxisRef::Secondary { .. })

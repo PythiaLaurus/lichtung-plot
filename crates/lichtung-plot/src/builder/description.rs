@@ -2233,6 +2233,7 @@ impl PlotDescription {
         let crate::elements::overlay::OverlayBatch {
             mut items,
             mut transfer,
+            retained_slots,
         } = batch;
         options.validate()?;
         if let Some(target) = &options.target {
@@ -2286,6 +2287,29 @@ impl PlotDescription {
             .filter_map(|e| e.name().map(str::to_owned))
             .collect();
         for (content, is_primary_item) in &mut items {
+            if retained_slots.is_some() {
+                // A host remount transports the actual edited attachment. Its
+                // original options must not overwrite a replacement or edit.
+                if let Some(name) = content.name() {
+                    if !pending_names.insert(name.to_owned()) {
+                        return Err(crate::Error::Data(
+                            format!("duplicate sibling layer name {name:?}").into(),
+                        ));
+                    }
+                }
+                if let AddedLayerContent::Scientific(sci) = content {
+                    crate::elements::overlay::validate_scientific_overlay_compatibility(
+                        self,
+                        &sci.source,
+                        &crate::elements::Overlay {
+                            x_axis: sci.x_axis.clone(),
+                            y_axis: sci.y_axis.clone(),
+                            ..Default::default()
+                        },
+                    )?;
+                }
+                continue;
+            }
             if *is_primary_item {
                 if let Some(name) = &options.name {
                     content.set_name(Some(name.clone()));
@@ -2435,7 +2459,9 @@ impl PlotDescription {
         let start = insert_pos.min(payload.layer_draw_order.len());
         for (cursor, (mut content, _)) in (start..).zip(items) {
             payload.install_guide_edits(&mut content)?;
-            let slot = payload.next_added_slot;
+            let slot = retained_slots
+                .as_ref()
+                .map_or(payload.next_added_slot, |ids| ids[slots.len()]);
             payload.next_added_slot = slot
                 .checked_add(1)
                 .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
