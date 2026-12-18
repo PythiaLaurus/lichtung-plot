@@ -2490,6 +2490,12 @@
             "columns": {
               "$ref": "#/$defs/usize"
             },
+            "connectors": {
+              "items": {
+                "$ref": "#/$defs/Connector"
+              },
+              "type": "array"
+            },
             "default_theme": {
               "$ref": "#/$defs/Option_Theme"
             },

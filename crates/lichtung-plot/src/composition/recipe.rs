@@ -848,7 +848,7 @@ impl SupplyPlacement {
         let item = match self {
             Self::Single(item) => item,
             Self::Connector(link, boundary) => {
-                let mut placement = Placement::connector(link.build(resolver)?)?;
+                let mut placement = link.install(resolver, Placement::connector)?;
                 placement.boundary = boundary;
                 return Ok(placement);
             }

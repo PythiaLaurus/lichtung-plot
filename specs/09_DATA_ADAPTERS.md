@@ -2222,6 +2222,12 @@ through a content binding. Bindings shared by explicit declarations remain
 shared across panels. Independent sources receive names based on the actual
 owning panel or placement.
 
+Full `canvas.connectors` is an ordered array of the dual-target declarations
+in `05` (Placement and final composition). These are editable components of
+the Canvas, separate from `panels`. Install them after rebuilding the actual
+panels and their scientific bindings. The array is absent from Layout and
+Style; applying a style preserves the receiving connections.
+
 Full `text={body="Calibration"}` supplies a single body. `body` is required;
 an optional `title` supplies a separate first row, even for `title=""`.
 Each supplied role requires content and owns its nested formula inputs.

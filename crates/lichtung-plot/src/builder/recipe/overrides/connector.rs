@@ -5,7 +5,7 @@ use super::{
     read_curve, record_field_to_edit, Codec, Element, ElementEditField, InlineTable, Inputs, Item,
     LinePattern, Resolver, Result, Schema, Value,
 };
-use crate::layout::PlacePoint;
+use crate::{composition::Placement, layout::PlacePoint, recipe::codec::array_items};
 use serde_json::json;
 
 const CURVE: &[grammar::Field] = &[
@@ -113,6 +113,49 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
+pub(crate) const LIST: grammar::Field =
+    grammar::custom("connectors", false, |ctx| grammar::array(schema(ctx)));
+
+pub(crate) fn read_list(
+    item: Option<&Item>,
+    owner: &str,
+    inputs: &mut Inputs,
+) -> Result<Vec<Connector>> {
+    let Some(item) = item else {
+        return Ok(Vec::new());
+    };
+    let path = format!("{owner}.connectors");
+    array_items(item)
+        .map_err(|e| e.with_prefix(&path))?
+        .enumerate()
+        .map(|(index, item)| {
+            crate::operation::check()?;
+            Connector::read(item, &format!("{path}[{index}]"), inputs)
+        })
+        .collect()
+}
+
+pub(crate) fn capture_list<'a>(
+    fields: &mut InlineTable,
+    owner: &str,
+    placements: impl IntoIterator<Item = &'a Placement>,
+) -> Result<()> {
+    let mut links = toml_edit::Array::new();
+    for (index, placement) in placements.into_iter().enumerate() {
+        crate::operation::check()?;
+        let link = placement
+            .get_connector()
+            .ok_or_else(|| invalid(format!("{owner}.connectors[{index}]: expected connector")))?;
+        links.push(
+            capture(link).map_err(|e| e.with_prefix(&format!("{owner}.connectors[{index}]")))?,
+        );
+    }
+    if !links.is_empty() {
+        fields.insert("connectors", links.into());
+    }
+    Ok(())
+}
+
 pub(crate) fn capture(link: &Element) -> Result<Value> {
     let spec = link.validate_connector()?;
     let record = ops::direct_record(link, link.local_record());
@@ -198,12 +241,13 @@ impl Connector {
         })
     }
 
-    pub(crate) fn build(mut self, resolver: &mut Resolver<'_>) -> Result<Element> {
+    pub(crate) fn install<T>(
+        mut self,
+        resolver: &mut Resolver<'_>,
+        attach: impl FnOnce(Element) -> Result<T>,
+    ) -> Result<T> {
         self.pending
             .apply(resolver, &mut self.link.point_shape, &mut self.link.clip)?;
-        self.link
-            .validate_connector()
-            .map_err(|e| e.with_prefix(&self.path))?;
-        Ok(self.link)
+        attach(self.link).map_err(|e| e.with_prefix(&self.path))
     }
 }

@@ -155,3 +155,62 @@ fn mixed_range_rebinds_the_selected_facet_instead_of_its_grid_slot() -> lichtung
     assert!(err.to_string().contains("canvas.range_groups"), "{err}");
     Ok(())
 }
+
+#[test]
+fn canvas_connectors_follow_rebound_panels_in_declaration_order() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        elements::{ElementEdit, ElementQuery, ElementRole},
+        layout::{PanelPath, PlacePoint},
+        recipe::Bindings,
+        style::Stroke,
+        Color, Element,
+    };
+    let pin = |panel| PlacePoint::project((1., 3.))?.panel(PanelPath::from(panel));
+    let link =
+        Element::connector(pin("A")?, pin("B")?)?.stroke(Stroke::new(Color::rgb(20, 60, 100), 2.)?);
+    let page = Canvas::grid(1, 2)?
+        .panel(0, 0, line())?
+        .name_panel(0, 0, "A")?
+        .panel(0, 1, line())?
+        .name_panel(0, 1, "B")?
+        .add_connector(link.clone().name("under")?)?
+        .add_connector(link.name("over")?)?
+        .size(920, 400);
+    let query = || {
+        ElementQuery::root()
+            .panel(PanelPath::root())
+            .role(ElementRole::Connector)
+    };
+    let old = page.element_ref(query().name("over"))?;
+    let page = page.edit_elements([old.clone()], ElementEdit::line_width(7.)?)?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("canvas.toml");
+    page.recipe(&file)?;
+    let inputs = Bindings::new()
+        .bind("A_x", NumericValues::new("day", [0., 1., 2.]))?
+        .bind("B_x", NumericValues::new("day", [0., 1., 10.]))?
+        .bind("A_y", NumericValues::new("value", [1., 3., 5.]))?
+        .bind("B_y", NumericValues::new("value", [0., 3., 4.]))?;
+    let RecipeFigure::Canvas(restored) = Recipe::read(file)?.build_with(&inputs)? else {
+        panic!("Canvas")
+    };
+    let top = restored.element_ref(query().name("over"))?;
+    assert!(restored.read_element(&old).is_err());
+    assert_eq!(restored.element_properties(&top)?.line_width()?, Some(7.));
+    let frame = restored.render_for_picking()?;
+    let (ax, ay) = frame.project_in(&PanelPath::from("A"), (1., 3.))?.unwrap();
+    let (bx, by) = frame.project_in(&PanelPath::from("B"), (1., 3.))?.unwrap();
+    let hits = frame.hit_test((ax.midpoint(bx), ay.midpoint(by)))?;
+    assert_eq!(hits[0].element().unwrap().reference(), Some(&top));
+    let remaining = restored.remove_elements([top])?;
+    assert_eq!(
+        remaining.elements(query())?,
+        [remaining.element_ref(query().name("under"))?]
+    );
+    let layout = page.get_recipe_with_scope(CanvasRecipeScope::Layout)?;
+    let RecipeFigure::Canvas(empty) = layout.build()? else {
+        panic!("layout")
+    };
+    assert!(empty.elements(query())?.is_empty());
+    Ok(())
+}

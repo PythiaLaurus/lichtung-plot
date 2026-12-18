@@ -3,6 +3,7 @@
 use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
+    builder::recipe::overrides::connector,
     composition::{
         recipe::{
             capture_fixed_panel, read_content, FixedOptions, SupplyContent, CONTENT_FIELDS,
@@ -107,6 +108,7 @@ pub(crate) struct Blueprint {
     formulas: crate::recipe::boxes::Formulas,
     canvas: Canvas,
     panels: Vec<PanelBuild>,
+    connectors: Vec<connector::Connector>,
     floating: Vec<crate::composition::recipe::SupplyPlacement>,
     scale_groups: Vec<crate::scales::ScaleGroup>,
     facet_ranges: Vec<FacetRange>,
@@ -197,6 +199,7 @@ const FIELDS: &[grammar::Field] = &[
         crate::builder::recipe::overrides::scale_groups_schema,
     ),
     grammar::custom("panels", false, |_| grammar::primitive("array")),
+    connector::LIST,
 ];
 
 const RESERVE_FIELDS: &[grammar::Field] = &[
@@ -233,6 +236,7 @@ pub(crate) fn guide_layouts_schema(ctx: &mut Schema) -> serde_json::Value {
 }
 
 const LAYOUT_REMOVED: &[&str] = &[
+    "connectors",
     "title",
     "subtitle",
     "caption",
@@ -406,7 +410,9 @@ impl Blueprint {
         }
         // Header cuts and occupancy are checked without opening bound data.
         canvas.validate_recipe_topology()?;
+        let connectors = connector::read_list(fields.get("connectors"), path, requirements)?;
         Ok(Self {
+            connectors,
             formulas: formulas.finish(item, path, &mut requirements.bindings)?,
             canvas,
             panels,
@@ -474,6 +480,9 @@ impl Blueprint {
             canvas = canvas.scale_group_with(sg.share, sg.members)?;
         }
         canvas.validate_recipe_topology()?;
+        for link in self.connectors {
+            canvas = link.install(resolver, |link| canvas.add_connector(link))?;
+        }
         Ok(canvas)
     }
 }
@@ -497,10 +506,12 @@ fn read_configuration(
         "category_labels",
         Some(CanvasCategoryLabels::EveryPlot),
     )?;
-    if layout && LAYOUT_REMOVED.iter().any(|key| fields.contains_key(key)) {
-        return Err(invalid(
-            "layout scope does not retain prose or authored data labels",
-        ));
+    if layout {
+        if let Some(key) = LAYOUT_REMOVED.iter().find(|key| fields.contains_key(key)) {
+            return Err(invalid(format!(
+                "{path}.{key}: not allowed in layout scope"
+            )));
+        }
     }
     canvas.title = field(fields, "title", Some(crate::Text::UNSET))?;
     canvas.subtitle = field(fields, "subtitle", Some(crate::Text::UNSET))?;
@@ -798,11 +809,6 @@ impl Canvas {
         self.validate_recipe_canvas(path)?;
         let layout = scope == CanvasRecipeScope::Layout;
         if !layout {
-            if !self.connectors.is_empty() {
-                return Err(invalid(format!(
-                    "{path}: Canvas connectors are not supported in recipes"
-                )));
-            }
             self.validate_recipe_text()?;
         }
         let mut fields = crate::recipe::boxes::capture(context, |context| {
@@ -864,6 +870,7 @@ impl Canvas {
         }
         if !layout {
             self.append_slot_placements(context, path, &mut panels)?;
+            connector::capture_list(&mut fields, path, self.connectors.iter())?;
         }
         fields.insert("panels", panels.into());
         Ok(fields.into())
