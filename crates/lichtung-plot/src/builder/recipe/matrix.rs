@@ -359,6 +359,9 @@ pub(super) fn capture(
     if !edits.is_empty() {
         matrix.insert("edits", edits.into());
     }
-    fields.insert("matrix", matrix.into());
+    // Clearing the last pair leaves a typed editor but no regional declaration.
+    if !matrix.is_empty() {
+        fields.insert("matrix", matrix.into());
+    }
     Ok(())
 }

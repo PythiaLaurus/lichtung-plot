@@ -1690,7 +1690,8 @@ root use their own ordinary `theme` field instead.
 The optional `plot.matrix` table adds regional rules to the ordered
 `input.columns` or `input.pairs` selection. Its presence requires at least
 one rule and builds `RecipeFigure::MappedMatrix`, still of `PlotKind::Matrix`.
-Omit it for the native `RecipeFigure::Matrix`.
+Omit it for the native `RecipeFigure::Matrix`. Clearing the last pair with
+no other rules restores that native declaration on Full capture.
 
 ```toml
 [plot.matrix]

@@ -93,3 +93,17 @@ fn typed_pair_has_an_independent_source_and_exposes_the_shadowed_rule() -> Resul
     assert!(err.contains("plot.matrix.pairs[0].draw"), "{err}");
     Ok(())
 }
+
+#[test]
+fn clearing_the_only_pair_restores_the_native_recipe() -> Result<()> {
+    let vars = vec![N::new("u", [1., 3.]), N::new("v", [3., 5.])];
+    let recipe = Plot::matrix(vars.clone())
+        .pair_mark("u", "v", MatrixMark::Blank)?
+        .clear_pair_mark("u", "v")?
+        .get_recipe()?;
+    assert!(matches!(
+        recipe.build_with([("variables", &vars)])?,
+        RecipeFigure::Matrix(_)
+    ));
+    Ok(())
+}
