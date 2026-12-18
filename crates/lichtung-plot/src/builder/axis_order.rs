@@ -77,12 +77,15 @@ impl PlotDescription {
     pub(super) fn orient_measurement(&mut self, measurement: Orientation) -> Result<bool> {
         // Q-Q produces (theoretical, observed), unlike the usual strip
         // convention (value, statistic). A snapshot may already be oriented.
-        let target = match (self.kind(), measurement) {
-            (PlotKind::Qq, Orientation::Vertical) => AxisOrder::Direct,
-            (PlotKind::Qq, Orientation::Horizontal) | (_, Orientation::Vertical) => {
-                AxisOrder::Transposed
-            }
-            (_, Orientation::Horizontal) => return Ok(false),
+        let logical_measurement = if self.kind() == PlotKind::Qq {
+            Orientation::Vertical
+        } else {
+            Orientation::Horizontal
+        };
+        let target = if logical_measurement == measurement {
+            AxisOrder::Direct
+        } else {
+            AxisOrder::Transposed
         };
         if self.payload.axis_order == target {
             if target == AxisOrder::Transposed {

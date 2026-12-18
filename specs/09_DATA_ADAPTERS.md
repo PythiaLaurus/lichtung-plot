@@ -1811,7 +1811,8 @@ axes; it does not permute the inputs, reducer, or record IDs. Axis declarations,
 windows, labels and authored geometry are already physical. Scientific layers
 carry their own order. Reading the snapshot or mounting it as an independent
 `draw.plot` with the same orientation must not exchange axes or layers again.
-Moving Q-Q between Top and Right exchanges them once. Transposition requires
+Moving a strip drawing between Right and either Top or a univariate Matrix
+cell exchanges them once, in either direction. Transposition requires
 one Cartesian pair of numeric primary axes, without secondary or floating
 axes, coordinate grids or a projected window.
 
