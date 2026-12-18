@@ -291,6 +291,13 @@ input.estimates={binding="data",term="term",estimate="estimate",lower="lower",up
          True, True, True),
         ("style-wrong-alpha-target", '[plot]\nscope="style"\nkind="scatter"\ntheme={preset="chi"}\nline_alpha_label_format={precision={fractional=1}}\n',
          False, False, False),
+        ("mapped-matrix-is-not-drawing-editable", NAMED + '''
+[plot]
+kind="matrix"
+input.columns={binding="data",variables={keys=["day","rain_mm"]}}
+matrix.lower.mark="blank"
+drawing_editable=true
+''', False, False, False),
         ("matrix-tick-formats", '''
 [bindings.data]
 path="measurements.csv"

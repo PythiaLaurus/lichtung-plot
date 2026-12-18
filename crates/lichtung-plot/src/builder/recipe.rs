@@ -480,6 +480,7 @@ impl Blueprint {
         let binding = group.binding().map(str::to_owned);
         let kind = plot_kind(&field::<String>(fields, "kind", None)?)?;
         admission::validate_family(fields, kind, path)?;
+        let (drawing_editable, primary_present) = admission::read_drawing(fields, kind, path)?;
         let root = fields
             .get("input")
             .ok_or_else(|| invalid("plot.input is required"))?;
@@ -766,6 +767,11 @@ impl Blueprint {
                 payload.axis_order = axis_order;
                 payload.axes = axes;
                 payload.drawing_axes = drawing_axes;
+                payload.drawing_editable = drawing_editable;
+                payload.primary_present = primary_present;
+                if !primary_present {
+                    payload.layer_draw_order.clear();
+                }
                 payload.secondary_axes = secondary_axes;
                 payload.coordinates = coordinates;
                 payload.line_band = band
@@ -1093,6 +1099,7 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
             native_properties(ctx),
             serde_json::json!({"dependentRequired":{"panel_themes":["facet"]}}),
         );
+        let base = grammar::with(base, admission::drawing_schema());
         let families = grammar::one_of(
             crate::recipe::figure::FAMILIES
                 .iter()

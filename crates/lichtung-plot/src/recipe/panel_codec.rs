@@ -309,7 +309,13 @@ impl DrawBlueprint {
 
     pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
         ctx.named("PanelDraw", |ctx| {
-            grammar::one_of([grammar::group(ctx, DRAW), grammar::record(ctx, INDEPENDENT)])
+            let projected = grammar::with(
+                grammar::group(ctx, DRAW),
+                json!({"dependentSchemas":{"region_plots":{"properties":{
+                    "recipe":{"properties":{"plot":grammar::forbidden(&["drawing_editable"])}}
+                }}}}),
+            );
+            grammar::one_of([projected, grammar::record(ctx, INDEPENDENT)])
         })
     }
 

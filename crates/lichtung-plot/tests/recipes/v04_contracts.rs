@@ -24,6 +24,26 @@ fn read_toml(toml: &str) -> lichtung_plot::Result<Recipe> {
 }
 
 #[test]
+fn full_keeps_primary_editing_local_to_the_converted_scatter() -> lichtung_plot::Result<()> {
+    let x = NumericValues::new("x", [1., 2.]);
+    let y = NumericValues::new("y", [3., 4.]);
+    let plot = Plot::scatter(x.clone(), y.clone());
+    let inputs = [("x", &x), ("y", &y)];
+    let RecipeFigure::Scatter(ordinary) = plot.get_recipe()?.build_with(inputs)? else {
+        panic!("expected scatter")
+    };
+    let primary = ordinary.element_ref(LayerSlot::Primary)?;
+    assert!(ordinary.remove_elements([primary]).is_err());
+    let recipe = read_toml(&recipe_toml(&plot.into_drawing().get_recipe()?))?;
+    let RecipeFigure::Scatter(editable) = recipe.build_with(inputs)? else {
+        panic!("expected scatter")
+    };
+    let primary = editable.element_ref(LayerSlot::Primary)?;
+    editable.remove_elements([primary])?;
+    Ok(())
+}
+
+#[test]
 fn portable_row_id_override_follows_the_reordered_point() -> lichtung_plot::Result<()> {
     let plot = Plot::scatter(
         NumericValues::new("x", [1., 2., 3.]),

@@ -18,6 +18,7 @@ impl<K: MatrixFamily> Plot<K> {
         members_changed: bool,
         edit: impl FnOnce(&mut Rules, &crate::data::VariableValues) -> Result<()>,
     ) -> Result<Plot<MappedMatrix>> {
+        self.description.validate_mapping()?;
         let mut rules = self
             .description
             .payload

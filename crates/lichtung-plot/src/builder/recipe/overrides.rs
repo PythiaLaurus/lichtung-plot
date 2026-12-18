@@ -8345,12 +8345,10 @@ pub(crate) fn read_plot_v04(
     root_fallback: Option<&str>,
     requirements: &mut Inputs,
 ) -> Result<ApplyV04> {
-    let primary_present = field(fields, "primary_present", Some(true))?;
     let primary_visible: Option<bool> = fields
         .get("primary_visible")
         .map(|it| bool::decode(it, None))
         .transpose()?;
-    let drawing_editable = field(fields, "drawing_editable", Some(false))?;
     let point_color = fields
         .get("point_color")
         .map(|it| {
@@ -8588,9 +8586,7 @@ pub(crate) fn read_plot_v04(
             .collect::<Result<Vec<_>>>()?;
         {
             let p = desc.payload_mut();
-            p.primary_present = primary_present;
             p.primary_visible = primary_visible;
-            p.drawing_editable = drawing_editable;
             let mut max_slot = p.next_added_slot;
             for ae in built_added_layers {
                 max_slot = max_slot.max(
@@ -8604,9 +8600,6 @@ pub(crate) fn read_plot_v04(
                 p.added_layers.push(ae);
             }
             p.next_added_slot = max_slot;
-            if let Some(order) = layer_draw_order {
-                p.layer_draw_order = order;
-            }
             p.point_color = pc;
             p.point_size = ps;
             p.point_size_legend = point_size_legend;
@@ -8679,6 +8672,9 @@ pub(crate) fn read_plot_v04(
         }
         desc.payload_mut().local_axis_overrides = local_axis_overrides;
         validate_rebuilt_added_layers(desc)?;
+        if let Some(order) = layer_draw_order {
+            super::mounted::install_order(desc, order)?;
+        }
         path_text::install(desc, links)?;
         crate::scales::resolve::refresh_plot_scale_groups(desc)?;
         resolve_element_overrides(desc, overrides, resolver)

@@ -1,6 +1,6 @@
 //! The native marker capabilities also govern hand-authored recipes.
 
-use super::{matrix_numbers, AxisOrder, Codec};
+use super::{field, matrix_numbers, AxisOrder, Codec};
 use crate::kind::Capability;
 use crate::{recipe::codec::invalid, spec::PlotKind, Result};
 use toml_edit::Item;
@@ -103,6 +103,49 @@ pub(super) fn validate_family(fields: &dyn TableLike, kind: PlotKind, path: &str
         require_fields(fields, kind, path, admitted, names)?;
     }
     validate_axis_and_text_owners(fields, kind, path)
+}
+
+const REGIONAL_RULES: &[&str] = &["matrix", "marginal"];
+
+pub(super) fn read_drawing(
+    fields: &dyn TableLike,
+    kind: PlotKind,
+    path: &str,
+) -> Result<(bool, bool)> {
+    let mapped = REGIONAL_RULES.iter().any(|name| fields.contains_key(name));
+    require_fields(
+        fields,
+        kind,
+        path,
+        kind.admits_into_drawing(mapped),
+        &["drawing_editable"],
+    )?;
+    let blank = kind == PlotKind::Drawing;
+    let editable = field::<bool>(fields, "drawing_editable", Some(blank))?;
+    let primary = field::<bool>(fields, "primary_present", Some(!blank))?;
+    if blank && !editable {
+        return Err(invalid(format!(
+            "{path}.drawing_editable: a blank Drawing is editable"
+        )));
+    }
+    if (blank && primary) || (!editable && !primary) {
+        return Err(invalid(format!(
+            "{path}.primary_present: incompatible with the drawing declaration"
+        )));
+    }
+    Ok((editable, primary))
+}
+
+pub(super) fn drawing_schema() -> serde_json::Value {
+    serde_json::json!({
+        "dependentSchemas":{"drawing_editable":super::grammar::forbidden(REGIONAL_RULES)},
+        "if":{"properties":{"kind":{"const":PlotKind::Drawing.name()}}},
+        "then":{"properties":{"drawing_editable":{"const":true},"primary_present":{"const":false}}},
+        "else":{
+            "if":{"required":["primary_present"],"properties":{"primary_present":{"const":false}}},
+            "then":{"required":["drawing_editable"],"properties":{"drawing_editable":{"const":true}}}
+        }
+    })
 }
 
 pub(super) fn read_axis_order(
@@ -223,10 +266,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::LinePath, &["line_path_style"]),
         (kind == PlotKind::Marginal, &["marginal"]),
         (kind == PlotKind::Matrix, &[matrix_numbers::FIELD, "matrix"]),
-        (
-            kind == PlotKind::Drawing,
-            &["drawing_axes", "drawing_editable"][..],
-        ),
+        (kind == PlotKind::Drawing, &["drawing_axes"]),
         (
             kind == PlotKind::Interaction,
             &["interaction_connectors", "interaction_styles"],

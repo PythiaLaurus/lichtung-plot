@@ -93,11 +93,17 @@ impl<T> PanelRecipe<T> {
             .document
             .get("plot")
             .ok_or_else(|| invalid("expected a Full Plot"))?;
-        let group = match (validate_child(plot)?, name) {
+        let kind = validate_child(plot)?;
+        let group = match (kind, name) {
             (PlotKind::Matrix, "diagonal" | "off_diagonal" | "lower" | "upper") => "matrix",
             (PlotKind::Marginal, "joint" | "top" | "right") => "marginal",
             _ => return Err(invalid(format!("invalid projected region {name:?}"))),
         };
+        if plot.get("drawing_editable").is_some() && !kind.admits_into_drawing(true) {
+            return Err(invalid(format!(
+                "plot.drawing_editable: unsupported for a mapped {group}"
+            )));
+        }
         if plot
             .get(group)
             .and_then(|fields| fields.get(name))

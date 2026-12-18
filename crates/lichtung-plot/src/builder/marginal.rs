@@ -66,6 +66,7 @@ impl<K: MarginalFamily> Plot<K> {
         strip: MarginalStrip,
         draw: impl IntoPanelDraw,
     ) -> Result<Plot<MappedMarginal>> {
+        self.description.validate_mapping()?;
         let draw = draw.into_panel_draw();
         if !self.description.payload.strips[strip.slot()]
             .as_ref()

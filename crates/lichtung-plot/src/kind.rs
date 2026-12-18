@@ -61,6 +61,14 @@ macro_rules! markers {
                 const KIND: crate::plots::PlotKind = crate::plots::PlotKind::$name;
             }
         )+
+
+        impl crate::spec::PlotKind {
+            // Project the same IntoDrawing implementations across erasure.
+            // The semantic kind alone cannot distinguish a mounted family.
+            pub(crate) const fn admits_into_drawing(self, mapped: bool) -> bool {
+                matches!((self, mapped), $((<$name as ExactFamily>::KIND, <$name as ExactFamily>::MAPPED))|+)
+            }
+        }
     };
 }
 

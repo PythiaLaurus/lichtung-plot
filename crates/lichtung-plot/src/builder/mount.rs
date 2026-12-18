@@ -42,6 +42,17 @@ impl RegionalEdit<'_> {
 }
 
 impl PlotDescription {
+    // Erasure (including a Full rebuild) can recover the scientific marker
+    // of a converted plot. Mounting would give it a fallible member contract.
+    pub(super) fn validate_mapping(&self) -> Result<()> {
+        if self.payload.drawing_editable && !self.kind().admits_into_drawing(true) {
+            return Err(Error::Data(
+                "a plot with Drawing edits enabled cannot acquire regional rules".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn edit_regions(
         &mut self,
         target: Option<&ViewTarget>,

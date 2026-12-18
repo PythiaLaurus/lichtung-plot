@@ -15114,6 +15114,29 @@
       "oneOf": [
         {
           "additionalProperties": false,
+          "allOf": [
+            {
+              "dependentSchemas": {
+                "region_plots": {
+                  "properties": {
+                    "recipe": {
+                      "properties": {
+                        "plot": {
+                          "propertyNames": {
+                            "not": {
+                              "enum": [
+                                "drawing_editable"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ],
           "properties": {
             "bind": {
               "additionalProperties": {
@@ -17144,6 +17167,59 @@
           }
         },
         {
+          "dependentSchemas": {
+            "drawing_editable": {
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "matrix",
+                    "marginal"
+                  ]
+                }
+              }
+            }
+          },
+          "else": {
+            "if": {
+              "properties": {
+                "primary_present": {
+                  "const": false
+                }
+              },
+              "required": [
+                "primary_present"
+              ]
+            },
+            "then": {
+              "properties": {
+                "drawing_editable": {
+                  "const": true
+                }
+              },
+              "required": [
+                "drawing_editable"
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "drawing"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "drawing_editable": {
+                "const": true
+              },
+              "primary_present": {
+                "const": false
+              }
+            }
+          }
+        },
+        {
           "allOf": [
             {
               "if": {
@@ -17323,7 +17399,6 @@
                         "line_alpha",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable",
                         "line_width_label"
                       ]
                     }
@@ -18436,7 +18511,6 @@
                         "estimate_status",
                         "point_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -19519,7 +19593,6 @@
                         "estimate_status",
                         "point_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -20512,7 +20585,6 @@
                         "estimate_status",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -21503,7 +21575,6 @@
                         "bar_point_layers",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -22096,7 +22167,6 @@
                         "bar_point_layers",
                         "estimate_status",
                         "significance",
-                        "drawing_editable",
                         "point_size_label"
                       ]
                     }
@@ -23210,7 +23280,6 @@
                         "estimate_status",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -24252,7 +24321,6 @@
                         "estimate_status",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -25288,7 +25356,6 @@
                         "estimate_status",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -25893,7 +25960,6 @@
                         "point_layers",
                         "bar_point_layers",
                         "fill_alpha",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -26520,7 +26586,6 @@
                         "bar_point_layers",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -27124,7 +27189,6 @@
                         "estimate_status",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -27725,7 +27789,6 @@
                         "point_alpha",
                         "line_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -27930,7 +27993,6 @@
                         "point_layers",
                         "estimate_status",
                         "point_alpha",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -28559,7 +28621,6 @@
                         "point_layers",
                         "estimate_status",
                         "point_alpha",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -29195,7 +29256,6 @@
                         "estimate_status",
                         "point_alpha",
                         "line_alpha",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -29782,7 +29842,6 @@
                         "estimate_status",
                         "point_alpha",
                         "line_alpha",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -30364,7 +30423,6 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -31000,7 +31058,6 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -31636,7 +31693,6 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -32456,7 +32512,6 @@
                         "bar_point_layers",
                         "estimate_status",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -33452,7 +33507,6 @@
                         "estimate_status",
                         "line_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -34459,7 +34513,6 @@
                         "estimate_status",
                         "line_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -34655,7 +34708,6 @@
                         "line_alpha",
                         "fill_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]
@@ -35266,7 +35318,6 @@
                         "point_alpha",
                         "line_alpha",
                         "significance",
-                        "drawing_editable",
                         "point_size_label",
                         "line_width_label"
                       ]

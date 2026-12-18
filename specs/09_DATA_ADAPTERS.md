@@ -1745,6 +1745,16 @@ text-owner and significance-placement declarations are rejected before data
 resolution. Static alpha mapping declarations likewise validate their domains,
 coefficients and complete tables before reading bound observation values.
 
+Full records `into_drawing()` as `drawing_editable = true` on the converted
+Plot itself. Rebuilding restores its scientific family and allows primary
+layer replacement or removal. On a scientific Plot, `primary_present = false`
+requires `drawing_editable = true`. A blank `kind = "drawing"` is always
+editable, has no primary layer and alone accepts `drawing_axes`. These rules apply
+independently to nested Plots. Matrix and Marginal hosts with regional
+rules (including projected `region_plots`) cannot declare `drawing_editable`
+or acquire such rules while editable. See `01_ARCHITECTURE.md` for marker
+recovery and `kind::IntoDrawing`.
+
 `plot.facet.empty` accepts `"drop"` (default, omitted on capture) or
 `"keep"`. Recompute occupied and layout-only intersections from the
 current bindings. Preserve explicitly targeted themes and panel-relative
