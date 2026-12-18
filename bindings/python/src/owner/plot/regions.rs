@@ -3,7 +3,7 @@
 use std::sync::{Arc, OnceLock};
 
 use lichtung_plot::{
-    data::PanelDrawKind,
+    data::{PanelDraw, PanelDrawKind},
     elements::ViewTarget,
     kind::{MappedMarginal, MarginalFamily},
     layout::{MarginalRegion, PanelPath},
@@ -12,6 +12,7 @@ use lichtung_plot::{
 use pyo3::{
     exceptions::{PyRuntimeError, PyTypeError},
     prelude::*,
+    types::PyTuple,
     PyTraverseError, PyVisit,
 };
 
@@ -267,52 +268,79 @@ pub(super) fn commit(
     Ok(())
 }
 
+fn install<K: MarginalFamily>(
+    plot: Plot<K>,
+    (side, draw): (MarginalRegion, PanelDraw),
+) -> lichtung_plot::Result<Plot<MappedMarginal>> {
+    match side {
+        MarginalRegion::Joint => plot.joint(draw),
+        MarginalRegion::Top => plot.top(draw),
+        MarginalRegion::Right => plot.right(draw),
+        _ => unreachable!("validated side"),
+    }
+}
+
 fn attach<K: MarginalFamily + Send>(
-    py: Python<'_>,
     staged: &mut PyPlotOwner,
     plot: Plot<K>,
-    side: MarginalRegion,
-    request: &Bound<'_, PyAny>,
+    requests: &Bound<'_, PyTuple>,
 ) -> PyResult<(Plot<MappedMarginal>, Vec<DrawnPanel>)> {
-    let path = PanelPath::root().marginal(side);
-    let parent = plot.marginal_inputs(side).map_err(crate::native_error)?;
-    let declaration = faceted::mapping::Declaration::resolve(request)?;
-    let (inputs, bound) = declaration.regional(&staged.inputs, &parent)?;
-    staged.inputs = inputs;
-    let (draw, pin, roots, child_inputs) = bound.into_region();
-    let (plot, events) =
-        callbacks::draw_batch(py, pin.into_iter().collect(), move || match side {
-            MarginalRegion::Joint => plot.joint(draw),
-            MarginalRegion::Top => plot.top(draw),
-            MarginalRegion::Right => plot.right(draw),
-            _ => unreachable!("validated side"),
-        })?;
-    // Python factories supply their own snapshot in the draw batch.
-    let retained = matches!(staged.native.as_deref(), Some(NativePlot::MappedMarginal(c))
-        if c.native.marginal_occurrence(&path) == plot.marginal_occurrence(&path));
-    if !retained && events.is_empty() {
-        staged.roots.reset_regions(py, |p| p == &path, |_| true)?;
-        staged
-            .roots
-            .replace_marginal(&plot, path, roots, child_inputs, None)?;
+    // Snapshot every field and independent Plot before a factory can
+    // mutate the source table or a sibling declaration.
+    let py = requests.py();
+    let mut draws = Vec::new();
+    let mut pins = Vec::new();
+    let mut snapshots = Vec::new();
+    for item in requests.iter() {
+        let (name, request) = item.extract::<(&str, Bound<'_, PyAny>)>()?;
+        let side = match name {
+            "joint" => MarginalRegion::Joint,
+            "top" => MarginalRegion::Top,
+            "right" => MarginalRegion::Right,
+            _ => return Err(PyTypeError::new_err("expected joint, top or right")),
+        };
+        if draws.iter().any(|(s, _)| *s == side) {
+            return Err(PyTypeError::new_err("duplicate Marginal region"));
+        }
+        let parent = plot.marginal_inputs(side).map_err(crate::native_error)?;
+        let declaration = faceted::mapping::Declaration::resolve(&request)?;
+        let (inputs, bound) = declaration.regional(&staged.inputs, &parent)?;
+        staged.inputs = inputs;
+        let (draw, pin, roots, child_inputs) = bound.into_region();
+        if let Some(pin) = pin {
+            pins.push(pin);
+        } else {
+            snapshots.push((PanelPath::root().marginal(side), roots, child_inputs));
+        }
+        draws.push((side, draw));
+    }
+    // Finish validating native children first. Preserve the declaration
+    // order among functions; their snapshots arrive with the batch events.
+    draws.sort_by_key(|(_, draw)| draw.kind() == PanelDrawKind::Function);
+    let mut draws = draws.into_iter();
+    let first = draws
+        .next()
+        .ok_or_else(|| PyTypeError::new_err("expected a Marginal drawing"))?;
+    let (plot, events) = callbacks::draw_batch(py, pins, move || {
+        draws.try_fold(install(plot, first)?, install)
+    })?;
+    for (path, roots, child_inputs) in snapshots {
+        let retained = matches!(staged.native.as_deref(), Some(NativePlot::MappedMarginal(c))
+            if c.native.marginal_occurrence(&path) == plot.marginal_occurrence(&path));
+        if !retained {
+            staged.roots.reset_regions(py, |p| p == &path, |_| true)?;
+            staged
+                .roots
+                .replace_marginal(&plot, path, roots, child_inputs, None)?;
+        }
     }
     Ok((plot, events))
 }
 
-pub(super) fn mount(
-    slf: &Bound<'_, PyPlotOwner>,
-    side: &str,
-    request: &Bound<'_, PyAny>,
-) -> PyResult<()> {
-    let side = match side {
-        "joint" => MarginalRegion::Joint,
-        "top" => MarginalRegion::Top,
-        "right" => MarginalRegion::Right,
-        _ => return Err(PyTypeError::new_err("expected joint, top or right")),
-    };
+pub(super) fn mount(slf: &Bound<'_, PyPlotOwner>, requests: &Bound<'_, PyTuple>) -> PyResult<()> {
     edit(slf, |native, staged| match native {
-        NativePlot::Marginal(c) => attach(slf.py(), staged, c.native.clone(), side, request),
-        NativePlot::MappedMarginal(c) => attach(slf.py(), staged, c.native.clone(), side, request),
+        NativePlot::Marginal(c) => attach(staged, c.native.clone(), requests),
+        NativePlot::MappedMarginal(c) => attach(staged, c.native.clone(), requests),
         _ => Err(PyTypeError::new_err("expected Marginal")),
     })
 }

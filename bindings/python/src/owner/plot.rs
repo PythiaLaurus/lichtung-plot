@@ -3471,8 +3471,8 @@ owner_api! {
         })
     }
 
-    fn marginal_draw(slf: &Bound<'_, Self>, side: &str, request: &Bound<'_, PyAny>) -> PyResult<()> {
-        regions::mount(slf, side, request)
+    fn marginal_draws(slf: &Bound<'_, Self>, requests: &Bound<'_, PyTuple>) -> PyResult<()> {
+        regions::mount(slf, requests)
     }
 
     fn matrix_draws(slf: &Bound<'_, Self>, requests: &Bound<'_, PyTuple>) -> PyResult<()> {

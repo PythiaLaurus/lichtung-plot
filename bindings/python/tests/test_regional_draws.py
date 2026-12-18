@@ -10,6 +10,30 @@ from lichtung_plot.data import DataRole
 from lichtung_plot.layout import MarginalRegion, PanelPath
 
 
+def test_marginal_binds_later_inputs_before_the_joint_factory_runs():
+    from lichtung_plot.data import PanelDraw
+
+    weights = [2., 3., 5.]
+    observed = []
+
+    def joint(s):
+        weights[0] = 99.
+        return lp.scatter(x=s.x, y=s.y)
+
+    def right(s):
+        observed.append(tuple(s.numeric("w")))
+        return lp.histogram(samples=s.value)
+
+    draw = PanelDraw.function(right, numeric={"w": weights})
+    lp.marginal(x=[1., 2., 3.], y=[4., 6., 5.], joint=joint, right=draw)
+    assert observed == [(2., 3., 5.)]
+
+    weights[:] = [1.]
+    with pytest.raises(lp.DataError, match="w"):
+        lp.marginal(x=[1., 2., 3.], y=[4., 6., 5.], joint=joint, right=draw)
+    assert weights == [1.]
+
+
 def test_detached_right_keeps_parent_axis_callback_but_releases_factory():
     right = PanelPath.root().marginal(MarginalRegion.RIGHT)
     calls = []

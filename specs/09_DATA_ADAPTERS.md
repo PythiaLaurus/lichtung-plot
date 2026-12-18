@@ -572,7 +572,10 @@ generic faceting.
 ### Python Marginal Drawings
 
 `marginal(data, x="t", y="v", joint=line_path, top=histogram, right=histogram)`
-binds three drawings to the same paired rows. Each of `joint`, `top` and
+binds three drawings to the same paired rows. The constructor captures all
+selected fields and independent Plot snapshots before invoking the first
+panel function. A missing field on Right therefore fails before Joint can
+run. Functions run in Joint, Top, Right order. Each of `joint`, `top` and
 `right` also accepts a drawing as a later edit, with `draw_options` for a
 native constructor. The central drawing receives X and Y. The two distributions
 receive Value from X and Y respectively; a native histogram uses this as

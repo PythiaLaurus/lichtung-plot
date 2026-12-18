@@ -3227,7 +3227,7 @@ class Marginal(
     def _region(
         self, side: str, draw: _Draw, options: Mapping[str, object] | None,
     ) -> Marginal:
-        self._owner.marginal_draw(side, lambda: _draw_parts(draw, options))
+        self._owner.marginal_draws(((side, _draw_request(draw, options)),))
         return self
 
     def joint(self, draw: _Draw, *, draw_options: Mapping[str, object] | None = None) -> Marginal:
@@ -3253,6 +3253,12 @@ _MatrixMark: TypeAlias = _Draw | Literal["blank"]
 _MatrixDiagonal: TypeAlias = _MatrixMark | Literal["pair"]
 
 
+def _draw_request(
+    draw: _Draw, options: Mapping[str, object] | None = None,
+) -> _native._DrawRequest:
+    return lambda: _draw_parts(draw, options)
+
+
 def _matrix_request(
     draw: _MatrixDiagonal, options: Mapping[str, object] | None = None,
 ) -> _native._DrawRequest | str:
@@ -3260,7 +3266,7 @@ def _matrix_request(
         if options is not None:
             raise TypeError("draw_options requires a direct native constructor")
         return cast(str, draw)
-    return lambda: _draw_parts(cast(_Draw, draw), options)
+    return _draw_request(cast(_Draw, draw), options)
 
 
 class Matrix(_RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _PointAlpha, _FillAlpha, Plot):
@@ -3972,12 +3978,13 @@ def marginal(
     plot = Marginal._from_owner(_native._PlotOwner.marginal(
         data, x=x, y=y, hue=hue, group=group,
     ))
-    if joint is not None:
-        plot.joint(joint)
-    if top is not None:
-        plot.top(top)
-    if right is not None:
-        plot.right(right)
+    requests = tuple(
+        (name, _draw_request(draw))
+        for name, draw in (("joint", joint), ("top", top), ("right", right))
+        if draw is not None
+    )
+    if requests:
+        plot._owner.marginal_draws(requests)
     return plot
 
 
