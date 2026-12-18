@@ -7,13 +7,14 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, cast
 
 from ._native import _PanelRecipe
+from ._panel_options import constructor_name
 from .data import DataSelector, PanelData, PanelDraw
 
 if TYPE_CHECKING:
     from ._owners import Matrix, Plot, _Draw, _MatrixDiagonal
 
 _Fields: TypeAlias = tuple[tuple[str, str, object], ...]
-_Mode: TypeAlias = Literal["composite", "composite_regions"]
+_Mode: TypeAlias = Literal["composite", "composite_function"]
 
 
 class _Builder(Protocol):
@@ -90,7 +91,18 @@ def prepare(
             )
         return projected
 
-    return bind, tuple(fields), "composite_regions" if regions else "composite"
+    live = any(_needs_factory(kwargs[name]) for name in regions)
+    return bind, tuple(fields), "composite_function" if live else "composite"
+
+
+def _needs_factory(draw: object) -> bool:
+    from . import _owners
+
+    if isinstance(draw, PanelDraw):
+        return not isinstance(draw._draw, _PanelRecipe)
+    if isinstance(draw, _owners.Plot):
+        return True
+    return not isinstance(draw, str) and constructor_name(draw) is None
 
 
 def _region(

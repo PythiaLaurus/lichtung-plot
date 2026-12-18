@@ -91,13 +91,18 @@ def _read_field(panel: "PanelData", kind: _Kind, alias: str) -> object:
     return panel.data[alias]
 
 
+def constructor_name(draw: object) -> str | None:
+    from . import _owners
+
+    return next((key for key in _FIELDS if draw is getattr(_owners, key)), None)
+
+
 def prepare(
     draw: object, draw_options: object | None,
 ) -> tuple[_Callback, _Fields] | Plot | None:
     from . import _owners
 
-    name = next((key for key in _FIELDS
-                 if draw is getattr(_owners, key)), None)
+    name = constructor_name(draw)
     if name is None:
         if draw_options is not None:
             raise TypeError("draw_options requires a direct native constructor")

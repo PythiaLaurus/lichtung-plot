@@ -41,7 +41,7 @@ pub(crate) struct Composite {
 impl Composite {
     pub(crate) fn new(mode: &str) -> Self {
         Self {
-            active: matches!(mode, "composite" | "composite_regions"),
+            active: matches!(mode, "composite" | "composite_function"),
             ..Self::default()
         }
     }

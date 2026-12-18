@@ -528,9 +528,9 @@ impl<'py> Declaration<'py> {
         let composite = input::panel::Composite::new(&mode);
         let mode = match mode.as_str() {
             "function" if recipe.is_some() => DrawMode::Recipe,
-            // A host with regional rules is a live draw until those rules
-            // have a Full Plot codec. Never capture its default marks instead.
-            "function" | "composite_regions" => DrawMode::Function,
+            // Only live factories run on each occupied facet. Declarative
+            // regions stay in the host's private Full Plot recipe.
+            "function" | "composite_function" => DrawMode::Function,
             "constructor" | "composite" => DrawMode::Constructor,
             "plot" => DrawMode::Plot,
             _ => return Err(PyValueError::new_err("invalid panel draw request")),

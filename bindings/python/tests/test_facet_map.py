@@ -255,7 +255,8 @@ def test_matrix_axes_share_original_keys_across_full_table_replacement():
 
     table = pd.DataFrame({"g": ["a", "b", "a"], 7: [1., 2., 3.], "7": [4., 5., 6.],
                           "v": [7., 8., 9.], "unused": [object()] * 3})
-    options = dict(x_vars=lp.cols[7, "7"], y_vars=lp.cols["7", "v"], corner=True)
+    options = dict(x_vars=lp.cols[7, "7"], y_vars=lp.cols["v", "7"], corner=True,
+                   upper=lp.line, lower="blank", diagonal=lp.histogram)
     recipe = lp.matrix(table, **options).get_recipe()
     explicit = PanelDraw.recipe(recipe, bind={"data": PanelRole.DATA})
     changed = table[["v", "7", "g", 7]].assign(g=["b", "a", "a"], v=[11., 12., 13.])
@@ -264,8 +265,10 @@ def test_matrix_axes_share_original_keys_across_full_table_replacement():
         panel = root.get_recipe().build({"data": changed}).get_panel(PanelPath.root().facet("a"))
         grid = panel.data(DataRole.VARIABLES).value
         assert grid.is_corner and [v.key for v in grid.x_variables] == [7, "7"]
-        assert [v.key for v in grid.y_variables] == ["7", "v"]
-        assert tuple(grid.y_variables[1].values) == (12., 13.)
+        assert [v.key for v in grid.y_variables] == ["v", "7"]
+        assert tuple(grid.y_variables[0].values) == (12., 13.)
+        upper = panel.corner(False).get_panel(PanelPath.root().matrix("7", "v"))
+        assert isinstance(upper, Line) and tuple(upper.data(DataRole.Y)) == (12., 13.)
 
 
 def test_marginal_subtotal_projects_regional_recipe_fields_and_parent_ids():
@@ -278,6 +281,7 @@ def test_marginal_subtotal_projects_regional_recipe_fields_and_parent_ids():
     joint = PanelDraw.recipe(recipe, bind={"data": PanelRole.DATA})
     split = lp.scatter(table, x="x", y="y").facet_row("g")
     root = split.map_facets(lp.marginal, draw_options={"joint": joint})
+    changed = table.assign(g=["b", "a", "a"], v=[11., 12., 13.])
     table["v"] = -1.
     root.source_rows("rid").facet_margins(over=["g"])
     for level, expected, ids in (
@@ -288,6 +292,9 @@ def test_marginal_subtotal_projects_regional_recipe_fields_and_parent_ids():
         child = host.get_panel(PanelPath.root().marginal(MarginalRegion.JOINT))
         values = child.data(DataRole.Y)
         assert tuple(values) == expected and values.source_rows == ids
+    rebuilt = root.get_recipe().build({"data": changed}).get_panel(PanelPath.root().facet("a"))
+    v = rebuilt.get_panel(PanelPath.root().marginal(MarginalRegion.JOINT)).data(DataRole.Y)
+    assert tuple(v) == (12., 13.) and v.source_rows == (20, 30)
 
 
 def test_wide_split_separates_row_fields_from_unique_cell_ids():
