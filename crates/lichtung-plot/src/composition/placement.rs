@@ -33,6 +33,8 @@ pub struct CompositionSource(
 pub struct ProjectionFrom {
     panel: crate::layout::PanelPath,
     output: Option<Output>,
+    // Preserve the external binding and its original selector across recapture.
+    pub(super) origin: Option<std::sync::Arc<crate::data::DataSourceInfo>>,
 }
 
 impl ProjectionFrom {
@@ -68,43 +70,35 @@ impl From<crate::layout::PanelPath> for ProjectionFrom {
         Self {
             panel,
             output: None,
+            origin: None,
         }
     }
 }
 
 impl From<(&Output, crate::layout::PanelPath)> for ProjectionFrom {
     fn from((output, panel): (&Output, crate::layout::PanelPath)) -> Self {
-        Self {
-            panel,
-            output: Some(output.clone()),
-        }
+        (output.clone(), panel).into()
     }
 }
 
 impl From<(&Output, &crate::layout::PanelPath)> for ProjectionFrom {
     fn from((output, panel): (&Output, &crate::layout::PanelPath)) -> Self {
-        Self {
-            panel: panel.clone(),
-            output: Some(output.clone()),
-        }
+        (output.clone(), panel.clone()).into()
     }
 }
 
 impl From<(Output, crate::layout::PanelPath)> for ProjectionFrom {
     fn from((output, panel): (Output, crate::layout::PanelPath)) -> Self {
         Self {
-            panel,
             output: Some(output),
+            ..panel.into()
         }
     }
 }
 
 impl From<(Output, &crate::layout::PanelPath)> for ProjectionFrom {
     fn from((output, panel): (Output, &crate::layout::PanelPath)) -> Self {
-        Self {
-            panel: panel.clone(),
-            output: Some(output),
-        }
+        (output, panel.clone()).into()
     }
 }
 
@@ -1488,8 +1482,7 @@ impl Placement {
         Ok(self)
     }
 
-    fn validate_content_axis(
-        source: &CompositionSource,
+    pub(super) fn validate_axis_direction(
         axis: &crate::coordinates::AxisRef,
         horizontal: bool,
     ) -> Result<()> {
@@ -1532,6 +1525,15 @@ impl Placement {
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    fn validate_content_axis(
+        source: &CompositionSource,
+        axis: &crate::coordinates::AxisRef,
+        horizontal: bool,
+    ) -> Result<()> {
+        Self::validate_axis_direction(axis, horizontal)?;
         if source.is_responsive_element() {
             return Err(Error::Data(
                 "Placement::x_axis/y_axis cannot be applied to a responsive Element group layout"

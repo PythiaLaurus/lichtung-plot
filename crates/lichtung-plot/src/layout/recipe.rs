@@ -31,7 +31,7 @@ impl Encode for AxisRef {
             Self::Secondary { side, index } => {
                 let mut tbl = InlineTable::new();
                 tbl.insert("side", Value::from(side.as_str()));
-                tbl.insert("index", Value::from(i64::try_from(*index).unwrap_or(0)));
+                tbl.insert("index", index.encode());
                 Value::from(tbl)
             }
             Self::Floating(name) => {
@@ -44,7 +44,7 @@ impl Encode for AxisRef {
 }
 
 impl Codec for AxisRef {
-    fn schema(_: &mut Schema) -> serde_json::Value {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::any_of([
             grammar::choices(&["x", "y"]),
             serde_json::json!({
@@ -53,7 +53,7 @@ impl Codec for AxisRef {
                 "required": ["side"],
                 "properties": {
                     "side": { "type": "string", "enum": ["bottom", "left", "top", "right"] },
-                    "index": { "type": "integer", "minimum": 0 }
+                    "index": ctx.reference::<usize>()
                 }
             }),
             serde_json::json!({

@@ -821,15 +821,22 @@ fn external_output_projection_supplier_preserves_named_reversed_scale_and_recipe
         .x(NumericValues::new("x", [2.]))?
         .y(NumericValues::new("y", [20.]))?
         .point_color(ColorChannel::fixed(Color::rgb(235, 7, 91)))?;
-    let placement = Placement::boxed(layer, (31., 39., 594., 360.))?
+    let placement = Placement::boxed(&layer, (31., 39., 594., 360.))?
         .projection_from((&supplier, path))
         .fit(ObjectFit::Fill);
-    let err = placement.get_recipe().unwrap_err().to_string();
-    assert!(err.contains("projection_from"), "{err}");
+    let recipe = placement.get_recipe()?;
+    let bindings = Bindings::new().bind("placement_0_native", &layer)?;
+    let err = recipe
+        .placements_with(&bindings)
+        .expect_err("supplier is required")
+        .to_string();
+    assert!(err.contains("projection_from.frozen"), "{err}");
+    let placements =
+        recipe.placements_with(&bindings.bind("placement_0_projection", &supplier)?)?;
     let base = ImageAsset::from_svg_bytes(
         br#"<svg xmlns="http://www.w3.org/2000/svg" width="780" height="480"><rect width="780" height="480" fill="lime"/></svg>"#,
     )?;
-    let pixels = base.compose([placement])?.pixels()?;
+    let pixels = base.compose(placements)?.pixels()?;
     let px = 31. + 594. * (100. - 2. * 2.) / 99.;
     let py = 39. + 360. * (1. - 20. / 100.);
     assert_eq!(sample(&pixels, px, py), [235, 7, 91, 255]);
@@ -1165,12 +1172,10 @@ fn projected_authored_layer_uses_selected_frozen_axis_without_unused_axis_callba
             AxisSide::Top,
             0,
         ))?;
-    let recipe_error = placement.get_recipe().unwrap_err().to_string();
-    assert!(
-        recipe_error.contains("x_axis") && recipe_error.contains("not yet supported"),
-        "{recipe_error}"
-    );
-    let pixels = base.compose([placement])?.pixels()?;
+    let items = placement
+        .get_recipe()?
+        .placements_with([("placement_0_native", &layer)])?;
+    let pixels = base.compose(items)?.pixels()?;
     assert!(calls.lock().unwrap().is_empty());
     let expected = (
         area.left() + area.width() * 0.4,

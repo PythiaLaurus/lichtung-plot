@@ -627,8 +627,11 @@ observations stay skippable, and one-axis roles validate only their used axis.
 Callbacks needed by the selected supplier panel remain
 alive for the placement or its holder, and frozen outputs/composites release
 unused external roots. Fixed images, text, plots, canvases and frozen fragments
-reject `projection_from`; recipe capture currently rejects an external supplier
-explicitly instead of dropping it.
+reject `projection_from`. In a recipe, `projection_from = { panel = "survey" }`
+borrows a panel from the base. To borrow from a separate output, use
+`projection_from = { frozen = { binding = "calibration" }, panel = "reference" }`
+and supply that native `Output` under `calibration` when rebuilding. A PNG
+cannot supply the panel's projection.
 
 `Placement(..., x_axis=..., y_axis=...)` — and the same options on module
 `compose`, receiver `compose` on `Output`, `Composite`, `Plot`, `Canvas` and
@@ -648,8 +651,8 @@ the effective content component axes and actually present data (honoring nested
 blends and ancestor/element overrides) stay pinned until frozen; overridden
 defaults and unselected supplier secondary branches are released, original Python callback
 exceptions retain identity across retries and reentrant composition, and frozen
-outputs do not rerun callbacks during export. Portable recipes explicitly reject
-selected content-provider axes instead of dropping them.
+outputs do not rerun callbacks during export. The recipe keeps the content's
+`x_axis` and `y_axis` on the placement, separate from the target point's axes.
 
 Independent authored `coordinates.Axis` and `Ticks` values can be placed
 directly without a wrapper Canvas, including as the base of `compose(axis, ...)`

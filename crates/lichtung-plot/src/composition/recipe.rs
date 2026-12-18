@@ -22,10 +22,12 @@ use super::{
     ObjectFit, ObjectPosition, PanelImage, ProjectionFrom,
 };
 mod plan;
+mod projection;
 pub(crate) use plan::{
     build_plan, freeze_composition_source, schema as plan_schema, BaseBlueprint,
     SourceNodeBlueprint, StepBlueprint,
 };
+use projection::Projection;
 
 pub(crate) const CONTENT_FIELDS: &[&str] = &[
     "plot", "text", "asset", "frozen", "native", "canvas", "drawn",
@@ -193,7 +195,9 @@ const PLACEMENT_FIELDS: &[grammar::Field] = &[
     }),
     grammar::optional::<Option<crate::layout::Anchor>>("anchor"),
     grammar::optional::<Option<crate::layout::BoundaryRef>>("boundary"),
-    grammar::optional::<Option<crate::layout::PanelPath>>("projection_from"),
+    grammar::custom("projection_from", false, projection::schema),
+    grammar::custom("x_axis", false, |ctx| projection::axis_schema(ctx, true)),
+    grammar::custom("y_axis", false, |ctx| projection::axis_schema(ctx, false)),
     grammar::optional::<String>("binding"),
 ];
 
@@ -212,6 +216,7 @@ pub(crate) fn placement_schema(ctx: &mut Schema) -> serde_json::Value {
         let shape=content_rules(grammar::object(properties,&[]));
         let shape=grammar::with(shape,grammar::exclusive(&["at","box","slot"]));
         let ordinary = grammar::with(shape,serde_json::json!({"allOf":[
+            {"if":{"anyOf":[{"required":["projection_from"]},{"required":["x_axis"]},{"required":["y_axis"]}]},"then":{"anyOf":[{"required":["native"]},{"required":["use"]}]}},
             {"if":{"required":["at"]},"then":{"properties":{"fit":{"const":false},"position":{"const":false}}}},
             {"if":{"anyOf":[{"required":["box"]},{"required":["slot"]}]},"then":{"properties":{"anchor":{"const":false},"width":{"const":false},"height":{"const":false}}}},
             {"if":{"required":["image_rendering"],"properties":{"image_rendering":{"not":{"const":false}}}},"then":{"anyOf":[{"required":["asset"]},{"required":["use"]}]}}
@@ -821,7 +826,8 @@ pub(crate) struct SinglePlacement {
     requested: [Option<f64>; 2],
     rendering: Option<ImageRendering>,
     boundary: Option<BoundaryRef>,
-    projection_from: Option<crate::layout::PanelPath>,
+    projection_from: Option<Projection>,
+    content_axes: super::placement::ContentAxes,
 }
 
 impl SupplyPlacement {
@@ -859,10 +865,22 @@ impl SupplyPlacement {
             requested: item.requested,
             rendering: item.rendering,
             boundary: item.boundary,
-            projection_from: item.projection_from.map(ProjectionFrom::from),
-            content_axes: super::placement::ContentAxes::default(),
+            projection_from: item
+                .projection_from
+                .as_ref()
+                .map(|p| p.build(resolver))
+                .transpose()?,
+            content_axes: item.content_axes,
         };
         placement.validate()?;
+        if let Some(binding) = item
+            .projection_from
+            .and_then(|projection| projection.frozen)
+        {
+            placement
+                .external_projection_transform_ids()
+                .map_err(|error| binding.context(error))?;
+        }
         Ok(placement)
     }
 }
@@ -929,8 +947,19 @@ pub(crate) fn read_placement(
         ],
         rendering: field(fields, "image_rendering", Some(None))?,
         boundary: field(fields, "boundary", Some(None))?,
-        projection_from: field(fields, "projection_from", Some(None))?,
+        projection_from: fields
+            .get("projection_from")
+            .map(|item| Projection::read(item, path, fallback, requirements))
+            .transpose()?,
+        content_axes: projection::read_axes(fields)?,
     };
+    if (options.projection_from.is_some() || !options.content_axes.is_empty())
+        && !fields.contains_key("native")
+    {
+        return Err(invalid(format!(
+            "{path}: projection_from and content axes require native Element/Layer content"
+        )));
+    }
     if options
         .requested
         .into_iter()
@@ -991,27 +1020,13 @@ impl CompositionSource {
 
 impl Placement {
     pub(crate) fn check_recipe_science(&self, parent: Option<&crate::Theme>) -> Result<()> {
-        if self
-            .projection_from
-            .as_ref()
-            .is_some_and(ProjectionFrom::is_external)
-        {
-            return Err(invalid(
-                "external projection_from suppliers are not yet supported in composition recipes",
-            ));
-        }
-        if !self.content_axes.is_empty() {
-            return Err(invalid(
-                "selected content provider axes (x_axis/y_axis) are not yet supported in composition recipes",
-            ));
-        }
         self.source.check_recipe_science(parent)
     }
 
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
         let mut fields = InlineTable::new();
+        self.validate().map_err(|e| e.with_prefix(path))?;
         if let Some(link) = self.get_connector() {
-            self.validate().map_err(|e| e.with_prefix(path))?;
             fields.insert(
                 "connector",
                 connector::capture(link, context)
@@ -1049,18 +1064,16 @@ impl Placement {
         if let Some(boundary) = &self.boundary {
             fields.insert("boundary", boundary.encode());
         }
-        if !self.content_axes.is_empty() {
-            return Err(invalid(
-                "selected content provider axes (x_axis/y_axis) are not yet supported in composition recipes",
-            ));
-        }
         if let Some(projection) = &self.projection_from {
-            let Some(panel) = projection.base_panel() else {
-                return Err(invalid(
-                    "external projection_from suppliers are not yet supported in composition recipes",
-                ));
-            };
-            fields.insert("projection_from", panel.encode());
+            fields.insert("projection_from", projection.capture(context, path)?);
+        }
+        for (field, axis) in [
+            ("x_axis", &self.content_axes.x),
+            ("y_axis", &self.content_axes.y),
+        ] {
+            if let Some(axis) = axis {
+                fields.insert(field, axis.encode());
+            }
         }
         Ok(fields.into())
     }

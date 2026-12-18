@@ -532,7 +532,10 @@ Rust 使用 `Placement::at(&Text::new("复核 2"), point)?` 和
 准备前拒绝，本来就缺失的观测仍可跳过，仅用一轴的角色只校验实际使用的轴。被选
 供方板的必要转换回调由 Placement 及持有者在存活期间保留，冻结后的输出与
 Composite 不钉住未用外部根。固定图片、文字、Plot、Canvas 和冻结片段拒绝
-`projection_from`；现阶段配方捕获显式拒绝外源供方，不丢弃该供方。
+`projection_from`。配方用 `projection_from = { panel = "survey" }` 借用基图的板。
+要借用另一份定稿中的板，写
+`projection_from = { frozen = { binding = "calibration" }, panel = "reference" }`，
+重建时给 `calibration` 绑定那份原生 `Output`。PNG 无法提供板的投影。
 
 `Placement(..., x_axis=..., y_axis=...)`（以及模块 `compose`、`Output`／`Composite`／
 `Plot`／`Canvas`／`ImageAsset` 接收者 `compose`、直接 `Canvas.panel(Placement)` 与
@@ -545,8 +548,8 @@ Composite 不钉住未用外部根。固定图片、文字、Plot、Canvas 和�
 `read_element` `Primary` 层，并支持内容显式声明的轴绑定。放置及其持有者仅按
 实际生效的分量轴优先级（含嵌套混合变换与祖先／元素覆盖）、有效数据行及生效显式
 绑定保留回调根；被覆盖默认轴、隐藏／空元素与未选外部供方次轴分支正常释放，回调
-异常跨重试与重入组合保持原对象，冻结输出导出不会重跑回调。可移植配方显式拒绝所选
-内容供方轴，不静默丢弃。
+异常跨重试与重入组合保持原对象，冻结输出导出不会重跑回调。配方在放置项上保存
+内容的 `x_axis`、`y_axis`，目标点的轴选择独立保存。
 
 独立的 `coordinates.Axis` 与 `Ticks` 也可直接放置，无需内部包装 Canvas；
 `compose(axis, ...)` 可直接以轴为基图，接收者 `compose` 也接受它们。它们复用

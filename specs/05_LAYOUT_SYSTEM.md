@@ -6294,8 +6294,14 @@ the selected supplier panel stay pinned by the placement or its holder; frozen
 outputs and composites release unused external roots. Fixed image/output, text,
 plot, canvas, frozen `DrawnElement` and `ElementRef` shorthand sources reject
 `projection_from`, and missing or non-native supplier panels report an error.
-Portable recipe capture still rejects an external supplier `projection_from`
-explicitly rather than dropping the supplier.
+A placement recipe uses `projection_from = { panel = "survey" }` for the
+first base, or `projection_from = { frozen = { binding = "calibration" },
+panel = "reference" }` for an independent frozen supplier. The panel is a
+typed PanelPath, including `[]` for the root. The external requirement takes
+an in-memory native Output with that panel's actual projection. An image or
+an extracted fragment cannot provide it. Rebinding preserves the supplier's
+original binding and selector on subsequent capture. The target still resolves
+only against the first base.
 
 `PlacePoint::project(point)` accepts sealed `IntoProjectedPosition` — complete
 scientific `DataPosition` values (owned, borrowed, or typed `(X, Y)` tuples,
@@ -6477,8 +6483,11 @@ selection, and content depending on only one data axis validates only that axis
 without running unused transforms. Conversion, scale, category, live transform
 and other required callbacks remain intact; content is never retrained, switched
 per point, given a fabricated scientific axis, or fitted to tight ink instead
-of the borrowed plot-area viewport. Portable recipes explicitly reject selected
-content provider axes rather than dropping them.
+of the borrowed plot-area viewport. Placement recipes save both explicit
+primary and secondary selections as `x_axis` and `y_axis` on the placement.
+An explicit primary axis still requests a provider. The target's own axis
+selection belongs to its PlacePoint. Neither content option applies to a
+two-endpoint connector.
 
 Python `Placement(..., x_axis=None, y_axis=None)` accepts `"x"`/`"y"` or the
 shared `AxisRef` input convention (including secondary axes) and routes through

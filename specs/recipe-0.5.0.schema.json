@@ -1715,8 +1715,7 @@
           "additionalProperties": false,
           "properties": {
             "index": {
-              "minimum": 0,
-              "type": "integer"
+              "$ref": "#/$defs/usize"
             },
             "side": {
               "enum": [
@@ -15385,16 +15384,6 @@
         }
       ]
     },
-    "Option_PanelPath": {
-      "anyOf": [
-        {
-          "const": false
-        },
-        {
-          "$ref": "#/$defs/PanelPath"
-        }
-      ]
-    },
     "Option_PngCompression": {
       "anyOf": [
         {
@@ -18350,6 +18339,41 @@
               "allOf": [
                 {
                   "if": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "projection_from"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "x_axis"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "y_axis"
+                        ]
+                      }
+                    ]
+                  },
+                  "then": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "native"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "use"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "if": {
                     "required": [
                       "at"
                     ]
@@ -18485,7 +18509,19 @@
               "$ref": "#/$defs/Option_ObjectPosition"
             },
             "projection_from": {
-              "$ref": "#/$defs/Option_PanelPath"
+              "additionalProperties": false,
+              "properties": {
+                "frozen": {
+                  "$ref": "#/$defs/ContentReference"
+                },
+                "panel": {
+                  "$ref": "#/$defs/PanelPath"
+                }
+              },
+              "required": [
+                "panel"
+              ],
+              "type": "object"
             },
             "slot": {
               "anyOf": [
@@ -18510,6 +18546,58 @@
             },
             "width": {
               "$ref": "#/$defs/Option_f64"
+            },
+            "x_axis": {
+              "$ref": "#/$defs/AxisRef",
+              "allOf": [
+                {
+                  "anyOf": [
+                    {
+                      "const": "x"
+                    },
+                    {
+                      "properties": {
+                        "side": {
+                          "enum": [
+                            "bottom",
+                            "top"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "side"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              ]
+            },
+            "y_axis": {
+              "$ref": "#/$defs/AxisRef",
+              "allOf": [
+                {
+                  "anyOf": [
+                    {
+                      "const": "y"
+                    },
+                    {
+                      "properties": {
+                        "side": {
+                          "enum": [
+                            "left",
+                            "right"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "side"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              ]
             }
           },
           "required": [],

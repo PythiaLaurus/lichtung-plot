@@ -1315,8 +1315,9 @@ selections reuse a lazy identity index over the frozen output's retained roots
 without extra Python ownership while cloning only the selected roots; outputs
 without projection roots do not build that index, and frozen outputs/composites
 release unused external roots; fixed images, text, plots,
-canvases and frozen fragments reject `projection_from`, and recipe capture
-rejects external suppliers explicitly for now. `Placement(..., x_axis=None,
+canvases and frozen fragments reject `projection_from`. In a placement recipe,
+`projection_from = { frozen = { binding = "calibration" }, panel = "reference" }`
+requires a native `Output` bound to `calibration`. Omit `frozen` to use the base. `Placement(..., x_axis=None,
 y_axis=None)`, the same options on module and receiver `compose`, direct
 `Canvas.panel(Placement)` and `CompositionPlan.then` placements select the
 frozen content provider's actual scientific axes (`"x"`/`"y"` or `AxisRef`,
@@ -1328,8 +1329,8 @@ projection, retain only callback roots required by effective component axes and
 present data (including explicit authored bindings that take effect), release
 overridden defaults and unselected supplier branches, keep Python callback
 exception identity across retries and reentrant composition, and run no
-callbacks during frozen export. Recipe capture rejects selected content
-provider axes explicitly. `PlacePoint.axes(x, y)` accepts
+callbacks during frozen export. Recipe capture keeps explicit provider
+axes on the placement, independent of the target point. `PlacePoint.axes(x, y)` accepts
 independent actual rectangle coordinates (`rect.x(f)`/`rect.y(f)`) or finite
 CSS-pixel numbers; mixed axes resolve on one base report before one offset and
 pure fixed points normalize to `xy`. `PlacePoint.project(point, *, panel=None,
