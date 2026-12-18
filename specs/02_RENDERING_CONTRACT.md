@@ -762,6 +762,14 @@ the bound text. Select and extract labels by the same original row slots and
 IDs as their points, with each layer owning its own records. Neither a
 label nor its style contributes a legend entry.
 
+An entire Scatter `DataLabel` child read with `read_element` can be mounted
+independently. Its `Element` closes over the original observation anchors,
+source IDs, label binding and member edits. A direct Canvas installation
+exposes the new `DataLabel` root. Its scientific preparation uses the new
+panel and omits the sibling points, their obstacles and their guide keys.
+The collection cannot be flattened into an ordinary authored text leaf or
+represented by a recipe that would restore the omitted point marks.
+
 `PointLayer::labels_at(values, PointLabels)` binds to the supplemental
 layer's own x/y rows, even when the primary line has a different length or
 order. It shares a single slot with `labels(CategoryValues)`; the last call

@@ -1952,6 +1952,44 @@ impl PlotDescription {
         primary
     }
 
+    pub(crate) fn is_label_collection(&self) -> bool {
+        self.payload
+            .point_labels
+            .as_ref()
+            .is_some_and(|labels| labels.standalone)
+    }
+
+    /// Close a Scatter label child over the same projection inputs and
+    /// observation domain, without making its sibling point an attached mark.
+    pub(crate) fn label_collection(
+        &self,
+        role: crate::elements::ElementRole,
+        placement: &crate::data::InstanceId,
+    ) -> Option<crate::elements::point_labels::LabelCollection> {
+        if role != crate::elements::ElementRole::DataLabel {
+            return None;
+        }
+        let labels = self.payload.point_labels.as_ref()?;
+        let mut source = self.primary_snapshot(placement);
+        let dst = source.payload_mut();
+        dst.point_labels = Some(Arc::new(crate::elements::point_labels::BoundLabels {
+            standalone: true,
+            ..labels.as_ref().clone()
+        }));
+        dst.element_overrides
+            .retain(|key, _| dst.primary_child_ids.get(role, None, 0) == Some(&key.instance));
+        dst.primary_visible = None;
+        dst.legend_policy = LegendPolicy::Hidden;
+        dst.series_key = crate::elements::LayerKey::Hidden;
+        dst.point_size = None;
+        dst.point_color = None;
+        dst.point_outline_stroke = crate::style::StyleOverride::Inherited;
+        dst.point_shape_override = None;
+        dst.primary_path_effects.clear();
+        dst.alpha = crate::alpha::AlphaInputs::default();
+        Some(crate::elements::point_labels::LabelCollection::new(source))
+    }
+
     fn copy_primary_edits(&self, dst: &mut SharedPayload, placement: &crate::data::InstanceId) {
         let src = &self.payload;
         for (key, edit) in &src.element_overrides {

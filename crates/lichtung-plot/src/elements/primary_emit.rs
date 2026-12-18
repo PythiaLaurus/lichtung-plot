@@ -467,6 +467,7 @@ pub(crate) struct PrimaryRenderContext {
     pub(crate) drawn_collector: Arc<Mutex<DrawnCollector>>,
     /// Actual attachment of the family being emitted.
     pub(crate) mount: ElementMount,
+    pub(crate) direct_element: bool,
     /// Declaration instance identity of this layer root (`placement_id` for host primary;
     /// `sci.source.identity` for overlaid/added native scientific layers).
     pub(crate) layer_identity: InstanceId,
@@ -528,6 +529,7 @@ impl PrimaryRenderContext {
                         &self.declaring_panel,
                         Some(obs_rev),
                     )
+                    .with_direct_mount(self.direct_element)
                     .with_line_domain(line_domain)
                 });
             (self.mount.layer_slot(), r)
@@ -860,7 +862,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             if !self.ctx.is_overlay() {
                 guard.reset_panel_primary(&self.ctx.panel_path);
             }
-            if !self.primary_root_capture.is_empty() {
+            if !self.ctx.direct_element && !self.primary_root_capture.is_empty() {
                 let root_ref = ElementRef::layer(
                     &self.ctx.root_id,
                     &self.ctx.ancestors,
@@ -916,6 +918,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     &self.ctx.declaring_panel,
                     Some(obs_rev.clone()),
                 )
+                .with_direct_mount(self.ctx.direct_element)
                 .with_line_domain(self.line_domain.clone());
                 let brackets = std::mem::take(&mut cap.brackets);
                 let (indexed, hidden) = build_indexed(cap);

@@ -1391,12 +1391,12 @@ pub enum ElementKind {
 pub(crate) struct ClosedElementEnv {
     pub(crate) data_values: Vec<crate::data::DataValue>,
     pub(crate) properties: crate::elements::ElementProperties,
-    pub(crate) point_labels: Option<crate::elements::PointLabels>,
+    pub(crate) label_collection: Option<super::point_labels::LabelCollection>,
     pub(crate) authored_layer: Option<Arc<AuthoredLayer>>,
     pub(crate) role_override: Option<crate::elements::ElementRole>,
-    /// When `Some`, this snapshot is a coupled/statistically derived scientific part that
-    /// cannot be attached independently; attaching via `add`/`Canvas`/`compose`/`replace_element`
-    /// returns this explicit dependency diagnostic.
+    /// Reason why a snapshot needs scientific preparation and cannot be
+    /// flattened into an authored leaf. A closed label collection retains
+    /// that preparation when mounted directly.
     pub(crate) dependency_error: Option<String>,
 }
 
@@ -2702,9 +2702,23 @@ impl Element {
         }
     }
 
+    pub(crate) fn label_collection(&self) -> Option<&crate::builder::PlotDescription> {
+        Some(
+            self.closed_env
+                .as_ref()?
+                .label_collection
+                .as_ref()?
+                .source(),
+        )
+    }
+
     /// Original display options of a bound observation label declaration.
     pub fn get_point_labels(&self) -> Option<&crate::elements::PointLabels> {
-        self.closed_env.as_ref()?.point_labels.as_ref()
+        self.label_collection()?
+            .payload
+            .point_labels
+            .as_ref()
+            .map(|labels| &labels.options)
     }
 
     /// Read the actual original value of a bound role captured with this element snapshot (`02`).

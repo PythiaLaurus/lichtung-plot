@@ -664,7 +664,7 @@ impl PreparedScatter {
                         ));
                     }
                 }
-                if row_override.visible == Some(false) {
+                if chart.is_label_collection() || row_override.visible == Some(false) {
                     continue;
                 }
                 let Some(mut radius_f) = radius else { continue };

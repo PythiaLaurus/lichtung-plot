@@ -185,6 +185,11 @@ pub(super) fn capture(
     path: &str,
     role: &str,
 ) -> Result<Value> {
+    if labels.standalone {
+        return Err(invalid(format!(
+            "{path}.labels_at cannot encode a standalone label collection"
+        )));
+    }
     if labels.options.get_repel().is_some() {
         return Err(invalid(format!(
             "{path}.labels_at.repel cannot be saved in a recipe yet"

@@ -809,3 +809,39 @@ fn repel_does_not_expand_the_window_or_discard_a_failed_member() -> Result<()> {
         .all(|p| !p.hidden()));
     Ok(())
 }
+
+#[test]
+fn repel_detached_collection_keeps_the_anchor_rows_but_does_not_reinstall_points() -> Result<()> {
+    use crate::{elements::ElementEdit, text::LabelRepel, Canvas};
+    let source = coincident()?.labels_at(
+        ["first", "middle", "last"],
+        PointLabels::default().repel(LabelRepel::default().min_leader_px(0.)?),
+    )?;
+    let original = labels(&source, LayerSlot::Primary)?;
+    let source = source.edit_elements([original.row_id(93)], [ElementEdit::font_size(21.)?])?;
+    let collection = source.read_element(&original)?;
+    let board = Canvas::grid(1, 1)?.panel(0, 0, collection)?.size(640, 350);
+    let installed = board.element_ref(ElementQuery::root().role(ElementRole::DataLabel))?;
+    assert_ne!(installed, original);
+    assert!(board.element_info(&installed)?.parent().is_none());
+    let frame = board.render_for_picking()?;
+    let out = frame.output();
+    let reports = out.layout_report()?.label_repels();
+    assert_eq!(reports.len(), 3);
+    assert!(!frame
+        .elements()
+        .iter()
+        .any(|e| e.role() == ElementRole::Point));
+    assert_eq!(reports[1].reference(), &installed.row_id(93));
+    assert!(reports[1].leader().is_some());
+    assert!(reports[1].box_rect().unwrap().height() > reports[0].box_rect().unwrap().height());
+    assert!(!out.drawn_element(&installed.row_id(93))?.is_empty());
+    let snapshot = board.read_element(&installed)?;
+    let replaced = board.replace_element(&installed, snapshot)?;
+    assert!(replaced.element_info(&installed).is_err());
+    assert_eq!(
+        replaced.element_ref(ElementQuery::root())?.role(),
+        ElementRole::DataLabel
+    );
+    Ok(())
+}

@@ -68,11 +68,33 @@ impl PointLabels {
     }
 }
 
+// As with TextFrame, check Send + Sync once at the boundary: a retained
+// scientific description can itself own text with Element-based paint.
+#[derive(Clone)]
+pub(crate) struct LabelCollection(
+    std::sync::Arc<dyn std::borrow::Borrow<crate::builder::PlotDescription> + Send + Sync>,
+);
+impl LabelCollection {
+    pub(crate) fn new(source: crate::builder::PlotDescription) -> Self {
+        Self(std::sync::Arc::new(source))
+    }
+    pub(crate) fn source(&self) -> &crate::builder::PlotDescription {
+        self.0.as_ref().borrow()
+    }
+}
+
+// The snapshot is immutable. Installation works on a fresh description,
+// so unwinding cannot expose a partially updated collection.
+impl std::panic::RefUnwindSafe for LabelCollection {}
+impl std::panic::UnwindSafe for LabelCollection {}
+
 #[derive(Clone, Debug)]
 pub(crate) struct BoundLabels {
     pub(crate) original: LabelValues,
     pub(crate) display: TextValues,
     pub(crate) options: PointLabels,
+    /// The mounted declaration owns only the labels and their original anchors.
+    pub(crate) standalone: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +219,7 @@ impl BoundLabels {
             original,
             display,
             options,
+            standalone: false,
         })
     }
 }

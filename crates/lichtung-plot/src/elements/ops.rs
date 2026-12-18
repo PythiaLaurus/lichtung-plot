@@ -112,7 +112,9 @@ pub(crate) fn active_primary_children_in(
     let mut out = Vec::new();
     match desc.kind {
         PlotKind::Scatter => {
-            out.push((R::Point, None, 0));
+            if !desc.is_label_collection() {
+                out.push((R::Point, None, 0));
+            }
             if p.point_labels.is_some() {
                 out.push((R::DataLabel, None, 0));
             }
@@ -1289,6 +1291,50 @@ fn find_element_path_by_id(elements: &[Element], id: &InstanceId) -> Result<Vec<
 }
 
 impl ElementScope<'_> {
+    fn scientific_owner(
+        self,
+        host: &PlotDescription,
+        slot: LayerSlot,
+        source: &PlotDescription,
+    ) -> ElementRef {
+        let id = &source.identity;
+        let revision = Some(primary_obs_revision(source, id));
+        let mount = host.layer_mount(slot);
+        if host.has_element_root() && source.is_label_collection() {
+            let role = ElementRole::DataLabel;
+            let label = source
+                .payload
+                .primary_child_ids
+                .get(role, None, 0)
+                .expect("installed label collection");
+            return ElementRef::child(
+                self.root,
+                self.ancestors,
+                self.placement,
+                id,
+                label,
+                mount,
+                role,
+                None,
+                self.active_panel,
+                self.declaring_panel,
+                revision,
+            )
+            .with_direct_mount(true);
+        }
+        ElementRef::layer(
+            self.root,
+            self.ancestors,
+            self.placement,
+            id,
+            mount,
+            self.active_panel,
+            self.declaring_panel,
+        )
+        .with_domain_revision(revision)
+        .with_line_domain(source.line_group_domain())
+    }
+
     /// Binding roles belong to the real declaration, including when the
     /// layer exists solely to prepare a single directly mounted Element.
     fn authored_owner(
@@ -1388,18 +1434,7 @@ pub(crate) fn root_layer_refs(
                             (scope.authored_owner(desc, slot, layer), name)
                         }
                         crate::builder::AddedLayerContent::Scientific(sci) => {
-                            let id = &sci.source.identity;
-                            let reference = ElementRef::layer(
-                                root,
-                                ancestors,
-                                placement,
-                                id,
-                                desc.layer_mount(slot),
-                                panel,
-                                declaring_panel,
-                            )
-                            .with_domain_revision(Some(primary_obs_revision(&sci.source, id)))
-                            .with_line_domain(sci.source.line_group_domain());
+                            let reference = scope.scientific_owner(desc, slot, &sci.source);
                             (reference, sci.name.clone())
                         }
                     };
@@ -1710,7 +1745,7 @@ pub(crate) fn resolve_ref(
                             return Err(stale_ref_error(reference)
                                 .with_prefix("stale installed Line group domain"));
                         }
-                        if reference.parent_id().is_none() {
+                        if !desc.has_element_root() && reference.parent_id().is_none() {
                             if reference.instance() == sid && reference.role() == ElementRole::Layer
                             {
                                 let canonical = ElementRef::layer(
@@ -1735,7 +1770,7 @@ pub(crate) fn resolve_ref(
                             }
                             return Err(stale_ref_error(reference));
                         }
-                        if reference.parent_id() != Some(sid) {
+                        if reference.parent_id() != (!desc.has_element_root()).then_some(sid) {
                             return Err(stale_ref_error(reference));
                         }
                         let children = active_primary_children(&sci.source);
@@ -1763,6 +1798,7 @@ pub(crate) fn resolve_ref(
                                         declaring_panel,
                                         obs_rev,
                                     )
+                                    .with_direct_mount(desc.has_element_root())
                                     .with_line_domain(domain);
                                     return Ok((
                                         ResolvedTarget::ScientificChild {
@@ -3389,8 +3425,12 @@ pub(crate) fn element_info(
             .map(|v| v.info().clone())
             .collect();
             (
-                Some(parent_ref),
-                None,
+                (!desc.has_element_root()).then_some(parent_ref),
+                if desc.has_element_root() {
+                    sci.name.clone()
+                } else {
+                    None
+                },
                 *order,
                 geometry_kinds_for_role(*role),
                 child_vis,
@@ -4101,7 +4141,7 @@ fn build_closed_primary_child(
         layer
     };
     match (p.input.as_ref(), role) {
-        (PlotInput::Scatter { .. }, ElementRole::DataLabel) => Err("labels_at requires its scatter observation anchors; reuse the layer or the original label values".into()),
+        (PlotInput::Scatter { .. }, ElementRole::DataLabel) => Err("labels_at needs its scientific projection; attach the collection directly rather than flattening it into an authored layer".into()),
         (PlotInput::Scatter { x, y }, ElementRole::Point) => {
             let mut l = observation_layer();
             l.x = Some(x.clone());
@@ -4440,12 +4480,7 @@ pub(crate) fn read_element(
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,
                 properties: props,
-                point_labels: desc
-                    .payload
-                    .point_labels
-                    .as_ref()
-                    .filter(|_| role == ElementRole::DataLabel)
-                    .map(|labels| labels.options.clone()),
+                label_collection: desc.label_collection(role, placement),
                 authored_layer,
                 role_override: Some(role),
                 dependency_error,
@@ -4531,13 +4566,7 @@ pub(crate) fn read_element(
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,
                 properties: props,
-                point_labels: sci
-                    .source
-                    .payload
-                    .point_labels
-                    .as_ref()
-                    .filter(|_| role == ElementRole::DataLabel)
-                    .map(|labels| labels.options.clone()),
+                label_collection: sci.source.label_collection(role, sid),
                 authored_layer,
                 role_override: Some(role),
                 dependency_error,
@@ -4619,7 +4648,7 @@ pub(crate) fn read_element(
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,
                 properties: props,
-                point_labels: None,
+                label_collection: None,
                 authored_layer: Some(closed_layer),
                 role_override: None,
                 dependency_error,
@@ -6728,6 +6757,11 @@ pub(crate) fn replace_placement_root(
             | ResolvedTarget::ScientificRoot { vec_index, .. },
             ElementSnapshot::Layer(_),
         ) => host.added_layers_spec()[vec_index].name(),
+        (ResolvedTarget::ScientificChild { vec_index, .. }, ElementSnapshot::Element(_))
+            if host.has_element_root() =>
+        {
+            host.added_layers_spec()[vec_index].name()
+        }
         (ResolvedTarget::AuthoredElement { vec_index, .. }, ElementSnapshot::Element(_)) => host
             .added_layers_spec()[vec_index]
             .as_authored()

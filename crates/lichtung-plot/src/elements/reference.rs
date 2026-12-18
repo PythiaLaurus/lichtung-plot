@@ -210,7 +210,16 @@ impl PlotDescription {
         if component {
             let entry = self.added_layers_spec().first();
             let birth = if root.element {
-                entry.and_then(|entry| entry.as_authored()?.elements.first().map(|el| &el.id))
+                entry.and_then(|entry| match &entry.content {
+                    crate::builder::AddedLayerContent::Authored(layer) => {
+                        layer.elements.first().map(|el| &el.id)
+                    }
+                    crate::builder::AddedLayerContent::Scientific(sci) => sci
+                        .source
+                        .payload
+                        .primary_child_ids
+                        .get(ElementRole::DataLabel, None, 0),
+                })
             } else {
                 entry.map(crate::builder::AddedLayerEntry::id)
             }
@@ -439,6 +448,14 @@ impl ElementRef {
             side,
             domain_revision,
         )
+    }
+
+    /// Direct Element panels expose the mark, not its training layer.
+    pub(crate) fn with_direct_mount(mut self, direct: bool) -> Self {
+        if direct {
+            self.parent = None;
+        }
+        self
     }
 
     pub(crate) fn with_line_domain(
@@ -1474,6 +1491,15 @@ impl ElementSnapshot {
                 "responsive Element group layout is only supported on standalone local Canvas Element panels, not Plot layers or overlays"
                     .into(),
             ));
+        }
+        if let Self::Element(el) = &self {
+            if let Some(source) = el.label_collection() {
+                let layer =
+                    crate::builder::ScientificLayer::from_snapshot(source.clone(), color_offset);
+                return Ok(crate::builder::AddedLayerContent::Scientific(Box::new(
+                    layer,
+                )));
+            }
         }
         match self {
             Self::Layer(layer) => layer.into_added_content(color_offset),
