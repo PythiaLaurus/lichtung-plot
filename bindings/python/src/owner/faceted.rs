@@ -2018,9 +2018,10 @@ impl PyFacetedOwner {
 pub(super) fn restore_panel(
     py: Python<'_>,
     plot: Plot,
-    roots: PlotRoots,
+    mut roots: PlotRoots,
     inputs: input::InputRoots,
 ) -> PyResult<Py<PyAny>> {
+    roots.restore_components(plot.get_components())?;
     let (class, native) = match plot.kind() {
         core::plots::PlotKind::Marginal if plot.requires_mapped_family() => {
             let family = plot

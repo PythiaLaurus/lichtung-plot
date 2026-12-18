@@ -777,6 +777,41 @@ def test_table_and_cell_plot_rails_preserve_sources_theme_and_readback() -> None
     assert mounted.get_table().cell(0, 0).value == "inner"
 
 
+@pytest.mark.parametrize("nested", [False, True])
+def test_recipe_restores_component_slots_in_plot_and_detached_panel(nested) -> None:
+    from lichtung_plot.layout import PanelPath, PlacePoint, TextPanel
+
+    def link(x):
+        return lp.Element.connector(PlacePoint.xy(x, 5.), PlacePoint.xy(18., 21.))
+
+    plot = (
+        lp.Drawing()
+        .add_connector(link(5.), name="first")
+        .component(lp.Text("note"), side="top")
+        .add_connector(link(15.), name="second")
+        .component(lp.table(rows=[[1]]), side="left")
+        .component(Cell(2), side="bottom")
+        .component(TextPanel("Title", "Body"), side="right")
+    )
+    if nested:
+        inner = lp.Canvas.grid(1, 1).panel(0, 0, plot)
+        recipe = lp.Canvas.grid(1, 1).panel(0, 0, inner).get_recipe()
+    else:
+        recipe = plot.get_recipe()
+    values = {"table_rows": [[11]], "cell_value": 22}
+    built = recipe.build({b.name: values[b.requirements[0].value_type] for b in recipe.bindings()})
+    if nested:
+        built = built.get_panel(PanelPath.root().panel(0, 0).panel(0, 0))
+
+    first, note, second, table, cell, panel = built.get_components()
+    assert first.get_placement().get_connector().get_name == "first"
+    assert note.get_text() == lp.Text("note")
+    assert second.get_placement().get_connector().get_name == "second"
+    assert table.get_table().cell(0, 0).value == 11
+    assert cell.get_table().cell(0, 0).value == 22
+    assert panel.get_text_panel().get_title() == lp.Text("Title")
+
+
 def test_table_rail_callback_roots_follow_lifetime_copy_readback_and_gc() -> None:
     calls: list[tuple[int, int]] = []
 
@@ -803,10 +838,11 @@ def test_table_rail_callback_roots_follow_lifetime_copy_readback_and_gc() -> Non
     gc.collect()
     assert callback_ref() is not None and calls == []
     copied = host.copy()
-    view, = host.get_components()
+    detached = lp.Canvas.grid(1, 1).panel(0, 0, host).get_panel((0, 0))
+    view, = detached.get_components()
     readback = view.get_table()
     assert isinstance(readback, Table)
-    del host
+    del host, detached
     gc.collect()
     assert callback_ref() is not None
 

@@ -10,7 +10,7 @@ use lichtung_plot::{
         ElementAttachment, ElementEdit, ElementEditField, ElementInfo, ElementQuery, ElementRef,
         ElementSnapshot, LayerSlot,
     },
-    layout::PanelPath,
+    layout::{PanelPath, PlotComponents},
     Canvas, Faceted,
 };
 use pyo3::{
@@ -18,7 +18,10 @@ use pyo3::{
     prelude::*,
 };
 
-use super::{CallbackRoots, ComponentRoots, NativePlot, PlotRoots, PlotScopeRoots};
+use super::{
+    CallbackRoots, ComponentRoots, NativePlot, PlacementRoots, PlotRoots, PlotScopeRoots,
+    TableRoots,
+};
 use crate::callbacks::{self, CallbackHolder, ElementCallbacks};
 use crate::values::object_model::snapshot_to_py_with_roots;
 
@@ -179,6 +182,38 @@ pub(super) fn retained_in(scope: Option<&PlotScopeRoots>, order: usize) -> PyRes
             _ => &[],
         },
     })
+}
+
+impl PlotRoots {
+    /// Full recipes carry native declarations without Python callbacks. A
+    /// detached Python-authored panel already owns its slots and their pins.
+    pub(super) fn restore_components(&mut self, views: PlotComponents<'_>) -> PyResult<()> {
+        let slots = &mut self.root.components;
+        if !slots.is_empty() {
+            return Ok(());
+        }
+        slots.try_reserve(views.len()).map_err(|e| memory(&e))?;
+        for view in views {
+            let slot = if view.get_table().is_some() {
+                ComponentRoots::Table(Box::new(TableRoots::empty()))
+            } else if view.get_text().is_some() {
+                ComponentRoots::Text
+            } else if view.get_text_panel().is_some() {
+                ComponentRoots::TextPanel
+            } else if view
+                .get_placement()
+                .is_some_and(|p| p.get_connector().is_some())
+            {
+                ComponentRoots::Placement(PlacementRoots::new(vec![], vec![], vec![]))
+            } else {
+                return Err(PyRuntimeError::new_err(
+                    "cannot restore a non-recipe Plot component without its callback roots",
+                ));
+            };
+            slots.push(slot);
+        }
+        Ok(())
+    }
 }
 
 impl Store for PlotRoots {
