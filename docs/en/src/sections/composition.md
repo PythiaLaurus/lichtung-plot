@@ -723,6 +723,48 @@ a new fraction at the destination. To reuse the exact fraction you already
 rendered, pass its `DrawnElement` to `Element::frozen`. The fragment keeps
 the original glyphs and fraction bar even after you edit the source element.
 
+### Dual-target layout connectors
+
+`Element.connector(start, end, *, shrink_start_px=0.0, shrink_end_px=0.0, curve=None, arrow=None, stroke=None, name=None)` declares a connection between two independent `PlacePoint` targets in one layout (or inside one mounted plot). Each endpoint is an authored `PlacePoint`, including projected panel points, rectangle references, mixed axes and offsets. `curve` is a projected `CurveShape`, `arrow` is an `ArrowStyle`, and `stroke` uses the ordinary local `Stroke`/`False`/`None` directive. `get_connector()` returns `lichtung_plot.elements.ConnectorSpec | None` with read-only `start`, `end`, `shrink_start_px`, `shrink_end_px`, `curve` and `arrow` properties. `with_endpoints(start, end)`, `with_curve(curve)` and `shrink_px(start, end)` return independent edited elements preserving the other parameters and paint, while `.name(...)` or the constructor's `name=` sets the declaration name. Non-connector elements return `None` and reject those edits; nonfinite or negative shrink lengths and non-projected curves fail as native `DataError` diagnostics.
+
+`Canvas.add_connector(link, *, name=None)` and `Plot.add_connector(link, *, name=None)` attach the declaration to the declaring layout and return the same owner. They do not occupy a grid cell or free panel, and endpoint paths resolve relative to that owner, including facet and inset paths; each nested Canvas keeps its own scope. Query the declaration through `elements()` or `element_ref()` with `role=ElementRole.CONNECTOR` and the declaring `PanelPath` (`PanelPath.root()` for the outer owner), read it with `read_element`, replace its endpoints with `replace_element(ref, element.with_endpoints(...))`, edit `stroke`/`arrow`/`visible` through `edit_elements`, and remove it with `remove_elements`. The declaration has no source rows; picking reports `ElementRole.CONNECTOR` and no `source_rows`. An extracted `DrawnElement` can still be placed as ordinary frozen ink.
+
+On a frozen native `Output` or `Composite`, `out.compose(Placement.connector(link, *, boundary=None))` or a mixed placement list resolves both endpoints through that base's actual panel projections. `Placement.get_connector()` returns the owned `Element` (or `None` for ordinary placements), preserving the authored `PlacePoint` values rather than the drawn, shrunk endpoints. `Placement.connector` is a dedicated dual-target placement: non-connector elements reject, ordinary `Placement(link, at=/box=/slot=...)` with a connector rejects, and additional transform, size, fit, position, projection or axis options are incompatible. Unknown panels, ambiguous or absent projections and exhausted shrink lengths fail explicitly.
+
+```python
+from lichtung_plot import Canvas, Color, Element, scatter
+from lichtung_plot.composition import Placement
+from lichtung_plot.elements import ElementRole
+from lichtung_plot.layout import PanelPath, PlacePoint
+from lichtung_plot.style import Stroke
+
+spectrum = scatter(x=[0.0, 1.0, 2.0], y=[1.0, 3.0, 2.0]).size(420, 220)
+residuals = scatter(
+    x=[0.0, 1.0, 2.0], y=[0.1, -0.2, 0.15]
+).size(420, 140)
+page = (
+    Canvas.grid(2, 1).size(520, 400)
+    .panel(0, 0, spectrum).name_panel(0, 0, "spectrum")
+    .panel(1, 0, residuals).name_panel(1, 0, "residuals")
+)
+base = page.render()
+root = PanelPath.root()
+a = PlacePoint.project((1.0, 3.0), panel=root.panel("spectrum"))
+b = PlacePoint.project((1.0, -0.2), panel=root.panel("residuals"))
+link = Element.connector(
+    a, b, shrink_start_px=4.0, shrink_end_px=4.0,
+    stroke=Stroke(Color.hex("#C83344"), 1.2), name="peak_link",
+)
+page.add_connector(link)
+ref = page.element_ref("peak_link", panel=root, role=ElementRole.CONNECTOR)
+spec = page.read_element(ref).get_connector()
+assert spec is not None
+assert (spec.start, spec.end) == (a, b)
+assert spec.shrink_start_px == 4.0 and spec.shrink_end_px == 4.0
+comp = base.compose(Placement.connector(link))
+assert comp.encode("svg")
+```
+
 ### Edit mounted declarations
 
 A direct `Layer` placed in a Canvas grid cell or free panel is the mounted

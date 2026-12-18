@@ -588,6 +588,48 @@ Composite 的 PNG 出版按链首类型选择默认值：扁平成品底图为 1
 要复用已渲染的分式，可把提取的 `DrawnElement` 传给 `Element::frozen`。
 即使之后编辑源图元，这份片段仍保留原来的字形和分数线。
 
+### 双目标布局连接
+
+`Element.connector(start, end, *, shrink_start_px=0.0, shrink_end_px=0.0, curve=None, arrow=None, stroke=None, name=None)` 在同一布局（或同一个已挂载图内）的两个独立 `PlacePoint` 目标之间声明连接。每个端点都是作者给定的 `PlacePoint`，可包含投影板点、矩形参照、混合坐标轴和偏移。`curve` 是投影空间 `CurveShape`，`arrow` 是 `ArrowStyle`，`stroke` 使用普通局部 `Stroke`／`False`／`None` 画笔声明。`get_connector()` 返回 `lichtung_plot.elements.ConnectorSpec | None`，其只读属性 `start`、`end`、`shrink_start_px`、`shrink_end_px`、`curve` 与 `arrow` 读取原始作者参数。`with_endpoints(start, end)`、`with_curve(curve)` 和 `shrink_px(start, end)` 返回保留其余形状和画笔的独立新声明；`.name(...)` 或构造时的 `name=` 设置声明名称。非连接元素返回 `None` 并拒绝这些编辑；非有限或负的缩短长度以及非投影曲线以原生 `DataError` 明确失败。
+
+`Canvas.add_connector(link, *, name=None)` 与 `Plot.add_connector(link, *, name=None)` 将该声明挂到声明所属布局并返回同一拥有者。它们不占网格单元或自由板，端点路径相对该拥有者解析（含分面与插图路径）；每个嵌套 Canvas 保留自己的路径作用域。用该拥有者的 `elements()` 或 `element_ref()` 配合 `role=ElementRole.CONNECTOR` 和所属 `PanelPath`（外层拥有者为 `PanelPath.root()`）查询声明，用 `read_element` 读取，用 `replace_element(ref, element.with_endpoints(...))` 替换端点，用 `edit_elements` 修改 `stroke`／`arrow`／`visible`，并可用 `remove_elements` 删除。连接声明没有虚构的源行；拾取报告 `ElementRole.CONNECTOR` 且无 `source_rows`。已提取的 `DrawnElement` 仍可作为普通冻结墨迹放置。
+
+在冻结的原生 `Output` 或 `Composite` 上，`out.compose(Placement.connector(link, *, boundary=None))` 或混排的放置列表按该基图的实际板投影解析两个端点。`Placement.get_connector()` 返回其拥有的完整 `Element`（普通放置返回 `None`），保留作者声明的 `PlacePoint` 而非缩端后的屏幕端点。`Placement.connector` 是专用的双目标放置分支：非连接元素拒绝，携带连接声明的普通 `Placement(link, at=/box=/slot=...)` 也拒绝，额外 transform、尺寸、fit、position、projection 或轴选项互斥。未知面板、缺失或歧义投影以及不足的缩短长度都会明确失败。
+
+```python
+from lichtung_plot import Canvas, Color, Element, scatter
+from lichtung_plot.composition import Placement
+from lichtung_plot.elements import ElementRole
+from lichtung_plot.layout import PanelPath, PlacePoint
+from lichtung_plot.style import Stroke
+
+spectrum = scatter(x=[0.0, 1.0, 2.0], y=[1.0, 3.0, 2.0]).size(420, 220)
+residuals = scatter(
+    x=[0.0, 1.0, 2.0], y=[0.1, -0.2, 0.15]
+).size(420, 140)
+page = (
+    Canvas.grid(2, 1).size(520, 400)
+    .panel(0, 0, spectrum).name_panel(0, 0, "spectrum")
+    .panel(1, 0, residuals).name_panel(1, 0, "residuals")
+)
+base = page.render()
+root = PanelPath.root()
+a = PlacePoint.project((1.0, 3.0), panel=root.panel("spectrum"))
+b = PlacePoint.project((1.0, -0.2), panel=root.panel("residuals"))
+link = Element.connector(
+    a, b, shrink_start_px=4.0, shrink_end_px=4.0,
+    stroke=Stroke(Color.hex("#C83344"), 1.2), name="peak_link",
+)
+page.add_connector(link)
+ref = page.element_ref("peak_link", panel=root, role=ElementRole.CONNECTOR)
+spec = page.read_element(ref).get_connector()
+assert spec is not None
+assert (spec.start, spec.end) == (a, b)
+assert spec.shrink_start_px == 4.0 and spec.shrink_end_px == 4.0
+comp = base.compose(Placement.connector(link))
+assert comp.encode("svg")
+```
+
 ### 编辑实挂声明
 
 直接放进 Canvas 网格单元或自由板的 `Layer` 就是实挂根，拥有自己的实际子件；
