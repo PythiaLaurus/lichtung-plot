@@ -61,6 +61,7 @@ pub(crate) use significance::{
     significance_attached, significance_pairwise, AttachedArgs, PairwiseArgs, ResultMarksArgs,
     ResultScopeArgs, ResultSourceArgs, ResultTargetArgs,
 };
+pub(crate) use table::columns as table_columns;
 pub(crate) use table::rows as table_rows;
 pub(crate) use wide::{boxplot, heatmap, line, line_band, matrix, violin};
 

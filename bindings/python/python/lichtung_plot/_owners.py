@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date as _date, datetime as _datetime, timedelta as _timedelta
+from datetime import date as _date, datetime as _datetime, time as _time, timedelta as _timedelta
+from decimal import Decimal as _Decimal
 from numbers import Integral
 from os import PathLike
 from typing import (
@@ -284,9 +285,15 @@ if TYPE_CHECKING:
     _ResultMark: TypeAlias = float | Literal["ns", "*", "**", "***", "****"]
     _M = TypeVar("_M", bound=tuple[str, _ResultMark])
     _ResultMapping: TypeAlias = Mapping[str, _ResultMark] | list[_M] | tuple[_M, ...]
-    _ScalarValue: TypeAlias = bool | int | float | str | None
+    _ScalarValue: TypeAlias = (
+        bool | int | float | str | _Decimal | _date | _time | _datetime | _timedelta
+        | _native.Timestamp | _native.LocalTimestamp | _native.Duration | None
+    )
     _CellValue: TypeAlias = _ScalarValue | _native.Cell
     _TableRows: TypeAlias = Sequence[Sequence[_CellValue]]
+    _TableColumns: TypeAlias = (
+        ColumnsSelector | _SingleColumn | Sequence[str | int | _np.integer[Any]]
+    )
 
 AxisValueInput: TypeAlias = float | _date | _datetime | _native.Timestamp | _timedelta | _native.Duration
 PathInput: TypeAlias = str | bytes | PathLike[str] | PathLike[bytes]
@@ -3446,6 +3453,26 @@ class Table(Plot):
         """Return body rows and columns, including holes and covered positions."""
         return self._owner.table_shape()
 
+    def table_field(self, slot: SupportsIndex) -> _native.TableField | None:
+        """Read the original column declaration at one zero-based slot."""
+        return self._owner.table_field(slot)
+
+    def column_key(self, slot: SupportsIndex) -> RawKey:
+        """Read an original column key, or the integer key of a handwritten column."""
+        return self._owner.column_key(slot)
+
+    def row_slot(self, row_id: SupportsIndex) -> int:
+        """Resolve an explicit source-row ID to its body slot."""
+        return self._owner.row_slot(row_id)
+
+    def get_source_rows(self) -> tuple[int, ...] | None:
+        """Read explicit source-row IDs aligned to body rows, if bound."""
+        return self._owner.get_source_rows()
+
+    def cell_by_key(self, row_id: SupportsIndex, column_key: RawKey) -> _native.Cell:
+        """Read an independent body cell by explicit row ID and original column key."""
+        return self._owner.cell_by_key(row_id, column_key)
+
     def cell(self, row: SupportsIndex, column: SupportsIndex) -> _native.Cell:
         """Read an independent snapshot of a body anchor."""
         return self._owner.cell(row, column)
@@ -4227,9 +4254,27 @@ def waterfall(
     ))
 
 
-def table(*, rows: _TableRows) -> Table:
-    """Construct a rectangular native table from explicit positional rows."""
-    return Table._from_owner(_native._PlotOwner.table(rows=rows))
+@overload
+def table(*, rows: _TableRows) -> Table: ...
+@overload
+def table(
+    data: _DataSource, *, columns: _TableColumns = ...,
+) -> Table: ...
+def table(
+    data: object = _UNSET, *, columns: object = _UNSET, rows: object = _UNSET,
+) -> Table:
+    """Construct a native table from rows= or named columns of a table source."""
+    if rows is not _UNSET:
+        if data is not _UNSET or columns is not _UNSET:
+            raise TypeError("table accepts either rows= or data with optional columns=")
+        return Table._from_owner(_native._PlotOwner.table(rows=rows))
+    if data is _UNSET:
+        raise TypeError("table requires rows= or data")
+    if columns is _UNSET:
+        return Table._from_owner(_native._PlotOwner.table_columns(data, None))
+    if columns is None:
+        raise TypeError("columns cannot be None; omit columns to select all original columns")
+    return Table._from_owner(_native._PlotOwner.table_columns(data, columns))
 
 
 class Canvas(_Elements):

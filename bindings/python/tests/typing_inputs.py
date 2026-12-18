@@ -8,7 +8,8 @@ is installed; it does not supply replacement pandas declarations.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Literal
 
 import pandas as pd
@@ -20,10 +21,10 @@ from lichtung_plot.coordinates import AxisRef, CalendarUnit, SecondaryAxis, Tick
 from lichtung_plot.elements import CellHit, CellRole, DrawnElement, ElementRef, Hit, SignificanceLayout
 from lichtung_plot.formatting import TimeFormat, TimeGranularity
 from lichtung_plot.layout import Insets, Length, PanelPath, TrackSize
-from lichtung_plot.plots import Bar, Beeswarm, Cell, CellSide, CellStyle, Heatmap, LinePath, Matrix, Table
+from lichtung_plot.plots import Bar, Beeswarm, Cell, CellSide, CellStyle, Heatmap, LinePath, Matrix, Table, TableField
 from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.theme import TextTheme
-from lichtung_plot.data import DateValues, Duration, Timestamp, TimeValues, Wide
+from lichtung_plot.data import DateValues, Duration, RawKey, Timestamp, TimeValues, Wide
 from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
 
@@ -33,7 +34,12 @@ def table_contract() -> None:
     padding = Insets(left=Length.px(3), right=Length.px(7))
     cell = Cell("value", display=Text("shown"), column_span=2, padding=padding)
     assert_type(cell, Cell)
-    assert_type(cell.value, bool | int | float | str | None)
+    assert_type(
+        cell.value, RawKey | Decimal | time | datetime | timedelta | None,
+    )
+    assert_type(cell.with_value(Decimal("1.20")), Cell)
+    assert_type(cell.with_value(date(2024, 1, 1)), Cell)
+    assert_type(Cell.category(("A", 1)), Cell)
     assert_type(cell.display, Text | None)
     assert_type(cell.display_text, Text)
     assert_type(cell.padding, Insets | None)
@@ -46,9 +52,22 @@ def table_contract() -> None:
     assert_type(Cell.missing(), Cell)
     t = table(rows=[["A", 3], [cell, None]])
     assert_type(t, Table)
+    frame = pd.DataFrame({"a": [1, 2]})
+    assert_type(table(frame, columns=cols["a"]), Table)
+    assert_type(table(frame, columns=["a"]), Table)
     assert_type(Table.empty(2, 2), Table)
     assert_type(t.table_shape(), tuple[int, int])
+    assert_type(t.table_field(0), TableField | None)
+    assert_type(t.column_key(0), RawKey)
+    assert_type(t.row_slot(0), int)
+    assert_type(t.get_source_rows(), tuple[int, ...] | None)
+    assert_type(t.cell_by_key(0, 0), Cell)
     assert_type(t.cell(0, 0), Cell)
+    assert_type(t.cell(0, 0).row_slot, int | None)
+    assert_type(t.cell(0, 0).source_slot, int | None)
+    assert_type(t.cell(0, 0).source_field, TableField | None)
+    assert_type(t.cell(0, 0).is_valid, bool)
+    assert_type(t.source_rows([1, 2]), Table)
     assert_type(t.set_cell(0, 0, cell), Table)
     assert_type(t.set_cell_value(0, 1, 4), Table)
     assert_type(t.column_headers(["a", "b"]), Table)

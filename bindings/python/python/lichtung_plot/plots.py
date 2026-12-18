@@ -5,6 +5,7 @@ from enum import Enum as _Enum
 from ._native import (
     Cell,
     CellStyle,
+    TableField,
     HeatmapNullRowAnnotation,
     WaterfallLabels,
     RaincloudGeometry,
@@ -92,6 +93,7 @@ __all__ = [
     "Cell",
     "CellSide",
     "CellStyle",
+    "TableField",
     "HeatmapNullRowAnnotation",
     "WaterfallLabels",
     "PlotKind",

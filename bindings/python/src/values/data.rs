@@ -1067,7 +1067,7 @@ pub(crate) fn temporal_duration(value: &Bound<'_, PyAny>) -> PyResult<Duration> 
     }
 }
 
-fn temporal_local(value: &Bound<'_, PyAny>) -> PyResult<LocalTimestamp> {
+pub(crate) fn temporal_local(value: &Bound<'_, PyAny>) -> PyResult<LocalTimestamp> {
     match capture_key(value)? {
         RawKey::LocalTimestamp(local) => Ok(local),
         _ => Err(PyTypeError::new_err(

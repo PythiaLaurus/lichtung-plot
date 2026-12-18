@@ -249,7 +249,7 @@ impl<'py> Table<'py> {
         self.verify()
     }
 
-    fn selected_series(&self, index: usize) -> PyResult<Bound<'py, PyAny>> {
+    pub(super) fn selected_series(&self, index: usize) -> PyResult<Bound<'py, PyAny>> {
         self.verify_column(index)?;
         let series = self
             .object

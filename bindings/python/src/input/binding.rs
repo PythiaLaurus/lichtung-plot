@@ -12,7 +12,7 @@ use ndarray::Array2;
 use polars_core::prelude::{Column, DataFrame, DataType};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyInt, PyString};
+use pyo3::types::{PyDict, PyInt, PyList, PyString, PyTuple};
 
 use super::array::{self, Role, Scratch};
 use super::pandas;
@@ -336,6 +336,93 @@ impl<'py> Source<'py> {
             ));
         }
         Ok(column)
+    }
+
+    pub(super) fn table_selection(&self, columns: Option<&Bound<'_, PyAny>>) -> PyResult<Selected> {
+        let mut selected = match columns {
+            None => {
+                let indices = (0..self.shape().1).collect::<Vec<_>>();
+                selectors::nonempty_unique(&indices)?;
+                Selected {
+                    indices,
+                    collection: true,
+                    selector: BindingSelector::All,
+                    discovered: Vec::new(),
+                }
+            }
+            Some(value)
+                if value.is_instance_of::<PyList>() || value.is_instance_of::<PyTuple>() =>
+            {
+                let mut indices = Vec::new();
+                let mut parts = Vec::new();
+                for item in value.try_iter()? {
+                    let item = item?;
+                    let Some(part) = self.resolve(&item)? else {
+                        return Err(PyTypeError::new_err(
+                            "columns entries must select an original column",
+                        ));
+                    };
+                    if part.collection {
+                        return Err(PyTypeError::new_err(
+                            "columns entries must select individual columns",
+                        ));
+                    }
+                    indices.extend(part.indices);
+                    parts.push(part.selector);
+                }
+                selectors::nonempty_unique(&indices)?;
+                let selector = match self {
+                    Self::Numpy { .. } => BindingSelector::Indices(
+                        parts
+                            .iter()
+                            .map(|part| part.get_index().expect("array column selector"))
+                            .collect(),
+                    ),
+                    _ => BindingSelector::Keys(
+                        parts
+                            .iter()
+                            .map(|part| part.get_key().expect("named column selector").clone())
+                            .collect(),
+                    ),
+                };
+                Selected {
+                    indices,
+                    collection: true,
+                    selector,
+                    discovered: Vec::new(),
+                }
+            }
+            Some(value) => {
+                let Some(mut selected) = self.resolve(value)? else {
+                    return Err(PyTypeError::new_err(
+                        "columns must select actual original columns",
+                    ));
+                };
+                selected.collection = true;
+                selected
+            }
+        };
+        selected.collection = true;
+        self.verify()?;
+        Ok(selected)
+    }
+
+    pub(super) fn polars_series_object(&self, index: usize) -> PyResult<Py<PyAny>> {
+        let Self::Polars { object, names, .. } = self else {
+            return Err(PyTypeError::new_err(
+                "expected the retained eager Polars source",
+            ));
+        };
+        Ok(object
+            .call_method1("get_column", (names[index].as_str(),))?
+            .unbind())
+    }
+
+    pub(super) fn numpy_dtype_string(&self) -> PyResult<String> {
+        let Self::Numpy { object, .. } = self else {
+            return Err(PyTypeError::new_err("expected the retained NumPy source"));
+        };
+        object.getattr("dtype")?.str()?.extract()
     }
 
     pub(super) fn discover(&self) -> PyResult<Selected> {

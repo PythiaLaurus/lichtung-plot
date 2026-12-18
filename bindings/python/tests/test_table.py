@@ -1,6 +1,7 @@
 """Python-specific table scalar, conversion snapshot, reentry and callback contracts."""
 
 from contextlib import ExitStack
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 import gc
 import math
@@ -11,6 +12,7 @@ import pytest
 import lichtung_plot as lp
 from lichtung_plot import DataError, NumericFormat, Theme
 from lichtung_plot.formatting import NumericPrecision
+from lichtung_plot.data import Duration
 from lichtung_plot.plots import Cell, Table
 
 
@@ -56,7 +58,7 @@ def test_exact_python_scalars_and_no_implicit_conversion() -> None:
         def __index__(self) -> int:
             raise AssertionError("implicit index conversion")
 
-    for invalid in (Convertible(), Decimal("1.1")):
+    for invalid in (Convertible(),):
         with pytest.raises(TypeError):
             lp.table(rows=[[invalid]])
         with pytest.raises(TypeError):
@@ -65,6 +67,59 @@ def test_exact_python_scalars_and_no_implicit_conversion() -> None:
             t.set_cell_value(0, 1, invalid)
     assert t.cell(0, 1).value == 1
 
+
+
+def test_extended_exact_scalar_bridge_roundtrips() -> None:
+    from lichtung_plot.data import Duration, LocalTimestamp, Timestamp, TimeZone
+
+    decimal_value = Decimal("-123456789012345678901234567890.01200")
+    zero_scale = Decimal("0.000")
+    day = date(2024, 2, 29)
+    wall_time = time(12, 34, 56, 789012)
+    local = datetime(2024, 2, 29, 12, 34, 56, 789012)
+    aware = datetime(
+        2024, 2, 29, 12, 34, 56, 789012,
+        tzinfo=timezone(timedelta(hours=5, minutes=30)),
+    )
+    elapsed = timedelta(days=-1, seconds=3, microseconds=7)
+    instant = Timestamp.from_unix(1700000000, 123)
+    local_wrapper = LocalTimestamp(day, 1, 2, 3, 456789)
+    duration = Duration(-1234567890123456789)
+    t = Table.empty(2, 9)
+    for column, value in enumerate([
+        decimal_value, zero_scale, day, wall_time, local, aware, elapsed, instant, local_wrapper,
+    ]):
+        t.set_cell(0, column, value)
+    t.set_cell(1, 0, duration)
+    t.set_cell(1, 1, Cell.category(("A", 2**80)))
+    assert t.cell(0, 0).value.as_tuple() == decimal_value.as_tuple()
+    assert t.cell(0, 1).value.as_tuple() == zero_scale.as_tuple()
+    assert t.cell(0, 2).value == day and type(t.cell(0, 2).value) is date
+    assert t.cell(0, 3).value == wall_time and type(t.cell(0, 3).value) is time
+    naive = t.cell(0, 4).value
+    assert isinstance(naive, LocalTimestamp)
+    assert (naive.date, naive.hour, naive.minute, naive.second, naive.nanos) == (
+        day, 12, 34, 56, 789012000,
+    )
+    instant_value = t.cell(0, 5).value
+    assert isinstance(instant_value, Timestamp)
+    assert instant_value.offset_seconds == 19800
+    assert instant_value.zone == TimeZone.fixed_offset(19800)
+    assert t.cell(0, 6).value == Duration(-86_396_999_993_000)
+    assert t.cell(0, 7).value == instant
+    assert t.cell(0, 8).value == local_wrapper
+    assert t.cell(1, 0).value == duration
+    assert t.cell(1, 1).value == ("A", 2**80) and type(t.cell(1, 1).value) is tuple
+    updated = t.cell(0, 0).with_value(Decimal("1.2300"))
+    assert updated.value.as_tuple() == Decimal("1.2300").as_tuple()
+    assert t.set_cell_value(0, 1, Decimal("-0.0500")) is t
+    assert t.cell(0, 1).value.as_tuple() == Decimal("-0.0500").as_tuple()
+    t.set_cell_value(0, 2, "replaced")
+    assert t.cell(0, 2).value == "replaced" and type(t.cell(0, 2).value) is str
+    with pytest.raises(ValueError):
+        Cell(Decimal("NaN"))
+    with pytest.raises(TypeError):
+        Cell(time(1, 2, 3, tzinfo=timezone.utc))
 
 def test_table_conversion_snapshots_reentry_and_exception_identity() -> None:
     t = Table.empty(2, 2).set_cell(0, 0, "old")
@@ -253,6 +308,143 @@ def test_table_callback_roots_follow_lifetime_and_frozen_output() -> None:
     gc.collect()
     assert callback_ref() is None
 
+
+
+def test_named_columns_preserve_exact_dtypes_validity_source_and_readback() -> None:
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+    np = pytest.importorskip("numpy")
+
+    frame = pd.DataFrame({
+        "station": pd.Series(["A", "B", None], dtype="string"),
+        "n": pd.Series([9007199254740993, 2, None], dtype="UInt64"),
+        "rate": pd.Series([0.125, 0.25, None], dtype="Float64"),
+        "unused": pd.Series([1 + 2j, 2 + 3j, 3 + 4j]),
+    })
+    t = lp.table(frame, columns=lp.cols["station", "n", "rate"])
+    assert t.table_shape() == (3, 3)
+    assert [t.column_key(slot) for slot in range(3)] == ["station", "n", "rate"]
+    station, count, rate = (t.table_field(slot) for slot in range(3))
+    assert station.dtype == "string"
+    assert count.dtype == "UInt64"
+    assert rate.dtype == "Float64"
+    assert count.unit is None
+    assert count.source.selected_keys == ("station", "n", "rate")
+    assert count.source.selected_indices == (0, 1, 2)
+    assert count.source.selected_shape == (3, 3)
+    assert count.source_field == 1
+    assert t.column_header(1).value == "n"
+    exact = t.cell(0, 1)
+    assert exact.value == 9007199254740993 and type(exact.value) is int
+    assert exact.is_valid and exact.row_slot == 0 and exact.source_slot == 1
+    assert exact.source_field.key == "n" and exact.source_field.dtype == "UInt64"
+    assert exact.source.selected_keys == count.source.selected_keys
+    assert t.cell(1, 2).value == 0.25
+    missing = t.cell(2, 2)
+    assert not missing.is_valid and missing.value is None
+    assert t.cell(2, 1).value is None and not t.cell(2, 1).is_valid
+
+    reordered = lp.table(frame, columns=["rate", "station"])
+    rate_field, station_field = reordered.table_field(0), reordered.table_field(1)
+    assert rate_field.key == "rate" and station_field.key == "station"
+    assert rate_field.source.selected_indices == (2, 0)
+    assert rate_field.source.selected_shape == (3, 2)
+    assert reordered.cell(1, 0).source_slot == 2
+    assert reordered.cell(0, 1).source_slot == 1
+
+    polars_frame = pl.DataFrame({
+        "id": pl.Series([2**64 - 1, None, 2**64 - 2], dtype=pl.UInt64),
+        "dt": pl.Series([-3, 0, 1], dtype=pl.Duration("ns")),
+        "cat": pl.Series(["A", None, "B"], dtype=pl.Categorical),
+        "rate": pl.Series([0.125, float("nan"), None], dtype=pl.Float64),
+    })
+    ptable = lp.table(
+        polars_frame, columns=lp.cols["id", "dt", "cat", "rate"],
+    ).source_rows([10, 20, 30])
+    assert ptable.get_source_rows() == (10, 20, 30)
+    assert ptable.table_field(0).dtype == "UInt64"
+    assert ptable.table_field(1).unit == "ns"
+    assert ptable.cell(0, 0).value == 2**64 - 1
+    assert ptable.cell(1, 0).value is None and not ptable.cell(1, 0).is_valid
+    assert ptable.cell_by_key(30, "id").value == 2**64 - 2
+    assert ptable.cell_by_key(10, "dt").value == Duration(-3)
+    assert ptable.cell(0, 2).value == "A" and ptable.cell(1, 2).value is None
+    assert ptable.cell(1, 3).is_valid and math.isnan(ptable.cell(1, 3).value)
+    assert not ptable.cell(2, 3).is_valid and ptable.cell(2, 3).value is None
+    assert ptable.row_slot(20) == 1
+    with pytest.raises(DataError):
+        ptable.row_slot(99)
+    with pytest.raises(DataError):
+        ptable.cell_by_key(10, "missing")
+
+    raw = np.arange(6, dtype=np.uint64).reshape(2, 3)
+    masked = np.ma.array(raw, mask=[[False, True, False], [False, False, True]])
+    matrix = lp.table(masked, columns=lp.cols[2, 0])
+    assert matrix.table_shape() == (2, 2)
+    assert matrix.table_field(0).name is None
+    assert [matrix.column_key(slot) for slot in range(2)] == [2, 0]
+    assert matrix.table_field(0).source.selected_shape == (2, 2)
+    assert matrix.table_field(0).source.selected_indices == (2, 0)
+    assert matrix.cell(0, 0).value == 2 and matrix.cell(0, 0).source_slot == 0
+    assert matrix.cell(1, 0).source_slot == 2
+    assert matrix.cell(1, 0).value is None and not matrix.cell(1, 0).is_valid
+    assert matrix.cell(0, 1).value == 0 and matrix.cell(0, 1).is_valid
+    assert matrix.cell(1, 1).value == 3 and matrix.cell(1, 1).is_valid
+    with pytest.raises(DataError):
+        matrix.column_header(0)
+
+
+def test_named_columns_preserve_pandas_temporal_category_and_retained_row_ids() -> None:
+    pd = pytest.importorskip("pandas")
+    np = pytest.importorskip("numpy")
+    from lichtung_plot.data import LocalTimestamp, Timestamp
+
+    frame = pd.DataFrame({
+        "id": pd.Series([10, 20], dtype="UInt64"),
+        "when": pd.Series([
+            datetime(2024, 1, 2, 3, 4, 5, 123456, tzinfo=timezone(timedelta(hours=2))),
+            None,
+        ]),
+        "naive": pd.Series([datetime(2024, 1, 2, 3, 4, 5, 123456), None]),
+        "elapsed": pd.Series([timedelta(microseconds=-5), None]),
+        "amount": pd.Series([Decimal("1.20"), None], dtype=object),
+        "label": pd.Series(["A", None], dtype="category"),
+        "mixed": pd.Series([float("nan"), None], dtype=object),
+    })
+    t = lp.table(
+        frame, columns=["when", "naive", "elapsed", "amount", "label", "mixed"],
+    ).source_rows("id")
+    assert t.get_source_rows() == (10, 20)
+    when, naive, elapsed, amount, label, mixed = (
+        t.table_field(slot) for slot in range(6)
+    )
+    assert "UTC+02:00" in when.dtype and when.unit == "us"
+    assert naive.dtype == "datetime64[us]" and naive.unit == "us"
+    assert elapsed.dtype == "timedelta64[us]" and elapsed.unit == "us"
+    assert when.source.selected_indices == (1, 2, 3, 4, 5, 6)
+    assert t.cell(0, 0).value.offset_seconds == 7200
+    assert isinstance(t.cell(0, 0).value, Timestamp)
+    local = t.cell(0, 1).value
+    assert isinstance(local, LocalTimestamp)
+    assert (local.hour, local.minute, local.second, local.nanos) == (
+        3, 4, 5, 123456000,
+    )
+    assert t.cell(0, 2).value == Duration(-5_000)
+    assert t.cell(0, 3).value.as_tuple() == Decimal("1.20").as_tuple()
+    assert t.cell(0, 4).value == "A"
+    assert t.cell(0, 5).is_valid and math.isnan(t.cell(0, 5).value)
+    assert not t.cell(1, 4).is_valid and t.cell(1, 4).value is None
+    assert not t.cell(1, 5).is_valid and t.cell(1, 5).value is None
+    assert t.cell_by_key(20, "amount").value is None
+
+    dates = np.array([["2024-01-02T03:04:05.123456", "NaT"]], dtype="datetime64[us]")
+    calendar = lp.table(dates)
+    assert calendar.table_field(0).dtype == "datetime64[us]"
+    assert calendar.table_field(0).unit == "us"
+    assert isinstance(calendar.cell(0, 0).value, LocalTimestamp)
+    assert not calendar.cell(0, 1).is_valid
+    with pytest.raises(TypeError):
+        lp.table(None)
 
 def test_table_canvas_capture_retains_callback_roots() -> None:
     reached: list[tuple[tuple[int, int] | None, str, str]] = []

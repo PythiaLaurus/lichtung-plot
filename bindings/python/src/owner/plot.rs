@@ -310,7 +310,7 @@ macro_rules! prepare_all {
             $(NativePlot::$kind($config) =>
                 $body.map(|prepared| PreparedPlot::new(prepared, NativePlot::$kind))),+,
             NativePlot::MappedMarginal(_) | NativePlot::MappedMatrix(_) => Err(PyTypeError::new_err("expected a column collection")),
-            NativePlot::Table(_) => Err(PyTypeError::new_err("table does not accept scientific column input")),
+            NativePlot::Table($config) => $body.map(|prepared| PreparedPlot::new(prepared, NativePlot::Table)),
         }
     };
 }
@@ -4991,6 +4991,21 @@ owner_api! {
     }
 
     #[staticmethod]
+    #[pyo3(signature = (data, columns=None))]
+    fn table_columns(
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        columns: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
+        let prepared = crate::input::table_columns(py, data, columns)?;
+        Ok(Self::from_prepared(
+            PreparedPlot::new(prepared, NativePlot::Table),
+            default_theme,
+        ))
+    }
+
+    #[staticmethod]
     #[pyo3(signature = (rows, columns))]
     fn table_empty(
         py: Python<'_>,
@@ -5217,6 +5232,103 @@ owner_api! {
                 config
                     .native
                     .row_header(row)
+                    .map_err(crate::native_error)?,
+            )),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
+    }
+
+    fn table_field(
+        slf: &Bound<'_, Self>,
+        slot: &Bound<'_, PyAny>,
+    ) -> PyResult<Option<crate::values::table::PyTableField>> {
+        let native = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let slot = crate::input::numeric_argument::<usize>(slot)?;
+        match native.as_ref() {
+            NativePlot::Table(config) => Ok(config
+                .native
+                .table_field(slot)
+                .map_err(crate::native_error)?
+                .map(crate::values::table::PyTableField::from_native)),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
+    }
+
+    fn column_key(slf: &Bound<'_, Self>, slot: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let native = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let slot = crate::input::numeric_argument::<usize>(slot)?;
+        let key = match native.as_ref() {
+            NativePlot::Table(config) => config
+                .native
+                .column_key(slot)
+                .map_err(crate::native_error)?,
+            _ => {
+                return Err(PyTypeError::new_err(
+                    "this exact plot family does not support table operations",
+                ))
+            }
+        };
+        crate::values::data::key_object(slf.py(), &key)
+    }
+
+    fn row_slot(slf: &Bound<'_, Self>, row_id: &Bound<'_, PyAny>) -> PyResult<usize> {
+        let native = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let row_id = crate::input::numeric_argument::<usize>(row_id)?;
+        match native.as_ref() {
+            NativePlot::Table(config) => config
+                .native
+                .row_slot(row_id)
+                .map_err(crate::native_error),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
+    }
+
+    fn get_source_rows(&self, py: Python<'_>) -> PyResult<Option<Py<PyTuple>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Table(config) => Ok(config
+                .native
+                .get_source_rows()
+                .map_err(crate::native_error)?
+                .map(|rows| PyTuple::new(py, rows.iter()).map(Bound::unbind))
+                .transpose()?),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
+    }
+
+    fn cell_by_key(
+        slf: &Bound<'_, Self>,
+        row_id: &Bound<'_, PyAny>,
+        column_key: &Bound<'_, PyAny>,
+    ) -> PyResult<crate::values::table::PyCell> {
+        let native = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let row_id = crate::input::numeric_argument::<usize>(row_id)?;
+        let column_key = crate::values::data::capture_key(column_key)?;
+        match native.as_ref() {
+            NativePlot::Table(config) => Ok(crate::values::table::PyCell::from_native(
+                config
+                    .native
+                    .cell_by_key(row_id, column_key)
                     .map_err(crate::native_error)?,
             )),
             _ => Err(PyTypeError::new_err(

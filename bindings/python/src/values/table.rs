@@ -2,11 +2,14 @@
 
 mod style;
 
-use lichtung_plot::elements::{CellHit, CellRole};
-use lichtung_plot::plots::{Cell, CellStyle, CellValue};
-use pyo3::exceptions::PyTypeError;
+use lichtung_plot::{
+    data::ExactInteger,
+    elements::{CellHit, CellRole},
+    plots::{Cell, CellStyle, CellValue, TableField, TimeOfDay},
+};
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyFloat, PyInt, PyString};
+use pyo3::types::{PyBool, PyFloat, PyInt, PyModule, PyString, PyTuple};
 
 use super::data::source::PyDataSourceInfo;
 use super::{data, is_omitted, omitted, PyInsets, PyText};
@@ -32,9 +35,143 @@ pub(crate) fn cell_value_from_python(value: &Bound<'_, PyAny>) -> PyResult<CellV
     if value.is_instance_of::<PyString>() {
         return Ok(CellValue::Text(value.extract::<String>()?));
     }
+    let decimal = PyModule::import(value.py(), "decimal")?.getattr("Decimal")?;
+    if value.get_type().is(&decimal) {
+        return decimal_value(value);
+    }
+    if let Some(temporal) = temporal_value(value)? {
+        return Ok(temporal);
+    }
     Err(PyTypeError::new_err(
-        "table cell values must be bool, int, float, str, None, or Cell",
+        "table cell values must be bool, int, float, str, Decimal, date, time, datetime, timedelta, native temporal/key value, None, or Cell",
     ))
+}
+
+fn decimal_value(value: &Bound<'_, PyAny>) -> PyResult<CellValue> {
+    let tuple = value.call_method0("as_tuple")?;
+    let exponent = tuple.getattr("exponent")?;
+    if !exponent.is_instance_of::<PyInt>() {
+        return Err(PyValueError::new_err(
+            "table Decimal must be finite, not NaN or Infinity",
+        ));
+    }
+    let exponent: i64 = exponent
+        .extract()
+        .map_err(|_| PyValueError::new_err("table Decimal exponent is outside supported range"))?;
+    let scale = exponent
+        .checked_neg()
+        .and_then(|value| i32::try_from(value).ok())
+        .ok_or_else(|| PyValueError::new_err("table Decimal scale is outside supported range"))?;
+    let sign: u8 = tuple.getattr("sign")?.extract()?;
+    let digits = tuple.getattr("digits")?.cast_into::<PyTuple>()?;
+    let mut magnitude = vec![0_u8];
+    for digit in digits.iter() {
+        let digit: u8 = digit.extract()?;
+        if digit > 9 {
+            return Err(PyValueError::new_err("invalid Decimal digit"));
+        }
+        let mut carry = u32::from(digit);
+        for byte in &mut magnitude {
+            let current = u32::from(*byte) * 10 + carry;
+            *byte = (current & 0xff) as u8;
+            carry = current >> 8;
+        }
+        while carry > 0 {
+            magnitude.push((carry & 0xff) as u8);
+            carry >>= 8;
+        }
+    }
+    magnitude.reverse();
+    let coefficient =
+        ExactInteger::from_parts(sign != 0, &magnitude).map_err(crate::native_error)?;
+    Ok(CellValue::Decimal { coefficient, scale })
+}
+
+fn temporal_value(value: &Bound<'_, PyAny>) -> PyResult<Option<CellValue>> {
+    use crate::values::data::{capture_key, PyDuration, PyLocalTimestamp, PyTimestamp};
+    use lichtung_plot::data::RawKey;
+    use lichtung_plot::plots::TimeOfDay;
+    if let Ok(ts) = value.extract::<PyRef<'_, PyTimestamp>>() {
+        return Ok(Some(CellValue::Instant(ts.native.clone())));
+    }
+    if let Ok(ts) = value.extract::<PyRef<'_, PyLocalTimestamp>>() {
+        return Ok(Some(CellValue::LocalTimestamp(ts.native)));
+    }
+    if let Ok(duration) = value.extract::<PyRef<'_, PyDuration>>() {
+        return Ok(Some(CellValue::Duration(duration.native)));
+    }
+    let py = value.py();
+    let datetime = PyModule::import(py, "datetime")?;
+    let time_type = datetime.getattr("time")?;
+    if value.get_type().is(&time_type) {
+        let tz = value.getattr("tzinfo")?;
+        if !tz.is_none() {
+            return Err(PyTypeError::new_err(
+                "table time of day cannot carry a timezone",
+            ));
+        }
+        let hour: u64 = value.getattr("hour")?.extract()?;
+        let minute: u64 = value.getattr("minute")?.extract()?;
+        let second: u64 = value.getattr("second")?.extract()?;
+        let microsecond: u64 = value.getattr("microsecond")?.extract()?;
+        let nanos = (hour * 3600 + minute * 60 + second) * 1_000_000_000 + microsecond * 1_000;
+        return Ok(Some(CellValue::Time(
+            TimeOfDay::from_nanos(nanos).map_err(crate::native_error)?,
+        )));
+    }
+    let datetime_type = datetime.getattr("datetime")?;
+    let date_type = datetime.getattr("date")?;
+    let timedelta_type = datetime.getattr("timedelta")?;
+    let pandas_timestamp = crate::input::instance(value, "pandas", "Timestamp")?;
+    let pandas_timedelta = crate::input::instance(value, "pandas", "Timedelta")?;
+    if value.get_type().is(&datetime_type)
+        || pandas_timestamp
+        || value.get_type().is(&timedelta_type)
+        || pandas_timedelta
+        || value.get_type().is(&date_type)
+    {
+        return match capture_key(value)? {
+            RawKey::Date(value) => Ok(Some(CellValue::Date(value))),
+            RawKey::Instant(value) => Ok(Some(CellValue::Instant(value))),
+            RawKey::LocalTimestamp(value) => Ok(Some(CellValue::LocalTimestamp(value))),
+            RawKey::Duration(value) => Ok(Some(CellValue::Duration(value))),
+            _ => Err(PyTypeError::new_err(
+                "unsupported Python temporal value for a table cell",
+            )),
+        };
+    }
+    Ok(None)
+}
+
+fn time_object(py: Python<'_>, value: TimeOfDay) -> PyResult<Py<PyAny>> {
+    let nanos = value.nanoseconds();
+    if !nanos.is_multiple_of(1_000) {
+        return Err(PyValueError::new_err(
+            "table time of day has sub-microsecond precision that datetime.time cannot retain",
+        ));
+    }
+    let seconds = nanos / 1_000_000_000;
+    let microsecond = (nanos % 1_000_000_000) / 1_000;
+    let hour = seconds / 3600;
+    let minute = seconds / 60 % 60;
+    let second = seconds % 60;
+    Ok(PyModule::import(py, "datetime")?
+        .getattr("time")?
+        .call1((hour, minute, second, microsecond))?
+        .unbind())
+}
+
+fn decimal_object(py: Python<'_>, coefficient: &ExactInteger, scale: i32) -> PyResult<Py<PyAny>> {
+    // Both constructors are exact even under a narrow decimal context.
+    let decimal = PyModule::import(py, "decimal")?.getattr("Decimal")?;
+    let integer = data::integer_object(py, coefficient)?;
+    let parts = decimal.call1((integer,))?.call_method0("as_tuple")?;
+    let tuple = (
+        parts.getattr("sign")?,
+        parts.getattr("digits")?,
+        -i64::from(scale),
+    );
+    Ok(decimal.call1((tuple,))?.unbind())
 }
 
 pub(crate) fn cell_value_object(py: Python<'_>, value: &CellValue) -> PyResult<Py<PyAny>> {
@@ -44,6 +181,21 @@ pub(crate) fn cell_value_object(py: Python<'_>, value: &CellValue) -> PyResult<P
         CellValue::Integer(value) => data::integer_object(py, value)?,
         CellValue::Float(value) => PyFloat::new(py, *value).into_any().unbind(),
         CellValue::Text(value) => PyString::new(py, value).into_any().unbind(),
+        CellValue::Category(value) => data::key_object(py, value)?,
+        CellValue::Date(value) => data::date_object(py, *value)?,
+        CellValue::Time(value) => time_object(py, *value)?,
+        CellValue::LocalTimestamp(value) => {
+            Py::new(py, data::PyLocalTimestamp { native: *value })?.into_any()
+        }
+        CellValue::Instant(value) => Py::new(
+            py,
+            data::PyTimestamp {
+                native: value.clone(),
+            },
+        )?
+        .into_any(),
+        CellValue::Duration(value) => Py::new(py, data::PyDuration { native: *value })?.into_any(),
+        CellValue::Decimal { coefficient, scale } => decimal_object(py, coefficient, *scale)?,
         _ => return Err(PyTypeError::new_err("unsupported native table cell value")),
     })
 }
@@ -74,6 +226,60 @@ pub(crate) fn style_from_python(value: &Bound<'_, PyAny>) -> PyResult<CellStyle>
 
 fn span_argument(value: &Bound<'_, PyAny>) -> PyResult<usize> {
     crate::input::numeric_argument::<usize>(value)
+}
+
+#[pyclass(
+    name = "TableField",
+    module = "lichtung_plot.plots",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PyTableField {
+    pub(crate) native: TableField,
+}
+
+impl PyTableField {
+    pub(crate) fn from_native(native: &TableField) -> Self {
+        Self {
+            native: native.clone(),
+        }
+    }
+}
+
+#[pymethods]
+impl PyTableField {
+    #[getter]
+    fn key(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        data::key_object(py, self.native.key())
+    }
+
+    #[getter]
+    fn name(&self) -> Option<&str> {
+        self.native.name()
+    }
+
+    #[getter]
+    fn dtype(&self) -> Option<&str> {
+        self.native.dtype()
+    }
+
+    #[getter]
+    fn unit(&self) -> Option<&str> {
+        self.native.unit()
+    }
+
+    #[getter]
+    fn source(&self) -> PyDataSourceInfo {
+        PyDataSourceInfo {
+            native: self.native.source().clone(),
+        }
+    }
+
+    #[getter]
+    fn source_field(&self) -> Option<usize> {
+        self.native.source_field()
+    }
 }
 
 #[pyclass(
@@ -137,6 +343,13 @@ impl PyCell {
         }
     }
 
+    #[staticmethod]
+    fn category(key: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: Cell::new(CellValue::Category(data::capture_key(key)?)),
+        })
+    }
+
     #[getter]
     fn value(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         cell_value_object(py, self.native.value())
@@ -183,6 +396,26 @@ impl PyCell {
         PyDataSourceInfo {
             native: self.native.source().clone(),
         }
+    }
+
+    #[getter]
+    fn row_slot(&self) -> Option<usize> {
+        self.native.row_slot()
+    }
+
+    #[getter]
+    fn source_slot(&self) -> Option<usize> {
+        self.native.source_slot()
+    }
+
+    #[getter]
+    fn source_field(&self) -> Option<PyTableField> {
+        self.native.source_field().map(PyTableField::from_native)
+    }
+
+    #[getter]
+    fn is_valid(&self) -> bool {
+        self.native.is_valid()
     }
 
     fn get_span(&self) -> (usize, usize) {
@@ -398,5 +631,6 @@ impl PyCellHit {
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyCell>()?;
     module.add_class::<PyCellStyle>()?;
+    module.add_class::<PyTableField>()?;
     module.add_class::<PyCellHit>()
 }
