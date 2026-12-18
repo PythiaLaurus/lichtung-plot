@@ -39,14 +39,6 @@ pub(crate) struct AxisRoots {
 }
 
 impl AxisRoots {
-    pub(crate) fn into_split_roots(self) -> (CallbackRoots, CallbackRoots) {
-        let extra = [self.generation, self.format, self.minor]
-            .into_iter()
-            .flatten()
-            .collect();
-        (extra, self.scale)
-    }
-
     pub(crate) fn groups(&self) -> [&CallbackRoots; 4] {
         [&self.scale, &self.generation, &self.format, &self.minor]
     }

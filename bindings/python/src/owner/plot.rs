@@ -1000,80 +1000,52 @@ impl PyPlotOwner {
     fn update_axis_in(
         slf: &Bound<'_, Self>,
         expected: &Arc<NativePlot>,
-        roots: values::numeric::AxisRoots,
-        scale_present: bool,
-        axis: core::coordinates::AxisRef,
-        target: core::elements::ViewTarget,
-        edit: impl FnOnce(NativePlot) -> PyResult<NativePlot>,
+        incoming: NativePlot,
+        axis: &core::coordinates::AxisRef,
+        target: &core::elements::ViewTarget,
+        changes: &super::axis::Changes<'_>,
     ) -> PyResult<()> {
-        let (extra, projection) = roots.into_split_roots();
-        let incoming = Arc::new(edit(expected.as_ref().clone())?);
-        if let core::elements::ViewTarget::Members(paths) = &target {
-            if (!extra.is_empty() || scale_present)
+        use core::elements::ViewTarget;
+        let py = slf.py();
+        let edits_policy = changes.iter().any(|(_, roots)| roots.is_some());
+        if let ViewTarget::Members(paths) = target {
+            if edits_policy
                 && paths
                     .first()
                     .is_some_and(|p| regions::is_mounted(&incoming, p))
             {
                 let mut staged = Self::copy(slf)?;
-                for path in paths.iter().collect::<std::collections::HashSet<_>>() {
-                    staged.roots.install_host_axis(
-                        slf.py(),
-                        path,
-                        &axis,
-                        &extra,
-                        scale_present.then_some(&projection),
-                    )?;
+                for path in paths.iter().collect::<HashSet<_>>() {
+                    let host = staged
+                        .roots
+                        .roots_at_mut_or_insert(path)?
+                        .host_axes
+                        .get_or_insert_with(Box::default);
+                    host.apply(py, axis, &ViewTarget::Each, changes)?;
                 }
-                staged.native = Some(incoming);
+                staged.native = Some(Arc::new(incoming));
                 return regions::commit(slf, expected, staged);
             }
         }
-        let mut incoming_extra = Some(extra);
-        let mut incoming_projection = Some(projection);
-        let mut retired = None;
-        let result = (|| {
+        let mut pins = if edits_policy {
+            let mut pins = slf.try_borrow()?.roots.root.local_axes.clone_refs(py)?;
+            pins.apply(py, axis, target, changes)?;
+            Some(pins)
+        } else {
+            None
+        };
+        let incoming = Arc::new(incoming);
+        let retired = {
             let mut owner = slf.try_borrow_mut()?;
-            let current = native_snapshot(owner.native.as_ref())?;
-            if !Arc::ptr_eq(&current, expected) {
-                return Err(PyRuntimeError::new_err(
-                    "plot changed during configuration preparation; the stale edit was not committed",
-                ));
+            owner.check_structure_version(expected)?;
+            if let Some(pins) = &mut pins {
+                std::mem::swap(&mut owner.roots.root.local_axes, pins);
             }
-            owner.roots.prepare_slot(
-                &CallbackSlot::AppendExtra,
-                incoming_extra.as_ref().expect("prepared extra roots"),
-            )?;
-            let prepared_projection = if scale_present {
-                Some(owner.roots.prepare_axis_scale_override()?)
-            } else {
-                None
-            };
-            let native = owner.native.replace(incoming);
-            let old_extra = owner.roots.replace(
-                CallbackSlot::AppendExtra,
-                incoming_extra
-                    .take()
-                    .expect("prepared extra roots are committed once"),
-            );
-            let old_projection = if let Some(retired) = prepared_projection {
-                owner.roots.replace_axis_scale_override(
-                    axis,
-                    target,
-                    incoming_projection
-                        .take()
-                        .expect("prepared projection roots are committed once"),
-                    retired,
-                )
-            } else {
-                Vec::new()
-            };
-            retired = Some((native, old_extra, old_projection));
-            Ok(())
-        })();
+            owner.native.replace(incoming)
+        };
         drop(retired);
-        drop(incoming_extra);
-        drop(incoming_projection);
-        result
+        drop(pins);
+        Ok(())
     }
 
     fn commit_component(
@@ -2643,9 +2615,6 @@ owner_api! {
             },
         )?
         .unwrap_or_else(core::elements::ViewTarget::each);
-        let scale_present = scale.is_some();
-        let update_axis = axis_ref.clone();
-        let update_target = view_target.clone();
         let (edit, roots) = values::object_model::extract_axis_options(
             window,
             scale,
@@ -2664,26 +2633,12 @@ owner_api! {
             result_unit,
             clear_result_unit,
         )?;
-        Self::update_axis_in(
-            slf,
-            &expected,
-            roots,
-            scale_present,
-            update_axis,
-            update_target,
-            |native| {
-            macro_rules! edit_axis {
-                ([$($kind:ident),+] $val:expr) => {
-                    match $val {
-                        $(NativePlot::$kind(mut config) => {
-                            config.native = config.native.axis_in(view_target, axis_ref, edit).map_err(crate::native_error)?;
-                            Ok(NativePlot::$kind(config))
-                        }),+
-                    }
-                };
-            }
-            all_families!(edit_axis, native)
-        })
+        let changes = roots.changes(
+            &edit, scale.is_some(), major.or(ticks), clear_format, clear_minor_format,
+        );
+        let incoming: PyResult<_> = all_families!(try_map_all, expected.as_ref().clone(),
+            plot => plot.axis_in(view_target.clone(), axis_ref.clone(), edit));
+        Self::update_axis_in(slf, &expected, incoming?, &axis_ref, &view_target, &changes)
     }
 
     fn set_point_shape(slf: &Bound<'_, Self>, shape: &Bound<'_, PyAny>) -> PyResult<()> {

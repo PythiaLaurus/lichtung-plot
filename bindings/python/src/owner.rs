@@ -6,7 +6,7 @@ use std::{
 };
 
 use lichtung_plot::{
-    coordinates::{AxisRef, AxisTickPolicy},
+    coordinates::AxisTickPolicy,
     data::RawKey,
     elements::{LayerSlot, ViewTarget},
     formatting::NumericTarget,
@@ -62,6 +62,7 @@ mod dispatch;
 #[macro_use]
 mod methods;
 mod annotations;
+mod axis;
 mod canvas;
 mod components;
 pub(crate) mod composition;
@@ -71,6 +72,7 @@ mod plot;
 mod policy;
 pub(crate) mod publication;
 
+use axis::AxisPins;
 pub(crate) use canvas::PyCanvasOwner;
 pub(crate) use faceted::PyFacetedOwner;
 pub(crate) use plot::PyPlotOwner;
@@ -206,12 +208,6 @@ impl CallbackSlot {
             }
         }
     }
-}
-
-struct AxisProjectionOverrideRoot {
-    axis: AxisRef,
-    target: ViewTarget,
-    roots: CallbackRoots,
 }
 
 pub(crate) struct PlacementRoots {
@@ -507,31 +503,9 @@ struct PlotRoots {
 }
 
 #[derive(Default)]
-struct PanelAxisRoots {
-    extra: CallbackRoots,
-    projection: HashMap<AxisRef, CallbackRoots>,
-}
-
-impl PanelAxisRoots {
-    fn clone_refs(&self, py: Python<'_>) -> PyResult<Self> {
-        let mut projection = HashMap::new();
-        projection
-            .try_reserve(self.projection.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for (axis, roots) in &self.projection {
-            projection.insert(axis.clone(), clone_roots(py, roots)?);
-        }
-        Ok(Self {
-            extra: clone_roots(py, &self.extra)?,
-            projection,
-        })
-    }
-}
-
-#[derive(Default)]
 struct PlotScopeRoots {
     // Physical controls installed by the host survive a new child drawing.
-    host_axes: Option<Box<PanelAxisRoots>>,
+    host_axes: Option<Box<AxisPins>>,
     slots: [CallbackRoots; 20],
     matrix: HashMap<RawKey, CallbackRoots>,
     dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
@@ -539,7 +513,7 @@ struct PlotScopeRoots {
     layer_extra: HashMap<usize, CallbackRoots>,
     extra: CallbackRoots,
     projection_extra: CallbackRoots,
-    axis_scale_overrides: Vec<AxisProjectionOverrideRoot>,
+    local_axes: AxisPins,
     components: Vec<ComponentRoots>,
     legend_content: crate::values::LegendContentRoots,
 }
@@ -1186,21 +1160,6 @@ impl PlotRoots {
         self.root.prepare_slot(slot, incoming)
     }
 
-    fn prepare_axis_scale_override(&mut self) -> PyResult<Vec<CallbackRoots>> {
-        self.root.prepare_axis_scale_override()
-    }
-
-    fn replace_axis_scale_override(
-        &mut self,
-        axis: AxisRef,
-        target: ViewTarget,
-        incoming: CallbackRoots,
-        retired: Vec<CallbackRoots>,
-    ) -> Vec<CallbackRoots> {
-        self.root
-            .replace_axis_scale_override(axis, target, incoming, retired)
-    }
-
     fn for_slot(&self, slot: &CallbackSlot) -> &[Py<crate::callbacks::CallbackHolder>] {
         self.root.for_slot(slot)
     }
@@ -1285,19 +1244,7 @@ impl PlotScopeRoots {
         }
         target.extra = clone_roots(py, &self.extra)?;
         target.projection_extra = clone_roots(py, &self.projection_extra)?;
-        target
-            .axis_scale_overrides
-            .try_reserve(self.axis_scale_overrides.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        for entry in &self.axis_scale_overrides {
-            target
-                .axis_scale_overrides
-                .push(AxisProjectionOverrideRoot {
-                    axis: entry.axis.clone(),
-                    target: entry.target.clone(),
-                    roots: clone_roots(py, &entry.roots)?,
-                });
-        }
+        target.local_axes = self.local_axes.clone_refs(py)?;
         target
             .components
             .try_reserve(self.components.len())
@@ -1317,7 +1264,7 @@ impl PlotScopeRoots {
             .chain(self.layer_point_color.values())
             .chain(self.layer_extra.values())
             .chain(std::iter::once(&self.extra))
-            .chain(self.host_axes.iter().map(|a| &a.extra))
+            .chain(self.axis_groups(false))
             .chain(self.extra_projection_groups())
             .chain(self.components.iter().flat_map(ComponentRoots::root_groups))
             .chain(self.legend_content.iter())
@@ -1362,10 +1309,16 @@ impl PlotScopeRoots {
             })
     }
 
+    fn axis_groups(&self, projection: bool) -> impl Iterator<Item = &CallbackRoots> {
+        self.local_axes.groups(projection).chain(
+            self.host_axes
+                .iter()
+                .flat_map(move |a| a.groups(projection)),
+        )
+    }
+
     fn extra_projection_groups(&self) -> impl Iterator<Item = &CallbackRoots> {
-        std::iter::once(&self.projection_extra)
-            .chain(self.host_axes.iter().flat_map(|a| a.projection.values()))
-            .chain(self.axis_scale_overrides.iter().map(|entry| &entry.roots))
+        std::iter::once(&self.projection_extra).chain(self.axis_groups(true))
     }
 
     fn projection_groups(&self) -> impl Iterator<Item = &CallbackRoots> {
@@ -1387,7 +1340,7 @@ impl PlotScopeRoots {
             .chain(self.layer_point_color.values())
             .chain(self.layer_extra.values())
             .chain(std::iter::once(&self.extra))
-            .chain(self.host_axes.iter().map(|a| &a.extra))
+            .chain(self.axis_groups(false))
             .chain(
                 self.components
                     .iter()
@@ -1402,7 +1355,7 @@ impl PlotScopeRoots {
             .chain(self.matrix.values())
             .chain(self.dynamic.values())
             .chain(std::iter::once(&self.extra))
-            .chain(self.host_axes.iter().map(|a| &a.extra))
+            .chain(self.axis_groups(false))
             .chain(
                 self.components
                     .iter()
@@ -1669,44 +1622,6 @@ impl PlotScopeRoots {
             _ => {}
         }
         Ok(())
-    }
-
-    fn prepare_axis_scale_override(&mut self) -> PyResult<Vec<CallbackRoots>> {
-        self.axis_scale_overrides
-            .try_reserve(1)
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        let mut retired = Vec::new();
-        retired
-            .try_reserve(self.axis_scale_overrides.len())
-            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        Ok(retired)
-    }
-
-    fn replace_axis_scale_override(
-        &mut self,
-        axis: AxisRef,
-        target: ViewTarget,
-        incoming: CallbackRoots,
-        mut retired: Vec<CallbackRoots>,
-    ) -> Vec<CallbackRoots> {
-        let global = target == ViewTarget::Each;
-        self.axis_scale_overrides.retain_mut(|entry| {
-            if entry.axis == axis && (global || entry.target == target) {
-                let roots = std::mem::take(&mut entry.roots);
-                if !roots.is_empty() {
-                    retired.push(roots);
-                }
-                false
-            } else {
-                true
-            }
-        });
-        self.axis_scale_overrides.push(AxisProjectionOverrideRoot {
-            axis,
-            target,
-            roots: incoming,
-        });
-        retired
     }
 
     fn for_slot(&self, slot: &CallbackSlot) -> &[Py<crate::callbacks::CallbackHolder>] {

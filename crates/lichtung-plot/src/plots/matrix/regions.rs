@@ -433,9 +433,11 @@ impl PlotDescription {
             return Ok(false);
         };
         let mut keys = BTreeSet::new();
+        let mut other = false;
         for path in paths {
             let [PanelStep::Matrix(x, y)] = path.steps() else {
-                return Ok(false);
+                other = true;
+                continue;
             };
             let (x, y) = grid.cell(x, y)?;
             keys.insert((y, x));
@@ -446,12 +448,14 @@ impl PlotDescription {
         if !keys.iter().any(|k| regions.cells.contains_key(k)) {
             return Ok(false);
         }
+        if other || keys.iter().any(|k| !regions.cells.contains_key(k)) {
+            return Err(Error::Data(
+                "select mounted Matrix children separately from native cells".into(),
+            ));
+        }
         let regions = self.payload_mut().matrix_regions.as_mut().expect("mapped");
         for key in keys {
-            let cell = regions.cells.get_mut(&key).ok_or_else(|| {
-                Error::Data("select mounted Matrix children separately from native cells".into())
-            })?;
-            edit(cell)?;
+            edit(regions.cells.get_mut(&key).expect("validated Matrix child"))?;
         }
         Ok(true)
     }

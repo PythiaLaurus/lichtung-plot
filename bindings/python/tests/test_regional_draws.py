@@ -37,6 +37,29 @@ def test_detached_right_keeps_parent_axis_callback_but_releases_factory():
     assert formatter() is None
 
 
+def test_right_axis_clear_keeps_detached_formatter_until_its_own_clear():
+    right = PanelPath.root().marginal(MarginalRegion.RIGHT)
+    chart = lp.marginal(x=[1., 3., 2.], y=[1., 4., 2.], right=lp.histogram)
+    calls = []
+
+    def tick(ctx):
+        calls.append(1)
+        return ctx.format_builtin()
+
+    pin = weakref.ref(tick)
+    chart.axis_in("x", target=right, format=lp.NumericFormat.value_function(tick))
+    child = chart.get_panel(right)
+    del tick
+    chart.axis_in("x", target=right, format=None)
+    chart.get_recipe()
+    child.render()
+    assert calls
+    child.axis_in("x", format=None)
+    gc.collect()
+    assert pin() is None
+    child.get_recipe()
+
+
 def test_qq_diagonal_keeps_observation_formatter_on_x_when_remounted_on_top():
     frame = pytest.importorskip("pandas").DataFrame({"a": [11., 13., 12.], "b": [2., 1., 4.]})
 

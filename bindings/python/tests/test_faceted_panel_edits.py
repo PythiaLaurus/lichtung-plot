@@ -260,6 +260,34 @@ def test_faceted_formatter_retires_only_after_the_last_panel_clears_it():
     page.get_recipe()
 
 
+def test_row_axis_retires_explicit_batch_but_keeps_broadcast_for_new_keys():
+    plot = lp.scatter(x=[1., 2., 3., 4.], y=[2., 3., 4., 5.]).facet_row(["A", "A", "B", "B"])
+    calls = []
+
+    def install(target, tag):
+        def tick(ctx):
+            calls.append(tag)
+            return ctx.format_builtin()
+
+        plot.axis_in("x", target=target, format=lp.NumericFormat.value_function(tick))
+        return weakref.ref(tick)
+
+    broadcast = install("all", "default")
+    batch = install([PanelPath.root().facet(k) for k in ("A", "B")], "batch")
+    plot.axis_in("x", facet="A", format=None).render()
+    assert set(calls) == {"batch"}
+    plot.axis_in("x", facet="B", format=None)
+    gc.collect()
+    assert batch() is None and broadcast() is not None
+    calls.clear()
+    plot.facet_row(["A", "B", "C", "C"]).render()
+    assert set(calls) == {"default"}
+    plot.axis_in("x", target="all", format=None)
+    gc.collect()
+    assert broadcast() is None
+    plot.get_recipe()
+
+
 def test_faceted_inset_broadcast_roots_reclaim_and_restore_template():
     from lichtung_plot.layout import BadgeLayout
 

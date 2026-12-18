@@ -17,6 +17,7 @@ mod configuration;
 mod facets;
 mod inset;
 mod layout;
+mod local_axis;
 mod marginal;
 mod matrix;
 pub(crate) mod mount;
@@ -1270,10 +1271,9 @@ impl<K: crate::kind::Marker> Plot<K> {
             return Ok(self);
         }
         validate_axis_in_entry(&self.description, &target, &axis, &edit)?;
-        self.description
-            .payload_mut()
-            .local_axis_overrides
-            .push((target, axis, edit));
+        let overrides = &mut self.description.payload_mut().local_axis_overrides;
+        overrides.push((target, axis, edit));
+        local_axis::retire_callbacks(overrides);
         Ok(self)
     }
 

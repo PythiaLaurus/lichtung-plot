@@ -216,13 +216,9 @@ impl<D> MountedPanel<D> {
         axis: crate::coordinates::AxisRef,
         edit: crate::coordinates::AxisOptions,
     ) -> Result<()> {
-        let local = ViewTarget::Each;
-        crate::builder::validate_axis_in_entry(&self.child, &local, &axis, &edit)?;
+        super::validate_axis_in_entry(&self.child, &ViewTarget::Each, &axis, &edit)?;
         self.child
-            .payload_mut()
-            .local_axis_overrides
-            .push((local, axis, edit));
-        self.axis_edits += 1;
+            .merge_parent_axis(&mut self.axis_edits, axis, edit);
         Ok(())
     }
 

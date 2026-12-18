@@ -22,6 +22,7 @@ use pyo3::{
 
 use super::{
     annotations,
+    axis::AxisCallback,
     components::{self, Owner as _},
     native_snapshot, CallbackSlot, NativePlot, PlotRoots, PlotScopeRoots, PyPlotOwner, RootCapture,
 };
@@ -44,17 +45,6 @@ use crate::{
 struct FacetedPanelRoots {
     roots: PlotRoots,
     inputs: input::InputRoots,
-}
-
-// Only callback-bearing fields participate in GC. A reset or a built-in
-// policy replaces the same slot with no roots.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum AxisCallback {
-    Scale,
-    Generation,
-    TimeGeneration,
-    Format,
-    MinorFormat,
 }
 
 type AxisRootKey = (PanelPath, AxisRef, AxisCallback);
@@ -1754,33 +1744,13 @@ impl PyFacetedOwner {
             result_unit,
             clear_result_unit,
         )?;
-        // Exact ticks and "auto" change only the exact-tick override.
-        // Minor tick geometry without a formatter inherits the previous one.
-        let policy = major.or(ticks);
-        let changes = [
-            (AxisCallback::Scale, scale.map(|_| &roots.scale)),
-            (
-                AxisCallback::Generation,
-                policy
-                    .filter(|p| p.is_instance_of::<values::numeric::PyTickGeneration>())
-                    .map(|_| &roots.generation),
-            ),
-            (
-                AxisCallback::TimeGeneration,
-                policy
-                    .filter(|p| p.is_instance_of::<values::numeric::PyTimeTicks>())
-                    .map(|_| &roots.generation),
-            ),
-            (
-                AxisCallback::Format,
-                (clear_format || edit.format.is_some()).then_some(&roots.format),
-            ),
-            (
-                AxisCallback::MinorFormat,
-                (clear_minor_format || edit.minor_ticks.get_format().is_some())
-                    .then_some(&roots.minor),
-            ),
-        ];
+        let changes = roots.changes(
+            &edit,
+            scale.is_some(),
+            major.or(ticks),
+            clear_format,
+            clear_minor_format,
+        );
         let candidate = expected
             .as_ref()
             .clone()

@@ -24,23 +24,7 @@ pub(super) struct Controls {
 
 impl Controls {
     pub(super) fn axis(&mut self, plot: &mut PlotDescription, axis: AxisRef, edit: AxisOptions) {
-        let overrides = &mut plot.payload_mut().local_axis_overrides;
-        // Only the trailing controls belong to this facet. Fold the patches
-        // from empty, never from the child's effective axis: a replacement
-        // supplies its own defaults, and exact ticks only mask a generator.
-        let start = overrides.len() - self.axes;
-        let mut merged = None;
-        for (_, _, prior) in overrides.extract_if(start.., |(_, key, _)| *key == axis) {
-            crate::builder::merge_axis_options(merged.get_or_insert_default(), &prior);
-        }
-        let options = if let Some(mut prior) = merged {
-            crate::builder::merge_axis_options(&mut prior, &edit);
-            prior
-        } else {
-            edit
-        };
-        overrides.push((ViewTarget::Each, axis, options));
-        self.axes = overrides.len() - start;
+        plot.merge_parent_axis(&mut self.axes, axis, edit);
     }
 
     pub(super) fn set_theme(&mut self, plot: &mut PlotDescription, theme: Option<Arc<Theme>>) {

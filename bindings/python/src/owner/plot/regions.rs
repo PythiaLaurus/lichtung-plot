@@ -3,7 +3,6 @@
 use std::sync::{Arc, OnceLock};
 
 use lichtung_plot::{
-    coordinates::AxisRef,
     data::PanelDrawKind,
     elements::ViewTarget,
     kind::{MappedMarginal, MarginalFamily},
@@ -61,26 +60,6 @@ impl PlotRoots {
             .map(|d| d.slot + 1)
             .max()
             .unwrap_or_default()
-    }
-
-    pub(super) fn install_host_axis(
-        &mut self,
-        py: Python<'_>,
-        path: &PanelPath,
-        axis: &AxisRef,
-        extra: &CallbackRoots,
-        projection: Option<&CallbackRoots>,
-    ) -> PyResult<()> {
-        let host = self
-            .roots_at_mut_or_insert(path)?
-            .host_axes
-            .get_or_insert_with(Box::default);
-        host.extra.extend(callbacks::clone_roots(py, extra)?);
-        if let Some(scale) = projection {
-            host.projection
-                .insert(axis.clone(), callbacks::clone_roots(py, scale)?);
-        }
-        Ok(())
     }
 
     // Reset changed subtrees in one pass, including native <-> mounted
@@ -153,13 +132,7 @@ impl PlotRoots {
             ] {
                 child.root.slots.swap(x.index(), y.index());
             }
-            for entry in &mut child.root.axis_scale_overrides {
-                entry.axis = match entry.axis {
-                    AxisRef::X => AxisRef::Y,
-                    AxisRef::Y => AxisRef::X,
-                    _ => continue,
-                };
-            }
+            child.root.local_axes.transpose();
         }
         if let Some(old) = self.roots_at_mut(&path)? {
             child.root.host_axes = old.host_axes.take();
@@ -222,11 +195,7 @@ impl PlotRoots {
         // On a detached snapshot the host's overrides become local to its
         // physical axes, so a later local replacement retires those pins.
         if let Some(axes) = roots.root.host_axes.take() {
-            roots.root.extra.extend(axes.extra);
-            for (axis, pins) in axes.projection {
-                let retired = roots.prepare_axis_scale_override()?;
-                roots.replace_axis_scale_override(axis, ViewTarget::Each, pins, retired);
-            }
+            roots.root.local_axes.detach(*axes);
         }
         Ok((roots, inputs))
     }
