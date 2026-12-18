@@ -825,11 +825,8 @@ impl<'a> Resolver<'a> {
             if self.inputs.panel.is_some() {
                 return Ok((**v).clone());
             }
-            let mut binding = (**v).clone().with_source(info)?;
-            if let Some((key, _)) = selection.field() {
-                binding = binding.with_field_key(key);
-            }
-            return Ok(binding);
+            let binding = (**v).clone().retain(info, 1, selection.field())?;
+            return self.project_rows(reference, binding);
         }
         // Textual sources use the two canonical names, never a category map.
         let names = Self::convert_vector(
@@ -840,7 +837,10 @@ impl<'a> Resolver<'a> {
             self.inputs.panel.is_some(),
             super::bindings::Column::category_values,
         )?;
-        crate::data::EstimateStatusBinding::from_status_names(&names)
+        self.project_rows(
+            reference,
+            crate::data::EstimateStatusBinding::from_status_names(&names)?,
+        )
     }
 
     pub(crate) fn text_values(

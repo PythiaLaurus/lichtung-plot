@@ -29,7 +29,7 @@ use super::{AxisOrder, Plot, PlotDescription};
 
 mod admission;
 mod extras;
-pub(crate) use extras::{capture_status, read_status, status_schema, StatusSupply};
+pub(crate) use extras::{capture_status, read_panel_status, status_schema, StatusSupply};
 mod marginal;
 mod matrix;
 mod matrix_numbers;

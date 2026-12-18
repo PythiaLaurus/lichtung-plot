@@ -890,9 +890,9 @@ impl Capture {
         values: &crate::data::EstimateStatusBinding,
         field: &str,
     ) -> Result<Value> {
-        self.reference(
-            values.get_source(),
-            vec![Snapshot::whole(SnapshotValues::Status(values.clone()))],
+        self.projected(
+            values.vector_source(),
+            Snapshot::whole(SnapshotValues::Status(values.clone())),
             "estimate_status",
             "estimate_status",
             field,

@@ -197,15 +197,6 @@ impl EstimateStatusBinding {
         self
     }
 
-    pub(crate) fn with_source(mut self, info: DataSourceInfo) -> Result<Self> {
-        match &mut self.source {
-            StatusSource::Direct { source, .. } => *source = VectorSource::new(info),
-            StatusSource::Boolean(v) => *v = v.clone().with_source(info)?,
-            StatusSource::Category { values, .. } => *values = values.clone().with_source(info)?,
-        }
-        Ok(self)
-    }
-
     pub(super) fn project(&self, indices: &[usize], rows: &Arc<PanelRows>) -> Result<Self> {
         let source = match &self.source {
             StatusSource::Direct { source, field } => {
@@ -235,5 +226,65 @@ impl EstimateStatusBinding {
             statuses: statuses.into(),
             source,
         })
+    }
+}
+
+impl super::CapturedValue for EstimateStatusBinding {
+    fn len(&self) -> usize {
+        self.statuses.len()
+    }
+
+    fn row_scoped(mut self) -> Self {
+        self.source = match self.source {
+            StatusSource::Direct { mut source, field } => {
+                source.mark_rows();
+                StatusSource::Direct { source, field }
+            }
+            StatusSource::Boolean(v) => StatusSource::Boolean(v.row_scoped()),
+            StatusSource::Category { values, mapping } => StatusSource::Category {
+                values: values.row_scoped(),
+                mapping,
+            },
+        };
+        self
+    }
+
+    fn retain(
+        mut self,
+        info: DataSourceInfo,
+        copies: usize,
+        field: Option<(RawKey, String)>,
+    ) -> Result<Self> {
+        self.source = match self.source {
+            StatusSource::Direct { field: old, .. } => StatusSource::Direct {
+                source: VectorSource::repeated(info, copies, self.statuses.len())?,
+                field: field.map(|(key, _)| Arc::new(key)).or(old),
+            },
+            StatusSource::Boolean(v) => StatusSource::Boolean(v.retain(info, copies, field)?),
+            StatusSource::Category { values, mapping } => StatusSource::Category {
+                values: values.retain(info, copies, field)?,
+                mapping,
+            },
+        };
+        Ok(self)
+    }
+
+    fn repeat_rows(mut self, copies: usize) -> Result<Self> {
+        if copies == 1 {
+            return Ok(self.row_scoped());
+        }
+        self.statuses = super::binding::repeat_source_values(&self.statuses, copies)?;
+        self.source = match self.source {
+            StatusSource::Direct { source, field } => StatusSource::Direct {
+                source: VectorSource::repeated(source.info().clone(), copies, self.statuses.len())?,
+                field,
+            },
+            StatusSource::Boolean(v) => StatusSource::Boolean(v.repeat_rows(copies)?),
+            StatusSource::Category { values, mapping } => StatusSource::Category {
+                values: values.repeat_rows(copies)?,
+                mapping,
+            },
+        };
+        Ok(self)
     }
 }

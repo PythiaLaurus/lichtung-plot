@@ -412,24 +412,23 @@ impl<'a, 'r> Group<'a, 'r> {
         self.binding.as_deref()
     }
 
-    /// A nested declaration shares its owner's binding fallback and row domain.
-    pub(crate) fn nested<T>(
-        &mut self,
-        key: &str,
-        read: impl FnOnce(&Item, &str, &str, Option<&str>, &mut Vec<BindingRequirement>) -> Result<T>,
-    ) -> Result<T> {
+    /// Nested fields share the parent's binding fallback and row or cell domain.
+    pub(crate) fn nested(&mut self, key: &str, allowed: &[&str]) -> Result<Group<'_, '_>> {
         let path = format!("{}.{key}", self.path);
         let item = self
             .fields
             .get(key)
             .ok_or_else(|| invalid(format!("{path} is required")))?;
-        read(
+        let mut group = Group::new(
             item,
-            &path,
+            allowed,
+            path,
             &self.domain,
             self.binding.as_deref(),
             self.requirements,
-        )
+        )?;
+        group.rectangle.clone_from(&self.rectangle);
+        Ok(group)
     }
 
     pub(crate) fn required(
@@ -506,7 +505,9 @@ impl<'a, 'r> Group<'a, 'r> {
             && !(panel
                 && matches!(
                     value_type,
-                    BindingValueType::Boolean | BindingValueType::TextValues
+                    BindingValueType::Boolean
+                        | BindingValueType::TextValues
+                        | BindingValueType::EstimateStatus
                 ))
             && !matches!(
                 value_type,
@@ -516,6 +517,11 @@ impl<'a, 'r> Group<'a, 'r> {
             return Err(invalid(format!(
                 "{role}: this value role does not broadcast source rows"
             )));
+        }
+        if value_type == BindingValueType::EstimateStatus
+            && reference.scope == Some(ValueScope::Cells)
+        {
+            return Err(invalid(format!("{role}: direct statuses require a vector")));
         }
         if !panel
             && reference.scope == Some(ValueScope::Cells)

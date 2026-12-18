@@ -1938,6 +1938,10 @@ the original `rows`, `cells`, `wide` and `records` scopes as applicable.
 A numeric `{generated="rows"}` or categorical `{generated="columns"}`
 comes from this rectangle without another binding. Repeat a row-scoped
 attachment across the selected columns before gathering panel members.
+For estimate availability the nested `values` reference carries `scope="rows"`.
+Repeat the actual direct, Boolean or categorical source, retaining the
+original source slot separately from the expanded observation slot. A single
+selected column still records row scope for subsequent changes of width.
 `source_rows` identifies expanded observations and cannot be broadcast.
 Subtotals gather each matching cell once in row-major order; column levels
 and edits use the generated raw keys, never their display labels.

@@ -7,7 +7,7 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
 
 use crate::{
     builder::recipe::{
-        capture_status, read_status, status_schema, Blueprint as PlotBlueprint, StatusSupply,
+        capture_status, read_panel_status, status_schema, Blueprint as PlotBlueprint, StatusSupply,
     },
     data::{
         original_role_accepts, AxisValues, DataRole, DataSelector, DurationUnit, GeneratedColumns,
@@ -853,7 +853,7 @@ impl Supply {
             return Ok(Self::Positions);
         }
         Ok(match kind {
-            Kind::EstimateStatus => Self::EstimateStatus(group.nested("values", read_status)?),
+            Kind::EstimateStatus => Self::EstimateStatus(read_panel_status(group)?),
             Kind::Numeric => Self::Numeric(Box::new(
                 group.required("values", BindingValueType::Numeric)?,
             )),

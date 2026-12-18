@@ -1422,34 +1422,25 @@ choice!(EstimateStatus {Estimated=>"estimated",NotEstimable=>"not_estimable"});
 
 pub(crate) type StatusSupply = Box<dyn Fn(&mut Resolver<'_>) -> Result<EstimateStatusBinding>>;
 
-pub(crate) fn read_status(
-    item: &Item,
-    path: &str,
-    domain: &str,
-    fallback: Option<&str>,
-    requirements: &mut Vec<BindingRequirement>,
-) -> Result<StatusSupply> {
-    let mut group = Group::new(
-        item,
-        &grammar::names(STATUS_FIELDS),
-        path,
-        domain,
-        fallback,
-        requirements,
-    )?;
+pub(crate) fn read_panel_status(parent: &mut Group<'_, '_>) -> Result<StatusSupply> {
+    read_status(parent.nested("values", &grammar::names(STATUS_FIELDS))?)
+}
+
+fn read_status(mut group: Group<'_, '_>) -> Result<StatusSupply> {
     let kind = field::<String>(group.fields, "kind", None)?;
+    if kind != "category" && group.fields.contains_key("mapping") {
+        return Err(invalid("only categorical statuses accept a mapping"));
+    }
     match kind.as_str() {
         "direct" => {
-            table(item, &["binding", "kind", "values"])?;
-            let values = group.required("values", BindingValueType::EstimateStatus)?;
+            let values = group.panel_field("values", BindingValueType::EstimateStatus)?;
             Ok(Box::new(move |r| {
                 r.direct_status(&values.reference)
                     .map_err(|e| values.context(e))
             }))
         }
         "boolean" => {
-            table(item, &["binding", "kind", "values"])?;
-            let values = group.required("values", BindingValueType::Boolean)?;
+            let values = group.panel_field("values", BindingValueType::Boolean)?;
             Ok(Box::new(move |r| {
                 EstimateStatusBinding::boolean(values.boolean(r)?)
             }))
@@ -1609,13 +1600,14 @@ pub(super) fn read(
     let status = fields
         .get("estimate_status")
         .map(|item| {
-            read_status(
+            read_status(Group::new(
                 item,
-                &format!("{path}.estimate_status"),
-                &format!("{path}.rows"),
+                &grammar::names(STATUS_FIELDS),
+                format!("{path}.estimate_status"),
+                format!("{path}.rows"),
                 main_binding,
                 requirements,
-            )
+            )?)
         })
         .transpose()?;
     let mut points = Vec::new();

@@ -665,7 +665,7 @@ impl PanelInputs {
                 Column::Category(v) => Column::Category(v.clone().with_source(source)?),
                 Column::TextValues(v) => Column::TextValues(v.clone().with_source(source)?),
                 Column::EstimateStatus(v) => {
-                    Column::EstimateStatus(source_arc((**v).clone().with_source(source)?)?)
+                    Column::EstimateStatus(source_arc((**v).clone().retain(source, 1, None)?)?)
                 }
                 Column::Boolean(v) => Column::Boolean(v.clone().with_source(source)?),
                 Column::Id(v) => Column::Id(v.clone().with_source(source)?),

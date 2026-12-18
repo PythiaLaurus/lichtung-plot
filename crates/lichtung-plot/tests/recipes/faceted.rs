@@ -960,3 +960,58 @@ fn joint_controls_follow_the_facet_but_properties_retire_with_the_occurrence() -
     assert_eq!(child.get_theme_in(&local)?, Some(&Theme::nature()));
     Ok(())
 }
+
+#[test]
+fn mapped_status_retains_original_rows_when_one_column_becomes_two() -> Result<()> {
+    use lichtung_plot::{
+        data::{
+            CapturedValue,
+            EstimateStatus::{Estimated, NotEstimable},
+            EstimateStatusBinding, PanelDraw, PanelInputs, PanelRole,
+        },
+        layout::{FacetMargin, FacetMarginMode},
+        plots::CoefficientInput,
+        CategoryValues,
+    };
+    let root = map_wide_scatter(
+        r#"indexed={binding="obs",y={numeric_only=true}}"#,
+        &Bindings::new().bind("obs", vec![N::new("a", [1.])])?,
+    )?;
+    let attached = PanelInputs::new()
+        .category("term", CategoryValues::new("term", ["A"])?)?
+        .numeric("beta", N::new("beta", [5.]))?
+        .estimate_status(
+            "state",
+            EstimateStatusBinding::new([Estimated]).repeat_rows(1)?,
+        )?;
+    let data = attached.constructor_data(root.mapped_inputs())?;
+    let recipe = Plot::coefficient(
+        data.category("term")?,
+        CoefficientInput::estimates(data.numeric("beta")?),
+    )
+    .with_estimate_status(data.estimate_status("state")?)
+    .get_recipe()?;
+    let draw = attached.attach_to(PanelDraw::recipe(&recipe).bind("data", PanelRole::Data)?)?;
+    let root = root.facet_margins_draw(["Variable"], FacetMarginMode::Nested, draw)?;
+    let statuses = [NotEstimable, Estimated];
+    let changed = Bindings::new()
+        .bind("obs", vec![N::new("a", [1., 2.]), N::new("b", [3., 4.])])?
+        .bind("term", CategoryValues::new("term", ["A", "B", "C", "D"])?)?
+        .bind(
+            "beta",
+            N::nullable("beta", [None, None, Some(2.), Some(3.)]),
+        )?
+        .bind("estimate_status", &statuses[..])?;
+    let rebuilt = faceted(root.get_recipe()?.build_with(&changed)?);
+    let total = rebuilt.get_panel(&PanelPath::root().facet(FacetMargin::total()))?;
+    let actual = total.get_estimate_status().unwrap();
+    assert_eq!(
+        actual.statuses(),
+        [NotEstimable, NotEstimable, Estimated, Estimated]
+    );
+    assert_eq!(
+        (actual.source_slot(3), actual.row_slot(3)),
+        (Some(1), Some(3))
+    );
+    Ok(())
+}
