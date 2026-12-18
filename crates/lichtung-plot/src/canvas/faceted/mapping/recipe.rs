@@ -13,7 +13,7 @@ use crate::{
     layout::FacetMarginMode,
     recipe::{
         capture::{check_portable_key, portable_key, with_value_name, Capture},
-        codec::{array_items, field, invalid, Codec},
+        codec::{array_items, field, invalid, Codec, Encode},
         collection::CategoryRequest,
         declaration::{Group, Inputs},
         panel_codec::{DrawBlueprint, InputsBlueprint, PanelDomain},

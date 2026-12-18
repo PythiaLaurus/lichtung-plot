@@ -17,7 +17,7 @@ use crate::{
 use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
-    codec::{choice, invalid, Codec},
+    codec::{choice, invalid, Codec, Encode},
     source, Bindings, Recipe,
 };
 

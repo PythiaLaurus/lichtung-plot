@@ -16,7 +16,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     bindings::{BindingObject, Bindings, Selection},
-    codec::{field, invalid, Codec},
+    codec::{field, invalid, Codec, Encode},
     collection::Rectangle,
     declaration::RowSelection,
     keys::{selector_pending, selector_record, selector_shape, SELECTOR_FIELDS},
@@ -254,7 +254,7 @@ impl Registry {
         for (name, source) in &self.entries {
             let value = source
                 .as_ref()
-                .map_or_else(|| InlineTable::new().into(), Codec::encode);
+                .map_or_else(|| InlineTable::new().into(), Encode::encode);
             let Value::InlineTable(value) = value else {
                 unreachable!("binding declaration")
             };

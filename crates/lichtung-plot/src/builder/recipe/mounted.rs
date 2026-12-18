@@ -3,6 +3,7 @@ use super::{
     array_items, field, grammar, invalid, overrides, Blueprint, Capture, Codec, InlineTable,
     Inputs, Item, Resolver, Result, Schema, Theme, Value,
 };
+use crate::recipe::codec::{Encode, TryEncode};
 use crate::{
     builder::mount::MountedPanel,
     data::source::collect_source,
@@ -177,7 +178,9 @@ pub(crate) fn capture_controls(
                 .payload
                 .theme
                 .as_deref()
-                .map_or_else(|| false.into(), Codec::encode),
+                .map(|theme| theme.try_encode(None))
+                .transpose()?
+                .unwrap_or_else(|| false.into()),
         );
     }
     if axis_count != 0 {
@@ -188,7 +191,7 @@ pub(crate) fn capture_controls(
             .ok_or_else(|| invalid(format!("{path}: missing mounted axes")))?;
         fields.insert(
             "local_axis_overrides",
-            overrides::encode_local_axis_overrides(&axes[start..])
+            overrides::encode_local_axis_overrides(&axes[start..], None)
                 .map_err(|e| e.with_prefix(path))?,
         );
     }

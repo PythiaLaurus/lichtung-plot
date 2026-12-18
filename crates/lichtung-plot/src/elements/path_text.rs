@@ -80,7 +80,8 @@ impl Default for PathTextCarrier {
 
 pub(crate) fn conflicting_layout(layout: &crate::text::TextLayout) -> bool {
     let r = layout.instructions();
-    r.anchor.is_some()
+    layout.get_frame().is_some()
+        || r.anchor.is_some()
         || r.offset.is_some()
         || r.orientation.is_some()
         || r.rotation_mode.is_some()

@@ -25,7 +25,7 @@ use crate::{
     operation::{self, OperationOptions},
     recipe::{
         capture::Capture,
-        codec::{array_items, field, invalid, Codec},
+        codec::{array_items, field, invalid, Codec, Encode, TryEncode},
         declaration::Inputs,
         resolve::Resolver,
         schema::{self as grammar, Schema},
@@ -41,13 +41,7 @@ const WRAP: &[grammar::Field] = &[grammar::custom("wrap", true, |ctx| {
     )
 })];
 
-impl Codec for FacetLayout {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([
-            grammar::choices(&["row", "column", "grid"]),
-            grammar::record(ctx, WRAP),
-        ])
-    }
+impl Encode for FacetLayout {
     fn encode(&self) -> Value {
         match self {
             Self::Row => "row".into(),
@@ -60,6 +54,16 @@ impl Codec for FacetLayout {
             }
         }
     }
+}
+
+impl Codec for FacetLayout {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::choices(&["row", "column", "grid"]),
+            grammar::record(ctx, WRAP),
+        ])
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         match item.as_str() {
             Some("row") => Ok(Self::Row),
@@ -521,7 +525,7 @@ impl Faceted {
             let mut panel = InlineTable::new();
             panel.insert("facet", key.portable_value()?);
             if let Some(theme) = &edit.theme {
-                panel.insert("theme", theme.encode());
+                panel.insert("theme", theme.try_encode(None)?);
             }
             if !edit.notes.is_empty() {
                 let notes = collect_source(
@@ -529,7 +533,10 @@ impl Faceted {
                         .iter()
                         .map(crate::orchestrator::elements_draw::empty_notes::Note::declaration),
                 )?;
-                panel.insert("annotations", notes.encode());
+                panel.insert(
+                    "annotations",
+                    crate::recipe::codec::try_array(&notes, None)?,
+                );
             }
             panels.push(Value::from(panel));
         }
@@ -570,10 +577,10 @@ impl Faceted {
         }
         fields.insert("size", self.canvas.root_size.encode());
         if let Some(theme) = self.get_theme() {
-            fields.insert("theme", theme.encode());
+            fields.insert("theme", theme.try_encode(None)?);
         }
         if let Some(theme) = self.get_default_theme() {
-            fields.insert("default_theme", theme.encode());
+            fields.insert("default_theme", theme.try_encode(None)?);
         }
         if let Some(mapping) = &self.mapping {
             fields.insert("map", mapping.capture(self, context)?);

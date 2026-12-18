@@ -6,7 +6,7 @@ use crate::{
     coordinates::{AxisRef, DataCoordinate, DataPosition},
     data::RawKey,
     elements::LayerSlot,
-    recipe::codec::{array, array_items, choice, field, invalid, table, Codec},
+    recipe::codec::{array, array_items, choice, field, invalid, table, Codec, Encode},
     text::TextPosition,
     Result,
 };
@@ -22,6 +22,26 @@ use super::{
     report::{LayoutRole, Rect, RectRef, RefKind},
     FacetCell, FacetKey, FacetMargin, Insets, MarginalRegion, PanelPath, PanelStep,
 };
+
+impl Encode for AxisRef {
+    fn encode(&self) -> Value {
+        match self {
+            Self::X => Value::from("x"),
+            Self::Y => Value::from("y"),
+            Self::Secondary { side, index } => {
+                let mut tbl = InlineTable::new();
+                tbl.insert("side", Value::from(side.as_str()));
+                tbl.insert("index", Value::from(i64::try_from(*index).unwrap_or(0)));
+                Value::from(tbl)
+            }
+            Self::Floating(name) => {
+                let mut tbl = InlineTable::new();
+                tbl.insert("floating", Value::from(name.as_str()));
+                Value::from(tbl)
+            }
+        }
+    }
+}
 
 impl Codec for AxisRef {
     fn schema(_: &mut Schema) -> serde_json::Value {
@@ -46,23 +66,7 @@ impl Codec for AxisRef {
             }),
         ])
     }
-    fn encode(&self) -> Value {
-        match self {
-            Self::X => Value::from("x"),
-            Self::Y => Value::from("y"),
-            Self::Secondary { side, index } => {
-                let mut tbl = InlineTable::new();
-                tbl.insert("side", Value::from(side.as_str()));
-                tbl.insert("index", Value::from(i64::try_from(*index).unwrap_or(0)));
-                Value::from(tbl)
-            }
-            Self::Floating(name) => {
-                let mut tbl = InlineTable::new();
-                tbl.insert("floating", Value::from(name.as_str()));
-                Value::from(tbl)
-            }
-        }
-    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         if let Some(s) = item.as_str() {
             return match s {
@@ -140,16 +144,18 @@ fn portable_key(item: &Item) -> Result<RawKey> {
     Ok(key)
 }
 
-impl Codec for LayerSlot {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([grammar::literal("primary"), ctx.reference::<usize>()])
-    }
-
+impl Encode for LayerSlot {
     fn encode(&self) -> Value {
         match self {
             Self::Primary => "primary".into(),
             Self::Added(index) => index.encode(),
         }
+    }
+}
+
+impl Codec for LayerSlot {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([grammar::literal("primary"), ctx.reference::<usize>()])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -202,6 +208,12 @@ pub(crate) fn facet_order_schema(ctx: &mut Schema) -> serde_json::Value {
     )
 }
 
+impl Encode for FacetKey {
+    fn encode(&self) -> Value {
+        encode_side(self)
+    }
+}
+
 impl Codec for FacetKey {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::any_of([
@@ -211,9 +223,7 @@ impl Codec for FacetKey {
             grammar::record(ctx, FACET_NESTED),
         ])
     }
-    fn encode(&self) -> Value {
-        encode_side(self)
-    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         facet_side(item)
     }
@@ -279,15 +289,7 @@ impl FacetCell {
     }
 }
 
-impl Codec for FacetCell {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([
-            facet_raw_schema(ctx),
-            grammar::record(ctx, FACET_SINGLE),
-            grammar::record(ctx, FACET_GRID),
-        ])
-    }
-
+impl Encode for FacetCell {
     fn encode(&self) -> Value {
         if let Some((row, column)) = self.grid_levels() {
             let mut fields = InlineTable::new();
@@ -301,6 +303,16 @@ impl Codec for FacetCell {
         } else {
             level
         }
+    }
+}
+
+impl Codec for FacetCell {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            facet_raw_schema(ctx),
+            grammar::record(ctx, FACET_SINGLE),
+            grammar::record(ctx, FACET_GRID),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -345,29 +357,7 @@ const PATH_SEGMENTS: &[grammar::Field] = &[
     grammar::optional::<usize>("inset"),
 ];
 
-impl Codec for PanelPath {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        let segments = grammar::with(
-            grammar::record(ctx, PATH_SEGMENTS),
-            grammar::exclusive(&[
-                "panel",
-                "free_panel",
-                "facet",
-                "matrix",
-                "marginal",
-                "inset",
-            ]),
-        );
-        grammar::any_of([
-            ctx.reference::<String>(),
-            grammar::pair(grammar::with(
-                ctx.reference::<usize>(),
-                grammar::primitive("integer"),
-            )),
-            grammar::array(segments),
-        ])
-    }
-
+impl Encode for PanelPath {
     fn encode(&self) -> Value {
         if let [PanelStep::Named(name)] = self.steps() {
             return name.encode();
@@ -398,6 +388,30 @@ impl Codec for PanelPath {
             })
             .collect();
         values.into()
+    }
+}
+
+impl Codec for PanelPath {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let segments = grammar::with(
+            grammar::record(ctx, PATH_SEGMENTS),
+            grammar::exclusive(&[
+                "panel",
+                "free_panel",
+                "facet",
+                "matrix",
+                "marginal",
+                "inset",
+            ]),
+        );
+        grammar::any_of([
+            ctx.reference::<String>(),
+            grammar::pair(grammar::with(
+                ctx.reference::<usize>(),
+                grammar::primitive("integer"),
+            )),
+            grammar::array(segments),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -462,11 +476,7 @@ const RECT_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<f64>("height"),
 ];
 
-impl Codec for Rect {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, RECT_FIELDS)
-    }
-
+impl Encode for Rect {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         for (name, value) in [
@@ -478,6 +488,12 @@ impl Codec for Rect {
             fields.insert(name, value.encode());
         }
         fields.into()
+    }
+}
+
+impl Codec for Rect {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, RECT_FIELDS)
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -521,16 +537,7 @@ const RECT_DECORATION: &[grammar::Field] = &[
     grammar::optional::<usize>("index"),
 ];
 
-impl Codec for RectRef {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([
-            slot_reference_schema(ctx),
-            grammar::record(ctx, RECT_VIEWPORT),
-            grammar::record(ctx, RECT_PANEL),
-            grammar::record(ctx, RECT_DECORATION),
-        ])
-    }
-
+impl Encode for RectRef {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         let role = match &self.0 {
@@ -560,6 +567,17 @@ impl Codec for RectRef {
         };
         fields.insert("role", role.encode());
         fields.into()
+    }
+}
+
+impl Codec for RectRef {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            slot_reference_schema(ctx),
+            grammar::record(ctx, RECT_VIEWPORT),
+            grammar::record(ctx, RECT_PANEL),
+            grammar::record(ctx, RECT_DECORATION),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -598,6 +616,23 @@ const ANCHOR_LOCAL: &[grammar::Field] = &[grammar::custom("local", true, |ctx| {
     grammar::pair(ctx.reference::<f64>())
 })];
 
+impl Encode for Anchor {
+    fn encode(&self) -> Value {
+        Value::from(match self {
+            Self::TopLeft => "top_left",
+            Self::Top => "top",
+            Self::TopRight => "top_right",
+            Self::Left => "left",
+            Self::Center => "center",
+            Self::Right => "right",
+            Self::BottomLeft => "bottom_left",
+            Self::Bottom => "bottom",
+            Self::BottomRight => "bottom_right",
+            Self::Local(x, y) => return record_value("local", array(&[*x, *y])),
+        })
+    }
+}
+
 impl Codec for Anchor {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::any_of([
@@ -614,21 +649,6 @@ impl Codec for Anchor {
             ]),
             grammar::record(ctx, ANCHOR_LOCAL),
         ])
-    }
-
-    fn encode(&self) -> Value {
-        Value::from(match self {
-            Self::TopLeft => "top_left",
-            Self::Top => "top",
-            Self::TopRight => "top_right",
-            Self::Left => "left",
-            Self::Center => "center",
-            Self::Right => "right",
-            Self::BottomLeft => "bottom_left",
-            Self::Bottom => "bottom",
-            Self::BottomRight => "bottom_right",
-            Self::Local(x, y) => return record_value("local", array(&[*x, *y])),
-        })
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -649,14 +669,7 @@ const RECT_AXIS_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<f64>("fraction"),
 ];
 
-impl Codec for RectAxisPosition {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([
-            grammar::record(ctx, RECT_AXIS_FIELDS),
-            ctx.reference::<f64>(),
-        ])
-    }
-
+impl Encode for RectAxisPosition {
     fn encode(&self) -> Value {
         match &self.source {
             AxisPosition::Fixed(value) => value.encode(),
@@ -672,6 +685,15 @@ impl Codec for RectAxisPosition {
                 fields.into()
             }
         }
+    }
+}
+
+impl Codec for RectAxisPosition {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            grammar::record(ctx, RECT_AXIS_FIELDS),
+            ctx.reference::<f64>(),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -721,17 +743,7 @@ const POINT_PROJECT: &[grammar::Field] = &[
     grammar::custom("offset", false, |ctx| grammar::pair(ctx.reference::<f64>())),
 ];
 
-impl Codec for PlacePoint {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([
-            grammar::pair(ctx.reference::<f64>()),
-            grammar::record(ctx, POINT_XY),
-            grammar::record(ctx, POINT_ON),
-            grammar::record(ctx, POINT_AXES),
-            grammar::record(ctx, POINT_PROJECT),
-        ])
-    }
-
+impl Encode for PlacePoint {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         match &self.target {
@@ -780,6 +792,18 @@ impl Codec for PlacePoint {
             fields.insert("offset", array(&[self.offset.0, self.offset.1]));
         }
         fields.into()
+    }
+}
+
+impl Codec for PlacePoint {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::pair(ctx.reference::<f64>()),
+            grammar::record(ctx, POINT_XY),
+            grammar::record(ctx, POINT_ON),
+            grammar::record(ctx, POINT_AXES),
+            grammar::record(ctx, POINT_PROJECT),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -861,11 +885,7 @@ pub(crate) fn slot_box_schema(ctx: &mut Schema) -> serde_json::Value {
     grammar::one_of([slot, inset])
 }
 
-impl Codec for BoxTarget {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([box_shape(ctx), grammar::record(ctx, INSET_BOX)])
-    }
-
+impl Encode for BoxTarget {
     fn encode(&self) -> Value {
         let value = match &self.target {
             RectTarget::Absolute(rect) => rect.encode(),
@@ -884,6 +904,12 @@ impl Codec for BoxTarget {
         fields.insert("box", value);
         fields.insert("inset", self.inset.encode());
         fields.into()
+    }
+}
+
+impl Codec for BoxTarget {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([box_shape(ctx), grammar::record(ctx, INSET_BOX)])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -932,11 +958,7 @@ const BATCH_REF_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<LayerSlot>>("layer"),
 ];
 
-impl Codec for PaintBatchRef {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, BATCH_REF_FIELDS)
-    }
-
+impl Encode for PaintBatchRef {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("owner", self.owner().encode());
@@ -945,6 +967,12 @@ impl Codec for PaintBatchRef {
             fields.insert("layer", layer.encode());
         }
         fields.into()
+    }
+}
+
+impl Codec for PaintBatchRef {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, BATCH_REF_FIELDS)
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -963,11 +991,7 @@ const BOUNDARY_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<PaintBatchRef>>("ahead"),
 ];
 
-impl Codec for BoundaryRef {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, BOUNDARY_FIELDS)
-    }
-
+impl Encode for BoundaryRef {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("owner", self.owner().encode());
@@ -978,6 +1002,12 @@ impl Codec for BoundaryRef {
             fields.insert("ahead", value.encode());
         }
         fields.into()
+    }
+}
+
+impl Codec for BoundaryRef {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, BOUNDARY_FIELDS)
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {

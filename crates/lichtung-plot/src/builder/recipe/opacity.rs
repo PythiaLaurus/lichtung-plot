@@ -7,7 +7,7 @@ use crate::{
     data::{ColumnKeyLookup, KeyColumns, KeyValues, RawKey, RawKeyValues},
     recipe::{
         capture::Capture,
-        codec::{array_items, field, invalid, table, Codec},
+        codec::{array_items, field, invalid, table, Codec, Encode},
         declaration::{BindingRequirement, BindingValueType, Group},
         resolve::Resolver,
     },
@@ -67,17 +67,7 @@ const ALPHA_CATEGORY: &[grammar::Field] = &[
     }),
 ];
 
-impl Codec for AlphaMapping {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([
-            grammar::literal("direct"),
-            grammar::record(ctx, ALPHA_LINEAR),
-            grammar::record(ctx, ALPHA_THRESHOLD),
-            grammar::record(ctx, ALPHA_CONTINUOUS),
-            grammar::record(ctx, ALPHA_CATEGORY),
-        ])
-    }
-
+impl Encode for AlphaMapping {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         let kind = match self {
@@ -127,6 +117,19 @@ impl Codec for AlphaMapping {
         fields.insert("kind", kind.into());
         fields.into()
     }
+}
+
+impl Codec for AlphaMapping {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::literal("direct"),
+            grammar::record(ctx, ALPHA_LINEAR),
+            grammar::record(ctx, ALPHA_THRESHOLD),
+            grammar::record(ctx, ALPHA_CONTINUOUS),
+            grammar::record(ctx, ALPHA_CATEGORY),
+        ])
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         if item.as_str() == Some("direct") {
             return Ok(Self::Undeclared);
@@ -264,13 +267,7 @@ const COLUMN_KEY_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<RawKey>("key"),
 ];
 
-impl Codec for ColumnKeyLookup {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([
-            grammar::literal("position"),
-            grammar::array(grammar::record(ctx, COLUMN_KEY_FIELDS)),
-        ])
-    }
+impl Encode for ColumnKeyLookup {
     fn encode(&self) -> Value {
         match self {
             Self::Selected => "position".into(),
@@ -288,6 +285,16 @@ impl Codec for ColumnKeyLookup {
             }
         }
     }
+}
+
+impl Codec for ColumnKeyLookup {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::literal("position"),
+            grammar::array(grammar::record(ctx, COLUMN_KEY_FIELDS)),
+        ])
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         if item.as_str() == Some("position") {
             return Ok(Self::Selected);

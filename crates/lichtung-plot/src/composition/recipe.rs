@@ -8,7 +8,7 @@ use crate::{
     builder::recipe::{overrides::connector, Blueprint},
     recipe::{
         capture::Capture,
-        codec::{choice, field, invalid, table, Codec},
+        codec::{choice, field, invalid, table, Codec, Encode, TryEncode},
         declaration::{BindingRequirement, BindingValueType, Inputs, SourceLink},
         resolve::Resolver,
     },
@@ -228,17 +228,19 @@ const POSITION_COMPONENT_FIELDS: &[grammar::Field] = &[
     grammar::optional::<f64>("offset"),
 ];
 
-impl Codec for crate::layout::PositionComponent {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, POSITION_COMPONENT_FIELDS)
-    }
-
+impl Encode for crate::layout::PositionComponent {
     fn encode(&self) -> Value {
         let (fraction, offset) = self.components();
         let mut fields = InlineTable::new();
         fields.insert("fraction", fraction.encode());
         fields.insert("offset", offset.encode());
         fields.into()
+    }
+}
+
+impl Codec for crate::layout::PositionComponent {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, POSITION_COMPONENT_FIELDS)
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -255,6 +257,15 @@ const OBJECT_POSITION_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<crate::layout::PositionComponent>("y"),
 ];
 
+impl Encode for ObjectPosition {
+    fn encode(&self) -> Value {
+        let mut fields = InlineTable::new();
+        fields.insert("x", self.x.encode());
+        fields.insert("y", self.y.encode());
+        fields.into()
+    }
+}
+
 impl Codec for ObjectPosition {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         // The same native position reader also accepts percentages, CSS
@@ -266,13 +277,6 @@ impl Codec for ObjectPosition {
             serde_json::json!({"type":"string","pattern":pattern}),
             grammar::record(ctx, OBJECT_POSITION_FIELDS),
         ])
-    }
-
-    fn encode(&self) -> Value {
-        let mut fields = InlineTable::new();
-        fields.insert("x", self.x.encode());
-        fields.insert("y", self.y.encode());
-        fields.into()
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -540,7 +544,7 @@ pub(crate) fn capture_content(
             text.validate_recipe_text()?;
             fields.insert(
                 "text",
-                crate::recipe::boxes::capture(context, |_| Ok(text.encode()))?,
+                crate::recipe::boxes::capture(context, |_, writer| text.try_encode(writer))?,
             );
         }
         Source::Guide(_) => {
@@ -1010,7 +1014,7 @@ impl Placement {
             self.validate().map_err(|e| e.with_prefix(path))?;
             fields.insert(
                 "connector",
-                connector::capture(link)
+                connector::capture(link, context)
                     .map_err(|e| e.with_prefix(&format!("{path}.connector")))?,
             );
         } else {

@@ -9,7 +9,7 @@ use crate::{
     composition::style::{FixedAppearance, PlacementStyle},
     operation::{self, OperationOptions},
     recipe::{
-        codec::{array_items, field, invalid, table, Codec},
+        codec::{array_items, field, invalid, table, Codec, Encode, TryEncode},
         style::{is_style, prose, style_theme, ProseStyle},
         StyleSource,
     },
@@ -112,7 +112,7 @@ impl TextPanelStyle {
         if let Some(title) = &panel.title {
             // An unstyled title still requests a real role and resets its local appearance.
             let style = ProseStyle::capture(title).map_err(|e| e.with_prefix("title"))?;
-            fields.insert("title", style.encode());
+            fields.insert("title", style.try_encode(None)?);
         }
         ProseStyle::insert(&mut fields, "body", &panel.body)?;
         Ok(fields.into())
@@ -370,16 +370,20 @@ fn read_guides(fields: &dyn TableLike) -> Result<[Option<TextLayout>; 3]> {
     Ok(guides)
 }
 
-fn capture_guides(fields: &mut InlineTable, layouts: &[Option<TextLayout>; 3]) {
+fn capture_guides(fields: &mut InlineTable, layouts: &[Option<TextLayout>; 3]) -> Result<()> {
     let mut guides = InlineTable::new();
     for (name, layout) in GUIDE_ROLES.into_iter().zip(layouts) {
         if let Some(layout) = layout {
-            guides.insert(name, prose::visual_layout(layout).encode());
+            guides.insert(
+                name,
+                prose::visual_layout(layout).encode_field(None, "guide_text_layouts")?,
+            );
         }
     }
     if !guides.is_empty() {
         fields.insert("guide_text_layouts", guides.into());
     }
+    Ok(())
 }
 
 const FIELDS: &[grammar::Field] = &[
@@ -601,7 +605,7 @@ impl Canvas {
             self.get_theme()
         };
         if let Some(theme) = theme {
-            fields.insert("theme", theme.encode());
+            fields.insert("theme", theme.encode_field(None, "canvas style theme")?);
         }
         self.capture_style_config(&mut fields)?;
         let mut panels = toml_edit::Array::new();
@@ -707,7 +711,7 @@ impl Canvas {
         if let Some(alignment) = self.panel_subtitle_alignment {
             fields.insert("panel_subtitle_alignment", alignment.encode());
         }
-        capture_guides(fields, &self.guide_text_layouts);
+        capture_guides(fields, &self.guide_text_layouts)?;
         for (name, headers) in [
             ("row_headers", &self.row_headers),
             ("column_headers", &self.column_headers),
@@ -759,9 +763,12 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
     let mut style = InlineTable::new();
     style.insert("scope", "style".into());
     if root {
-        style.insert("theme", effective_theme(source, parent)?.encode());
+        style.insert(
+            "theme",
+            effective_theme(source, parent)?.encode_field(None, "canvas theme")?,
+        );
     } else if let Some(theme) = field::<Option<Theme>>(source, "theme", Some(None))? {
-        style.insert("theme", theme.encode());
+        style.insert("theme", theme.encode_field(None, "canvas theme")?);
     }
     project_text(
         source,
@@ -778,7 +785,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
             "panel_subtitle_alignment",
         ],
     )?;
-    capture_guides(&mut style, &read_guides(source)?);
+    capture_guides(&mut style, &read_guides(source)?)?;
     for name in ["row_headers", "column_headers", "row_titles"] {
         if let Some(item) = source.get(name) {
             let headers = Vec::<CanvasHeader>::decode(item, None)?;

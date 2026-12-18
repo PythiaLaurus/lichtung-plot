@@ -2,10 +2,14 @@
 //! Keep the two PlacePoints and sparse line directives, never the measured path.
 use super::{
     decode_local_record, encode_local_record, field, grammar, insert_curve, invalid, ops, paths,
-    read_curve, record_field_to_edit, Codec, Element, ElementEditField, InlineTable, Inputs, Item,
-    LinePattern, Resolver, Result, Schema, Value,
+    read_curve, record_field_to_edit, Codec, Element, ElementEditField, Encode, InlineTable,
+    Inputs, Item, LinePattern, Resolver, Result, Schema, Value,
 };
-use crate::{composition::Placement, layout::PlacePoint, recipe::codec::array_items};
+use crate::{
+    composition::Placement,
+    layout::PlacePoint,
+    recipe::{boxes, capture::Capture, codec::array_items},
+};
 use serde_json::json;
 
 const CURVE: &[grammar::Field] = &[
@@ -22,32 +26,6 @@ const CURVE: &[grammar::Field] = &[
     grammar::optional::<bool>("inflect"),
     grammar::custom("space", false, |_| grammar::literal("projected")),
 ];
-
-fn stroke(ctx: &mut Schema) -> serde_json::Value {
-    grammar::any_of([
-        grammar::literal(false),
-        grammar::object(
-            [
-                (
-                    "paint",
-                    grammar::any_of([
-                        ctx.reference::<crate::Color>(),
-                        json!({"type":"object","required":["kind"],"properties":{
-                            "kind":grammar::choices(&["solid","linear","radial","hatch","tile"])
-                        }}),
-                    ]),
-                ),
-                ("width", json!({"type":"number","minimum":0})),
-                ("pattern", ctx.reference::<LinePattern>()),
-                ("cap", grammar::choices(&["butt", "round", "square"])),
-                ("join", grammar::choices(&["miter", "round", "bevel"])),
-                ("miter_limit", json!({"type":"number","minimum":1})),
-                ("space", grammar::choices(&["screen", "local"])),
-            ],
-            &["paint", "width"],
-        ),
-    ])
-}
 
 fn arrow(_: &mut Schema) -> serde_json::Value {
     let size = json!({"type":"number","exclusiveMinimum":0});
@@ -84,7 +62,7 @@ fn alpha(_: &mut Schema) -> serde_json::Value {
 }
 
 const PROPERTIES: &[grammar::Field] = &[
-    grammar::custom("stroke", false, stroke),
+    grammar::optional::<Option<crate::style::Stroke>>("stroke"),
     grammar::custom("arrow", false, arrow),
     grammar::optional::<crate::Color>("line_color"),
     grammar::custom(
@@ -137,6 +115,7 @@ pub(crate) fn read_list(
 
 pub(crate) fn capture_list<'a>(
     fields: &mut InlineTable,
+    context: &mut Capture,
     owner: &str,
     placements: impl IntoIterator<Item = &'a Placement>,
 ) -> Result<()> {
@@ -147,7 +126,8 @@ pub(crate) fn capture_list<'a>(
             .get_connector()
             .ok_or_else(|| invalid(format!("{owner}.connectors[{index}]: expected connector")))?;
         links.push(
-            capture(link).map_err(|e| e.with_prefix(&format!("{owner}.connectors[{index}]")))?,
+            capture(link, context)
+                .map_err(|e| e.with_prefix(&format!("{owner}.connectors[{index}]")))?,
         );
     }
     if !links.is_empty() {
@@ -156,10 +136,12 @@ pub(crate) fn capture_list<'a>(
     Ok(())
 }
 
-pub(crate) fn capture(link: &Element) -> Result<Value> {
+pub(crate) fn capture(link: &Element, context: &mut Capture) -> Result<Value> {
     let spec = link.validate_connector()?;
     let record = ops::direct_record(link, link.local_record());
-    let mut fields = encode_local_record(&record, false)?;
+    let mut fields = boxes::capture(context, |_, writer| {
+        encode_local_record(&record, false, writer)
+    })?;
     for (key, _) in &fields {
         if !PROPERTIES.iter().any(|p| p.name == key) {
             return Err(invalid(format!("unsupported connector property {key}")));
@@ -183,6 +165,7 @@ pub(crate) fn capture(link: &Element) -> Result<Value> {
 pub(crate) struct Connector {
     link: Element,
     pending: paths::Fields,
+    formulas: boxes::Formulas,
     path: String,
 }
 
@@ -213,16 +196,16 @@ impl Connector {
         }
         // Decode the complete Stroke first. Applying it later would clear
         // the independently editable line subfields, depending on TOML order.
-        let mut properties = toml_edit::Table::new();
-        for field in PROPERTIES {
-            if let Some(item) = fields.get(field.name) {
-                properties.insert(field.name, item.clone());
-            }
-        }
+        // Borrow the original items: formula roles use their document identity.
+        let mut properties = PROPERTIES
+            .iter()
+            .filter_map(|field| fields.get(field.name).map(|item| (field.name, item)))
+            .peekable();
+        let formulas = boxes::ReadScope::begin();
         let mut pending = paths::Fields::default();
-        if !properties.is_empty() {
+        if properties.peek().is_some() {
             let (record, keys, _) =
-                decode_local_record(&Item::Table(properties), false, path, inputs, &mut pending)?;
+                decode_local_record(properties, false, path, inputs, &mut pending)?;
             let edits = keys
                 .into_iter()
                 .filter(|k| *k != ElementEditField::Clip || pending.clip.is_none())
@@ -237,6 +220,7 @@ impl Connector {
         Ok(Self {
             link,
             pending,
+            formulas: formulas.finish(item, path, &mut inputs.bindings)?,
             path: path.to_owned(),
         })
     }
@@ -246,6 +230,7 @@ impl Connector {
         resolver: &mut Resolver<'_>,
         attach: impl FnOnce(Element) -> Result<T>,
     ) -> Result<T> {
+        self.formulas.resolve(resolver)?;
         self.pending
             .apply(resolver, &mut self.link.point_shape, &mut self.link.clip)?;
         attach(self.link).map_err(|e| e.with_prefix(&self.path))

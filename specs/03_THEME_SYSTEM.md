@@ -653,8 +653,12 @@ one of `em`, `px`, `short_side`; dimensionless ratios can use an explicit
 `{numerator=..., denominator=...}` to retain exact rational identities.
 Terms beyond TOML's signed integer domain use decimal integer strings.
 Ordered font family selections preserve literal versus generic spelling,
-including quoting and repeated preferences. No visual declaration is inferred
-from a previously published image.
+including quoting and repeated preferences. `annotations.text_frame` retains
+its complete role: `padding` is an Insets value and optional `fill` / `stroke`
+are complete Paint / Stroke values or `false` when absent; a handwritten
+partial override inherits omitted fields and edges from the chosen preset
+before rebuilding the valid role. No visual declaration is inferred from a
+previously published image.
 
 ## Color Spaces, Named Catalogs, Normalization, And Multi-Component Scales
 

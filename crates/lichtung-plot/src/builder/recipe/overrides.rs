@@ -43,7 +43,9 @@ use crate::elements::{ops, ElementQuery, ElementRef, LayerKey, LayerSlot, Signif
 use crate::layout::{Anchor, FacetCell, PanelPath};
 use crate::numeric::format::NumericFormat;
 use crate::recipe::capture::{portable_key, Capture};
-use crate::recipe::codec::{array_items, field, invalid, table, table_checked, Codec};
+use crate::recipe::codec::{
+    array_items, field, invalid, table, table_checked, Codec, Encode, TryEncode, Writer,
+};
 use crate::recipe::declaration::{BindingRequirement, BindingValueType, Group, Inputs};
 use crate::recipe::resolve::Resolver;
 use crate::recipe::schema::{self as grammar, Schema};
@@ -565,7 +567,7 @@ fn decode_stops(item: &Item) -> Result<Vec<ColorStop>> {
         .collect()
 }
 
-pub(crate) fn encode_paint(paint: &Paint) -> Result<Value> {
+fn encode_paint(paint: &Paint, writer: Writer<'_>) -> Result<Value> {
     match paint {
         Paint::Solid(c) => Ok(c.encode()),
         Paint::Linear(LinearPaint {
@@ -654,7 +656,10 @@ pub(crate) fn encode_paint(paint: &Paint) -> Result<Value> {
             }
             match &tile.source {
                 crate::style::TileSource::Element(el) => {
-                    t.insert("element", capture_element(el, None, None, "tile.element")?);
+                    t.insert(
+                        "element",
+                        capture_element(el, None, None, writer, "tile.element")?,
+                    );
                 }
                 crate::style::TileSource::Image(asset) => {
                     let Some(path) = asset.source_path() else {
@@ -851,12 +856,15 @@ pub(crate) fn decode_paint(item: &Item) -> Result<Paint> {
     }
 }
 
-pub(crate) fn encode_stroke(s: &Stroke) -> Result<Value> {
+fn encode_stroke(s: &Stroke, mut writer: Writer<'_>) -> Result<Value> {
     let mut t = InlineTable::new();
-    t.insert("paint", encode_paint(s.get_paint())?);
+    t.insert(
+        "paint",
+        s.get_paint().encode_field(writer.as_deref_mut(), "paint")?,
+    );
     t.insert("width", s.get_width().encode());
     if *s.get_pattern() != LinePattern::Solid {
-        t.insert("pattern", s.get_pattern().encode());
+        t.insert("pattern", s.get_pattern().encode_field(writer, "pattern")?);
     }
     if s.get_cap() != LineCap::Butt {
         t.insert("cap", Value::from(s.get_cap().as_str()));
@@ -923,7 +931,182 @@ pub(crate) fn decode_stroke(item: &Item) -> Result<Stroke> {
     Ok(s)
 }
 
-pub(crate) fn encode_path_effects(effects: &[PathEffect]) -> Result<Value> {
+fn paint_transform_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("Transform2D", |ctx| {
+        let number = ctx.reference::<f64>();
+        let affine = serde_json::json!({
+            "type": "array",
+            "items": number,
+            "minItems": 6,
+            "maxItems": 6
+        });
+        let transforms = paint_transform_schema(ctx);
+        let axis = ctx.reference::<AxisRef>();
+        grammar::object(
+            [
+                ("space", serde_json::json!({ "type": "string" })),
+                ("blend_x", transforms.clone()),
+                ("blend_y", transforms),
+                ("before", grammar::array(affine.clone())),
+                ("after", grammar::array(affine)),
+                ("x_axis", axis.clone()),
+                ("y_axis", axis),
+            ],
+            &[],
+        )
+    })
+}
+
+fn paint_schema(ctx: &mut Schema) -> serde_json::Value {
+    let color = ctx.reference::<Color>();
+    let number = ctx.reference::<f64>();
+    let pair = grammar::pair(number.clone());
+    let stop = grammar::object(
+        [
+            (
+                "offset",
+                serde_json::json!({ "type": "number", "minimum": 0.0, "maximum": 1.0 }),
+            ),
+            ("color", color.clone()),
+        ],
+        &["offset", "color"],
+    );
+    let stops = grammar::array(stop);
+    let positive = serde_json::json!({ "type": "number", "exclusiveMinimum": 0.0 });
+    let transform = paint_transform_schema(ctx);
+    let affine = serde_json::json!({
+        "type": "array",
+        "items": number,
+        "minItems": 6,
+        "maxItems": 6
+    });
+    let origin = pair.clone();
+    let spread = grammar::choices(&["pad", "repeat", "reflect"]);
+    let element = element_schema(ctx);
+    grammar::any_of([
+        color.clone(),
+        grammar::object(
+            [
+                ("kind", grammar::literal("solid")),
+                ("color", color.clone()),
+            ],
+            &["kind", "color"],
+        ),
+        grammar::object(
+            [
+                ("kind", grammar::literal("linear")),
+                ("start", pair.clone()),
+                ("end", pair.clone()),
+                ("stops", stops.clone()),
+                ("spread", spread.clone()),
+                ("space", transform.clone()),
+                ("transform", affine.clone()),
+            ],
+            &["kind", "start", "end", "stops"],
+        ),
+        grammar::object(
+            [
+                ("kind", grammar::literal("radial")),
+                ("center", pair.clone()),
+                ("radius", positive.clone()),
+                ("focal", pair.clone()),
+                ("stops", stops.clone()),
+                ("spread", spread.clone()),
+                ("space", transform.clone()),
+                ("transform", affine.clone()),
+            ],
+            &["kind", "center", "radius", "stops"],
+        ),
+        grammar::object(
+            [
+                ("kind", grammar::literal("hatch")),
+                ("angle", number),
+                ("spacing", positive.clone()),
+                ("width", positive),
+                ("color", color),
+                ("background", ctx.reference::<Color>()),
+                ("origin", origin.clone()),
+            ],
+            &["kind", "angle", "spacing", "width", "color"],
+        ),
+        grammar::with(
+            grammar::object(
+                [
+                    ("kind", grammar::literal("tile")),
+                    ("size", pair),
+                    ("origin", origin),
+                    ("transform", affine),
+                    ("element", element),
+                    ("asset", serde_json::json!({ "type": "string" })),
+                ],
+                &["kind", "size"],
+            ),
+            serde_json::json!({
+                "oneOf": [
+                    { "required": ["element"] },
+                    { "required": ["asset"] }
+                ]
+            }),
+        ),
+    ])
+}
+
+fn stroke_schema(ctx: &mut Schema) -> serde_json::Value {
+    let paint = ctx.reference::<Paint>();
+    let pattern = ctx.reference::<LinePattern>();
+    grammar::object(
+        [
+            ("paint", paint),
+            (
+                "width",
+                serde_json::json!({ "type": "number", "minimum": 0.0 }),
+            ),
+            ("pattern", pattern),
+            ("cap", grammar::choices(&["butt", "round", "square"])),
+            ("join", grammar::choices(&["miter", "round", "bevel"])),
+            (
+                "miter_limit",
+                serde_json::json!({ "type": "number", "minimum": 1.0 }),
+            ),
+            ("space", grammar::choices(&["screen", "local"])),
+        ],
+        &["paint", "width"],
+    )
+}
+
+impl TryEncode for Paint {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
+        encode_paint(self, writer)
+    }
+}
+
+impl Codec for Paint {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        paint_schema(ctx)
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        decode_paint(item)
+    }
+}
+
+impl TryEncode for Stroke {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
+        encode_stroke(self, writer)
+    }
+}
+
+impl Codec for Stroke {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        stroke_schema(ctx)
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        decode_stroke(item)
+    }
+}
+
+pub(crate) fn encode_path_effects(effects: &[PathEffect], mut writer: Writer<'_>) -> Result<Value> {
     let mut arr = Array::new();
     for eff in effects {
         let mut t = InlineTable::new();
@@ -938,7 +1121,7 @@ pub(crate) fn encode_path_effects(effects: &[PathEffect]) -> Result<Value> {
             }
             PathEffect::Stroke { stroke, offset } => {
                 t.insert("kind", Value::from("stroke"));
-                t.insert("stroke", encode_stroke(stroke)?);
+                t.insert("stroke", stroke.try_encode(writer.as_deref_mut())?);
                 if offset.0 != 0.0 || offset.1 != 0.0 {
                     t.insert("offset", pair_f64_encode(*offset));
                 }
@@ -950,10 +1133,10 @@ pub(crate) fn encode_path_effects(effects: &[PathEffect]) -> Result<Value> {
             } => {
                 t.insert("kind", Value::from("paint"));
                 if let Some(f) = fill {
-                    t.insert("fill", encode_paint(f)?);
+                    t.insert("fill", f.try_encode(writer.as_deref_mut())?);
                 }
                 if let Some(s) = stroke {
-                    t.insert("stroke", encode_stroke(s)?);
+                    t.insert("stroke", s.try_encode(writer.as_deref_mut())?);
                 }
                 if offset.0 != 0.0 || offset.1 != 0.0 {
                     t.insert("offset", pair_f64_encode(*offset));
@@ -1095,7 +1278,7 @@ fn decode_arrow(item: &Item) -> Result<ArrowStyle> {
 
 // ── ScaleRef & ScaleGroup (shared between Plot and Canvas recipes) ───────────
 
-impl Codec for ScaleRef {
+impl Encode for ScaleRef {
     fn encode(&self) -> Value {
         let mut t = InlineTable::new();
         if !self.panel().is_root() {
@@ -1110,7 +1293,9 @@ impl Codec for ScaleRef {
         }
         Value::from(t)
     }
+}
 
+impl Codec for ScaleRef {
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let t = table(item, &["panel", "layer", "channel", "component"])?;
         let panel: PanelPath = field(t, "panel", Some(PanelPath::root()))?;
@@ -1973,13 +2158,32 @@ impl PendingElement {
     }
 }
 
+// A tile may enter another element through any paint (including a text
+// frame or a dash gap). Check cancellation and leave room for the large
+// element match on each descent, both during capture and native readback.
+fn nested_element<T>(visit: impl FnOnce() -> Result<T>) -> Result<T> {
+    crate::operation::check()?;
+    stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, visit)
+}
+
 fn capture_element(
     el: &Element,
     plot: Option<&PlotDescription>,
-    mut capture: Option<&mut Capture>,
+    capture: Option<&mut Capture>,
+    writer: Writer<'_>,
     path: &str,
 ) -> Result<Value> {
-    if el.has_component_layout_in_tree() {
+    nested_element(|| capture_element_body(el, plot, capture, writer, path))
+}
+
+fn capture_element_body(
+    el: &Element,
+    plot: Option<&PlotDescription>,
+    mut capture: Option<&mut Capture>,
+    mut writer: Writer<'_>,
+    path: &str,
+) -> Result<Value> {
+    if el.has_component_layout() {
         return Err(invalid(format!(
             "{path}: non-portable responsive Element group layout cannot be exported in a portable recipe"
         )));
@@ -1997,7 +2201,7 @@ fn capture_element(
                 target.check_portable().map_err(|e| e.with_prefix(path))?;
             }
             t.insert("kind", Value::from("guide"));
-            t.insert("guide", guide.encode());
+            t.insert("guide", guide.encode_field(writer.as_deref_mut(), "guide")?);
         }
         ElementKind::Point { x, y } => {
             t.insert("kind", Value::from("point"));
@@ -2142,7 +2346,7 @@ fn capture_element(
                 }
             }
             text.validate_recipe_text(path)?;
-            t.insert("text", text.encode());
+            t.insert("text", text.encode_field(writer.as_deref_mut(), path)?);
         }
         ElementKind::Group { children } => {
             t.insert("kind", Value::from("group"));
@@ -2152,6 +2356,7 @@ fn capture_element(
                     ch,
                     plot,
                     capture.as_deref_mut(),
+                    writer.as_deref_mut(),
                     &format!("{path}.children[{i}]"),
                 )?);
             }
@@ -2193,7 +2398,13 @@ fn capture_element(
             }
             t.insert(
                 "symbol",
-                capture_element(symbol, None, Some(cap), &format!("{path}.symbol"))?,
+                capture_element(
+                    symbol,
+                    None,
+                    Some(cap),
+                    writer.as_deref_mut(),
+                    &format!("{path}.symbol"),
+                )?,
             );
         }
         ElementKind::Custom { .. } => {
@@ -2384,7 +2595,7 @@ fn capture_element(
             t.insert("fill", Value::from(false));
         }
         StyleOverride::Set(p) => {
-            t.insert("fill", encode_paint(p)?);
+            t.insert("fill", p.try_encode(writer.as_deref_mut())?);
         }
     }
     match &el.stroke {
@@ -2393,7 +2604,7 @@ fn capture_element(
             t.insert("stroke", Value::from(false));
         }
         StyleOverride::Set(s) => {
-            t.insert("stroke", encode_stroke(s)?);
+            t.insert("stroke", s.try_encode(writer.as_deref_mut())?);
         }
     }
     if let Some(fr) = el.fill_rule {
@@ -2411,11 +2622,14 @@ fn capture_element(
             t.insert("point_outline", Value::from(false));
         }
         StyleOverride::Set(s) => {
-            t.insert("point_outline", encode_stroke(s)?);
+            t.insert("point_outline", s.try_encode(writer.as_deref_mut())?);
         }
     }
     if !el.path_effects.is_empty() {
-        t.insert("path_effects", encode_path_effects(&el.path_effects)?);
+        t.insert(
+            "path_effects",
+            encode_path_effects(&el.path_effects, writer)?,
+        );
     }
     if let Some(ar) = el.arrow {
         t.insert("arrow", encode_arrow(ar));
@@ -2745,7 +2959,9 @@ fn read_element(
     owner: &mut ElementOwner<'_>,
 ) -> Result<PendingElement> {
     let mut paths = paths::ElementPaths::default();
-    let element = read_element_template(item, path, fallback, requirements, owner, &mut paths)?;
+    let element = nested_element(|| {
+        read_element_template(item, path, fallback, requirements, owner, &mut paths)
+    })?;
     Ok(if paths.is_empty() {
         element
     } else {
@@ -3428,13 +3644,19 @@ pub(super) fn read_floating_axes(fields: &dyn TableLike) -> Result<Vec<FloatingA
 
 pub(crate) type LocalAxisOverride = (ViewTarget, AxisRef, AxisOptions);
 
-pub(super) fn encode_local_axis_overrides(axes: &[LocalAxisOverride]) -> Result<Value> {
+pub(super) fn encode_local_axis_overrides(
+    axes: &[LocalAxisOverride],
+    mut writer: Writer<'_>,
+) -> Result<Value> {
     let mut arr = Array::new();
     for (vt, ax, opts) in axes {
         let mut lt = InlineTable::new();
         lt.insert("target", encode_view_target(vt)?);
         lt.insert("axis", ax.encode());
-        lt.insert("options", encode_axis_options_portable(opts)?);
+        lt.insert(
+            "options",
+            encode_axis_options_portable(opts, writer.as_deref_mut())?,
+        );
         arr.push(Value::from(lt));
     }
     Ok(Value::from(arr))
@@ -4300,6 +4522,22 @@ pub(super) fn added_layers_schema(ctx: &mut Schema) -> serde_json::Value {
     grammar::array(grammar::one_of([sci, authored]))
 }
 
+impl TryEncode for LayerKey {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
+        let mut fields = InlineTable::new();
+        let kind = match self {
+            Self::Auto => "auto",
+            Self::Hidden => "hidden",
+            Self::Label(_) => "label",
+        };
+        fields.insert("kind", kind.into());
+        if let Self::Label(text) = self {
+            fields.insert("text", text.encode_field(writer, "text")?);
+        }
+        Ok(fields.into())
+    }
+}
+
 impl Codec for LayerKey {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::one_of([
@@ -4312,20 +4550,6 @@ impl Codec for LayerKey {
                 &["kind", "text"],
             ),
         ])
-    }
-
-    fn encode(&self) -> Value {
-        let mut fields = InlineTable::new();
-        let kind = match self {
-            Self::Auto => "auto",
-            Self::Hidden => "hidden",
-            Self::Label(_) => "label",
-        };
-        fields.insert("kind", kind.into());
-        if let Self::Label(text) = self {
-            fields.insert("text", text.encode());
-        }
-        fields.into()
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -4630,6 +4854,7 @@ impl PendingAddedLayer {
 }
 
 fn encode_added_layer(
+    mut writer: Writer<'_>,
     plot: &PlotDescription,
     entry: &AddedLayerEntry,
     idx: usize,
@@ -4694,7 +4919,10 @@ fn encode_added_layer(
             t.insert("domain_use", Value::from(sci.domain_use.as_str()));
         }
         if sci.key_from_overlay {
-            t.insert("layer_key", sci.attachment_key().encode());
+            t.insert(
+                "layer_key",
+                sci.attachment_key().encode_field(writer, "layer_key")?,
+            );
         }
         if sci.color_offset > 0 {
             t.insert("color_offset", sci.color_offset.encode());
@@ -4728,6 +4956,7 @@ fn encode_added_layer(
                     e,
                     Some(plot),
                     Some(cap),
+                    writer.as_deref_mut(),
                     &format!("{path}.elements[{el_idx}]"),
                 )?);
             }
@@ -4901,7 +5130,9 @@ fn encode_added_layer(
     if l.domain_use != DomainUse::Include {
         t.insert("domain_use", Value::from(l.domain_use.as_str()));
     }
-    super::authored(&mut t, "layer_key", &l.layer_key, &LayerKey::Auto);
+    if l.layer_key != LayerKey::Auto {
+        t.insert("layer_key", l.layer_key.encode_field(writer, "layer_key")?);
+    }
     if l.from_read_element {
         t.insert("from_read_element", Value::from(true));
     }
@@ -5706,7 +5937,11 @@ pub(crate) fn decode_member_key(item: &Item) -> Result<MemberKey> {
     }
 }
 
-fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<InlineTable> {
+fn encode_local_record(
+    rec: &LocalEditRecord,
+    style_only: bool,
+    mut writer: Writer<'_>,
+) -> Result<InlineTable> {
     let mut t = InlineTable::new();
     let enc_cc = |key: &str, ch: &Option<ColorChannel>, tbl: &mut InlineTable| -> Result<()> {
         if let Some(c) = ch {
@@ -5736,7 +5971,7 @@ fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<Inline
             t.insert("point_outline", Value::from(false));
         }
         StyleOverride::Set(s) => {
-            t.insert("point_outline", encode_stroke(s)?);
+            t.insert("point_outline", s.try_encode(writer.as_deref_mut())?);
         }
     }
     match &rec.stroke {
@@ -5745,7 +5980,7 @@ fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<Inline
             t.insert("stroke", Value::from(false));
         }
         StyleOverride::Set(s) => {
-            t.insert("stroke", encode_stroke(s)?);
+            t.insert("stroke", s.try_encode(writer.as_deref_mut())?);
         }
     }
     enc_cc("line_color", &rec.line_color, &mut t)?;
@@ -5753,7 +5988,10 @@ fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<Inline
         t.insert("line_width", v.encode());
     }
     if let Some(lp) = &rec.line_pattern {
-        t.insert("line_pattern", lp.encode());
+        t.insert(
+            "line_pattern",
+            lp.encode_field(writer.as_deref_mut(), "line_pattern")?,
+        );
     }
     if let Some(a) = rec.line_alpha.as_ref().and_then(AlphaEncoding::get_fixed) {
         t.insert("line_alpha", a.encode());
@@ -5764,12 +6002,12 @@ fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<Inline
             t.insert("fill", Value::from(false));
         }
         StyleOverride::Set(p) => {
-            t.insert("fill", encode_paint(p)?);
+            t.insert("fill", p.try_encode(writer.as_deref_mut())?);
         }
     }
     enc_cc("fill_color", &rec.fill_color, &mut t)?;
     if let Some(fp) = &rec.fill_pattern {
-        t.insert("fill_pattern", encode_paint(fp)?);
+        t.insert("fill_pattern", fp.try_encode(writer.as_deref_mut())?);
     }
     if let Some(a) = rec.fill_alpha.as_ref().and_then(AlphaEncoding::get_fixed) {
         t.insert("fill_alpha", a.encode());
@@ -5780,7 +6018,7 @@ fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<Inline
             t.insert("outline", Value::from(false));
         }
         StyleOverride::Set(s) => {
-            t.insert("outline", encode_stroke(s)?);
+            t.insert("outline", s.try_encode(writer.as_deref_mut())?);
         }
     }
     enc_cc("edge_color", &rec.edge_color, &mut t)?;
@@ -5819,7 +6057,10 @@ fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<Inline
         t.insert("fill_rule", Value::from(fr.as_str()));
     }
     if let Some(pe) = &rec.path_effects {
-        t.insert("path_effects", encode_path_effects(pe)?);
+        t.insert(
+            "path_effects",
+            encode_path_effects(pe, writer.as_deref_mut())?,
+        );
     }
     if let Some(v) = rec.opacity {
         t.insert("opacity", v.encode());
@@ -5846,9 +6087,10 @@ fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<Inline
         t.insert(
             "text_layout",
             if style_only {
-                prose::visual_layout(tl).encode()
+                prose::visual_layout(tl)
+                    .encode_field(writer.as_deref_mut(), "element_overrides.text_layout")?
             } else {
-                tl.encode()
+                tl.encode_field(writer.as_deref_mut(), "element_overrides.text_layout")?
             },
         );
     }
@@ -5885,7 +6127,7 @@ fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<Inline
         }
     } else {
         if let Some(txt) = &rec.text {
-            t.insert("text", txt.encode());
+            t.insert("text", txt.encode_field(writer, "element_overrides.text")?);
         }
         if let Some(tf) = &rec.transform {
             t.insert("transform", encode_transform(tf));
@@ -5923,8 +6165,8 @@ fn decode_color_or_channel(item: &Item, style_only: bool) -> Result<ColorChannel
     Ok(ColorChannel::Fixed(Color::decode(item, None)?))
 }
 
-fn decode_local_record(
-    item: &Item,
+fn decode_local_record<'a>(
+    properties: impl Iterator<Item = (&'a str, &'a Item)>,
     style_only: bool,
     owner: &str,
     requirements: &mut Inputs,
@@ -5932,12 +6174,9 @@ fn decode_local_record(
 ) -> Result<(LocalEditRecord, Vec<ElementEditField>, Option<ProseStyle>)> {
     use ElementEditField as F;
     let mut text_appearance = None;
-    let t = item
-        .as_table_like()
-        .ok_or_else(|| invalid("element_overrides.properties must be a TOML table"))?;
     let mut rec = LocalEditRecord::default();
     let mut fields = Vec::new();
-    for (k, v) in t.iter() {
+    for (k, v) in properties {
         match k {
             "point_color" => {
                 rec.point_color = Some(decode_color_or_channel(v, style_only)?);
@@ -6308,6 +6547,7 @@ impl OverrideRows {
         selector: &PortableSelector,
         rec: &LocalEditRecord,
         style_only: bool,
+        writer: Writer<'_>,
     ) -> Result<()> {
         if rec.is_empty()
             || (style_only && (selector.selection.is_some() || selector.panel.is_some()))
@@ -6316,7 +6556,7 @@ impl OverrideRows {
         }
         let sel = selector.encode()?;
         let key = sel.to_string();
-        let props = encode_local_record(rec, style_only)
+        let props = encode_local_record(rec, style_only, writer)
             .map_err(|e| e.with_prefix(&format!("element_overrides[{key}].properties")))?;
         if !props.is_empty() {
             let mut row = InlineTable::new();
@@ -6340,9 +6580,16 @@ impl OverrideRows {
 
 pub(crate) fn capture_element_overrides(
     desc: &PlotDescription,
+    writer: Writer<'_>,
     style_only: bool,
 ) -> Result<Option<Value>> {
-    capture_records(desc, style_only, &desc.payload.element_overrides, false)
+    capture_records(
+        desc,
+        writer,
+        style_only,
+        &desc.payload.element_overrides,
+        false,
+    )
 }
 
 pub(super) fn capture_mount_edits(
@@ -6358,11 +6605,12 @@ pub(super) fn capture_mount_edits(
         .properties
         .iter()
         .map(|(key, (_, record))| (key, record));
-    capture_records(child, false, records, true)
+    capture_records(child, None, false, records, true)
 }
 
 fn capture_records<'a>(
     desc: &PlotDescription,
+    mut writer: Writer<'_>,
     style_only: bool,
     records: impl IntoIterator<Item = (&'a OverrideKey, &'a LocalEditRecord)>,
     mounted: bool,
@@ -6380,7 +6628,7 @@ fn capture_records<'a>(
             }
             continue;
         };
-        rows.push(&selector, rec, style_only)?;
+        rows.push(&selector, rec, style_only, writer.as_deref_mut())?;
     }
     Ok(rows.finish())
 }
@@ -6548,9 +6796,17 @@ fn decode_override(
             ));
     }
     let mut paths = paths::Fields::default();
-    let (record, set_fields, text_appearance) =
-        decode_local_record(props_item, style_only, owner, requirements, &mut paths)
-            .map_err(|e| e.with_prefix("properties"))?;
+    let (record, set_fields, text_appearance) = decode_local_record(
+        props_item
+            .as_table_like()
+            .ok_or_else(|| invalid("element_overrides.properties must be a TOML table"))?
+            .iter(),
+        style_only,
+        owner,
+        requirements,
+        &mut paths,
+    )
+    .map_err(|e| e.with_prefix("properties"))?;
     if style_only && *role == Some(ElementRole::PathText) {
         if element_path.is_empty() || side.is_some() || matches!(layer, LayerAddress::Primary) {
             return Err(invalid(
@@ -7967,17 +8223,20 @@ pub(crate) fn project_style_overrides_from_source(source: &dyn TableLike) -> Res
                 _ => {}
             }
         }
-        rows.push(selector, &entry.record, true)?;
+        rows.push(selector, &entry.record, true, None)?;
     }
     Ok(rows.finish())
 }
 
 // ── AxisOptions portable helper (FloatingAxis + `axis_in`) ───────────────────
 
-pub(crate) fn encode_axis_options_portable(opts: &AxisOptions) -> Result<Value> {
+pub(crate) fn encode_axis_options_portable(
+    opts: &AxisOptions,
+    mut writer: Writer<'_>,
+) -> Result<Value> {
     let mut t = InlineTable::new();
     if let Some(l) = &opts.label {
-        t.insert("label", l.encode());
+        t.insert("label", l.try_encode(writer.as_deref_mut())?);
     }
     if opts.patch.window_auto {
         t.insert("window", Value::from("auto"));
@@ -8042,7 +8301,7 @@ pub(crate) fn encode_axis_options_portable(opts: &AxisOptions) -> Result<Value> 
     if opts.patch.format_clear {
         t.insert("format", Value::from(false));
     } else if let Some(fmt) = &opts.format {
-        t.insert("format", fmt.recipe_value()?);
+        t.insert("format", fmt.recipe_value(writer.as_deref_mut())?);
     }
     if opts.patch.minor_ticks || opts.minor_ticks.is_enabled() || opts.minor_ticks.labels_visible()
     {
@@ -8051,7 +8310,7 @@ pub(crate) fn encode_axis_options_portable(opts: &AxisOptions) -> Result<Value> 
     if opts.patch.minor_format_clear {
         t.insert("minor_format", Value::from(false));
     } else if let Some(mfmt) = &opts.minor_ticks.format {
-        t.insert("minor_format", mfmt.recipe_value()?);
+        t.insert("minor_format", mfmt.recipe_value(writer)?);
     }
     if opts.patch.visible || !opts.visible {
         t.insert("visible", Value::from(opts.visible));
@@ -8249,6 +8508,7 @@ pub(crate) fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
 // ── Top-level Plot `0.4.0` extensions capture & read ─────────────────────────
 
 pub(crate) fn capture_plot_v04(
+    mut writer: Writer<'_>,
     desc: &PlotDescription,
     capture: &mut Capture,
     path: &str,
@@ -8290,12 +8550,15 @@ pub(crate) fn capture_plot_v04(
         fields.insert("point_size_legend", Value::from(false));
     }
     if p.point_size_label != Text::UNSET {
-        fields.insert("point_size_label", p.point_size_label.encode());
+        fields.insert(
+            "point_size_label",
+            p.point_size_label.try_encode(writer.as_deref_mut())?,
+        );
     }
     if let Some(fmt) = &p.point_size_label_format {
         fields.insert(
             "point_size_label_format",
-            fmt.recipe_value()
+            fmt.recipe_value(writer.as_deref_mut())
                 .map_err(|e| e.with_prefix("point_size_label_format"))?,
         );
     }
@@ -8319,12 +8582,15 @@ pub(crate) fn capture_plot_v04(
         fields.insert("line_width_legend", Value::from(false));
     }
     if p.line_width_label != Text::UNSET {
-        fields.insert("line_width_label", p.line_width_label.encode());
+        fields.insert(
+            "line_width_label",
+            p.line_width_label.try_encode(writer.as_deref_mut())?,
+        );
     }
     if let Some(fmt) = &p.line_width_label_format {
         fields.insert(
             "line_width_label_format",
-            fmt.recipe_value()
+            fmt.recipe_value(writer.as_deref_mut())
                 .map_err(|e| e.with_prefix("line_width_label_format"))?,
         );
     }
@@ -8333,8 +8599,15 @@ pub(crate) fn capture_plot_v04(
         for (idx, entry) in p.added_layers.iter().enumerate() {
             let layer_path = format!("{path}.added_layers[{idx}]");
             arr.push(
-                encode_added_layer(desc, entry, idx, capture, &layer_path)
-                    .map_err(|e| e.with_prefix(&format!("added_layers[{idx}]")))?,
+                encode_added_layer(
+                    writer.as_deref_mut(),
+                    desc,
+                    entry,
+                    idx,
+                    capture,
+                    &layer_path,
+                )
+                .map_err(|e| e.with_prefix(&format!("added_layers[{idx}]")))?,
             );
         }
         fields.insert("added_layers", Value::from(arr));
@@ -8353,13 +8626,13 @@ pub(crate) fn capture_plot_v04(
             fields.insert("point_outline_stroke", Value::from(false));
         }
         StyleOverride::Set(s) => {
-            fields.insert("point_outline_stroke", encode_stroke(s)?);
+            fields.insert("point_outline_stroke", s.try_encode(writer.as_deref_mut())?);
         }
     }
     if !p.primary_path_effects.is_empty() {
         fields.insert(
             "primary_path_effects",
-            encode_path_effects(&p.primary_path_effects)?,
+            encode_path_effects(&p.primary_path_effects, writer.as_deref_mut())?,
         );
     }
     if !p.scale_color_formats.is_empty() {
@@ -8369,7 +8642,7 @@ pub(crate) fn capture_plot_v04(
             let key = rv.to_string();
             let mut it = InlineTable::new();
             it.insert("scale", rv);
-            it.insert("format", fmt.recipe_value()?);
+            it.insert("format", fmt.recipe_value(writer.as_deref_mut())?);
             pairs.push((key, Value::from(it)));
         }
         pairs.sort_by(|a, b| a.0.cmp(&b.0));
@@ -8430,7 +8703,10 @@ pub(crate) fn capture_plot_v04(
             if fa.label_side < 0 {
                 ft.insert("label_side", Value::from("negative"));
             }
-            ft.insert("options", encode_axis_options_portable(&fa.options)?);
+            ft.insert(
+                "options",
+                encode_axis_options_portable(&fa.options, writer.as_deref_mut())?,
+            );
             arr.push(Value::from(ft));
         }
         fields.insert("floating_axes", Value::from(arr));
@@ -8438,13 +8714,13 @@ pub(crate) fn capture_plot_v04(
     if !p.local_axis_overrides.is_empty() {
         fields.insert(
             "local_axis_overrides",
-            encode_local_axis_overrides(&p.local_axis_overrides)?,
+            encode_local_axis_overrides(&p.local_axis_overrides, writer.as_deref_mut())?,
         );
     }
     if !p.scale_groups.is_empty() {
         fields.insert("scale_groups", encode_scale_groups(&p.scale_groups));
     }
-    if let Some(ov) = capture_element_overrides(desc, false)? {
+    if let Some(ov) = capture_element_overrides(desc, writer, false)? {
         fields.insert("element_overrides", ov);
     }
     Ok(())
@@ -8935,7 +9211,7 @@ mod tests {
             .parse()
             .expect("valid TOML properties table");
         decode_local_record(
-            &doc["properties"],
+            doc["properties"].as_table_like().unwrap().iter(),
             false,
             "properties",
             &mut super::Inputs::default(),

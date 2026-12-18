@@ -19,7 +19,7 @@ use crate::{
 
 use super::{
     capture::{portable_key, with_value_name, Capture},
-    codec::{array_items, choice, field, invalid, table, Codec},
+    codec::{array_items, choice, field, invalid, table, Codec, Encode},
     collection::CategoryRequest,
     declaration::{Group, Inputs},
     keys::{selector_shape, SELECTOR_FIELDS},
@@ -659,7 +659,7 @@ fn capture_inner(recipe: &Recipe, bind: &InlineTable) -> Result<Value> {
             .filter(|source| source.reference().is_some() && !bind.contains_key(info.name()));
         bindings.insert(
             info.name(),
-            reference.map_or_else(|| InlineTable::new().into(), Codec::encode),
+            reference.map_or_else(|| InlineTable::new().into(), Encode::encode),
         );
     }
     let mut inner = InlineTable::new();

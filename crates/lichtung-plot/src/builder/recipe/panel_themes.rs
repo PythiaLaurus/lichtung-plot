@@ -6,7 +6,7 @@ use crate::{
     builder::panel_themes::PanelThemes,
     layout::{PanelPath, PanelStep},
     recipe::{
-        codec::{array_items, field, invalid, table, Codec},
+        codec::{array_items, field, invalid, table, Encode, TryEncode, Writer},
         schema::{self as grammar, Schema},
     },
     Result, Theme,
@@ -57,7 +57,11 @@ pub(super) fn read(fields: &dyn TableLike, path: &str) -> Result<Entries> {
     }))
 }
 
-pub(super) fn capture(fields: &mut InlineTable, themes: &PanelThemes) -> Result<()> {
+pub(super) fn capture(
+    fields: &mut InlineTable,
+    themes: &PanelThemes,
+    mut writer: Writer<'_>,
+) -> Result<()> {
     let mut array = toml_edit::Array::new();
     for (index, (panel, theme)) in themes.entries().iter().enumerate() {
         crate::operation::check()?;
@@ -69,7 +73,13 @@ pub(super) fn capture(fields: &mut InlineTable, themes: &PanelThemes) -> Result<
         }
         let mut item = InlineTable::new();
         item.insert("panel", panel.encode());
-        item.insert("theme", theme.encode());
+        item.insert(
+            "theme",
+            theme.encode_field(
+                writer.as_deref_mut(),
+                &format!("panel_themes[{index}].theme"),
+            )?,
+        );
         array.push(Value::from(item));
     }
     if !array.is_empty() {

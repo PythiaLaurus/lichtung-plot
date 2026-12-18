@@ -6,7 +6,7 @@ mod header;
 use super::style::ProseStyle;
 use super::{
     capture::{portable_key, Capture},
-    codec::{array_items, field, invalid, table, Codec},
+    codec::{array_items, field, invalid, table, Codec, Encode, TryEncode, Writer},
     declaration::{BindingRequirement, BindingValueType as Kind},
     plot_input::BuildInput,
     resolve::{DataReference, Resolver},
@@ -88,7 +88,10 @@ pub(super) fn capture_input(data: &TableData, ctx: &mut Capture, path: &str) -> 
         } else {
             let mut fields = Array::new();
             for i in 0..data.shape.1 {
-                let field = data.field(i).expect("column body");
+                crate::operation::check()?;
+                let field = data
+                    .field(i)
+                    .ok_or_else(|| invalid(format!("{role}[{i}]: missing column")))?;
                 if field.source_field().is_some() {
                     return Err(invalid(format!(
                         "{role}[{i}]: partial shared table selection"
@@ -247,13 +250,13 @@ const CELL: &[grammar::Field] = &[
     grammar::optional::<Text>("display"),
     grammar::optional::<usize>("row_span"),
     grammar::optional::<usize>("column_span"),
-    grammar::custom("style", false, appearance::schema),
+    grammar::optional::<CellStyle>("style"),
     grammar::optional::<usize>("edge_order"),
 ];
 const STYLE_CELL: &[grammar::Field] = &[
     grammar::custom("at", true, at_schema),
     grammar::optional::<ProseStyle>("display"),
-    grammar::custom("style", false, appearance::schema),
+    grammar::optional::<CellStyle>("style"),
     grammar::optional::<usize>("edge_order"),
 ];
 fn cell_schema(ctx: &mut Schema, visual: bool) -> serde_json::Value {
@@ -322,7 +325,10 @@ struct Presentation {
 impl Presentation {
     fn read(fields: &dyn TableLike, visual: bool) -> Result<Self> {
         let mut presentation = Self {
-            style: fields.get("style").map(appearance::read).transpose()?,
+            style: fields
+                .get("style")
+                .map(|item| CellStyle::decode(item, None))
+                .transpose()?,
             order: fields
                 .get("edge_order")
                 .map(|v| usize::decode(v, None).map(|n| n as u64))
@@ -518,9 +524,10 @@ impl Plan {
     }
 }
 
-fn capture_presentation(cell: &Cell, item: &mut InlineTable, visual: bool) -> Result<()> {
+fn capture_presentation(cell: &Cell, item: &mut InlineTable, mut writer: Writer<'_>) -> Result<()> {
+    let visual = writer.is_none();
     if let Some(style) = cell.get_style() {
-        item.insert("style", appearance::encode(style)?);
+        item.insert("style", style.encode_field(writer.as_deref_mut(), "style")?);
         if appearance::has_edges(style) {
             item.insert(
                 "edge_order",
@@ -533,7 +540,7 @@ fn capture_presentation(cell: &Cell, item: &mut InlineTable, visual: bool) -> Re
             ProseStyle::insert(item, "display", text)?;
         } else {
             text.validate_recipe_text("table display")?;
-            item.insert("display", text.encode());
+            item.insert("display", text.encode_field(writer, "display")?);
         }
     }
     if !visual {
@@ -550,12 +557,15 @@ fn capture_presentation(cell: &Cell, item: &mut InlineTable, visual: bool) -> Re
 pub(crate) fn capture(
     data: &TableData,
     rows: Option<&crate::data::SourceRows>,
-    mut ctx: Option<&mut Capture>,
+    full: Option<(&mut Capture, &mut Capture)>,
     path: &str,
     fields: &mut InlineTable,
 ) -> Result<()> {
-    let visual = ctx.is_none();
-    decor::capture(data, rows, fields, visual)?;
+    // Style owns neither observation bindings nor inline formula inputs.
+    let (mut ctx, mut writer) = full.unzip();
+    let visual = writer.is_none();
+    decor::capture(data, rows, fields, writer.as_deref_mut())
+        .map_err(|e| e.with_prefix(&format!("{path}.table")))?;
     let mut cells = Array::new();
     for ((r, c), cell) in data.body_cells() {
         crate::operation::check()?;
@@ -563,7 +573,8 @@ pub(crate) fn capture(
             continue;
         }
         let mut item = InlineTable::new();
-        capture_presentation(cell, &mut item, visual)?;
+        capture_presentation(cell, &mut item, writer.as_deref_mut())
+            .map_err(|e| e.with_prefix(&format!("{path}.cells[{}]", cells.len())))?;
         if visual && item.is_empty() {
             continue;
         }

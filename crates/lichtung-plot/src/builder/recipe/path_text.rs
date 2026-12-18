@@ -13,7 +13,7 @@ use crate::{
         PathTextGuide,
     },
     recipe::{
-        codec::{choice, field, invalid, table, Codec},
+        codec::{choice, field, invalid, table, Codec, Encode},
         declaration::Inputs,
         schema::{self as grammar, Schema},
     },
@@ -57,6 +57,18 @@ pub(super) fn admits(key: &str) -> bool {
 
 choice!(PathAlign { Start => "start", Center => "center", End => "end" });
 
+impl Encode for PathStation {
+    fn encode(&self) -> Value {
+        let mut at = InlineTable::new();
+        let (unit, value) = match self {
+            Self::Px(v) => ("px", v),
+            Self::Fraction(v) => ("fraction", v),
+        };
+        at.insert(unit, value.encode());
+        at.into()
+    }
+}
+
 impl Codec for PathStation {
     fn schema(_: &mut Schema) -> serde_json::Value {
         grammar::one_of([
@@ -66,16 +78,6 @@ impl Codec for PathStation {
                 &["fraction"],
             ),
         ])
-    }
-
-    fn encode(&self) -> Value {
-        let mut at = InlineTable::new();
-        let (unit, value) = match self {
-            Self::Px(v) => ("px", v),
-            Self::Fraction(v) => ("fraction", v),
-        };
-        at.insert(unit, value.encode());
-        at.into()
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -233,7 +235,7 @@ pub(super) fn style_layout(ctx: &mut Schema) -> serde_json::Value {
             json!({
                 "properties": {
                     "anchor":false, "offset":false, "orientation":false, "rotation_mode":false,
-                    "wrapping":false, "overlap":false, "alignment":false,
+                    "frame":false, "wrapping":false, "overlap":false, "alignment":false,
                     "bounds":{"properties":{"max_width":{"const":false},"max_height":{"const":false}}},
                     "overflow":{"properties":{"failure":{"not":{"const":"visible"}}}}
                 }

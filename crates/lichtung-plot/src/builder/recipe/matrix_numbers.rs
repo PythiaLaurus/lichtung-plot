@@ -1,5 +1,6 @@
 //! Portable per-variable numeric policies, addressed by complete original keys.
 
+use crate::recipe::codec::Writer;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -81,6 +82,7 @@ fn read_entries<T>(
 fn encode<'a>(
     formats: impl Iterator<Item = (&'a RawKey, &'a NumericFormat)>,
     style: bool,
+    mut writer: Writer<'_>,
 ) -> Result<Array> {
     let mut entries = Array::new();
     for (variable, format) in formats {
@@ -89,7 +91,7 @@ fn encode<'a>(
         let declaration = if style {
             format.style_recipe_value(false)
         } else {
-            format.recipe_value()
+            format.recipe_value(writer.as_deref_mut())
         }
         .map_err(|error| error.with_prefix(&format!("{FIELD}[{variable:?}]")))?;
         entry.insert("format", declaration);
@@ -102,6 +104,7 @@ pub(super) fn capture(
     source: &PlotDescription,
     fields: &mut InlineTable,
     style: bool,
+    writer: Writer<'_>,
 ) -> Result<()> {
     let Some(variables) = source.matrix_variables() else {
         return Ok(());
@@ -115,6 +118,7 @@ pub(super) fn capture(
                 .map(|format| (&variable.key, format.as_ref()))
         }),
         style,
+        writer,
     )?;
     if !entries.is_empty() {
         fields.insert(FIELD, entries.into());
@@ -186,7 +190,11 @@ pub(super) fn apply_style(
 
 pub(super) fn project(source: &dyn TableLike, target: &mut InlineTable) -> Result<()> {
     let formats = read(source.get(FIELD))?;
-    let entries = encode(formats.iter().map(|(key, format)| (key, format)), true)?;
+    let entries = encode(
+        formats.iter().map(|(key, format)| (key, format)),
+        true,
+        None,
+    )?;
     if !entries.is_empty() {
         target.insert(FIELD, entries.into());
     }

@@ -4167,68 +4167,6 @@
         }
       ]
     },
-    "CellStroke": {
-      "anyOf": [
-        {
-          "const": false
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "cap": {
-              "$ref": "#/$defs/String"
-            },
-            "join": {
-              "$ref": "#/$defs/String"
-            },
-            "miter_limit": {
-              "$ref": "#/$defs/f64"
-            },
-            "paint": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Color"
-                },
-                {
-                  "properties": {
-                    "kind": {
-                      "enum": [
-                        "solid",
-                        "linear",
-                        "radial",
-                        "hatch",
-                        "tile"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "kind"
-                  ],
-                  "type": "object"
-                }
-              ]
-            },
-            "pattern": {
-              "$ref": "#/$defs/LinePattern"
-            },
-            "space": {
-              "enum": [
-                "screen",
-                "local"
-              ]
-            },
-            "width": {
-              "$ref": "#/$defs/f64"
-            }
-          },
-          "required": [
-            "paint",
-            "width"
-          ],
-          "type": "object"
-        }
-      ]
-    },
     "CellStyle": {
       "additionalProperties": false,
       "properties": {
@@ -4236,53 +4174,25 @@
           "$ref": "#/$defs/TextAlignment"
         },
         "bottom": {
-          "$ref": "#/$defs/CellStroke"
+          "$ref": "#/$defs/Option_Stroke"
         },
         "fill": {
-          "anyOf": [
-            {
-              "const": false
-            },
-            {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Color"
-                },
-                {
-                  "properties": {
-                    "kind": {
-                      "enum": [
-                        "solid",
-                        "linear",
-                        "radial",
-                        "hatch",
-                        "tile"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "kind"
-                  ],
-                  "type": "object"
-                }
-              ]
-            }
-          ]
+          "$ref": "#/$defs/Option_Paint"
         },
         "left": {
-          "$ref": "#/$defs/CellStroke"
+          "$ref": "#/$defs/Option_Stroke"
         },
         "padding": {
           "$ref": "#/$defs/Insets"
         },
         "right": {
-          "$ref": "#/$defs/CellStroke"
+          "$ref": "#/$defs/Option_Stroke"
         },
         "text_style": {
           "$ref": "#/$defs/TextTheme"
         },
         "top": {
-          "$ref": "#/$defs/CellStroke"
+          "$ref": "#/$defs/Option_Stroke"
         }
       },
       "required": [],
@@ -4900,76 +4810,7 @@
           "$ref": "#/$defs/PlacePoint"
         },
         "stroke": {
-          "anyOf": [
-            {
-              "const": false
-            },
-            {
-              "additionalProperties": false,
-              "properties": {
-                "cap": {
-                  "enum": [
-                    "butt",
-                    "round",
-                    "square"
-                  ]
-                },
-                "join": {
-                  "enum": [
-                    "miter",
-                    "round",
-                    "bevel"
-                  ]
-                },
-                "miter_limit": {
-                  "minimum": 1,
-                  "type": "number"
-                },
-                "paint": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/$defs/Color"
-                    },
-                    {
-                      "properties": {
-                        "kind": {
-                          "enum": [
-                            "solid",
-                            "linear",
-                            "radial",
-                            "hatch",
-                            "tile"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "kind"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                },
-                "pattern": {
-                  "$ref": "#/$defs/LinePattern"
-                },
-                "space": {
-                  "enum": [
-                    "screen",
-                    "local"
-                  ]
-                },
-                "width": {
-                  "minimum": 0,
-                  "type": "number"
-                }
-              },
-              "required": [
-                "paint",
-                "width"
-              ],
-              "type": "object"
-            }
-          ]
+          "$ref": "#/$defs/Option_Stroke"
         },
         "visible": {
           "$ref": "#/$defs/bool"
@@ -10956,6 +10797,9 @@
         "significance": {
           "$ref": "#/$defs/Inherited_SignificanceGeometry"
         },
+        "text_frame": {
+          "$ref": "#/$defs/Inherited_TextFrameTheme"
+        },
         "waterfall_shelf": {
           "$ref": "#/$defs/Inherited_ValueShelfSpacing"
         }
@@ -12051,6 +11895,36 @@
       "required": [],
       "type": "object"
     },
+    "Inherited_TextFrameTheme": {
+      "additionalProperties": false,
+      "properties": {
+        "fill": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "$ref": "#/$defs/Paint"
+            }
+          ]
+        },
+        "padding": {
+          "$ref": "#/$defs/Insets"
+        },
+        "stroke": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "$ref": "#/$defs/Stroke"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "Inherited_TextPanelSpacing": {
       "additionalProperties": false,
       "properties": {
@@ -12626,14 +12500,7 @@
               "type": "array"
             },
             "gap_paint": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "object"
-                }
-              ]
+              "$ref": "#/$defs/Paint"
             },
             "offset": {
               "type": "number"
@@ -14947,6 +14814,16 @@
         }
       ]
     },
+    "Option_Paint": {
+      "anyOf": [
+        {
+          "const": false
+        },
+        {
+          "$ref": "#/$defs/Paint"
+        }
+      ]
+    },
     "Option_PaintBatchRef": {
       "anyOf": [
         {
@@ -15034,6 +14911,16 @@
         },
         {
           "$ref": "#/$defs/String"
+        }
+      ]
+    },
+    "Option_Stroke": {
+      "anyOf": [
+        {
+          "const": false
+        },
+        {
+          "$ref": "#/$defs/Stroke"
         }
       ]
     },
@@ -15194,6 +15081,273 @@
         },
         {
           "$ref": "#/$defs/AbsoluteInsets"
+        }
+      ]
+    },
+    "Paint": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Color"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "solid"
+            }
+          },
+          "required": [
+            "kind",
+            "color"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "end": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "kind": {
+              "const": "linear"
+            },
+            "space": {
+              "$ref": "#/$defs/Transform2D"
+            },
+            "spread": {
+              "enum": [
+                "pad",
+                "repeat",
+                "reflect"
+              ]
+            },
+            "start": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "stops": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "color": {
+                    "$ref": "#/$defs/Color"
+                  },
+                  "offset": {
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "offset",
+                  "color"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "transform": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "start",
+            "end",
+            "stops"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "center": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "focal": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "kind": {
+              "const": "radial"
+            },
+            "radius": {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            "space": {
+              "$ref": "#/$defs/Transform2D"
+            },
+            "spread": {
+              "enum": [
+                "pad",
+                "repeat",
+                "reflect"
+              ]
+            },
+            "stops": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "color": {
+                    "$ref": "#/$defs/Color"
+                  },
+                  "offset": {
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "offset",
+                  "color"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "transform": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "center",
+            "radius",
+            "stops"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "angle": {
+              "$ref": "#/$defs/f64"
+            },
+            "background": {
+              "$ref": "#/$defs/Color"
+            },
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "hatch"
+            },
+            "origin": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "spacing": {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            "width": {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "angle",
+            "spacing",
+            "width",
+            "color"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "element"
+                  ]
+                },
+                {
+                  "required": [
+                    "asset"
+                  ]
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "element": {
+              "$ref": "#/$defs/Element"
+            },
+            "kind": {
+              "const": "tile"
+            },
+            "origin": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "size": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "transform": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "size"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -17403,6 +17557,7 @@
                 }
               }
             },
+            "frame": false,
             "offset": false,
             "orientation": false,
             "overflow": {
@@ -53799,6 +53954,50 @@
     "String": {
       "type": "string"
     },
+    "Stroke": {
+      "additionalProperties": false,
+      "properties": {
+        "cap": {
+          "enum": [
+            "butt",
+            "round",
+            "square"
+          ]
+        },
+        "join": {
+          "enum": [
+            "miter",
+            "round",
+            "bevel"
+          ]
+        },
+        "miter_limit": {
+          "minimum": 1.0,
+          "type": "number"
+        },
+        "paint": {
+          "$ref": "#/$defs/Paint"
+        },
+        "pattern": {
+          "$ref": "#/$defs/LinePattern"
+        },
+        "space": {
+          "enum": [
+            "screen",
+            "local"
+          ]
+        },
+        "width": {
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "paint",
+        "width"
+      ],
+      "type": "object"
+    },
     "TableHeaderValue": {
       "anyOf": [
         {
@@ -54271,6 +54470,74 @@
         "preferred_size_first"
       ]
     },
+    "TextFrame": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "properties": {
+              "radius_px": false
+            }
+          },
+          "if": {
+            "properties": {
+              "shape": {
+                "const": "round"
+              }
+            },
+            "required": [
+              "shape"
+            ]
+          },
+          "then": {
+            "required": [
+              "radius_px"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "fill": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "$ref": "#/$defs/Paint"
+            }
+          ]
+        },
+        "padding": {
+          "$ref": "#/$defs/Insets"
+        },
+        "radius_px": {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "shape": {
+          "$ref": "#/$defs/TextFrameShape"
+        },
+        "stroke": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "$ref": "#/$defs/Stroke"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "TextFrameShape": {
+      "enum": [
+        "square",
+        "round",
+        "pill"
+      ]
+    },
     "TextLayout": {
       "additionalProperties": false,
       "properties": {
@@ -54291,6 +54558,9 @@
         },
         "fit_priority": {
           "$ref": "#/$defs/TextFitPriority"
+        },
+        "frame": {
+          "$ref": "#/$defs/TextFrame"
         },
         "offset": {
           "$ref": "#/$defs/TextOffset"
@@ -55749,6 +56019,50 @@
         "keep",
         "trim"
       ]
+    },
+    "Transform2D": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/f64"
+            },
+            "maxItems": 6,
+            "minItems": 6,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "before": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/f64"
+            },
+            "maxItems": 6,
+            "minItems": 6,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "blend_x": {
+          "$ref": "#/$defs/Transform2D"
+        },
+        "blend_y": {
+          "$ref": "#/$defs/Transform2D"
+        },
+        "space": {
+          "type": "string"
+        },
+        "x_axis": {
+          "$ref": "#/$defs/AxisRef"
+        },
+        "y_axis": {
+          "$ref": "#/$defs/AxisRef"
+        }
+      },
+      "required": [],
+      "type": "object"
     },
     "ValueScope": {
       "enum": [

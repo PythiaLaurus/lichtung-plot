@@ -14,7 +14,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     bindings::{BindingObject, KeyProjection, Selection},
-    codec::{field, invalid, table, Codec},
+    codec::{field, invalid, table, Codec, Encode},
     declaration::{BindingRequirement, BindingValueType, Group},
     resolve::Resolver,
 };
@@ -518,11 +518,7 @@ const GENERATED_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("verbatim_label"),
 ];
 
-impl Codec for GeneratedColumns {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, GENERATED_FIELDS)
-    }
-
+impl Encode for GeneratedColumns {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("value_name", self.field.encode());
@@ -534,6 +530,13 @@ impl Codec for GeneratedColumns {
         }
         fields.into()
     }
+}
+
+impl Codec for GeneratedColumns {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, GENERATED_FIELDS)
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, GENERATED_FIELDS)?;
         let name = field(fields, "value_name", Some("Variable".to_owned()))?;

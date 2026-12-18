@@ -1,9 +1,9 @@
 //! Table and axis declarations. Ordered rules preserve shared-edge priority;
 //! track slots are independent of the selected field and of its display name.
 use super::{
-    appearance, array_items, field, grammar, header, invalid, portable_key, table, Arc, Array,
-    BTreeSet, Cell, Codec, InlineTable, Item, MemberAddress, Presentation, RawKey, Result, Schema,
-    TableData, TableLike, Value,
+    array_items, field, grammar, header, invalid, portable_key, table, Arc, Array, BTreeSet, Cell,
+    Codec, Encode, InlineTable, Item, MemberAddress, Presentation, RawKey, Result, Schema,
+    TableData, TableLike, TryEncode, Value, Writer,
 };
 use crate::builder::recipe::{axis_bound_schema, decode_axis_value, encode_axis_value};
 use crate::{
@@ -70,7 +70,7 @@ pub(crate) const TABLE: grammar::Field = grammar::custom("table", false, |ctx| s
 
 const RULE: &[grammar::Field] = &[
     grammar::custom("at", true, |_| grammar::primitive("object")),
-    grammar::custom("style", true, appearance::schema),
+    grammar::mandatory::<CellStyle>("style"),
 ];
 const FORMAT: &[grammar::Field] = &[
     grammar::mandatory::<RawKey>("column_key"),
@@ -97,7 +97,7 @@ pub(crate) fn schema(ctx: &mut Schema, visual: bool) -> serde_json::Value {
         grammar::declare_property(&mut fmt, "format", NumericFormat::style_schema(ctx));
     }
     let mut fields = vec![
-        ("style", appearance::schema(ctx)),
+        ("style", ctx.reference::<CellStyle>()),
         ("formats", grammar::array(fmt)),
     ];
     if !visual {
@@ -138,8 +138,9 @@ pub(super) fn capture(
     data: &TableData,
     rows: Option<&SourceRows>,
     target: &mut InlineTable,
-    visual: bool,
+    mut writer: Writer<'_>,
 ) -> Result<()> {
+    let visual = writer.is_none();
     let mut fields = InlineTable::new();
     if !visual {
         if let Some(alignment) = &data.alignment {
@@ -147,7 +148,7 @@ pub(super) fn capture(
         }
     }
     if let Some(style) = data.styles.table() {
-        fields.insert("style", appearance::encode(style)?);
+        fields.insert("style", style.encode_field(writer.as_deref_mut(), "style")?);
     }
     let mut formats = Array::new();
     let mut ordered = data
@@ -157,31 +158,35 @@ pub(super) fn capture(
         .collect::<Result<Vec<_>>>()?;
     ordered.sort_by_key(|entry| entry.0);
     for (_, key, format) in ordered {
+        crate::operation::check()?;
         let mut item = InlineTable::new();
         item.insert("column_key", portable_key(key)?);
-        item.insert(
-            "format",
-            if visual {
-                format.style_recipe_value(false)?
-            } else {
-                format.recipe_value()?
-            },
-        );
+        let value = if visual {
+            format.style_recipe_value(false)
+        } else {
+            format.recipe_value(writer.as_deref_mut())
+        }
+        .map_err(|e| e.with_prefix(&format!("formats[{}].format", formats.len())))?;
+        item.insert("format", value);
         formats.push(Value::from(item));
     }
     put(&mut fields, "formats", formats);
     for row in [true, false] {
+        let styles = if row { "row_styles" } else { "column_styles" };
         let mut rules = Array::new();
         for (address, style) in data.styles.ordered(row) {
+            crate::operation::check()?;
             let mut rule = with_address(address, row)?;
-            rule.insert("style", appearance::encode(style)?);
+            rule.insert(
+                "style",
+                style
+                    .encode_field(writer.as_deref_mut(), "style")
+                    .map_err(|e| e.with_prefix(&format!("{styles}[{}]", rules.len())))?,
+            );
             rules.push(Value::from(rule));
         }
-        put(
-            &mut fields,
-            if row { "row_styles" } else { "column_styles" },
-            rules,
-        );
+        put(&mut fields, styles, rules);
+        let key = if row { "row_headers" } else { "column_headers" };
         let mut headers = Array::new();
         let cells = if row {
             &data.row_headers
@@ -189,6 +194,7 @@ pub(super) fn capture(
             &data.column_headers
         };
         for (&(r, c), cell) in &cells.anchors {
+            crate::operation::check()?;
             if cell.default_header && cell.get_style().is_none() {
                 continue;
             }
@@ -196,7 +202,8 @@ pub(super) fn capture(
             if !visual && !cell.default_header {
                 item.insert("value", header::encode(cell.value())?);
             }
-            super::capture_presentation(cell, &mut item, visual)?;
+            super::capture_presentation(cell, &mut item, writer.as_deref_mut())
+                .map_err(|e| e.with_prefix(&format!("{key}[{}]", headers.len())))?;
             if item.is_empty() {
                 continue;
             }
@@ -209,11 +216,7 @@ pub(super) fn capture(
             item.extend(with_address(&address, row)?);
             headers.push(Value::from(item));
         }
-        put(
-            &mut fields,
-            if row { "row_headers" } else { "column_headers" },
-            headers,
-        );
+        put(&mut fields, key, headers);
         if !visual {
             tracks::capture(
                 &mut fields,
@@ -326,7 +329,10 @@ impl Decor {
             .get("align_columns")
             .map(read_alignment)
             .transpose()?;
-        config.style = fields.get("style").map(appearance::read).transpose()?;
+        config.style = fields
+            .get("style")
+            .map(|item| CellStyle::decode(item, None))
+            .transpose()?;
         let mut seen = HashSet::new();
         for entry in entries(fields, "formats")? {
             let entry = grammar::record_fields(entry, FORMAT)?;
@@ -353,10 +359,8 @@ impl Decor {
             }
             for entry in entries(fields, if row { "row_styles" } else { "column_styles" })? {
                 let entry = grammar::record_fields(entry, RULE)?;
-                axis.styles.push((
-                    read_address(entry, row)?,
-                    appearance::read(required(entry, "style")?)?,
-                ));
+                axis.styles
+                    .push((read_address(entry, row)?, field(entry, "style", None)?));
             }
             for entry in entries(fields, if row { "row_headers" } else { "column_headers" })? {
                 let fields = super::cell_fields(entry, visual)?;

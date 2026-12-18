@@ -4,13 +4,22 @@ use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
     layout::{Insets, Length, PaintBatchRef, Rect, RectRef},
-    recipe::codec::{field, invalid, Codec},
+    recipe::codec::{field, invalid, Codec, Encode},
     Result,
 };
 
 use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{absolute_insets, ExportRegion, Padding, RegionTarget, Selection};
+
+impl Encode for RegionTarget {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Rect(rect) => rect.encode(),
+            Self::Reference(reference) => reference.encode(),
+        }
+    }
+}
 
 impl Codec for RegionTarget {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
@@ -21,13 +30,6 @@ impl Codec for RegionTarget {
             ),
             ctx.reference::<RectRef>(),
         ])
-    }
-
-    fn encode(&self) -> Value {
-        match self {
-            Self::Rect(rect) => rect.encode(),
-            Self::Reference(reference) => reference.encode(),
-        }
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -47,6 +49,15 @@ pub(in crate::output) fn pad_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.reference::<Padding>()
 }
 
+impl Encode for Padding {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Fixed(insets) => insets.encode(),
+            Self::Layout => "layout".into(),
+        }
+    }
+}
+
 impl Codec for Padding {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::any_of([
@@ -54,13 +65,6 @@ impl Codec for Padding {
             serde_json::json!({"type":"number","minimum":0}),
             crate::recipe::theme::absolute_insets_schema(ctx),
         ])
-    }
-
-    fn encode(&self) -> Value {
-        match self {
-            Self::Fixed(insets) => insets.encode(),
-            Self::Layout => "layout".into(),
-        }
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -98,31 +102,7 @@ const REGION_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<RegionTarget>>("within"),
     grammar::optional::<Option<crate::output::PngSizing>>("pixel_coverage"),
 ];
-impl Codec for ExportRegion {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        let structured = grammar::with(
-            grammar::record(ctx, REGION_FIELDS),
-            serde_json::json!({
-                "allOf":[
-                    {"if":{"properties":{"kind":{"const":"rect"}}},"then":{"required":["target"]},"else":{"not":{"required":["target"]}}},
-                    {"if":{"properties":{"kind":{"not":{"const":"tight"}}}},"then":{
-                        "properties":{
-                            "include":{"maxItems":0},
-                            "exclude":{"maxItems":0},
-                            "within":{"const":false},
-                            "pixel_coverage":{"const":false}
-                        }
-                    }}
-                ]
-            }),
-        );
-        grammar::one_of([
-            grammar::choices(&["full", "tight"]),
-            ctx.reference::<RegionTarget>(),
-            structured,
-        ])
-    }
-
+impl Encode for ExportRegion {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         if let Some(padding) = &self.padding {
@@ -154,6 +134,32 @@ impl Codec for ExportRegion {
         }
         fields.insert("kind", kind.into());
         fields.into()
+    }
+}
+
+impl Codec for ExportRegion {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let structured = grammar::with(
+            grammar::record(ctx, REGION_FIELDS),
+            serde_json::json!({
+                "allOf":[
+                    {"if":{"properties":{"kind":{"const":"rect"}}},"then":{"required":["target"]},"else":{"not":{"required":["target"]}}},
+                    {"if":{"properties":{"kind":{"not":{"const":"tight"}}}},"then":{
+                        "properties":{
+                            "include":{"maxItems":0},
+                            "exclude":{"maxItems":0},
+                            "within":{"const":false},
+                            "pixel_coverage":{"const":false}
+                        }
+                    }}
+                ]
+            }),
+        );
+        grammar::one_of([
+            grammar::choices(&["full", "tight"]),
+            ctx.reference::<RegionTarget>(),
+            structured,
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {

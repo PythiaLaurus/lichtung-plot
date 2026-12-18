@@ -10,7 +10,7 @@ use crate::{
     layout::{FacetBinding, FacetCell},
     recipe::{
         capture::{portable_key, Capture},
-        codec::{array_items, field, invalid, table, Codec},
+        codec::{array_items, field, invalid, table, Codec, Encode},
         declaration::{BindingRequirement, BindingValueType, Group},
     },
     significance::{
@@ -50,11 +50,7 @@ const LAYOUT_FIELDS: &[grammar::Field] = &[
     ),
 ];
 
-impl Codec for SignificanceLayout {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, LAYOUT_FIELDS)
-    }
-
+impl Encode for SignificanceLayout {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("placement", self.get_placement().encode());
@@ -67,6 +63,12 @@ impl Codec for SignificanceLayout {
             fields.insert("tick_height_px", value.encode());
         }
         fields.into()
+    }
+}
+
+impl Codec for SignificanceLayout {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, LAYOUT_FIELDS)
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -99,14 +101,7 @@ pub(super) fn read_layout(fields: &dyn TableLike) -> Result<Option<SignificanceL
         .transpose()
 }
 
-impl Codec for SignificanceMark {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([
-            ctx.reference::<f64>(),
-            grammar::choices(&["ns", "*", "**", "***", "****"]),
-        ])
-    }
-
+impl Encode for SignificanceMark {
     fn encode(&self) -> Value {
         match self {
             Self::PValue(value) => value.encode(),
@@ -117,6 +112,16 @@ impl Codec for SignificanceMark {
             Self::FourStars => "****".into(),
         }
     }
+}
+
+impl Codec for SignificanceMark {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            ctx.reference::<f64>(),
+            grammar::choices(&["ns", "*", "**", "***", "****"]),
+        ])
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let value = match item.as_str() {
             Some("ns") => Self::NotSignificant,

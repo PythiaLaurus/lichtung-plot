@@ -16,7 +16,7 @@ use crate::{
 use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
-    codec::{field, invalid, Codec},
+    codec::{field, invalid, Codec, Encode},
     keys::{selector_record, selector_shape, single_selector_schema, SELECTOR_FIELDS},
 };
 
@@ -332,7 +332,7 @@ macro_rules! path_inputs {
 }
 path_inputs!(&str, String, &String, &Path, PathBuf, &PathBuf);
 
-fn encode_map<T: Codec>(entries: &[(String, T)]) -> Value {
+fn encode_map<T: Encode>(entries: &[(String, T)]) -> Value {
     let mut record = InlineTable::new();
     for (key, value) in entries {
         record.insert(key, value.encode());
@@ -408,14 +408,7 @@ pub(super) fn file_source_schema(ctx: &mut Schema) -> serde_json::Value {
     grammar::record(ctx, FILE_SOURCE_FIELDS)
 }
 
-impl Codec for BindingSource {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([
-            file_source_schema(ctx),
-            selector_shape(ctx, BINDING_REFERENCE_FIELDS, SELECTOR_FIELDS),
-        ])
-    }
-
+impl Encode for BindingSource {
     fn encode(&self) -> Value {
         match &self.source {
             Source::Reference { name, selector } => {
@@ -469,6 +462,15 @@ impl Codec for BindingSource {
                 fields.into()
             }
         }
+    }
+}
+
+impl Codec for BindingSource {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            file_source_schema(ctx),
+            selector_shape(ctx, BINDING_REFERENCE_FIELDS, SELECTOR_FIELDS),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {

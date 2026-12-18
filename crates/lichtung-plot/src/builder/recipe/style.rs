@@ -9,7 +9,7 @@ use crate::{
     input::PlotInput,
     kind::{Capability, Marker},
     recipe::{
-        codec::{field, invalid, table, Codec},
+        codec::{field, invalid, table, Codec, Encode, TryEncode},
         figure::plot_kind,
         style::{is_style, style_theme, ProseStyle},
         Recipe,
@@ -176,7 +176,6 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
     authored(fields, "markers_visible", &payload.markers_visible, &true);
     authored(fields, "color_by_sign", &payload.color_by_sign, &false);
     authored(fields, "zero_line", &payload.zero_line, &false);
-    payload.text_layouts.capture_visual(fields);
     if let Some(value) = &payload.categorical_color_scale {
         fields.insert("categorical_color_scale", value.encode());
     }
@@ -195,7 +194,10 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Res
         fields.insert("significance_mark_style", value.encode());
     }
     if let Some(value) = &payload.interaction_styles {
-        fields.insert("interaction_styles", value.encode());
+        fields.insert(
+            "interaction_styles",
+            crate::recipe::codec::try_array(value, None)?,
+        );
     }
     if let PlotInput::Dumbbell { endpoints, .. } = payload.input.as_ref() {
         let mut appearance = InlineTable::new();
@@ -243,13 +245,13 @@ fn capture_v04_style(description: &PlotDescription, fields: &mut InlineTable) ->
             fields.insert("point_outline_stroke", Value::from(false));
         }
         crate::style::StyleOverride::Set(s) => {
-            fields.insert("point_outline_stroke", super::overrides::encode_stroke(s)?);
+            fields.insert("point_outline_stroke", s.try_encode(None)?);
         }
     }
     if !payload.primary_path_effects.is_empty() {
         fields.insert(
             "primary_path_effects",
-            super::overrides::encode_path_effects(&payload.primary_path_effects)?,
+            super::overrides::encode_path_effects(&payload.primary_path_effects, None)?,
         );
     }
     Ok(())
@@ -774,12 +776,12 @@ impl PlotDescription {
             self.payload.theme.as_deref()
         };
         if let Some(theme) = theme {
-            fields.insert("theme", theme.encode());
+            fields.insert("theme", theme.encode_field(None, "plot style theme")?);
         }
-        super::panel_themes::capture(&mut fields, &self.payload.panel_themes)?;
+        super::panel_themes::capture(&mut fields, &self.payload.panel_themes, None)?;
         capture_prose(self, &mut fields)?;
+        self.payload.text_layouts.capture_visual(&mut fields)?;
         if let PlotInput::Table(data) = self.input_ref() {
-            self.payload.text_layouts.capture_visual(&mut fields);
             crate::recipe::table::capture(
                 data,
                 self.configured_source_rows()?,
@@ -794,7 +796,7 @@ impl PlotDescription {
         guide_text::capture(self, &mut fields)?;
         layers::capture(self, &mut fields)?;
         capture_alpha(self.kind(), &self.payload.alpha, &mut fields)?;
-        if let Some(ov) = super::overrides::capture_element_overrides(self, true)? {
+        if let Some(ov) = super::overrides::capture_element_overrides(self, None, true)? {
             fields.insert("element_overrides", ov);
         }
         Ok(fields.into())
@@ -863,7 +865,10 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
     style.insert("scope", "style".into());
     style.insert("kind", kind.name().into());
     if root {
-        style.insert("theme", effective_theme(source, parent)?.encode());
+        style.insert(
+            "theme",
+            effective_theme(source, parent)?.encode_field(None, "plot theme")?,
+        );
     } else {
         copy_fields(source, &mut style, &["theme"])?;
     }
@@ -890,7 +895,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
         ],
     )?;
     if let Some(item) = source.get("text_layouts") {
-        TextRoles::decode(item, None)?.capture_visual(&mut style);
+        TextRoles::decode(item, None)?.capture_visual(&mut style)?;
     }
     copy_fields(
         source,

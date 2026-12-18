@@ -2,7 +2,7 @@
 
 use crate::{
     recipe::{
-        codec::{array_items, choice, field, invalid, Codec},
+        codec::{array_items, choice, field, invalid, Codec, Encode},
         schema::{self as grammar, Schema},
     },
     text::{FontStack, FontStyle, TextRunSize, TextRunStyle, TextWeight},
@@ -42,20 +42,13 @@ fn positive(_: &mut Schema) -> serde_json::Value {
     serde_json::json!({"type":"number","exclusiveMinimum":0})
 }
 
-impl Codec for TextRunStyle {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::with(
-            grammar::record(ctx, STYLE),
-            grammar::at_most_one(&["font_size", "relative_size"]),
-        )
-    }
-
+impl Encode for TextRunStyle {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         for (key, value) in [
             ("color", self.get_color().map(|v| v.encode())),
-            ("family", self.family_ref().map(Codec::encode)),
-            ("math_family", self.math_family_ref().map(Codec::encode)),
+            ("family", self.family_ref().map(Encode::encode)),
+            ("math_family", self.math_family_ref().map(Encode::encode)),
             ("weight", self.get_weight().map(|v| v.encode())),
             ("font_style", self.get_font_style().map(|v| v.encode())),
             ("underline", self.get_underline().map(|v| v.encode())),
@@ -89,6 +82,15 @@ impl Codec for TextRunStyle {
             fields.insert("features", Value::Array(values.collect()));
         }
         fields.into()
+    }
+}
+
+impl Codec for TextRunStyle {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, STYLE),
+            grammar::at_most_one(&["font_size", "relative_size"]),
+        )
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {

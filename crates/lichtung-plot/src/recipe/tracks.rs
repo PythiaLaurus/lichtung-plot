@@ -1,7 +1,7 @@
 //! Sparse track declarations. Grid allocations are never serialized.
 
 use super::{
-    codec::{array_items, field, invalid, table, Codec},
+    codec::{array_items, field, invalid, table, Codec, Encode},
     schema::{self, Schema},
 };
 use crate::{
@@ -11,28 +11,7 @@ use crate::{
 };
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
-impl Codec for TrackSize {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        let pixels = serde_json::json!({"type":"number","minimum":0});
-        let positive = serde_json::json!({"type":"number","exclusiveMinimum":0});
-        schema::one_of([
-            schema::literal("natural"),
-            schema::object([("fixed_px", pixels.clone())], &["fixed_px"]),
-            schema::object([("weight", positive.clone())], &["weight"]),
-            schema::object(
-                [("min_px", pixels.clone()), ("max_px", pixels)],
-                &["min_px", "max_px"],
-            ),
-            schema::object(
-                [
-                    ("opposite_index", ctx.reference::<usize>()),
-                    ("width_per_height", positive),
-                ],
-                &["opposite_index", "width_per_height"],
-            ),
-        ])
-    }
-
+impl Encode for TrackSize {
     fn encode(&self) -> Value {
         let mut t = InlineTable::new();
         match self.kind() {
@@ -56,6 +35,29 @@ impl Codec for TrackSize {
             }
         }
         t.into()
+    }
+}
+
+impl Codec for TrackSize {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let pixels = serde_json::json!({"type":"number","minimum":0});
+        let positive = serde_json::json!({"type":"number","exclusiveMinimum":0});
+        schema::one_of([
+            schema::literal("natural"),
+            schema::object([("fixed_px", pixels.clone())], &["fixed_px"]),
+            schema::object([("weight", positive.clone())], &["weight"]),
+            schema::object(
+                [("min_px", pixels.clone()), ("max_px", pixels)],
+                &["min_px", "max_px"],
+            ),
+            schema::object(
+                [
+                    ("opposite_index", ctx.reference::<usize>()),
+                    ("width_per_height", positive),
+                ],
+                &["opposite_index", "width_per_height"],
+            ),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {

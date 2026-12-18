@@ -1,9 +1,10 @@
 //! Facet-owned controls address a single local scientific mount. Generated
 //! members also need the edits made after the draw produced that occurrence.
 use super::{
-    array_items, collect_source, field, grammar, invalid, Codec, Faceted, HashSet, InlineTable,
-    Inputs, Item, PanelEdits, PlotDescription, Resolver, Result, Schema,
+    array_items, collect_source, field, grammar, invalid, Faceted, HashSet, InlineTable, Inputs,
+    Item, PanelEdits, PlotDescription, Resolver, Result, Schema,
 };
+use crate::recipe::codec::Encode;
 use crate::{
     builder::{
         mount::MountEdit,

@@ -12,6 +12,7 @@ pub(crate) mod declaration;
 mod definitions;
 mod document;
 pub(crate) mod figure;
+mod frame;
 mod graph;
 pub(crate) mod keys;
 pub(crate) mod panel;
@@ -49,7 +50,7 @@ use crate::{
     Result, Theme,
 };
 
-use codec::{invalid, Codec};
+use codec::{invalid, Codec, TryEncode};
 
 /// Initial stable recipe grammar version. Compatible declaration additions
 /// do not depend on the package's patch version.
@@ -171,11 +172,10 @@ impl Recipe {
     fn from_theme(theme: &Theme) -> Result<Self> {
         let mut document = DocumentMut::new();
         document["recipe_version"] = toml_edit::value(RECIPE_VERSION);
-        let toml_edit::Value::InlineTable(value) = theme.encode() else {
-            unreachable!("complete theme table")
+        let toml_edit::Value::InlineTable(value) = theme.encode_field(None, "theme")? else {
+            return Err(invalid("expected a theme table"));
         };
         document["theme"] = Item::Table(section(value));
-        theme::check_frame_role(&document["theme"])?;
         Ok(Self {
             document,
             base: PathBuf::new(),

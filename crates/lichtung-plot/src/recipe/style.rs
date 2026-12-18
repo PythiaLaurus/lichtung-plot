@@ -10,7 +10,7 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 use crate::{operation::OperationOptions, Result, Text, Theme};
 
 use super::{
-    codec::{field, invalid, Codec},
+    codec::{field, invalid, Codec, TryEncode},
     Recipe,
 };
 
@@ -126,7 +126,10 @@ pub(crate) fn project_existing_style(
         return Err(invalid("expected a style table"));
     };
     if root {
-        value.insert("theme", effective_theme(fields, parent)?.encode());
+        value.insert(
+            "theme",
+            effective_theme(fields, parent)?.encode_field(None, "theme")?,
+        );
     }
     Ok(value)
 }

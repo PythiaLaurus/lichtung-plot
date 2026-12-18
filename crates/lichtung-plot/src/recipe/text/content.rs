@@ -3,7 +3,7 @@
 use crate::{
     recipe::{
         boxes,
-        codec::{array_items, field, invalid, table_checked, Codec},
+        codec::{array_items, field, invalid, table_checked, Codec, Encode, TryEncode, Writer},
         schema::{self as grammar, Schema},
     },
     text::{TextLayout, TextRun, TextRunStyle},
@@ -140,11 +140,6 @@ impl Text {
 
     pub(crate) fn validate_recipe_text(&self, role: &str) -> Result<()> {
         self.validate_content(role)?;
-        if self.get_layout().and_then(TextLayout::get_frame).is_some() {
-            return Err(invalid(format!(
-                "{role}: TextLayout.frame cannot be saved in a recipe yet"
-            )));
-        }
         if self.get_markup_source().is_some() {
             return Ok(());
         }
@@ -171,28 +166,17 @@ impl Text {
     }
 }
 
-impl Codec for Text {
-    fn schema(ctx: &mut Schema) -> Shape {
-        let appearance = grammar::object(
-            [
-                ("style", ctx.reference::<TextTheme>()),
-                ("layout", ctx.reference::<TextLayout>()),
-            ],
-            &[],
-        );
-        grammar::any_of([
-            Self::recipe_content_schema(ctx),
-            grammar::with(appearance, json!({"minProperties":1})),
-        ])
-    }
-
-    fn encode(&self) -> Value {
+impl TryEncode for Text {
+    fn try_encode(&self, mut writer: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
         if let Some(style) = self.get_style() {
             fields.insert("style", style.encode());
         }
         if let Some(layout) = self.get_layout() {
-            fields.insert("layout", layout.encode());
+            fields.insert(
+                "layout",
+                layout.encode_field(writer.as_deref_mut(), "layout")?,
+            );
         }
         if let Some(alt) = self.get_alt_text() {
             fields.insert("alt", alt.into());
@@ -207,9 +191,11 @@ impl Codec for Text {
                         && matches!(run, TextRun::Plain(_) | TextRun::Math(_)) =>
                 {
                     if let TextRun::Plain(_) = run {
-                        let plain = run.get_source().expect("literal source");
+                        let plain = run
+                            .get_source()
+                            .ok_or_else(|| invalid("missing literal source"))?;
                         if fields.is_empty() {
-                            return plain.into();
+                            return Ok(plain.into());
                         }
                         fields.insert("plain", plain.into());
                     } else {
@@ -217,11 +203,27 @@ impl Codec for Text {
                     }
                 }
                 runs => {
-                    fields.insert("runs", encode_runs(runs));
+                    fields.insert("runs", encode_runs(runs, writer)?);
                 }
             }
         }
-        fields.into()
+        Ok(fields.into())
+    }
+}
+
+impl Codec for Text {
+    fn schema(ctx: &mut Schema) -> Shape {
+        let appearance = grammar::object(
+            [
+                ("style", ctx.reference::<TextTheme>()),
+                ("layout", ctx.reference::<TextLayout>()),
+            ],
+            &[],
+        );
+        grammar::any_of([
+            Self::recipe_content_schema(ctx),
+            grammar::with(appearance, json!({"minProperties":1})),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -259,8 +261,11 @@ pub(in crate::recipe) fn read_block(mut text: Text, fields: &dyn TableLike) -> R
     Ok(text)
 }
 
-fn encode_runs(runs: &[TextRun]) -> Value {
-    Value::Array(runs.iter().map(encode_run).collect())
+fn encode_runs(runs: &[TextRun], mut writer: Writer<'_>) -> Result<Value> {
+    runs.iter()
+        .map(|run| encode_run(run, writer.as_deref_mut()))
+        .collect::<Result<_>>()
+        .map(Value::Array)
 }
 
 pub(in crate::recipe) fn script_children(
@@ -278,36 +283,47 @@ pub(in crate::recipe) fn script_children(
         .filter_map(|(spec, child)| child.map(|child| (spec.name, child)))
 }
 
-fn encode_run(run: &TextRun) -> Value {
+fn encode_run(run: &TextRun, mut writer: Writer<'_>) -> Result<Value> {
+    crate::operation::check()?;
     if run.get_style().is_none() && run.get_alt_text().is_none() {
         match run {
-            TextRun::Plain(_) => return run.get_source().expect("literal source").into(),
-            TextRun::Span(_) => return encode_runs(run.children()),
+            TextRun::Plain(_) => {
+                return Ok(run
+                    .get_source()
+                    .ok_or_else(|| invalid("missing literal source"))?
+                    .into())
+            }
+            TextRun::Span(_) => return encode_runs(run.children(), writer),
             _ => {}
         }
     }
     let mut fields = InlineTable::new();
     match run {
         TextRun::Plain(_) => {
-            fields.insert("plain", run.get_source().expect("literal source").into());
+            fields.insert(
+                "plain",
+                run.get_source()
+                    .ok_or_else(|| invalid("missing literal source"))?
+                    .into(),
+            );
         }
         TextRun::Formula(_) => {
-            fields.insert("formula", boxes::encode(run));
+            fields.insert("formula", boxes::encode(run, writer)?);
         }
         TextRun::Math(_) => formula::encode(run, &mut fields),
         TextRun::Span(_) => {
-            fields.insert("span", encode_runs(run.children()));
+            fields.insert("span", encode_runs(run.children(), writer)?);
         }
         TextRun::Subscript(_) => {
-            fields.insert("subscript", encode_run(&run.children()[0]));
+            fields.insert("subscript", encode_run(&run.children()[0], writer)?);
         }
         TextRun::Superscript(_) => {
-            fields.insert("superscript", encode_run(&run.children()[0]));
+            fields.insert("superscript", encode_run(&run.children()[0], writer)?);
         }
         TextRun::Scripts(_) => {
             let mut scripts = InlineTable::new();
             for (name, child) in script_children(run) {
-                scripts.insert(name, encode_run(child));
+                scripts.insert(name, encode_run(child, writer.as_deref_mut())?);
             }
             fields.insert("scripts", scripts.into());
         }
@@ -318,7 +334,7 @@ fn encode_run(run: &TextRun) -> Value {
     if let Some(alt) = run.get_alt_text() {
         fields.insert("alt", alt.into());
     }
-    fields.into()
+    Ok(fields.into())
 }
 
 // The TOML reader already checked the authored containers. In particular,

@@ -4,6 +4,7 @@ use super::{
     array_items, collect_source, field, grammar, invalid, overrides, Array, Blueprint, Capture,
     Codec, InlineTable, Inputs, Item, LayerSlot, MountedPanel, Resolver, Result, Schema, Value,
 };
+use crate::recipe::codec::{Encode, TryEncode};
 use crate::{
     builder::recipe::paths,
     coordinates::{AxisRef, DataClip},
@@ -218,7 +219,7 @@ fn encode(options: &Overlay, active: &[LayerSlot], strip: &mut InlineTable) -> R
         row.insert("name", name.encode());
     }
     if let Some(key) = &options.key {
-        row.insert("key", key.encode());
+        row.insert("key", key.try_encode(None)?);
     }
     if let Some(view) = &options.source_view {
         row.insert("source_view", view.portable_value()?);

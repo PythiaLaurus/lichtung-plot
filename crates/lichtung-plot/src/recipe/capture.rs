@@ -11,7 +11,7 @@ use crate::{
 };
 
 use super::{
-    codec::{invalid, Codec},
+    codec::{invalid, Encode},
     declaration::RowSelection,
     keys::selector_pending,
     resolve::{DataReference, ValueScope},

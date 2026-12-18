@@ -130,6 +130,16 @@ const LABEL_SELECTION_FIELDS: &[crate::recipe::schema::Field] = &[
     crate::recipe::schema::optional::<LabelEndpoints>("endpoints"),
 ];
 
+impl crate::recipe::codec::Encode for CategoryLabelSelection {
+    fn encode(&self) -> toml_edit::Value {
+        let mut fields = toml_edit::InlineTable::new();
+        fields.insert("stride", self.stride.encode());
+        fields.insert("offset", self.offset.encode());
+        fields.insert("endpoints", self.endpoints.encode());
+        fields.into()
+    }
+}
+
 impl crate::recipe::codec::Codec for CategoryLabelSelection {
     fn schema(ctx: &mut crate::recipe::schema::Schema) -> serde_json::Value {
         use crate::recipe::schema as grammar;
@@ -138,13 +148,7 @@ impl crate::recipe::codec::Codec for CategoryLabelSelection {
             grammar::record(ctx, LABEL_SELECTION_FIELDS),
         ])
     }
-    fn encode(&self) -> toml_edit::Value {
-        let mut fields = toml_edit::InlineTable::new();
-        fields.insert("stride", self.stride.encode());
-        fields.insert("offset", self.offset.encode());
-        fields.insert("endpoints", self.endpoints.encode());
-        fields.into()
-    }
+
     fn decode(item: &toml_edit::Item, _: Option<Self>) -> Result<Self> {
         use crate::recipe::codec::field;
         if item.as_str() == Some("all") {

@@ -3,7 +3,7 @@
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
-    recipe::codec::{choice, field, invalid, Codec},
+    recipe::codec::{choice, field, invalid, Codec, Encode},
     Result,
 };
 
@@ -64,6 +64,21 @@ fn sizing(fields: &dyn TableLike) -> Result<Option<PngSizing>> {
     Ok(Some(sizing))
 }
 
+impl Encode for PngSizing {
+    fn encode(&self) -> Value {
+        let (key, value) = match *self {
+            Self::Source => ("sizing", "source".into()),
+            Self::Dpi(value) => ("dpi", value.encode()),
+            Self::Scale(value) => ("scale", value.encode()),
+            Self::Width(value) => ("width", value.encode()),
+            Self::Height(value) => ("height", value.encode()),
+        };
+        let mut fields = InlineTable::new();
+        fields.insert(key, value);
+        fields.into()
+    }
+}
+
 impl Codec for PngSizing {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::with(
@@ -77,46 +92,13 @@ impl Codec for PngSizing {
         )
     }
 
-    fn encode(&self) -> Value {
-        let (key, value) = match *self {
-            Self::Source => ("sizing", "source".into()),
-            Self::Dpi(value) => ("dpi", value.encode()),
-            Self::Scale(value) => ("scale", value.encode()),
-            Self::Width(value) => ("width", value.encode()),
-            Self::Height(value) => ("height", value.encode()),
-        };
-        let mut fields = InlineTable::new();
-        fields.insert(key, value);
-        fields.into()
-    }
-
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         sizing(grammar::record_fields(item, SIZING_FIELDS)?)?
             .ok_or_else(|| invalid("explicit PNG sampling is required"))
     }
 }
 
-impl Codec for Format {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        let mut fields = SIZING_FIELDS.to_vec();
-        fields.extend_from_slice(FORMAT_FIELDS);
-        let names = SIZING_FIELDS
-            .iter()
-            .map(|field| field.name)
-            .collect::<Vec<_>>();
-        let shape = grammar::with(grammar::record(ctx, &fields), grammar::at_most_one(&names));
-        let png=names.iter().map(|name|grammar::required(&[name])).chain(std::iter::once(serde_json::json!({"required":["compression"],"properties":{"compression":{"not":{"const":false}}}}))).collect::<Vec<_>>();
-        let constraints = serde_json::json!({
-            "allOf":[
-                {"if":{"required":["device"],"properties":{"device":{"const":"svg"}}},"then":{"not":{"anyOf":png}}},
-                {"if":{"required":["device"],"properties":{"device":{"const":"png"}}},"then":{"not":{"required":["preserve_text"]}}},
-                {"not":{"allOf":[{"required":["preserve_text"]},{"anyOf":png}]}},
-                {"not":{"required":["pad","region"],"properties":{"region":{"type":"object","required":["pad"]}}}},
-            ]
-        });
-        grammar::with(shape, constraints)
-    }
-
+impl Encode for Format {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("device", self.encoding.encode());
@@ -144,6 +126,28 @@ impl Codec for Format {
             fields.insert("matte", matte.encode());
         }
         fields.into()
+    }
+}
+
+impl Codec for Format {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let mut fields = SIZING_FIELDS.to_vec();
+        fields.extend_from_slice(FORMAT_FIELDS);
+        let names = SIZING_FIELDS
+            .iter()
+            .map(|field| field.name)
+            .collect::<Vec<_>>();
+        let shape = grammar::with(grammar::record(ctx, &fields), grammar::at_most_one(&names));
+        let png=names.iter().map(|name|grammar::required(&[name])).chain(std::iter::once(serde_json::json!({"required":["compression"],"properties":{"compression":{"not":{"const":false}}}}))).collect::<Vec<_>>();
+        let constraints = serde_json::json!({
+            "allOf":[
+                {"if":{"required":["device"],"properties":{"device":{"const":"svg"}}},"then":{"not":{"anyOf":png}}},
+                {"if":{"required":["device"],"properties":{"device":{"const":"png"}}},"then":{"not":{"required":["preserve_text"]}}},
+                {"not":{"allOf":[{"required":["preserve_text"]},{"anyOf":png}]}},
+                {"not":{"required":["pad","region"],"properties":{"region":{"type":"object","required":["pad"]}}}},
+            ]
+        });
+        grammar::with(shape, constraints)
     }
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {

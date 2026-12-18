@@ -9,7 +9,7 @@ use crate::coordinates::{
     AxisInterval, AxisOptions, AxisRef, AxisTick, MinorTicks, ProjectionTransformId, TickGeneration,
 };
 use crate::numeric::format::NumericFormat;
-use crate::recipe::codec::{field, invalid, table, Codec};
+use crate::recipe::codec::{field, invalid, table, Codec, Encode};
 use crate::recipe::schema::{self as grammar, Schema};
 use crate::{Color, Error, Result, Text};
 

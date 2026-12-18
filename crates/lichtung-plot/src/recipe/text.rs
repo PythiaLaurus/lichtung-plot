@@ -10,7 +10,7 @@ use crate::{
         position::{Coordinate, DataValue, Position},
         roles::TextRoles,
         TextAnchor, TextBounds, TextCoordinate, TextDirection, TextElision, TextEllipsis,
-        TextFailure, TextFit, TextFitGrouping, TextFitPriority, TextLayout, TextOffset,
+        TextFailure, TextFit, TextFitGrouping, TextFitPriority, TextFrame, TextLayout, TextOffset,
         TextOffsetFrame, TextOrientation, TextOverflow, TextOverlap, TextPosition, TextRotation,
         TextRotationMode, TextVisibility, TextWrapping,
     },
@@ -20,7 +20,8 @@ use crate::{
 use crate::recipe::schema::{self as grammar, Schema};
 
 use super::codec::{
-    choice, default_field, encode_field, field, invalid, record, retained, table, Codec,
+    choice, default_field, encode_field, field, invalid, record, retained, table, Codec, Encode,
+    TryEncode, Writer,
 };
 use super::style::prose;
 
@@ -44,24 +45,22 @@ pub(super) use content::{read_block, script_children, BLOCK_STYLE, SCRIPTS};
 
 macro_rules! layout_codec {
     ($($name:ident => $getter:ident : $type:ty),+ $(,)?) => {
+        impl TryEncode for TextLayout {
+            fn try_encode(&self, mut writer: Writer<'_>) -> Result<Value> {
+                let mut fields = InlineTable::new();
+                $(if let Some(value) = self.$getter() {
+                    fields.insert(stringify!($name), value.encode_field(writer.as_deref_mut(), stringify!($name))?);
+                })+
+                Ok(fields.into())
+            }
+        }
+
         impl Codec for TextLayout {
             fn schema(ctx:&mut Schema)->serde_json::Value {
                 grammar::object([$( (stringify!($name),ctx.reference::<$type>()), )+],&[])
             }
-            fn encode(&self) -> Value {
-                let mut fields = InlineTable::new();
-                // Codec::encode is infallible. Keep the unsupported field
-                // present so both Full and Style capture fail validation.
-                if self.get_frame().is_some() {fields.insert("frame",Value::from(false));}
-                $(if let Some(value) = self.$getter() {
-                    fields.insert(stringify!($name), value.encode());
-                })+
-                fields.into()
-            }
+
             fn decode(item:&Item, _:Option<Self>)->Result<Self>{
-                if item.get("frame").is_some() {
-                    return Err(invalid("TextLayout.frame cannot be saved in a recipe yet"));
-                }
                 let fields = table(item, &[$(stringify!($name)),+])?;
                 let mut value = Self::default();
                 $(if let Some(item)=fields.get(stringify!($name)) {
@@ -75,7 +74,7 @@ macro_rules! layout_codec {
 }
 
 layout_codec! {
-    alignment=>get_alignment:crate::text::TextAlignment,fit=>get_fit:TextFit,fit_priority=>get_fit_priority:TextFitPriority,
+    alignment=>get_alignment:crate::text::TextAlignment,frame=>get_frame:TextFrame,fit=>get_fit:TextFit,fit_priority=>get_fit_priority:TextFitPriority,
     direction=>get_direction:TextDirection,orientation=>get_orientation:TextOrientation,rotation_mode=>get_rotation_mode:TextRotationMode,
     anchor=>get_anchor:TextAnchor,offset=>get_offset:TextOffset,bounds=>get_bounds:TextBounds,wrapping=>get_wrapping:TextWrapping,
     overflow=>get_overflow:TextOverflow,overlap=>get_overlap:TextOverlap,visibility=>get_visibility:TextVisibility,
@@ -87,11 +86,7 @@ const FIT_FIELDS: &[grammar::Field] = &[
     grammar::optional::<TextFitGrouping>("grouping"),
 ];
 
-impl Codec for TextFit {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, FIT_FIELDS)
-    }
-
+impl Encode for TextFit {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         if let Some(minimum) = self.get_minimum() {
@@ -102,6 +97,12 @@ impl Codec for TextFit {
         }
         fields.insert("grouping", self.get_grouping().encode());
         fields.into()
+    }
+}
+
+impl Codec for TextFit {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, FIT_FIELDS)
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -123,14 +124,17 @@ impl Codec for TextFit {
     }
 }
 
+impl Encode for TextRotation {
+    fn encode(&self) -> Value {
+        self.get_degrees().encode()
+    }
+}
+
 impl Codec for TextRotation {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         ctx.reference::<f64>()
     }
 
-    fn encode(&self) -> Value {
-        self.get_degrees().encode()
-    }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         Self::degrees(f64::decode(item, None)?)
     }
@@ -143,15 +147,7 @@ const ORIENTATION_DATA: &[grammar::Field] = &[
 
 const ORIENTATION_ANGLES: &[grammar::Field] = &[grammar::mandatory::<Vec<TextRotation>>("angles")];
 
-impl Codec for TextOrientation {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([
-            ctx.reference::<TextRotation>(),
-            grammar::record(ctx, ORIENTATION_DATA),
-            grammar::record(ctx, ORIENTATION_ANGLES),
-        ])
-    }
-
+impl Encode for TextOrientation {
     fn encode(&self) -> Value {
         if let Some(rotation) = self.get_fixed_rotation() {
             return rotation.encode();
@@ -165,6 +161,17 @@ impl Codec for TextOrientation {
         }
         fields.into()
     }
+}
+
+impl Codec for TextOrientation {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            ctx.reference::<TextRotation>(),
+            grammar::record(ctx, ORIENTATION_DATA),
+            grammar::record(ctx, ORIENTATION_ANGLES),
+        ])
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         if item.as_float().is_some() || item.as_integer().is_some() {
             return TextRotation::decode(item, None).map(Self::fixed);
@@ -210,20 +217,7 @@ const DATA_COORDINATE_INSTANT_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<u32>>("fold"),
 ];
 
-impl Codec for DataCoordinate {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([
-            ctx.reference::<String>(),
-            ctx.reference::<f64>(),
-            grammar::record(ctx, DATA_COORDINATE_FIELDS),
-            grammar::record(ctx, DATA_COORDINATE_KEY_FIELDS),
-            grammar::record(ctx, DATA_COORDINATE_KEY_SERIES_FIELDS),
-            grammar::record(ctx, DATA_COORDINATE_DATE_FIELDS),
-            grammar::record(ctx, DATA_COORDINATE_INSTANT_FIELDS),
-            grammar::record(ctx, DATA_COORDINATE_DURATION_FIELDS),
-        ])
-    }
-
+impl Encode for DataCoordinate {
     fn encode(&self) -> Value {
         match &self.0 {
             DataValue::Numeric(value) => value.get().encode(),
@@ -254,6 +248,22 @@ impl Codec for DataCoordinate {
             DataValue::Duration(dur) => crate::data::RawKey::Duration(*dur).encode(),
         }
     }
+}
+
+impl Codec for DataCoordinate {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            ctx.reference::<String>(),
+            ctx.reference::<f64>(),
+            grammar::record(ctx, DATA_COORDINATE_FIELDS),
+            grammar::record(ctx, DATA_COORDINATE_KEY_FIELDS),
+            grammar::record(ctx, DATA_COORDINATE_KEY_SERIES_FIELDS),
+            grammar::record(ctx, DATA_COORDINATE_DATE_FIELDS),
+            grammar::record(ctx, DATA_COORDINATE_INSTANT_FIELDS),
+            grammar::record(ctx, DATA_COORDINATE_DURATION_FIELDS),
+        ])
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         if let Some(value) = item.as_str() {
             return Ok(Self::category(value));
@@ -302,17 +312,20 @@ const DATA_POSITION_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<DataCoordinate>("y"),
 ];
 
-impl Codec for DataPosition {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, DATA_POSITION_FIELDS)
-    }
-
+impl Encode for DataPosition {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("x", self.get_x().encode());
         fields.insert("y", self.get_y().encode());
         fields.into()
     }
+}
+
+impl Codec for DataPosition {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, DATA_POSITION_FIELDS)
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, DATA_POSITION_FIELDS)?;
         Ok(Self::new(
@@ -328,14 +341,7 @@ const TEXT_COORD_FIELDS: &[grammar::Field] = &[
     grammar::optional::<f64>("figure_fraction"),
 ];
 
-impl Codec for TextCoordinate {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::with(
-            grammar::record(ctx, TEXT_COORD_FIELDS),
-            grammar::exclusive(&["data", "panel_fraction", "figure_fraction"]),
-        )
-    }
-
+impl Encode for TextCoordinate {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         match &self.0 {
@@ -345,6 +351,16 @@ impl Codec for TextCoordinate {
         };
         fields.into()
     }
+}
+
+impl Codec for TextCoordinate {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, TEXT_COORD_FIELDS),
+            grammar::exclusive(&["data", "panel_fraction", "figure_fraction"]),
+        )
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, TEXT_COORD_FIELDS)?;
         if fields.len() != 1 {
@@ -369,11 +385,7 @@ pub(crate) fn coordinates_schema(ctx: &mut Schema) -> serde_json::Value {
     grammar::record(ctx, TEXT_POS_FIELDS)
 }
 
-impl Codec for TextPosition {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([ctx.reference::<DataAreaCorner>(), coordinates_schema(ctx)])
-    }
-
+impl Encode for TextPosition {
     fn encode(&self) -> Value {
         match &self.0 {
             Position::Corner(value) => value.encode(),
@@ -385,6 +397,13 @@ impl Codec for TextPosition {
             }
         }
     }
+}
+
+impl Codec for TextPosition {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([ctx.reference::<DataAreaCorner>(), coordinates_schema(ctx)])
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         if item.as_str().is_some() {
             return DataAreaCorner::decode(item, None).map(Self::corner);
@@ -407,11 +426,7 @@ const TEXT_ANCHOR_FIELDS: &[grammar::Field] = &[
     }),
 ];
 
-impl Codec for TextAnchor {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, TEXT_ANCHOR_FIELDS)
-    }
-
+impl Encode for TextAnchor {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("horizontal", self.get_horizontal().encode());
@@ -428,6 +443,13 @@ impl Codec for TextAnchor {
         fields.insert("vertical", vertical);
         fields.into()
     }
+}
+
+impl Codec for TextAnchor {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, TEXT_ANCHOR_FIELDS)
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, TEXT_ANCHOR_FIELDS)?;
         let horizontal = field(fields, "horizontal", None)?;
@@ -452,11 +474,7 @@ const ELLIPSIS_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("distinct"),
 ];
 
-impl Codec for TextEllipsis {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, ELLIPSIS_FIELDS)
-    }
-
+impl Encode for TextEllipsis {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("position", self.get_position().encode());
@@ -467,6 +485,13 @@ impl Codec for TextEllipsis {
         }
         fields.into()
     }
+}
+
+impl Codec for TextEllipsis {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, ELLIPSIS_FIELDS)
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, ELLIPSIS_FIELDS)?;
         let mut value = Self::new(field(fields, "position", None)?);
@@ -485,11 +510,7 @@ const OVERFLOW_FIELDS: &[grammar::Field] = &[
     grammar::optional::<TextEllipsis>("ellipsis"),
 ];
 
-impl Codec for TextOverflow {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, OVERFLOW_FIELDS)
-    }
-
+impl Encode for TextOverflow {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("failure", self.get_failure().encode());
@@ -498,6 +519,13 @@ impl Codec for TextOverflow {
         }
         fields.into()
     }
+}
+
+impl Codec for TextOverflow {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, OVERFLOW_FIELDS)
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, OVERFLOW_FIELDS)?;
         let failure = field(fields, "failure", Some(TextFailure::Error))?;
@@ -536,15 +564,7 @@ const VISIBILITY_SELECT: &[grammar::Field] = &[
     grammar::optional::<Option<f64>>("boundary_tolerance"),
 ];
 
-impl Codec for TextVisibility {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([
-            grammar::record(ctx, VISIBILITY_ALL),
-            grammar::record(ctx, VISIBILITY_EVERY),
-            grammar::record(ctx, VISIBILITY_SELECT),
-        ])
-    }
-
+impl Encode for TextVisibility {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         let kind = if self.is_hidden() {
@@ -572,6 +592,17 @@ impl Codec for TextVisibility {
         }
         fields.into()
     }
+}
+
+impl Codec for TextVisibility {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::record(ctx, VISIBILITY_ALL),
+            grammar::record(ctx, VISIBILITY_EVERY),
+            grammar::record(ctx, VISIBILITY_SELECT),
+        ])
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = table(
             item,
@@ -621,14 +652,18 @@ macro_rules! role_layouts {
                 ], &[]))
             }
 
-            pub(crate) fn capture_visual(&self, fields: &mut InlineTable) {
+            pub(crate) fn capture_visual(&self, fields: &mut InlineTable) -> Result<()> {
                 let mut roles = InlineTable::new();
                 $(if let Some(layout) = &self.$field $([$index])? {
-                    roles.insert(stringify!($name), prose::visual_layout(layout).encode());
+                    roles.insert(
+                        stringify!($name),
+                        prose::visual_layout(layout).encode_field(None, stringify!($name))?,
+                    );
                 })+
                 if !roles.is_empty() {
                     fields.insert("text_layouts", roles.into());
                 }
+                Ok(())
             }
 
             pub(crate) fn check_visual(&self) -> Result<()> {
@@ -643,17 +678,21 @@ macro_rules! role_layouts {
                 *target = self;
             }
         }
-        impl Codec for TextRoles{
+        impl TryEncode for TextRoles {
+            fn try_encode(&self, mut writer: Writer<'_>) -> Result<Value> {
+                let mut fields=InlineTable::new();
+                $(if let Some(value)=&self.$field $([$index])?{
+                    fields.insert(stringify!($name),value.encode_field(writer.as_deref_mut(), stringify!($name))?);
+                })+
+                Ok(fields.into())
+            }
+        }
+
+        impl Codec for TextRoles {
             fn schema(ctx:&mut Schema)->serde_json::Value {
                 grammar::object([$( (stringify!($name),ctx.reference::<Option<TextLayout>>()), )+],&[])
             }
-            fn encode(&self)->Value {
-                let mut fields=InlineTable::new();
-                $(if let Some(value)=&self.$field $([$index])?{
-                    fields.insert(stringify!($name),value.encode());
-                })+
-                fields.into()
-            }
+
             fn decode(item:&Item,_:Option<Self>)->Result<Self>{
                 let fields=table(item,&[$(stringify!($name)),+])?;
                 let mut roles=Self::default();
@@ -678,6 +717,21 @@ const ANNOTATION_FIELDS: &[grammar::Field] = &[
     grammar::custom("target", false, ViewTarget::annotation_schema),
 ];
 
+impl TryEncode for crate::spec::PlotTextAnnotation {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
+        let mut fields = InlineTable::new();
+        if let Some(target) = self.get_target() {
+            target.encode_annotation(&mut fields);
+        }
+        if self.is_panel_tag() {
+            fields.insert("panel_tag", true.into());
+        }
+        fields.insert("position", self.position().encode());
+        fields.insert("text", self.content().encode_field(writer, "text")?);
+        Ok(fields.into())
+    }
+}
+
 impl Codec for crate::spec::PlotTextAnnotation {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::with(
@@ -692,18 +746,6 @@ impl Codec for crate::spec::PlotTextAnnotation {
         )
     }
 
-    fn encode(&self) -> Value {
-        let mut fields = InlineTable::new();
-        if let Some(target) = self.get_target() {
-            target.encode_annotation(&mut fields);
-        }
-        if self.is_panel_tag() {
-            fields.insert("panel_tag", true.into());
-        }
-        fields.insert("position", self.position().encode());
-        fields.insert("text", self.content().encode());
-        fields.into()
-    }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, ANNOTATION_FIELDS)?;
         let note = Self::at(
@@ -729,17 +771,20 @@ const NULL_ROW_FIELDS: &[grammar::Field] = &[
     grammar::custom("text", true, Text::recipe_content_schema),
 ];
 
+impl TryEncode for crate::spec::HeatmapNullRowAnnotation {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
+        let mut fields = InlineTable::new();
+        fields.insert("row", Value::from(self.row_label()));
+        fields.insert("text", self.content().encode_field(writer, "text")?);
+        Ok(fields.into())
+    }
+}
+
 impl Codec for crate::spec::HeatmapNullRowAnnotation {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::record(ctx, NULL_ROW_FIELDS)
     }
 
-    fn encode(&self) -> Value {
-        let mut fields = InlineTable::new();
-        fields.insert("row", Value::from(self.row_label()));
-        fields.insert("text", self.content().encode());
-        fields.into()
-    }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, NULL_ROW_FIELDS)?;
         Self::new(
@@ -754,18 +799,21 @@ const WATERFALL_FIELDS: &[grammar::Field] = &[
     grammar::custom("terminal", true, Text::recipe_content_schema),
 ];
 
+impl TryEncode for crate::spec::WaterfallLabels {
+    fn try_encode(&self, mut writer: Writer<'_>) -> Result<Value> {
+        let [base, terminal] = self.contents();
+        let mut fields = InlineTable::new();
+        fields.insert("base", base.encode_field(writer.as_deref_mut(), "base")?);
+        fields.insert("terminal", terminal.encode_field(writer, "terminal")?);
+        Ok(fields.into())
+    }
+}
+
 impl Codec for crate::spec::WaterfallLabels {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::record(ctx, WATERFALL_FIELDS)
     }
 
-    fn encode(&self) -> Value {
-        let [base, terminal] = self.contents();
-        let mut fields = InlineTable::new();
-        fields.insert("base", base.encode());
-        fields.insert("terminal", terminal.encode());
-        fields.into()
-    }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, WATERFALL_FIELDS)?;
         Self::new(
@@ -831,7 +879,7 @@ mod tests {
             let text =
                 Text::new("Original\r\nsource").layout(layout.clone().orientation(orientation));
             assert_eq!(
-                Text::decode(&Item::Value(text.encode()), None).unwrap(),
+                Text::decode(&Item::Value(text.try_encode(None).unwrap()), None).unwrap(),
                 text
             );
         }
@@ -845,13 +893,13 @@ mod tests {
         ] {
             let text = Text::UNSET.layout(TextLayout::default().visibility(visibility));
             assert_eq!(
-                Text::decode(&Item::Value(text.encode()), None).unwrap(),
+                Text::decode(&Item::Value(text.try_encode(None).unwrap()), None).unwrap(),
                 text
             );
         }
         let text = Text::UNSET.layout(TextLayout::default());
         assert_eq!(
-            Text::decode(&Item::Value(text.encode()), None).unwrap(),
+            Text::decode(&Item::Value(text.try_encode(None).unwrap()), None).unwrap(),
             text
         );
         assert_ne!(text, Text::UNSET);

@@ -171,7 +171,7 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
             false,
         )?;
     }
-    super::super::matrix_numbers::capture(source, fields, true)?;
+    super::super::matrix_numbers::capture(source, fields, true, None)?;
     super::authored(
         fields,
         "heatmap_annotations",

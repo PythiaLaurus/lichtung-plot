@@ -14,7 +14,7 @@ use crate::{
 
 use crate::recipe::schema::{self as grammar, Schema};
 
-use super::codec::{choice, field, invalid, Codec};
+use super::codec::{choice, field, invalid, Codec, Encode};
 
 pub(super) fn integer(value: &ExactInteger) -> BigInt {
     BigInt::from_bytes_be(
@@ -42,20 +42,22 @@ fn decimal_integer_schema(_: &mut Schema) -> serde_json::Value {
 const INTEGER_FIELDS: &[grammar::Field] =
     &[grammar::custom("integer", true, decimal_integer_schema)];
 
-impl Codec for ExactInteger {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([
-            serde_json::json!({"type":"integer","minimum":i64::MIN,"maximum":i64::MAX}),
-            grammar::record(ctx, INTEGER_FIELDS),
-        ])
-    }
-
+impl Encode for ExactInteger {
     fn encode(&self) -> Value {
         if let Some(value) = self.to_i128().and_then(|value| i64::try_from(value).ok()) {
             Value::from(value)
         } else {
             tagged("integer", Value::from(integer(self).to_string()))
         }
+    }
+}
+
+impl Codec for ExactInteger {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            serde_json::json!({"type":"integer","minimum":i64::MIN,"maximum":i64::MAX}),
+            grammar::record(ctx, INTEGER_FIELDS),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -208,27 +210,7 @@ const RAW_TAG_FIELDS: &[grammar::Field] = &[
     }),
 ];
 
-impl Codec for RawKey {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        let tags = grammar::with(
-            grammar::record(ctx, RAW_TAG_FIELDS),
-            grammar::at_most_one(
-                &RAW_TAG_FIELDS
-                    .iter()
-                    .map(|field| field.name)
-                    .collect::<Vec<_>>(),
-            ),
-        );
-        grammar::any_of([
-            ctx.reference::<String>(),
-            ctx.reference::<bool>(),
-            ctx.reference::<f64>(),
-            grammar::array(ctx.reference::<RawKey>()),
-            tags,
-            grammar::record(ctx, INSTANT_FIELDS),
-        ])
-    }
-
+impl Encode for RawKey {
     fn encode(&self) -> Value {
         match self {
             Self::String(value) => value.encode(),
@@ -261,6 +243,28 @@ impl Codec for RawKey {
             }
             Self::Unavailable(_) | Self::Float(_) => InlineTable::new().into(),
         }
+    }
+}
+
+impl Codec for RawKey {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let tags = grammar::with(
+            grammar::record(ctx, RAW_TAG_FIELDS),
+            grammar::at_most_one(
+                &RAW_TAG_FIELDS
+                    .iter()
+                    .map(|field| field.name)
+                    .collect::<Vec<_>>(),
+            ),
+        );
+        grammar::any_of([
+            ctx.reference::<String>(),
+            ctx.reference::<bool>(),
+            ctx.reference::<f64>(),
+            grammar::array(ctx.reference::<RawKey>()),
+            tags,
+            grammar::record(ctx, INSTANT_FIELDS),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -346,11 +350,7 @@ const SLICE_FIELDS: &[grammar::Field] = &[
     grammar::optional::<ExactInteger>("step"),
 ];
 
-impl Codec for BindingSlice {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, SLICE_FIELDS)
-    }
-
+impl Encode for BindingSlice {
     fn encode(&self) -> Value {
         let mut value = InlineTable::new();
         if let Some(start) = self.start() {
@@ -361,6 +361,12 @@ impl Codec for BindingSlice {
         }
         value.insert("step", self.step().encode());
         value.into()
+    }
+}
+
+impl Codec for BindingSlice {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, SLICE_FIELDS)
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -453,16 +459,18 @@ pub(super) fn selector_pending(selector: &BindingSelector) -> bool {
     }
 }
 
+impl Encode for BindingSelector {
+    fn encode(&self) -> Value {
+        selector_record(self).into()
+    }
+}
+
 impl Codec for BindingSelector {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::any_of([
             ctx.reference::<String>(),
             selector_shape(ctx, &[], SELECTOR_FIELDS),
         ])
-    }
-
-    fn encode(&self) -> Value {
-        selector_record(self).into()
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {

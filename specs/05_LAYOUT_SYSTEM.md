@@ -888,9 +888,17 @@ and `visible_bounds` include its paint. Freeze a separate vector path behind
 the text in the same clip and group. Picking and publication consume that
 path; `Text::outline` and `Output::text_outline` never include it.
 
-Frame tile elements must be callback-free. Recipe capture rejects explicit
-frames and theme frame roles that cannot be inherited from a preset; the
-current recipe grammar has no frame declaration.
+Frame tile elements must be callback-free. Full and Style declarations, and
+Canvas Layout declarations where layouts are retained, preserve
+TextLayout.frame as frame={shape="square"|"round"|"pill", radius_px?,
+padding?, fill?, stroke?} and the complete
+AnnotationTheme.text_frame={padding, fill, stroke} role. An omitted fill or
+stroke inherits the host role, explicit false disables it, and a complete
+Paint or Stroke is retained recursively; omitted padding inherits while
+explicit zero insets remain distinct. A round frame carries its authored
+nonnegative radius_px. Path labels reject frames in declarations and local
+edits, and nonportable tile paints or callbacks fail extraction instead of
+dropping the paint.
 
 ### Observation Label Clearance
 

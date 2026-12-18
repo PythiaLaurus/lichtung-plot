@@ -7,7 +7,7 @@ use crate::{
     layout::{AuthoredAxisSpec, RawWindow, RootRequest, RootSize, SizeUnit},
     recipe::{
         capture::Capture,
-        codec::{array, array_items, choice, field, invalid, Codec},
+        codec::{array, array_items, choice, field, invalid, Codec, Encode, TryEncode, Writer},
         collection::CategoryRequest,
         declaration::{BindingRequirement, BindingValueType, Group, Inputs},
         figure::plot_kind,
@@ -64,6 +64,16 @@ choice!(LegendPosition {
     OutsideLeftTop=>"outside_left_top",OutsideLeft=>"outside_left",OutsideLeftBottom=>"outside_left_bottom"
 });
 
+impl Encode for LegendPolicy {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Automatic => Value::from("automatic"),
+            Self::Hidden => Value::from("hidden"),
+            Self::Visible(position) => position.encode(),
+        }
+    }
+}
+
 impl Codec for LegendPolicy {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::any_of([
@@ -72,18 +82,21 @@ impl Codec for LegendPolicy {
         ])
     }
 
-    fn encode(&self) -> Value {
-        match self {
-            Self::Automatic => Value::from("automatic"),
-            Self::Hidden => Value::from("hidden"),
-            Self::Visible(position) => position.encode(),
-        }
-    }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         match item.as_str() {
             Some("automatic") => Ok(Self::Automatic),
             Some("hidden") => Ok(Self::Hidden),
             _ => LegendPosition::decode(item, None).map(Self::Visible),
+        }
+    }
+}
+
+impl Encode for CategoryOrder {
+    fn encode(&self) -> Value {
+        match self {
+            Self::Observed => Value::from("observed"),
+            Self::Explicit(values) => values.encode(),
+            Self::Value(sort) => sort.encode(),
         }
     }
 }
@@ -97,13 +110,6 @@ impl Codec for CategoryOrder {
         ])
     }
 
-    fn encode(&self) -> Value {
-        match self {
-            Self::Observed => Value::from("observed"),
-            Self::Explicit(values) => values.encode(),
-            Self::Value(sort) => sort.encode(),
-        }
-    }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         if item.as_str() == Some("observed") {
             Ok(Self::Observed)
@@ -120,17 +126,7 @@ const BINS_FIELDS: &[grammar::Field] = &[
     grammar::optional::<f64>("width"),
 ];
 
-impl Codec for HistogramBins {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([
-            grammar::literal("auto"),
-            grammar::with(
-                grammar::record(ctx, BINS_FIELDS),
-                grammar::exclusive(&["count", "width"]),
-            ),
-        ])
-    }
-
+impl Encode for HistogramBins {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         match self {
@@ -142,6 +138,19 @@ impl Codec for HistogramBins {
         };
         fields.into()
     }
+}
+
+impl Codec for HistogramBins {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::literal("auto"),
+            grammar::with(
+                grammar::record(ctx, BINS_FIELDS),
+                grammar::exclusive(&["count", "width"]),
+            ),
+        ])
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         if item.as_str() == Some("auto") {
             return Ok(Self::Auto);
@@ -169,14 +178,7 @@ const HEATMAP_LAYOUT_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("diagonal"),
 ];
 
-impl Codec for HeatmapLayout {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([
-            grammar::literal("cartesian"),
-            grammar::record(ctx, HEATMAP_LAYOUT_FIELDS),
-        ])
-    }
-
+impl Encode for HeatmapLayout {
     fn encode(&self) -> Value {
         let (kind, diagonal) = match *self {
             Self::Cartesian => return Value::from("cartesian"),
@@ -188,6 +190,16 @@ impl Codec for HeatmapLayout {
         fields.insert("diagonal", diagonal.encode());
         fields.into()
     }
+}
+
+impl Codec for HeatmapLayout {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::literal("cartesian"),
+            grammar::record(ctx, HEATMAP_LAYOUT_FIELDS),
+        ])
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         if item.as_str() == Some("cartesian") {
             return Ok(Self::Cartesian);
@@ -209,27 +221,7 @@ const ROOT_SIZE_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<SizeUnit>>("unit"),
 ];
 
-impl Codec for RootRequest {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        {
-            let shape = grammar::record(ctx, ROOT_SIZE_FIELDS);
-            let fields = ["width", "height", "max_width", "unit"];
-            let modes = [
-                &["width"][..],
-                &["height"],
-                &["width", "height"],
-                &["width", "height", "unit"],
-                &["max_width"],
-            ];
-            let allowed = grammar::one_of(
-                modes
-                    .into_iter()
-                    .map(|mode| grammar::exact_values(&fields, mode)),
-            );
-            grammar::one_of([grammar::literal("natural"), grammar::with(shape, allowed)])
-        }
-    }
-
+impl Encode for RootRequest {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         match *self {
@@ -257,6 +249,29 @@ impl Codec for RootRequest {
         }
         fields.into()
     }
+}
+
+impl Codec for RootRequest {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        {
+            let shape = grammar::record(ctx, ROOT_SIZE_FIELDS);
+            let fields = ["width", "height", "max_width", "unit"];
+            let modes = [
+                &["width"][..],
+                &["height"],
+                &["width", "height"],
+                &["width", "height", "unit"],
+                &["max_width"],
+            ];
+            let allowed = grammar::one_of(
+                modes
+                    .into_iter()
+                    .map(|mode| grammar::exact_values(&fields, mode)),
+            );
+            grammar::one_of([grammar::literal("natural"), grammar::with(shape, allowed)])
+        }
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         if item.as_str() == Some("natural") {
             return Ok(Self::Natural);
@@ -288,7 +303,7 @@ impl Codec for RootRequest {
     }
 }
 
-fn authored<T: Codec + PartialEq>(fields: &mut InlineTable, name: &str, value: &T, default: &T) {
+fn authored<T: Encode + PartialEq>(fields: &mut InlineTable, name: &str, value: &T, default: &T) {
     if value != default {
         fields.insert(name, value.encode());
     }
@@ -1432,7 +1447,7 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
     clippy::too_many_lines,
     reason = "serializes numeric and temporal axis windows, ticks, scale, reversal, breaks, and minor ticks"
 )]
-fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
+fn encode_axes(axes: &[AuthoredAxisSpec; 2], mut writer: Writer<'_>) -> Result<Value> {
     let mut fields = InlineTable::new();
     for (axis, key) in axes.iter().zip(["x", "y"]) {
         let mut value = InlineTable::new();
@@ -1459,17 +1474,18 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
         }
         if axis.has_exact() {
             let mut values = toml_edit::Array::new();
-            let mut push_tick = |position: Value, text: &Text| {
+            let mut push_tick = |position: Value, text: &Text| -> Result<()> {
                 let mut fields = InlineTable::new();
                 fields.insert("position", position);
-                fields.insert("label", text.encode());
+                fields.insert("label", text.encode_field(writer.as_deref_mut(), "label")?);
                 values.push(Value::from(fields));
+                Ok(())
             };
             for tick in axis.exact_ticks.iter().flatten() {
-                push_tick(tick.position.encode(), &tick.label);
+                push_tick(tick.position.encode(), &tick.label)?;
             }
             for tick in axis.temporal_exact_ticks.iter().flatten() {
-                push_tick(encode_axis_value(&tick.position)?, &tick.label);
+                push_tick(encode_axis_value(&tick.position)?, &tick.label)?;
             }
             value.insert("ticks", Value::from(values));
         }
@@ -1495,7 +1511,7 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
             value.insert(
                 "format",
                 format
-                    .recipe_value()
+                    .recipe_value(writer.as_deref_mut())
                     .map_err(|error| error.with_prefix(&format!("axes.{key}.format")))?,
             );
         }
@@ -1524,7 +1540,7 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
             value.insert(
                 "minor_format",
                 minor_fmt
-                    .recipe_value()
+                    .recipe_value(writer.as_deref_mut())
                     .map_err(|error| error.with_prefix(&format!("axes.{key}.minor_format")))?,
             );
         }
@@ -1590,8 +1606,8 @@ impl PlotDescription {
                     .into(),
             ));
         }
-        crate::recipe::boxes::capture(context, |context| {
-            let result = self.capture_fields(context, path, key_from_overlay);
+        crate::recipe::boxes::capture(context, |context, writer| {
+            let result = self.capture_fields(writer, context, path, key_from_overlay);
             context.finish_gather();
             result
         })
@@ -1603,6 +1619,7 @@ impl PlotDescription {
     )]
     fn capture_fields(
         &self,
+        mut writer: Writer<'_>,
         context: &mut Capture,
         path: &str,
         key_from_overlay: bool,
@@ -1620,6 +1637,7 @@ impl PlotDescription {
         fields.insert("kind", Value::from(self.kind.name()));
         connector::capture_list(
             &mut fields,
+            context,
             path,
             self.floating_components_spec()
                 .iter()
@@ -1636,12 +1654,12 @@ impl PlotDescription {
             fields.insert("row_slots", array(&rows.slots));
         }
         authored(&mut fields, "size", &self.root_size, &RootRequest::Natural);
-        if !key_from_overlay {
-            authored(
-                &mut fields,
+        if !key_from_overlay && payload.series_key != LayerKey::Auto {
+            fields.insert(
                 "series_key",
-                &payload.series_key,
-                &LayerKey::Auto,
+                payload
+                    .series_key
+                    .encode_field(writer.as_deref_mut(), "series_key")?,
             );
         }
         for (name, text) in [
@@ -1654,15 +1672,24 @@ impl PlotDescription {
             ("raincloud_hue_label", &payload.raincloud_hue_label),
         ] {
             if *text != Text::UNSET {
-                fields.insert(name, text.encode());
+                fields.insert(
+                    name,
+                    text.encode_field(writer.as_deref_mut(), &format!("plot.{name}"))?,
+                );
             }
         }
-        panel_themes::capture(&mut fields, &payload.panel_themes)?;
+        panel_themes::capture(&mut fields, &payload.panel_themes, writer.as_deref_mut())?;
         if let Some(theme) = &payload.theme {
-            fields.insert("theme", theme.encode());
+            fields.insert(
+                "theme",
+                theme.encode_field(writer.as_deref_mut(), "plot.theme")?,
+            );
         }
         if let Some(theme) = &payload.default_theme {
-            fields.insert("default_theme", theme.encode());
+            fields.insert(
+                "default_theme",
+                theme.encode_field(writer.as_deref_mut(), "plot.default_theme")?,
+            );
         }
         if let Some(rows) = self.source_row_map() {
             fields.insert(
@@ -1670,20 +1697,22 @@ impl PlotDescription {
                 context.rows(rows, "source_rows", &format!("{path}.source_rows"))?,
             );
         }
+        if payload.text_layouts != crate::text::roles::TextRoles::default() {
+            fields.insert(
+                "text_layouts",
+                payload
+                    .text_layouts
+                    .encode_field(writer.as_deref_mut(), "text_layouts")?,
+            );
+        }
         if let crate::input::PlotInput::Table(data) = payload.input.as_ref() {
             crate::recipe::table::capture(
                 data,
                 self.configured_source_rows()?,
-                Some(context),
+                writer.map(|text| (context, text)),
                 path,
                 &mut fields,
             )?;
-            authored(
-                &mut fields,
-                "text_layouts",
-                &payload.text_layouts,
-                &crate::text::roles::TextRoles::default(),
-            );
             return Ok(fields.into());
         }
         for (role, value) in [
@@ -1846,7 +1875,7 @@ impl PlotDescription {
             let mut arr = toml_edit::Array::new();
             for (idx, sec) in payload.secondary_axes.iter().enumerate() {
                 arr.push(
-                    sec.recipe_value()
+                    sec.recipe_value(writer.as_deref_mut())
                         .map_err(|err| err.with_prefix(&format!("secondary_axes[{idx}]")))?,
                 );
             }
@@ -1864,20 +1893,20 @@ impl PlotDescription {
         if payload.labels != crate::formatting::Labels::default() {
             fields.insert("labels", encode_labels(&payload.labels, context, path)?);
         }
-        authored(
-            &mut fields,
-            "text_layouts",
-            &payload.text_layouts,
-            &crate::text::roles::TextRoles::default(),
-        );
         if !payload.heatmap_null_row_annotations.is_empty() {
             fields.insert(
                 "heatmap_null_row_annotations",
-                payload.heatmap_null_row_annotations.encode(),
+                crate::recipe::codec::try_array(
+                    &payload.heatmap_null_row_annotations,
+                    writer.as_deref_mut(),
+                )?,
             );
         }
         if let Some(value) = &payload.waterfall_labels {
-            fields.insert("waterfall_labels", value.encode());
+            fields.insert(
+                "waterfall_labels",
+                value.encode_field(writer.as_deref_mut(), "waterfall_labels")?,
+            );
         }
         for (name, value) in [
             ("color_label_format", payload.color_label_format.as_deref()),
@@ -1904,12 +1933,12 @@ impl PlotDescription {
                 fields.insert(
                     name,
                     value
-                        .recipe_value()
+                        .recipe_value(writer.as_deref_mut())
                         .map_err(|error| error.with_prefix(name))?,
                 );
             }
         }
-        matrix_numbers::capture(self, &mut fields, false)?;
+        matrix_numbers::capture(self, &mut fields, false, writer.as_deref_mut())?;
         authored(
             &mut fields,
             "heatmap_annotations",
@@ -1925,14 +1954,14 @@ impl PlotDescription {
         if let Some(labels) = &payload.point_labels {
             fields.insert(
                 "labels_at",
-                point_labels::capture(labels, context, path, "labels_at")?,
+                point_labels::capture(labels, context, writer.as_deref_mut(), path, "labels_at")?,
             );
         }
-        extras::capture(self, context, path, &mut fields)?;
-        overrides::capture_plot_v04(self, context, path, &mut fields)?;
+        extras::capture(self, writer.as_deref_mut(), context, path, &mut fields)?;
+        overrides::capture_plot_v04(writer.as_deref_mut(), self, context, path, &mut fields)?;
         marginal::capture(self, context, path, &mut fields)?;
         matrix::capture(self, context, path, &mut fields)?;
-        let axes = encode_axes(&payload.axes)?;
+        let axes = encode_axes(&payload.axes, writer)?;
         if axes
             .as_inline_table()
             .is_some_and(|fields| !fields.is_empty())

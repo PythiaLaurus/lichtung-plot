@@ -16,7 +16,7 @@ use crate::{
     elements::ViewTarget,
     layout::{AuthoredAxisSpec, FacetCell, PanelPath, PanelStep},
     recipe::{
-        codec::{array_items, field, invalid, Codec},
+        codec::{array_items, field, invalid, Encode},
         schema::{self as grammar, Schema},
     },
     spec::PlotKind,

@@ -6,7 +6,7 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
     recipe::{
-        codec::{field, invalid, Codec},
+        codec::{field, invalid, Codec, Encode, TryEncode, Writer},
         schema::{self as grammar, Schema},
         text::{read_block, script_children, BLOCK_STYLE, SCRIPTS},
     },
@@ -222,7 +222,7 @@ impl ProseStyle {
     pub(crate) fn insert(fields: &mut InlineTable, name: &str, text: &Text) -> Result<()> {
         let style = Self::capture(text).map_err(|e| e.with_prefix(name))?;
         if !style.is_empty() {
-            fields.insert(name, style.encode());
+            fields.insert(name, style.encode_field(None, name)?);
         }
         Ok(())
     }
@@ -267,13 +267,9 @@ impl ProseStyle {
     }
 }
 
-impl Codec for ProseStyle {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, FIELDS)
-    }
-
-    fn encode(&self) -> Value {
-        let mut value = self.block.encode();
+impl TryEncode for ProseStyle {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
+        let mut value = self.block.try_encode(writer)?;
         if !self.fragments.is_empty() {
             let fragments: InlineTable = self
                 .fragments
@@ -282,10 +278,16 @@ impl Codec for ProseStyle {
                 .collect();
             value
                 .as_inline_table_mut()
-                .expect("content-free block")
+                .ok_or_else(|| invalid("expected a content-free block"))?
                 .insert("fragments", fragments.into());
         }
-        value
+        Ok(value)
+    }
+}
+
+impl Codec for ProseStyle {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, FIELDS)
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {

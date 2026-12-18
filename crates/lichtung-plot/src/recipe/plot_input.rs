@@ -19,7 +19,7 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{
     capture::{group_record, Capture},
-    codec::{choice, field, invalid, table, Codec},
+    codec::{choice, field, invalid, table, Codec, Encode},
     declaration::{BindingRequirement, BindingValueType, Group},
     resolve::Resolver,
 };
@@ -467,17 +467,7 @@ const ERROR_BOOTSTRAP: &[grammar::Field] = &[
     grammar::optional::<crate::data::ExactInteger>("seed"),
 ];
 
-impl Codec for ErrorBar {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([
-            grammar::record(ctx, ERROR_HIDDEN),
-            grammar::record(ctx, ERROR_SCALE),
-            grammar::record(ctx, ERROR_PERCENTILE),
-            grammar::record(ctx, ERROR_STUDENT),
-            grammar::record(ctx, ERROR_BOOTSTRAP),
-        ])
-    }
-
+impl Encode for ErrorBar {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         let kind = match self.kind() {
@@ -514,6 +504,18 @@ impl Codec for ErrorBar {
         };
         fields.insert("kind", Value::from(kind));
         fields.into()
+    }
+}
+
+impl Codec for ErrorBar {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::record(ctx, ERROR_HIDDEN),
+            grammar::record(ctx, ERROR_SCALE),
+            grammar::record(ctx, ERROR_PERCENTILE),
+            grammar::record(ctx, ERROR_STUDENT),
+            grammar::record(ctx, ERROR_BOOTSTRAP),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {

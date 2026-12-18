@@ -7,7 +7,7 @@ use crate::{
     elements::{point_labels::BoundLabels, PointLabels},
     recipe::{
         capture::Capture,
-        codec::{field, invalid, Codec},
+        codec::{field, invalid, Encode, TryEncode, Writer},
         declaration::{BindingRequirement, BindingValueType, Group},
         resolve::{DataReference, Resolver},
         schema::{self as grammar, Schema},
@@ -117,15 +117,19 @@ pub(super) fn read_style(fields: &dyn TableLike) -> Result<Option<PointLabels>> 
         .map_err(|e| e.with_prefix("labels_at"))
 }
 
-pub(super) fn capture_style(fields: &mut InlineTable, options: &PointLabels) {
+pub(super) fn capture_style(fields: &mut InlineTable, options: &PointLabels) -> Result<()> {
     let mut style = InlineTable::new();
     if let Some(layout) = options.get_layout() {
-        style.insert("layout", prose::visual_layout(layout).encode());
+        style.insert(
+            "layout",
+            prose::visual_layout(layout).encode_field(None, "labels_at.layout")?,
+        );
     }
     write_paint(&mut style, options);
     if !style.is_empty() {
         fields.insert("labels_at", style.into());
     }
+    Ok(())
 }
 
 pub(super) fn project_style(item: &Item, target: &mut InlineTable) -> Result<()> {
@@ -136,7 +140,7 @@ pub(super) fn project_style(item: &Item, target: &mut InlineTable) -> Result<()>
         capture_style(
             target,
             &appearance(fields).map_err(|e| e.with_prefix("labels_at"))?,
-        );
+        )?;
     }
     Ok(())
 }
@@ -182,6 +186,7 @@ impl Pending {
 pub(super) fn capture(
     labels: &BoundLabels,
     context: &mut Capture,
+    writer: Writer<'_>,
     path: &str,
     role: &str,
 ) -> Result<Value> {
@@ -210,7 +215,10 @@ pub(super) fn capture(
         fields.insert("syntax", syntax.encode());
     }
     if let Some(layout) = options.get_layout() {
-        fields.insert("layout", layout.encode());
+        fields.insert(
+            "layout",
+            layout.encode_field(writer, &format!("{path}.labels_at.layout"))?,
+        );
     }
     write_paint(&mut fields, options);
     Ok(fields.into())

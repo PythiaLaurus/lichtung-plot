@@ -9,7 +9,7 @@ use crate::{
         AddedLayerContent, AddedLayerEntry,
     },
     recipe::{
-        codec::{array_items, field, invalid, Codec},
+        codec::{array_items, field, invalid, Encode},
         figure::{plot_kind, FAMILIES},
         schema::{self as grammar, Schema},
     },
@@ -157,7 +157,7 @@ fn capture_row(entry: &AddedLayerEntry, rows: &mut Array) -> Result<()> {
         capture_channels(source, &mut row)?;
         null_rows::capture(source.heatmap_null_row_annotations_spec(), &mut row)?;
         points(source.point_layers().iter(), &mut row, PointText::capture)?;
-        if let Some(styles) = overrides::capture_element_overrides(source, true)? {
+        if let Some(styles) = overrides::capture_element_overrides(source, None, true)? {
             row.insert("element_overrides", styles);
         }
         source.kind().name()

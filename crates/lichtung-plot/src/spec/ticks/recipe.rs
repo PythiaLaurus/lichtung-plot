@@ -3,7 +3,7 @@
 use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
-    recipe::codec::{choice, field, invalid, table, Codec},
+    recipe::codec::{choice, field, invalid, table, Codec, Encode},
     Result,
 };
 
@@ -14,14 +14,7 @@ use super::{IntervalBinding, Primary, TickGeneration, TickRequirement, TickSingl
 choice!(TickSpace {Data=>"data",Scale=>"scale"});
 choice!(TickRequirement {Fixed=>"fixed",Preferred=>"preferred"});
 
-impl Codec for TickSingleton {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([
-            grammar::choices(&["lower", "midpoint", "upper"]),
-            ctx.reference::<f64>(),
-        ])
-    }
-
+impl Encode for TickSingleton {
     fn encode(&self) -> Value {
         match self {
             Self::Lower => Value::from("lower"),
@@ -30,6 +23,16 @@ impl Codec for TickSingleton {
             Self::Position(value) => value.encode(),
         }
     }
+}
+
+impl Codec for TickSingleton {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            grammar::choices(&["lower", "midpoint", "upper"]),
+            ctx.reference::<f64>(),
+        ])
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         match item.as_str() {
             Some("lower") => Ok(Self::Lower),

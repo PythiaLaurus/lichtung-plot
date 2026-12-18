@@ -9,7 +9,7 @@ use crate::coordinates::{
     AxisInterval, AxisScale, AxisTick, MinorTicks, ProjectionTransformId, TickGeneration,
 };
 use crate::numeric::format::NumericFormat;
-use crate::recipe::codec::{field, invalid, table, Codec};
+use crate::recipe::codec::{field, invalid, table, Codec, Encode, TryEncode, Writer};
 use crate::recipe::schema::{self as grammar, Schema};
 use crate::{Error, Result, Text};
 
@@ -1437,7 +1437,7 @@ impl SecondaryAxis {
         grammar::record(ctx, fields)
     }
 
-    pub(crate) fn recipe_value(&self) -> Result<Value> {
+    pub(crate) fn recipe_value(&self, mut writer: Writer<'_>) -> Result<Value> {
         self.validate()?;
         let mut out = InlineTable::new();
         out.insert("side", self.side.as_str().into());
@@ -1451,7 +1451,7 @@ impl SecondaryAxis {
             }
         }
         if let Some(label) = &self.options.label {
-            out.insert("label", label.encode());
+            out.insert("label", label.try_encode(writer.as_deref_mut())?);
         }
         if let Some((lo, hi)) = self.options.window {
             out.insert("window", vec![lo, hi].encode());
@@ -1511,13 +1511,13 @@ impl SecondaryAxis {
             out.insert("time_generation", tg.recipe_value()?);
         }
         if let Some(fmt) = &self.options.format {
-            out.insert("format", fmt.recipe_value()?);
+            out.insert("format", fmt.recipe_value(writer.as_deref_mut())?);
         }
         if self.options.minor_ticks.is_enabled() || self.options.minor_ticks.labels_visible() {
             out.insert("minor_ticks", self.options.minor_ticks.recipe_value());
         }
         if let Some(mfmt) = &self.options.minor_ticks.format {
-            out.insert("minor_format", mfmt.recipe_value()?);
+            out.insert("minor_format", mfmt.recipe_value(writer)?);
         }
         if !self.options.visible {
             out.insert("visible", false.into());

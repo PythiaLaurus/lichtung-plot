@@ -1,5 +1,6 @@
 //! Original-key edits to generated members. A replacement is one independent
 //! plot or a new projection, never a snapshot of the previous generated plot.
+use crate::recipe::codec::{Encode, TryEncode};
 use std::{collections::HashSet, sync::Arc};
 
 use super::{
@@ -429,7 +430,7 @@ pub(super) fn capture(
                 crate::recipe::codec::array(plot.layer_draw_order_spec()),
             );
         }
-        if let Some(value) = overrides::capture_element_overrides(plot, false)? {
+        if let Some(value) = overrides::capture_element_overrides(plot, None, false)? {
             edit.insert("element_overrides", value);
         }
         if !edit.is_empty() {
@@ -455,7 +456,7 @@ fn capture_controls(
     let plot = root.canvas.placements.plot(index).expect("mounted member");
     if owner.root.theme {
         if let Some(theme) = &plot.payload.theme {
-            edit.insert("theme", theme.encode());
+            edit.insert("theme", theme.encode_field(None, "faceted theme")?);
         } else {
             edit.insert("inherit", true.into());
         }
@@ -467,7 +468,10 @@ fn capture_controls(
         {
             let mut row = InlineTable::new();
             row.insert("axis", axis.encode());
-            row.insert("options", overrides::encode_axis_options_portable(opts)?);
+            row.insert(
+                "options",
+                overrides::encode_axis_options_portable(opts, None)?,
+            );
             axes.push(Value::from(row));
         }
         edit.insert("axes", axes.into());
@@ -482,7 +486,7 @@ fn capture_controls(
         if let Some(guide) = entry.guide() {
             let mut guide = guide.clone();
             guide.take_target();
-            notes.push(guide.encode());
+            notes.push(guide.try_encode(None)?);
         } else if let AddedLayerContent::Authored(layer) = &entry.content {
             let e = layer
                 .panel_annotation()
@@ -495,7 +499,7 @@ fn capture_controls(
             } else {
                 note
             };
-            notes.push(note.encode());
+            notes.push(note.try_encode(None)?);
         }
     }
     if !notes.is_empty() {

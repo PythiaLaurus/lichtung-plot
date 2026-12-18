@@ -1448,6 +1448,14 @@ A string is literal, even `"$x_2$"`. A block with content has exactly one of `pl
 and `layout` (TextLayout). An appearance-only slot may have just `style`
 and/or `layout`. For example, `{layout={}}` resets layout without supplying
 content; `{plain=""}` and `{runs=[]}` supply distinct, present declarations.
+`layout.frame` retains the complete optional measured background: default
+square or explicit round with `radius_px`, explicit pill, optional padding
+where omission inherits the host role and zero remains explicit, and tri-state
+fill/stroke where omission inherits, `false` disables, and a complete recursive
+Paint or Stroke is retained. The same entries apply to every TextLayout
+owner, including prose, `text_layouts`, `guide_text_layouts`, `labels_at`,
+PointLayer `label_text_layout`, and local `text_layout` edits; curved path
+labels reject frames.
 An empty table or a description alone does not supply a Full Text value.
 Plot and Canvas prose, primary axis and guide titles, `PointLayer.legend_label`
 and automatic numeric explanations can retain appearance before content

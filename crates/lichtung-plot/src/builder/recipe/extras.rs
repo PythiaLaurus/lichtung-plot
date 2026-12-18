@@ -16,7 +16,7 @@ use crate::{
         capture::Capture,
         codec::{
             array_items, choice, default_field, encode_field, field, invalid, record, retained,
-            table, Codec,
+            table, Codec, Encode, TryEncode, Writer,
         },
         collection::CategoryRequest,
         declaration::{BindingRequirement, BindingValueType, Group, Inputs},
@@ -44,11 +44,7 @@ choice!(FacetAxes {All=>"all",OuterLabels=>"outer_labels",Outer=>"outer"});
 choice!(FacetSpace {Equal=>"equal",ByXSpan=>"by_x_span",ByYSpan=>"by_y_span",ByBoth=>"by_both"});
 choice!(FacetScales {Fixed=>"fixed",FreeX=>"free_x",FreeY=>"free_y",Free=>"free"});
 
-impl Codec for CategoricalColorMap {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::dictionary(ctx.reference::<crate::style::OpaqueColor>())
-    }
-
+impl Encode for CategoricalColorMap {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         for (key, color) in self.entries() {
@@ -56,6 +52,13 @@ impl Codec for CategoricalColorMap {
         }
         fields.into()
     }
+}
+
+impl Codec for CategoricalColorMap {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::dictionary(ctx.reference::<crate::style::OpaqueColor>())
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = item
             .as_table_like()
@@ -73,14 +76,7 @@ const CAT_SCALE_FIELDS: &[grammar::Field] = &[
     grammar::optional::<CategoricalColorMap>("map"),
 ];
 
-impl Codec for CategoricalColorScale {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::with(
-            grammar::record(ctx, CAT_SCALE_FIELDS),
-            grammar::exclusive(&["palette", "map"]),
-        )
-    }
-
+impl Encode for CategoricalColorScale {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         if let Some(palette) = self.palette() {
@@ -90,6 +86,16 @@ impl Codec for CategoricalColorScale {
         }
         fields.into()
     }
+}
+
+impl Codec for CategoricalColorScale {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, CAT_SCALE_FIELDS),
+            grammar::exclusive(&["palette", "map"]),
+        )
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, CAT_SCALE_FIELDS)?;
         if fields.len() != 1 {
@@ -102,14 +108,17 @@ impl Codec for CategoricalColorScale {
         }
     }
 }
+impl Encode for ColorDomain {
+    fn encode(&self) -> Value {
+        vec![self.minimum(), self.maximum()].encode()
+    }
+}
+
 impl Codec for ColorDomain {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::pair(ctx.reference::<f64>())
     }
 
-    fn encode(&self) -> Value {
-        vec![self.minimum(), self.maximum()].encode()
-    }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let pair = Vec::<f64>::decode(item, None)?;
         let [minimum, maximum] = pair.as_slice() else {
@@ -124,10 +133,7 @@ const COLOR_EXTREMES_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<crate::Color>>("missing"),
 ];
 
-impl Codec for crate::scales::ColorExtremes {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, COLOR_EXTREMES_FIELDS)
-    }
+impl Encode for crate::scales::ColorExtremes {
     fn encode(&self) -> Value {
         let mut t = InlineTable::new();
         if let Some(u) = self.under {
@@ -141,6 +147,13 @@ impl Codec for crate::scales::ColorExtremes {
         }
         t.into()
     }
+}
+
+impl Codec for crate::scales::ColorExtremes {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, COLOR_EXTREMES_FIELDS)
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, COLOR_EXTREMES_FIELDS)?;
         Ok(Self {
@@ -174,10 +187,7 @@ fn norm_schema(_ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
-impl Codec for crate::scales::Normalization {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        norm_schema(ctx)
-    }
+impl Encode for crate::scales::Normalization {
     fn encode(&self) -> Value {
         let mut t = InlineTable::new();
         t.insert("kind", Value::from(self.kind_name()));
@@ -222,6 +232,13 @@ impl Codec for crate::scales::Normalization {
         }
         t.into()
     }
+}
+
+impl Codec for crate::scales::Normalization {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        norm_schema(ctx)
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = table(
             item,
@@ -332,16 +349,7 @@ const CONTINUOUS_BINNED: &[grammar::Field] = &[
     grammar::optional::<Vec<f64>>("alpha_range"),
 ];
 
-impl Codec for ContinuousColorScale {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([
-            grammar::record(ctx, CONTINUOUS_SEQUENTIAL),
-            grammar::record(ctx, CONTINUOUS_DIVERGING),
-            grammar::record(ctx, CONTINUOUS_CYCLIC),
-            grammar::record(ctx, CONTINUOUS_BINNED),
-        ])
-    }
-
+impl Encode for ContinuousColorScale {
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         match self.kind() {
@@ -410,6 +418,18 @@ impl Codec for ContinuousColorScale {
         }
         fields.into()
     }
+}
+
+impl Codec for ContinuousColorScale {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::record(ctx, CONTINUOUS_SEQUENTIAL),
+            grammar::record(ctx, CONTINUOUS_DIVERGING),
+            grammar::record(ctx, CONTINUOUS_CYCLIC),
+            grammar::record(ctx, CONTINUOUS_BINNED),
+        ])
+    }
+
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = table(
             item,
@@ -497,18 +517,25 @@ const INTERACTION_FIELDS: &[grammar::Field] = &[
     grammar::optional::<crate::style::LinePattern>("line_pattern"),
 ];
 
+impl TryEncode for InteractionStyle {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
+        let mut fields = InlineTable::new();
+        fields.insert("group", Value::from(self.group()));
+        fields.insert("point_shape", self.get_point_shape().encode());
+        fields.insert(
+            "line_pattern",
+            self.get_line_pattern()
+                .encode_field(writer, "line_pattern")?,
+        );
+        Ok(fields.into())
+    }
+}
+
 impl Codec for InteractionStyle {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::record(ctx, INTERACTION_FIELDS)
     }
 
-    fn encode(&self) -> Value {
-        let mut fields = InlineTable::new();
-        fields.insert("group", Value::from(self.group()));
-        fields.insert("point_shape", self.get_point_shape().encode());
-        fields.insert("line_pattern", self.get_line_pattern().encode());
-        fields.into()
-    }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let (style, fields) = interaction_base(item)?;
         style.point_shape(field(
@@ -630,25 +657,8 @@ const GUIDE_FIELDS: &[grammar::Field] = &[
     grammar::custom("target", false, ViewTarget::annotation_schema),
 ];
 
-impl Codec for GuideSpec {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::with(
-            grammar::with(
-                grammar::record(ctx, GUIDE_FIELDS),
-                grammar::at_most_one(&["facet", "target"]),
-            ),
-            grammar::exclusive(&[
-                "horizontal",
-                "vertical",
-                "segment",
-                "line",
-                "x_band",
-                "y_band",
-            ]),
-        )
-    }
-
-    fn encode(&self) -> Value {
+impl TryEncode for GuideSpec {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
         match *self.geometry() {
             GuideGeometry::Horizontal { y } => fields.insert("horizontal", y.encode()),
@@ -709,7 +719,7 @@ impl Codec for GuideSpec {
             fields.insert("width", width.encode());
         }
         if let Some(pattern) = self.get_pattern() {
-            fields.insert("pattern", pattern.encode());
+            fields.insert("pattern", pattern.encode_field(writer, "pattern")?);
         }
         if self.get_range_effect() == crate::elements::GuideRangeEffect::Include {
             fields.insert("range_effect", "include".into());
@@ -717,8 +727,28 @@ impl Codec for GuideSpec {
         if let Some(target) = self.get_target() {
             target.encode_annotation(&mut fields);
         }
-        fields.into()
+        Ok(fields.into())
     }
+}
+
+impl Codec for GuideSpec {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::with(
+                grammar::record(ctx, GUIDE_FIELDS),
+                grammar::at_most_one(&["facet", "target"]),
+            ),
+            grammar::exclusive(&[
+                "horizontal",
+                "vertical",
+                "segment",
+                "line",
+                "x_band",
+                "y_band",
+            ]),
+        )
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "decodes all six closed guide geometry variants and optional modifiers"
@@ -1292,7 +1322,12 @@ fn read_point_layer(
     }))
 }
 
-fn capture_point_layer(layer: &PointLayer, capture: &mut Capture, path: &str) -> Result<Value> {
+fn capture_point_layer(
+    layer: &PointLayer,
+    capture: &mut Capture,
+    mut writer: Writer<'_>,
+    path: &str,
+) -> Result<Value> {
     capture.table_group("points", |capture| {
         let mut fields = InlineTable::new();
         capture_point_route(
@@ -1313,7 +1348,13 @@ fn capture_point_layer(layer: &PointLayer, capture: &mut Capture, path: &str) ->
         if let Some(labels) = layer.bound_labels() {
             fields.insert(
                 "labels_at",
-                super::point_labels::capture(labels, capture, path, "points_labels_at")?,
+                super::point_labels::capture(
+                    labels,
+                    capture,
+                    writer.as_deref_mut(),
+                    path,
+                    "points_labels_at",
+                )?,
             );
         } else if let Some(labels) = layer.literal_labels() {
             fields.insert(
@@ -1331,10 +1372,18 @@ fn capture_point_layer(layer: &PointLayer, capture: &mut Capture, path: &str) ->
             fields.insert("alpha", alpha.encode());
         }
         if layer.legend_label != Text::UNSET {
-            fields.insert("legend_label", layer.legend_label.encode());
+            fields.insert(
+                "legend_label",
+                layer
+                    .legend_label
+                    .encode_field(writer.as_deref_mut(), "point layer legend_label")?,
+            );
         }
         if let Some(layout) = &layer.label_layout {
-            fields.insert("label_text_layout", layout.encode());
+            fields.insert(
+                "label_text_layout",
+                layout.encode_field(writer, "point layer label_text_layout")?,
+            );
         }
         Ok(fields.into())
     })
@@ -1661,6 +1710,7 @@ pub(super) fn read(
 
 pub(super) fn capture(
     description: &PlotDescription,
+    mut writer: Writer<'_>,
     capture: &mut Capture,
     path: &str,
     fields: &mut InlineTable,
@@ -1704,7 +1754,10 @@ pub(super) fn capture(
         fields.insert("continuous_color_scale", value.encode());
     }
     if let Some(value) = &payload.interaction_styles {
-        fields.insert("interaction_styles", value.encode());
+        fields.insert(
+            "interaction_styles",
+            crate::recipe::codec::try_array(value, writer.as_deref_mut())?,
+        );
     }
     if let Some(facet) = &payload.facet {
         fields.insert(
@@ -1734,7 +1787,12 @@ pub(super) fn capture(
             .iter()
             .enumerate()
             .map(|(index, layer)| {
-                capture_point_layer(layer, capture, &format!("{path}.point_layers[{index}]"))
+                capture_point_layer(
+                    layer,
+                    capture,
+                    writer.as_deref_mut(),
+                    &format!("{path}.point_layers[{index}]"),
+                )
             })
             .collect::<Result<toml_edit::Array>>()?;
         fields.insert("point_layers", values.into());

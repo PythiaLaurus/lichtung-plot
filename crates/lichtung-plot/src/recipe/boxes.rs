@@ -14,7 +14,7 @@ use crate::{
 
 use super::{
     capture::Capture,
-    codec::{array_items, field, invalid, Codec},
+    codec::{array_items, field, invalid, Codec, Encode, Writer},
     resolve::Resolver,
     schema::{self as grammar, Schema},
     BindingRequirement, BindingValueType,
@@ -204,7 +204,7 @@ impl Formulas {
     }
 }
 
-// Codec is synchronous and context-free. Scope its side inputs to one
+// Decoding is synchronous and context-free. Scope its side inputs to one
 // blueprint, restoring the enclosing owner even on errors or unwinding.
 // Identities are only compared while the borrowed TOML tree is alive.
 enum Reading {
@@ -315,35 +315,13 @@ pub(super) fn decode(item: &Item) -> Result<TextRun> {
     })
 }
 
-struct Writing {
-    context: Capture,
-    error: Option<crate::Error>,
-}
-thread_local! {
-    static WRITING: RefCell<Option<Writing>> = const { RefCell::new(None) };
-}
-struct WriteScope(Option<Writing>);
-impl Drop for WriteScope {
-    fn drop(&mut self) {
-        WRITING.replace(self.0.take());
-    }
-}
-
 pub(crate) fn capture<T>(
     context: &mut Capture,
-    write: impl FnOnce(&mut Capture) -> Result<T>,
+    write: impl FnOnce(&mut Capture, Writer<'_>) -> Result<T>,
 ) -> Result<T> {
-    let scope = WriteScope(WRITING.replace(Some(Writing {
-        context: context.text_owner(),
-        error: None,
-    })));
-    let value = write(context)?;
-    let result = WRITING.take().expect("active text writer");
-    drop(scope);
-    if let Some(error) = result.error {
-        return Err(error);
-    }
-    context.warnings.extend(result.context.warnings);
+    let mut text = context.text_owner();
+    let value = write(context, Some(&mut text))?;
+    context.warnings.extend(text.warnings);
     Ok(value)
 }
 
@@ -381,24 +359,10 @@ fn encode_box(value: &FormulaBox, context: &mut Capture) -> Result<Value> {
     Ok(fields.into())
 }
 
-pub(super) fn encode(run: &TextRun) -> Value {
-    WRITING.with_borrow_mut(|active| {
-        // Codec::encode is infallible. A content leaf outside a Full
-        // owner must fail the declaration check, never turn into prose or
-        // introduce a binding in a Style document.
-        let Some(writer) = active else {
-            return InlineTable::new().into();
-        };
-        let encoded = run
-            .get_formula()
-            .ok_or_else(|| invalid("unresolved formula in native text"))
-            .and_then(|value| encode_box(value, &mut writer.context));
-        match encoded {
-            Ok(value) => value,
-            Err(error) => {
-                writer.error = Some(error);
-                InlineTable::new().into()
-            }
-        }
-    })
+pub(super) fn encode(run: &TextRun, writer: Writer<'_>) -> Result<Value> {
+    let owner = writer.ok_or_else(|| invalid("formula requires a full content owner"))?;
+    let value = run
+        .get_formula()
+        .ok_or_else(|| invalid("unresolved formula in native text"))?;
+    encode_box(value, owner)
 }

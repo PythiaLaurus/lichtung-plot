@@ -1,7 +1,7 @@
 //! Header literals are authored labels. Body values never use this codec.
 use super::{
-    field, grammar, invalid, portable_key, table, Codec, InlineTable, Item, RawKey, Result, Schema,
-    Value,
+    field, grammar, invalid, portable_key, table, Codec, Encode, InlineTable, Item, RawKey, Result,
+    Schema, Value,
 };
 use crate::{
     data::ExactInteger,

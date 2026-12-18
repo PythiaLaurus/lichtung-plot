@@ -14,7 +14,7 @@ use crate::{
     layout::{PanelStep, PanelTagKind, PanelTagSequence, ReadingDirection, TagNesting},
     recipe::{
         capture::Capture,
-        codec::{array_items, choice, field, invalid, table, Codec},
+        codec::{array_items, choice, field, invalid, table, Codec, Encode, TryEncode, Writer},
         declaration::{BindingRequirement, Inputs},
         resolve::Resolver,
         tracks, CanvasRecipeScope,
@@ -61,16 +61,7 @@ const TAG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<TagNesting>("nested"),
 ];
 
-impl Codec for PanelTagSequence {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::with(
-            grammar::record(ctx, TAG_FIELDS),
-            serde_json::json!({
-                "if":{"properties":{"kind":{"enum":["lower_roman","upper_roman"]}}},
-                "then":{"properties":{"start":{"type":"integer","maximum":3999}}}
-            }),
-        )
-    }
+impl Encode for PanelTagSequence {
     fn encode(&self) -> Value {
         let mut t = InlineTable::new();
         t.insert("kind", self.kind().encode());
@@ -80,6 +71,18 @@ impl Codec for PanelTagSequence {
         t.insert("direction", self.get_direction().encode());
         t.insert("nested", self.get_nested().encode());
         t.into()
+    }
+}
+
+impl Codec for PanelTagSequence {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, TAG_FIELDS),
+            serde_json::json!({
+                "if":{"properties":{"kind":{"enum":["lower_roman","upper_roman"]}}},
+                "then":{"properties":{"start":{"type":"integer","maximum":3999}}}
+            }),
+        )
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let t = grammar::record_fields(item, TAG_FIELDS)?;
@@ -97,18 +100,20 @@ const TEXT_PANEL_FIELDS: &[grammar::Field] = &[
     grammar::custom("body", true, crate::Text::recipe_content_schema),
 ];
 
+impl TryEncode for PanelProse {
+    fn try_encode(&self, mut writer: Writer<'_>) -> Result<Value> {
+        let mut fields = InlineTable::new();
+        if let Some(title) = &self.title {
+            fields.insert("title", title.encode_field(writer.as_deref_mut(), "title")?);
+        }
+        fields.insert("body", self.body.encode_field(writer, "body")?);
+        Ok(fields.into())
+    }
+}
+
 impl Codec for PanelProse {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::record(ctx, TEXT_PANEL_FIELDS)
-    }
-
-    fn encode(&self) -> Value {
-        let mut fields = InlineTable::new();
-        if let Some(title) = &self.title {
-            fields.insert("title", title.encode());
-        }
-        fields.insert("body", self.body.encode());
-        fields.into()
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -128,17 +133,19 @@ const HEADER_FIELDS: &[grammar::Field] = &[
     grammar::custom("text", true, crate::Text::recipe_content_schema),
 ];
 
-impl Codec for CanvasHeader {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, HEADER_FIELDS)
-    }
-
-    fn encode(&self) -> Value {
+impl TryEncode for CanvasHeader {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
         let mut fields = InlineTable::new();
         fields.insert("start", self.start.encode());
         fields.insert("span", self.span.encode());
-        fields.insert("text", self.text.encode());
-        fields.into()
+        fields.insert("text", self.text.encode_field(writer, "text")?);
+        Ok(fields.into())
+    }
+}
+
+impl Codec for CanvasHeader {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, HEADER_FIELDS)
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -853,7 +860,7 @@ fn capture_panel_payload(
         placement::Payload::Text(text) => {
             panel.insert(
                 "text",
-                crate::recipe::boxes::capture(context, |_| Ok(text.encode()))?,
+                crate::recipe::boxes::capture(context, |_, writer| text.try_encode(writer))?,
             );
         }
         placement::Payload::Legend(legend) => return Err(unsupported_legend(panel_path, legend)),
@@ -955,8 +962,8 @@ impl Canvas {
         if !layout {
             self.validate_recipe_text()?;
         }
-        let mut fields = crate::recipe::boxes::capture(context, |context| {
-            self.capture_recipe_configuration(context, path, layout)
+        let mut fields = crate::recipe::boxes::capture(context, |context, writer| {
+            self.capture_recipe_configuration(writer, context, path, layout)
         })?;
         if layout {
             fields.insert("scope", "layout".into());
@@ -1012,7 +1019,7 @@ impl Canvas {
         }
         if !layout {
             self.append_slot_placements(context, path, &mut panels)?;
-            connector::capture_list(&mut fields, path, self.connectors.iter())?;
+            connector::capture_list(&mut fields, context, path, self.connectors.iter())?;
         }
         fields.insert("panels", panels.into());
         Ok(fields.into())
@@ -1107,6 +1114,7 @@ impl Canvas {
 
     fn capture_recipe_configuration(
         &self,
+        mut writer: Writer<'_>,
         context: &mut Capture,
         path: &str,
         layout: bool,
@@ -1127,11 +1135,14 @@ impl Canvas {
         tracks::capture(&mut fields, "row_tracks", &self.row_tracks)?;
         tracks::capture(&mut fields, "column_tracks", &self.column_tracks)?;
         fields.insert("size", self.root_size.encode());
-        if let Some(theme) = &self.theme {
-            fields.insert("theme", theme.encode());
-        }
-        if let Some(theme) = &self.default_theme {
-            fields.insert("default_theme", theme.encode());
+        for (name, theme) in [
+            ("theme", &self.theme),
+            ("default_theme", &self.default_theme),
+        ] {
+            if let Some(theme) = theme {
+                let key = format!("{path}.{name}");
+                fields.insert(name, theme.encode_field(writer.as_deref_mut(), &key)?);
+            }
         }
         fields.insert("legend_policy", self.legend_policy.encode());
         fields.insert("legend_composition", self.legend_composition.encode());
@@ -1151,7 +1162,8 @@ impl Canvas {
             .zip(&self.guide_text_layouts)
         {
             if let Some(layout) = layout {
-                guides.insert(role, layout.encode());
+                let key = format!("{path}.guide_text_layouts.{role}");
+                guides.insert(role, layout.encode_field(writer.as_deref_mut(), &key)?);
             }
         }
         if !guides.is_empty() {
@@ -1171,7 +1183,10 @@ impl Canvas {
                 ("y_label", &self.y_label),
             ] {
                 if value != &crate::Text::UNSET {
-                    fields.insert(key, value.encode());
+                    fields.insert(
+                        key,
+                        value.encode_field(writer.as_deref_mut(), &format!("canvas.{key}"))?,
+                    );
                 }
             }
             if let Some(labels) = &self.labels {
@@ -1186,7 +1201,10 @@ impl Canvas {
                 ("row_titles", &self.row_titles),
             ] {
                 if !headers.is_empty() {
-                    fields.insert(key, headers.encode());
+                    fields.insert(
+                        key,
+                        crate::recipe::codec::try_array(headers, writer.as_deref_mut())?,
+                    );
                 }
             }
         }

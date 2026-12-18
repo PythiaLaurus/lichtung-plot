@@ -1,5 +1,6 @@
 //! Units and the one authored-or-generated common explanation slot.
 
+use crate::recipe::codec::Writer;
 use std::sync::Arc;
 
 use super::decimal::{NumericNotation, ResolvedFormat, ResolvedPrecision, TrailingZeros};
@@ -137,13 +138,17 @@ impl NumericExplanation {
     }
 }
 
+impl crate::recipe::codec::TryEncode for NumericExplanation {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<toml_edit::Value> {
+        self.0.try_encode(writer)
+    }
+}
+
 impl crate::recipe::codec::Codec for NumericExplanation {
     fn schema(ctx: &mut crate::recipe::schema::Schema) -> serde_json::Value {
         ctx.reference::<Text>()
     }
-    fn encode(&self) -> toml_edit::Value {
-        self.0.encode()
-    }
+
     fn decode(item: &toml_edit::Item, _: Option<Self>) -> Result<Self> {
         Text::decode(item, None).map(|value| Self(Arc::new(value)))
     }

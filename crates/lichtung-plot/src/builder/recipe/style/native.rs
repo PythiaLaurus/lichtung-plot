@@ -9,7 +9,7 @@ use toml_edit::{Array, InlineTable, Item, TableLike, Value};
 use crate::{
     elements::{AuthoredLayer, Element, ElementKind, ElementRole},
     recipe::{
-        codec::{array_items, field, invalid, Codec},
+        codec::{array_items, field, invalid, Codec, Encode},
         schema::{self as grammar, Schema},
     },
     Result, Text,
@@ -27,16 +27,18 @@ enum Step {
     Symbol,
 }
 
-impl Codec for Step {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([ctx.reference::<usize>(), grammar::literal("symbol")])
-    }
-
+impl Encode for Step {
     fn encode(&self) -> Value {
         match self {
             Self::Index(index) => index.encode(),
             Self::Symbol => "symbol".into(),
         }
+    }
+}
+
+impl Codec for Step {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([ctx.reference::<usize>(), grammar::literal("symbol")])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {

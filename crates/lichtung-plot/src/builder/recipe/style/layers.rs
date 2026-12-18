@@ -5,7 +5,7 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 use crate::{
     elements::{BarPointLayer, GuideGeometry, GuideSpec, PointLayer},
     recipe::{
-        codec::{array_items, field, invalid, Codec},
+        codec::{array_items, field, invalid, Codec, Encode, TryEncode},
         style::prose,
     },
     spec::{PlotTextAnnotation, WaterfallLabels},
@@ -146,15 +146,17 @@ impl GuideAppearance {
             alpha,
         })
     }
-    fn capture(guide: &GuideSpec) -> Value {
+    fn capture(guide: &GuideSpec) -> Result<Value> {
         let mut fields = InlineTable::new();
         fields.insert("kind", guide_kind(guide).into());
         optional(&mut fields, "color", guide.get_color().as_ref());
         optional(&mut fields, "width", guide.get_width().as_ref());
-        optional(&mut fields, "pattern", guide.get_pattern().as_ref());
+        if let Some(pattern) = guide.get_pattern() {
+            fields.insert("pattern", pattern.encode_field(None, "pattern")?);
+        }
         optional(&mut fields, "fill", guide.get_fill().as_ref());
         optional(&mut fields, "alpha", guide.get_alpha().as_ref());
-        fields.into()
+        Ok(fields.into())
     }
     fn apply(self, guide: &mut GuideSpec) -> Result<()> {
         if self.kind != guide_kind(guide) {
@@ -167,7 +169,7 @@ impl GuideAppearance {
     }
 }
 
-fn optional<T: Codec>(fields: &mut InlineTable, key: &str, value: Option<&T>) {
+fn optional<T: Encode>(fields: &mut InlineTable, key: &str, value: Option<&T>) {
     if let Some(value) = value {
         fields.insert(key, value.encode());
     }
@@ -193,10 +195,13 @@ impl PointText {
     pub(super) fn capture(layer: &PointLayer, fields: &mut InlineTable) -> Result<()> {
         ProseStyle::insert(fields, "legend_label", &layer.legend_label)?;
         if let Some(options) = layer.get_point_labels() {
-            point_labels::capture_style(fields, options);
+            point_labels::capture_style(fields, options)?;
         }
         if let Some(layout) = &layer.label_layout {
-            fields.insert("label_text_layout", prose::visual_layout(layout).encode());
+            fields.insert(
+                "label_text_layout",
+                prose::visual_layout(layout).encode_field(None, "label_text_layout")?,
+            );
         }
         Ok(())
     }
@@ -210,7 +215,10 @@ impl PointText {
         if let Some(layout) =
             field::<Option<crate::text::TextLayout>>(source, "label_text_layout", Some(None))?
         {
-            fields.insert("label_text_layout", prose::visual_layout(&layout).encode());
+            fields.insert(
+                "label_text_layout",
+                prose::visual_layout(&layout).encode_field(None, "label_text_layout")?,
+            );
         }
         Ok(())
     }
@@ -348,7 +356,7 @@ fn capture_notes<'a>(
         while slots.len() < index {
             slots.push(Value::from(InlineTable::new()));
         }
-        slots.push(style.encode());
+        slots.push(style.try_encode(None)?);
     }
     if !slots.is_empty() {
         fields.insert(field, slots.into());
@@ -415,7 +423,10 @@ fn apply_waterfall(styles: [ProseStyle; 2], plot: &mut PlotDescription) -> Resul
 
 pub(super) fn capture(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
     let payload = &description.payload;
-    let guides: toml_edit::Array = description.guides().map(GuideAppearance::capture).collect();
+    let guides: toml_edit::Array = description
+        .guides()
+        .map(GuideAppearance::capture)
+        .collect::<Result<_>>()?;
     if !guides.is_empty() {
         fields.insert("guides", guides.into());
     }
@@ -576,12 +587,12 @@ pub(super) fn project(source: &dyn TableLike, target: &mut InlineTable) -> Resul
                 let item = el
                     .get("guide")
                     .ok_or_else(|| invalid("missing guide declaration"))?;
-                guides.push(GuideAppearance::capture(&GuideSpec::decode(item, None)?));
+                guides.push(GuideAppearance::capture(&GuideSpec::decode(item, None)?)?);
             }
         }
     }
     for guide in ordered(source, "guides", |item| GuideSpec::decode(item, None))? {
-        guides.push(GuideAppearance::capture(&guide));
+        guides.push(GuideAppearance::capture(&guide)?);
     }
     if !guides.is_empty() {
         target.insert("guides", guides.into());

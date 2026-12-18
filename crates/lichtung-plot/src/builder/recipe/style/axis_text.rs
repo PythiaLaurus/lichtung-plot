@@ -10,7 +10,7 @@ use crate::{
     elements::ViewTarget,
     layout::AuthoredAxisSpec,
     recipe::{
-        codec::{array_items, choice, field, invalid, Codec},
+        codec::{array_items, choice, field, invalid, Codec, Encode, TryEncode},
         schema::{self as grammar, Schema},
     },
     NumericFormat, Result, Text,
@@ -39,7 +39,7 @@ fn capture_ticks(spec: &AuthoredAxisSpec, primary: &mut InlineTable, key: &str) 
             .or_insert_with(|| InlineTable::new().into())
             .as_inline_table_mut()
             .expect("axis presentation table")
-            .insert("tick_label", style.encode());
+            .insert("tick_label", style.try_encode(None)?);
     }
     Ok(())
 }
@@ -215,7 +215,7 @@ pub(super) fn capture(
                 row.insert("target", overrides::encode_view_target(target)?);
             }
             row.insert("role", role.encode());
-            row.insert("appearance", style.encode());
+            row.insert("appearance", style.try_encode(None)?);
             rows.push(Value::from(row));
         }
         Ok(())

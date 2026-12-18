@@ -5,11 +5,11 @@ use serde_json::{json, Value};
 
 use crate::{
     layout::{GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutReport, PanelSlot, Rect},
-    recipe::codec::{json_value, Codec},
+    recipe::codec::{json_value, Encode},
     Result,
 };
 
-fn encoded(value: &impl Codec) -> Value {
+fn encoded(value: &impl Encode) -> Value {
     json_value(value.encode())
 }
 

@@ -104,7 +104,7 @@ fn capture_channels(plot: &PlotDescription, fields: &mut InlineTable) -> Result<
         ProseStyle::insert(fields, title.name(), title.text(plot))?;
     }
     if let Some(labels) = &plot.payload.point_labels {
-        point_labels::capture_style(fields, &labels.options);
+        point_labels::capture_style(fields, &labels.options)?;
     }
     Ok(())
 }

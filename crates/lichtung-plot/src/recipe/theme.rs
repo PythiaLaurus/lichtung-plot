@@ -22,8 +22,8 @@ use crate::{
         LegendSpacing, LegendTheme, MarkExtentTheme, MarkTheme, NeutralPaintRoles, OutlineTheme,
         PointOutlineTheme, PointRadii, PointRoles, PointTheme, ReferenceStrokeRoles, RootTextRoles,
         RootTitleSpacing, SignificanceGeometry, SizedPointTheme, SolidStrokeTheme, StrokeRoles,
-        StrokeTheme, SummaryStrokeRoles, SupplementalPointTheme, SurfaceTheme, TextPanelSpacing,
-        TextTheme, TickTheme, TypographyTheme, ValueShelfSpacing,
+        StrokeTheme, SummaryStrokeRoles, SupplementalPointTheme, SurfaceTheme, TextFrameTheme,
+        TextPanelSpacing, TextTheme, TickTheme, TypographyTheme, ValueShelfSpacing,
     },
     Color, Result, Theme,
 };
@@ -32,19 +32,22 @@ use crate::recipe::schema::{self as grammar, Schema};
 
 use super::codec::{
     array, choice, default_field, encode_field, field, invalid, record, retained, table, Codec,
+    Encode, TryEncode, Writer,
 };
 
 fn rgb(red: u8, green: u8, blue: u8) -> String {
     format!("#{red:02X}{green:02X}{blue:02X}")
 }
 
+impl Encode for OpaqueColor {
+    fn encode(&self) -> Value {
+        rgb(self.red(), self.green(), self.blue()).encode()
+    }
+}
+
 impl Codec for OpaqueColor {
     fn schema(_: &mut Schema) -> serde_json::Value {
         serde_json::json!({"type":"string","pattern":"^#[0-9a-fA-F]{6}$"})
-    }
-
-    fn encode(&self) -> Value {
-        rgb(self.red(), self.green(), self.blue()).encode()
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -60,14 +63,7 @@ const COLOR_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<f64>("alpha"),
 ];
 
-impl Codec for Color {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([
-            serde_json::json!({"type":"string","pattern":"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"}),
-            grammar::record(ctx, COLOR_FIELDS),
-        ])
-    }
-
+impl Encode for Color {
     fn encode(&self) -> Value {
         let color = rgb(self.red(), self.green(), self.blue());
         if self.get_alpha().to_bits() == 1.0_f64.to_bits() {
@@ -78,6 +74,15 @@ impl Codec for Color {
             value.insert("alpha", self.get_alpha().encode());
             value.into()
         }
+    }
+}
+
+impl Codec for Color {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            serde_json::json!({"type":"string","pattern":"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"}),
+            grammar::record(ctx, COLOR_FIELDS),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -123,14 +128,7 @@ const RATIO_FIELDS: &[grammar::Field] = &[
     grammar::custom("denominator", true, ratio_integer_schema),
 ];
 
-impl Codec for RelativeSpacing {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([
-            serde_json::json!({"type":"number","minimum":0}),
-            grammar::record(ctx, RATIO_FIELDS),
-        ])
-    }
-
+impl Encode for RelativeSpacing {
     fn encode(&self) -> Value {
         let approximate = self.as_f64();
         if Self::new(approximate).is_ok_and(|value| &value == self) {
@@ -141,6 +139,15 @@ impl Codec for RelativeSpacing {
         value.insert("numerator", exact_integer(numerator));
         value.insert("denominator", exact_integer(denominator));
         value.into()
+    }
+}
+
+impl Codec for RelativeSpacing {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            serde_json::json!({"type":"number","minimum":0}),
+            grammar::record(ctx, RATIO_FIELDS),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -164,14 +171,7 @@ const LENGTH_FIELDS: &[grammar::Field] = &[
     grammar::optional::<RelativeSpacing>("short_side"),
 ];
 
-impl Codec for Length {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::with(
-            grammar::record(ctx, LENGTH_FIELDS),
-            grammar::exclusive(&["em", "px", "short_side"]),
-        )
-    }
-
+impl Encode for Length {
     fn encode(&self) -> Value {
         let name = match self.unit() {
             LengthUnit::Em => "em",
@@ -181,6 +181,15 @@ impl Codec for Length {
         let mut value = InlineTable::new();
         value.insert(name, self.value().encode());
         value.into()
+    }
+}
+
+impl Codec for Length {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, LENGTH_FIELDS),
+            grammar::exclusive(&["em", "px", "short_side"]),
+        )
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -238,14 +247,7 @@ pub(crate) fn absolute_insets_schema(ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
-impl Codec for Insets {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([
-            ctx.reference::<Length>(),
-            grammar::record(ctx, INSET_FIELDS),
-        ])
-    }
-
+impl Encode for Insets {
     fn encode(&self) -> Value {
         let mut value = InlineTable::new();
         for (name, length) in [
@@ -257,6 +259,15 @@ impl Codec for Insets {
             value.insert(name, length.encode());
         }
         value.into()
+    }
+}
+
+impl Codec for Insets {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            ctx.reference::<Length>(),
+            grammar::record(ctx, INSET_FIELDS),
+        ])
     }
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
@@ -282,16 +293,18 @@ const GAP_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Length>("column"),
 ];
 
-impl Codec for GridGap {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::one_of([ctx.reference::<Length>(), grammar::record(ctx, GAP_FIELDS)])
-    }
-
+impl Encode for GridGap {
     fn encode(&self) -> Value {
         let mut value = InlineTable::new();
         value.insert("row", self.get_row().encode());
         value.insert("column", self.get_column().encode());
         value.into()
+    }
+}
+
+impl Codec for GridGap {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([ctx.reference::<Length>(), grammar::record(ctx, GAP_FIELDS)])
     }
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
@@ -310,14 +323,16 @@ impl Codec for GridGap {
     }
 }
 
-impl Codec for FontStack {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::any_of([ctx.reference::<String>(), ctx.reference::<Vec<String>>()])
-    }
-
+impl Encode for FontStack {
     fn encode(&self) -> Value {
         let selections: Vec<_> = self.families().iter().map(FontFamily::selection).collect();
         selections.encode()
+    }
+}
+
+impl Codec for FontStack {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([ctx.reference::<String>(), ctx.reference::<Vec<String>>()])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -337,27 +352,9 @@ impl Codec for FontStack {
 
 choice!(TextWeight {Normal=>"normal",Semibold=>"semibold",Bold=>"bold"});
 choice!(TextAlignment {Start=>"start",Center=>"center",End=>"end"});
-impl Codec for LinePattern {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        let _ = ctx;
-        grammar::any_of([
-            crate::recipe::schema::choices(&["solid", "short_dash", "medium_dash", "dashed"]),
-            serde_json::json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["dashes"],
-                "properties": {
-                    "dashes": { "type": "array", "items": { "type": "number", "minimum": 0.0 } },
-                    "offset": { "type": "number" },
-                    "unit": { "type": "string", "enum": ["px", "line_width"] },
-                    "gap_paint": { "anyOf": [{ "type": "string" }, { "type": "object" }] }
-                }
-            }),
-        ])
-    }
-
-    fn encode(&self) -> Value {
-        match self {
+impl TryEncode for LinePattern {
+    fn try_encode(&self, writer: Writer<'_>) -> Result<Value> {
+        Ok(match self {
             Self::Solid => Value::from("solid"),
             Self::ShortDash => Value::from("short_dash"),
             Self::MediumDash => Value::from("medium_dash"),
@@ -376,13 +373,31 @@ impl Codec for LinePattern {
                     t.insert("unit", Value::from(dp.unit().as_str()));
                 }
                 if let Some(gp) = dp.gap_paint() {
-                    if let Ok(encoded) = crate::builder::recipe::overrides::encode_paint(gp) {
-                        t.insert("gap_paint", encoded);
-                    }
+                    t.insert("gap_paint", gp.encode_field(writer, "gap_paint")?);
                 }
                 Value::InlineTable(t)
             }
-        }
+        })
+    }
+}
+
+impl Codec for LinePattern {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let gap_paint = ctx.reference::<crate::style::Paint>();
+        grammar::any_of([
+            crate::recipe::schema::choices(&["solid", "short_dash", "medium_dash", "dashed"]),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["dashes"],
+                "properties": {
+                    "dashes": { "type": "array", "items": { "type": "number", "minimum": 0.0 } },
+                    "offset": { "type": "number" },
+                    "unit": { "type": "string", "enum": ["px", "line_width"] },
+                    "gap_paint": gap_paint
+                }
+            }),
+        ])
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -445,7 +460,7 @@ impl Codec for LinePattern {
             .unwrap_or(crate::style::DashUnit::Px);
         let gap_paint = table
             .get("gap_paint")
-            .map(crate::builder::recipe::overrides::decode_paint)
+            .map(|item| crate::style::Paint::decode(item, None))
             .transpose()?;
         let pat = Self::dashes(lengths, offset)?.dash_unit(unit);
         Ok(match (pat, gap_paint) {
@@ -462,11 +477,7 @@ pub(crate) fn point_shape_schema(path: serde_json::Value) -> serde_json::Value {
     ])
 }
 
-impl Codec for PointShape {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        point_shape_schema(crate::builder::recipe::overrides::path2d_schema(ctx))
-    }
-
+impl Encode for PointShape {
     fn encode(&self) -> Value {
         match self {
             Self::Circle => Value::from("circle"),
@@ -477,6 +488,12 @@ impl Codec for PointShape {
                 Value::from(t)
             }
         }
+    }
+}
+
+impl Codec for PointShape {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        point_shape_schema(crate::builder::recipe::overrides::path2d_schema(ctx))
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -533,6 +550,27 @@ const OUTLINE_MAPPED: &[grammar::Field] = &[
     grammar::optional::<f64>("width"),
     grammar::optional::<f64>("alpha"),
 ];
+impl Encode for DataOutlineTheme {
+    fn encode(&self) -> Value {
+        let mut value = InlineTable::new();
+        if let Some(outline) = self.fixed_stroke() {
+            value.insert("kind", Value::from("fixed"));
+            value.insert("stroke", outline.encode());
+        } else {
+            value.insert("kind", Value::from("mapped"));
+            value.insert(
+                "width",
+                self.mapped_width().expect("mapped outline").encode(),
+            );
+            value.insert(
+                "alpha",
+                self.mapped_alpha().expect("mapped outline").encode(),
+            );
+        }
+        value.into()
+    }
+}
+
 impl Codec for DataOutlineTheme {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::one_of([
@@ -557,25 +595,6 @@ impl Codec for DataOutlineTheme {
             ),
             grammar::record(ctx, OUTLINE_MAPPED),
         ])
-    }
-
-    fn encode(&self) -> Value {
-        let mut value = InlineTable::new();
-        if let Some(outline) = self.fixed_stroke() {
-            value.insert("kind", Value::from("fixed"));
-            value.insert("stroke", outline.encode());
-        } else {
-            value.insert("kind", Value::from("mapped"));
-            value.insert(
-                "width",
-                self.mapped_width().expect("mapped outline").encode(),
-            );
-            value.insert(
-                "alpha",
-                self.mapped_alpha().expect("mapped outline").encode(),
-            );
-        }
-        value.into()
     }
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
@@ -620,6 +639,15 @@ const PALETTE_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Vec<OpaqueColor>>("colors"),
 ];
 
+impl Encode for QualitativePalette {
+    fn encode(&self) -> Value {
+        let mut value = InlineTable::new();
+        value.insert("capacity", self.capacity().encode());
+        value.insert("colors", array(self.colors()));
+        value.into()
+    }
+}
+
 impl Codec for QualitativePalette {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::with(
@@ -629,13 +657,6 @@ impl Codec for QualitativePalette {
     }
     fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
         grammar::record(ctx, PALETTE_FIELDS)
-    }
-
-    fn encode(&self) -> Value {
-        let mut value = InlineTable::new();
-        value.insert("capacity", self.capacity().encode());
-        value.insert("colors", array(self.colors()));
-        value.into()
     }
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
@@ -653,13 +674,15 @@ impl Codec for QualitativePalette {
     }
 }
 
+impl Encode for AccentPalette {
+    fn encode(&self) -> Value {
+        array(self.seeds())
+    }
+}
+
 impl Codec for AccentPalette {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         ctx.reference::<Vec<OpaqueColor>>()
-    }
-
-    fn encode(&self) -> Value {
-        array(self.seeds())
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
@@ -708,16 +731,7 @@ const DIV_GRADIENT_FIELDS: &[grammar::Field] = &[
     grammar::optional::<GamutPolicy>("gamut"),
 ];
 
-impl Codec for SequentialGradient {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::with(
-            grammar::record(ctx, SEQ_GRADIENT_FIELDS),
-            grammar::required(&["stops"]),
-        )
-    }
-    fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, SEQ_GRADIENT_FIELDS)
-    }
+impl Encode for SequentialGradient {
     fn encode(&self) -> Value {
         let mut value = InlineTable::new();
         value.insert("stops", array(self.stops()));
@@ -735,6 +749,19 @@ impl Codec for SequentialGradient {
         }
         value.into()
     }
+}
+
+impl Codec for SequentialGradient {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, SEQ_GRADIENT_FIELDS),
+            grammar::required(&["stops"]),
+        )
+    }
+    fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, SEQ_GRADIENT_FIELDS)
+    }
+
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, SEQ_GRADIENT_FIELDS)?;
         let stops: Vec<ColorStop> =
@@ -766,16 +793,7 @@ impl Codec for SequentialGradient {
     }
 }
 
-impl Codec for DivergingGradient {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::with(
-            grammar::record(ctx, DIV_GRADIENT_FIELDS),
-            grammar::required(&["stops"]),
-        )
-    }
-    fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, DIV_GRADIENT_FIELDS)
-    }
+impl Encode for DivergingGradient {
     fn encode(&self) -> Value {
         let mut value = InlineTable::new();
         value.insert("stops", array(self.stops()));
@@ -790,6 +808,19 @@ impl Codec for DivergingGradient {
         }
         value.into()
     }
+}
+
+impl Codec for DivergingGradient {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, DIV_GRADIENT_FIELDS),
+            grammar::required(&["stops"]),
+        )
+    }
+    fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, DIV_GRADIENT_FIELDS)
+    }
+
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, DIV_GRADIENT_FIELDS)?;
         let stops: Vec<ColorStop> =
@@ -822,12 +853,12 @@ record!(FrameSides {
     left => get_left [copy],
 });
 
-record!(FrameTheme {
+record!(try FrameTheme {
     sides => get_sides [borrow],
     stroke => get_stroke [borrow],
 });
 
-record!(TickTheme {
+record!(try TickTheme {
     stroke => get_stroke [borrow],
     length => get_length [copy],
 });
@@ -841,7 +872,7 @@ record!(AxisSpacing {
     y_title_edge_padding => get_y_title_edge_padding [borrow],
 });
 
-record!(AxisTheme {
+record!(try AxisTheme {
     frame => get_frame [optional],
     cell_frame => get_cell_frame [optional],
     ticks => get_ticks [optional],
@@ -976,7 +1007,7 @@ record!(FillRoles {
     densities => get_densities [borrow],
 });
 
-record!(DataLineRoles {
+record!(try DataLineRoles {
     series_line => get_series_line [borrow],
     path_line => get_path_line [borrow],
     density_line => get_density_line [borrow],
@@ -989,7 +1020,7 @@ record!(NeutralPaintRoles {
     box_flier => get_box_flier [copy],
 });
 
-record!(ReferenceStrokeRoles {
+record!(try ReferenceStrokeRoles {
     bar_zero => get_bar_zero [borrow],
     waterfall_reference => get_waterfall_reference [borrow],
     beeswarm_reference => get_beeswarm_reference [borrow],
@@ -998,32 +1029,32 @@ record!(ReferenceStrokeRoles {
     qq_reference => get_qq_reference [borrow],
 });
 
-record!(ConnectorStrokeRoles {
+record!(try ConnectorStrokeRoles {
     waterfall_connector => get_waterfall_connector [borrow],
     dumbbell_connector => get_dumbbell_connector [borrow],
 });
 
-record!(SummaryStrokeRoles {
+record!(try SummaryStrokeRoles {
     uncertainty => get_uncertainty [borrow],
     summary => get_summary [borrow],
     estimate_interval => get_estimate_interval [borrow],
     median => get_median [borrow],
 });
 
-record!(CurveStrokeRoles {
+record!(try CurveStrokeRoles {
     histogram_curve => get_histogram_curve [borrow],
     histogram_rug => get_histogram_rug [borrow],
     regression_fit => get_regression_fit [borrow],
 });
 
-record!(StrokeRoles {
+record!(try StrokeRoles {
     references => get_references [borrow],
     connectors => get_connectors [borrow],
     summaries => get_summaries [borrow],
     curves => get_curves [borrow],
 });
 
-record!(CellMarkRoles {
+record!(try CellMarkRoles {
     fill_alpha => get_fill_alpha [copy],
     cell_outline => get_cell_outline [optional],
     missing_fill => get_missing_fill [copy],
@@ -1050,7 +1081,7 @@ record!(MarkExtentTheme {
     matrix_density_fraction => get_matrix_density_fraction [borrow],
 });
 
-record!(MarkTheme {
+record!(try MarkTheme {
     accents => get_accents [borrow],
     points => get_points [borrow],
     fills => get_fills [borrow],
@@ -1089,7 +1120,13 @@ record!(ValueShelfSpacing {
     row_gap => get_row_gap [borrow],
 });
 
-record!(AnnotationTheme {
+record!(try TextFrameTheme {
+    padding => get_padding [borrow],
+    fill => get_fill [optional],
+    stroke => get_stroke [optional],
+});
+
+record!(try AnnotationTheme {
     significance => get_significance [borrow],
     cells => get_cells [borrow],
     estimates => get_estimates [borrow],
@@ -1097,9 +1134,10 @@ record!(AnnotationTheme {
     panel_text_padding => get_panel_text_padding [borrow],
     waterfall_shelf => get_waterfall_shelf [borrow],
     planning_backdrop => get_planning_backdrop [copy],
-} inherit get_text_frame inherit get_label_leader);
+    text_frame => get_text_frame [borrow],
+} inherit get_label_leader);
 
-record!(StrokeTheme {
+record!(try StrokeTheme {
     color => get_color [copy],
     width => get_width [copy],
     pattern => get_pattern [copy],
@@ -1136,7 +1174,7 @@ record!(PointTheme {
     outline => get_outline [optional],
 });
 
-record!(DataLineTheme {
+record!(try DataLineTheme {
     width => get_width [copy],
     alpha => get_alpha [copy],
     pattern => get_pattern [copy],
@@ -1192,26 +1230,8 @@ const THEME_FIELDS: &[grammar::Field] = &[
     grammar::custom("color_scales", false, ColorScales::schema_with_default),
 ];
 
-pub(super) fn check_frame_role(item: &Item) -> Result<()> {
-    if item.get("label_leader").is_some() {
-        return Err(invalid(
-            "custom annotations.label_leader cannot be saved in a recipe yet",
-        ));
-    }
-    if item.get("text_frame").is_some() {
-        return Err(invalid(
-            "custom annotations.text_frame cannot be saved in a recipe yet",
-        ));
-    }
-    Ok(())
-}
-
-impl Codec for Theme {
-    fn schema(ctx: &mut Schema) -> serde_json::Value {
-        grammar::record(ctx, THEME_FIELDS)
-    }
-
-    fn encode(&self) -> Value {
+impl TryEncode for Theme {
+    fn try_encode(&self, mut writer: Writer<'_>) -> Result<Value> {
         let mut value = InlineTable::new();
         if let Some((name, _)) = PRESETS
             .iter()
@@ -1219,35 +1239,45 @@ impl Codec for Theme {
         {
             value.insert("preset", Value::from(*name));
         } else {
-            // A complete custom theme still inherits its unencoded frame role
-            // from a real preset. Fail capture validation if none can supply it.
-            if let Some((preset, _)) = PRESETS.iter().find(|(_, preset)| {
-                self.annotations().get_text_frame() == preset().annotations().get_text_frame()
-                    && self.annotations().get_label_leader()
+            // The unencoded label leader must come from a real preset.
+            let (preset, _) = PRESETS
+                .iter()
+                .find(|(_, preset)| {
+                    self.annotations().get_label_leader()
                         == preset().annotations().get_label_leader()
-            }) {
-                value.insert("preset", Value::from(*preset));
-            } else if PRESETS.iter().any(|(_, preset)| {
-                self.annotations().get_text_frame() == preset().annotations().get_text_frame()
-            }) {
-                value.insert("label_leader", Value::from(false));
-            } else {
-                value.insert("text_frame", Value::from(false));
-            }
+                })
+                .ok_or_else(|| {
+                    invalid("custom annotations.label_leader cannot be saved in a recipe yet")
+                })?;
+            value.insert("preset", Value::from(*preset));
             value.insert("surfaces", self.surfaces().encode());
             value.insert("typography", self.typography().encode());
-            value.insert("axes", self.axes().encode());
+            value.insert(
+                "axes",
+                self.axes().encode_field(writer.as_deref_mut(), "axes")?,
+            );
             value.insert("legend", self.legend().encode());
             value.insert("composition", self.composition().encode());
-            value.insert("marks", self.marks().encode());
-            value.insert("annotations", self.annotations().encode());
+            value.insert(
+                "marks",
+                self.marks().encode_field(writer.as_deref_mut(), "marks")?,
+            );
+            value.insert(
+                "annotations",
+                self.annotations().encode_field(writer, "annotations")?,
+            );
             value.insert("color_scales", self.color_scales().encode());
         }
-        value.into()
+        Ok(value.into())
+    }
+}
+
+impl Codec for Theme {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, THEME_FIELDS)
     }
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
-        check_frame_role(item)?;
         let fields = grammar::record_fields(item, THEME_FIELDS)?;
         let initial = if let Some(preset) = fields.get("preset") {
             let name = String::decode(preset, None)?;

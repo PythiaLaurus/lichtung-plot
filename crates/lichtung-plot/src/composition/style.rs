@@ -5,7 +5,7 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 use crate::{
     builder::recipe::style::PlotStyle,
     canvas::style::{CanvasStyle, TextPanelStyle},
-    recipe::codec::{field, invalid, table, Codec},
+    recipe::codec::{field, invalid, table, Codec, Encode},
     Result,
 };
 

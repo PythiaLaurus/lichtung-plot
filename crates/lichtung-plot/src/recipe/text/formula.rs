@@ -2,7 +2,7 @@
 
 use crate::{
     recipe::{
-        codec::{choice, field, invalid, Codec},
+        codec::{choice, field, invalid, Codec, Encode},
         schema as grammar,
     },
     text::{MathBreaks, MathDirection, MathStyle, TextRun, TextSyntax},

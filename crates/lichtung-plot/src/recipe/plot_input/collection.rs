@@ -8,7 +8,7 @@ use crate::{
     input::{PlotInput, RaincloudInput},
     recipe::{
         capture::{group_record, with_scope, Capture},
-        codec::{field, invalid, Codec},
+        codec::{field, invalid, Encode},
         declaration::{BindingRequirement, BindingValueType, Group},
         resolve::ValueScope,
     },
