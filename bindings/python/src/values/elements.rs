@@ -2563,6 +2563,13 @@ impl PyPointLabels {
     fn syntax(&self) -> Option<&'static str> {
         self.0.get_syntax().map(lichtung_plot::TextSyntax::as_str)
     }
+    #[getter]
+    fn repel(&self) -> Option<super::PyLabelRepel> {
+        self.0
+            .get_repel()
+            .cloned()
+            .map(|native| super::PyLabelRepel { native })
+    }
 }
 
 #[pymethods]

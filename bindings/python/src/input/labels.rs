@@ -18,6 +18,7 @@ pub(crate) fn options(
     color: &Bound<'_, PyAny>,
     alpha: &Bound<'_, PyAny>,
     syntax: &Bound<'_, PyAny>,
+    repel: &Bound<'_, PyAny>,
 ) -> PyResult<PointLabels> {
     let mut options = PointLabels::default();
     if !layout.is_none() {
@@ -33,6 +34,14 @@ pub(crate) fn options(
     }
     if !syntax.is_none() {
         options = options.syntax(text_syntax(&syntax.extract::<String>()?)?);
+    }
+    if !repel.is_none() {
+        options = options.repel(
+            repel
+                .extract::<PyRef<'_, crate::values::PyLabelRepel>>()?
+                .native
+                .clone(),
+        );
     }
     Ok(options)
 }

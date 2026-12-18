@@ -158,7 +158,7 @@ def _is_set(value: object) -> bool:
 if TYPE_CHECKING:
     from .composition import _AxisInput, _CompositionInput, _PlacementSource, _ProjectionFrom
     from typing import Any
-    from .text import TextSyntax
+    from .text import LabelRepel, TextSyntax
 
     _RailComponent: TypeAlias = (
         GridLines | Axis | Ticks | Element | Text | TextPanel | Legend | LegendGroup
@@ -2692,9 +2692,10 @@ class Scatter(
     def labels_at(
         self, values: _LabelInput, *, layout: TextLayout | None = None,
         color: Color | None = None, alpha: float | None = None, syntax: TextSyntax | None = None,
+        repel: LabelRepel | None = None,
     ) -> Scatter:
         """Bind one label per original point. Only strings use the explicit syntax."""
-        self._owner.labels_at(values, layout, color, alpha, syntax)
+        self._owner.labels_at(values, layout, color, alpha, syntax, repel)
         return self
 
     def point_size(
@@ -2916,6 +2917,7 @@ class Line(
         legend_label: None = None, label_text_layout: TextLayout | None = None,
         label_layout: TextLayout | None = None, label_color: Color | None = None,
         label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
+        label_repel: LabelRepel | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
         split: _ResultKeys | None = None, split_row: _ResultKeys | None = None,
@@ -2933,6 +2935,7 @@ class Line(
         label_text_layout: TextLayout | None = None,
         label_layout: TextLayout | None = None, label_color: Color | None = None,
         label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
+        label_repel: LabelRepel | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
         split: _ResultKeys | None = None, split_row: _ResultKeys | None = None,
@@ -2950,6 +2953,7 @@ class Line(
         labels_at: _LabelInput | None = None,
         label_layout: TextLayout | None = None, label_color: Color | None = None,
         label_alpha: float | None = None, label_syntax: TextSyntax | None = None,
+        label_repel: LabelRepel | None = None,
         facet: _FacetAddress | None = None,
         target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
         split: _ResultKeys | None = None,
@@ -2959,7 +2963,7 @@ class Line(
         self._owner.line_point_layer(
             data, x, y, labels, color, radius, alpha, legend_label,
             legend_label_style, legend_label_layout, label_text_layout, _UNSET,
-            labels_at, label_layout, label_color, label_alpha, label_syntax,
+            labels_at, label_layout, label_color, label_alpha, label_syntax, label_repel,
             facet, target, split, split_row, split_column,
         )
         return self

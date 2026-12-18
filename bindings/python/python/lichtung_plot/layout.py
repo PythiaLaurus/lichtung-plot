@@ -23,6 +23,8 @@ from ._native import (
     Rect,
     RectRef,
     InkExtent,
+    LabelConflict,
+    LabelRepelReport,
     LayoutNode,
     SignificanceComparison,
     GridCellReport,
@@ -106,6 +108,11 @@ class GridCellState(_Enum):
     VACANT = "vacant"
     COVERED = "covered"
 
+class LabelHideReason(_Enum):
+    VISIBILITY = "visibility"
+    OVERLAP_LIMIT = "overlap_limit"
+    UNRESOLVED_CONFLICT = "unresolved_conflict"
+
 class AlignmentGroup(_NamedTuple):
     """Immutable declared Canvas alignment group."""
 
@@ -174,6 +181,9 @@ __all__ = [
     "PlacePoint",
     "RectAxisPosition",
     "InkExtent",
+    "LabelConflict",
+    "LabelHideReason",
+    "LabelRepelReport",
     "LayoutNode",
     "SignificanceComparison",
     "GridCellReport",

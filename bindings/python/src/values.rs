@@ -43,7 +43,8 @@ pub(crate) use scientific::{
 };
 pub(crate) use text::metrics::{PyTextMetrics, PyTextTarget};
 pub(crate) use text::{
-    text_intent, text_syntax, text_value, PyFormulaBox, PyText, PyTextLayout, TextIntent,
+    text_intent, text_syntax, text_value, PyFormulaBox, PyLabelRepel, PyText, PyTextLayout,
+    TextIntent,
 };
 pub(crate) use theme::{PyColor, PyInsets, PyOpaqueColor, PyTextTheme, PyTheme};
 pub(crate) use track::PyTrackSize;

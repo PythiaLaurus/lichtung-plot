@@ -513,8 +513,10 @@ mod layout;
 pub(super) mod metrics;
 mod orientation;
 mod position;
+mod repel;
 mod rich;
 pub(crate) use formula::PyFormulaBox;
+pub(crate) use repel::PyLabelRepel;
 pub(crate) use rich::syntax as text_syntax;
 mod run_style;
 
@@ -1042,6 +1044,7 @@ pub(super) fn register_components(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<metrics::PyPathTextMetrics>()?;
     m.add_class::<metrics::PyPathTextUnit>()?;
     m.add_class::<PyTextFrame>()?;
+    m.add_class::<PyLabelRepel>()?;
     m.add_class::<PyTextOffset>()?;
     m.add_class::<PyTextBounds>()?;
     m.add_class::<PyTextFit>()?;

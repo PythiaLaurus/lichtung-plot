@@ -28,7 +28,7 @@ from ._owners import (
 from .errors import DiagnosticKind, DiagnosticDetails, DiagnosticReference, OperationPhase, BudgetResource, NonConvergenceReason, AddressRole, FitKind, GlyphPaint, ResourceKind
 from .data import (GroupDimension, ArrayElementType, DurationUnit, EstimateStatus, BindingSelectorKind, BindingGeneration, RawKey,
     DataRole, DataSelector, DataValueType, AxisValueType, DataScalar, NativeDataValue, MemberAddressKind, ComponentPathKind)
-from .layout import ComponentLayout, GridCellState, LayoutRole, MarginalRegion, PaintRole
+from .layout import ComponentLayout, GridCellState, LabelHideReason, LayoutRole, MarginalRegion, PaintRole
 from .composition import ObjectFit, ImageRendering, PositionInput
 from .output import BinaryWriter, FormatName, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .elements import (
@@ -149,6 +149,8 @@ __all__: list[str] = [
     "InkExtent",
     "LayoutNode",
     "SignificanceComparison",
+    "LabelConflict",
+    "LabelRepelReport",
     "GridCellReport",
     "PaintBatchRef",
     "PaintBatch",
@@ -380,6 +382,7 @@ __all__: list[str] = [
     "HeatmapNullRowAnnotation",
     "WaterfallLabels",
     "TextFrame",
+    "LabelRepel",
     "TextLayout",
     "TextOffset",
     "TextBounds",
@@ -453,6 +456,8 @@ _Failure = Literal["error", "hide", "clip", "visible"]
 _Endpoints = Literal["none", "first", "last", "both"]
 _SignificancePlacement = Literal["inside", "outside"]
 _SignificanceOrder = Literal["anchor", "span_ascending"]
+_RepelDirection = Literal["both", "x", "y"]
+_RepelFailure = Literal["error", "hide"]
 _NumericNotation = Literal[
     "decimal", "scientific", "engineering", "general", "integer_decimal",
     "integer_binary", "integer_octal", "integer_hex_lower", "integer_hex_upper",
@@ -1525,12 +1530,50 @@ class BoundaryRef:
     def ahead(self) -> PaintBatchRef | None: ...
 
 @final
+class LabelConflict:
+    def __new__(cls, _unavailable: NoReturn, /) -> LabelConflict: ...
+    @property
+    def reference(self) -> ElementRef | None: ...
+    @property
+    def obstacle_rect(self) -> Rect: ...
+    @property
+    def overlap(self) -> Rect: ...
+
+@final
+class LabelRepelReport:
+    def __new__(cls, _unavailable: NoReturn, /) -> LabelRepelReport: ...
+    @property
+    def reference(self) -> ElementRef: ...
+    @property
+    def panel(self) -> PanelPath: ...
+    @property
+    def row_slot(self) -> int: ...
+    @property
+    def row_id(self) -> int | None: ...
+    @property
+    def anchor(self) -> tuple[float, float]: ...
+    @property
+    def box_rect(self) -> Rect | None: ...
+    @property
+    def offset(self) -> tuple[float, float] | None: ...
+    @property
+    def leader(self) -> Path2D | None: ...
+    @property
+    def hidden(self) -> bool: ...
+    @property
+    def hide_reason(self) -> LabelHideReason | None: ...
+    @property
+    def conflicts(self) -> tuple[LabelConflict, ...]: ...
+
+@final
 class LayoutReport:
     def __new__(cls, _unavailable: NoReturn, /) -> LayoutReport: ...
     @property
     def viewport(self) -> Rect: ...
     @property
     def nodes(self) -> tuple[LayoutNode, ...]: ...
+    @property
+    def label_repels(self) -> tuple[LabelRepelReport, ...]: ...
     @property
     def grid_cells(self) -> tuple[GridCellReport, ...]: ...
     @property
@@ -2246,6 +2289,8 @@ class PointLabels:
     def alpha(self) -> float | None: ...
     @property
     def syntax(self) -> TextSyntax | None: ...
+    @property
+    def repel(self) -> LabelRepel | None: ...
 
 @final
 class PathFraction:
@@ -4356,6 +4401,7 @@ class AnnotationTheme:
         waterfall_shelf: ValueShelfSpacing,
         planning_backdrop: OpaqueColor,
         text_frame: TextFrameTheme,
+        label_leader: Stroke,
     ) -> AnnotationTheme: ...
     @property
     def significance(self) -> SignificanceGeometry: ...
@@ -4373,6 +4419,8 @@ class AnnotationTheme:
     def planning_backdrop(self) -> OpaqueColor: ...
     @property
     def text_frame(self) -> TextFrameTheme: ...
+    @property
+    def label_leader(self) -> Stroke: ...
     def copy_with(
         self,
         *,
@@ -4384,6 +4432,7 @@ class AnnotationTheme:
         waterfall_shelf: ValueShelfSpacing = ...,
         planning_backdrop: OpaqueColor = ...,
         text_frame: TextFrameTheme = ...,
+        label_leader: Stroke = ...,
     ) -> AnnotationTheme: ...
 
 @final
@@ -5337,6 +5386,57 @@ class TextFrame:
         fill: _PaintInput | Literal[False] | None = ...,
         stroke: Stroke | Literal[False] | None = ...,
     ) -> TextFrame: ...
+
+@final
+class LabelRepel:
+    def __new__(
+        cls,
+        *,
+        direction: _RepelDirection = "both",
+        box_padding_px: float = 3.0,
+        point_padding_px: float = 2.0,
+        min_leader_px: float = 6.0,
+        max_iterations: int = 2000,
+        seed: int = 0,
+        max_overlaps: int | None = None,
+        failure: _RepelFailure = "error",
+        leader: Stroke | Literal[False] | None = None,
+        leader_arrow: ArrowStyle | None = None,
+    ) -> LabelRepel: ...
+    @property
+    def direction(self) -> _RepelDirection: ...
+    @property
+    def box_padding_px(self) -> float: ...
+    @property
+    def point_padding_px(self) -> float: ...
+    @property
+    def min_leader_px(self) -> float: ...
+    @property
+    def max_iterations(self) -> int: ...
+    @property
+    def seed(self) -> int: ...
+    @property
+    def max_overlaps(self) -> int | None: ...
+    @property
+    def failure(self) -> _RepelFailure: ...
+    @property
+    def leader(self) -> Stroke | Literal[False] | None: ...
+    @property
+    def leader_arrow(self) -> ArrowStyle | None: ...
+    def copy_with(
+        self,
+        *,
+        direction: _RepelDirection = ...,
+        box_padding_px: float = ...,
+        point_padding_px: float = ...,
+        min_leader_px: float = ...,
+        max_iterations: int = ...,
+        seed: int = ...,
+        max_overlaps: int | None = ...,
+        failure: _RepelFailure = ...,
+        leader: Stroke | Literal[False] | None = ...,
+        leader_arrow: ArrowStyle | None = ...,
+    ) -> LabelRepel: ...
 
 @final
 class TextLayout:
@@ -8172,14 +8272,14 @@ class _PlotOwner:
     ) -> None: ...
     def labels_at(
         self, values: object, layout: TextLayout | None, color: Color | None,
-        alpha: float | None, syntax: TextSyntax | None,
+        alpha: float | None, syntax: TextSyntax | None, repel: LabelRepel | None,
     ) -> None: ...
     def line_point_layer(
         self, data: object, x: object, y: object, labels: object, color: object,
         radius: object, alpha: object, legend_label: object, legend_label_style: object,
         legend_label_layout: object, label_text_layout: object, unset: object,
         labels_at: object, label_layout: object, label_color: object, label_alpha: object, label_syntax: object,
-        facet: object, target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None, split: object, split_row: object, split_column: object,
+        label_repel: LabelRepel | None, facet: object, target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None, split: object, split_row: object, split_column: object,
     ) -> None: ...
     def bar_point_layer(
         self, data: object, category: object, value: object, color: object,

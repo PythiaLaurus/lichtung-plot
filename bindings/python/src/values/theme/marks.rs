@@ -299,7 +299,8 @@ theme_record!(PyAnnotationTheme, "AnnotationTheme", core::theme::AnnotationTheme
     waterfall_shelf: PyRef<'_, PyValueShelfSpacing> => get_waterfall_shelf (PyValueShelfSpacing) [borrow PyValueShelfSpacing],
     planning_backdrop: PyRef<'_, PyOpaqueColor> => get_planning_backdrop (PyOpaqueColor) [value PyOpaqueColor],
     text_frame: PyRef<'_, PyTextFrameTheme> => get_text_frame (PyTextFrameTheme) [borrow PyTextFrameTheme],
-} retain get_label_leader = core::Theme::publication().annotations().get_label_leader().clone());
+    label_leader: PyRef<'_, PyStroke> => get_label_leader (PyStroke) [borrow PyStroke],
+});
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySizedPointTheme>()?;

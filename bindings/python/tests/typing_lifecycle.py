@@ -27,11 +27,11 @@ from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale
 from lichtung_plot.plots import Bar, Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
 from lichtung_plot.style import ArrowStyle, Paint, Stroke
 from lichtung_plot.text import (
-    FormulaBox, LocalLatex, MathBreaks, MathDirection, TextBounds, TextCoordinate, TextFrame, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
+    FormulaBox, LabelRepel, LocalLatex, MathBreaks, MathDirection, TextBounds, TextCoordinate, TextFrame, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import FacetBinding, FacetCell, FacetKey, FacetLayout, FacetMargin, PanelSelection, TextPanel
-from lichtung_plot.layout import AlignmentGroup, FreePanel, Insets, LayoutNode, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, SignificanceComparison, TrackSize
+from lichtung_plot.layout import AlignmentGroup, FreePanel, Insets, LabelConflict, LabelHideReason, LabelRepelReport, LayoutNode, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, SignificanceComparison, TrackSize
 from lichtung_plot.theme import TextFrameTheme
 
 
@@ -252,6 +252,7 @@ def text_frame_contract(theme: Theme) -> None:
     assert_type(role.copy_with(fill=None), TextFrameTheme)
     annotations = theme.annotations.copy_with(text_frame=role)
     assert_type(annotations.text_frame, TextFrameTheme)
+    assert_type(annotations.copy_with(label_leader=Stroke(Color(1, 2, 3))).label_leader, Stroke)
     frame.shape = "pill"  # type: ignore[misc]
     TextFrame(shape="oval")  # type: ignore[arg-type]
 
@@ -996,8 +997,18 @@ def point_label_contract(sc: Scatter, line: Line, bar: Bar, terms: list[str | Te
     from lichtung_plot.data import DataRole, TextValues
     from lichtung_plot.elements import PointLabels
 
-    assert_type(sc.labels_at(col["eq"], syntax="math").labels_at(terms), Scatter)
+    rule = LabelRepel(
+        direction="x", box_padding_px=2.0, point_padding_px=1.0, min_leader_px=6.0,
+        max_iterations=100, seed=7, max_overlaps=1, failure="hide",
+        leader=Stroke(Color(1, 2, 3), width=0.75), leader_arrow=ArrowStyle.filled(),
+    )
+    assert_type(rule.copy_with(direction="y", leader=False, leader_arrow=None), LabelRepel)
+    assert_type(sc.labels_at(col["eq"], syntax="math", repel=rule).labels_at(terms, repel=None), Scatter)
     sc.labels_at([Text("x"), None, "y"])
+    assert_type(line.point_layer(x=[0], y=[1], labels_at=["x"], label_repel=rule), Line)
+    LabelRepel(direction="diagonal")  # type: ignore[arg-type]
+    LabelRepel(failure="ignore")  # type: ignore[arg-type]
+    rule.copy_with(max_iterations="10")  # type: ignore[arg-type]
     raw = sc.data(DataRole.LABELS).value
     if isinstance(raw, TextValues):
         assert_type(raw[0], Text | None)
@@ -1011,7 +1022,17 @@ def point_label_contract(sc: Scatter, line: Line, bar: Bar, terms: list[str | Te
     assert_type(line.point_layer(x=[0], y=[1], split=["A"]), Line)
     assert_type(line.point_layer(x=[0], y=[1], split_row="r", split_column="c"), Line)
     layer = line.read_element(line.element_ref(0))
-    assert_type(layer.get_point_labels(), PointLabels | None)
+    options = layer.get_point_labels()
+    assert_type(options, PointLabels | None)
+    if options is not None:
+        assert_type(options.repel, LabelRepel | None)
+    report = sc.layout_report()
+    assert_type(report.label_repels, tuple[LabelRepelReport, ...])
+    item = report.label_repels[0]
+    assert_type(item.reference, ElementRef)
+    assert_type(item.hide_reason, LabelHideReason | None)
+    assert_type(item.conflicts, tuple[LabelConflict, ...])
+    assert_type(item.conflicts[0].reference, ElementRef | None)
     if isinstance(layer, Layer):
         assert_type(layer.get_point_target(), FacetCell | Literal["all"] | tuple[PanelPath, ...] | None)
         assert_type(layer.get_annotation_target(), FacetCell | Literal["all"] | tuple[PanelPath, ...] | None)

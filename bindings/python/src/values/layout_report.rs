@@ -1,15 +1,16 @@
 //! Read-only native layout reports and semantic rectangle/paint references.
 
 use super::data::{
-    access::{layer_slot_object, panel_selector, PyPanelPath, PyPanelSlot},
+    access::{layer_slot_object, panel_selector, PyElementRef, PyPanelPath, PyPanelSlot},
     enum_member,
 };
+use super::elements::PyPath2D;
 use lichtung_plot::{
     elements::SignificancePlacement,
     layout::{
-        BoundaryRef, FreePanel, GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutRect,
-        LayoutReport, LayoutRole, PaintBatch, PaintBatchRef, PaintRole, Rect, RectRef,
-        SignificanceComparison,
+        BoundaryRef, FreePanel, GridCellReport, GridCellState, InkExtent, LabelConflict,
+        LabelHideReason, LabelRepelReport, LayoutNode, LayoutRect, LayoutReport, LayoutRole,
+        PaintBatch, PaintBatchRef, PaintRole, Rect, RectRef, SignificanceComparison,
     },
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
@@ -181,6 +182,8 @@ record!(
     "SignificanceComparison",
     SignificanceComparison
 );
+record!(PyLabelConflict, "LabelConflict", LabelConflict);
+record!(PyLabelRepelReport, "LabelRepelReport", LabelRepelReport);
 record!(PyLayoutReport, "LayoutReport", LayoutReport);
 record!(PyGridCellReport, "GridCellReport", GridCellReport);
 record!(PyPaintBatch, "PaintBatch", PaintBatch);
@@ -601,6 +604,17 @@ impl PyLayoutReport {
         )
     }
     #[getter]
+    fn label_repels<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .label_repels()
+                .iter()
+                .cloned()
+                .map(|native| PyLabelRepelReport { native }),
+        )
+    }
+    #[getter]
     fn grid_cells<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
             py,
@@ -643,6 +657,113 @@ impl PyLayoutReport {
     }
 }
 
+fn hide_reason_object(
+    py: Python<'_>,
+    reason: Option<LabelHideReason>,
+) -> PyResult<Option<Py<PyAny>>> {
+    let Some(reason) = reason else {
+        return Ok(None);
+    };
+    let value = match reason {
+        LabelHideReason::Visibility => "visibility",
+        LabelHideReason::OverlapLimit => "overlap_limit",
+        LabelHideReason::UnresolvedConflict => "unresolved_conflict",
+        _ => return Err(PyTypeError::new_err("unsupported native label hide reason")),
+    };
+    Ok(Some(enum_member(
+        py,
+        "lichtung_plot.layout",
+        "LabelHideReason",
+        value,
+    )?))
+}
+
+#[pymethods]
+impl PyLabelConflict {
+    #[getter]
+    fn reference(&self) -> Option<PyElementRef> {
+        self.native
+            .reference()
+            .cloned()
+            .map(|native| PyElementRef { native })
+    }
+    #[getter]
+    fn obstacle_rect(&self) -> PyRect {
+        PyRect {
+            native: self.native.obstacle_rect(),
+        }
+    }
+    #[getter]
+    fn overlap(&self) -> PyRect {
+        PyRect {
+            native: self.native.overlap(),
+        }
+    }
+}
+
+#[pymethods]
+impl PyLabelRepelReport {
+    #[getter]
+    fn reference(&self) -> PyElementRef {
+        PyElementRef {
+            native: self.native.reference().clone(),
+        }
+    }
+    #[getter]
+    fn panel(&self) -> PyPanelPath {
+        PyPanelPath {
+            native: self.native.panel().clone(),
+        }
+    }
+    #[getter]
+    fn row_slot(&self) -> usize {
+        self.native.row_slot()
+    }
+    #[getter]
+    fn row_id(&self) -> Option<usize> {
+        self.native.row_id()
+    }
+    #[getter]
+    fn anchor(&self) -> (f64, f64) {
+        let [x, y] = self.native.anchor();
+        (x, y)
+    }
+    #[getter]
+    fn box_rect(&self) -> Option<PyRect> {
+        self.native.box_rect().map(|native| PyRect { native })
+    }
+    #[getter]
+    fn offset(&self) -> Option<(f64, f64)> {
+        self.native.offset().map(|[x, y]| (x, y))
+    }
+    #[getter]
+    fn leader(&self) -> Option<PyPath2D> {
+        self.native
+            .leader()
+            .cloned()
+            .map(|native| PyPath2D { native })
+    }
+    #[getter]
+    fn hidden(&self) -> bool {
+        self.native.hidden()
+    }
+    #[getter]
+    fn hide_reason(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        hide_reason_object(py, self.native.hide_reason())
+    }
+    #[getter]
+    fn conflicts<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .conflicts()
+                .iter()
+                .cloned()
+                .map(|native| PyLabelConflict { native }),
+        )
+    }
+}
+
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyLayoutRect>()?;
     module.add_class::<PyFreePanel>()?;
@@ -651,6 +772,8 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyInkExtent>()?;
     module.add_class::<PyLayoutNode>()?;
     module.add_class::<PySignificanceComparison>()?;
+    module.add_class::<PyLabelConflict>()?;
+    module.add_class::<PyLabelRepelReport>()?;
     module.add_class::<PyLayoutReport>()?;
     module.add_class::<PyGridCellReport>()?;
     module.add_class::<PyPaintBatch>()?;

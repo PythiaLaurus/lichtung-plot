@@ -55,6 +55,70 @@ Full 配方保留标签设置与选择器。要换绑 Polars 表，用保留原�
 `text_values`。实际绑定名以 `recipe.bindings()` 为准。附加点层的直接标签通常名为
 `points_labels_at`，与 `points_x`、`points_y` 对齐，独立于主折线。
 
+<a id="label-repel"></a>
+### 自动避碰观测标签
+
+把 `text.LabelRepel` 传给 `Scatter.labels_at(..., repel=...)`，或传给折线图的
+`point_layer(..., labels_at=..., label_repel=...)`。省略它仍保持普通标签放置，
+重新绑定时 `repel=None` 清除该规则。距离均以 CSS 像素计：`box_padding_px`、
+`point_padding_px` 与 `min_leader_px` 必须有限且非负，`max_iterations` 为正整数，
+`seed` 为精确整数。`direction` 把移动限制为 `"both"`、`"x"` 或 `"y"`。
+`max_overlaps` 可抑制初始冲突数超过阈值的标签；`failure="error"|"hide"`
+决定其余未解决冲突报告还是抑制。`leader=None` 时引线继承
+`AnnotationTheme.label_leader`，`False` 禁用，完整 `Stroke` 则覆盖该笔；
+`leader_arrow` 接收 `ArrowStyle`。`get_point_labels().repel` 读回绑定声明。
+
+`out.layout_report().label_repels` 按原始成员顺序列出 `LabelRepelReport`，
+包含实际 `reference`、`panel`、`row_slot`、`row_id`、`anchor`、可选
+`box_rect`、`offset`、`leader` 路径、`hidden`、`hide_reason`
+（`LabelHideReason`）及 `conflicts`。每条 `LabelConflict` 给出可定位对方的
+`reference`、`obstacle_rect` 和净空包络的 `overlap`。在可移植编码完成前，
+配方捕获会拒绝避碰声明和自定义 `AnnotationTheme.label_leader` 画笔。
+读出 `DataLabel` 子件后也可独立挂装该标签集合：它保留原锚点和成员，使用新面板，
+但不安装同级数据点。
+
+```python
+from lichtung_plot import Color, Theme, scatter
+from lichtung_plot.layout import LabelHideReason
+from lichtung_plot.style import Stroke
+from lichtung_plot.text import LabelRepel
+
+theme = Theme.publication()
+annotations = theme.annotations.copy_with(
+    label_leader=Stroke(Color.hex("#335577"), width=0.75)
+)
+plot = (
+    scatter(x=[1.0, 1.0, 1.0], y=[1.0, 1.0, 1.0])
+    .source_rows([71, 93, 4])
+    .size(620, 290)
+    .x_limits(0.0, 2.0)
+    .y_limits(0.0, 2.0)
+    .theme(theme.copy_with(annotations=annotations))
+    .labels_at(
+        ["a", "much longer", "cc"],
+        repel=LabelRepel(direction="x", seed=42, point_padding_px=4.0),
+    )
+)
+out = plot.render()
+reports = out.layout_report().label_repels
+assert [report.row_id for report in reports] == [71, 93, 4]
+assert all(not report.hidden and report.leader is not None for report in reports)
+assert b"#335577" in out.encode("svg", preserve_text=True).lower()
+
+hidden = (
+    scatter(x=[1.0, 1.0], y=[1.0, 1.0])
+    .labels_at(
+        ["first", "second"],
+        repel=LabelRepel(max_overlaps=0, failure="hide"),
+    )
+    .render()
+    .layout_report()
+    .label_repels
+)
+assert hidden[0].hide_reason is LabelHideReason.OVERLAP_LIMIT
+assert hidden[0].conflicts[0].reference is not None
+```
+
 <a id="text-options"></a>
 ### 文本策略与归属
 

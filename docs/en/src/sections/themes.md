@@ -14,7 +14,10 @@ authored slots through `get_theme()` and `get_default_theme()`.
 
 `AnnotationTheme.text_frame` is a complete `TextFrameTheme` with padding, optional fill and
 stroke, and `copy_with`. It resolves inherited fields of measured text frames; the Python
-entry points are documented with measured text.
+entry points are documented with measured text. `AnnotationTheme.label_leader` is an
+independent complete `Stroke` initialized by each preset from its annotation foreground at
+0.75 CSS px, used only by repelled leaders that inherit their pen. Change it through
+`Theme.annotations.copy_with(label_leader=...)`; explicit leader strokes ignore it.
 
 `paper.with_context(|| ...)` supplies the Rust construction default within a
 synchronous closure. Python uses `with Theme.context(paper): ...` and follows

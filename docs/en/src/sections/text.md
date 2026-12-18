@@ -63,6 +63,74 @@ not `text_values`. Check `recipe.bindings()` for the actual name: direct
 point-layer labels normally use `points_labels_at` and align with `points_x`
 and `points_y`, independently of the Line.
 
+<a id="label-repel"></a>
+### Repel overlapping observation labels
+
+Pass `text.LabelRepel` to `Scatter.labels_at(..., repel=...)` or to a Line's
+`point_layer(..., labels_at=..., label_repel=...)`. Omitting it keeps ordinary
+label placement, while `repel=None` clears it on rebinding. Distances are CSS
+pixels: `box_padding_px`, `point_padding_px` and `min_leader_px` must be finite
+and nonnegative, `max_iterations` positive, and `seed` an exact integer.
+`direction` restricts motion to `"both"`, `"x"` or `"y"`. `max_overlaps` may
+suppress labels whose initial collision count exceeds the threshold, and
+`failure="error"|"hide"` selects reporting or suppression for other unresolved
+conflicts. Leaders inherit `AnnotationTheme.label_leader` when `leader=None`,
+are disabled by `False`, or use a complete `Stroke`; `leader_arrow` accepts
+`ArrowStyle`. `get_point_labels().repel` reads the bound declaration back.
+
+`out.layout_report().label_repels` lists `LabelRepelReport` records in original
+member order with the actual `reference`, `panel`, `row_slot`, `row_id`,
+`anchor`, optional `box_rect`, `offset`, `leader` path, `hidden`,
+`hide_reason` (`LabelHideReason`), and `conflicts`. Each `LabelConflict`
+identifies the opposing `reference` when addressable, `obstacle_rect` and
+`overlap` clearance envelope. Recipe capture rejects repel declarations and
+custom `AnnotationTheme.label_leader` strokes until portable encoding exists.
+The collection can also be mounted independently after reading a `DataLabel`
+child; it keeps the original anchors and uses the new panel without installing
+sibling points.
+
+```python
+from lichtung_plot import Color, Theme, scatter
+from lichtung_plot.layout import LabelHideReason
+from lichtung_plot.style import Stroke
+from lichtung_plot.text import LabelRepel
+
+theme = Theme.publication()
+annotations = theme.annotations.copy_with(
+    label_leader=Stroke(Color.hex("#335577"), width=0.75)
+)
+plot = (
+    scatter(x=[1.0, 1.0, 1.0], y=[1.0, 1.0, 1.0])
+    .source_rows([71, 93, 4])
+    .size(620, 290)
+    .x_limits(0.0, 2.0)
+    .y_limits(0.0, 2.0)
+    .theme(theme.copy_with(annotations=annotations))
+    .labels_at(
+        ["a", "much longer", "cc"],
+        repel=LabelRepel(direction="x", seed=42, point_padding_px=4.0),
+    )
+)
+out = plot.render()
+reports = out.layout_report().label_repels
+assert [report.row_id for report in reports] == [71, 93, 4]
+assert all(not report.hidden and report.leader is not None for report in reports)
+assert b"#335577" in out.encode("svg", preserve_text=True).lower()
+
+hidden = (
+    scatter(x=[1.0, 1.0], y=[1.0, 1.0])
+    .labels_at(
+        ["first", "second"],
+        repel=LabelRepel(max_overlaps=0, failure="hide"),
+    )
+    .render()
+    .layout_report()
+    .label_repels
+)
+assert hidden[0].hide_reason is LabelHideReason.OVERLAP_LIMIT
+assert hidden[0].conflicts[0].reference is not None
+```
+
 <a id="text-options"></a>
 ### Text policies and ownership
 

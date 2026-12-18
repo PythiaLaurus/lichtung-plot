@@ -12,6 +12,9 @@ Plot 和 Canvas 分别保存显式 `theme` 与本地 `default_theme`。优先顺
 
 `AnnotationTheme.text_frame` 是完整 `TextFrameTheme`，包含内距、可选填充与描边以及
 `copy_with`。它解析随文字度量背景框的继承字段；Python 入口随随文字度量一节说明。
+`AnnotationTheme.label_leader` 是独立完整 `Stroke`，各预设用其注释前景以 0.75 CSS px
+初始化，只供继承画笔的避碰引线使用。可通过 `Theme.annotations.copy_with(label_leader=...)`
+修改；显式引线画笔不继承它。
 
 Rust 通过 `paper.with_context(|| ...)` 为同步闭包中新建的图设置构造缺省；
 Python 通过 `with Theme.context(paper): ...`，遵循 ContextVar 的任务传播规则。

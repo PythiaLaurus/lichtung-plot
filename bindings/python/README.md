@@ -1200,12 +1200,24 @@ See the shipped declarations listed above for exact call forms.
 
 ## Independent observations and supplied results
 
-Scatter `labels_at(values, *, layout=None, color=None, alpha=None, syntax=None)`
-accepts a column selector or a list/tuple of strings, Text and missing entries.
-Only an explicit syntax parses strings. On Line, use `point_layer(...,
-labels_at=col["equation"], label_syntax="math")` or the original `labels=`
-for literal categories. Read `DataRole.LABELS` on the owning layer; mixed
-sequences return `lichtung_plot.data.TextValues`.
+Scatter `labels_at(values, *, layout=None, color=None, alpha=None, syntax=None,
+repel=None)` accepts a column selector or a list/tuple of strings, Text and
+missing entries. Only an explicit syntax parses strings. On Line, use
+`point_layer(..., labels_at=col["equation"], label_syntax="math")` or the
+original `labels=` for literal categories. Read `DataRole.LABELS` on the owning
+layer; mixed sequences return `lichtung_plot.data.TextValues`.
+
+Pass a `text.LabelRepel` as `Scatter.labels_at(..., repel=...)` or Line
+`point_layer(..., labels_at=..., label_repel=...)` for display-space collision
+avoidance; `get_point_labels().repel` reads it back and rebinding with
+`repel=None` clears it. Options cover direction, box/point padding,
+`max_iterations`, `seed`, optional `max_overlaps`, failure mode and leader
+stroke/arrow; `leader=None` inherits `theme.annotations.label_leader`.
+`out.layout_report().label_repels` returns `LabelRepelReport` records with the
+original `reference`, panel, row slot/ID, anchor, box, offset, leader path,
+hidden state/reason (`layout.LabelHideReason`) and `LabelConflict` entries with
+opposing reference, obstacle rect and overlap. Recipes reject repel and custom
+label-leader declarations until portable encoding is available.
 
 For Full recipes, inspect `recipe.bindings()` before replacing labels.
 Direct vectors normally use `labels_at` for Scatter or `points_labels_at`
