@@ -15,7 +15,6 @@ use crate::{
 };
 use lichtung_plot::{
     coordinates::AxisWindow,
-    elements::ElementQuery,
     layout::{FacetZoom, ZoomRegion, ZoomSide},
 };
 use pyo3::{
@@ -247,19 +246,6 @@ impl PanelStore {
     }
 }
 
-// A name, cell and nested selector can all address the same declaration.
-// Ask the native occurrence for its canonical mount, never compare names.
-pub(super) fn canonical(canvas: &Canvas, path: &PanelPath) -> PyResult<PanelPath> {
-    if let Some(anchor) = canvas.plot_anchor(path) {
-        return Ok(anchor.into());
-    }
-    Ok(canvas
-        .elements(ElementQuery::root().panel(path.clone()))
-        .map_err(native_error)?
-        .first()
-        .map_or_else(|| path.clone(), |element| element.panel().clone()))
-}
-
 fn window(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<AxisWindow>> {
     value
         .map(|v| {
@@ -284,7 +270,7 @@ impl PyCanvasOwner {
             .transpose()?;
         let path = panel_selector(panel)?;
         let plot = canvas.get_panel(&path).map_err(native_error)?;
-        let path = canonical(&canvas, &path)?;
+        let path = canvas.canonical_plot_path(&path).map_err(native_error)?;
         let binding = if let Some(snapshot) = snapshot {
             snapshot.roots.detached_binding(py, &path)?
         } else {

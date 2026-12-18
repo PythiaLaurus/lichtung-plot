@@ -304,22 +304,30 @@ impl Canvas {
         Ok(())
     }
 
-    fn plot_indices(&self, path: &PanelPath) -> Result<Vec<usize>> {
-        let mut indices = Vec::new();
-        fit::reserve(&mut indices, path.steps().len(), "Canvas plot path")?;
+    // Resolve the declaration itself. An axisless table need not have any
+    // elements, and a grid name is local to its own level.
+    fn resolve_plot_owner<'a>(
+        &'a self,
+        path: &PanelPath,
+        mut visit: impl FnMut(&Canvas, usize),
+    ) -> Result<&'a PlotDescription> {
+        use super::placement::Payload;
         let mut canvas = self;
-        for step in path.steps() {
+        for (depth, step) in path.steps().iter().enumerate() {
             crate::operation::check()?;
             let index = canvas.placements.resolve_step(step)?;
-            indices.push(index);
-            if let Some(child) = canvas.placements.canvas(index) {
-                canvas = child;
-            } else if indices.len() == path.steps().len() {
-                if canvas.placements.plot(index).is_some() {
-                    return Ok(indices);
-                }
-            } else {
+            visit(canvas, index);
+            let Some(payload) = canvas.placements.payload(index) else {
                 break;
+            };
+            match payload {
+                Payload::Canvas(child) => canvas = child,
+                Payload::Plot(plot) | Payload::Table(plot)
+                    if depth + 1 == path.steps().len() && plot.panel_root.is_none() =>
+                {
+                    return Ok(plot)
+                }
+                _ => break,
             }
         }
         Err(Error::Data(
@@ -327,22 +335,39 @@ impl Canvas {
         ))
     }
 
-    /// Take an independent snapshot of the addressed plot configuration.
-    /// Canvas-owned window inheritance is resolved only when mounted.
-    pub fn get_panel(&self, panel: &PanelPath) -> Result<Plot> {
-        let indices = self.plot_indices(panel)?;
-        let (&index, parents) = indices.split_last().expect("resolved plot");
-        let mut canvas = self;
-        for &parent in parents {
-            canvas = canvas.placements.canvas(parent).expect("resolved canvas");
+    fn plot_indices(&self, path: &PanelPath) -> Result<Vec<usize>> {
+        let mut indices = Vec::new();
+        fit::reserve(&mut indices, path.steps().len(), "Canvas plot path")?;
+        let plot = self.resolve_plot_owner(path, |_, index| indices.push(index))?;
+        if plot.kind() == crate::plots::PlotKind::Table {
+            return Err(Error::Data(
+                format!("expected a scientific Canvas plot at {path:?}").into(),
+            ));
         }
-        Ok(Plot::from_recipe_description(
-            canvas
-                .placements
-                .plot(index)
-                .expect("resolved plot")
-                .clone(),
-        ))
+        Ok(indices)
+    }
+
+    /// Take an independent snapshot of a plot or table without inheriting the
+    /// Canvas theme or attaching its window relationships.
+    pub fn get_panel(&self, panel: &PanelPath) -> Result<Plot> {
+        self.resolve_plot_owner(panel, |_, _| {})
+            .cloned()
+            .map(Plot::from_recipe_description)
+    }
+
+    /// Resolve the actual mount of a plot or table for callback ownership.
+    #[doc(hidden)]
+    pub fn canonical_plot_path(&self, panel: &PanelPath) -> Result<PanelPath> {
+        let mut steps = Vec::new();
+        fit::reserve(
+            &mut steps,
+            panel.steps().len(),
+            "Canvas panel snapshot path",
+        )?;
+        self.resolve_plot_owner(panel, |canvas, index| {
+            steps.push(canvas.placements.owner_step(index));
+        })?;
+        Ok(PanelPath::from_steps_owned(steps))
     }
 
     fn region_index(&self, context: &PanelPath, zoom: &PanelPath) -> Result<Option<usize>> {

@@ -1282,7 +1282,9 @@ impl PyCanvasOwner {
             .map_err(crate::native_error)?;
         let mut staged = Changes::default();
         if changes.iter().any(|(_, pins)| pins.is_some()) {
-            let panel = zoom::canonical(&expected, &path)?;
+            let panel = expected
+                .canonical_plot_path(&path)
+                .map_err(crate::native_error)?;
             let mut binding = {
                 let owner = slf.try_borrow()?;
                 owner.check_structure_version(&expected)?;

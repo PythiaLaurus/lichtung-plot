@@ -1068,16 +1068,19 @@ impl Placements {
         Some(&self.facets.as_ref()?.cells.get(index)?.title)
     }
 
-    pub fn owner_path(&self, index: usize) -> PanelPath {
+    pub(super) fn owner_step(&self, index: usize) -> PanelStep {
         if let Some(cell) = self.facet_cell(index) {
-            return PanelPath::root().facet(cell.clone());
-        }
-        if let Some((row, column)) = self.grid_coord(index) {
-            PanelPath::root().panel(row, column)
+            PanelStep::Facet(cell.clone())
+        } else if let Some((row, column)) = self.grid_coord(index) {
+            PanelStep::Cell(row, column)
         } else {
             let order = self.free_order(index).expect("valid free owner index");
-            PanelPath::root().free_panel(self.free_owners[order].decl_id)
+            PanelStep::Free(self.free_owners[order].decl_id)
         }
+    }
+
+    pub fn owner_path(&self, index: usize) -> PanelPath {
+        PanelPath::from_steps_owned(vec![self.owner_step(index)])
     }
 
     pub fn owner_path_prefixed(&self, prefix: &PanelPath, index: usize) -> PanelPath {

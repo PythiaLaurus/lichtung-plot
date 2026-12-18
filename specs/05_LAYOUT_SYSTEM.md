@@ -5943,6 +5943,13 @@ lower ink reachable. Numeric explanations and panel prose have no cell.
 Ordinary `render()` builds no pick index. Reusing a sealed `Output` paints
 its frozen content without restoring cell owners.
 
+A Table mounted as a Canvas panel is an axisless Plot. `Canvas.get_panel`
+returns an independent Table snapshot by its actual panel path. Each local
+name resolves at its own level, including when a child reuses its parent's
+name. Detaching preserves both theme slots, cell sources and callbacks. It
+does not copy the Canvas theme into the Table. A Table cannot act as a
+scientific axis owner or a zoom endpoint.
+
 #### Native Table and Cell rails
 
 `plot.component_with(&table, ComponentOptions::side(AxisSide::Bottom).gap(6.)?)?`

@@ -559,10 +559,22 @@ def test_table_canvas_capture_retains_callback_roots() -> None:
     assert set(reached) == {((0, 0), "table", "table_values"), ((0, 1), "table", "table_values")}
     assert b"5" in out.encode("svg", preserve_text=True)
     reached.clear()
+    # Named table panels have no ElementRef to identify their callback owner.
+    from lichtung_plot.layout import PanelPath
+
+    page.name_panel(0, 1, "same")
+    outer = lp.Canvas.grid(1, 1).panel(0, 0, page).name_panel(0, 0, "same")
+    detached = outer.get_panel(PanelPath.root().panel("same").panel("same"))
+    del outer
     page.panel(0, 0, lp.table(rows=[[6]]), overwrite=True)
     page.panel(0, 1, lp.table(rows=[[8]]), overwrite=True)
     gc.collect()
-    assert callback_ref() is None and reached == []
+    assert detached.cell(0, 0).value == 5 and callback_ref() is not None
+    detached.render()
+    assert set(reached) == {(None, "table", "table_values")}
+    del detached
+    gc.collect()
+    assert callback_ref() is None
 
 
 def test_table_column_alignment_preserves_exact_positions_units_and_reentry() -> None:
