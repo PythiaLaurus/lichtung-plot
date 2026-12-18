@@ -73,6 +73,10 @@ impl PlotDescription {
     /// Resolve the factory's logical declarations exactly once, before applying
     /// physical panel edits. Scientific overlays are flattened at attachment.
     pub(crate) fn transpose_primary_axes(&mut self) -> Result<()> {
+        // An extracted Right snapshot already owns physical axes and layers.
+        if self.payload.axis_order == AxisOrder::Transposed {
+            return self.validate_transposition();
+        }
         self.transpose_primary()?;
         for entry in self.added_layers_mut() {
             match &mut entry.content {
@@ -87,7 +91,7 @@ impl PlotDescription {
         Ok(())
     }
 
-    fn transpose_primary(&mut self) -> Result<()> {
+    pub(crate) fn validate_transposition(&self) -> Result<()> {
         if !plot_axis_domain_kinds(self)
             .iter()
             .all(|kind| matches!(kind, AxisDomainKind::Numeric | AxisDomainKind::Any))
@@ -100,6 +104,11 @@ impl PlotDescription {
                 "transposition requires a Cartesian pair of numeric primary axes".into(),
             ));
         }
+        Ok(())
+    }
+
+    fn transpose_primary(&mut self) -> Result<()> {
+        self.validate_transposition()?;
         let p = self.payload_mut();
         p.axis_order = match p.axis_order {
             AxisOrder::Direct => AxisOrder::Transposed,

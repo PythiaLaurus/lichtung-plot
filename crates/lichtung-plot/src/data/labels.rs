@@ -98,7 +98,7 @@ impl TextValues {
         self
     }
 
-    pub(super) fn project(&self, indices: &[usize], rows: &Arc<super::PanelRows>) -> Result<Self> {
+    pub(crate) fn project(&self, indices: &[usize], rows: &Arc<super::PanelRows>) -> Result<Self> {
         let values = collect_source(
             indices
                 .iter()

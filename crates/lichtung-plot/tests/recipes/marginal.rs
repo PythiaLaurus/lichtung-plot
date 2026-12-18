@@ -118,3 +118,25 @@ fn only_live_overlay_slots_return_and_opaque_errors_name_the_actual_draw() -> Re
     assert!(err.contains("plot.marginal.right.draw"), "{err}");
     Ok(())
 }
+
+#[test]
+fn detached_right_cannot_reinterpret_compacted_values_as_original_rows() -> Result<()> {
+    let y = N::new("y", [2., 99., 4.]);
+    let plot = Plot::marginal(N::new("x", [1., f64::NAN, 3.]), y.clone())
+        .right(|p: &PanelData| Ok(Plot::density(p.value()?)))?;
+    let right = PanelPath::root().marginal(MarginalRegion::Right);
+    let recipe = plot.get_panel(&right)?.get_recipe()?;
+    let name = recipe.bindings()[0].name();
+    let err = recipe
+        .build_with([(name, N::new("y", [2., 4.]))])
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("row_slots"), "{err}");
+    let RecipeFigure::Density(child) = recipe.build_with([(name, y)])? else {
+        panic!()
+    };
+    let data = child.data(DataRole::Value)?;
+    assert_eq!(data.numeric()?.source_slot(1), Some(2));
+    assert_eq!(data.numeric()?.row_slot(1), Some(2));
+    Ok(())
+}

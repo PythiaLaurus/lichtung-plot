@@ -12,6 +12,7 @@ use crate::{
 
 use super::{
     codec::{invalid, Codec},
+    declaration::RowSelection,
     keys::selector_pending,
     resolve::{DataReference, ValueScope},
     RecipeWarning,
@@ -30,6 +31,7 @@ pub(crate) struct Capture {
     table_base: Option<String>,
     collection: Option<DataSourceInfo>,
     pub(super) constructor: Option<Vec<(String, crate::data::PanelColumn)>>,
+    gather: Option<RowSelection>,
     pub(crate) warnings: Vec<RecipeWarning>,
 }
 
@@ -198,6 +200,7 @@ impl Capture {
             table_base: None,
             collection: None,
             constructor: None,
+            gather: None,
             warnings: Vec::new(),
         }
     }
@@ -209,6 +212,7 @@ impl Capture {
             table_base: None,
             collection: None,
             constructor: None,
+            gather: None,
             warnings: Vec::new(),
         }
     }
@@ -369,7 +373,12 @@ impl Capture {
         .encode()
     }
 
-    pub(crate) fn begin_plot(&mut self) {
+    pub(crate) fn finish_gather(&mut self) {
+        self.gather = None;
+    }
+
+    pub(crate) fn begin_plot(&mut self, rows: Option<&std::sync::Arc<crate::data::PanelRows>>) {
+        self.gather = rows.cloned().map(RowSelection::new);
         self.collection = None;
     }
 
@@ -385,9 +394,11 @@ impl Capture {
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
+        let saved_rows = self.gather.take();
         let saved = self.collection.take();
         let out = f(self);
         self.collection = saved;
+        self.gather = saved_rows;
         out
     }
 
@@ -470,7 +481,33 @@ impl Capture {
             ));
         }
         let source = projection.info();
-        let (columns, scope) = if let Some(copies) = projection.row_repetition() {
+        let (columns, scope) = if let Some(selection) = &mut self.gather {
+            // A panel's observation slots need not be its column source slots
+            // (e.g. repeated rows, or a second gather over an unrelated column).
+            let [len] = source.selected_shape() else {
+                return Err(invalid(format!(
+                    "{field}: row_slots requires a vector source"
+                )));
+            };
+            selection
+                .check_column(*len)
+                .map_err(|e| e.with_prefix(field))?;
+            let panel = &selection.rows;
+            if source.generation().is_some()
+                || !projection.has_distinct_rows()
+                || snapshot.len != panel.slots.len()
+                || panel
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .any(|(i, &slot)| projection.slot(i) != slot)
+            {
+                return Err(invalid(format!(
+                    "{field}: source projection does not match plot row_slots"
+                )));
+            }
+            (vec![snapshot], None)
+        } else if let Some(copies) = projection.row_repetition() {
             let [rows] = source.member_shape() else {
                 return Err(invalid(format!(
                     "{field}: repeated rows require a one-dimensional original source"

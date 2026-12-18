@@ -1091,10 +1091,15 @@ impl Eq for BooleanValues {}
 /// A resolver may change the display projection, but an aligned panel
 /// vector already owns its complete source, validity and observation map.
 pub(crate) trait ProjectedValue: crate::data::CapturedValue {
+    fn gather(&self, rows: &Arc<crate::data::PanelRows>) -> crate::Result<Self>;
     fn projected(self, source: &VectorSource, field: (RawKey, String)) -> crate::Result<Self>;
 }
 
 impl ProjectedValue for SourceRows {
+    fn gather(&self, rows: &Arc<crate::data::PanelRows>) -> crate::Result<Self> {
+        self.select(&rows.slots)
+    }
+
     fn projected(mut self, source: &VectorSource, _: (RawKey, String)) -> crate::Result<Self> {
         self.source = source.clone();
         Ok(self)
@@ -1104,6 +1109,10 @@ impl ProjectedValue for SourceRows {
 macro_rules! panel_values {
     ($($ty:ident),+) => {$(
         impl ProjectedValue for $ty {
+            fn gather(&self, rows: &Arc<crate::data::PanelRows>) -> crate::Result<Self> {
+                self.project(&rows.slots, rows)
+            }
+
             fn projected(mut self, source: &VectorSource, (key, name): (RawKey, String)) -> crate::Result<Self> {
                 self.source = source.clone();
                 Ok(self.with_field_key(key, name))
@@ -1125,3 +1134,21 @@ macro_rules! panel_values {
 }
 
 panel_values!(NumericValues, CategoryValues, BooleanValues, TextValues);
+
+macro_rules! project_selected {
+    ($($ty:ident),+) => {$(
+        impl $ty {
+            pub(crate) fn project(
+                &self,
+                indices: &[usize],
+                rows: &Arc<crate::data::PanelRows>,
+            ) -> crate::Result<Self> {
+                let mut selected = self.select(indices)?;
+                selected.bind_panel(rows);
+                Ok(selected)
+            }
+        }
+    )+};
+}
+
+project_selected!(NumericValues, CategoryValues, BooleanValues);

@@ -7352,6 +7352,19 @@ impl PortableOverrideEntry {
                 allowed_fields = props.supported;
             }
         } else if let Some(selection) = &sel.selection {
+            // Scientific overlays own their original observation slots, just
+            // like their primary member keys.
+            let scientific = match &target_kind {
+                TargetKind::PrimaryRoot | TargetKind::PrimaryChild { .. } => Some(&*staged_desc),
+                TargetKind::ScientificRoot { vec_idx }
+                | TargetKind::ScientificChild { vec_idx, .. } => Some(
+                    &staged_desc.payload.added_layers[*vec_idx]
+                        .as_scientific()
+                        .expect("scientific layer")
+                        .source,
+                ),
+                _ => None,
+            };
             match selection {
                 ElementSelection::RowId(id) => {
                     let Some(sr) = source_rows.as_ref() else {
@@ -7372,11 +7385,9 @@ impl PortableOverrideEntry {
                     }
                 }
                 ElementSelection::RowSlot(slot) => {
-                    let present = if matches!(sel.layer, LayerAddress::Primary) {
-                        staged_desc.observation_index(*slot).is_some()
-                    } else {
-                        *slot < row_count
-                    };
+                    let present = scientific.map_or(*slot < row_count, |owner| {
+                        owner.observation_index(*slot).is_some()
+                    });
                     if !present {
                         return Err(Error::Data(
                             format!(
@@ -7402,16 +7413,7 @@ impl PortableOverrideEntry {
                     }
                 }
                 ElementSelection::Member(mk) => {
-                    let member_desc = match &target_kind {
-                        TargetKind::ScientificRoot { vec_idx }
-                        | TargetKind::ScientificChild { vec_idx, .. } => {
-                            &staged_desc.payload.added_layers[*vec_idx]
-                                .as_scientific()
-                                .expect("scientific layer")
-                                .source
-                        }
-                        _ => staged_desc,
-                    };
+                    let member_desc = scientific.unwrap_or(staged_desc);
                     let allowed_kinds = member_kind_target.map_or_else(
                         || vec![crate::elements::MemberKind::Index],
                         |r| crate::elements::ops::member_kinds_for_primary(member_desc.kind(), r),
@@ -7638,7 +7640,7 @@ fn resolve_scientific_override_target<'a>(
     label: &str,
 ) -> Result<OverrideTargetInfo<'a>> {
     let rc = src.row_count();
-    let sr = src.payload.source_rows.as_ref();
+    let sr = src.source_row_map();
     let (_, gkeys) = crate::elements::ops::primary_group_keys(src);
     if let Some(role) = sel.role {
         let id = crate::elements::ops::active_primary_children(src)

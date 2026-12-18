@@ -18,6 +18,7 @@ use super::{
     bindings::{BindingObject, Bindings, Selection},
     codec::{field, invalid, Codec},
     collection::Rectangle,
+    declaration::RowSelection,
     keys::{selector_pending, selector_record, selector_shape, SELECTOR_FIELDS},
     readers,
     source::{item_value, BindingSource, Source},
@@ -281,6 +282,7 @@ pub(crate) struct Resolver<'a> {
     outputs: HashMap<String, crate::Output>,
     projection: super::bindings::KeyProjection,
     rectangle: Option<Rectangle>,
+    gather: Option<RowSelection>,
 }
 
 impl<'a> Resolver<'a> {
@@ -298,6 +300,7 @@ impl<'a> Resolver<'a> {
             outputs: HashMap::new(),
             projection: super::bindings::KeyProjection::default(),
             rectangle: None,
+            gather: None,
         })
     }
 
@@ -598,8 +601,34 @@ impl<'a> Resolver<'a> {
         Ok(())
     }
 
+    pub(crate) fn finish_gather(&mut self) {
+        self.gather = None;
+    }
+
     pub(crate) fn begin_plot(&mut self) {
         self.rectangle = None;
+        self.gather = None;
+    }
+
+    pub(crate) fn gather_plot(
+        &mut self,
+        rows: std::sync::Arc<crate::data::PanelRows>,
+    ) -> Result<()> {
+        if self.inputs.panel_only {
+            return Err(invalid(
+                "row_slots requires original columns, not a panel projection",
+            ));
+        }
+        self.gather = Some(RowSelection::new(rows));
+        Ok(())
+    }
+
+    fn gather_vector<T: crate::values::ProjectedValue>(&mut self, values: T) -> Result<T> {
+        let Some(selection) = &mut self.gather else {
+            return Ok(values);
+        };
+        selection.check_column(values.len())?;
+        values.gather(&selection.rows)
     }
 
     /// Execute `f` for a nested plot (e.g. an attached scientific overlay layer) without
@@ -608,10 +637,8 @@ impl<'a> Resolver<'a> {
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
-        let saved_rect = self.rectangle.take();
         let saved_proj = std::mem::take(&mut self.projection);
-        let out = f(self);
-        self.rectangle = saved_rect;
+        let out = self.with_nested_layer(f);
         self.projection = saved_proj;
         out
     }
@@ -620,8 +647,10 @@ impl<'a> Resolver<'a> {
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
+        let saved_rows = self.gather.take();
         let saved_rect = self.rectangle.take();
         let out = f(self);
+        self.gather = saved_rows;
         self.rectangle = saved_rect;
         out
     }
@@ -844,6 +873,7 @@ impl<'a> Resolver<'a> {
             self.inputs.panel_only,
             super::bindings::Column::key_category,
         )?;
+        let values = self.gather_vector(values)?;
         self.project_rows(reference, values)
     }
 
@@ -955,14 +985,15 @@ impl<'a> Resolver<'a> {
         ) -> Result<T>,
     ) -> Result<T> {
         let (selection, info) = self.selected(reference, false)?;
-        Self::convert_vector(
+        let values = Self::convert_vector(
             reference,
             &selection,
             info,
             &mut self.projection,
             self.inputs.panel_only,
             convert,
-        )
+        )?;
+        self.gather_vector(values)
     }
 
     fn convert_vector<T: crate::values::ProjectedValue>(

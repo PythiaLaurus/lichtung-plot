@@ -1570,6 +1570,12 @@
       },
       "type": "array"
     },
+    "AxisOrder": {
+      "enum": [
+        "direct",
+        "transposed"
+      ]
+    },
     "AxisRef": {
       "anyOf": [
         {
@@ -17070,6 +17076,135 @@
               "facet"
             ]
           }
+        },
+        {
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "row_slots"
+                ]
+              },
+              "then": {
+                "not": {
+                  "required": [
+                    "facet"
+                  ]
+                },
+                "properties": {
+                  "input": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "samples"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "xy"
+                        ]
+                      }
+                    ]
+                  },
+                  "kind": {
+                    "enum": [
+                      "scatter",
+                      "histogram",
+                      "density",
+                      "qq",
+                      "line",
+                      "trajectory",
+                      "line_path",
+                      "regression",
+                      "drawing"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "axis_order": {
+                    "const": "transposed"
+                  }
+                },
+                "required": [
+                  "axis_order"
+                ]
+              },
+              "then": {
+                "allOf": [
+                  {
+                    "propertyNames": {
+                      "not": {
+                        "enum": [
+                          "facet",
+                          "secondary_axes",
+                          "floating_axes",
+                          "coordinate_grids"
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "properties": {
+                  "coordinates": {
+                    "not": {
+                      "required": [
+                        "projected_window"
+                      ]
+                    },
+                    "properties": {
+                      "frame": {
+                        "const": "panel"
+                      },
+                      "kind": {
+                        "const": "cartesian"
+                      }
+                    }
+                  },
+                  "input": {
+                    "properties": {
+                      "wide": {
+                        "properties": {
+                          "x_type": {
+                            "const": "numeric"
+                          },
+                          "y_type": {
+                            "const": "numeric"
+                          }
+                        }
+                      },
+                      "xy": {
+                        "properties": {
+                          "x_type": {
+                            "const": "numeric"
+                          },
+                          "y_type": {
+                            "const": "numeric"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "kind": {
+                    "enum": [
+                      "scatter",
+                      "histogram",
+                      "density",
+                      "qq",
+                      "line",
+                      "trajectory",
+                      "line_path",
+                      "regression",
+                      "drawing"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
         },
         {
           "oneOf": [
@@ -37895,6 +38030,9 @@
           "required": [],
           "type": "object"
         },
+        "axis_order": {
+          "$ref": "#/$defs/AxisOrder"
+        },
         "band": {
           "additionalProperties": false,
           "properties": {
@@ -40569,6 +40707,14 @@
         },
         "regression_band": {
           "$ref": "#/$defs/RegressionBand"
+        },
+        "row_slots": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array",
+          "uniqueItems": true
         },
         "scale_color_formats": {
           "type": "array"

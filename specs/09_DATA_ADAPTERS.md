@@ -1749,9 +1749,25 @@ of `joint`, `top`, `right`, each with one logical `draw`. Rebuilding returns
   without executing it or substituting its last result.
 
 Mount the logical drawing once, then apply physical parent controls.
-The Right child returned by `get_panel` is already transposed. Standalone
-Full capture rejects that physical snapshot; export its parent to retain
-the logical draw and the axis exchange.
+The Right child returned by `get_panel` is already transposed. Its standalone
+Full Plot records `axis_order = "transposed"`. The default `"direct"` is
+omitted on capture. The order maps logical scientific coordinates to physical
+axes; it does not permute the inputs, reducer, or record IDs. Axis declarations,
+windows, labels and authored geometry are already physical. Scientific layers
+carry their own order. Reading the snapshot or mounting it as an independent
+Right `draw.plot` must not exchange axes or layers again. Transposition requires
+one Cartesian pair of numeric primary axes, without secondary or floating
+axes, coordinate grids or a projected window.
+
+For a detached projected `xy` or `samples` Plot, `row_slots = [0, 2, 3]`, for
+example, gathers those distinct zero-based observations in order from the
+original equal-length vectors, including `source_rows` when present. Retain
+both the original column slots and the aligned observation slots. Reject
+incompatible source maps on capture and out-of-range slots on binding.
+The selection belongs to this Plot, not independent layers. A panel recipe
+already receives projected columns and cannot apply a second selection.
+Export the parent instead to recompute paired membership on new data.
+
 `theme` sets the explicit slot, `theme=false` restores inheritance, and
 omission leaves the producer's theme intact. `local_axis_overrides` target
 the child with `target={kind="each"}`. Ordered `overlays` retain their own

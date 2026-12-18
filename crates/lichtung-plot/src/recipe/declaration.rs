@@ -12,6 +12,38 @@ use super::{
     resolve::{DataReference, Resolver, ValueScope},
 };
 
+/// A detached observation domain gathers the same original slots from every
+/// aligned vector. Its original length is a binding constraint, not recipe data.
+pub(super) struct RowSelection {
+    pub(super) rows: std::sync::Arc<crate::data::PanelRows>,
+    original_len: Option<usize>,
+}
+
+impl RowSelection {
+    pub(super) fn new(rows: std::sync::Arc<crate::data::PanelRows>) -> Self {
+        Self {
+            rows,
+            original_len: None,
+        }
+    }
+
+    pub(super) fn check_column(&mut self, len: usize) -> Result<()> {
+        if let Some(previous) = self.original_len {
+            if previous != len {
+                return Err(invalid("row_slots requires equally sized original columns"));
+            }
+        } else {
+            if let Some(slot) = self.rows.slots.iter().find(|&&slot| slot >= len) {
+                return Err(invalid(format!(
+                    "row_slots: observation slot {slot} is outside {len} rows"
+                )));
+            }
+            self.original_len = Some(len);
+        }
+        Ok(())
+    }
+}
+
 /// Dependencies of a single declaration owner. Scene links select a frozen
 /// source, never a data binding or an observation axis.
 #[derive(Default)]

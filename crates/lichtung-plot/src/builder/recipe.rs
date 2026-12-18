@@ -7,7 +7,7 @@ use crate::{
     layout::{AuthoredAxisSpec, RawWindow, RootRequest, RootSize, SizeUnit},
     recipe::{
         capture::Capture,
-        codec::{array_items, choice, field, invalid, Codec},
+        codec::{array, array_items, choice, field, invalid, Codec},
         collection::CategoryRequest,
         declaration::{BindingRequirement, BindingValueType, Group, Inputs},
         figure::plot_kind,
@@ -25,7 +25,7 @@ use crate::{
 
 use crate::recipe::schema::{self as grammar, Schema};
 
-use super::{Plot, PlotDescription};
+use super::{AxisOrder, Plot, PlotDescription};
 
 mod admission;
 mod extras;
@@ -43,6 +43,7 @@ mod point_labels;
 mod significance;
 pub(crate) mod style;
 
+choice!(AxisOrder {Direct=>"direct",Transposed=>"transposed"});
 choice!(BarSpacing {Comfort=>"comfort",Compact=>"compact"});
 choice!(RegressionBand {PointwiseMean95=>"pointwise_mean95",Hidden=>"hidden"});
 choice!(QqLine {Quartiles=>"quartiles",Identity=>"identity",Hidden=>"hidden"});
@@ -303,6 +304,12 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
         )
     }),
     grammar::custom("input", true, |_| grammar::primitive("object")),
+    grammar::optional::<AxisOrder>("axis_order"),
+    grammar::custom("row_slots", false, |_| {
+        serde_json::json!({
+            "type":"array","items":{"type":"integer","minimum":0},"uniqueItems":true
+        })
+    }),
     grammar::optional::<String>("binding"),
     grammar::optional::<Theme>("theme"),
     grammar::optional::<Theme>("default_theme"),
@@ -432,6 +439,7 @@ pub(crate) struct Blueprint {
     rectangular: bool,
     binding: Option<String>,
     input: BuildInput,
+    panel_rows: Option<std::sync::Arc<crate::data::PanelRows>>,
     configure: ConfigurePlot,
     strips: Vec<marginal::Strip>,
     matrix: Option<Box<matrix::Plan>>,
@@ -479,6 +487,7 @@ impl Blueprint {
         let rectangular = mode.is_some();
         let domain = format!("{path}.{}", if rectangular { "cells" } else { "rows" });
         let input = plot_input::read(root, kind, path, binding.as_deref(), requirements)?;
+        let panel_rows = admission::read_row_slots(fields, kind, path)?;
         let group = Group::new(
             item,
             &grammar::names(CONFIG_FIELDS),
@@ -596,6 +605,7 @@ impl Blueprint {
             .map(crate::coordinates::Coordinates::from_recipe_item)
             .transpose()?
             .unwrap_or_else(crate::coordinates::Coordinates::cartesian);
+        let axis_order = admission::read_axis_order(fields, kind, path, &coordinates)?;
         let (labels, grid_rows) = if let Some(item) = fields.get("labels") {
             read_labels(
                 item,
@@ -680,6 +690,7 @@ impl Blueprint {
         let strips = marginal::read(fields.get("marginal"), path, &domain, fallback, inputs)?;
         let matrix =
             matrix::read(fields.get("matrix"), path, &domain, fallback, inputs)?.map(Box::new);
+        let axis_path = (axis_order == AxisOrder::Transposed).then(|| format!("{path}.axis_order"));
         let configure = Box::new(
             move |description: &mut PlotDescription, resolver: &mut Resolver<'_>| {
                 description.title = title;
@@ -751,6 +762,8 @@ impl Blueprint {
                 payload.heatmap_annotations = heatmap_annotations;
                 payload.cell_value_format = cell_value_format;
                 payload.alpha_label_formats = alpha_label_formats;
+                // Axis declarations and authored geometry are already physical.
+                payload.axis_order = axis_order;
                 payload.axes = axes;
                 payload.drawing_axes = drawing_axes;
                 payload.secondary_axes = secondary_axes;
@@ -773,6 +786,11 @@ impl Blueprint {
                     super::panel_themes::PanelThemes::restore(description, panel_themes)
                         .map_err(|e| e.with_prefix("panel_themes"))?;
                 apply_v04(description, resolver)?;
+                if let Some(path) = axis_path {
+                    description
+                        .validate_transposition()
+                        .map_err(|e| e.with_prefix(&path))?;
+                }
                 // Legacy annotations had no slots. Restore the original layer
                 // namespace and selectors before allocating new attachments.
                 for guide in guides {
@@ -790,6 +808,7 @@ impl Blueprint {
             rectangular,
             binding,
             input,
+            panel_rows,
             configure,
             strips,
             matrix,
@@ -812,8 +831,12 @@ impl Blueprint {
     ) -> Result<PlotDescription> {
         self.formulas.resolve(resolver)?;
         resolver.begin_plot();
+        if let Some(rows) = self.panel_rows {
+            resolver.gather_plot(rows)?;
+        }
         let mut description = PlotDescription::new((self.input)(resolver)?, self.kind);
         (self.configure)(&mut description, resolver)?;
+        resolver.finish_gather();
         // Configuration writes roles directly, including explicit record IDs.
         // Resolve the complete set once, as on native role replacement.
         if description.payload.panel_rows.is_some() {
@@ -1062,7 +1085,10 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
                 .iter()
                 .map(|(kind, name)| family_schema(ctx, *kind, name)),
         );
-        grammar::with(base, families)
+        grammar::with(
+            grammar::with(base, admission::projection_schema()),
+            families,
+        )
     })
 }
 
@@ -1505,10 +1531,9 @@ impl PlotDescription {
         path: &str,
         key_from_overlay: bool,
     ) -> Result<Value> {
-        if self.payload.axis_order == super::AxisOrder::Transposed {
-            return Err(Error::Data(
-                format!("{path}: transposed scientific axes cannot be exported").into(),
-            ));
+        if self.payload.axis_order == AxisOrder::Transposed {
+            self.validate_transposition()
+                .map_err(|e| e.with_prefix(&format!("{path}.axis_order")))?;
         }
         if !self.insets_spec().is_empty() {
             return Err(crate::Error::Data(
@@ -1517,7 +1542,9 @@ impl PlotDescription {
             ));
         }
         crate::recipe::boxes::capture(context, |context| {
-            self.capture_fields(context, path, key_from_overlay)
+            let result = self.capture_fields(context, path, key_from_overlay);
+            context.finish_gather();
+            result
         })
     }
 
@@ -1537,12 +1564,21 @@ impl PlotDescription {
                 "{path}.legend_content: LegendContent recipes are unsupported"
             )));
         }
-        context.begin_plot();
         let payload = &self.payload;
+        context.begin_plot(payload.panel_rows.as_ref());
         self.validate_recipe_components(path)?;
         let mut fields = InlineTable::new();
         fields.insert("kind", Value::from(self.kind.name()));
+        authored(
+            &mut fields,
+            "axis_order",
+            &payload.axis_order,
+            &AxisOrder::Direct,
+        );
         fields.insert("input", plot_input::capture(&payload.input, context, path)?);
+        if let Some(rows) = &payload.panel_rows {
+            fields.insert("row_slots", array(&rows.slots));
+        }
         authored(&mut fields, "size", &self.root_size, &RootRequest::Natural);
         if !key_from_overlay {
             authored(
@@ -1572,7 +1608,7 @@ impl PlotDescription {
         if let Some(theme) = &payload.default_theme {
             fields.insert("default_theme", theme.encode());
         }
-        if let Some(rows) = &payload.source_rows {
+        if let Some(rows) = self.source_row_map() {
             fields.insert(
                 "source_rows",
                 context.rows(rows, "source_rows", &format!("{path}.source_rows"))?,

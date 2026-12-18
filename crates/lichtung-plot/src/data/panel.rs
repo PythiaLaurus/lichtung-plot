@@ -28,6 +28,19 @@ pub(crate) struct PanelRows {
 }
 
 impl PanelRows {
+    /// A standalone declaration establishes a new alignment, with no parent
+    /// object. Explicit record IDs are attached once all roles have resolved.
+    pub(crate) fn from_slots(slots: Vec<usize>) -> Result<Arc<Self>> {
+        if !distinct_slots(&slots)? {
+            return Err(Error::Data("duplicate panel observation slot".into()));
+        }
+        source_arc(Self {
+            alignment: DataSourceRef::capture(),
+            slots: slots.into(),
+            ids: None,
+        })
+    }
+
     pub(crate) fn with_ids(&self, ids: &SourceRows) -> Arc<Self> {
         Arc::new(Self {
             alignment: DataSourceRef::capture(),
@@ -265,21 +278,9 @@ impl Column {
 
     fn project(&self, indices: &[usize], rows: &Arc<PanelRows>) -> Result<Column> {
         Ok(match self {
-            Self::Numeric(v) => {
-                let mut selected = v.select(indices)?;
-                selected.bind_panel(rows);
-                Self::Numeric(selected)
-            }
-            Self::Category(v) => {
-                let mut selected = v.select(indices)?;
-                selected.bind_panel(rows);
-                Self::Category(selected)
-            }
-            Self::Boolean(v) => {
-                let mut selected = v.select(indices)?;
-                selected.bind_panel(rows);
-                Self::Boolean(selected)
-            }
+            Self::Numeric(v) => Self::Numeric(v.project(indices, rows)?),
+            Self::Category(v) => Self::Category(v.project(indices, rows)?),
+            Self::Boolean(v) => Self::Boolean(v.project(indices, rows)?),
             Self::Date(v) => Self::Date(v.project(indices, rows)?),
             Self::TextValues(v) => Self::TextValues(v.project(indices, rows)?),
             Self::EstimateStatus(v) => Self::EstimateStatus(source_arc(v.project(indices, rows)?)?),

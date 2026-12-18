@@ -1,6 +1,6 @@
 //! The native marker capabilities also govern hand-authored recipes.
 
-use super::matrix_numbers;
+use super::{matrix_numbers, AxisOrder, Codec};
 use crate::kind::Capability;
 use crate::{recipe::codec::invalid, spec::PlotKind, Result};
 use toml_edit::Item;
@@ -24,6 +24,78 @@ fn require_fields(
     Ok(())
 }
 
+fn transposable(kind: PlotKind) -> bool {
+    kind != PlotKind::Marginal
+        && Capability::NumericX.admits(kind)
+        && Capability::NumericY.admits(kind)
+}
+
+const INCOMPATIBLE_AXES: &[&str] = &[
+    "facet",
+    "secondary_axes",
+    "floating_axes",
+    "coordinate_grids",
+];
+
+pub(super) fn read_row_slots(
+    fields: &dyn TableLike,
+    kind: PlotKind,
+    path: &str,
+) -> Result<Option<std::sync::Arc<crate::data::PanelRows>>> {
+    let Some(item) = fields.get("row_slots") else {
+        return Ok(None);
+    };
+    let input = fields.get("input").and_then(Item::as_table_like);
+    if !transposable(kind)
+        || fields.contains_key("facet")
+        || !input.is_some_and(|i| i.contains_key("xy") || i.contains_key("samples"))
+    {
+        return Err(invalid(format!(
+            "{path}.row_slots: expected a single scientific vector input"
+        )));
+    }
+    let slots = Vec::<usize>::decode(item, None)
+        .and_then(crate::data::PanelRows::from_slots)
+        .map_err(|e| e.with_prefix(&format!("{path}.row_slots")))?;
+    Ok(Some(slots))
+}
+
+pub(super) fn projection_schema() -> serde_json::Value {
+    let kinds = crate::recipe::figure::FAMILIES
+        .iter()
+        .filter_map(|(kind, name)| transposable(*kind).then_some(*name))
+        .collect::<Vec<_>>();
+    let numeric = serde_json::json!({"properties":{
+        "x_type":{"const":"numeric"}, "y_type":{"const":"numeric"}
+    }});
+    serde_json::json!({"allOf":[
+        {
+            "if":{"required":["row_slots"]},
+            "then":{
+                "not":{"required":["facet"]},
+                "properties":{
+                    "kind":{"enum":kinds},
+                    "input":{"anyOf":[{"required":["samples"]},{"required":["xy"]}]}
+                }
+            }
+        },
+        {
+            "if":{"required":["axis_order"],"properties":{"axis_order":{"const":"transposed"}}},
+            "then":{
+                "allOf":[crate::recipe::schema::forbidden(INCOMPATIBLE_AXES)],
+                "properties":{
+                    "kind":{"enum":kinds},
+                    "input":{"properties":{"xy":numeric,"wide":numeric}},
+                    "coordinates":{
+                        "properties":{"kind":{"const":"cartesian"},"frame":{"const":"panel"}},
+                        "not":{"required":["projected_window"]}
+                    }
+                }
+            }
+        }
+    ]})
+}
+
 // TOML reaches the native description without going through generic marker
 // bounds. Admit the same owner-level fields before resolving any data.
 pub(super) fn validate_family(fields: &dyn TableLike, kind: PlotKind, path: &str) -> Result<()> {
@@ -31,6 +103,39 @@ pub(super) fn validate_family(fields: &dyn TableLike, kind: PlotKind, path: &str
         require_fields(fields, kind, path, admitted, names)?;
     }
     validate_axis_and_text_owners(fields, kind, path)
+}
+
+pub(super) fn read_axis_order(
+    fields: &dyn TableLike,
+    kind: PlotKind,
+    path: &str,
+    coordinates: &crate::coordinates::Coordinates,
+) -> Result<AxisOrder> {
+    let Some(item) = fields.get("axis_order") else {
+        return Ok(AxisOrder::Direct);
+    };
+    let order =
+        AxisOrder::decode(item, None).map_err(|e| e.with_prefix(&format!("{path}.axis_order")))?;
+    if order == AxisOrder::Transposed
+        && (!transposable(kind)
+            || !coordinates.is_cartesian()
+            || fields
+                .get("input")
+                .and_then(Item::as_table_like)
+                .and_then(|f| f.get("xy").or_else(|| f.get("wide")))
+                .and_then(Item::as_table_like)
+                .is_some_and(|xy| {
+                    ["x_type", "y_type"]
+                        .iter()
+                        .any(|k| xy.get(k).is_some_and(|v| v.as_str() != Some("numeric")))
+                })
+            || INCOMPATIBLE_AXES.iter().any(|key| fields.contains_key(key)))
+    {
+        return Err(invalid(format!(
+            "{path}.axis_order: transposition requires one Cartesian pair of numeric primary axes"
+        )));
+    }
+    Ok(order)
 }
 
 fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
