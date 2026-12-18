@@ -360,6 +360,15 @@ impl PlacedText {
 }
 
 impl PlannedTextPlacement {
+    pub(crate) fn reference_x(self, plan: &ResolvedTextPlan) -> Result<i64, Error> {
+        match self.anchor {
+            TextAnchor::Start => Ok(0),
+            TextAnchor::Middle => nearest_even_text_half(plan.width_quanta)
+                .ok_or_else(|| Error::Render("planned text extent cannot be negative".into())),
+            TextAnchor::End => Ok(plan.width_quanta),
+        }
+    }
+
     pub(crate) fn reference_y(self, plan: &ResolvedTextPlan) -> Result<i64, Error> {
         match self.origin {
             PlannedTextOrigin::Middle => nearest_even_text_half(plan.height_quanta)

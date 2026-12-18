@@ -603,8 +603,11 @@ impl LayoutNode {
             Some(RectRef::decoration(owner, role, index)),
         );
         node.measured = Some(plan.occupied_size());
-        node.ink = if plan.style.paint.get_alpha() == 0.0 {
-            InkExtent::Empty
+        let clip = crate::layout::text::placement::paint_clip(placement, plan)?;
+        let body = if plan.frame.is_some() {
+            crate::render::geometry::text_body_ink(plan, placement)
+        } else if plan.style.paint.get_alpha() == 0.0 {
+            None
         } else {
             crate::render::geometry::planned_text_ink_bounds(
                 plan,
@@ -614,6 +617,8 @@ impl LayoutNode {
                 placement.origin,
                 placement.reverse_lines,
             )
+        };
+        node.ink = body
             .map(|ink| {
                 Rect::from_panel(
                     PixelRect::new(ink.left, ink.right, ink.bottom, ink.top),
@@ -621,12 +626,21 @@ impl LayoutNode {
                 )
             })
             .transpose()?
-            .map_or(InkExtent::Empty, InkExtent::Bounds)
-        };
-        if let Some(clip) = crate::layout::text::placement::paint_clip(placement, plan)? {
-            if clip.width() > 0. && clip.height() > 0. {
-                node.clips.push(Rect::from_panel(clip, root_height)?);
+            .map_or(InkExtent::Empty, InkExtent::Bounds);
+        if let Some(clip) = clip {
+            if clip.width() <= 0. || clip.height() <= 0. {
+                node.ink = InkExtent::Empty;
+                return Ok(node);
             }
+            node.clips.push(Rect::from_panel(clip, root_height)?);
+        }
+        if let Some(frame) = &plan.frame {
+            node.ink = node.ink.union(frame.page_ink(
+                plan,
+                placement,
+                root_height,
+                node.clips.first().copied(),
+            )?);
         }
         Ok(node)
     }

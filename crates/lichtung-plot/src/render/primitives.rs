@@ -1,7 +1,7 @@
 //! Admitted final primitive payloads. All positions are retained top-down quanta.
 
 use super::backend::{self, FillStyle, GradientStop, LineStyle, Point2D, PointStyle};
-use super::backend::{PlannedSignificanceCall, PlannedTextPlacement, TextAnchor};
+use super::backend::{PlannedSignificanceCall, PlannedTextPlacement};
 use super::coordinates::{
     self, CanonicalBox, CanonicalCoordinate, CanonicalGradientStop, CanonicalPoint,
     CoordinatePrecision,
@@ -83,16 +83,8 @@ impl CanonicalPlannedText {
         height: f64,
         mut stage: Option<&mut FinalStage<'_>>,
     ) -> Result<Self, Error> {
-        let half = |value| {
-            backend::nearest_even_text_half(value)
-                .ok_or_else(|| Error::Render("planned text extent cannot be negative".into()))
-        };
         let overflow = || Error::Render("planned text absolute placement overflowed".into());
-        let anchor = match placement.anchor {
-            TextAnchor::Start => 0,
-            TextAnchor::Middle => half(plan.width_quanta)?,
-            TextAnchor::End => plan.width_quanta,
-        };
+        let anchor = placement.reference_x(plan)?;
         let left = canonical
             .position
             .x

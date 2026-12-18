@@ -1003,7 +1003,7 @@ pub(crate) fn planned_text_ink_bounds(
         reverse_lines,
     };
     let mut bounds: Option<GeometryBox> = None;
-    visit_ink(plan, placement, false, None, |ink| {
+    visit_ink(plan, placement, InkParts::Envelope, None, |ink| {
         bounds = Some(bounds.map_or(ink, |prior| prior.union(ink)));
     })?;
     bounds?.clipped(crate::layout::text::placement::paint_clip(placement, plan).ok()?)
@@ -1016,7 +1016,33 @@ pub(crate) fn visit_text_ink(
     clip: Option<PixelRect>,
     visit: impl FnMut(GeometryBox),
 ) {
-    let _ = visit_ink(&placed.plan, placed.placement, true, clip, visit);
+    let _ = visit_ink(
+        &placed.plan,
+        placed.placement,
+        InkParts::Fragments,
+        clip,
+        visit,
+    );
+}
+
+// A frame reserves the whole logical block for collision, but its actual
+// painted path is measured separately for a decoration report.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InkParts {
+    Envelope,
+    Fragments,
+    Body,
+}
+
+pub(crate) fn text_body_ink(
+    plan: &ResolvedTextPlan,
+    placement: PlannedTextPlacement,
+) -> Option<GeometryBox> {
+    let mut bounds: Option<GeometryBox> = None;
+    visit_ink(plan, placement, InkParts::Body, None, |ink| {
+        bounds = Some(bounds.map_or(ink, |prior| prior.union(ink)));
+    })?;
+    bounds
 }
 
 #[expect(
@@ -1026,17 +1052,13 @@ pub(crate) fn visit_text_ink(
 fn visit_ink(
     plan: &ResolvedTextPlan,
     placement: PlannedTextPlacement,
-    individual: bool,
+    parts: InkParts,
     enclosing: Option<PixelRect>,
     mut visit: impl FnMut(GeometryBox),
 ) -> Option<()> {
-    let PlannedTextPlacement {
-        position,
-        anchor,
-        rotation,
-        origin: vertical_origin,
-        ..
-    } = placement;
+    let position = placement.position;
+    let rotation = placement.rotation;
+    let individual = parts != InkParts::Envelope;
     let clip = if individual {
         crate::layout::text::placement::paint_clip(placement, plan).ok()?
     } else {
@@ -1062,28 +1084,19 @@ fn visit_ink(
         return visit_path_ink(plan, placement, clip, weight, &mut visit);
     }
     let quanta = CSS_PIXEL_QUANTA as f64;
-    let width = plan.width_quanta as f64 / quanta;
-    let anchor_offset = match anchor {
-        TextAnchor::Start => 0.0,
-        TextAnchor::Middle => -backend::nearest_even_text_half(plan.width_quanta)? as f64 / quanta,
-        TextAnchor::End => -width,
-    };
-    let vertical_reference = match vertical_origin {
-        PlannedTextOrigin::Middle => {
-            backend::nearest_even_text_half(plan.height_quanta)? as f64 / quanta
-        }
-        PlannedTextOrigin::Baseline => plan.first_baseline_quanta.unwrap_or(0) as f64 / quanta,
-    };
+    let anchor_offset = -(placement.reference_x(plan).ok()? as f64) / quanta;
+    let vertical_reference = placement.reference_y(plan).ok()? as f64 / quanta;
     let (sine, cosine) = match rotation {
         0.0 => (0.0, 1.0),
         -90.0 => (-1.0, 0.0),
         90.0 => (1.0, 0.0),
         _ => rotation.to_radians().sin_cos(),
     };
-    if plan
-        .frame
-        .as_ref()
-        .is_some_and(|frame| frame.fill.is_some() || frame.stroke.is_some())
+    if parts != InkParts::Body
+        && plan
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.fill.is_some() || frame.stroke.is_some())
     {
         let b = crate::layout::text::placement::logical_bounds(placement, plan).ok()?;
         let painted = GeometryBox {

@@ -182,3 +182,36 @@ fn rounded_background_occludes_only_inside_its_path() -> Result<()> {
     assert_eq!(at(bounds.width() / 2.)?, [LayerSlot::Added(1)]);
     Ok(())
 }
+
+#[test]
+fn decoration_ink_keeps_a_rotated_pill_behind_transparent_glyphs() -> Result<()> {
+    use lichtung_plot::layout::{InkExtent, LayoutRole};
+
+    let clear = Theme::publication()
+        .typography()
+        .get_root()
+        .get_title()
+        .clone()
+        .color(Color::rgba(0, 0, 0, 0.)?)?;
+    let frame = TextFrame::pill()
+        .stroke(StyleOverride::Disabled)
+        .fill(Paint::solid(Color::rgb(0, 200, 11)));
+    let layout = TextLayout::default()
+        .frame(frame)
+        .rotation(TextRotation::degrees(30.)?);
+    let out = scatter()
+        .title(Text::new("TITLE").style(clear).layout(layout))
+        .render()?;
+    let measured = out.text_metrics(TextTarget::title())?;
+    assert_eq!(measured.page_text_ink_bounds(), None);
+    let painted = measured.page_ink_bounds().expect("the pill is opaque");
+    let title = out
+        .layout_report()?
+        .nodes()
+        .iter()
+        .flat_map(lichtung_plot::layout::LayoutNode::children)
+        .find(|node| node.role() == LayoutRole::Title)
+        .unwrap();
+    assert_eq!(title.ink(), InkExtent::Bounds(painted));
+    Ok(())
+}

@@ -33,24 +33,55 @@ impl Measured {
         clippy::cast_precision_loss,
         reason = "anchor and reference are measured CSS quanta"
     )]
-    pub(super) fn place(
-        &self,
+    fn transform(
         center: CanonicalPoint,
         (sin, cos): (f64, f64),
         anchor: i64,
         reference: i64,
-    ) -> Result<Box<PlacedFrame>> {
+    ) -> Result<Affine2D> {
         let pivot = center.value();
         let x = anchor as f64 / 1024.;
         let y = reference as f64 / 1024.;
-        let tf = Affine2D::matrix(
+        Affine2D::matrix(
             cos,
             sin,
             -sin,
             cos,
             pivot.x - x * cos + y * sin,
             pivot.y - x * sin - y * cos,
+        )
+    }
+
+    pub(crate) fn page_ink(
+        &self,
+        plan: &crate::layout::ResolvedTextPlan,
+        placement: crate::render::backend::PlannedTextPlacement,
+        height: f64,
+        clip: Option<Rect>,
+    ) -> Result<InkExtent> {
+        let canonical = crate::render::coordinates::canonical_text(
+            placement.position,
+            placement.rotation,
+            crate::render::coordinates::CoordinatePrecision::CssQuantum,
         )?;
+        let tf = Self::transform(
+            canonical.position.inverted(height)?,
+            canonical.rotation.value().to_radians().sin_cos(),
+            placement.reference_x(plan)?,
+            placement.reference_y(plan)?,
+        )?;
+        let path = self.path.map_affine(|p| tf.apply(p));
+        frame_ink(&path, self.fill.is_some(), self.stroke.as_ref(), clip, &[])
+    }
+
+    pub(super) fn place(
+        &self,
+        center: CanonicalPoint,
+        rotation: (f64, f64),
+        anchor: i64,
+        reference: i64,
+    ) -> Result<Box<PlacedFrame>> {
+        let tf = Self::transform(center, rotation, anchor, reference)?;
         let path = self.path.map_affine(|p| tf.apply(p));
         let mut vector = CanonicalVectorPath {
             svg_d: path.to_kurbo().to_svg(),
