@@ -1440,12 +1440,21 @@ pub(crate) fn defaults<K: kind::Marker>(
             .map(|original| original.0.clone());
         labels = labels.capture_alias(raw, key, display);
     }
+    config.labels(roots.capture_labels(labels))
+}
+
+impl InputRoots {
     // A later exact binding may reuse a token while retaining a newly captured
     // original key or display name. The older native snapshot keeps its own map.
-    for (raw, original) in &roots.field_keys {
-        labels = labels.capture_alias(raw, Some(original.0.clone()), &original.1);
+    pub(super) fn capture_labels(
+        &self,
+        mut labels: lichtung_plot::formatting::Labels,
+    ) -> lichtung_plot::formatting::Labels {
+        for (raw, original) in &self.field_keys {
+            labels = labels.capture_alias(raw, Some(original.0.clone()), &original.1);
+        }
+        labels
     }
-    config.labels(labels)
 }
 
 pub(super) fn flat_native(value: &Bound<'_, PyAny>) -> PyResult<bool> {

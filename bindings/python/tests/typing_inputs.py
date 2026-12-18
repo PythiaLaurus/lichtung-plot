@@ -208,6 +208,7 @@ def round7_contracts(
         "facet_cells",
         "asset",
         "formula_box",
+        "raincloud_geometry",
         "path2d",
         "frozen",
         "native",

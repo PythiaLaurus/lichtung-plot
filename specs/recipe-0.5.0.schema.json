@@ -32117,108 +32117,175 @@
                       "additionalProperties": false,
                       "properties": {
                         "geometry": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "category_dimension": {
-                              "$ref": "#/$defs/String"
-                            },
-                            "density": {
+                          "oneOf": [
+                            {
                               "additionalProperties": false,
                               "properties": {
-                                "binding": {
+                                "category_dimension": {
                                   "$ref": "#/$defs/String"
                                 },
-                                "category": {
-                                  "$ref": "#/$defs/VectorReference"
+                                "density": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "binding": {
+                                      "$ref": "#/$defs/String"
+                                    },
+                                    "category": {
+                                      "$ref": "#/$defs/VectorReference"
+                                    },
+                                    "hue": {
+                                      "$ref": "#/$defs/VectorReference"
+                                    },
+                                    "normalized_width": {
+                                      "$ref": "#/$defs/VectorReference"
+                                    },
+                                    "y": {
+                                      "$ref": "#/$defs/VectorReference"
+                                    }
+                                  },
+                                  "required": [
+                                    "category",
+                                    "y",
+                                    "normalized_width"
+                                  ],
+                                  "type": "object"
                                 },
-                                "hue": {
-                                  "$ref": "#/$defs/VectorReference"
+                                "hue_dimension": {
+                                  "$ref": "#/$defs/Option_String"
                                 },
-                                "normalized_width": {
-                                  "$ref": "#/$defs/VectorReference"
+                                "points": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "binding": {
+                                      "$ref": "#/$defs/String"
+                                    },
+                                    "category": {
+                                      "$ref": "#/$defs/VectorReference"
+                                    },
+                                    "hue": {
+                                      "$ref": "#/$defs/VectorReference"
+                                    },
+                                    "normalized_strip": {
+                                      "$ref": "#/$defs/VectorReference"
+                                    },
+                                    "y": {
+                                      "$ref": "#/$defs/VectorReference"
+                                    }
+                                  },
+                                  "required": [
+                                    "category",
+                                    "y",
+                                    "normalized_strip"
+                                  ],
+                                  "type": "object"
                                 },
-                                "y": {
-                                  "$ref": "#/$defs/VectorReference"
+                                "summary": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "binding": {
+                                      "$ref": "#/$defs/String"
+                                    },
+                                    "category": {
+                                      "$ref": "#/$defs/VectorReference"
+                                    },
+                                    "hue": {
+                                      "$ref": "#/$defs/VectorReference"
+                                    },
+                                    "median": {
+                                      "$ref": "#/$defs/VectorReference"
+                                    },
+                                    "q1": {
+                                      "$ref": "#/$defs/VectorReference"
+                                    },
+                                    "q3": {
+                                      "$ref": "#/$defs/VectorReference"
+                                    }
+                                  },
+                                  "required": [
+                                    "category",
+                                    "q1",
+                                    "median",
+                                    "q3"
+                                  ],
+                                  "type": "object"
+                                },
+                                "value_dimension": {
+                                  "$ref": "#/$defs/String"
                                 }
                               },
                               "required": [
-                                "category",
-                                "y",
-                                "normalized_width"
+                                "summary",
+                                "density",
+                                "points",
+                                "category_dimension",
+                                "value_dimension"
                               ],
                               "type": "object"
                             },
-                            "hue_dimension": {
-                              "$ref": "#/$defs/Option_String"
-                            },
-                            "points": {
+                            {
                               "additionalProperties": false,
                               "properties": {
-                                "binding": {
-                                  "$ref": "#/$defs/String"
-                                },
-                                "category": {
-                                  "$ref": "#/$defs/VectorReference"
-                                },
-                                "hue": {
-                                  "$ref": "#/$defs/VectorReference"
-                                },
-                                "normalized_strip": {
-                                  "$ref": "#/$defs/VectorReference"
-                                },
-                                "y": {
-                                  "$ref": "#/$defs/VectorReference"
+                                "result": {
+                                  "additionalProperties": false,
+                                  "allOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "oneOf": [
+                                            {
+                                              "required": [
+                                                "key"
+                                              ]
+                                            },
+                                            {
+                                              "required": [
+                                                "index"
+                                              ]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "not": {
+                                            "anyOf": [
+                                              {
+                                                "required": [
+                                                  "key"
+                                                ]
+                                              },
+                                              {
+                                                "required": [
+                                                  "index"
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  ],
+                                  "properties": {
+                                    "binding": {
+                                      "$ref": "#/$defs/String"
+                                    },
+                                    "index": {
+                                      "$ref": "#/$defs/isize"
+                                    },
+                                    "key": {
+                                      "$ref": "#/$defs/RawKey"
+                                    }
+                                  },
+                                  "required": [
+                                    "binding"
+                                  ],
+                                  "type": "object"
                                 }
                               },
                               "required": [
-                                "category",
-                                "y",
-                                "normalized_strip"
+                                "result"
                               ],
                               "type": "object"
-                            },
-                            "summary": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "binding": {
-                                  "$ref": "#/$defs/String"
-                                },
-                                "category": {
-                                  "$ref": "#/$defs/VectorReference"
-                                },
-                                "hue": {
-                                  "$ref": "#/$defs/VectorReference"
-                                },
-                                "median": {
-                                  "$ref": "#/$defs/VectorReference"
-                                },
-                                "q1": {
-                                  "$ref": "#/$defs/VectorReference"
-                                },
-                                "q3": {
-                                  "$ref": "#/$defs/VectorReference"
-                                }
-                              },
-                              "required": [
-                                "category",
-                                "q1",
-                                "median",
-                                "q3"
-                              ],
-                              "type": "object"
-                            },
-                            "value_dimension": {
-                              "$ref": "#/$defs/String"
                             }
-                          },
-                          "required": [
-                            "summary",
-                            "density",
-                            "points",
-                            "category_dimension",
-                            "value_dimension"
-                          ],
-                          "type": "object"
+                          ]
                         }
                       },
                       "required": [

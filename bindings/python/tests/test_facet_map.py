@@ -213,6 +213,20 @@ def test_raincloud_draw_on_sample_split_keeps_direct_point_and_density_domains()
     assert tuple(geometry.point_y) == (1., 2.) and geometry.point_y.row_slot(0) is None
 
 
+def test_independent_raincloud_result_rebinds_without_gathering_parent_rows():
+    table = pd.DataFrame(dict(g=["a", "b"]))
+    samples = lp.raincloud(category=["A", "B", "A", "B"], value=[1., 4., 2., 5.])
+    root = lp.facet_map(table, row="g", draw=lp.raincloud,
+                        draw_options={"geometry": samples.stat_result()})
+    result = samples.source_rows([10, 20, 30, 40]).stat_result()
+    fresh = root.get_recipe().build({"data": table.iloc[:1], "draw_geometry": result})
+    panel = fresh.get_panel(PanelPath.root().facet("a"))
+    geometry = panel.get_geometry()
+    assert geometry.domains()[2].reference == result.domains()[2].reference
+    assert geometry.domains()[2].source_rows == (10, 30, 20, 40)
+    assert geometry.get_profiles() is not None
+
+
 def test_draw_options_conversion_cannot_overwrite_a_nested_edit():
     table = pd.DataFrame(dict(g=["a", "a"], t=[1., 2.], v=[3., 4.]))
     root = lp.facet_map(table, row="g", draw=lp.line, draw_options={"x": "t", "y": "v"})

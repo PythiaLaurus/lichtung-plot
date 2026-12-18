@@ -175,6 +175,7 @@ enum Object<'a> {
     Column(Column),
     Content(crate::composition::CompositionSource),
     FormulaBox(crate::FormulaBox),
+    RaincloudGeometry(crate::plots::RaincloudGeometry, crate::formatting::Labels),
     Path2D(crate::elements::Path2D),
     Rgba8 {
         width: usize,
@@ -577,10 +578,10 @@ fn indexed_objects<T: BindingInput>(values: &[T]) -> BindingObject<'_> {
 }
 
 macro_rules! fixed_inputs {
-    ($native:ty, $method:ident) => {
+    ($native:ty, $method:ident $(, $arg:expr)*) => {
         impl BindingInput for $native {
             fn binding_object(&self) -> Result<BindingObject<'_>> {
-                Ok(BindingObject::$method(self.clone()))
+                Ok(BindingObject::$method(self.clone() $(, $arg)*))
             }
         }
 
@@ -617,9 +618,36 @@ macro_rules! fixed_inputs {
 }
 
 fixed_inputs!(crate::FormulaBox, formula_box);
+fixed_inputs!(
+    crate::plots::RaincloudGeometry,
+    raincloud_geometry,
+    crate::formatting::Labels::default()
+);
 fixed_inputs!(crate::elements::Path2D, path2d);
 
 impl BindingObject<'_> {
+    /// Supply all three domains of one native raincloud geometry together.
+    pub fn raincloud_geometry(
+        value: crate::plots::RaincloudGeometry,
+        labels: crate::formatting::Labels,
+    ) -> Self {
+        Self(Rc::new(Object::RaincloudGeometry(value, labels)))
+    }
+
+    pub(super) fn raincloud_value(
+        &self,
+        projection: &mut KeyProjection,
+    ) -> Result<crate::plots::RaincloudGeometry> {
+        match self.object()? {
+            Object::RaincloudGeometry(value, labels) => {
+                projection.labels =
+                    std::mem::take(&mut projection.labels).with_captured_aliases_from(labels);
+                Ok(value.clone())
+            }
+            _ => Err(invalid("expected a complete native RaincloudGeometry")),
+        }
+    }
+
     /// Supply one native path, including its contours, fill rule and reference area.
     pub fn path2d(value: crate::elements::Path2D) -> Self {
         Self(Rc::new(Object::Path2D(value)))
@@ -982,9 +1010,11 @@ impl<'a> BindingObject<'a> {
             Object::Column(column) => Ok(vec![column.len()]),
             Object::Rgba8 { width, height, .. } => Ok(vec![*height, *width, 4]),
             Object::Table { rows, fields } => Ok(vec![*rows, fields.len()]),
-            Object::Members(_) | Object::Content(_) | Object::FormulaBox(_) | Object::Path2D(_) => {
-                Ok(Vec::new())
-            }
+            Object::Members(_)
+            | Object::Content(_)
+            | Object::FormulaBox(_)
+            | Object::RaincloudGeometry(..)
+            | Object::Path2D(_) => Ok(Vec::new()),
             Object::Indexed(values) => Ok(vec![values.len()]),
             Object::Sequence { rows, .. } => Ok(vec![*rows]),
             Object::Deferred { .. } => unreachable!("resolved input"),

@@ -18,6 +18,8 @@ pub(crate) use raincloud::validate_raincloud_counts;
 pub struct RaincloudGeometry {
     pub(crate) data: std::sync::Arc<RaincloudData>,
     result: Option<std::sync::Arc<stats::RaincloudScience>>,
+    // A whole binding may itself supply geometry without scientific domains.
+    pub(crate) origin: Option<crate::data::DataSourceInfo>,
 }
 
 #[derive(Debug, Clone)]

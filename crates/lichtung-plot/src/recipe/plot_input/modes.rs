@@ -301,6 +301,11 @@ pub(super) const RAINCLOUD_POINTS: &[Field] = &[
     numeric("y", true),
     numeric("normalized_strip", true),
 ];
+pub(super) const RAINCLOUD_RESULT: &[Field] = &[custom(
+    "result",
+    true,
+    crate::recipe::keys::object_reference_schema,
+)];
 pub(super) const RAINCLOUD_GEOMETRY: &[Field] = &[
     custom("summary", true, |ctx| {
         grammar::group(ctx, RAINCLOUD_SUMMARY)
@@ -378,6 +383,8 @@ pub(crate) fn schema(ctx: &mut Schema, kind: PlotKind) -> Value {
     grammar::one_of(modes(kind).into_iter().map(|mode|{
         let mut shape=if mode.grouped {
             grammar::group(ctx,mode.fields)
+        } else if kind == PlotKind::Raincloud && mode.name == "geometry" {
+            grammar::one_of([grammar::record(ctx, mode.fields), grammar::record(ctx, RAINCLOUD_RESULT)])
         } else {
             grammar::record(ctx,mode.fields)
         };

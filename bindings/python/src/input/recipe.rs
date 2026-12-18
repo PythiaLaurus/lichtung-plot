@@ -23,7 +23,7 @@ use crate::values::data::{
     capture_key, PyBooleanValues, PyCategoryValues, PyEstimateStatusBinding, PyNumericValues,
     PyRawKeyValues, PyTextValues,
 };
-use crate::values::{elements::PyPath2D, PyFormulaBox, PyText};
+use crate::values::{elements::PyPath2D, PyFormulaBox, PyRaincloudGeometry, PyText};
 
 pub(crate) type Failures = Arc<Mutex<Option<PyErr>>>;
 
@@ -114,6 +114,13 @@ fn axis_binding_object<'a>(
 
 fn native_value_object<'a>(value: &Bound<'_, PyAny>) -> PyResult<Option<BindingObject<'a>>> {
     use crate::values::data::{access::PyAxisValues, PyDateValues, PyDurationValues, PyTimeValues};
+    if let Ok(geometry) = value.extract::<PyRef<'_, PyRaincloudGeometry>>() {
+        let roots = super::geometry::raincloud_roots(value.py(), &geometry.native)?;
+        return Ok(Some(BindingObject::raincloud_geometry(
+            geometry.native.clone(),
+            roots.capture_labels(lichtung_plot::formatting::Labels::default()),
+        )));
+    }
     if let Ok(value) = value.extract::<PyRef<'_, PyNumericValues>>() {
         return Ok(Some(BindingObject::numeric(value.native.clone())));
     }
@@ -337,10 +344,11 @@ fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<Binding
 fn sequence<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<BindingObject<'a>> {
     use crate::values::{data::access::PyFacetCell, significance::PySignificanceTarget};
     let values = super::entries(value, "recipe input")?;
-    if values
-        .iter()
-        .any(|item| item.is_instance_of::<PyFormulaBox>() || item.is_instance_of::<PyPath2D>())
-    {
+    if values.iter().any(|item| {
+        item.is_instance_of::<PyFormulaBox>()
+            || item.is_instance_of::<PyPath2D>()
+            || item.is_instance_of::<PyRaincloudGeometry>()
+    }) {
         return Ok(BindingObject::indexed(
             values
                 .into_iter()

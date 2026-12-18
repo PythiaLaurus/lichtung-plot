@@ -373,6 +373,9 @@ impl<'a> Resolver<'a> {
                         Some(super::BindingValueType::Path2D) => {
                             return Err(invalid("a Path2D binding requires an in-memory path"))
                         }
+                        Some(super::BindingValueType::RaincloudGeometry) => {
+                            return Err(invalid("a RaincloudGeometry binding requires an in-memory geometry"))
+                        }
                         Some(super::BindingValueType::FormulaBox) => {
                             return Err(invalid(
                                 "a FormulaBox binding requires an in-memory box; use asset and metrics for a file",
@@ -461,6 +464,20 @@ impl<'a> Resolver<'a> {
     pub(crate) fn path2d(&mut self, reference: &DataReference) -> Result<crate::elements::Path2D> {
         let (object, _) = self.fetch(&reference.binding, Some(super::BindingValueType::Path2D))?;
         object.select(&reference.selector)?.value.path_value()
+    }
+
+    pub(crate) fn raincloud_geometry(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<crate::plots::RaincloudGeometry> {
+        let (object, source) = self.fetch(
+            &reference.binding,
+            Some(super::BindingValueType::RaincloudGeometry),
+        )?;
+        let selection = object.select(&reference.selector)?;
+        let mut value = selection.value.raincloud_value(&mut self.projection)?;
+        value.origin = Some(selection.info(&source, &reference.binding, &reference.selector)?);
+        Ok(value)
     }
 
     pub(crate) fn formula_box(&mut self, reference: &DataReference) -> Result<crate::FormulaBox> {

@@ -42,6 +42,7 @@ fn raincloud() -> RaincloudGeometry {
             normalized_strip: NumericValues::new("strip", [0.5; 2]),
         }),
         result: None,
+        origin: None,
     }
 }
 

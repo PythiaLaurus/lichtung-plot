@@ -689,6 +689,26 @@ also produces an independent drawing. Its bins, density and points retain
 their own membership rather than being indexed by the parent row slots.
 Like other constructor draws it inherits the actual parent theme.
 
+A Raincloud supplied with the complete `RaincloudGeometry` returned by
+`stat_result()` captures one native input, also in an independent `draw.plot`:
+
+```toml
+[plot.input.geometry]
+result = { binding = "geometry" }
+```
+
+`result` is exclusive with all component and dimension fields. Its role is
+`plot.input.geometry.result` (Python value type `raincloud_geometry`), with
+no shared row dimension. Like a complete `FormulaBox`, it can select one
+named member by `key` or one ordered member by signed `index`. Reading and
+editing need no input. Check and build require a native `RaincloudGeometry`
+in memory, not a table or file. Use its summary, density and points together,
+including current result domains, original member slots, optional profiles
+and point IDs. Do not refit or serialize samples, geometry values or images.
+Re-extraction retains the whole binding and selector even when the replacement
+is a directly supplied geometry without result domains. Ordinary columnar
+geometry still captures its separate fields and dimensions.
+
 Python `data.PanelDraw.recipe(recipe, bind={"data": data.PanelRole.DATA})`
 snapshots a Full Plot. Resolve the effective binding chain against the
 supplied table, capturing only the selected vectors. Rebase positional

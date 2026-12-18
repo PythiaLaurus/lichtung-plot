@@ -103,6 +103,7 @@ impl RaincloudGeometry {
                 normalized_strip,
             }),
             result: None,
+            origin: None,
         }
     }
 
@@ -121,6 +122,7 @@ impl RaincloudGeometry {
         data.density_hue = Some(density);
         data.point_hue = Some(points);
         self.result = None;
+        self.origin = None;
         self
     }
 

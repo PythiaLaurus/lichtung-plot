@@ -449,19 +449,17 @@ pub(crate) fn raincloud(
     Ok(families::finish(config, roots, aliases))
 }
 
-pub(crate) fn owned_raincloud(
+pub(super) fn raincloud_roots(
     py: Python<'_>,
     geometry: &core::plots::RaincloudGeometry,
-) -> PyResult<Prepared<kind::Raincloud>> {
+) -> PyResult<InputRoots> {
     let mut roots = InputRoots::default();
-    let mut aliases = Vec::new();
     for column in geometry.label_columns() {
         if let Some(field) = column.field_key() {
             roots.field_keys.insert(
                 column.name().to_owned(),
                 std::sync::Arc::new((field.clone(), column.original_name().to_owned())),
             );
-            aliases.push((column.name().to_owned(), column.original_name().to_owned()));
         }
         if let core::data::KeyValues::Raw(keys) = column.key_values() {
             for (slot, (token, key)) in column.iter().zip(keys.iter()).enumerate() {
@@ -470,21 +468,27 @@ pub(crate) fn owned_raincloud(
                         let display = crate::values::data::key_display(py, &keys, slot, key)?;
                         roots.field_keys.insert(
                             token.to_owned(),
-                            std::sync::Arc::new((key.clone(), display.clone())),
+                            std::sync::Arc::new((key.clone(), display)),
                         );
-                        aliases.push((token.to_owned(), display));
                     }
                 }
             }
         }
     }
+    Ok(roots)
+}
+
+pub(crate) fn owned_raincloud(
+    py: Python<'_>,
+    geometry: &core::plots::RaincloudGeometry,
+) -> PyResult<Prepared<kind::Raincloud>> {
     Ok(families::finish(
         Config {
             native: Plot::raincloud(core::plots::RaincloudInput::geometry(geometry.clone())),
             origin: Origin::Core,
         },
-        roots,
-        aliases,
+        raincloud_roots(py, geometry)?,
+        Vec::new(),
     ))
 }
 

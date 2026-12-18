@@ -12,6 +12,21 @@ def _svg_texts(svg: bytes) -> set[str]:
     return {"".join(node.itertext()) for node in ElementTree.fromstring(svg).findall(".//{*}text")}
 
 
+def test_whole_raincloud_binding_survives_a_replacement_without_result_domains():
+    import lichtung_plot as lp
+
+    result = lp.raincloud(category=["a"] * 3, value=[1., 2., 4.]).stat_result()
+    recipe = lp.raincloud(geometry=result).get_recipe().rename_binding("geometry", "clouds")
+    recipe.set_selector("plot.input.geometry.result", index=-1)
+    direct = lp.raincloud(category=["x"], q1=[1.], median=[2.], q3=[3.],
+                          density_category=["x"] * 3, density_y=[1., 2., 3.],
+                          normalized_width=[0., 1., 0.], point_category=["x"],
+                          point_y=[2.], normalized_strip=[.5]).get_geometry()
+    rebuilt = recipe.build({"clouds": [direct]})
+    fresh = rebuilt.get_recipe().build({"clouds": [direct, result]})
+    assert tuple(fresh.get_geometry().point_y) == (1., 2., 4.)
+
+
 def test_adopted_recipe_io_error_retains_original_errno_and_actual_path(tmp_path):
     import errno
     from pathlib import Path

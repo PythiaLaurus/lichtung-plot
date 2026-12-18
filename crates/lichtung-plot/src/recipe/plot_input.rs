@@ -671,6 +671,32 @@ fn read_raincloud_geometry(
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
 ) -> Result<BuildInput> {
+    let Some(result) = item.get("result") else {
+        return read_raincloud_components(item, path, fallback, requirements);
+    };
+    grammar::record_fields(item, modes::RAINCLOUD_RESULT)
+        .map_err(|error| error.with_prefix(path))?;
+    let role = format!("{path}.result");
+    table(result, &["binding", "key", "index"]).map_err(|error| error.with_prefix(&role))?;
+    let requirement =
+        BindingRequirement::content_role(result, role, BindingValueType::RaincloudGeometry, None)?;
+    requirements.push(requirement.clone());
+    Ok(Box::new(move |resolver| {
+        let geometry = resolver
+            .raincloud_geometry(&requirement.reference)
+            .map_err(|error| requirement.context(error))?;
+        Ok(PlotInput::Raincloud {
+            input: RaincloudInput::geometry(geometry),
+        })
+    }))
+}
+
+fn read_raincloud_components(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildInput> {
     let fields = grammar::record_fields(item, modes::RAINCLOUD_GEOMETRY)?;
     let category_dimension: String = field(fields, "category_dimension", None)?;
     let value_dimension: String = field(fields, "value_dimension", None)?;
@@ -1035,8 +1061,19 @@ fn capture_raincloud(
     path: &str,
 ) -> Result<Value> {
     let prefix = format!("{path}.input.geometry");
-    let data = &geometry.data;
     let mut fields = InlineTable::new();
+    let result = match &geometry.origin {
+        Some(origin) => {
+            Some(context.content_reference(origin, "geometry", &format!("{prefix}.result"))?)
+        }
+        None if !geometry.domains().is_empty() => Some(context.independent("geometry")),
+        None => None,
+    };
+    if let Some(result) = result {
+        fields.insert("result", result);
+        return Ok(group_record("geometry", fields));
+    }
+    let data = &geometry.data;
     fields.insert(
         "category_dimension",
         Value::from(geometry.category_dimension()),
