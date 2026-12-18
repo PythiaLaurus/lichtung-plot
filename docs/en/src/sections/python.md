@@ -874,6 +874,48 @@ raw levels, not semantic-field lookup keys or display aliases. Results have thei
 own count; native producers retain binding, broadcasting and preflight validation
 stages. The caller supplies tests and adjustments: the renderer computes neither.
 
+`elements.SignificanceLayout` is an immutable local policy for supplied pairwise
+comparisons, constructed with keyword-only `placement` (`"inside"` default or
+`"outside"`), `order` (`"anchor"` default or `"span_ascending"`), `hide_ns=False`
+and optional finite nonnegative CSS-pixel `step_px`/`tick_height_px`
+(`None` inherits the panel theme). `copy_with(...)` derives another value and
+`get_placement()/get_order()/get_hide_ns()/get_step_px()/get_tick_height_px()`
+read the declared overrides without evaluating shelves. Pairwise families
+(Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin and
+Raincloud) accept `plot.significance_layout(layout)` and copy the value into
+their owning primary layer; `None` clears the local policy and restores the
+theme and original anchor order. Other families reject this edit in the exact
+class declarations and at the native capability boundary.
+`plot.get_significance_layout()` reads the declaration or `None`, while a
+`Layer` snapshot from `read_element(...)` exposes `get_significance_layout()`
+and its original `get_significance()`. `"outside"` reserves a measured outer
+band beyond the increasing value edge without expanding a fixed data window;
+`"inside"` keeps automatic data-limit expansion. `order="span_ascending"` packs
+by actual projected span before the fallback order, and `hide_ns=True` omits
+only supplied results displaying as `ns` without removing their declaration,
+batch, slot or facet identity. Caller-supplied result values, series targets and
+source bindings stay unchanged.
+
+`Output.layout_report()` exposes each `LayoutNode.significance` as a tuple of
+immutable `SignificanceComparison` records in original annotation order:
+`source_index` is the original slot including hidden entries, `placement` is
+`"inside"` or `"outside"`, `is_hidden` reports suppression, `level` is the
+zero-based shelf nearest the data, and `line`/`tips` give the two canonical
+top-down CSS-pixel endpoints or `None` when hidden. Full and Style recipes
+retain `significance_layout`; applying a Style recipe replaces the local
+presentation policy without replacing supplied results or source bindings.
+
+```python
+from lichtung_plot.elements import SignificanceLayout
+
+p.significance_pairwise(pairs, left="a", right="b", left_series="sa",
+                        right_series="sb", marks="p_adj").significance_layout(
+    SignificanceLayout(placement="outside", order="span_ascending",
+                       hide_ns=True, step_px=14, tick_height_px=4)
+)
+p.significance_layout(None)  # restore theme geometry and anchor order
+```
+
 ### Complete Python reference programs
 
 These examples use the four supported input routes with one native renderer,

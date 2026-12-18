@@ -41,3 +41,39 @@ alias 覆盖展示标签。它们都不改变科学身份，完整类别域仍�
 `Significance::between` 推断 `Pairwise` 放置类型；附着式注释使用另一种类型化放置。
 各图族的能力决定允许哪些放置方式。参见[图族选择](#families)和[文本注释](#text)。
 依赖数据的对齐、域及注释错误，会尽可能在字体工作开始前检查。
+
+pairwise 家族可配置局部括注呈现，而不改变已给定结果、原槽、系列目标或来源绑定：
+`SignificanceLayout::inside()`（默认）保留自动数据范围扩展，
+`SignificanceLayout::outside()` 则在值轴增长端外按实测保留外侧轨带，且绝不扩大
+固定数据窗。`order(SignificanceOrder::SpanAscending)` 先按实际投影跨度、再按原锚
+次序打包；`hide_ns(true)` 只隐藏显示为 `ns` 的结果，仍保留其声明与布局记录槽位。
+可选有限非负 `step_px`／`tick_height_px` 局部覆盖面板主题。用
+`plot.significance_layout(layout)?` 应用策略，`get_significance_layout()` 读取声明，
+`significance_layout(None)?` 清除并恢复主题几何与原锚次序；固定画幅不足时明确拒绝。
+ndarray 与 Polars 适配器转发同一 builder 和读回，其
+`significance_pairwise`／`significance_pairwise_from_data` 产出的
+`Significance<Pairwise>` 直接交 `.significance(...)`。
+
+```rust
+use lichtung_plot::elements::{SignificanceLayout, SignificanceOrder};
+
+let layout = SignificanceLayout::outside()
+    .order(SignificanceOrder::SpanAscending)
+    .hide_ns(true)
+    .step_px(14.0)?
+    .tick_height_px(4.0)?;
+let chart = Plot::bar(category, BarInput::estimates(estimate))
+    .series(series)
+    .significance(results)
+    .significance_layout(layout)?;
+assert_eq!(chart.get_significance_layout(), Some(layout));
+let restored = chart.clone().significance_layout(None)?;
+assert_eq!(restored.get_significance_layout(), None);
+```
+
+捕获的 `Layer` 快照暴露 `get_significance_layout()` 与 `get_significance()`。
+`Output::layout_report()` 中每个面板的 `LayoutNode::significance()` 按原标注顺序给出
+`SignificanceComparison` 记录，含 `source_index()`、`placement()`、`is_hidden()`、
+`level()`、`line()` 与 `tips()`；隐藏项保留原槽和放置类型，几何为 `None`。
+Full 与 Style 配方都携带 `significance_layout`；套用 Style 配方只改变呈现策略，
+不替换已给定结果。

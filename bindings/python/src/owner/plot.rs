@@ -3160,6 +3160,12 @@ owner_api! {
         }).transpose())
     }
 
+    fn get_significance_layout(&self) -> PyResult<Option<values::significance::PySignificanceLayout>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_significance_layout().map(|native| values::significance::PySignificanceLayout { native })))
+    }
+
     fn get_estimate_status(&self) -> PyResult<Option<values::data::PyEstimateStatusBinding>> {
         let native = native_snapshot(self.native.as_ref())?;
         Ok(all_families!(call_configs, native.as_ref(), config =>
@@ -3923,6 +3929,16 @@ owner_api! {
         drop(style);
         Self::update(slf, |native| {
             map_capability!(SignificanceStyle, native, plot => plot.significance_mark_style(style_native))
+        })
+    }
+
+    fn significance_layout(
+        slf: &Bound<'_, Self>,
+        layout: Option<PyRef<'_, values::significance::PySignificanceLayout>>,
+    ) -> PyResult<()> {
+        let layout = layout.map(|layout| layout.native);
+        Self::update(slf, |native| {
+            try_map_capability!(PairwiseSignificance, native, plot => plot.significance_layout(layout))
         })
     }
 

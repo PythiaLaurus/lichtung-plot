@@ -15,7 +15,7 @@ from lichtung_plot.coordinates import (
 )
 from lichtung_plot.data import BooleanValues, CategoryValues, DataRole, DataRoleInfo, DataValue, Duration, EstimateStatusBinding, IntegerValues, LocalTimestamp, NativeDataValue, NumericValues, PanelData, RawKey, RawKeyValues, TextValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
-from lichtung_plot.elements import DrawnElement, ElementInfo, ElementProperties, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon
+from lichtung_plot.elements import DrawnElement, ElementInfo, ElementProperties, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon, SignificanceLayout
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
 from lichtung_plot.guides import (
     GuideHit, Legend, LegendAnchor, LegendContent, LegendEdit, LegendEntry, LegendGroup,
@@ -31,7 +31,7 @@ from lichtung_plot.text import (
     PathFraction, PathTextMetrics, PathTextUnit, TextRun, TextRunKind, TextSyntax, TextTarget,
 )
 from lichtung_plot.layout import FacetBinding, FacetCell, FacetKey, FacetLayout, FacetMargin, PanelSelection, TextPanel
-from lichtung_plot.layout import AlignmentGroup, FreePanel, Insets, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, TrackSize
+from lichtung_plot.layout import AlignmentGroup, FreePanel, Insets, LayoutNode, LayoutRect, LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, PlotComponent, PositionComponent, Rect, RectRef, SignificanceComparison, TrackSize
 from lichtung_plot.theme import TextFrameTheme
 
 
@@ -402,6 +402,7 @@ def axis_panel_contract(
     assert_type(chart.component(placement, target="all"), Scatter)
     assert_type(chart.component(placement, facet=FacetCell.single("all")), Scatter)
     layer = Layer([Element.point()], x=[3.0], y=[4.0])
+    assert_type(layer.get_significance_layout(), SignificanceLayout | None)
     assert_type(chart.component(layer, box=(0.0, 0.0, 12.0, 8.0)), Scatter)
     assert_type(chart.component(Canvas.grid(1, 1), at=point), Scatter)
     assert_type(
@@ -838,6 +839,15 @@ def owner_contract(destination: str) -> None:
     assert_type(canvas.render(), Output)
     assert_type(canvas.layout_report(), LayoutReport)
     assert_type(plot.layout_report(), LayoutReport)
+    node: LayoutNode = plot.layout_report().nodes[0]
+    assert_type(node.significance, tuple[SignificanceComparison, ...])
+    comparison = node.significance[0]
+    assert_type(comparison.source_index, int)
+    assert_type(comparison.placement, Literal["inside", "outside"])
+    assert_type(comparison.is_hidden, bool)
+    assert_type(comparison.level, int | None)
+    assert_type(comparison.line, tuple[tuple[float, float], tuple[float, float]] | None)
+    assert_type(comparison.tips, tuple[tuple[float, float], tuple[float, float]] | None)
     assert_type(canvas.layout_report().rect(RectRef.panel("overview")), Rect)
     assert_type(RectRef.slot(0, 1, owner=None), RectRef)
     assert_type(RectRef.slot(0, 1, owner=PanelPath.root().panel("overview")), RectRef)

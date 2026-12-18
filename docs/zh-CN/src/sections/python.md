@@ -661,6 +661,40 @@ Marks 有三种形式：数值 `marks` 且省略 mapping；分类 `marks` 加显
 目标／分面值是原始层级，不是语义字段查询键或展示别名。结果具有独立记录数；
 原生 producer 保留绑定、广播及预检验证的阶段。检验和调整由调用者完成，渲染器不计算。
 
+`elements.SignificanceLayout` 是已给定 pairwise 比较的局部不可变策略，用关键字参数
+构造：`placement`（`"inside"` 默认或 `"outside"`）、`order`（`"anchor"` 默认或
+`"span_ascending"`）、`hide_ns=False`，以及可选有限非负 CSS 像素
+`step_px`／`tick_height_px`（`None` 继承面板主题）。`copy_with(...)` 派生新值，
+`get_placement()/get_order()/get_hide_ns()/get_step_px()/get_tick_height_px()`
+只读所声明的覆盖，不计算实际层位。pairwise 家族（Bar、HorizontalBar、StackedBar、
+StackedHorizontalBar、Boxplot、Violin 与 Raincloud）接受
+`plot.significance_layout(layout)`，将值复制到其拥有主层；`None` 清除局部策略，
+恢复主题与原锚次序。其他家族在精确类声明与原生能力边界都拒绝该编辑。
+`plot.get_significance_layout()` 读取该声明或 `None`，而 `read_element(...)`
+取得的 `Layer` 快照同时暴露 `get_significance_layout()` 与原始
+`get_significance()`。`"outside"` 在值轴增长端外按实测保留外侧轨带，不扩大
+固定数据窗；`"inside"` 保留自动数据范围扩展。`order="span_ascending"` 先按实际
+投影跨度、再按原回退次序打包；`hide_ns=True` 只隐藏显示为 `ns` 的已给定结果，
+不移除其声明、批、槽或分面身份。调用者提供的结果值、系列目标与来源绑定保持不变。
+
+`Output.layout_report()` 的每个 `LayoutNode.significance` 是按原标注顺序排列的
+不可变 `SignificanceComparison` 元组：`source_index` 为原槽（含隐藏项），
+`placement` 为 `"inside"` 或 `"outside"`，`is_hidden` 报告隐藏，
+`level` 为距数据最近的零基层号，`line`／`tips` 为按顶到底 CSS 像素的两个
+规范端点（隐藏时为 `None`）。Full 与 Style 配方都保留 `significance_layout`；
+套用 Style 配方会替换局部呈现策略，但不替换已给定结果或来源绑定。
+
+```python
+from lichtung_plot.elements import SignificanceLayout
+
+p.significance_pairwise(pairs, left="a", right="b", left_series="sa",
+                        right_series="sb", marks="p_adj").significance_layout(
+    SignificanceLayout(placement="outside", order="span_ascending",
+                       hide_ns=True, step_px=14, tick_height_px=4)
+)
+p.significance_layout(None)  # 恢复主题几何与原锚次序
+```
+
 ### 完整 Python 参考程序
 
 这些示例通过四条受支持的输入路线使用同一个原生绘图器，不是另一套绘图后端。

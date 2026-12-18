@@ -4,9 +4,13 @@ use super::data::{
     access::{layer_slot_object, panel_selector, PyPanelPath, PyPanelSlot},
     enum_member,
 };
-use lichtung_plot::layout::{
-    BoundaryRef, FreePanel, GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutRect,
-    LayoutReport, LayoutRole, PaintBatch, PaintBatchRef, PaintRole, Rect, RectRef,
+use lichtung_plot::{
+    elements::SignificancePlacement,
+    layout::{
+        BoundaryRef, FreePanel, GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutRect,
+        LayoutReport, LayoutRole, PaintBatch, PaintBatchRef, PaintRole, Rect, RectRef,
+        SignificanceComparison,
+    },
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
@@ -172,6 +176,11 @@ reference!(PyPaintBatchRef, "PaintBatchRef", PaintBatchRef);
 reference!(PyBoundaryRef, "BoundaryRef", BoundaryRef);
 record!(PyInkExtent, "InkExtent", InkExtent);
 record!(PyLayoutNode, "LayoutNode", LayoutNode);
+record!(
+    PySignificanceComparison,
+    "SignificanceComparison",
+    SignificanceComparison
+);
 record!(PyLayoutReport, "LayoutReport", LayoutReport);
 record!(PyGridCellReport, "GridCellReport", GridCellReport);
 record!(PyPaintBatch, "PaintBatch", PaintBatch);
@@ -380,6 +389,17 @@ impl PyLayoutNode {
             .map(|native| PyRectRef { native })
     }
     #[getter]
+    fn significance<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .significance()
+                .iter()
+                .copied()
+                .map(|native| PySignificanceComparison { native }),
+        )
+    }
+    #[getter]
     fn clips<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(
             py,
@@ -400,6 +420,37 @@ impl PyLayoutNode {
                 .cloned()
                 .map(|native| Self { native }),
         )
+    }
+}
+
+#[pymethods]
+impl PySignificanceComparison {
+    #[getter]
+    fn source_index(&self) -> usize {
+        self.native.source_index()
+    }
+    #[getter]
+    fn placement(&self) -> &'static str {
+        match self.native.placement() {
+            SignificancePlacement::Inside => "inside",
+            SignificancePlacement::Outside => "outside",
+        }
+    }
+    #[getter]
+    fn is_hidden(&self) -> bool {
+        self.native.is_hidden()
+    }
+    #[getter]
+    fn level(&self) -> Option<usize> {
+        self.native.level()
+    }
+    #[getter]
+    fn line(&self) -> Option<((f64, f64), (f64, f64))> {
+        self.native.line().map(|points| (points[0], points[1]))
+    }
+    #[getter]
+    fn tips(&self) -> Option<((f64, f64), (f64, f64))> {
+        self.native.tips().map(|points| (points[0], points[1]))
     }
 }
 
@@ -598,6 +649,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRectRef>()?;
     module.add_class::<PyInkExtent>()?;
     module.add_class::<PyLayoutNode>()?;
+    module.add_class::<PySignificanceComparison>()?;
     module.add_class::<PyLayoutReport>()?;
     module.add_class::<PyGridCellReport>()?;
     module.add_class::<PyPaintBatch>()?;

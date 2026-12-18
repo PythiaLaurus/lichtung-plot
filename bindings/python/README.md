@@ -1237,6 +1237,21 @@ select native scalar broadcasting;
 ordinary length-one variables stay vectors. Targets and facets use raw levels,
 not display aliases.
 
+Pairwise families accept `plot.significance_layout(layout)` with an immutable
+`elements.SignificanceLayout`, or `None` to clear it; `get_significance_layout()`
+reads the declaration. Construct it with keyword-only `placement="inside"|"outside"`,
+`order="anchor"|"span_ascending"`, `hide_ns=False`, and optional finite nonnegative
+`step_px`/`tick_height_px` CSS pixels (`None` inherits the panel theme);
+`copy_with(...)` derives another value and the same-named `get_*` methods read the
+declared overrides. `outside` keeps a fixed data window and reserves a measured outer
+band on the increasing value edge; `hide_ns=True` suppresses only supplied `ns`
+results while retaining their original declaration, batch, slot and facet identity.
+`Layer` snapshots expose `get_significance_layout()` and `get_significance()`;
+each `LayoutNode.significance` tuple reports immutable `SignificanceComparison`
+records in original annotation order with `source_index`, `placement`,
+`is_hidden`, `level`, `line` and `tips`. Full and Style recipes retain the local
+layout, and `apply_style` keeps supplied results and bindings.
+
 `examples/supplied_results.py` combines independent observations, supplied trends/
 intervals and illustrative display p-values. Exact capability-gated call forms
 are declared in `python/lichtung_plot/_owners.py` and

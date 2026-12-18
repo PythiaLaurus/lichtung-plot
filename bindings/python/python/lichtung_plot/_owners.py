@@ -41,6 +41,7 @@ from .elements import (
     Path2D,
     PickFrame,
     Polygon,
+    SignificanceLayout,
     SignificanceTarget,
 )
 from .formatting import NumericTarget, _FixedNumericTarget
@@ -778,6 +779,9 @@ class Plot(_Handle):
 
     def get_significance(self) -> tuple[_native.SignificanceAnnotation, ...] | None:
         return self._owner.get_significance()
+
+    def get_significance_layout(self) -> SignificanceLayout | None:
+        return self._owner.get_significance_layout()
 
     def source_rows(self: _P, values: _SourceRowsInput | Wide[_SourceRowsInput]) -> _P:
         _apply_wide(self._owner, "source_rows", values)
@@ -2639,6 +2643,10 @@ class _PairwiseSignificance(_Handle):
             marks, mapping, mark,
             facet, split, split_row, split_column, _UNSET,
         )
+        return self
+
+    def significance_layout(self: _H, layout: SignificanceLayout | None) -> _H:
+        self._owner.significance_layout(layout)
         return self
 
 

@@ -50,3 +50,46 @@ no inferential test:
 different typed placement. Family capabilities determine which placements exist.
 See [family selection](#families) and [text/annotations](#text). Data-dependent
 alignment, domain and annotation errors are checked before font work where possible.
+
+Pairwise families can configure local bracket presentation without changing the
+supplied results, their original slots, series targets or source bindings:
+`SignificanceLayout::inside()` (the default) keeps automatic data-limit expansion,
+while `SignificanceLayout::outside()` reserves a measured outer band beyond the
+increasing value edge and never expands a fixed data window.
+`order(SignificanceOrder::SpanAscending)` packs by actual projected span before
+the fallback anchor order; `hide_ns(true)` omits only results displaying as `ns`
+while retaining their declaration and layout-record slot. Optional finite
+nonnegative `step_px` and `tick_height_px` override the panel theme locally.
+Apply the policy with `plot.significance_layout(layout)?`, read the declaration
+with `get_significance_layout()`, and clear it with `significance_layout(None)?`
+to restore theme geometry and original anchor order. The exact-fit boundary
+rejects a policy that cannot fit the assigned panel. The ndarray and Polars
+adapters forward the same builder and readback; their
+`significance_pairwise`/`significance_pairwise_from_data` producers return
+`Significance<Pairwise>` values accepted by `.significance(...)`.
+
+```rust
+use lichtung_plot::elements::{SignificanceLayout, SignificanceOrder};
+
+let layout = SignificanceLayout::outside()
+    .order(SignificanceOrder::SpanAscending)
+    .hide_ns(true)
+    .step_px(14.0)?
+    .tick_height_px(4.0)?;
+let chart = Plot::bar(category, BarInput::estimates(estimate))
+    .series(series)
+    .significance(results)
+    .significance_layout(layout)?;
+assert_eq!(chart.get_significance_layout(), Some(layout));
+let restored = chart.clone().significance_layout(None)?;
+assert_eq!(restored.get_significance_layout(), None);
+```
+
+A captured `Layer` snapshot exposes `get_significance_layout()` and
+`get_significance()`. In `Output::layout_report()`, each panel
+`LayoutNode::significance()` is an ordered slice of `SignificanceComparison`
+records carrying `source_index()`, `placement()`, `is_hidden()`, `level()`,
+`line()` and `tips()`; hidden entries keep their original slot and placement
+with `None` geometry. Full and Style recipes carry `significance_layout`;
+applying a Style recipe changes presentation policy without replacing supplied
+results.

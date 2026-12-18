@@ -17,9 +17,9 @@ from typing_extensions import assert_type
 
 from lichtung_plot import Canvas, Color, Element, NumericFormat, Text, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter
 from lichtung_plot.coordinates import CalendarUnit, SecondaryAxis, TickGeneration, TimeTicks, UnitTransform
-from lichtung_plot.elements import DrawnElement, ElementRef
+from lichtung_plot.elements import DrawnElement, ElementRef, SignificanceLayout
 from lichtung_plot.formatting import TimeFormat, TimeGranularity
-from lichtung_plot.plots import Beeswarm, Heatmap, LinePath, Matrix
+from lichtung_plot.plots import Bar, Beeswarm, Heatmap, LinePath, Matrix
 from lichtung_plot.data import DateValues, Duration, Timestamp, TimeValues, Wide
 from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
@@ -149,6 +149,25 @@ def role_boundaries(
     plot.point_alpha(fixed=0.5, single=[0.5])  # type: ignore[call-overload]
     plot.point_alpha(frame)  # type: ignore[call-overload]
     result_plot = bar(frame, category="category", estimate="mean")
+    layout = SignificanceLayout(
+        placement="outside", order="span_ascending", hide_ns=True,
+        step_px=14, tick_height_px=4,
+    )
+    assert_type(layout.get_placement(), Literal["inside", "outside"])
+    assert_type(layout.get_order(), Literal["anchor", "span_ascending"])
+    assert_type(layout.get_hide_ns(), bool)
+    assert_type(layout.get_step_px(), float | None)
+    assert_type(layout.get_tick_height_px(), float | None)
+    assert_type(layout.copy_with(step_px=None, hide_ns=False), SignificanceLayout)
+    assert_type(result_plot.significance_layout(layout), Bar)
+    assert_type(result_plot.significance_layout(None), Bar)
+    assert_type(result_plot.get_significance_layout(), SignificanceLayout | None)
+    assert_type(plot.get_significance_layout(), SignificanceLayout | None)
+    plot.significance_layout(layout)  # type: ignore[attr-defined]
+    SignificanceLayout(placement="middle")  # type: ignore[arg-type]
+    SignificanceLayout(order="ascending")  # type: ignore[arg-type]
+    SignificanceLayout(step_px="14")  # type: ignore[arg-type]
+    layout.copy_with(placement="above")  # type: ignore[arg-type]
     result_plot.significance_attached(target="category", marks="p", split="facet")
     result_plot.significance_pairwise(
         frame, left_value="A", right="arm", marks="p", split_row="site", split_column="sex",

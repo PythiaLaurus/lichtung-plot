@@ -3,17 +3,19 @@
 use lichtung_plot::{
     data::{DataSourceInfo, KeyValues},
     elements::{
-        SignificanceAnnotation, SignificanceBinding, SignificanceFacetInput, SignificanceMark,
-        SignificanceMarkInput, SignificanceTarget, SignificanceTargetInput,
+        SignificanceAnnotation, SignificanceBinding, SignificanceFacetInput, SignificanceLayout,
+        SignificanceMark, SignificanceMarkInput, SignificanceOrder, SignificancePlacement,
+        SignificanceTarget, SignificanceTargetInput,
     },
     layout::FacetBinding,
 };
-use pyo3::{prelude::*, types::PyTuple};
+use pyo3::{exceptions::PyValueError, prelude::*, types::PyTuple};
 
 use super::data::{
     access::PyFacetCell, capture_key, key_object, key_values_object, source::PyDataSourceInfo,
     PyCategoryValues, PyNumericValues,
 };
+use super::{is_omitted, omitted};
 
 macro_rules! value {
     ($class:ident, $name:literal, $module:literal, $native:ty) => {
@@ -67,6 +69,161 @@ value!(
     "lichtung_plot.layout",
     FacetBinding
 );
+
+#[pyclass(
+    name = "SignificanceLayout",
+    module = "lichtung_plot.elements",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PySignificanceLayout {
+    pub(crate) native: SignificanceLayout,
+}
+
+fn parse_placement(value: &str) -> PyResult<SignificancePlacement> {
+    match value {
+        "inside" => Ok(SignificancePlacement::Inside),
+        "outside" => Ok(SignificancePlacement::Outside),
+        other => Err(PyValueError::new_err(format!(
+            "placement must be 'inside' or 'outside'; got {other:?}"
+        ))),
+    }
+}
+
+fn placement_name(value: SignificancePlacement) -> &'static str {
+    match value {
+        SignificancePlacement::Inside => "inside",
+        SignificancePlacement::Outside => "outside",
+    }
+}
+
+fn parse_order(value: &str) -> PyResult<SignificanceOrder> {
+    match value {
+        "anchor" => Ok(SignificanceOrder::Anchor),
+        "span_ascending" => Ok(SignificanceOrder::SpanAscending),
+        other => Err(PyValueError::new_err(format!(
+            "order must be 'anchor' or 'span_ascending'; got {other:?}"
+        ))),
+    }
+}
+
+fn order_name(value: SignificanceOrder) -> &'static str {
+    match value {
+        SignificanceOrder::Anchor => "anchor",
+        SignificanceOrder::SpanAscending => "span_ascending",
+    }
+}
+
+fn layout_value(
+    placement: &str,
+    order: &str,
+    hide_ns: bool,
+    step_px: Option<f64>,
+    tick_height_px: Option<f64>,
+) -> PyResult<SignificanceLayout> {
+    let placement = parse_placement(placement)?;
+    let order = parse_order(order)?;
+    let layout = match placement {
+        SignificancePlacement::Inside => SignificanceLayout::inside(),
+        SignificancePlacement::Outside => SignificanceLayout::outside(),
+    }
+    .order(order)
+    .hide_ns(hide_ns)
+    .step_px(step_px)
+    .map_err(crate::native_error)?
+    .tick_height_px(tick_height_px)
+    .map_err(crate::native_error)?;
+    Ok(layout)
+}
+
+#[pymethods]
+impl PySignificanceLayout {
+    #[new]
+    #[pyo3(signature = (*, placement = "inside", order = "anchor", hide_ns = false, step_px = None, tick_height_px = None))]
+    fn new(
+        placement: &str,
+        order: &str,
+        hide_ns: bool,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] step_px: Option<f64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] tick_height_px: Option<f64>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: layout_value(placement, order, hide_ns, step_px, tick_height_px)?,
+        })
+    }
+
+    fn get_placement(&self) -> &'static str {
+        placement_name(self.native.get_placement())
+    }
+
+    fn get_order(&self) -> &'static str {
+        order_name(self.native.get_order())
+    }
+
+    fn get_hide_ns(&self) -> bool {
+        self.native.get_hide_ns()
+    }
+
+    fn get_step_px(&self) -> Option<f64> {
+        self.native.get_step_px()
+    }
+
+    fn get_tick_height_px(&self) -> Option<f64> {
+        self.native.get_tick_height_px()
+    }
+
+    #[pyo3(signature = (*, placement = omitted(), order = omitted(), hide_ns = omitted(), step_px = omitted(), tick_height_px = omitted()),
+        text_signature = "($self, *, placement=..., order=..., hide_ns=..., step_px=..., tick_height_px=...)")]
+    fn copy_with(
+        &self,
+        py: Python<'_>,
+        placement: Py<PyAny>,
+        order: Py<PyAny>,
+        hide_ns: Py<PyAny>,
+        step_px: Py<PyAny>,
+        tick_height_px: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let placement = &placement.into_bound(py);
+        let order = &order.into_bound(py);
+        let hide_ns = &hide_ns.into_bound(py);
+        let step_px = &step_px.into_bound(py);
+        let tick_height_px = &tick_height_px.into_bound(py);
+        let placement = if is_omitted(placement) {
+            placement_name(self.native.get_placement()).to_owned()
+        } else {
+            let value = placement.extract::<String>()?;
+            parse_placement(&value)?;
+            value
+        };
+        let order = if is_omitted(order) {
+            order_name(self.native.get_order()).to_owned()
+        } else {
+            let value = order.extract::<String>()?;
+            parse_order(&value)?;
+            value
+        };
+        let hide_ns = if is_omitted(hide_ns) {
+            self.native.get_hide_ns()
+        } else {
+            hide_ns.extract::<bool>()?
+        };
+        let step_px = if is_omitted(step_px) {
+            self.native.get_step_px()
+        } else {
+            crate::input::numeric_argument::<Option<f64>>(step_px)?
+        };
+        let tick_height_px = if is_omitted(tick_height_px) {
+            self.native.get_tick_height_px()
+        } else {
+            crate::input::numeric_argument::<Option<f64>>(tick_height_px)?
+        };
+        Ok(Self {
+            native: layout_value(&placement, &order, hide_ns, step_px, tick_height_px)?,
+        })
+    }
+}
 
 fn mark_object(py: Python<'_>, mark: SignificanceMark) -> PyResult<Py<PyAny>> {
     Ok(match mark {
@@ -386,5 +543,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PySignificanceTargetInput>()?;
     module.add_class::<PySignificanceMarkInput>()?;
     module.add_class::<PySignificanceFacetInput>()?;
+    module.add_class::<PySignificanceLayout>()?;
     module.add_class::<PyFacetBinding>()
 }

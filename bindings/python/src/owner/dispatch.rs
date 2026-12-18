@@ -221,6 +221,10 @@ macro_rules! try_map_capability {
     (Facet, $native:expr, $plot:ident => $body:expr) => {
         facet_kinds!(try_map_kinds, $native, $plot => $body)
     };
+    (PairwiseSignificance, $native:expr, $plot:ident => $body:expr) => {
+        try_map_kinds!($native, [Bar, HorizontalBar, StackedBar, StackedHorizontalBar,
+            Boxplot, Violin, Raincloud], $plot => $body)
+    };
     (Guides, $native:expr, $plot:ident => $body:expr) => {
         try_map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
             Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell, Bar,

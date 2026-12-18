@@ -1367,6 +1367,17 @@ impl PyLayer {
             .transpose()
     }
 
+    fn get_significance_layout(
+        &self,
+    ) -> PyResult<Option<crate::values::significance::PySignificanceLayout>> {
+        Ok(self
+            .native
+            .as_ref()
+            .ok_or_else(Self::cleared)?
+            .get_significance_layout()
+            .map(|native| crate::values::significance::PySignificanceLayout { native }))
+    }
+
     #[pyo3(signature=(*, role=None))]
     fn data_roles<'py>(
         &self,
