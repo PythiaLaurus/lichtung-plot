@@ -181,9 +181,9 @@ pub(super) fn read_axis_order(
     Ok(order)
 }
 
-fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
+fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     use Capability as Cap;
-    let mut permissions = [
+    [
         (Cap::SourceRows, &["source_rows"][..]),
         (Cap::Hue, &["hue"]),
         (Cap::Group, &["group"]),
@@ -242,7 +242,11 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     ]
     .into_iter()
     .map(|(capability, names)| (capability.admits(kind), names))
-    .collect::<Vec<_>>();
+    .collect()
+}
+
+fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
+    let mut permissions = capability_permissions(kind);
     permissions.extend([
         (
             matches!(kind, PlotKind::Bar | PlotKind::HorizontalBar),
@@ -268,6 +272,10 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         ),
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),
+        (
+            !matches!(kind, PlotKind::Matrix | PlotKind::Marginal),
+            &["connectors"],
+        ),
         (kind == PlotKind::Marginal, &["marginal"]),
         (kind == PlotKind::Matrix, &[matrix_numbers::FIELD, "matrix"]),
         (kind == PlotKind::Drawing, &["drawing_axes"]),

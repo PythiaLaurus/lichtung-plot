@@ -756,7 +756,7 @@ impl PlotDescription {
                 "Plot Element components cannot be exported in a portable style recipe".into(),
             ));
         }
-        if !self.payload.floating_components.is_empty() {
+        if self.has_ordinary_floats() {
             return Err(crate::Error::Data(
                 "Plot floating placement components cannot be exported in a portable style recipe"
                     .into(),

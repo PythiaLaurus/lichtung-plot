@@ -302,3 +302,77 @@ fn facet_shrink_survives_full_rebinding_without_a_facet_spec() -> lichtung_plot:
     assert!(error.to_string().contains("outside resolved range"));
     Ok(())
 }
+
+#[test]
+fn plot_connectors_rebind_typed_facet_keys_before_installation() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        data::{KeyValues, RawKey, RawKeyValues},
+        elements::{ElementEdit, ElementQuery, ElementRole},
+        layout::{FacetCell, FacetSpec, PanelPath, PlacePoint},
+        recipe::PlotRecipeScope,
+        CategoryValues, Element,
+    };
+    let sites = |a: RawKey, b: RawKey| {
+        CategoryValues::new("site", ["left", "left", "right", "right"])?.with_key_values(
+            KeyValues::Raw(RawKeyValues::new("site", [a.clone(), a, b.clone(), b])?),
+        )
+    };
+    let x = NumericValues::new("x", [0., 1., 0., 1.]);
+    let y = NumericValues::new("y", [1., 0., 0., 1.]);
+    let pin = |key: RawKey| {
+        PlacePoint::project((0.5, 0.5))?.panel(PanelPath::root().facet(FacetCell::single(key)))
+    };
+    let link = Element::connector(pin(7.into())?, pin("7".into())?)?.name("pair")?;
+    let plot = Plot::scatter(x.clone(), y.clone())
+        .facet(FacetSpec::column(sites(7.into(), "7".into())?))
+        .add_connector(link.clone())?;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("plot.toml");
+    plot.recipe(&file)?;
+    let recipe = Recipe::read(file)?;
+    let rebuild = |second| {
+        recipe.build_with(
+            &Bindings::new()
+                .bind("x", &x)?
+                .bind("y", &y)?
+                .bind("facet_column", sites("7".into(), second)?)?,
+        )
+    };
+    // Swap only the original keys. The visible labels and ordinals are unchanged.
+    let RecipeFigure::Scatter(restored) = rebuild(7.into())? else {
+        panic!("scatter")
+    };
+    let query = || {
+        ElementQuery::root()
+            .role(ElementRole::Connector)
+            .name("pair")
+    };
+    let root = restored.element_ref(query())?;
+    assert!(root.layer_slot().is_none());
+    let restored = restored.edit_elements([root.clone()], ElementEdit::line_width(6.)?)?;
+    for style in [
+        plot.get_recipe_with_scope(PlotRecipeScope::Style)?,
+        recipe.style()?,
+    ] {
+        assert!(style.bindings().is_empty());
+        let styled = restored.clone().apply_style(&style)?;
+        assert_eq!(styled.element_properties(&root)?.line_width()?, Some(6.));
+        assert_eq!(
+            styled
+                .read_element(&root)?
+                .get_element()
+                .unwrap()
+                .get_connector(),
+            link.get_connector()
+        );
+    }
+    let error = rebuild(8.into())
+        .err()
+        .expect("integer 7 is absent")
+        .to_string();
+    assert!(
+        error.contains("plot.connectors[0]") && error.contains("start"),
+        "{error}"
+    );
+    Ok(())
+}

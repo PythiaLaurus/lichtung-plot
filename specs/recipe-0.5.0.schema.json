@@ -33819,6 +33819,7 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "connectors",
                         "matrix",
                         "panel_themes",
                         "color_label",
@@ -34825,6 +34826,7 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
+                        "connectors",
                         "marginal",
                         "panel_themes",
                         "color_label",
@@ -38631,6 +38633,12 @@
         },
         "color_label_format": {
           "$ref": "#/$defs/NumericFormat"
+        },
+        "connectors": {
+          "items": {
+            "$ref": "#/$defs/Connector"
+          },
+          "type": "array"
         },
         "continuous_color_scale": {
           "$ref": "#/$defs/Option_ContinuousColorScale"

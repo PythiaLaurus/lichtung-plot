@@ -25,6 +25,7 @@ use crate::{
 
 use crate::recipe::schema::{self as grammar, Schema};
 
+use self::overrides::connector;
 use super::{AxisOrder, Plot, PlotDescription};
 
 mod admission;
@@ -304,6 +305,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
         )
     }),
     grammar::custom("input", true, |_| grammar::primitive("object")),
+    connector::LIST,
     grammar::optional::<AxisOrder>("axis_order"),
     grammar::custom("row_slots", false, |_| {
         serde_json::json!({
@@ -442,6 +444,7 @@ pub(crate) struct Blueprint {
     input: BuildInput,
     panel_rows: Option<std::sync::Arc<crate::data::PanelRows>>,
     configure: ConfigurePlot,
+    connectors: Vec<connector::Connector>,
     strips: Vec<marginal::Strip>,
     matrix: Option<Box<matrix::Plan>>,
 }
@@ -692,6 +695,7 @@ impl Blueprint {
         let strips = marginal::read(fields.get("marginal"), path, &domain, fallback, inputs)?;
         let matrix =
             matrix::read(fields.get("matrix"), path, &domain, fallback, inputs)?.map(Box::new);
+        let connectors = connector::read_list(fields.get("connectors"), path, inputs)?;
         let axis_path = (axis_order == AxisOrder::Transposed).then(|| format!("{path}.axis_order"));
         let configure = Box::new(
             move |description: &mut PlotDescription, resolver: &mut Resolver<'_>| {
@@ -817,6 +821,7 @@ impl Blueprint {
             input,
             panel_rows,
             configure,
+            connectors,
             strips,
             matrix,
         })
@@ -869,6 +874,13 @@ impl Blueprint {
         marginal::install(self.strips, &mut description, resolver)?;
         if let Some(matrix) = self.matrix {
             matrix.install(&mut description, resolver)?;
+        }
+        // Endpoint paths are relative to this Plot and require its rebound facets.
+        for link in self.connectors {
+            let plot = Plot::<crate::kind::Any>::from_recipe_description(description);
+            description = link
+                .install(resolver, |link| plot.add_connector(link))?
+                .into_description();
         }
         description.validate_mounted_configuration(self.kind, cell)?;
         Ok(description)
@@ -1519,13 +1531,19 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
 }
 
 impl PlotDescription {
+    fn has_ordinary_floats(&self) -> bool {
+        self.floating_components_spec()
+            .iter()
+            .any(|item| item.placement.get_connector().is_none())
+    }
+
     pub(crate) fn validate_recipe_components(&self, path: &str) -> Result<()> {
         let payload = &self.payload;
         let kind = if payload.grid_lines.is_some() {
             "GridLines"
         } else if !payload.element_components.is_empty() {
             "Element"
-        } else if !payload.floating_components.is_empty() {
+        } else if self.has_ordinary_floats() {
             "floating placement"
         } else if !payload.fixed_components.is_empty() {
             "fixed"
@@ -1590,6 +1608,13 @@ impl PlotDescription {
         self.validate_recipe_components(path)?;
         let mut fields = InlineTable::new();
         fields.insert("kind", Value::from(self.kind.name()));
+        connector::capture_list(
+            &mut fields,
+            path,
+            self.floating_components_spec()
+                .iter()
+                .map(|item| &item.placement),
+        )?;
         authored(
             &mut fields,
             "axis_order",

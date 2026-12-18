@@ -2211,6 +2211,18 @@ Row-ID changes replay partial deletions by ordinal within the draw. If its
 layer count changes, reject the ambiguous edit.
 An unrepresentable function draw fails at its declaration path.
 
+### Plot layout connections
+
+Full `plot.connectors` uses the same ordered declarations as
+`canvas.connectors` below. Rebuild them once on the declaring Plot after
+rebinding its scientific inputs. A facet step selects an occupied cell by
+original key, independent of its display position. The links are editable
+Component roots, not scientific layers, and do not change the layer slots.
+A missing target fails at its connector and endpoint. Direct Style capture
+and projection from Full omit the connections and preserve the receiver's.
+The usual restrictions on Plot hosts, insets and ordinary floating
+placements still apply.
+
 ### Canvas Recipes
 
 Complete Canvas declarations retain actual named anchors, footprints, independent

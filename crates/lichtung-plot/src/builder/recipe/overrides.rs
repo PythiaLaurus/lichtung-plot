@@ -1988,7 +1988,7 @@ fn capture_element(
     match &el.kind {
         ElementKind::Connector { .. } => {
             return Err(invalid(format!(
-                "{path}: layout connectors are not supported in recipes"
+                "{path}: a layout connector belongs in the owning plot.connectors or canvas.connectors, not a scientific layer"
             )))
         }
         ElementKind::Guide { guide } => {
