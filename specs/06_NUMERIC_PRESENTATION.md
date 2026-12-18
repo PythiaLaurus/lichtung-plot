@@ -69,7 +69,9 @@ bits precede any aliases. Floating-point inputs are Binary64. Exact integers use
 `NumericOperand::Integer(&ExactInteger)`; Python exposes `kind="integer"` and
 the full `int` in `integer`, leaving `binary64` unset. The `integer` property is
 `None` for every other kind. Exact decimals use `NumericOperand::Decimal {
-coefficient: &ExactInteger, scale: i32 }`. Forest positions and
+coefficient: &ExactInteger, scale: i32 }`. Python exposes `kind="decimal"` and
+the exact `decimal.Decimal` in `decimal`, including the original exponent and
+trailing zeros. Other kinds return `None` for `decimal`. Forest positions and
 logarithmic domain endpoints are mathematical PowerOfTen exponents. Geometric
 members retain the original anchor/ratio and canonical arbitrary-size signed index
 in NumericOperand::Multiplicative, borrowing its decimal index text. Raw bounds are

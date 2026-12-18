@@ -73,6 +73,10 @@ pub(super) struct OwnedDomain {
 pub(super) enum OwnedOperand {
     Binary64(f64),
     Integer(core::data::ExactInteger),
+    Decimal {
+        coefficient: core::data::ExactInteger,
+        scale: i32,
+    },
     PowerOfTen(f64),
     Multiplicative {
         anchor: f64,
@@ -175,6 +179,10 @@ fn operand(value: core::formatting::NumericOperand<'_>) -> core::Result<OwnedOpe
     Ok(match value {
         core::formatting::NumericOperand::Binary64(value) => OwnedOperand::Binary64(value),
         core::formatting::NumericOperand::Integer(value) => OwnedOperand::Integer(value.clone()),
+        core::formatting::NumericOperand::Decimal { coefficient, scale } => OwnedOperand::Decimal {
+            coefficient: coefficient.clone(),
+            scale,
+        },
         core::formatting::NumericOperand::PowerOfTen { exponent } => {
             OwnedOperand::PowerOfTen(exponent)
         }
@@ -742,6 +750,7 @@ impl PyNumericOperand {
         Ok(match self.snapshot(py)? {
             OwnedOperand::Binary64(_) => "binary64",
             OwnedOperand::Integer(_) => "integer",
+            OwnedOperand::Decimal { .. } => "decimal",
             OwnedOperand::PowerOfTen(_) => "power_of_ten",
             OwnedOperand::Multiplicative { .. } => "multiplicative",
         })
@@ -763,6 +772,24 @@ impl PyNumericOperand {
             }
             _ => Ok(None),
         }
+    }
+
+    #[getter]
+    fn decimal(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let OwnedOperand::Decimal { coefficient, scale } = self.snapshot(py)? else {
+            return Ok(None);
+        };
+        // Both constructors are exact even under a narrow decimal context.
+        // Avoid str(int) digit limits and context-rounded arithmetic (scaleb).
+        let decimal = py.import("decimal")?.getattr("Decimal")?;
+        let integer = crate::values::data::integer_object(py, &coefficient)?;
+        let parts = decimal.call1((integer,))?.call_method0("as_tuple")?;
+        let tuple = (
+            parts.getattr("sign")?,
+            parts.getattr("digits")?,
+            -i64::from(scale),
+        );
+        Ok(Some(decimal.call1((tuple,))?.unbind()))
     }
 
     #[getter]
@@ -1228,10 +1255,37 @@ fn integer_operand_exposes_a_python_int_beyond_i128() {
             PyNumericOperand::from_native(core::formatting::NumericOperand::Integer(&integer))?;
         let view = Bound::new(py, operand)?;
         assert!(view.getattr("kind")?.eq("integer")?);
+        assert!(view.getattr("decimal")?.is_none());
         assert!(view.getattr("binary64")?.is_none());
         assert!(view
             .getattr("integer")?
             .eq(py.eval(c"1 - 2**136", None, None)?)?);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn decimal_operand_retains_the_coefficient_and_original_exponent() {
+    Python::initialize();
+    Python::attach(|py| -> PyResult<()> {
+        let coefficient =
+            core::data::ExactInteger::from(-12_345_678_901_234_567_890_123_456_789_000_i128);
+        let operand = PyNumericOperand::from_native(core::formatting::NumericOperand::Decimal {
+            coefficient: &coefficient,
+            scale: i32::MIN,
+        })?;
+        let view = Bound::new(py, operand)?;
+        assert!(view.getattr("kind")?.eq("decimal")?);
+        assert!(view.getattr("integer")?.is_none());
+        assert!(view.getattr("binary64")?.is_none());
+        let value = view.getattr("decimal")?;
+        let decimal = py.import("decimal")?.getattr("Decimal")?;
+        assert!(value.is_instance(&decimal)?);
+        let expected = decimal.call1(("-12345678901234567890123456789000E+2147483648",))?;
+        assert!(value
+            .call_method0("as_tuple")?
+            .eq(expected.call_method0("as_tuple")?)?);
         Ok(())
     })
     .unwrap();
