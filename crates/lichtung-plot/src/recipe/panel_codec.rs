@@ -38,18 +38,23 @@ choice!(PanelRole {X=>"x", Y=>"y", Value=>"value", Data=>"data"});
 pub(crate) enum PanelDomain<'a> {
     Rows(&'a str),
     Wide,
+    Grid,
 }
 
 impl<'a> PanelDomain<'a> {
     pub(crate) fn read(item: &Item) -> Result<Self> {
-        let Some(fields) = item.get("fields") else {
-            return Ok(Self::Rows("faceted.rows"));
+        let mut domain = if item.get("grid").is_some() {
+            Self::Grid
+        } else {
+            Self::Rows("faceted.rows")
         };
-        let mut domain = Self::Rows("faceted.rows");
+        let Some(fields) = item.get("fields") else {
+            return Ok(domain);
+        };
         for field in array_items(fields)? {
             crate::operation::check()?;
             if field.get("column_identity").is_some() {
-                if domain == Self::Wide {
+                if !matches!(domain, Self::Rows(_)) {
                     return Err(invalid("faceted.map.inputs: multiple primary collections"));
                 }
                 domain = Self::Wide;
@@ -61,26 +66,34 @@ impl<'a> PanelDomain<'a> {
     pub(crate) fn observations(self) -> &'a str {
         match self {
             Self::Rows(domain) => domain,
-            Self::Wide => "faceted.cells",
+            Self::Grid | Self::Wide => "faceted.cells",
         }
     }
 
     fn collection_rows(self) -> &'a str {
         match self {
             Self::Rows(domain) => domain,
-            Self::Wide => "faceted.rows",
+            Self::Grid | Self::Wide => "faceted.rows",
         }
     }
 
     pub(crate) fn scope<'g, 'r>(self, group: Group<'g, 'r>) -> Group<'g, 'r> {
         match self {
             Self::Rows(_) => group,
-            Self::Wide => group.rectangular("faceted").with_generated_columns(true),
+            Self::Wide | Self::Grid => group
+                .rectangular("faceted")
+                .with_generated_columns(self == Self::Wide),
         }
     }
 }
 
 const INPUTS: &[grammar::Field] = &[
+    grammar::custom("grid", false, |ctx| {
+        grammar::with(
+            grammar::group(ctx, super::plot_input::modes::GRID),
+            json!({"properties":{"fill":grammar::forbidden(&["numeric_only"])}}),
+        )
+    }),
     grammar::custom("fields", false, |ctx| fields_schema(ctx, false)),
     grammar::role("source_rows", false),
 ];
@@ -147,13 +160,22 @@ const INNER: &[grammar::Field] = &[
 ];
 
 pub(crate) struct InputsBlueprint {
+    grid: Option<BindingRequirement>,
     fields: Vec<Scalar>,
     rows: Option<BindingRequirement>,
 }
 
 impl InputsBlueprint {
     pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
-        ctx.named("PanelInputs", |ctx| grammar::group(ctx, INPUTS))
+        ctx.named("PanelInputs", |ctx| {
+            grammar::with(
+                grammar::group(ctx, INPUTS),
+                json!({"dependentSchemas":{"grid":{"properties":{"fields":{"items":{
+                    "properties":{"role":{"not":{"enum":GRID_ROLES.map(DataRole::as_str)}}},
+                    "not":{"required":["column_identity"]}
+                }}}}}}),
+            )
+        })
     }
 
     pub(crate) fn read(
@@ -172,6 +194,17 @@ impl InputsBlueprint {
             &mut inputs.bindings,
         )?;
         let mut group = domain.scope(group);
+        let grid = if domain == PanelDomain::Grid {
+            let fill = group
+                .nested("grid", &["fill"])?
+                .required("fill", BindingValueType::NumericVariables)?;
+            if matches!(fill.selector(), BindingSelector::NumericOnly) {
+                return Err(invalid("grid requires an explicit collection or rectangle"));
+            }
+            Some(fill)
+        } else {
+            None
+        };
         let rows = group.optional("source_rows", BindingValueType::RecordId)?;
         let fallback = group.binding().map(str::to_owned);
         let fields = read_fields(
@@ -182,11 +215,14 @@ impl InputsBlueprint {
             domain,
             false,
         )?;
-        Ok(Self { fields, rows })
+        Ok(Self { grid, fields, rows })
     }
 
     // Establish the rectangle before resolving either side of the split.
     pub(crate) fn primary(&self, resolver: &mut Resolver<'_>) -> Result<Option<NumericValues>> {
+        if let Some(binding) = &self.grid {
+            return binding.primary_rectangle(resolver, "Value", None).map(Some);
+        }
         for field in &self.fields {
             if let Supply::Wide(binding, identity) = &field.values {
                 return binding
@@ -204,6 +240,15 @@ impl InputsBlueprint {
         mut primary: Option<NumericValues>,
     ) -> Result<PanelInputs> {
         let mut inputs = PanelInputs::observations(len);
+        if self.grid.is_some() {
+            let fill = primary.take().expect("resolved grid");
+            let (x, y) = resolver.grid_axes(&fill)?;
+            inputs = inputs
+                .category(DataRole::X, x)?
+                .category(DataRole::Y, y)?
+                .numeric(DataRole::Fill, fill)?;
+            inputs.primary_role = Some(DataRole::Fill);
+        }
         if let Some(rows) = self.rows {
             inputs = inputs
                 .source_rows(rows.source_rows(resolver)?)
@@ -214,7 +259,7 @@ impl InputsBlueprint {
                 let DataSelector::Role(role) = field.selector else {
                     unreachable!("checked primary role")
                 };
-                inputs.wide_role = Some(role);
+                inputs.primary_role = Some(role);
                 let values = primary.take().expect("resolved primary collection");
                 let name = values.name().to_owned();
                 PanelColumn::Numeric(values.with_field_key(field.key, name))
@@ -236,7 +281,24 @@ impl InputsBlueprint {
                 ctx.rows(rows, "source_rows", &format!("{path}.source_rows"))?,
             );
         }
-        capture_fields(&mut table, inputs.fields(), path, ctx, inputs.wide_role)?;
+        let grid = inputs.primary_role == Some(DataRole::Fill);
+        if grid {
+            // One declaration supplies the rectangle and both positional
+            // axes. Only additional fields need their own binding.
+            let fill = inputs
+                .primary_values()
+                .ok_or_else(|| invalid("missing grid fill"))?;
+            let mut fields = InlineTable::new();
+            fields.insert(
+                "fill",
+                ctx.primary_rectangle(fill, "fill", &format!("{path}.grid.fill"))?,
+            );
+            table.insert("grid", fields.into());
+        }
+        let columns = inputs.fields().filter(|(selector, _)| {
+            !grid || !matches!(selector, DataSelector::Role(role) if GRID_ROLES.contains(role))
+        });
+        capture_fields(&mut table, columns, path, ctx, inputs.primary_role)?;
         Ok(table.into())
     }
 }
@@ -751,6 +813,7 @@ choice!(Kind {
     EstimateStatus=>"estimate_status"
 });
 
+const GRID_ROLES: [DataRole; 3] = [DataRole::X, DataRole::Y, DataRole::Fill];
 const WIDE_ROLES: [DataRole; 2] = [DataRole::Y, DataRole::Value];
 
 const FIELD: &[grammar::Field] = &[
@@ -933,6 +996,9 @@ fn read_fields(
             let role = DataRole::from_name(name)
                 .filter(|role| original_role_accepts(*role, kind))
                 .ok_or_else(|| invalid(format!("{path}: invalid role {name:?} for field type")))?;
+            if domain == PanelDomain::Grid && GRID_ROLES.contains(&role) {
+                return Err(invalid(format!("{path}: grid already supplies {name}")));
+            }
             DataSelector::Role(role)
         } else {
             DataSelector::Named(name.to_owned())

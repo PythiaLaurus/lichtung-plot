@@ -591,11 +591,13 @@ the parent factory or its source table alive.
 
 ### Panel Draw Attached Fields
 
-For an existing wide row split, Python `plot.map_facets(draw)` and later
-draws on the resulting `Faceted` repeat ordinary selected or direct fields
+For an existing wide or rectangular Heatmap row split, Python
+`plot.map_facets(draw)` and later draws on the resulting `Faceted`
+repeat ordinary selected or direct fields
 by source row in the original expansion order. `Wide.cells(vector)` supplies
 one value per expanded slot, as do already captured native vectors.
-`Wide.columns()` provides the original column identities as categories.
+`Wide.columns()` provides the original column identities only on a wide
+split. Heatmap grid axes have positional keys, not column identities.
 To change the unique observation IDs, supply `source_rows(Wide.cells(ids))`
 using a flat cell vector or the exact selected rectangle; equal products
 with different dimensions are not interchangeable.
@@ -648,6 +650,11 @@ selection: never assemble a new collection from earlier scalar captures
 or individual members of another collection. An alias is never an
 implicit positional role. No grouping field is added to the projection
 merely because it selects a panel.
+
+Without an explicit `grid`, a Heatmap constructor inherits missing `x`, `y`
+and `fill` roles as cell records. A subset of a grid keeps its original
+position keys, including at missing fills. Unobserved intersections of
+the two axes have no observation slot or ID.
 
 For a direct native constructor, `draw_options` binds its actual keyword
 arguments. A second primary `data` is invalid. Constructor positions that
@@ -844,8 +851,9 @@ parent `source_rows` rebinding behavior.
 `PlotAdapter::map_facets(&self, draw)` reuses the plot's existing split and
 returns a native `Faceted`. A function may be passed directly. An adapter
 `PanelDraw` may also bind named fields but cannot replace parent roles or IDs.
-On a wide split ordinary attachments repeat by source row, including nullable
-exact `id` fields. These fields are data, not unique observation identities.
+On a wide or rectangular Heatmap split ordinary attachments repeat by source
+row, including nullable exact `id` fields. These fields are data, not unique
+observation identities.
 Already native vectors address the actual observation slots. After `into_parts`
 and restoration without data, new direct fields still work; new table selectors
 require a retained source.
@@ -2069,10 +2077,17 @@ current numeric columns on every build, including after a single-column
 capture. The field key identifies the projected role, not the current
 singleton column. No parent Plot or generated child data is required.
 
+For a rectangular Heatmap split, `inputs.grid.fill` carries the actual
+unscoped rectangle selection. Recreate the leading `x`, `y`, `fill` roles
+in that order before projecting cells. The two axes are generated on
+the current rectangle: zero-based column and row positions retain their
+original member addresses independently of display labels. Neither
+`column_identity` nor numeric discovery applies to this grid.
+
 The other fields, including draw-local fields and facet dimensions, use
 the original `rows`, `cells`, `wide` and `records` scopes as applicable.
-A numeric `{generated="rows"}` or categorical `{generated="columns"}`
-comes from this rectangle without another binding. Repeat a row-scoped
+Only a wide split supplies numeric `{generated="rows"}` or categorical
+`{generated="columns"}` fields without another binding. Repeat a row-scoped
 attachment across the selected columns before gathering panel members.
 For estimate availability the nested `values` reference carries `scope="rows"`.
 Repeat the actual direct, Boolean or categorical source, retaining the

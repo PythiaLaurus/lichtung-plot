@@ -130,7 +130,7 @@ pub(crate) fn source_rows(
     parent: Option<&PanelInputs>,
 ) -> PyResult<(InputRoots, SourceRows)> {
     let mut staged = base.stage(value.py())?;
-    let wide = parent.and_then(PanelInputs::wide_source);
+    let wide = parent.and_then(PanelInputs::rectangle_source);
     let scope = if wide.is_some() {
         wide_arg(value)?
     } else {
@@ -177,9 +177,16 @@ fn align_field<T: CapturedValue>(column: T, copies: Option<usize>) -> PyResult<T
 }
 
 fn align_axis(axis: AxisValues, copies: Option<usize>) -> PyResult<AxisValues> {
-    match copies {
-        None => Ok(axis),
-        Some(n) => AxisValues::repeat_rows(axis, n).map_err(crate::native_error),
+    // Repeating the captured vector preserves its selector and source
+    // slots. Materializing the axis values alone would lose both.
+    match (axis, copies) {
+        (AxisValues::Numeric(v), _) => align_field(v, copies).map(AxisValues::Numeric),
+        (AxisValues::Category(v), _) => align_field(v, copies).map(AxisValues::Category),
+        (axis, Some(n)) => axis
+            .repeat_rows(n)
+            .map(CapturedValue::row_scoped)
+            .map_err(crate::native_error),
+        (axis, None) => Ok(axis),
     }
 }
 
@@ -366,7 +373,7 @@ fn capture_fields(
             None => recipe::restored(draw, parent),
         };
     }
-    let wide = parent.and_then(PanelInputs::wide_source);
+    let wide = parent.and_then(PanelInputs::rectangle_source);
     let mut inputs = parent.map_or_else(
         || source.map_or_else(PanelInputs::new, |s| PanelInputs::observations(s.shape().0)),
         |p| PanelInputs::observations(p.len()),

@@ -25,6 +25,37 @@ use crate::{
 };
 
 impl PlotInput {
+    /// Only a complete pair of generated axes establishes a grid. Ordinary
+    /// heatmap records can have the same keys without owning a rectangle.
+    pub(crate) fn grid_primary(&self) -> crate::Result<Option<&crate::NumericValues>> {
+        use crate::data::BindingGeneration::GridPosition;
+        let Self::Heatmap { x, y, fill } = self else {
+            return Ok(None);
+        };
+        // Gathering a subset as records retains the provenance of the
+        // positions, but no longer supplies a complete column cycle.
+        if x.get_source().generation() != Some(GridPosition)
+            || x.vector_source().column_cycle().is_none()
+        {
+            return Ok(None);
+        }
+        let origin = fill.get_source();
+        for (axis, values) in [(1, x), (0, y)] {
+            let source = values.get_source();
+            if source.generation() != Some(GridPosition)
+                || source.grid_axis() != Some(axis)
+                || source.reference() != origin.reference()
+                || source.selector() != origin.selector()
+                || source.selected_shape() != origin.selected_shape()
+            {
+                return Err(Error::Data(
+                    "grid axes must belong to the same actual rectangle".into(),
+                ));
+            }
+        }
+        Ok(Some(fill))
+    }
+
     /// The actual collection-bearing role, independent of its current width.
     pub(crate) fn wide_primary(&self) -> Option<(crate::data::DataRole, &crate::NumericValues)> {
         use crate::data::{BindingGeneration, DataRole};
@@ -2513,13 +2544,10 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Inspect the actual authored collection mode for an adapter bridge.
     #[doc(hidden)]
     pub fn captured_collection(&self) -> Option<crate::data::CapturedCollection<'_>> {
-        use crate::data::{BindingGeneration, CapturedCollection};
+        use crate::data::CapturedCollection;
         let input = self.description.payload.input.as_ref();
         match input {
-            PlotInput::Heatmap { x, y, fill }
-                if x.get_source().generation() == Some(BindingGeneration::GridPosition)
-                    && y.get_source().generation() == Some(BindingGeneration::GridPosition) =>
-            {
+            PlotInput::Heatmap { x, y, fill } if input.grid_primary().ok()?.is_some() => {
                 Some(CapturedCollection::Grid {
                     source: fill.get_source(),
                     x,

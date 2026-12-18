@@ -1467,6 +1467,32 @@ pub(super) fn key_name(key: &RawKey) -> String {
     }
 }
 
+// A gathered grid position keeps its raw key, not the parent renderer's
+// private token. Its display follows the current selection, even after a
+// column moves or an earlier row is absent from the panel.
+fn category_display(source: &DataSourceInfo, key: &RawKey, level: &str) -> Result<String> {
+    let (Some(axis), RawKey::Integer(index)) = (source.grid_axis(), key) else {
+        return Ok(level.to_owned());
+    };
+    let i = index
+        .to_usize()
+        .filter(|i| {
+            source
+                .selected_shape()
+                .get(axis)
+                .is_some_and(|extent| i < extent)
+        })
+        .ok_or_else(|| invalid("invalid grid position"))?;
+    if axis == 0 {
+        return Ok(format!("Row {}", i + 1));
+    }
+    if let Some((_, name)) = source.field(i) {
+        return Ok(name);
+    }
+    let column = source.selected_indices().map_or(i, |cols| cols[i]);
+    Ok(format!("Column {}", column + 1))
+}
+
 /// Renderer identities are operation-local; neither a token nor a
 /// data-derived alias is persisted in the recipe declaration.
 #[derive(Default)]
@@ -1706,8 +1732,12 @@ impl Column {
                     let labels: std::collections::HashMap<_, _> = values
                         .level_keys()?
                         .into_iter()
-                        .zip(values.levels().iter().cloned())
-                        .collect();
+                        .zip(values.levels())
+                        .map(|(key, level)| {
+                            let display = category_display(values.get_source(), &key, level)?;
+                            Ok((key, display))
+                        })
+                        .collect::<Result<_>>()?;
                     projection.categories_with_labels(&raw, name, Some(&labels))
                 }
             },

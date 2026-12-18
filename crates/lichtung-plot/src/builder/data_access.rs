@@ -421,7 +421,11 @@ impl PlotDescription {
         roles.for_panel = true;
         roles.primary();
         let mut inputs = roles.panel_inputs()?;
-        inputs.wide_role = self.payload.input.wide_primary().map(|(role, _)| role);
+        inputs.primary_role = if self.payload.input.grid_primary()?.is_some() {
+            Some(Role::Fill)
+        } else {
+            self.payload.input.wide_primary().map(|(role, _)| role)
+        };
         if let Some(rows) = self.configured_source_rows()? {
             inputs = inputs.source_rows(rows.clone())?;
         }

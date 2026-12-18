@@ -110,7 +110,7 @@ impl Composite {
             };
         };
         let offset = parent.map_or(0, |p| p.field_sources().count());
-        let repeat = copies(parent.and_then(PanelInputs::wide_source));
+        let repeat = copies(parent.and_then(PanelInputs::rectangle_source));
         let mut bind = |column: Column, roots: &mut InputRoots| -> PyResult<usize> {
             let selector = &column.selected.selector;
             let slots = self.positions.entry(selector.clone()).or_default();

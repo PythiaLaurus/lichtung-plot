@@ -455,7 +455,7 @@ pub struct PanelInputs {
     // None leaves a complete external grid on its own domain.
     pub(crate) collection_copies: Option<usize>,
     // Only the original scientific input declares the primary collection.
-    pub(crate) wide_role: Option<DataRole>,
+    pub(crate) primary_role: Option<DataRole>,
     count: Option<usize>,
     ids: Option<SourceRows>,
 }
@@ -467,7 +467,7 @@ impl Default for PanelInputs {
             columns: Vec::new(),
             collections: PanelCollections::default(),
             collection_copies: Some(1),
-            wide_role: None,
+            primary_role: None,
             count: None,
             ids: None,
         }
@@ -635,10 +635,16 @@ impl PanelInputs {
 
     /// Original rectangular selection for resolving additional row-scoped inputs.
     #[doc(hidden)]
-    pub fn wide_source(&self) -> Option<&super::DataSourceInfo> {
-        let role = self.wide_role?;
-        self.columns()
-            .find_map(|(key, column)| (key == Some(role)).then(|| column.source().info()))
+    pub fn rectangle_source(&self) -> Option<&super::DataSourceInfo> {
+        self.primary_values().map(NumericValues::get_source)
+    }
+
+    pub(crate) fn primary_values(&self) -> Option<&NumericValues> {
+        let role = self.primary_role?;
+        self.columns().find_map(|(key, column)| match column {
+            Column::Numeric(values) if key == Some(role) => Some(values),
+            _ => None,
+        })
     }
 
     /// Number of aligned parent observations.
@@ -831,7 +837,9 @@ impl PanelInputs {
         // A composite constructor runs once on the declaration domain before
         // its recipe runs on each facet. Gather source rows without marking
         // the declaration itself as a mounted panel with fixed row slots.
-        let copies = parent.wide_source().map_or(1, |s| s.selected_shape()[1]);
+        let copies = parent
+            .rectangle_source()
+            .map_or(1, |s| s.selected_shape()[1]);
         if !schema_only && copies > 1 {
             data.collections.project(&data.rows.slots, None, copies)?;
         }

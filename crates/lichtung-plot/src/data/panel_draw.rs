@@ -350,7 +350,7 @@ impl PanelDraw {
         if !self.collections.is_empty() {
             inputs.collections.clone_from(&self.collections);
             let grid = self.panel_recipe().is_some_and(PanelRecipe::uses_grid);
-            let copies = base.wide_source().map_or(1, |s| s.selected_shape()[1]);
+            let copies = base.rectangle_source().map_or(1, |s| s.selected_shape()[1]);
             let primary = &mut inputs.collections.primary.columns;
             inputs.collection_copies = if grid {
                 match primary.first().and_then(|v| v.get_source().selector()) {

@@ -227,6 +227,34 @@ def test_independent_raincloud_result_rebinds_without_gathering_parent_rows():
     assert geometry.get_profiles() is not None
 
 
+def test_grid_parent_repeats_attached_axes_at_the_replacement_width():
+    table = pd.DataFrame(dict(g=["a", "b", "a"], t=[1., 2., 3.], u=[4., 5., 6.]))
+    split = lp.heatmap(table, grid=lp.cols[2:]).facet_row("g")
+    root = split.map_facets(lp.line, draw_options={"x": "t", "y": "u"})
+    changed = table.assign(v=[7., 8., 9.], u=[10., 11., 12.])
+    panel = root.get_recipe().build({"data": changed}).get_panel(PanelPath.root().facet("a"))
+    assert tuple(panel.data(DataRole.X)) == (1., 1., 3., 3.)
+    y = panel.data(DataRole.Y).numeric()
+    assert tuple(y) == (10., 10., 12., 12.)
+    assert (y.row_slot(3), y.source_slot(3)) == (5, 2)
+
+
+def test_grid_parent_projects_sparse_cells_as_heatmap_records():
+    from lichtung_plot.data import Wide
+
+    table = pd.DataFrame(dict(u=[1., 2., 3.], v=pd.array([4., 5., None], dtype="Float64")))
+    groups = Wide.cells(["a", "b", "a", "b", "b", "a"])
+    split = lp.heatmap(table, grid=lp.cols["v", "u"]).facet_row(groups)
+    root = split.source_rows(Wide.cells(list(range(10, 16)))).map_facets(lp.heatmap)
+    panel = root.get_panel(PanelPath.root().facet("b"))
+    assert tuple(panel.data(DataRole.X)) == (1, 1, 0)
+    assert tuple(panel.data(DataRole.Y)) == (0, 1, 2)
+    fill = panel.data(DataRole.FILL)
+    assert tuple(fill) == (1., 2., None) and fill.source_rows == (11, 13, 14)
+    assert fill.members(2).entries[0].field_key == "v"
+    assert panel.size(800, 800).encode("svg")
+
+
 def test_grid_slice_rebinds_from_one_cell_per_parent_row_to_multiple_cells():
     table = pd.DataFrame(dict(g=["a", "b", "a"], rid=[10, 11, 12], u=[1., 2., 3.]))
     root = lp.facet_map(table, row="g", draw=lp.heatmap,

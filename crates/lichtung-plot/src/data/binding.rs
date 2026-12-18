@@ -889,7 +889,9 @@ impl VectorSource {
             return Ok(self);
         }
         let mut field_nulls = None;
-        if has_nulls && self.info.selected_keys().is_some() {
+        // Complete row-major captures have a physical column axis even
+        // without field keys. A later gather may hide every missing cell.
+        if has_nulls && (self.is_identity() || self.info.selected_keys().is_some()) {
             if let [_, width] = self.info.member_shape() {
                 let mut fields = Vec::new();
                 super::source::reserve_source(&mut fields, *width)?;

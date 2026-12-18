@@ -465,7 +465,7 @@ pub(super) fn capture(
         columns,
         collections,
     } = plan(source, draw, parent, roots)?;
-    let repeat = super::copies(parent.and_then(PanelInputs::wide_source));
+    let repeat = super::copies(parent.and_then(PanelInputs::rectangle_source));
     let mut inputs =
         PanelInputs::observations(parent.map_or_else(|| source.shape().0, PanelInputs::len));
     super::collection::capture(&mut inputs, None, collections, source, roots, aliases)?;

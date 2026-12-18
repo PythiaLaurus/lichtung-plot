@@ -219,7 +219,7 @@ const WATERFALL: &[Field] = &[
     numeric("deltas", true),
     optional::<f64>("base").example(Example::Literal("0.0")),
 ];
-const GRID: &[Field] = &[custom(
+pub(in crate::recipe) const GRID: &[Field] = &[custom(
     "fill",
     true,
     crate::recipe::resolve::DataReference::collection_schema,

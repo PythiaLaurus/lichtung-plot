@@ -8529,17 +8529,26 @@
               "if": {
                 "properties": {
                   "inputs": {
-                    "properties": {
-                      "fields": {
-                        "contains": {
-                          "required": [
-                            "column_identity"
-                          ]
-                        }
+                    "oneOf": [
+                      {
+                        "required": [
+                          "grid"
+                        ]
+                      },
+                      {
+                        "properties": {
+                          "fields": {
+                            "contains": {
+                              "required": [
+                                "column_identity"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "fields"
+                        ]
                       }
-                    },
-                    "required": [
-                      "fields"
                     ]
                   }
                 }
@@ -15559,6 +15568,36 @@
     },
     "PanelInputs": {
       "additionalProperties": false,
+      "allOf": [
+        {
+          "dependentSchemas": {
+            "grid": {
+              "properties": {
+                "fields": {
+                  "items": {
+                    "not": {
+                      "required": [
+                        "column_identity"
+                      ]
+                    },
+                    "properties": {
+                      "role": {
+                        "not": {
+                          "enum": [
+                            "x",
+                            "y",
+                            "fill"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
       "properties": {
         "binding": {
           "$ref": "#/$defs/String"
@@ -15871,6 +15910,36 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "grid": {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "properties": {
+                "fill": {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "numeric_only"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "properties": {
+            "binding": {
+              "$ref": "#/$defs/String"
+            },
+            "fill": {
+              "$ref": "#/$defs/CollectionReference"
+            }
+          },
+          "required": [
+            "fill"
+          ],
+          "type": "object"
         },
         "source_rows": {
           "$ref": "#/$defs/DataReference"

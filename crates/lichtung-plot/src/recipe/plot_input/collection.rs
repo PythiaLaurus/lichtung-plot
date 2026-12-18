@@ -284,32 +284,15 @@ pub(super) fn capture(
     context: &mut Capture,
     path: &str,
 ) -> Result<Option<Value>> {
+    if let Some(fill) = input.grid_primary()? {
+        let mut fields = InlineTable::new();
+        fields.insert(
+            "fill",
+            context.primary_rectangle(fill, "fill", &format!("{path}.input.grid.fill"))?,
+        );
+        return Ok(Some(group_record("grid", fields)));
+    }
     match input {
-        PlotInput::Heatmap { x, y, fill }
-            if x.get_source().generation() == Some(BindingGeneration::GridPosition)
-                || y.get_source().generation() == Some(BindingGeneration::GridPosition) =>
-        {
-            let origin = fill.get_source();
-            for (axis, values) in [(1, x), (0, y)] {
-                let source = values.get_source();
-                if source.generation() != Some(BindingGeneration::GridPosition)
-                    || source.grid_axis() != Some(axis)
-                    || source.reference() != origin.reference()
-                    || source.selector() != origin.selector()
-                    || source.selected_shape() != origin.selected_shape()
-                {
-                    return Err(invalid(
-                        "grid axes must belong to the same actual rectangle",
-                    ));
-                }
-            }
-            let mut fields = InlineTable::new();
-            fields.insert(
-                "fill",
-                context.primary_rectangle(fill, "fill", &format!("{path}.input.grid.fill"))?,
-            );
-            Ok(Some(group_record("grid", fields)))
-        }
         PlotInput::Scatter {
             x,
             y: AxisValues::Numeric(y),

@@ -195,6 +195,8 @@ def prepare(
         key for key in roles if key in ("x", "y", "value")
         or signature.parameters[key].default is inspect.Parameter.empty
     }
+    if name == "heatmap":
+        implicit.add("fill")
     if "samples" in roles and not options.keys() & {"samples", "estimate"}:
         implicit.update({"samples", "estimate"} & roles.keys())
     implicit.difference_update(options)

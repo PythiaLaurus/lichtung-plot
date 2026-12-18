@@ -29,6 +29,9 @@ pub(crate) struct HeatmapData {
     x_len: usize,
     y_len: usize,
     cells: Vec<Option<f64>>,
+    // A missing input still has an observation; a hole in the Cartesian
+    // product does not. Neither is identified by the painted cell ordinal.
+    slots: Vec<Option<usize>>,
     fills: Vec<Option<crate::Color>>,
     fill_binding: AlphaEncoding,
     fill_alphas: std::sync::Arc<Vec<Option<ObservationAlpha>>>,
@@ -1650,7 +1653,7 @@ pub(crate) fn prepare(
     crate::data::source::sort_source_by(&mut y_indices, |left, right| left.0.cmp(right.0))?;
     data.validate_row_source()?;
 
-    let mut seen = crate::data::source::collect_source((0..cell_count).map(|_| Ok(false)))?;
+    let mut slots = crate::data::source::collect_source((0..cell_count).map(|_| Ok(None)))?;
     let mut cells = crate::data::source::collect_source((0..cell_count).map(|_| Ok(None)))?;
     let mut fill_alphas = crate::data::source::collect_source((0..cell_count).map(|_| Ok(None)))?;
     let mut highlighted = crate::data::source::collect_source((0..cell_count).map(|_| Ok(false)))?;
@@ -1668,7 +1671,7 @@ pub(crate) fn prepare(
             std::mem::swap(&mut x_index, &mut y_index);
         }
         let index = y_index * x_levels.len() + x_index;
-        if std::mem::replace(&mut seen[index], true) {
+        if slots[index].replace(data.row_index(row)).is_some() {
             let source_row = data.source_row(row);
             return Err(Error::Data(format!(
                 "heatmap: duplicate normalized (x, y) pair ({x:?}, {y:?}) at source row {source_row}"
@@ -1851,6 +1854,7 @@ pub(crate) fn prepare(
         .scale
         .guide_paint(&HeatmapData::present_samples(&cells)?)?;
     let prepared = HeatmapData {
+        slots,
         x_len: x_levels.len(),
         y_len: y_levels.len(),
         color_label: chart.prepare_color_label(None)?,
@@ -2115,6 +2119,7 @@ struct CellPayload {
     fill: FillStyle,
     text: Option<PlacedText>,
     text_owner: Option<CellTextOwner>,
+    observation: Option<(usize, Option<usize>)>,
     cross: Option<[[Point2D; 2]; 2]>,
     member_key: crate::elements::MemberKey,
 }
@@ -2122,11 +2127,7 @@ struct CellPayload {
 #[derive(Debug, Clone, Copy)]
 enum CellTextOwner {
     Merged(usize),
-    Value {
-        index: usize,
-        slot: usize,
-        id: Option<usize>,
-    },
+    Value(usize),
 }
 
 impl CellTextOwner {
@@ -2136,18 +2137,13 @@ impl CellTextOwner {
 
     fn index(self) -> usize {
         match self {
-            Self::Merged(index) | Self::Value { index, .. } => index,
+            Self::Merged(index) | Self::Value(index) => index,
         }
     }
 }
 
 impl CellPayload {
-    fn draw(
-        &self,
-        index: usize,
-        backend: &mut dyn Backend,
-        cross_style: &LineStyle,
-    ) -> Result<(), Error> {
+    fn draw(&self, backend: &mut dyn Backend, cross_style: &LineStyle) -> Result<(), Error> {
         use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
         use crate::elements::ElementRole;
         let is_merged_row = self.text_owner.is_some_and(CellTextOwner::merged);
@@ -2156,38 +2152,31 @@ impl CellPayload {
         } else {
             ElementRole::Cell
         };
-        with_mark_tag(
-            backend,
-            &PrimaryMarkTag::role(poly_role)
-                .with_row(index, None)
-                .with_member(self.member_key.clone()),
-            |b| b.draw_polygon(&self.corners, &self.fill),
-        )?;
+        let tag = |role| {
+            let tag = PrimaryMarkTag::role(role).with_member(self.member_key.clone());
+            match self.observation {
+                Some((slot, id)) => tag.with_row(slot, id),
+                None => tag,
+            }
+        };
+        with_mark_tag(backend, &tag(poly_role), |b| {
+            b.draw_polygon(&self.corners, &self.fill)
+        })?;
         if let Some(text) = &self.text {
             let text_role = if is_merged_row {
                 ElementRole::MissingRow
             } else {
                 ElementRole::DataLabel
             };
-            let mut tag = PrimaryMarkTag::role(text_role).with_member(self.member_key.clone());
-            if let Some(CellTextOwner::Value { slot, id, .. }) = self.text_owner {
-                tag = tag.with_row(slot, id);
-            }
-            tag.draw_label(backend, text)?;
+            tag(text_role).draw_label(backend, text)?;
         }
         if let Some(cross) = &self.cross {
-            with_mark_tag(
-                backend,
-                &PrimaryMarkTag::role(ElementRole::MissingMark)
-                    .with_row(index, None)
-                    .with_member(self.member_key.clone()),
-                |b| {
-                    for line in cross {
-                        b.draw_line(line, cross_style)?;
-                    }
-                    Ok(())
-                },
-            )?;
+            with_mark_tag(backend, &tag(ElementRole::MissingMark), |b| {
+                for line in cross {
+                    b.draw_line(line, cross_style)?;
+                }
+                Ok(())
+            })?;
         }
         Ok(())
     }
@@ -2287,8 +2276,8 @@ impl HeatmapPayload {
             Some(LayerSlot::Primary),
             |backend| {
                 with_clip(backend, self.clip, |backend| {
-                    for (index, cell) in self.cells.iter().enumerate() {
-                        cell.draw(index, backend, &self.cross_style)?;
+                    for cell in &self.cells {
+                        cell.draw(backend, &self.cross_style)?;
                     }
                     Ok(())
                 })
@@ -2567,6 +2556,7 @@ fn select_cells_spans(
                 .backend_style(),
                 cross: None,
                 text_owner: Some(CellTextOwner::Merged(y_index)),
+                observation: None,
                 text: Some(cell_text(annotation, content)?),
                 member_key: crate::elements::MemberKey::level(row_keys[y_index].clone())?,
             });
@@ -2584,16 +2574,11 @@ fn select_cells_spans(
                 .unwrap_or_else(|| prepared.missing_cell_fill(theme));
             // Explicit triangle order can transpose an observed pair into
             // the active half. Its input keys still own the cell and label.
-            let member_key = match (prepared.fill_alphas[cell_idx], x_col, y_col) {
-                (Some(observation), Some(x), Some(y))
-                    if prepared.layout != HeatmapLayout::Cartesian =>
-                {
-                    let (row, column) = y
-                        .key_at(observation.slot)
-                        .zip(x.key_at(observation.slot))
-                        .ok_or_else(|| {
-                            Error::Render("heatmap cell lost its original coordinate keys".into())
-                        })?;
+            let member_key = match (prepared.slots[cell_idx], x_col, y_col) {
+                (Some(slot), Some(x), Some(y)) if prepared.layout != HeatmapLayout::Cartesian => {
+                    let (row, column) = y.key_at(slot).zip(x.key_at(slot)).ok_or_else(|| {
+                        Error::Render("heatmap cell lost its original coordinate keys".into())
+                    })?;
                     crate::elements::MemberKey::cell(row, column)?
                 }
                 _ => crate::elements::MemberKey::cell(
@@ -2625,6 +2610,12 @@ fn select_cells_spans(
                 .backend_style(),
                 text: None,
                 text_owner: None,
+                observation: prepared.slots[cell_idx].map(|slot| {
+                    (
+                        slot,
+                        source.source_row_map().and_then(|rows| rows.get(slot)),
+                    )
+                }),
                 cross: None,
                 member_key,
             };
@@ -2635,16 +2626,7 @@ fn select_cells_spans(
                         .get_cells()
                         .value_lengths(plan.style.font_size)?
                         .inset(PixelRect::new(left, right, bottom, top))?;
-                    let observation =
-                        prepared.fill_alphas[cell_idx].expect("finite cell observation");
-                    let id = source
-                        .source_row_map()
-                        .and_then(|rows| rows.get(observation.slot));
-                    cell.text_owner = Some(CellTextOwner::Value {
-                        index: cell_idx,
-                        slot: observation.slot,
-                        id,
-                    });
+                    cell.text_owner = Some(CellTextOwner::Value(cell_idx));
                     cell.text = Some(cell_text(plan, content)?);
                 }
             } else {

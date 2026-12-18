@@ -429,7 +429,7 @@ impl Capture {
     /// Register a mapped primary before its dimensions and earlier ordered
     /// fields. The primary itself is captured once at its ordinary role path.
     pub(crate) fn begin_panel(&mut self, inputs: &crate::data::PanelInputs) {
-        self.collection = inputs.wide_source().cloned();
+        self.collection = inputs.rectangle_source().cloned();
     }
 
     /// Execute `f` for a nested plot (e.g. an attached scientific overlay layer) without

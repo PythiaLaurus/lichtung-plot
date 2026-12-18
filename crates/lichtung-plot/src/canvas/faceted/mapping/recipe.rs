@@ -106,10 +106,10 @@ impl Blueprint {
             grammar::record(ctx, FIELDS),
             json!({
                 "anyOf":[{"required":["rows"]},{"required":["columns"]}],
-                "if":{"properties":{"inputs":{
-                    "required":["fields"],
-                    "properties":{"fields":{"contains":{"required":["column_identity"]}}}
-                }}},
+                "if":{"properties":{"inputs":{"oneOf":[
+                    {"required":["grid"]},
+                    {"required":["fields"],"properties":{"fields":{"contains":{"required":["column_identity"]}}}}
+                ]}}},
                 "else":{"properties":{
                     "rows":side, "columns":side, "inputs":unscoped, "draw":unscoped,
                     "margins":{"items":{"properties":{"draw":unscoped}}},
