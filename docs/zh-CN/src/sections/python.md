@@ -417,7 +417,7 @@ image_rendering=..., facet=None, target=None)` 或
 `get_ticks()`、`get_element()`、`get_placement()`、`get_image_asset()`、
 `get_output()`、`get_composite()`、`get_drawn_element()`、`get_text()`、
 `get_text_panel()`、`get_legend()`、`get_legend_group()`、`get_legend_entry()`、
-`get_legend_symbol()`、`get_grid_lines()` 分别读取对应声明，其中 `get_axis()` 与
+`get_legend_symbol()`、`get_table()`、`get_grid_lines()` 分别读取对应声明，其中 `get_axis()` 与
 `get_ticks()` 只返回匹配的选中声明快照，`get_placement()` 返回隔离的浮放
 `Placement` 快照或 `None`；把视图再传给 `plot.component(view)` 会保留边轨的
 side／gap、目标、GridLines 断轴与浮放声明；显式 `facet=` 或 `target=` 只替换携带的
@@ -439,6 +439,47 @@ plot = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).component(rail, side="right", gap=4.0
 view = plot.get_components()[0]
 assert view.side == "right" and view.gap == 4.0
 copy = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).component(view)
+```
+
+原生 `Table` 声明与独立 `Cell` 值沿同一 `plot.component(..., side=..., gap=..., facet=...)`
+边轨通路附加；独立单元使用原生带权重轨道的单个单元独立表。挂载表保留其
+精确单元值、来源、显示覆盖、跨度、表头、轨道、数值格式及显式或构造默认主题。
+`plot.get_components()[i].get_table()` 返回隔离的 `Table` 快照（其他类型返回
+`None`），把组件视图重新附加会保留 side、gap、目标与主题而不会替换来源表。
+表的回调根由拥有者、副本、读回快照与重挂保活，并随 GC 释放。
+
+```python
+from lichtung_plot import NumericFormat, Text, scatter
+from lichtung_plot.plots import Cell, Table
+
+table = (
+    Table.empty(2, 2)
+    .set_cell(0, 0, "A")
+    .set_cell(0, 1, 3)
+    .set_cell(1, 0, "B")
+    .set_cell(1, 1, 5)
+    .column_headers(["site", "n"])
+    .table_value_format(1, NumericFormat.from_specifier(".1f"))
+)
+cell = Cell("total", display=Text("All sites"), column_span=2)
+host = (
+    scatter(x=[0.0, 1.0], y=[1.0, 2.0])
+    .size(640, 420)
+    .component(table, side="bottom", gap=6.0)
+    .component(cell, side="right", gap=4.0)
+)
+table_rail, cell_rail = host.get_components()
+assert (table_rail.side, table_rail.gap) == ("bottom", 6.0)
+readback = table_rail.get_table()
+assert isinstance(readback, Table) and readback.table_shape() == (2, 2)
+assert readback.column_header(0).value == "site"
+assert readback.cell(0, 1).value == 3
+assert readback.cell(0, 1).source == table.cell(0, 1).source
+assert cell_rail.get_table().cell(0, 0).display == Text("All sites")
+copy = scatter(x=[0.0, 1.0], y=[1.0, 2.0]).component(table_rail)
+assert copy.get_components()[0].get_table().cell(0, 1).value == 3
+out = host.render()
+assert "All sites" in out.encode("svg", preserve_text=True).decode()
 ```
 
 `guides.Legend.groups([...])`

@@ -20,7 +20,7 @@ use super::{PyLegend, PyLegendEntry, PyLegendGroup, PyLegendSymbol, PyText};
 use crate::callbacks::{self, CallbackRoots};
 use crate::output::PyOutput;
 use crate::owner::composition::{PyComposite, PyPlacement};
-use crate::owner::{ComponentRoots, PlacementRoots};
+use crate::owner::{ComponentRoots, PlacementRoots, TableRoots};
 
 /// Exact fixed media declaration stored by one Plot component snapshot.
 ///
@@ -76,6 +76,12 @@ pub(crate) enum ComponentKind {
     Fixed {
         source: FixedMedia,
         roots: CallbackRoots,
+        options: Option<ComponentOptions>,
+    },
+    /// Exact native Table declaration plus its retained callback/source roots.
+    Table {
+        native: core::Plot<core::kind::Table>,
+        roots: Box<TableRoots>,
         options: Option<ComponentOptions>,
     },
     Text {
@@ -286,6 +292,16 @@ impl ComponentSnapshot {
                     roots: roots.clone_refs(py)?,
                 })
             }
+            ComponentRoots::Table(roots) => {
+                let Some(native) = view.get_table() else {
+                    return Err(component_mismatch());
+                };
+                Ok(ComponentKind::Table {
+                    native: native.clone(),
+                    roots: Box::new(roots.snapshot(py)?),
+                    options: Some(view_options(view)?),
+                })
+            }
             ComponentRoots::Fixed(roots) => {
                 let source = if let Some(asset) = view.get_image_asset() {
                     FixedMedia::Image(asset.clone())
@@ -441,6 +457,11 @@ impl ComponentSnapshot {
                 roots,
                 options,
             } => fixed_attachment(source, roots, options, rail, target),
+            ComponentKind::Table {
+                native,
+                roots,
+                options,
+            } => rail_attachment(native, ComponentRoots::Table(roots), options, rail, target),
             ComponentKind::Text { native, options } => {
                 rail_attachment(native, ComponentRoots::Text, options, rail, target)
             }
@@ -498,6 +519,10 @@ impl PyPlotComponent {
         Ok(&self.kind.as_ref().ok_or_else(cleared)?.kind)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "maps every retained component root kind to its independent snapshot"
+    )]
     pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<ComponentSnapshot> {
         let current = self.kind.as_ref().ok_or_else(cleared)?;
         let kind = match &current.kind {
@@ -543,6 +568,15 @@ impl PyPlotComponent {
             } => ComponentKind::Fixed {
                 source: source.clone(),
                 roots: callbacks::clone_live_roots(py, roots)?,
+                options: *options,
+            },
+            ComponentKind::Table {
+                native,
+                roots,
+                options,
+            } => ComponentKind::Table {
+                native: native.clone(),
+                roots: Box::new(roots.snapshot(py)?),
                 options: *options,
             },
             ComponentKind::Text { native, options } => ComponentKind::Text {
@@ -618,6 +652,7 @@ impl PyPlotComponent {
             | ComponentKind::Ticks { options, .. }
             | ComponentKind::Element { options, .. }
             | ComponentKind::Fixed { options, .. }
+            | ComponentKind::Table { options, .. }
             | ComponentKind::Text { options, .. }
             | ComponentKind::TextPanel { options, .. }
             | ComponentKind::Legend { options, .. }
@@ -638,6 +673,7 @@ impl PyPlotComponent {
             | ComponentKind::Ticks { options, .. }
             | ComponentKind::Element { options, .. }
             | ComponentKind::Fixed { options, .. }
+            | ComponentKind::Table { options, .. }
             | ComponentKind::Text { options, .. }
             | ComponentKind::TextPanel { options, .. }
             | ComponentKind::Legend { options, .. }
@@ -764,6 +800,16 @@ impl PyPlotComponent {
         }
     }
 
+    /// Borrowed native table declaration snapshot, or None for other components.
+    fn get_table(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        match self.kind()? {
+            ComponentKind::Table { native, roots, .. } => Ok(Some(
+                crate::owner::PyPlotOwner::table_view(py, native, roots)?,
+            )),
+            _ => Ok(None),
+        }
+    }
+
     /// Borrowed bare text declaration snapshot, or None for other components.
     fn get_text(&self) -> PyResult<Option<PyText>> {
         match self.kind()? {
@@ -865,6 +911,7 @@ impl PyPlotComponent {
                     }
                 }
             }
+            Some(ComponentKind::Table { roots, .. }) => roots.traverse(&visit)?,
             Some(ComponentKind::Text { .. } | ComponentKind::TextPanel { .. }) | None => {}
         }
         Ok(())

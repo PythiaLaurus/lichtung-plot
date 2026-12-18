@@ -16,7 +16,7 @@ use super::{
     annotations,
     components::{self, Owner as _},
     native_snapshot, policy, CallbackSlot, ComponentRoots, NativePlot, PlacementRoots, PlotRoots,
-    RootCapture,
+    RootCapture, TableRoots,
 };
 use crate::callbacks::{self, CallbackRoots};
 use crate::input::{
@@ -633,6 +633,15 @@ fn component_snapshot(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<Compo
         drop(component);
         return Ok(snapshot);
     }
+    if let Ok(cell) = item.extract::<PyRef<'_, crate::values::table::PyCell>>() {
+        let native = cell.native.clone();
+        drop(cell);
+        return Ok(ComponentSnapshot::new(ComponentKind::Table {
+            native: native.into_component_table().map_err(crate::native_error)?,
+            roots: Box::new(TableRoots::empty()),
+            options: None,
+        }));
+    }
     if let Ok(element) = item.extract::<PyRef<'_, PyElement>>() {
         let (native, roots) = element.snapshot(py)?;
         drop(element);
@@ -709,11 +718,21 @@ fn component_snapshot(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<Compo
             options: None,
         }));
     }
+    let owners = py.import("lichtung_plot._owners")?;
+    if item.is_instance(&owners.getattr("Table")?)? {
+        let owner = item.getattr("_owner")?.cast_into::<PyPlotOwner>()?;
+        let (native, roots) = owner.try_borrow()?.table_component_snapshot(py)?;
+        return Ok(ComponentSnapshot::new(ComponentKind::Table {
+            native,
+            roots: Box::new(roots),
+            options: None,
+        }));
+    }
     if let Some(snapshot) = path_component_snapshot(py, item)? {
         return Ok(snapshot);
     }
     Err(PyTypeError::new_err(
-        "Plot.component expects a coordinates.GridLines, coordinates.Axis, coordinates.Ticks, Element, Path2D, Polygon, MultiPolygon, Geometry2D, composition.ImageAsset, local image path (str or PathLike[str]), Output, composition.Composite, elements.DrawnElement, Text, TextPanel, guides.Legend, LegendGroup, LegendEntry, LegendSymbol, composition.Placement, or layout.PlotComponent",
+        "Plot.component expects a coordinates.GridLines, coordinates.Axis, coordinates.Ticks, Element, Path2D, Polygon, MultiPolygon, Geometry2D, composition.ImageAsset, local image path (str or PathLike[str]), Output, composition.Composite, elements.DrawnElement, Text, TextPanel, Table, plots.Cell, guides.Legend, LegendGroup, LegendEntry, LegendSymbol, composition.Placement, or layout.PlotComponent",
     ))
 }
 
@@ -1311,6 +1330,45 @@ impl PyPlotOwner {
         drop(retired);
         drop(incoming_roots);
         result
+    }
+
+    pub(super) fn table_component_snapshot(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(core::Plot<core::kind::Table>, TableRoots)> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Table(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err(
+                "component source table must be a Table",
+            ));
+        };
+        Ok((
+            config.native.clone(),
+            TableRoots::from_owner_parts(py, &self.roots, &self.inputs)?,
+        ))
+    }
+
+    pub(crate) fn table_view(
+        py: Python<'_>,
+        native: &core::Plot<core::kind::Table>,
+        roots: &TableRoots,
+    ) -> PyResult<Py<PyAny>> {
+        let copy = roots.snapshot(py)?;
+        let (roots, inputs) = copy.into_parts();
+        let config = input::Config::restored(native.clone())?;
+        let owner = Py::new(
+            py,
+            Self {
+                native: Some(Arc::new(NativePlot::Table(config))),
+                roots,
+                inputs,
+            },
+        )?;
+        Ok(py
+            .import("lichtung_plot._owners")?
+            .getattr("Table")?
+            .call_method1("_from_owner", (owner,))?
+            .unbind())
     }
 
     pub(super) fn snapshot_split(

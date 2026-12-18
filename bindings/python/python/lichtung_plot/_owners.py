@@ -159,13 +159,14 @@ def _is_set(value: object) -> bool:
 if TYPE_CHECKING:
     from .composition import _AxisInput, _CompositionInput, _PlacementSource, _ProjectionFrom
     from typing import Any
+    from .plots import Table as _PlotTable
     from .text import LabelRepel, TextSyntax
 
     _RailComponent: TypeAlias = (
-        GridLines | Axis | Ticks | Element | Text | TextPanel | Legend | LegendGroup
-        | LegendEntry | LegendSymbol | Path2D | Polygon | MultiPolygon | Geometry2D
-        | ImageAsset | Output | Composite | DrawnElement | PlotComponent
-        | str | PathLike[str]
+        GridLines | Axis | Ticks | Element | Text | TextPanel | _PlotTable | _native.Cell
+        | Legend | LegendGroup | LegendEntry | LegendSymbol | Path2D | Polygon
+        | MultiPolygon | Geometry2D | ImageAsset | Output | Composite | DrawnElement
+        | PlotComponent | str | PathLike[str]
     )
     _ComponentInput: TypeAlias = _RailComponent | Placement | _PlacementSource
 
@@ -1021,8 +1022,9 @@ class Plot(_Handle):
     ) -> _P:
         """Attach rail components or float a Placement, at= or box= item over this plot.
 
-        Rail components use side= and gap=; a bare string or PathLike[str] names
-        a local image file read once as a fixed image rail. facet= and target=
+        Rail components use side= and gap=; a native Table or detached Cell fills
+        its own measured rail, and a bare string or PathLike[str] names a local
+        image file read once as a fixed image rail. facet= and target=
         select occupied panels on a faceted Plot; facet= keeps one literal
         original key (including "all" and tuple addresses) while target="all"
         broadcasts or accepts a PanelPath, path sequence or reusable

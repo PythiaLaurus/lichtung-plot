@@ -49,7 +49,7 @@ from .formatting import NumericTarget, TimeGranularity
 from .text import (
     FontDiscovery, FontStyle, FontSupport, MathBreaks, MathDirection, MathStyle, TextRunKind, TextSyntax,
 )
-from .plots import CellSide, PlotKind
+from .plots import CellSide, PlotKind, Table
 from .scales import Alpha, ScaleChannel
 from .stats import StatField, ScientificResult, Kernel, FitResponse
 from .style import BlendValue
@@ -8287,8 +8287,8 @@ class _PlotOwner:
         item: (
             Placement | GridLines | Axis | Ticks | Element | Path2D | Polygon | MultiPolygon
             | Geometry2D | ImageAsset | Output | Composite | DrawnElement
-            | Text | TextPanel | Legend | LegendGroup | LegendEntry | LegendSymbol | PlotComponent
-            | str | PathLike[str]
+            | Text | TextPanel | Table | Cell | Legend | LegendGroup | LegendEntry | LegendSymbol
+            | PlotComponent | str | PathLike[str]
         ),
         *,
         side: AxisSide | None = None,
@@ -9499,6 +9499,7 @@ class PlotComponent:
     def get_ticks(self) -> Ticks | None: ...
     def get_grid_lines(self) -> GridLines | None: ...
     def get_placement(self) -> Placement | None: ...
+    def get_table(self) -> Table | None: ...
     def get_text(self) -> Text | None: ...
     def get_text_panel(self) -> TextPanel | None: ...
     def get_legend(self) -> Legend | None: ...

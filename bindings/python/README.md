@@ -860,8 +860,8 @@ with read-only `side`/`gap`, `get_target()` returning `None`, `"all"`, a
 `FacetCell` or a tuple of `PanelPath`s, and `get_axis()`, `get_ticks()`,
 `get_element()`, `get_placement()`, `get_image_asset()`, `get_output()`,
 `get_composite()`, `get_drawn_element()`, `get_text()`, `get_text_panel()`,
-`get_legend()`, `get_legend_group()`, `get_legend_entry()`, `get_legend_symbol()`
-and `get_grid_lines()`; `get_axis()` and `get_ticks()` return only the matching
+`get_legend()`, `get_legend_group()`, `get_legend_entry()`, `get_legend_symbol()`,
+`get_table()` and `get_grid_lines()`; `get_axis()` and `get_ticks()` return only the matching
 selected declaration snapshot, and `get_placement()` returns the isolated
 floating `Placement` snapshot or `None`. Reattaching a view preserves rail
 side/gap, target, GridLines breaks and floating placement declarations; explicit
@@ -875,8 +875,14 @@ outputs retain only their own effective projection roots. Text and guide rails
 report `LayoutRole.COMPONENT_RAIL` with their exact `PanelPath` for
 same-operation text targets. Callback roots follow Plot/Canvas owners, copies,
 selected views, `get_placement()` snapshots and owner snapshots, preserve
-native re-entrancy and original exceptions, and release with GC. Portable recipe
-capture rejects floating components.
+native re-entrancy and original exceptions, and release with GC. Native `Table`
+values and detached `Cell` values attach through the same rail path; a detached
+cell uses the native standalone one-cell table with weight tracks. Mounted
+tables keep exact cell values, sources, display overrides, spans, headers,
+tracks, formats and explicit or construction-default themes, and `get_table()`
+returns an isolated `Table` snapshot (or `None` for other kinds) without
+overwriting the source table's theme or callback roots. Portable recipe capture
+rejects floating components.
 
 The frozen report exposes `LayoutRole.AXIS_PANEL` and, for visible axes,
 `LayoutRole.AXIS_SPINE`. Use `AxisRef.x()` for horizontal text targets

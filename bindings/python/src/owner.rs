@@ -19,6 +19,7 @@ use pyo3::PyTraverseError;
 use pyo3::PyVisit;
 
 use crate::callbacks::{clone_root_groups, clone_roots, CallbackRoots};
+use crate::input;
 use crate::values::numeric::AxisRoots;
 
 // The single exact-family inventory drives compile-time dispatch. Scientific
@@ -264,6 +265,55 @@ impl PlacementRoots {
     }
 }
 
+/// Python callback and source roots owned by one mounted or snapshotted Table.
+pub(crate) struct TableRoots {
+    roots: PlotRoots,
+    inputs: input::InputRoots,
+}
+
+impl TableRoots {
+    pub(crate) fn empty() -> Self {
+        Self {
+            roots: PlotRoots::default(),
+            inputs: input::InputRoots::default(),
+        }
+    }
+
+    fn from_owner_parts(
+        py: Python<'_>,
+        roots: &PlotRoots,
+        inputs: &input::InputRoots,
+    ) -> PyResult<Self> {
+        let mut copied = PlotRoots::default();
+        roots.clone_into(py, &mut copied)?;
+        Ok(Self {
+            roots: copied,
+            inputs: inputs.clone_ref(py),
+        })
+    }
+
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<Self> {
+        Self::from_owner_parts(py, &self.roots, &self.inputs)
+    }
+
+    fn into_parts(self) -> (PlotRoots, input::InputRoots) {
+        (self.roots, self.inputs)
+    }
+
+    pub(crate) fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.roots.traverse(visit)?;
+        self.inputs.traverse(visit)
+    }
+
+    fn traverse_inputs(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.inputs.traverse(visit)
+    }
+
+    fn all_groups(&self) -> std::boxed::Box<dyn Iterator<Item = &CallbackRoots> + '_> {
+        Box::new(self.roots.root.all())
+    }
+}
+
 pub(crate) enum ComponentRoots {
     GridLines(AxisRoots),
     Axis(AxisRoots),
@@ -271,6 +321,7 @@ pub(crate) enum ComponentRoots {
     Element(CallbackRoots),
     Placement(PlacementRoots),
     Fixed(CallbackRoots),
+    Table(Box<TableRoots>),
     Text,
     TextPanel,
     Legend(Vec<CallbackRoots>),
@@ -299,6 +350,7 @@ impl ComponentRoots {
             | Self::LegendEntry(roots)
             | Self::LegendSymbol(roots) => ComponentRootsIter::One(std::iter::once(roots)),
             Self::Legend(roots) => ComponentRootsIter::Many(roots.iter()),
+            Self::Table(roots) => ComponentRootsIter::Table(roots.all_groups()),
             Self::Text | Self::TextPanel => ComponentRootsIter::Empty(std::iter::empty()),
         }
     }
@@ -335,6 +387,14 @@ impl ComponentRoots {
             Self::LegendGroup(roots) => Ok(Self::LegendGroup(clone_roots(py, roots)?)),
             Self::LegendEntry(roots) => Ok(Self::LegendEntry(clone_roots(py, roots)?)),
             Self::LegendSymbol(roots) => Ok(Self::LegendSymbol(clone_roots(py, roots)?)),
+            Self::Table(roots) => Ok(Self::Table(Box::new(roots.snapshot(py)?))),
+        }
+    }
+
+    fn traverse_inputs(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        match self {
+            Self::Table(roots) => roots.traverse_inputs(visit),
+            _ => Ok(()),
         }
     }
 }
@@ -345,6 +405,7 @@ enum ComponentRootsIter<'a> {
     Projection(std::array::IntoIter<&'a CallbackRoots, 2>),
     One(std::iter::Once<&'a CallbackRoots>),
     Many(std::slice::Iter<'a, CallbackRoots>),
+    Table(std::boxed::Box<dyn Iterator<Item = &'a CallbackRoots> + 'a>),
     Empty(std::iter::Empty<&'a CallbackRoots>),
 }
 
@@ -358,6 +419,7 @@ impl<'a> Iterator for ComponentRootsIter<'a> {
             Self::Projection(iter) => iter.next(),
             Self::One(iter) => iter.next(),
             Self::Many(iter) => iter.next(),
+            Self::Table(iter) => iter.next(),
             Self::Empty(iter) => iter.next(),
         }
     }
@@ -1857,6 +1919,9 @@ impl PlotScopeRoots {
     fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
         for root in self.all().flatten() {
             visit.call(root)?;
+        }
+        for component in &self.components {
+            component.traverse_inputs(visit)?;
         }
         Ok(())
     }

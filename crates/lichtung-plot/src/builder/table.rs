@@ -69,9 +69,10 @@ impl Plot {
 }
 
 impl Cell {
-    /// A copied cell owns its value and appearance. Its old span belongs to
+    /// Convert a cell into a standalone one-cell table for a component.
+    /// Its old span belongs to
     /// the source grid, while the new cell fills exactly its own allocation.
-    pub(crate) fn into_component_table(self) -> Result<Plot<Table>> {
+    pub fn into_component_table(self) -> Result<Plot<Table>> {
         let fill = TrackSize::weight(1.)?;
         let mut table = Plot::table_empty(1, 1)?
             .set_cell(0, 0, self.span(1, 1)?.placed(Some(0)))?

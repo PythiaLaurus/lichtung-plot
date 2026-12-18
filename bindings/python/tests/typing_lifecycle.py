@@ -24,7 +24,7 @@ from lichtung_plot.guides import (
 from lichtung_plot.operation import CancelToken
 from lichtung_plot.output import PixelBuffer
 from lichtung_plot.scales import AlphaMapping, ColorDomain, ContinuousColorScale, ScaleChannel, ScaleRef
-from lichtung_plot.plots import Bar, Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Waterfall, WaterfallLabels
+from lichtung_plot.plots import Bar, Heatmap, HeatmapNullRowAnnotation, Line, Raincloud, Scatter, Table, Waterfall, WaterfallLabels
 from lichtung_plot.style import ArrowStyle, Paint, Stroke
 from lichtung_plot.text import (
     FormulaBox, LabelRepel, LocalLatex, MathBreaks, MathDirection, TextBounds, TextCoordinate, TextFrame, TextLayout, TextLineMetrics, TextMetrics, TextPosition,
@@ -451,6 +451,7 @@ def axis_panel_contract(
     assert_type(item.get_ticks(), Ticks | None)
     assert_type(item.get_grid_lines(), GridLines | None)
     assert_type(item.get_placement(), Placement | None)
+    assert_type(item.get_table(), Table | None)
     assert_type(item.get_text(), Text | None)
     assert_type(item.get_text_panel(), TextPanel | None)
     assert_type(item.get_legend(), Legend | None)

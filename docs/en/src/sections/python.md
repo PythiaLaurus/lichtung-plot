@@ -558,7 +558,7 @@ with read-only `side` and `gap`, `get_target()` returning `None`, `"all"`, a
 `get_element()`, `get_placement()`, `get_image_asset()`, `get_output()`,
 `get_composite()`, `get_drawn_element()`, `get_text()`, `get_text_panel()`,
 `get_legend()`, `get_legend_group()`, `get_legend_entry()`,
-`get_legend_symbol()` and `get_grid_lines()`; `get_axis()` and `get_ticks()`
+`get_legend_symbol()`, `get_table()` and `get_grid_lines()`; `get_axis()` and `get_ticks()`
 return only the matching selected declaration snapshot, and `get_placement()`
 returns the isolated floating `Placement` snapshot or `None`. Passing a
 view back to `plot.component(view)` reattaches it with its rail side/gap,
@@ -587,6 +587,51 @@ plot = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).component(rail, side="right", gap=4.0
 view = plot.get_components()[0]
 assert view.side == "right" and view.gap == 4.0
 copy = scatter(x=[0.0, 1.0], y=[0.0, 1.0]).component(view)
+```
+
+Native `Table` declarations and detached `Cell` values attach through the same
+`plot.component(..., side=..., gap=..., facet=...)` rail path; a detached cell
+uses the native standalone one-cell table with weight tracks. Mounted tables
+keep their exact cell values, sources, display overrides, spans, headers,
+tracks, numeric formats and explicit or construction-default themes.
+`plot.get_components()[i].get_table()` returns an isolated `Table` snapshot
+(or `None` for other kinds), and reattaching the component view keeps its
+side, gap, target and theme without replacing the source table. Table callback
+roots stay alive through owners, copies, readback snapshots and
+reattachment, and release on GC.
+
+```python
+from lichtung_plot import NumericFormat, Text, scatter
+from lichtung_plot.plots import Cell, Table
+
+table = (
+    Table.empty(2, 2)
+    .set_cell(0, 0, "A")
+    .set_cell(0, 1, 3)
+    .set_cell(1, 0, "B")
+    .set_cell(1, 1, 5)
+    .column_headers(["site", "n"])
+    .table_value_format(1, NumericFormat.from_specifier(".1f"))
+)
+cell = Cell("total", display=Text("All sites"), column_span=2)
+host = (
+    scatter(x=[0.0, 1.0], y=[1.0, 2.0])
+    .size(640, 420)
+    .component(table, side="bottom", gap=6.0)
+    .component(cell, side="right", gap=4.0)
+)
+table_rail, cell_rail = host.get_components()
+assert (table_rail.side, table_rail.gap) == ("bottom", 6.0)
+readback = table_rail.get_table()
+assert isinstance(readback, Table) and readback.table_shape() == (2, 2)
+assert readback.column_header(0).value == "site"
+assert readback.cell(0, 1).value == 3
+assert readback.cell(0, 1).source == table.cell(0, 1).source
+assert cell_rail.get_table().cell(0, 0).display == Text("All sites")
+copy = scatter(x=[0.0, 1.0], y=[1.0, 2.0]).component(table_rail)
+assert copy.get_components()[0].get_table().cell(0, 1).value == 3
+out = host.render()
+assert "All sites" in out.encode("svg", preserve_text=True).decode()
 ```
 
 `guides.Legend.groups([...])` stacks independent `LegendGroup` sections in one

@@ -13,6 +13,7 @@ import lichtung_plot as lp
 from lichtung_plot import DataError, NumericFormat, Theme
 from lichtung_plot.formatting import NumericPrecision
 from lichtung_plot.data import Duration
+from lichtung_plot.layout import FacetCell
 from lichtung_plot.plots import Cell, Table
 
 
@@ -563,3 +564,170 @@ def test_table_hit_cell_roles_identity_exact_cell_and_source() -> None:
     assert row_header.row_id == 9 and row_header.column_key is None
     assert row_header.cell.value == "r1"
     assert row_header.cell.source == t.row_header(1).source
+
+
+def test_table_and_cell_plot_rails_preserve_sources_theme_and_readback() -> None:
+    default, explicit = Theme.nature(), Theme.science()
+    with Theme.context(default):
+        t = lp.table(rows=[["A", 3], ["B", None]])
+    t = (
+        t.column_headers(["site", "n"])
+        .row_headers(["r0", "r1"])
+        .table_value_format(1, NumericFormat.from_specifier(".1f"))
+        .theme(explicit)
+    )
+    host = (
+        lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])
+        .size(700, 500)
+        .component(t, side="bottom", gap=6.0)
+    )
+    view, = host.get_components()
+    assert (view.side, view.gap, view.get_target()) == ("bottom", 6.0, None)
+    with Theme.context(Theme.publication()):
+        readback = view.get_table()
+    assert isinstance(readback, Table) and readback.table_shape() == (2, 2)
+    assert readback.get_theme() == explicit
+    assert readback.get_default_theme() == default
+    assert readback.column_header(0).value == "site"
+    assert readback.row_header(1).value == "r1"
+    format = readback.get_numeric_format(target="table_value", owner=1)
+    assert format is not None and format.precision.digits == 1
+    for row in range(2):
+        for column in range(2):
+            expected, actual = t.cell(row, column), readback.cell(row, column)
+            assert actual.value == expected.value and actual.source == expected.source
+    assert readback.set_cell_value(0, 1, 9) is readback
+    assert readback.cell(0, 1).value == 9
+    assert t.cell(0, 1).value == 3 and view.get_table().cell(0, 1).value == 3
+
+    rebound = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).component(view)
+    attached, = rebound.get_components()
+    assert (attached.side, attached.gap) == ("bottom", 6.0)
+    assert attached.get_table().get_theme() == explicit
+    assert attached.get_table().get_default_theme() == default
+    assert attached.get_table().cell(0, 1).value == 3
+
+    faceted = (
+        lp.scatter(x=[0.0, 1.0, 0.0, 1.0], y=[1.0, 2.0, 1.0, 2.0])
+        .facet_row(["A", "A", "B", "B"])
+        .component(t, side="bottom", gap=4.0, facet="A")
+    )
+    facet_view, = faceted.get_components()
+    assert facet_view.get_target() == FacetCell.single("A")
+    assert (facet_view.side, facet_view.gap) == ("bottom", 4.0)
+
+    cell = Cell("bound", display=lp.Text("shown"), row_span=2, column_span=3)
+    cell_host = (
+        lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])
+        .component(cell, side="left", gap=3.0)
+        .component(cell, side="bottom", gap=4.0)
+    )
+    left, bottom = cell_host.get_components()
+    assert (left.side, left.gap, bottom.side, bottom.gap) == (
+        "left", 3.0, "bottom", 4.0,
+    )
+    for component in (left, bottom):
+        table = component.get_table()
+        assert isinstance(table, Table) and table.table_shape() == (1, 1)
+        snapshot = table.cell(0, 0)
+        assert snapshot.value == "bound" and snapshot.display == lp.Text("shown")
+        assert snapshot.get_span() == (1, 1) and snapshot.source == cell.source
+    copied_cell = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).component(left)
+    assert copied_cell.get_components()[0].get_table().cell(0, 0).source == cell.source
+
+    draft = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])
+    source = lp.table(rows=[["old"]])
+    failure = LookupError("gap conversion refused")
+
+    class ReentrantGap:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def __float__(self) -> float:
+            self.calls += 1
+            draft.title(f"inner {self.calls}")
+            if self.calls == 1:
+                return 5.0
+            raise failure
+
+    gap = ReentrantGap()
+    with pytest.raises(RuntimeError, match="stale edit"):
+        draft.component(source, side="bottom", gap=gap)
+    assert draft.get_title() == lp.Text("inner 1") and not draft.get_components()
+    with pytest.raises(LookupError) as caught:
+        draft.component(source, side="bottom", gap=gap)
+    assert caught.value is failure
+    assert draft.get_title() == lp.Text("inner 2") and not draft.get_components()
+
+    stable = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])
+
+    class SourceGap:
+        def __float__(self) -> float:
+            source.set_cell_value(0, 0, "inner")
+            return 2.0
+
+    stable.component(source, side="top", gap=SourceGap())
+    mounted, = stable.get_components()
+    assert (mounted.side, mounted.gap) == ("top", 2.0)
+    assert mounted.get_table().cell(0, 0).value == "inner"
+
+
+def test_table_rail_callback_roots_follow_lifetime_copy_readback_and_gc() -> None:
+    calls: list[tuple[int, int]] = []
+
+    def emit(ctx):
+        assert ctx.set.role == "table_values" and ctx.set.owner.plot_kind == "table"
+        calls.append((ctx.value.identity.row_slot, ctx.value.operand.integer))
+        return "<" + ctx.format_builtin() + ">"
+
+    callback_ref = weakref.ref(emit)
+    fmt = NumericFormat(
+        precision=NumericPrecision.fractional(0), grouping=True, value_function=emit,
+    )
+    source = (
+        lp.table(rows=[[2**53 + 1], [7]])
+        .size(700, 450)
+        .table_value_format(0, fmt)
+    )
+    host = (
+        lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])
+        .size(700, 450)
+        .component(source, side="bottom", gap=5.0)
+    )
+    del fmt, emit, source
+    gc.collect()
+    assert callback_ref() is not None and calls == []
+    copied = host.copy()
+    view, = host.get_components()
+    readback = view.get_table()
+    assert isinstance(readback, Table)
+    del host
+    gc.collect()
+    assert callback_ref() is not None
+
+    out = copied.render()
+    assert calls == [(0, 2**53 + 1), (1, 7)]
+    assert b"&lt;9,007,199,254,740,993&gt;" in out.encode("svg", preserve_text=True)
+    calls.clear()
+    out.encode("png")
+    assert calls == []
+
+    read_svg = readback.render().encode("svg", preserve_text=True)
+    assert calls == [(0, 2**53 + 1), (1, 7)]
+    assert b"&lt;9,007,199,254,740,993&gt;" in read_svg
+
+    calls.clear()
+    rebound = (
+        lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])
+        .size(700, 450)
+        .component(view, side="top", gap=2.0)
+    )
+    del copied, view, readback
+    gc.collect()
+    assert callback_ref() is not None
+    out2 = rebound.render()
+    assert calls == [(0, 2**53 + 1), (1, 7)]
+    assert b"&lt;9,007,199,254,740,993&gt;" in out2.encode("svg", preserve_text=True)
+    del rebound, out, out2
+    gc.collect()
+    assert callback_ref() is None

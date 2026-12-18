@@ -21,7 +21,7 @@ from lichtung_plot.coordinates import AxisRef, CalendarUnit, SecondaryAxis, Tick
 from lichtung_plot.elements import CellHit, CellRole, DrawnElement, ElementRef, Hit, SignificanceLayout
 from lichtung_plot.formatting import TimeFormat, TimeGranularity
 from lichtung_plot.layout import Insets, Length, PanelPath, TrackSize
-from lichtung_plot.plots import Bar, Beeswarm, Cell, CellSide, CellStyle, Heatmap, LinePath, Matrix, Table, TableField
+from lichtung_plot.plots import Bar, Beeswarm, Cell, CellSide, CellStyle, Heatmap, LinePath, Matrix, Scatter, Table, TableField
 from lichtung_plot.style import Paint, Stroke
 from lichtung_plot.theme import TextTheme
 from lichtung_plot.data import DateValues, Duration, RawKey, Timestamp, TimeValues, Wide
@@ -98,6 +98,10 @@ def table_contract() -> None:
     t.numeric_format(None, target="table_value", owner=1)
     t.numeric_format(fmt, target="table_value")  # type: ignore[call-overload]
     t.numeric_format(fmt, target="table_value", variable=1, owner=1)  # type: ignore[call-overload]
+    host = scatter(x=[0.0, 1.0], y=[1.0, 2.0])
+    assert_type(host.component(t, side="bottom", gap=4.0), Scatter)
+    assert_type(host.component(cell, side="left"), Scatter)
+    assert_type(host.get_components()[0].get_table(), Table | None)
     t.x_limits(0.0, 1.0)  # type: ignore[attr-defined]
     t.x_tick_format(None)  # type: ignore[attr-defined]
     t.facet_row("A")  # type: ignore[attr-defined]
