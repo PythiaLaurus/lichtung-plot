@@ -66,7 +66,7 @@ pub(super) fn schema(ctx: &mut Schema, name: &str) -> Option<serde_json::Value> 
         "guides" => grammar::array(grammar::record(ctx, STYLE_GUIDE)),
         "point_layers" => grammar::array(grammar::record(ctx, STYLE_POINT)),
         "bar_point_layers" => grammar::array(grammar::record(ctx, STYLE_BAR_POINT)),
-        "panel_text_annotations" => grammar::array(ctx.reference::<ProseStyle>()),
+        "panel_text_annotations" | "panel_tags" => grammar::array(ctx.reference::<ProseStyle>()),
         null_rows::FIELD => null_rows::schema(ctx),
         "waterfall_labels" => grammar::record(ctx, STYLE_WATERFALL),
         _ => return None,
@@ -330,14 +330,17 @@ fn apply_ordered<P, T>(
     Ok(())
 }
 
+const NOTE_ROLES: [(&str, bool); 2] = [("panel_text_annotations", false), ("panel_tags", true)];
+
 fn capture_notes<'a>(
+    field: &str,
     notes: impl Iterator<Item = &'a crate::Text>,
     fields: &mut InlineTable,
 ) -> Result<()> {
     let mut slots = toml_edit::Array::new();
     for (index, note) in notes.enumerate() {
-        let style = ProseStyle::capture(note)
-            .map_err(|e| e.with_prefix(&format!("panel_text_annotations[{index}]")))?;
+        let style =
+            ProseStyle::capture(note).map_err(|e| e.with_prefix(&format!("{field}[{index}]")))?;
         if style.is_empty() {
             continue;
         }
@@ -348,7 +351,7 @@ fn capture_notes<'a>(
         slots.push(style.encode());
     }
     if !slots.is_empty() {
-        fields.insert("panel_text_annotations", slots.into());
+        fields.insert(field, slots.into());
     }
     Ok(())
 }
@@ -434,16 +437,19 @@ pub(super) fn capture(description: &PlotDescription, fields: &mut InlineTable) -
         &payload.bar_point_layers,
         BarPointAppearance::capture,
     );
-    capture_notes(
-        payload.added_layers.iter().filter_map(|entry| {
-            entry
-                .as_authored()?
-                .panel_annotation()?
-                .kind
-                .declared_text()
-        }),
-        fields,
-    )?;
+    for (field, tag) in NOTE_ROLES {
+        capture_notes(
+            field,
+            payload.added_layers.iter().filter_map(|entry| {
+                let note = entry.as_authored()?.panel_annotation()?;
+                if (note.role() == crate::elements::ElementRole::PanelTag) != tag {
+                    return None;
+                }
+                note.kind.declared_text()
+            }),
+            fields,
+        )?;
+    }
     if description.primary_present_spec() {
         null_rows::capture(&payload.heatmap_null_row_annotations, fields)?;
         if let Some(labels) = &payload.waterfall_labels {
@@ -457,9 +463,16 @@ pub(super) fn read(fields: &dyn TableLike) -> Result<StyleEdit> {
     let guides = ordered(fields, "guides", GuideAppearance::read)?;
     let points = ordered(fields, "point_layers", PointAppearance::read)?;
     let bar_points = ordered(fields, "bar_point_layers", BarPointAppearance::read)?;
-    let annotations = ordered(fields, "panel_text_annotations", |item| {
-        ProseStyle::decode(item, None)
-    })?;
+    let annotations = NOTE_ROLES
+        .into_iter()
+        .map(|(field, tag)| {
+            Ok((
+                field,
+                tag,
+                ordered(fields, field, |item| ProseStyle::decode(item, None))?,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let rows = null_rows::NullRows::read(fields)?;
     let waterfall = read_waterfall(fields)?;
     Ok(Box::new(move |description| {
@@ -495,21 +508,30 @@ pub(super) fn read(fields: &dyn TableLike) -> Result<StyleEdit> {
                 Ok(())
             },
         )?;
-        let mut notes = payload.added_layers.iter_mut().filter_map(|entry| {
-            let layer = entry.as_authored_mut()?;
-            layer.panel_annotation()?;
-            layer.elements[0].kind.declared_text_mut()
-        });
-        for (index, style) in annotations.into_iter().enumerate() {
-            let target = notes.next().ok_or_else(|| {
-                invalid(format!(
-                    "panel_text_annotations[{index}]: target lacks an authored style slot"
-                ))
-            })?;
-            if !style.is_empty() {
-                style.apply(target, "text").map_err(|error| {
-                    error.with_prefix(&format!("panel_text_annotations[{index}]"))
+        for (field, tag, styles) in annotations {
+            if styles.is_empty() {
+                continue;
+            }
+            let mut notes = payload.added_layers.iter_mut().filter_map(|entry| {
+                let layer = entry.as_authored_mut()?;
+                if (layer.panel_annotation()?.role() == crate::elements::ElementRole::PanelTag)
+                    != tag
+                {
+                    return None;
+                }
+                layer.elements[0].kind.declared_text_mut()
+            });
+            for (index, style) in styles.into_iter().enumerate() {
+                let target = notes.next().ok_or_else(|| {
+                    invalid(format!(
+                        "{field}[{index}]: target lacks an authored style slot"
+                    ))
                 })?;
+                if !style.is_empty() {
+                    style
+                        .apply(target, "text")
+                        .map_err(|error| error.with_prefix(&format!("{field}[{index}]")))?;
+                }
             }
         }
         rows.apply(description)?;
@@ -593,18 +615,30 @@ pub(super) fn project(source: &dyn TableLike, target: &mut InlineTable) -> Resul
                         let text = element
                             .get("text")
                             .ok_or_else(|| invalid("missing panel annotation text"))?;
-                        attached.push(crate::Text::decode(text, None)?);
+                        attached.push((
+                            element.get("kind").and_then(Item::as_str) == Some("panel_tag"),
+                            crate::Text::decode(text, None)?,
+                        ));
                     }
                 }
             }
         }
     }
-    capture_notes(
-        attached
-            .iter()
-            .chain(notes.iter().map(PlotTextAnnotation::get_text)),
-        target,
-    )?;
+    for (field, tag) in NOTE_ROLES {
+        capture_notes(
+            field,
+            attached
+                .iter()
+                .filter_map(|(is_tag, text)| (*is_tag == tag).then_some(text))
+                .chain(
+                    notes
+                        .iter()
+                        .filter(|n| n.is_panel_tag() == tag)
+                        .map(PlotTextAnnotation::get_text),
+                ),
+            target,
+        )?;
+    }
     if source.get("primary_present").and_then(Item::as_bool) != Some(false) {
         null_rows::project(source, target)?;
         if let Some(labels) =

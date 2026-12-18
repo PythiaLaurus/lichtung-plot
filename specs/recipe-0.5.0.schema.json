@@ -1088,6 +1088,7 @@
                 "role": {
                   "enum": [
                     "text",
+                    "panel_tag",
                     "path_text"
                   ]
                 },
@@ -6619,6 +6620,104 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor"
+            },
+            "arrow": {
+              "type": "object"
+            },
+            "at": {
+              "additionalProperties": false,
+              "properties": {
+                "point": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "transform": {}
+              },
+              "required": [
+                "point"
+              ],
+              "type": "object"
+            },
+            "blend": {
+              "type": "string"
+            },
+            "clip": {
+              "$ref": "#/$defs/DataClip"
+            },
+            "fill": {},
+            "fill_rule": {
+              "type": "string"
+            },
+            "isolation": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "panel_tag"
+            },
+            "name": {
+              "type": "string"
+            },
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "opacity": {
+              "$ref": "#/$defs/f64"
+            },
+            "path_effects": {
+              "type": "array"
+            },
+            "point_outline": {},
+            "point_radius": {
+              "$ref": "#/$defs/f64"
+            },
+            "point_shape": {
+              "$ref": "#/$defs/PointShapeInput"
+            },
+            "range_effect": {
+              "enum": [
+                "include",
+                "exclude"
+              ]
+            },
+            "rotation": {
+              "$ref": "#/$defs/f64"
+            },
+            "stroke": {},
+            "text": {
+              "$ref": "#/$defs/TextContent"
+            },
+            "text_position": {
+              "$ref": "#/$defs/DataAreaCorner"
+            },
+            "transform": {},
+            "viewport": {
+              "$ref": "#/$defs/Rect"
+            },
+            "visible": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "text_position"
           ],
           "type": "object"
         },
@@ -44504,6 +44603,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "panel_text_annotations",
+                        "panel_tags",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "line_alpha",
@@ -45165,6 +45265,12 @@
               "format"
             ],
             "type": "object"
+          },
+          "type": "array"
+        },
+        "panel_tags": {
+          "items": {
+            "$ref": "#/$defs/ProseStyle"
           },
           "type": "array"
         },
@@ -48002,6 +48108,7 @@
                         "point_layers",
                         "bar_point_layers",
                         "panel_text_annotations",
+                        "panel_tags",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "line_alpha",
@@ -48666,6 +48773,12 @@
           },
           "type": "array"
         },
+        "panel_tags": {
+          "items": {
+            "$ref": "#/$defs/ProseStyle"
+          },
+          "type": "array"
+        },
         "panel_text_annotations": {
           "items": {
             "$ref": "#/$defs/ProseStyle"
@@ -48854,6 +48967,25 @@
       "additionalProperties": false,
       "allOf": [
         {
+          "if": {
+            "properties": {
+              "panel_tag": {
+                "const": true
+              }
+            },
+            "required": [
+              "panel_tag"
+            ]
+          },
+          "then": {
+            "properties": {
+              "position": {
+                "$ref": "#/$defs/DataAreaCorner"
+              }
+            }
+          }
+        },
+        {
           "anyOf": [
             {
               "oneOf": [
@@ -48891,6 +49023,9 @@
       "properties": {
         "facet": {
           "$ref": "#/$defs/FacetCell"
+        },
+        "panel_tag": {
+          "$ref": "#/$defs/bool"
         },
         "position": {
           "$ref": "#/$defs/TextPosition"

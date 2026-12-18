@@ -295,3 +295,39 @@ fn disjoint_notes_keep_their_declaration_indices_and_targets_on_reuse() -> Resul
     assert_eq!(owners, [&all]);
     Ok(())
 }
+
+#[test]
+fn explicit_identifier_keeps_its_role_and_corner_after_edit_and_reuse() -> Result<()> {
+    use lichtung_plot::elements::PanelTagOptions;
+    let plot = chart()
+        .text_annotation(PlotTextAnnotation::new(DataAreaCorner::TopLeft, "note")?)
+        .panel_tag_with(
+            "original",
+            PanelTagOptions::default().corner(DataAreaCorner::BottomRight),
+        )?;
+    let root = plot.element_ref(LayerSlot::Added(1))?;
+    let tag = plot.element_ref(ElementQuery::children(&root).role(ElementRole::PanelTag))?;
+    let edited = plot.edit_elements([tag.clone()], [ElementEdit::text("B")])?;
+    let snapshot = edited.read_element(&tag)?;
+    let donor = snapshot.get_element().unwrap();
+    assert_eq!(donor.role(), ElementRole::PanelTag);
+    assert_eq!(
+        donor.get_at().and_then(TextPosition::as_corner),
+        Some(DataAreaCorner::BottomRight)
+    );
+    let before = edited.render()?;
+    let note = before
+        .text_metrics(TextTarget::panel_annotation(0))?
+        .visible_bounds()
+        .unwrap();
+    let ink = before.text_metrics(&tag)?.visible_bounds().unwrap();
+    assert!(ink.left() > note.left() + note.width() && ink.top() > note.top() + note.height());
+    let frame = chart().add(donor.clone())?.render_for_picking()?;
+    let item = frame
+        .elements()
+        .iter()
+        .find(|el| el.role() == ElementRole::PanelTag)
+        .unwrap();
+    assert_eq!(item.ink_bounds(), Some(ink));
+    Ok(())
+}

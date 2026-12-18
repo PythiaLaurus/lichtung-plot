@@ -228,7 +228,10 @@ fn capability_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])
         (Cap::EstimateStatus, &["estimate_status"]),
         (Cap::Markers, &["markers_visible"]),
         (Cap::CategoricalScale, &["categorical_color_scale"]),
-        (Cap::TextAnnotation, &["panel_text_annotations"]),
+        (
+            Cap::TextAnnotation,
+            &["panel_text_annotations", "panel_tags"],
+        ),
         (Cap::PointOutline, &["point_outline_visible"]),
         (Cap::Legend, &["legend", "legend_composition"]),
         (

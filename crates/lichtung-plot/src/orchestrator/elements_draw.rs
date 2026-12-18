@@ -1683,6 +1683,7 @@ fn has_text_template_or_custom(layer: &AuthoredLayer) -> bool {
             ElementKind::Text {
                 text,
                 position: None,
+                ..
             } if is_text_template(text) => return true,
             ElementKind::Custom { .. } => return true,
             ElementKind::Group { children } => stack.extend(children),
@@ -2302,7 +2303,7 @@ fn collect_leaf_text_requirements(
                 census.push_element(text)?;
             }
         }
-        ElementKind::Text { text, position } => {
+        ElementKind::Text { text, position, .. } => {
             if position.is_some() {
                 return crate::layout::text::push_annotation(
                     census.requirements,

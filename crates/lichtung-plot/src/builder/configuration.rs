@@ -939,6 +939,31 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
+    /// Attach an explicit top-left panel identifier, even when automatic tags are off.
+    pub fn panel_tag(self, text: impl Into<crate::Text>) -> crate::Result<Self>
+    where
+        K: crate::kind::TextAnnotation,
+    {
+        self.panel_tag_with(text, crate::elements::PanelTagOptions::default())
+    }
+
+    /// Attach an explicit panel identifier to the selected corner and views.
+    pub fn panel_tag_with(
+        self,
+        text: impl Into<crate::Text>,
+        options: crate::elements::PanelTagOptions,
+    ) -> crate::Result<Self>
+    where
+        K: crate::kind::TextAnnotation,
+    {
+        let mut note = PlotTextAnnotation::new(options.corner, text)?.into_panel_tag()?;
+        if let Some(target) = options.target {
+            note = note.target(target);
+        }
+        note.validate_target(&self)?;
+        Ok(self.text_annotation(note))
+    }
+
     /// Attach a single text element at its authored corner or typed coordinates.
     /// The new added layer and its text child can both be read and edited.
     #[must_use]

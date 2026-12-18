@@ -2512,6 +2512,11 @@ impl PyElement {
         Ok(native.get_point_labels().cloned().map(PyPointLabels))
     }
 
+    fn get_text(&self, py: Python<'_>) -> PyResult<Option<PyText>> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.get_text().map(PyText::from))
+    }
+
     fn get_at(&self, py: Python<'_>) -> PyResult<Option<PyTextPosition>> {
         let (native, _) = self.snapshot(py)?;
         Ok(native

@@ -70,6 +70,22 @@ forward!(point_alpha_label_format(format: impl Into<Option<NumericFormat>>) => P
 forward!(line_alpha_label_format(format: impl Into<Option<NumericFormat>>) => LineAlpha);
 forward!(fill_alpha_label_format(format: impl Into<Option<NumericFormat>>) => FillAlpha);
 forward!(significance_mark_style(style: SignificanceMarkStyle) => SignificanceStyle);
+impl<K: kind::TextAnnotation> PlotAdapter<'_, K> {
+    /// Attach an explicit top-left panel identifier.
+    pub fn panel_tag(mut self, text: impl Into<Text>) -> crate::Result<Self> {
+        self.plot = self.plot.panel_tag(text)?;
+        Ok(self)
+    }
+    /// Attach an explicit identifier at the requested corner and views.
+    pub fn panel_tag_with(
+        mut self,
+        text: impl Into<Text>,
+        options: crate::elements::PanelTagOptions,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.panel_tag_with(text, options)?;
+        Ok(self)
+    }
+}
 forward!(text_annotation(annotation: PlotTextAnnotation) => TextAnnotation);
 forward!(x_category_labels(selection: CategoryLabelSelection) => CategoricalX);
 forward!(y_category_labels(selection: CategoryLabelSelection) => CategoricalY);

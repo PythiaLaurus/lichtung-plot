@@ -56,7 +56,7 @@ const LEAF: &[grammar::Field] = &[
         path
     }),
     grammar::custom("role", false, |_| {
-        grammar::choices(&["text", path_text::KIND])
+        grammar::choices(&["text", "panel_tag", path_text::KIND])
     }),
     grammar::optional::<ProseStyle>("text"),
     grammar::optional::<bool>("visible"),
@@ -107,8 +107,8 @@ impl Leaves {
         }
         compositing.insert(&mut row);
         if !row.is_empty() {
-            if role == ElementRole::PathText {
-                row.insert("role", path_text::KIND.into());
+            if role != ElementRole::Text {
+                row.insert("role", role.as_str().into());
             }
             row.insert("element_path", self.path.encode());
             self.rows.push(Value::from(row));
@@ -150,7 +150,7 @@ impl Leaves {
                 .ok_or_else(|| invalid(format!("missing element {key}")))
         };
         match element.get("kind").and_then(Item::as_str) {
-            Some(kind @ ("text" | path_text::KIND)) => {
+            Some(kind @ ("text" | "panel_tag" | path_text::KIND)) => {
                 self.text(
                     ElementRole::from_name(kind).expect("native text role"),
                     element
@@ -240,7 +240,8 @@ impl Elements {
             let role = match fields.get("role").map(Item::as_str) {
                 None | Some(Some("text")) => ElementRole::Text,
                 Some(Some(path_text::KIND)) => ElementRole::PathText,
-                _ => return Err(invalid("expected role text or path_text")),
+                Some(Some("panel_tag")) => ElementRole::PanelTag,
+                _ => return Err(invalid("expected role text, panel_tag or path_text")),
             };
             let compositing = Compositing::read(fields)?;
             // A pure compositing edit must not reset the receiver's typography.

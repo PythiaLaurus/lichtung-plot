@@ -1976,6 +1976,16 @@ _AnnotationSelf = TypeVar("_AnnotationSelf", bound="_Annotations")
 class _Annotations:
     __slots__ = ()
 
+    def panel_tag(
+        self: _AnnotationSelf, text: TextInput, *,
+        corner: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_left",
+        facet: _FacetAddress | None = None,
+        target: Literal["all"] | PanelPath | PanelSelection | Sequence[PanelPath] | None = None,
+    ) -> _AnnotationSelf:
+        """Attach an explicit identifier to the selected panel corner."""
+        note = _native.PlotTextAnnotation(TextPosition.corner(corner), text, facet=facet, target=target)
+        return self.text_annotation(note._as_panel_tag())
+
     @overload
     def text_annotation(self: _AnnotationSelf, position: _native.PlotTextAnnotation) -> _AnnotationSelf: ...
 

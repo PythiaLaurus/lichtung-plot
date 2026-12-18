@@ -258,6 +258,7 @@ def text_frame_contract(theme: Theme) -> None:
 
 def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap, waterfall: Waterfall) -> None:
     text = Text.math("x")
+    assert_type(sc.panel_tag(text, corner="bottom_left"), Scatter)
     assert_type(sc.title(text).get_title(), Text | None)
     assert_type(sc.point_size_label(text).get_point_size_label(), Text | None)
     assert_type(line.line_width_label(text).get_line_width_label(), Text | None)

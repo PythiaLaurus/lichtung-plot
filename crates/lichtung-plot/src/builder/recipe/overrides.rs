@@ -2123,7 +2123,15 @@ fn capture_element(
                         .map_err(|e| e.with_prefix(&format!("{path}.guide")))?,
                 );
             } else {
-                t.insert("kind", "text".into());
+                t.insert(
+                    "kind",
+                    if el.role() == ElementRole::PanelTag {
+                        "panel_tag"
+                    } else {
+                        "text"
+                    }
+                    .into(),
+                );
                 if let Some(position) = el.get_at() {
                     t.insert("text_position", position.encode());
                 }
@@ -2800,7 +2808,7 @@ fn read_element_template(
     } else {
         table_checked(item, |k| {
             if k == "text_position" {
-                return kind_str == "text" && allow_data_bindings;
+                return matches!(kind_str, "text" | "panel_tag") && allow_data_bindings;
             }
             matches!(
                 k,
@@ -3026,14 +3034,19 @@ fn read_element_template(
             };
             e
         }
-        "text" | path_text::KIND => {
+        "text" | "panel_tag" | path_text::KIND => {
             let text = field::<Text>(t, "text", None)?.require_recipe_content(path)?;
-            if kind_str == "text" {
+            if kind_str == "panel_tag" {
+                text.validate_content("panel tag")?;
+                let corner = field(t, "text_position", None)?;
+                Element::panel_annotation(crate::text::TextPosition::corner(corner), text, true)
+            } else if kind_str == "text" {
                 if let Some(position) = t.get("text_position") {
                     text.validate_content("panel text")?;
                     Element::panel_annotation(
                         crate::text::TextPosition::decode(position, None)?,
                         text,
+                        false,
                     )
                 } else {
                     Element::text(text)
@@ -4023,6 +4036,17 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                     ("upper", num_arr),
                 ],
                 &[],
+            ),
+            variant(
+                "panel_tag",
+                vec![
+                    ("text", Text::recipe_content_schema(ctx)),
+                    (
+                        "text_position",
+                        ctx.reference::<crate::coordinates::DataAreaCorner>(),
+                    ),
+                ],
+                &["text", "text_position"],
             ),
             variant(
                 "text",
@@ -5460,7 +5484,10 @@ fn find_element_path(
 fn guarded_style_role(role: ElementRole) -> Option<ElementRole> {
     matches!(
         role,
-        ElementRole::PathText | ElementRole::ReferenceLine | ElementRole::ReferenceBand
+        ElementRole::PathText
+            | ElementRole::PanelTag
+            | ElementRole::ReferenceLine
+            | ElementRole::ReferenceBand
     )
     .then_some(role)
 }
@@ -7919,6 +7946,7 @@ pub(crate) fn project_style_overrides_from_source(source: &dyn TableLike) -> Res
                 })?;
             match leaf.get("kind").and_then(Item::as_str) {
                 Some(path_text::KIND) => selector.role = Some(ElementRole::PathText),
+                Some("panel_tag") => selector.role = Some(ElementRole::PanelTag),
                 Some("guide") => {
                     let guide = leaf
                         .get("guide")

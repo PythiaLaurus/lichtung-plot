@@ -671,6 +671,7 @@ role_layouts! {
 }
 
 const ANNOTATION_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<bool>("panel_tag"),
     grammar::mandatory::<TextPosition>("position"),
     grammar::custom("text", true, Text::recipe_content_schema),
     grammar::optional::<crate::layout::FacetCell>("facet"),
@@ -680,7 +681,13 @@ const ANNOTATION_FIELDS: &[grammar::Field] = &[
 impl Codec for crate::spec::PlotTextAnnotation {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::with(
-            grammar::record(ctx, ANNOTATION_FIELDS),
+            grammar::with(
+                grammar::record(ctx, ANNOTATION_FIELDS),
+                serde_json::json!({
+                    "if": {"required":["panel_tag"],"properties":{"panel_tag":{"const":true}}},
+                    "then": {"properties":{"position":ctx.reference::<DataAreaCorner>()}}
+                }),
+            ),
             grammar::at_most_one(&["facet", "target"]),
         )
     }
@@ -689,6 +696,9 @@ impl Codec for crate::spec::PlotTextAnnotation {
         let mut fields = InlineTable::new();
         if let Some(target) = self.get_target() {
             target.encode_annotation(&mut fields);
+        }
+        if self.is_panel_tag() {
+            fields.insert("panel_tag", true.into());
         }
         fields.insert("position", self.position().encode());
         fields.insert("text", self.content().encode());
@@ -700,6 +710,11 @@ impl Codec for crate::spec::PlotTextAnnotation {
             field(fields, "position", None)?,
             field::<Text>(fields, "text", None)?,
         )?;
+        let note = if field(fields, "panel_tag", Some(false))? {
+            note.into_panel_tag()?
+        } else {
+            note
+        };
         Ok(
             match ViewTarget::decode_annotation(fields, "panel annotation")? {
                 Some(target) => note.target(target),

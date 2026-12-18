@@ -1049,6 +1049,14 @@ covered cell with its anchor. Missing roles never fall back to another owner.
   of `PlotTextAnnotation` in its Plot, including hidden declarations.
   Figure-relative coordinates still belong to that Plot's panel. The mounted
   note is an `ElementRole::Text` declaration under that added layer.
+  An explicit `Plot::panel_tag(text)?` is a corner note with distinct role
+  `ElementRole::PanelTag` (Python `PANEL_TAG`). Its default corner is top left;
+  `panel_tag_with(text, PanelTagOptions::default().corner(...).facet(...))?`
+  and Python `panel_tag(text, corner=..., facet=...)` select the same views
+  as an ordinary note. A tag retains its role and corner through edits, readback
+  and reattachment. A plain corner note never becomes an identifier. Full
+  authored layers use kind `panel_tag` and a corner `text_position`; Style
+  projects appearance by ordinal separately for tags and ordinary notes.
   `TextTarget::panel_annotation(i)`, its owned `ElementRef` (or an eligible
   layer ref with one text declaration, counting hidden siblings) and
   `TextTarget::Element(ref)` address the same frozen occurrence and measured

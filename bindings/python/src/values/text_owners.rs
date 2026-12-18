@@ -107,6 +107,13 @@ impl PyPlotTextAnnotation {
         Ok(annotation)
     }
 
+    fn _as_panel_tag(&self) -> PyResult<Self> {
+        Ok(Self {
+            native: self.native.clone().into_panel_tag().map_err(native_error)?,
+            target: self.target.clone(),
+        })
+    }
+
     #[getter]
     fn position(&self) -> PyTextPosition {
         PyTextPosition {

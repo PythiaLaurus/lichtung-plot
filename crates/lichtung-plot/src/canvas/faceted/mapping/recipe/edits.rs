@@ -489,7 +489,13 @@ fn capture_controls(
                 .ok_or_else(|| invalid("expected a panel annotation"))?;
             let pos = e.get_at().expect("note position").clone();
             let text = e.kind.declared_text().expect("note text").clone();
-            notes.push(PlotTextAnnotation::at(pos, text)?.encode());
+            let note = PlotTextAnnotation::at(pos, text)?;
+            let note = if e.role() == crate::elements::ElementRole::PanelTag {
+                note.into_panel_tag()?
+            } else {
+                note
+            };
+            notes.push(note.encode());
         }
     }
     if !notes.is_empty() {

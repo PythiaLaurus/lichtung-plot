@@ -10,7 +10,7 @@ pub use crate::significance::{
     SignificanceMark, SignificanceMarkInput, SignificanceOrder, SignificancePlacement,
     SignificanceTarget, SignificanceTargetInput,
 };
-pub use crate::spec::{PlotTextAnnotation, SignificanceMarkStyle};
+pub use crate::spec::{PanelTagOptions, PlotTextAnnotation, SignificanceMarkStyle};
 
 mod connector;
 pub use connector::ConnectorSpec;

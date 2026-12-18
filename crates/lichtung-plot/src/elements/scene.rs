@@ -1330,6 +1330,8 @@ pub enum ElementKind {
         text: Text,
         /// Semantic reference for a panel annotation, including corner inset semantics.
         position: Option<Box<crate::text::TextPosition>>,
+        /// An explicit panel identifier, distinct from an ordinary corner note.
+        panel_tag: bool,
     },
     /// A single text unit placed along a non-painting path.
     PathText {
@@ -2001,14 +2003,26 @@ impl Element {
         Self::new(ElementKind::Text {
             text: text.into(),
             position: None,
+            panel_tag: false,
         })
     }
 
-    pub(crate) fn panel_annotation(position: crate::text::TextPosition, text: crate::Text) -> Self {
+    pub(crate) fn panel_annotation(
+        position: crate::text::TextPosition,
+        text: crate::Text,
+        panel_tag: bool,
+    ) -> Self {
         Self::new(ElementKind::Text {
             text,
             position: Some(Box::new(position)),
+            panel_tag,
         })
+    }
+
+    /// Authored text of a text leaf, including panel tags, notes and path text.
+    #[must_use]
+    pub fn get_text(&self) -> Option<&Text> {
+        self.kind.declared_text()
     }
 
     /// Original typed reference of an attached panel annotation.
@@ -2577,6 +2591,9 @@ impl Element {
             ElementKind::Rect { .. } => R::Rectangle,
             ElementKind::Polygon { .. } => R::Polygon,
             ElementKind::Ribbon { .. } => R::Band,
+            ElementKind::Text {
+                panel_tag: true, ..
+            } => R::PanelTag,
             ElementKind::Text { .. } => R::Text,
             ElementKind::PathText { .. } => R::PathText,
             ElementKind::ImageAsset { .. } | ElementKind::PixelImage { .. } => R::Image,
@@ -3364,12 +3381,14 @@ fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
             ElementKind::Text {
                 text: t1,
                 position: p1,
+                panel_tag: a,
             },
             ElementKind::Text {
                 text: t2,
                 position: p2,
+                panel_tag: b,
             },
-        ) => t1 == t2 && p1 == p2,
+        ) => t1 == t2 && p1 == p2 && a == b,
         (
             ElementKind::ImageAsset {
                 asset: a1,

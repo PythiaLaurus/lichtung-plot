@@ -73,6 +73,7 @@ fn other_rows(el: &Element) -> bool {
         ElementKind::Text {
             text,
             position: None,
+            ..
         } => !text.needs_prose() && text.as_str().is_empty(),
         _ => false,
     }

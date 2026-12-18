@@ -87,6 +87,7 @@ const FIELDS: &[&str] = &[
     "point_layers",
     "bar_point_layers",
     "panel_text_annotations",
+    "panel_tags",
     null_rows::FIELD,
     "waterfall_labels",
     "point_alpha",

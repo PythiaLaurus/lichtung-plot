@@ -12,6 +12,7 @@ fn text_role(role: ElementRole) -> bool {
     matches!(
         role,
         ElementRole::Text
+            | ElementRole::PanelTag
             | ElementRole::PathText
             | ElementRole::DataLabel
             | ElementRole::MissingRow

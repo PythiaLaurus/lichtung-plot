@@ -604,7 +604,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Transform,
             F::Clip,
         ],
-        R::Text | R::PathText => vec![
+        R::Text | R::PanelTag | R::PathText => vec![
             F::TextColor,
             F::TextAlpha,
             F::FontSize,
@@ -761,7 +761,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
             vec![G::Rectangle]
         }
         R::Polygon | R::ViolinBody | R::Band | R::DensityFill => vec![G::Polygon],
-        R::Text | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
+        R::Text | R::PanelTag | R::PathText | R::DataLabel | R::StatusLabel => vec![G::Text],
         R::MissingRow => vec![G::Polygon, G::Text],
         R::Significance => vec![G::Path, G::Text],
         R::Image => vec![G::Image],

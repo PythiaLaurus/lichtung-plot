@@ -44,6 +44,8 @@ pub enum ElementRole {
     Polygon,
     /// Explicit author text declaration.
     Text,
+    /// An explicitly authored identifier at a panel corner.
+    PanelTag,
     /// Rigid text positioned along an explicit carrier.
     PathText,
     /// Local image asset or scientific pixel grid declaration.
@@ -122,6 +124,7 @@ impl ElementRole {
             Self::Rectangle => "rectangle",
             Self::Polygon => "polygon",
             Self::Text => "text",
+            Self::PanelTag => "panel_tag",
             Self::PathText => "path_text",
             Self::Image => "image",
             Self::Custom => "custom",
@@ -169,6 +172,7 @@ impl ElementRole {
             "rectangle" => Self::Rectangle,
             "polygon" => Self::Polygon,
             "text" => Self::Text,
+            "panel_tag" => Self::PanelTag,
             "path_text" => Self::PathText,
             "image" => Self::Image,
             "custom" => Self::Custom,

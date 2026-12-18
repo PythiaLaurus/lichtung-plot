@@ -165,9 +165,48 @@ pub enum DataAreaCorner {
     BottomRight,
 }
 
+/// Corner and optional view selection for an explicit panel identifier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelTagOptions {
+    pub(crate) corner: DataAreaCorner,
+    pub(crate) target: Option<crate::elements::ViewTarget>,
+}
+
+impl Default for PanelTagOptions {
+    fn default() -> Self {
+        Self {
+            corner: DataAreaCorner::TopLeft,
+            target: None,
+        }
+    }
+}
+
+impl PanelTagOptions {
+    /// Select a corner in the resolved mark panel.
+    #[must_use]
+    pub const fn corner(mut self, corner: DataAreaCorner) -> Self {
+        self.corner = corner;
+        self
+    }
+
+    /// Select a facet by its original key.
+    #[must_use]
+    pub fn facet(self, cell: impl Into<crate::layout::FacetCell>) -> Self {
+        self.target(crate::elements::ViewTarget::facet(cell))
+    }
+
+    /// Select the destination views using the ordinary panel-note rules.
+    #[must_use]
+    pub fn target(mut self, target: impl Into<crate::elements::ViewTarget>) -> Self {
+        self.target = Some(target.into());
+        self
+    }
+}
+
 /// Caller-owned text block anchored inside a chart panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlotTextAnnotation {
+    panel_tag: bool,
     target: Option<crate::elements::ViewTarget>,
     position: crate::text::TextPosition,
     text: crate::Text,
@@ -249,8 +288,26 @@ impl PlotTextAnnotation {
         Ok(Self {
             position,
             text,
+            panel_tag: false,
             target: None,
         })
+    }
+
+    /// Identify this corner annotation as an explicit panel tag.
+    pub fn into_panel_tag(mut self) -> crate::Result<Self> {
+        if self.position.as_corner().is_none() {
+            return Err(crate::Error::Data(
+                "panel_tag requires a panel corner".into(),
+            ));
+        }
+        self.panel_tag = true;
+        Ok(self)
+    }
+
+    /// Whether this annotation owns the explicit identifier of a panel.
+    #[must_use]
+    pub const fn is_panel_tag(&self) -> bool {
+        self.panel_tag
     }
 
     /// Select one original facet key (or crossed pair), including a literal "all".
@@ -316,10 +373,11 @@ impl PlotTextAnnotation {
             position,
             text,
             target,
+            panel_tag,
         } = self;
         let mut layer =
             crate::elements::AuthoredLayer::new(vec![crate::elements::Element::panel_annotation(
-                position, text,
+                position, text, panel_tag,
             )]);
         layer.facet_target = target;
         // The selected annotation batch owns the panel or figure clip.
