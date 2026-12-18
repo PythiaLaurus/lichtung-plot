@@ -1134,6 +1134,11 @@ pub(crate) fn element_is_standalone_local(el: &Element) -> Result<bool> {
             return Ok(false);
         }
         match &node.kind {
+            ElementKind::Connector { spec } if spec.resolved.is_none() => {
+                return Err(Error::Data(
+                    "layout connectors require Placement::connector or add_connector".into(),
+                ))
+            }
             ElementKind::Markers { .. }
             | ElementKind::Guide { .. }
             | ElementKind::Custom { .. }
@@ -2431,6 +2436,7 @@ fn collect_leaf_text_requirements(
         | ElementKind::Segment { .. }
         | ElementKind::Guide { .. }
         | ElementKind::Rect { .. }
+        | ElementKind::Connector { .. }
         | ElementKind::Path { .. }
         | ElementKind::Polygon { .. }
         | ElementKind::Arc { .. }
@@ -3674,7 +3680,10 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
         ElementKind::Guide { guide } if guide.is_band() => vec![G::Polygon],
         ElementKind::Line { .. } | ElementKind::Guide { .. } => vec![G::Line],
         ElementKind::Segment { .. } => vec![G::Segment],
-        ElementKind::Path { .. } | ElementKind::Arc { .. } | ElementKind::Curve { .. } => {
+        ElementKind::Connector { .. }
+        | ElementKind::Path { .. }
+        | ElementKind::Arc { .. }
+        | ElementKind::Curve { .. } => {
             vec![G::Path]
         }
         ElementKind::Rect { .. } => vec![G::Rectangle],
@@ -5790,7 +5799,16 @@ fn emit_leaf_element(
                 &mut shapes,
             )?;
         }
-        ElementKind::Path { path } => {
+        ElementKind::Path { .. } | ElementKind::Connector { .. } => {
+            let path = el
+                .get_path()
+                .or_else(|| el.get_connector()?.resolved.as_ref())
+                .ok_or_else(|| {
+                    Error::Data(
+                        "unresolved layout connector; use Placement::connector or add_connector"
+                            .into(),
+                    )
+                })?;
             let gap = layer_scales
                 .zip(layer)
                 .and_then(|(s, l)| s.lines.gaps.route(l, el, None));
@@ -8912,6 +8930,7 @@ fn element_has_projected_data(element: &Element, layer: Option<&AuthoredLayer>) 
                 _ => false,
             },
         },
+        ElementKind::Connector { spec } => spec.resolved.is_some(),
         ElementKind::Path { path } => !path.is_empty(),
         ElementKind::Polygon { geometry } => !geometry.to_path2d().is_empty(),
         ElementKind::Rect { .. }

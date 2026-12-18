@@ -12,6 +12,8 @@ pub use crate::significance::{
 };
 pub use crate::spec::{PlotTextAnnotation, SignificanceMarkStyle};
 
+mod connector;
+pub use connector::ConnectorSpec;
 pub(crate) mod drawn;
 pub(crate) mod drawn_store;
 pub(crate) mod model;

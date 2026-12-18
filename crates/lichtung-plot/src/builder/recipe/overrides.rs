@@ -1931,6 +1931,11 @@ fn capture_element(
     }
     let mut t = InlineTable::new();
     match &el.kind {
+        ElementKind::Connector { .. } => {
+            return Err(invalid(format!(
+                "{path}: layout connectors are not supported in recipes"
+            )))
+        }
         ElementKind::Guide { guide } => {
             // Never turn an unexportable facet selector into a broadcast.
             if let Some(target) = guide.get_target() {

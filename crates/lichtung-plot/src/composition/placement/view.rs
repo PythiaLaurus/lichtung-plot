@@ -104,6 +104,7 @@ impl Placement {
 impl NativeTarget<'_> {
     pub(crate) fn empty_frame(&self) -> Result<Rect> {
         match self.target {
+            ResolvedTarget::Connector(_) => Rect::new(0., 0., 0., 0.),
             ResolvedTarget::Box(frame) => Ok(frame),
             ResolvedTarget::At((x, y)) => {
                 let [w, h] = self.placement.requested.map(Option::unwrap_or_default);
@@ -122,6 +123,7 @@ impl NativeTarget<'_> {
             return None;
         }
         match self.target {
+            ResolvedTarget::Connector(_) => None,
             ResolvedTarget::At(_) => self.placement.point_request(),
             ResolvedTarget::Box(frame) => Some(RootRequest::size(frame.width(), frame.height())),
         }
@@ -130,6 +132,7 @@ impl NativeTarget<'_> {
     pub(crate) fn view(&self, bounds: Rect, layout_height: f64) -> Result<NativeViewport> {
         let (w, h) = (bounds.width(), bounds.height());
         let (frame, object) = match self.target {
+            ResolvedTarget::Connector(_) => (bounds, bounds),
             ResolvedTarget::At(point) => {
                 let requested = if self.reflow {
                     [None, None]

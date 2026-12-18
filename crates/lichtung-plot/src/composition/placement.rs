@@ -1214,36 +1214,19 @@ impl CompositionSource {
 
 #[derive(Clone)]
 pub(super) enum Target {
+    Connector,
     At(PlacePoint),
     Box(BoxTarget),
 }
 
 pub(super) enum ResolvedTarget {
+    Connector(Box<crate::Element>),
     At((f64, f64)),
     Box(Rect),
 }
 
-impl Target {
-    pub(crate) fn visit_rect_refs(&self, visit: &mut impl FnMut(&RectRef)) {
-        match self {
-            Self::At(point) => point.visit_rect_refs(visit),
-            Self::Box(target) => target.visit_rect_refs(visit),
-        }
-    }
-
-    pub(crate) fn visit_panel_paths(
-        &self,
-        visit: &mut impl FnMut(&crate::layout::PanelPath),
-    ) -> bool {
-        match self {
-            Self::At(point) => point.visit_panel_paths(visit),
-            Self::Box(target) => target.visit_panel_paths(visit),
-        }
-    }
-}
-
 /// An owned item and a placement in the original base scene's CSS coordinates.
-/// One placement chooses a point or a box; its optional boundary is independent
+/// One placement chooses a point, box or dual-target connector; its optional boundary is independent
 /// of its geometric target.
 #[derive(Clone)]
 #[must_use]
@@ -1280,6 +1263,30 @@ impl Placement {
             projection_from: None,
             content_axes: ContentAxes::default(),
         }
+    }
+
+    /// Connect two targets against this composition's first base.
+    pub fn connector(element: crate::Element) -> Result<Self> {
+        element.validate_connector()?;
+        Ok(Self::new(element.into(), Target::Connector))
+    }
+
+    fn source_element(&self) -> Option<&crate::Element> {
+        match &self.source.0 {
+            Source::Element(snapshot) => match snapshot.as_ref() {
+                crate::elements::ElementSnapshot::Element(el) => Some(el),
+                _ => None,
+            },
+            Source::Local(source) => Some(source.root()),
+            _ => None,
+        }
+    }
+
+    /// The dual-target declaration, retaining the authored endpoints and stroke.
+    #[must_use]
+    pub fn get_connector(&self) -> Option<&crate::Element> {
+        self.source_element()
+            .filter(|_| matches!(self.target, Target::Connector))
     }
 
     /// Place a source by its own viewport anchor.
@@ -1319,7 +1326,7 @@ impl Placement {
     pub fn slot_owner(mut self, owner: impl Into<crate::layout::PanelPath>) -> Result<Self> {
         match &mut self.target {
             Target::Box(target) => target.set_slot_owner(owner.into())?,
-            Target::At(_) => {
+            Target::Connector | Target::At(_) => {
                 return Err(Error::Data(
                     "Placement::slot_owner is only valid on a reserved-slot placement".into(),
                 ))
@@ -1515,14 +1522,35 @@ impl Placement {
     }
 
     pub(crate) fn visit_target_rect_refs(&self, visit: &mut impl FnMut(&RectRef)) {
-        self.target.visit_rect_refs(visit);
+        match &self.target {
+            Target::At(point) => point.visit_rect_refs(visit),
+            Target::Box(target) => target.visit_rect_refs(visit),
+            Target::Connector => {
+                let spec = self
+                    .get_connector()
+                    .and_then(crate::Element::get_connector)
+                    .expect("connector declaration");
+                spec.start.visit_rect_refs(visit);
+                spec.end.visit_rect_refs(visit);
+            }
+        }
     }
 
     pub(crate) fn visit_target_panel_paths(
         &self,
         visit: &mut impl FnMut(&crate::layout::PanelPath),
     ) -> bool {
-        self.target.visit_panel_paths(visit)
+        match &self.target {
+            Target::At(point) => point.visit_panel_paths(visit),
+            Target::Box(target) => target.visit_panel_paths(visit),
+            Target::Connector => {
+                let spec = self
+                    .get_connector()
+                    .and_then(crate::Element::get_connector)
+                    .expect("connector declaration");
+                spec.start.visit_panel_paths(visit) | spec.end.visit_panel_paths(visit)
+            }
+        }
     }
 
     pub(crate) fn visit_source_panel_paths(
@@ -1725,6 +1753,31 @@ impl Placement {
 
     /// Validate this placement's authored options without resolving a base.
     pub fn validate(&self) -> Result<()> {
+        if matches!(self.target, Target::Connector) {
+            self.get_connector()
+                .ok_or_else(|| Error::Data("missing connector declaration".into()))?
+                .validate_connector()?;
+            if self.fit.is_some()
+                || self.position.is_some()
+                || self.anchor.is_some()
+                || self.requested != [None, None]
+                || self.rendering.is_some()
+                || self.projection_from.is_some()
+                || !self.content_axes.is_empty()
+            {
+                return Err(Error::Data("Placement::connector accepts only a paint boundary; specify axes and offsets on the two endpoints".into()));
+            }
+            return Ok(());
+        }
+        if self
+            .source_element()
+            .and_then(crate::Element::get_connector)
+            .is_some()
+        {
+            return Err(Error::Data(
+                "layout connectors require Placement::connector".into(),
+            ));
+        }
         if self
             .requested
             .into_iter()
@@ -1808,7 +1861,7 @@ impl Placement {
         }
         Ok(match &self.target {
             Target::Box(target) => target.reservation_slot(),
-            Target::At(_) => None,
+            Target::Connector | Target::At(_) => None,
         })
     }
 
@@ -1842,6 +1895,14 @@ impl Placement {
             )
         };
         match &self.target {
+            Target::Connector => {
+                let mut link = self
+                    .get_connector()
+                    .expect("connector declaration")
+                    .try_snapshot()?;
+                link.resolve_connector(|point| point.resolve(resolve, &project, raw_origin))?;
+                Ok(ResolvedTarget::Connector(Box::new(link)))
+            }
             Target::Box(target) => Ok(ResolvedTarget::Box(
                 target.resolve(resolve, &project, raw_origin)?,
             )),
@@ -1868,6 +1929,25 @@ impl Placement {
         let responsive = self.source.is_responsive_element() || self.source.is_standalone_axis();
         let rendering = self.rendering.unwrap_or_default();
         let placed = match self.resolve_target(&resolve, base, raw_origin)? {
+            ResolvedTarget::Connector(link) => {
+                // Geometry already lives in base CSS. Preserve its actual tight
+                // ink origin, including arrows, effects and negative offsets.
+                let source = CompositionSource::from(*link).prepare(
+                    None,
+                    parent_theme,
+                    projection,
+                    None,
+                    builds,
+                    picks,
+                )?;
+                PlacedContent::at(
+                    source,
+                    (0., 0.),
+                    [None, None],
+                    Anchor::Local(0., 0.),
+                    rendering,
+                )?
+            }
             ResolvedTarget::Box(frame) => {
                 let request = (allocated && self.fit.is_none())
                     .then(|| RootRequest::size(frame.width(), frame.height()));

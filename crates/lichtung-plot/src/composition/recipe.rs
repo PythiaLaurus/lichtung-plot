@@ -825,7 +825,7 @@ impl SupplyPlacement {
         }
         match &self.target {
             Target::Box(target) => target.reservation_slot(),
-            Target::At(_) => None,
+            Target::Connector | Target::At(_) => None,
         }
         .ok_or_else(|| invalid("editable Canvas placements must borrow an actual reservation"))
     }
@@ -981,6 +981,9 @@ impl Placement {
         let mut fields = InlineTable::new();
         capture_content(&self.source, &mut fields, context, path)?;
         match &self.target {
+            Target::Connector => {
+                return Err(invalid("layout connectors are not supported in recipes"))
+            }
             Target::At(at) => {
                 fields.insert("at", at.encode());
             }

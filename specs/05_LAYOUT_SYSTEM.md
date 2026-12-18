@@ -5778,6 +5778,22 @@ extent is represented separately from known empty.
 
 ### Placement and final composition
 
+`Placement::connector(Element::connector(start, end)?)?` is a dual-target
+placement. Both original `PlacePoint` values resolve independently in the
+first base's frame, using exactly the same projection and rectangle rules
+as an ordinary point placement. No source projection, object-fit, size,
+anchor or transform participates. A real paint boundary can still be selected.
+Read the declaration via `Placement::get_connector` and the targets, lengths
+and optional projected `CurveShape` via `Element::get_connector`; arrows and
+stroke use the ordinary Element directives. `with_endpoints` preserves paint.
+
+The default is a straight line. `with_curve` builds the projected quadratic
+spline before `shrink_px` removes finite nonnegative CSS arc lengths from
+both ends. Retained spans stay quadratic and arrow directions use the new
+endpoint tangents. A coincident or exhausted pair fails with both targets;
+a projection failure identifies its endpoint. A frozen placement keeps
+the accepted ink, clips and insertion order, with no synthetic source rows.
+
 `Placement` accepts a native Plot (including the two adapter captures), a
 Canvas, native text-panel content, a sealed image, or an existing frozen
 output. Choose one target: a CSS point (`at`), a box, or the complete

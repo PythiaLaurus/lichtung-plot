@@ -1229,6 +1229,11 @@ impl CustomElementCallback {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ElementKind {
+    /// A dual-target layout declaration; never a scientific layer.
+    Connector {
+        /// Original endpoints and shape.
+        spec: Box<super::ConnectorSpec>,
+    },
     /// A scientific reference line or band, projected against the receiving axes.
     Guide {
         /// Original geometry, styling, range policy and facet key.
@@ -2564,6 +2569,7 @@ impl Element {
             ElementKind::Line { .. } => R::Line,
             ElementKind::Guide { guide } if guide.is_band() => R::ReferenceBand,
             ElementKind::Guide { .. } => R::ReferenceLine,
+            ElementKind::Connector { .. } => R::Connector,
             ElementKind::Segment { .. } => R::Segment,
             ElementKind::Path { .. } | ElementKind::Arc { .. } | ElementKind::Curve { .. } => {
                 R::Path
@@ -3247,6 +3253,7 @@ fn opt_vec_eq(a: &Option<Vec<f64>>, b: &Option<Vec<f64>>) -> bool {
 )]
 fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
     match (a, b) {
+        (ElementKind::Connector { spec: a }, ElementKind::Connector { spec: b }) => a == b,
         (ElementKind::Guide { guide: a }, ElementKind::Guide { guide: b }) => a == b,
         (ElementKind::Point { x: x1, y: y1 }, ElementKind::Point { x: x2, y: y2 })
         | (ElementKind::Line { x: x1, y: y1 }, ElementKind::Line { x: x2, y: y2 }) => {
@@ -3520,6 +3527,14 @@ impl AuthoredLayer {
     }
 
     pub(crate) fn validate_panel_placement(&self) -> Result<()> {
+        if self.elements.iter().any(|el| {
+            el.get_connector()
+                .is_some_and(|spec| spec.resolved.is_none())
+        }) {
+            return Err(Error::Data(
+                "layout connectors require Placement::connector or add_connector".into(),
+            ));
+        }
         if let [element] = self.elements.as_slice() {
             element.validate_guide_placement()?;
         }

@@ -95,10 +95,10 @@ fn validate_build_element(root: &Element) -> Result<()> {
                     ));
                 }
             }
-            ElementKind::Segment { x0, y0, x1, y1 } => {
+            ElementKind::Segment { x0, y0, x1, y1 } | ElementKind::Curve { x0, y0, x1, y1, .. } => {
                 if x0.is_none() || y0.is_none() || x1.is_none() || y1.is_none() {
                     return Err(unsupported(
-                        "segment coordinates must be inline, not layer-bound data references",
+                        "segment or curve coordinates must be inline, not layer-bound data references",
                     ));
                 }
             }
@@ -121,13 +121,6 @@ fn validate_build_element(root: &Element) -> Result<()> {
                     ));
                 }
             }
-            ElementKind::Curve { x0, y0, x1, y1, .. } => {
-                if x0.is_none() || y0.is_none() || x1.is_none() || y1.is_none() {
-                    return Err(unsupported(
-                        "curve coordinates must be inline, not layer-bound data references",
-                    ));
-                }
-            }
             ElementKind::Ribbon { x, lower, upper } => {
                 if x.is_none() || lower.is_none() || upper.is_none() {
                     return Err(unsupported(
@@ -137,6 +130,9 @@ fn validate_build_element(root: &Element) -> Result<()> {
             }
             ElementKind::Text { .. } | ElementKind::PathText { .. } => {
                 return Err(unsupported("does not support text or path text elements"));
+            }
+            ElementKind::Connector { .. } => {
+                return Err(unsupported("a connector requires a layout"))
             }
             ElementKind::Guide { .. } => {
                 return Err(unsupported("a scientific guide requires panel axes"))

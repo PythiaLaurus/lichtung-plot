@@ -10,6 +10,7 @@ mod assets;
 mod axes;
 mod canvases;
 mod composites;
+mod connectors;
 mod facet_map;
 mod facet_series;
 mod foundations;

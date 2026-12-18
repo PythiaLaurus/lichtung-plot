@@ -2195,6 +2195,10 @@ fn authored_element_record(
 
 pub(crate) fn authored_fields(el: &Element) -> Vec<ElementEditField> {
     let mut fields = editable_fields_for_role(el.role());
+    if el.get_connector().is_some() {
+        fields.retain(|f| *f != ElementEditField::Transform);
+        fields.push(ElementEditField::Arrow);
+    }
     if let Some(guide) = el.get_guide() {
         fields.push(ElementEditField::PlacementOffset);
         if !guide.is_band() {
