@@ -105,7 +105,8 @@ Shared 色标标题要求完整 Text 请求相等，包括显式重置。
 背景框。外层 `Text` 在显式替换或清除前保留其布局。
 
 ```python
-from lichtung_plot import Color, Stroke, Text
+from lichtung_plot import Color, Text
+from lichtung_plot.style import Stroke
 from lichtung_plot.layout import Insets, Length
 from lichtung_plot.text import TextFrame, TextLayout
 
@@ -124,8 +125,7 @@ badge = Text.math(r"R^2 = 0.94").copy_with(layout=TextLayout(frame=frame))
 `fill` 和 `stroke`，以及 `copy_with`）；内置值为每边四分之一 em、白色纸面填充，以及宽度
 为预设轴宽一半的实线注释前景描边。可通过 `Theme.annotations.copy_with(text_frame=...)`
 或 `Theme.copy_with(annotations=...)` 设置。背景框的省略字段继承实际宿主主题角色，显式
-`False` 只禁用一个填笔而不删除内距。配方暂不能捕获显式背景框或改动后的
-`annotations.text_frame`；这类声明会明确拒绝配方导出。
+`False` 只禁用一个填笔而不删除内距。
 
 ### 测量标签里的公式
 

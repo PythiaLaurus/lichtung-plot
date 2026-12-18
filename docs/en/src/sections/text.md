@@ -123,7 +123,8 @@ padding or restores inheritance; `TextLayout.copy_with(frame=None)` removes the 
 frame. A surrounding `Text` keeps its layout unless explicitly replaced or cleared.
 
 ```python
-from lichtung_plot import Color, Stroke, Text
+from lichtung_plot import Color, Text
+from lichtung_plot.style import Stroke
 from lichtung_plot.layout import Insets, Length
 from lichtung_plot.text import TextFrame, TextLayout
 
@@ -144,8 +145,7 @@ badge = Text.math(r"R^2 = 0.94").copy_with(layout=TextLayout(frame=frame))
 fill and a solid annotation-foreground stroke at half the preset axis width. Set it through
 `Theme.annotations.copy_with(text_frame=...)` or `Theme.copy_with(annotations=...)`. A
 frame inherits omitted fields from the actual host theme role, and explicit `False` disables
-one paint without dropping padding. Recipes cannot capture explicit frames or changed
-`annotations.text_frame` yet; those declarations reject recipe export explicitly.
+one paint without dropping padding.
 
 ### Measuring a formula in a label
 

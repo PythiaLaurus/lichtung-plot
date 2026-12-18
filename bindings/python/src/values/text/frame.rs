@@ -152,30 +152,14 @@ impl PyTextFrame {
         } else {
             self::shape(shape.extract::<&str>()?)?
         };
-        let (radius, supplied) = if is_omitted(radius_px) {
-            (None, false)
-        } else {
-            (numeric_argument::<Option<f64>>(radius_px)?, true)
-        };
-        let radius_px = if shape == core::text::TextFrameShape::Round {
-            match (radius, supplied) {
-                (Some(radius), _) => Some(radius),
-                (None, false) if self.native.get_shape() == core::text::TextFrameShape::Round => {
-                    self.native.get_radius_px()
-                }
-                _ => {
-                    return Err(PyValueError::new_err(
-                        "round text frames require a nonnegative radius_px",
-                    ))
-                }
+        let radius_px = if is_omitted(radius_px) {
+            if shape == core::text::TextFrameShape::Round {
+                self.native.get_radius_px()
+            } else {
+                None
             }
         } else {
-            if supplied && radius.is_some() {
-                return Err(PyValueError::new_err(
-                    "radius_px is only valid for round text frames",
-                ));
-            }
-            None
+            numeric_argument::<Option<f64>>(radius_px)?
         };
         let padding = if is_omitted(padding) {
             self.native.get_padding().cloned()
