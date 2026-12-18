@@ -55,12 +55,19 @@ impl Composite {
         self.fields.get(name).copied()
     }
 
-    pub(super) fn role_recipe(&mut self, name: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
-        let draw = value
+    fn role_recipe(
+        &mut self,
+        name: &str,
+        value: &Bound<'_, PyAny>,
+        parent: Option<&PanelInputs>,
+        inputs: &mut PanelInputs,
+    ) -> PyResult<()> {
+        let mut draw = value
             .cast::<crate::recipe::PyPanelRecipe>()?
             .get()
             .draw
             .clone();
+        recipe::restore_into(&mut draw, parent, Some(name), inputs)?;
         self.regions.insert(
             name.to_owned(),
             Region {
@@ -97,7 +104,7 @@ impl Composite {
         }
         let Some(source) = source else {
             return match kind {
-                "recipe" => self.role_recipe(name, value).map(|()| true),
+                "recipe" => self.role_recipe(name, value, parent, inputs).map(|()| true),
                 "variables" => Err(crate::data_error(format!("{name} requires a source table"))),
                 _ => Ok(false),
             };
@@ -130,8 +137,11 @@ impl Composite {
         };
         if kind == "recipe" {
             let recipe = value.cast::<crate::recipe::PyPanelRecipe>()?.get();
-            let recipe::Plan { draw, columns, .. } =
-                recipe::plan(source, &recipe.draw, None, roots)?;
+            let recipe::Plan {
+                draw,
+                columns,
+                collections,
+            } = recipe::plan(source, &recipe.draw, None, roots)?;
             let mut fields = Vec::new();
             for mut column in columns {
                 column.role = format!("{name}.{}", column.role);
@@ -141,6 +151,7 @@ impl Composite {
                     position: bind(column, roots)?,
                 });
             }
+            collection::capture(inputs, Some(name), collections, source, roots, aliases)?;
             self.regions
                 .insert(name.to_owned(), Region { draw, fields });
             return Ok(true);
@@ -256,7 +267,7 @@ impl Composite {
                 }
             };
         }
-        inputs.attach_to(region.draw.clone())
+        inputs.attach_to(data.regional_draw(name, region.draw.clone()))
     }
 
     pub(crate) fn matrix(&self, data: &PanelData, corner: bool) -> lichtung_plot::Result<Plot> {

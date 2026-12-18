@@ -2034,13 +2034,31 @@ A whole collection in the inner draw requires this outer supply.
 For Heatmap, the inner role is `plot.input.grid.fill`. The outer collection
 accepts ordered keys, signed indices or a slice on the parent table, or
 a whole independent rectangle. Heatmap has no numeric discovery option.
-For a chain of selections, retain intermediate steps as external binding
+Bound row labels follow the projected rows; literal labels must fit the
+resulting axis.
+
+For a projected Marginal or Matrix, `draw.region_collections` supplies
+the same kind of outer reference separately for each regional draw that
+consumes a whole collection through `data`. For example,
+`draw.region_collections.joint={binding="data",numeric_only=true}` supplies
+`plot.marginal.joint.draw.collection` in the private host recipe. Use
+the actual rule name, including `"pairs[0]"` for the first Matrix pair
+override. Missing or unused supplies are invalid. The host's own
+`draw.collection` and each regional selection have independent column
+axes and binding paths. Gather the captured source rows first by facet
+or subtotal, then by regional membership. On a wide split, each expanded
+observation addresses its original source row but retains its own slot
+and ID. Generated row positions use that source row. One column keeps
+observation IDs; multiple columns
+establish a new row-major cell domain. Grid projections require a facet
+draw and cannot consume a regional supply.
+
+For each collection, retain intermediate selections as external binding
 references. Resolve each step on the preceding logical column axis at
 every replacement, keeping member positions on the original table.
-Bound row labels follow the projected rows; literal labels must fit the
-resulting axis. When attaching a new grid recipe to a restored split
-without a retained table, only explicitly captured numeric fields from
-one original table can supply the collection.
+When attaching a new collection recipe to a restored split without a
+retained table, only explicitly captured numeric fields from one
+original table can supply the collection.
 
 When converting a wide row split, the primary numeric `y` or `value` entry
 in `inputs.fields` carries the original `column_identity` policy and an

@@ -65,6 +65,13 @@ impl<'a> PanelDomain<'a> {
         }
     }
 
+    fn collection_rows(self) -> &'a str {
+        match self {
+            Self::Rows(domain) => domain,
+            Self::Wide => "faceted.rows",
+        }
+    }
+
     pub(crate) fn scope<'g, 'r>(self, group: Group<'g, 'r>) -> Group<'g, 'r> {
         match self {
             Self::Rows(_) => group,
@@ -108,6 +115,15 @@ const DRAW: &[grammar::Field] = &[
         )
     }),
     grammar::custom("collection", false, DataReference::collection_schema),
+    grammar::custom("region_collections", false, |ctx| {
+        grammar::with(
+            grammar::dictionary(DataReference::collection_schema(ctx)),
+            json!({
+                "minProperties":1,
+                "propertyNames":{"pattern":r"^(joint|top|right|diagonal|off_diagonal|lower|upper|pairs\[[0-9]+\])$"}
+            }),
+        )
+    }),
 ];
 const COMPONENT: &[grammar::Field] = &[grammar::custom(
     "values",
@@ -235,6 +251,7 @@ enum DrawSource {
         fields: Vec<Scalar>,
         region_plots: Vec<(String, DrawBlueprint)>,
         collection: Option<Box<BindingRequirement>>,
+        region_collections: Vec<(String, BindingRequirement)>,
     },
 }
 
@@ -339,11 +356,7 @@ impl DrawBlueprint {
             item,
             &grammar::names(DRAW),
             path,
-            if grid && domain == PanelDomain::Wide {
-                "faceted.rows"
-            } else {
-                domain.observations()
-            },
+            domain.collection_rows(),
             fallback,
             &mut inputs.bindings,
         )
@@ -377,7 +390,17 @@ impl DrawBlueprint {
         }
         let fallback = group.binding().map(str::to_owned);
         let fields = group.fields;
+        let region_collections =
+            read_region_collections(fields, path, fallback.as_deref(), inputs, domain)?;
         let draw = read_draw(fields, path, inputs).map_err(|e| e.with_prefix(path))?;
+        draw.requirements(super::panel::Collection::Projected {
+            primary: collection.is_some(),
+            regions: region_collections
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect(),
+        })
+        .map_err(|e| e.with_prefix(path))?;
         let regions = fields.get("region_plots");
         let fields = read_fields(fields, path, fallback.as_deref(), inputs, domain, true)?;
         // A projected recipe's namespace admits only panel roles. Independent
@@ -409,6 +432,7 @@ impl DrawBlueprint {
             fields,
             collection,
             region_plots,
+            region_collections,
         }))
     }
 
@@ -449,8 +473,8 @@ impl DrawBlueprint {
                 fields,
                 collection,
                 region_plots,
+                region_collections,
             } => {
-                let grid = draw.uses_grid();
                 let mut independent = Vec::new();
                 for (name, req) in draw.independent {
                     let column = match req.value_type() {
@@ -467,14 +491,14 @@ impl DrawBlueprint {
                     bindings: draw.bindings,
                     independent,
                     region_plots: Vec::new(),
-                    collection_path: Vec::new(),
                 });
-                if let Some(mut binding) = collection {
-                    if grid {
-                        resolver.collection_path(&mut binding)?;
-                        draw = draw.with_collection_path(&binding)?;
-                    }
-                    draw.collection = resolver.variables(&binding, None)?.1.into();
+                if let Some(binding) = collection {
+                    draw.collections.primary = resolver.draw_collection(*binding)?;
+                }
+                for (name, binding) in region_collections {
+                    draw.collections
+                        .regions
+                        .insert(name, resolver.draw_collection(binding)?);
                 }
                 for (name, plot) in region_plots {
                     draw = draw.region_plot(&name, plot.build(resolver)?)?;
@@ -530,15 +554,19 @@ impl DrawBlueprint {
             capture_inner(&recipe.recipe, &bind).map_err(|e| e.with_prefix(path))?,
         );
         table.insert("bind", bind.into());
-        if !draw.collection.is_empty() {
+        if !draw.collections.primary.columns.is_empty() {
             table.insert(
                 "collection",
-                ctx.panel_collection(
-                    &draw.collection,
-                    &recipe.collection_path,
-                    &format!("{path}.collection"),
-                )?,
+                ctx.panel_collection(&draw.collections.primary, &format!("{path}.collection"))?,
             );
+        }
+        if !draw.collections.regions.is_empty() {
+            let mut collections = InlineTable::new();
+            for (name, columns) in &draw.collections.regions {
+                let field = format!("{path}.region_collections.{}", toml_edit::Key::new(name));
+                collections.insert(name, ctx.panel_collection(columns, &field)?);
+            }
+            table.insert("region_collections", collections.into());
         }
         capture_fields(&mut table, draw.fields(), path, ctx, None)?;
         let mut regions = InlineTable::new();
@@ -577,6 +605,41 @@ fn capture_inner(recipe: &Recipe, bind: &InlineTable) -> Result<Value> {
     inner.insert("bindings", bindings.into());
     inner.insert("plot", item_value(plot)?);
     Ok(inner.into())
+}
+
+fn read_region_collections(
+    fields: &dyn TableLike,
+    path: &str,
+    fallback: Option<&str>,
+    inputs: &mut Inputs,
+    domain: PanelDomain<'_>,
+) -> Result<Vec<(String, BindingRequirement)>> {
+    let Some(item) = fields.get("region_collections") else {
+        return Ok(Vec::new());
+    };
+    let scope = format!("{path}.region_collections");
+    let entries = item
+        .as_table_like()
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| invalid(format!("{scope} requires a nonempty table")))?;
+    let names: Vec<_> = entries.iter().map(|(name, _)| name).collect();
+    let mut group = Group::new(
+        item,
+        &names,
+        scope,
+        domain.collection_rows(),
+        fallback,
+        &mut inputs.bindings,
+    )?;
+    names
+        .into_iter()
+        .map(|name| {
+            Ok((
+                name.to_owned(),
+                group.required(name, BindingValueType::NumericVariables)?,
+            ))
+        })
+        .collect()
 }
 
 fn read_draw(
@@ -654,9 +717,6 @@ fn read_draw(
         draw.independent
             .push((name.to_owned(), group.required("values", req.value_type())?));
     }
-    draw.requirements(super::panel::Collection::Projected(
-        fields.get("collection").is_some(),
-    ))?;
     Ok(draw)
 }
 

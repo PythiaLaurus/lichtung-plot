@@ -42,7 +42,7 @@ impl<T: BindingInput<M>, M> Provider for Input<T, M> {
 pub struct Bindings<'a> {
     // A panel recipe can use only declared projections and independent regions.
     pub(super) panel: Option<&'a super::panel::PanelRecipe>,
-    pub(super) panel_collection: &'a [NumericValues],
+    pub(super) panel_data: Option<&'a crate::data::PanelData>,
     inputs: Vec<(RawKey, Box<dyn Provider + 'a>)>,
 }
 

@@ -1,6 +1,6 @@
 //! Closed, ordered projections of explicitly aligned native columns.
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use super::{
     binding::distinct_slots,
@@ -370,6 +370,79 @@ struct Binding {
     column: Column,
 }
 
+// Intermediate binding steps travel with the selected axis. Its final
+// selector is relative to the last step, even after another projection.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PanelCollection {
+    pub(crate) columns: Arc<[NumericValues]>,
+    pub(crate) path: Arc<[(String, super::BindingSelector)]>,
+}
+
+impl PanelCollection {
+    pub(crate) fn with_collection_path(
+        columns: Vec<NumericValues>,
+        req: Option<&crate::recipe::BindingRequirement>,
+    ) -> Self {
+        let path = req.map_or_else(Vec::new, |req| {
+            let steps = req
+                .selectors()
+                .filter(|s| !matches!(s, super::BindingSelector::Whole))
+                .count();
+            req.binding_path()
+                .skip(1)
+                .zip(req.selectors())
+                .filter(|(_, selector)| !matches!(selector, super::BindingSelector::Whole))
+                .take(steps.saturating_sub(1))
+                .map(|(name, selector)| (name.to_owned(), selector.clone()))
+                .collect()
+        });
+        Self {
+            columns: columns.into(),
+            path: path.into(),
+        }
+    }
+}
+
+// A Matrix and its regional drawings may each have their own column
+// selection. Only the observation axis is common to all of them.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PanelCollections {
+    pub(crate) primary: PanelCollection,
+    pub(crate) regions: BTreeMap<String, PanelCollection>,
+}
+
+impl PanelCollections {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.primary.columns.is_empty() && self.regions.is_empty()
+    }
+
+    fn project(
+        &mut self,
+        slots: &[usize],
+        rows: Option<&Arc<PanelRows>>,
+        copies: usize,
+    ) -> Result<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        let source_rows;
+        let indices = if copies == 1 {
+            slots
+        } else {
+            source_rows = collect_source(slots.iter().map(|i| Ok(i / copies)))?;
+            &source_rows
+        };
+        for axis in std::iter::once(&mut self.primary).chain(self.regions.values_mut()) {
+            axis.columns = collect_source(axis.columns.iter().map(|v| match rows {
+                Some(rows) => v.project(indices, rows),
+                None => v.select(indices),
+            }))?
+            .into();
+        }
+        Ok(())
+    }
+}
+
 /// A stable set of declared, aligned columns. Names are local aliases; they
 /// never rename fields or imply built-in roles. Bind roles explicitly, e.g.
 /// `inputs.numeric(DataRole::X, time)?.category(DataRole::Hue, treatment)?`.
@@ -378,8 +451,8 @@ pub struct PanelInputs {
     alignment: DataSourceRef,
     columns: Vec<Binding>,
     // A draw's selected column axis is independent of the scalar directory.
-    pub(crate) collection: Arc<[NumericValues]>,
-    // None leaves a complete external rectangle on its own domain.
+    pub(crate) collections: PanelCollections,
+    // None leaves a complete external grid on its own domain.
     pub(crate) collection_copies: Option<usize>,
     // Only the original scientific input declares the primary collection.
     pub(crate) wide_role: Option<DataRole>,
@@ -392,7 +465,7 @@ impl Default for PanelInputs {
         Self {
             alignment: DataSourceRef::capture(),
             columns: Vec::new(),
-            collection: Arc::default(),
+            collections: PanelCollections::default(),
             collection_copies: Some(1),
             wide_role: None,
             count: None,
@@ -578,10 +651,12 @@ impl PanelInputs {
         self.len() == 0
     }
 
-    /// Attach a complete, ordered capture for a constructor's column axis.
+    /// Attach a complete, ordered capture for the host or one of its regions.
     #[doc(hidden)]
     pub fn with_collection(
         mut self,
+        region: Option<&str>,
+        requirement: Option<&crate::recipe::BindingRequirement>,
         origin: super::DataSourceInfo,
         columns: Vec<NumericValues>,
     ) -> Result<Self> {
@@ -605,7 +680,24 @@ impl PanelInputs {
         // Alignment is checked by PanelDraw::bind_inputs, once the actual
         // parent domain and the inner collection role are both known.
         self.count.get_or_insert(*rows);
-        self.collection = crate::recipe::collection::panel_columns(origin, columns)?.into();
+        let columns = PanelCollection::with_collection_path(
+            crate::recipe::collection::panel_columns(origin, columns)?,
+            requirement,
+        );
+        if let Some(name) = region {
+            if self
+                .collections
+                .regions
+                .insert(name.to_owned(), columns)
+                .is_some()
+            {
+                return Err(Error::Data(
+                    format!("duplicate collection for {name}").into(),
+                ));
+            }
+        } else {
+            self.collections.primary = columns;
+        }
         Ok(self)
     }
 
@@ -618,8 +710,8 @@ impl PanelInputs {
                 "draw fields cannot replace the parent row IDs".into(),
             ));
         }
-        if !self.collection.is_empty() {
-            draw.collection = self.collection;
+        if !self.collections.is_empty() {
+            draw.collections = self.collections;
         }
         for binding in self.columns {
             let alias = binding
@@ -675,19 +767,8 @@ impl PanelInputs {
         };
         let mut panel =
             self.assemble(path, rows.clone(), |_, column| column.project(slots, &rows))?;
-        if let Some(copies) = self
-            .collection_copies
-            .filter(|_| !self.collection.is_empty())
-        {
-            let source_rows;
-            let indices = if copies == 1 {
-                slots
-            } else {
-                source_rows = collect_source(slots.iter().map(|i| Ok(i / copies)))?;
-                &source_rows
-            };
-            panel.collection =
-                collect_source(self.collection.iter().map(|v| v.project(indices, &rows)))?.into();
+        if let Some(copies) = self.collection_copies {
+            panel.collections.project(slots, Some(&rows), copies)?;
         }
         Ok(panel)
     }
@@ -745,8 +826,16 @@ impl PanelInputs {
         for (key, column) in self.fields() {
             fields = fields.bind(key, column.clone())?;
         }
-        fields.collection.clone_from(&self.collection);
-        fields.declaration_fields(parent.columns.len(), schema_only)
+        fields.collections.clone_from(&self.collections);
+        let mut data = fields.declaration_fields(parent.columns.len(), schema_only)?;
+        // A composite constructor runs once on the declaration domain before
+        // its recipe runs on each facet. Gather source rows without marking
+        // the declaration itself as a mounted panel with fixed row slots.
+        let copies = parent.wide_source().map_or(1, |s| s.selected_shape()[1]);
+        if !schema_only && copies > 1 {
+            data.collections.project(&data.rows.slots, None, copies)?;
+        }
+        Ok(data)
     }
 
     fn declaration_fields(&self, inherited: usize, schema_only: bool) -> Result<PanelData> {
@@ -851,7 +940,7 @@ impl PanelInputs {
         }))?;
         let (columns, values) = columns.into_iter().unzip();
         Ok(PanelData {
-            collection: self.collection.clone(),
+            collections: self.collections.clone(),
             path,
             rows,
             columns,
@@ -893,7 +982,7 @@ pub struct PanelData {
     path: PanelPath,
     rows: Arc<PanelRows>,
     columns: Vec<Column>,
-    collection: Arc<[NumericValues]>,
+    collections: PanelCollections,
     values: Vec<DataValue>,
 }
 
@@ -901,7 +990,20 @@ impl PanelData {
     /// The constructor's ordered variables, separate from scalar fields.
     #[doc(hidden)]
     pub fn collection(&self) -> &[NumericValues] {
-        &self.collection
+        &self.collections.primary.columns
+    }
+
+    pub(crate) fn region_collection(&self, name: &str) -> Option<&PanelCollection> {
+        self.collections.regions.get(name)
+    }
+
+    /// Supply a composite constructor's region with its own projected columns.
+    #[doc(hidden)]
+    pub fn regional_draw(&self, name: &str, mut draw: super::PanelDraw) -> super::PanelDraw {
+        if let Some(columns) = self.region_collection(name) {
+            draw.collections.primary.clone_from(columns);
+        }
+        draw
     }
 
     pub(crate) fn columns(&self) -> &[Column] {

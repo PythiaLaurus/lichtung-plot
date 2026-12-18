@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use super::{panel::PanelField, DataSelector, IntegerValues, PanelData, PanelInputs};
+use super::{
+    panel::PanelField, DataSelector, IntegerValues, PanelCollections, PanelData, PanelInputs,
+};
 use crate::{
     layout::FacetPlotSource,
     recipe::{
@@ -93,7 +95,7 @@ enum Factory {
 pub struct PanelDraw {
     factory: Factory,
     fields: Vec<PanelField>,
-    pub(crate) collection: Arc<[NumericValues]>,
+    pub(crate) collections: PanelCollections,
     declaration: super::InstanceId,
 }
 
@@ -105,7 +107,7 @@ impl PanelDraw {
     ) -> Self {
         Self {
             fields: Vec::new(),
-            collection: Arc::default(),
+            collections: PanelCollections::default(),
             declaration: super::InstanceId::new(),
             factory: Factory::Function(Arc::new(move |panel| f(panel)?.into_facet_plot()), None),
         }
@@ -152,14 +154,15 @@ impl PanelDraw {
     #[doc(hidden)]
     pub fn constructor(plot: &Plot, inputs: &PanelInputs) -> Result<Self> {
         crate::operation::run(&crate::operation::OperationOptions::default(), || {
-            PanelRecipe::constructor(plot, !inputs.collection.is_empty()).map(Self::from_recipe)
+            PanelRecipe::constructor(plot, !inputs.collections.primary.columns.is_empty())
+                .map(Self::from_recipe)
         })
     }
 
     pub(crate) fn from_recipe(recipe: PanelRecipe) -> Self {
         Self {
             fields: Vec::new(),
-            collection: Arc::default(),
+            collections: PanelCollections::default(),
             declaration: super::InstanceId::new(),
             factory: Factory::Recipe(Arc::new(recipe)),
         }
@@ -172,30 +175,6 @@ impl PanelDraw {
         };
         Arc::make_mut(recipe).bind(name.into(), role)?;
         self.declaration = super::InstanceId::new();
-        Ok(self)
-    }
-
-    /// Preserve the adopted reference steps when compacting a collection
-    /// requirement to a whole-object panel input.
-    #[doc(hidden)]
-    pub fn with_collection_path(mut self, req: &BindingRequirement) -> Result<Self> {
-        let Factory::Recipe(recipe) = &mut self.factory else {
-            return Err(Error::Data(
-                "a collection path requires a recipe draw".into(),
-            ));
-        };
-        let steps = req
-            .selectors()
-            .filter(|s| !matches!(s, super::BindingSelector::Whole))
-            .count();
-        Arc::make_mut(recipe).collection_path = req
-            .binding_path()
-            .skip(1)
-            .zip(req.selectors())
-            .filter(|(_, selector)| !matches!(selector, super::BindingSelector::Whole))
-            .take(steps.saturating_sub(1))
-            .map(|(name, selector)| (name.to_owned(), selector.clone()))
-            .collect();
         Ok(self)
     }
 
@@ -287,7 +266,7 @@ impl PanelDraw {
     pub fn recipe_requirements(&self) -> Result<Vec<(PanelRole, &BindingRequirement)>> {
         match &self.factory {
             Factory::Recipe(recipe) => {
-                recipe.requirements(Collection::Projected(!self.collection.is_empty()))
+                recipe.requirements(Collection::projected(&self.collections))
             }
             _ => Ok(Vec::new()),
         }
@@ -296,6 +275,11 @@ impl PanelDraw {
     /// Inventory the external selections before an adapter binds them.
     #[doc(hidden)]
     pub fn acquisition_requirements(&self) -> Result<Vec<(PanelRole, &BindingRequirement)>> {
+        // A composite constructor can pass a fully projected regional
+        // declaration through the same adapter as a newly supplied recipe.
+        if !self.collections.is_empty() {
+            return Ok(Vec::new());
+        }
         match &self.factory {
             Factory::Recipe(recipe) => recipe.requirements(Collection::Acquire),
             _ => Ok(Vec::new()),
@@ -363,16 +347,19 @@ impl PanelDraw {
     /// observation IDs remain authoritative.
     pub(crate) fn bind_inputs(&self, base: &PanelInputs) -> Result<PanelInputs> {
         let mut inputs = base.bind_fields(&self.fields)?;
-        if let Some(first) = self.collection.first() {
+        if !self.collections.is_empty() {
+            inputs.collections.clone_from(&self.collections);
             let grid = self.panel_recipe().is_some_and(PanelRecipe::uses_grid);
+            let copies = base.wide_source().map_or(1, |s| s.selected_shape()[1]);
+            let primary = &mut inputs.collections.primary.columns;
             inputs.collection_copies = if grid {
-                match first.get_source().selector() {
+                match primary.first().and_then(|v| v.get_source().selector()) {
                     None | Some(super::BindingSelector::Whole) => None,
                     Some(
                         super::BindingSelector::Keys(_)
                         | super::BindingSelector::Indices(_)
                         | super::BindingSelector::Slice(_),
-                    ) => Some(base.wide_source().map_or(1, |s| s.selected_shape()[1])),
+                    ) => Some(copies),
                     _ => {
                         return Err(Error::Data(
                             "grid requires an explicit collection or rectangle".into(),
@@ -380,32 +367,38 @@ impl PanelDraw {
                     }
                 }
             } else {
-                Some(1)
+                Some(copies)
             };
-            if inputs
-                .collection_copies
-                .is_some_and(|copies| first.len().checked_mul(copies) != Some(base.len()))
-            {
-                return Err(Error::Data(
-                    format!(
-                        "panel collection has {} rows, expected {}",
-                        first.len(),
-                        base.len()
-                    )
-                    .into(),
-                ));
+            if let Some(copies) = inputs.collection_copies {
+                for axis in std::iter::once(&self.collections.primary)
+                    .chain(self.collections.regions.values())
+                {
+                    if let Some(first) = axis
+                        .columns
+                        .first()
+                        .filter(|v| v.len().checked_mul(copies) != Some(base.len()))
+                    {
+                        return Err(Error::Data(
+                            format!(
+                                "panel collection has {} rows, expected {}",
+                                first.len(),
+                                base.len()
+                            )
+                            .into(),
+                        ));
+                    }
+                }
             }
             if grid
                 && inputs.collection_copies == Some(1)
-                && self.collection.len() == 1
-                && first.get_source().selected_keys().is_some()
+                && primary.len() == 1
+                && primary[0].get_source().selected_keys().is_some()
             {
                 // Only a single named, unrepeated source field is a distinct
                 // row gather. Never infer that from one panel's subset.
+                let first = &primary[0];
                 let source = first.get_source().clone().grid_rows(first.len(), true);
-                inputs.collection = [first.clone().with_source(source)?].into();
-            } else {
-                inputs.collection.clone_from(&self.collection);
+                *primary = [first.clone().with_source(source)?].into();
             }
         }
         if let Factory::Recipe(recipe) = &self.factory {
@@ -453,7 +446,7 @@ impl<K: crate::kind::Marker> IntoPanelDraw for Plot<K> {
         PanelDraw {
             factory: Factory::Plot(Arc::new(K::into_erased(self))),
             fields: Vec::new(),
-            collection: Arc::default(),
+            collections: PanelCollections::default(),
             declaration: super::InstanceId::new(),
         }
     }

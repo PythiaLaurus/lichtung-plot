@@ -159,11 +159,6 @@ fn compact(
     for (name, role) in draw.recipe_bindings() {
         projected = projected.bind(name, *role)?;
     }
-    for (req, columns) in slots {
-        if columns.is_empty() && chained(req) {
-            projected = projected.with_collection_path(req)?;
-        }
-    }
     Ok(projected)
 }
 
@@ -233,10 +228,10 @@ fn select_collection(source: &Source<'_>, req: &BindingRequirement) -> PyResult<
     ))
 }
 
-pub(super) struct Plan {
+pub(super) struct Plan<'a> {
     pub(super) draw: PanelDraw,
     pub(super) columns: Vec<Column>,
-    collection: Option<Selected>,
+    pub(super) collections: Vec<(&'a BindingRequirement, Selected)>,
 }
 
 // Only a frozen direct field has no source selector chain to replay. Its
@@ -267,13 +262,13 @@ fn direct_key(
     Ok(found.map(|(index, _)| index))
 }
 
-pub(super) fn plan(
+pub(super) fn plan<'a>(
     source: &Source<'_>,
-    draw: &PanelDraw,
+    draw: &'a PanelDraw,
     parent: Option<&PanelInputs>,
     roots: &InputRoots,
-) -> PyResult<Plan> {
-    let mut collection = None;
+) -> PyResult<Plan<'a>> {
+    let mut collections = Vec::new();
     let requirements = draw
         .acquisition_requirements()
         .map_err(crate::native_error)?;
@@ -284,8 +279,11 @@ pub(super) fn plan(
             // Actual positional roles are resolved by the native parent.
             continue;
         }
-        if matches!(req.selector(), Selector::NumericOnly) || req.is_cell_input() {
-            collection = Some(select_collection(source, req)?);
+        if matches!(req.selector(), Selector::NumericOnly)
+            || req.is_cell_input()
+            || req.collection_region().is_some()
+        {
+            collections.push((req, select_collection(source, req)?));
             slots.push((req, Vec::new()));
             continue;
         }
@@ -354,7 +352,7 @@ pub(super) fn plan(
     Ok(Plan {
         draw: projected,
         columns,
-        collection,
+        collections,
     })
 }
 
@@ -365,18 +363,43 @@ pub(super) fn restored(
     draw: &mut PanelDraw,
     parent: Option<&PanelInputs>,
 ) -> PyResult<PanelInputs> {
+    let mut inputs = PanelInputs::new();
+    restore_into(draw, parent, None, &mut inputs)?;
+    Ok(inputs)
+}
+
+pub(super) fn restore_into(
+    draw: &mut PanelDraw,
+    parent: Option<&PanelInputs>,
+    region: Option<&str>,
+    inputs: &mut PanelInputs,
+) -> PyResult<()> {
     let Some(parent) = parent else {
-        return Ok(PanelInputs::new());
+        return Ok(());
     };
     let requirements = draw
         .acquisition_requirements()
         .map_err(crate::native_error)?;
-    let Some((_, req)) = requirements
-        .into_iter()
-        .find(|(_, r)| r.role() == "plot.input.grid.fill")
-    else {
-        return Ok(PanelInputs::new());
-    };
+    let mut slots = Vec::new();
+    for (role, req) in requirements {
+        if role == PanelRole::Data && (req.is_cell_input() || req.collection_region().is_some()) {
+            let name = super::collection::scope(region, req)?;
+            *inputs = frozen(std::mem::take(inputs), parent, name, req)?;
+            slots.push((req, Vec::new()));
+        }
+    }
+    if !slots.is_empty() {
+        *draw = compact(draw, 0, &slots).map_err(crate::native_error)?;
+    }
+    Ok(())
+}
+
+fn frozen(
+    inputs: PanelInputs,
+    parent: &PanelInputs,
+    region: Option<&str>,
+    req: &BindingRequirement,
+) -> PyResult<PanelInputs> {
     let unavailable = || {
         crate::data_error("restored collection requires explicit fields from one captured table")
     };
@@ -424,9 +447,8 @@ pub(super) fn restored(
         first.source_shape().to_vec(),
         vec![columns[0].len(), columns.len()],
     );
-    *draw = compact(draw, 0, &[(req, Vec::new())]).map_err(crate::native_error)?;
-    PanelInputs::observations(parent.len())
-        .with_collection(origin, columns)
+    inputs
+        .with_collection(region, None, origin, columns)
         .map_err(crate::native_error)
 }
 
@@ -441,14 +463,12 @@ pub(super) fn capture(
     let Plan {
         draw: projected,
         columns,
-        collection,
+        collections,
     } = plan(source, draw, parent, roots)?;
     let repeat = super::copies(parent.and_then(PanelInputs::wide_source));
     let mut inputs =
         PanelInputs::observations(parent.map_or_else(|| source.shape().0, PanelInputs::len));
-    if let Some(selected) = collection {
-        (inputs, _) = super::collection::selected(inputs, source, selected, roots, aliases)?;
-    }
+    super::collection::capture(&mut inputs, None, collections, source, roots, aliases)?;
     for column in columns {
         let role = column.role.as_str();
         inputs = column

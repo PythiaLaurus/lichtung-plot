@@ -365,6 +365,44 @@ def test_marginal_subtotal_projects_recipe_but_keeps_independent_strip_ids(tmp_p
     assert tuple(samples) == (31., 32., 33., 34.) and samples.source_rows == (61, 62, 63, 64)
 
 
+def test_wide_joint_gathers_paired_rows_after_facet_selection():
+    from lichtung_plot.data import PanelRole
+    from lichtung_plot.layout import MarginalRegion
+
+    table = pd.DataFrame(dict(g=["a", "b", "a", "a"], x=[1., 2., None, 4.],
+                              y=[5., 6., 7., 8.], z=pd.array([9, None, 11, 12], dtype="Int64")))
+    line = lp.line(table, x="x", y=lp.cols["z", "y"]).get_recipe()
+    joint = PanelDraw.recipe(line, bind={"data": PanelRole.DATA})
+    split = lp.scatter(table, x="x", y="y").facet_row("g")
+    host = split.map_facets(lp.marginal, draw_options={"joint": joint})
+    a = host.get_panel(PanelPath.root().facet("a"))
+    y = a.get_panel(PanelPath.root().marginal(MarginalRegion.JOINT)).data(DataRole.Y)
+    assert tuple(y) == (9., 5., 12., 8.)
+    assert [y.numeric().source_slot(i) for i in range(4)] == [0, 1, 6, 7]
+    assert [y.members(i).entries[0].domain.components[0].has_nulls for i in (0, 1)] == [True, False]
+
+
+def test_matrix_recipe_rebinds_regional_discovery_separately_from_single_column():
+    from lichtung_plot.data import PanelRole
+
+    table = pd.DataFrame(dict(g=["a", "b", "a"], x=[1., 2., 3.], y=[4., 5., 6.]))
+
+    def draw(plot):
+        return PanelDraw.recipe(plot.get_recipe(), bind={"data": PanelRole.DATA})
+
+    lower = draw(lp.line(table, by_row_position=True, y=lp.cols["y"]))
+    upper = draw(lp.line(table, by_row_position=True, numeric_only=True))
+    matrix = lp.matrix(table, variables=lp.cols["x", "y"], lower=lower, upper=upper)
+    ids = [10, 11, 12]
+    root = lp.facet_map(table, row="g", draw=draw(matrix)).source_rows(ids)
+    fresh = root.get_recipe().build({"data": table.assign(z=[7., 8., 9.]), "source_rows": ids})
+    a = fresh.get_panel(PanelPath.root().facet("a"))
+    single = a.get_panel(PanelPath.root().matrix("x", "y")).data(DataRole.Y)
+    cells = a.get_panel(PanelPath.root().matrix("y", "x")).data(DataRole.Y)
+    assert tuple(single) == (4., 6.) and single.source_rows == (10, 12)
+    assert tuple(cells) == (1., 4., 7., 3., 6., 9.) and cells.source_rows is None
+
+
 def test_indexed_draw_rebuild_expands_original_rows_without_repeating_ids():
     table = pd.DataFrame(dict(site=["A", "B", "A"], u=pd.array([1, None, 3], dtype="Int64")))
     root = lp.facet_map(table, row="site", draw=lp.line,

@@ -422,12 +422,15 @@ impl Rectangle {
         Ok((xs, ys))
     }
 
-    pub(super) fn row_positions(&self) -> Result<NumericValues> {
+    pub(super) fn row_positions(&self, columns: &[NumericValues]) -> Result<NumericValues> {
         let width = self.keys.len();
-        if let Some(cells) = &self.cells {
-            let slots = crate::data::source::collect_source(
-                cells.slots.iter().map(|slot| Ok(slot / width)),
-            )?;
+        if let (Some(cells), Some(first)) = (&self.cells, columns.first()) {
+            // An expanded parent may have several observation slots for
+            // one source row. Coordinates follow the captured rectangle.
+            let slots = crate::data::source::collect_source((0..self.rows).flat_map(|row| {
+                let original = first.vector_source().slot(row) / width;
+                std::iter::repeat_n(original, width).map(Ok)
+            }))?;
             #[expect(
                 clippy::cast_precision_loss,
                 reason = "row coordinates use binary64 positions"

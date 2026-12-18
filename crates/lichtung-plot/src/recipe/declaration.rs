@@ -161,6 +161,25 @@ impl BindingRequirement {
             )
     }
 
+    /// Relative regional rule consuming a projected numeric collection.
+    #[doc(hidden)]
+    pub fn collection_region(&self) -> Option<&str> {
+        if self.value_type != BindingValueType::NumericVariables {
+            return None;
+        }
+        let path = self.role().strip_suffix(".draw.collection")?;
+        if let Some(name) = path.strip_prefix("plot.marginal.") {
+            return matches!(name, "joint" | "top" | "right").then_some(name);
+        }
+        let name = path.strip_prefix("plot.matrix.")?;
+        (matches!(name, "diagonal" | "lower" | "upper" | "off_diagonal")
+            || name
+                .strip_prefix("pairs[")
+                .and_then(|i| i.strip_suffix(']'))
+                .is_some_and(|i| i.parse::<usize>().is_ok()))
+        .then_some(name)
+    }
+
     /// The exact original selection rule.
     pub fn selector(&self) -> &BindingSelector {
         self.selectors()
@@ -510,7 +529,7 @@ impl<'a, 'r> Group<'a, 'r> {
         let Some(item) = self.fields.get(key) else {
             return Ok(None);
         };
-        let role = format!("{}.{}", self.path, key);
+        let role = format!("{}.{}", self.path, toml_edit::Key::new(key));
         let mut reference = DataReference::read(item, self.binding.as_deref())
             .map_err(|error| error.with_prefix(&role))?;
         reference.scope = reference.scope.or(default);

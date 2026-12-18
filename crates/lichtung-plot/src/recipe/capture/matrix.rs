@@ -72,10 +72,16 @@ pub(super) fn detached_column(
 impl Capture {
     pub(crate) fn panel_collection(
         &mut self,
-        columns: &[crate::NumericValues],
-        upstream: &[(String, BindingSelector)],
+        axis: &crate::data::PanelCollection,
         path: &str,
     ) -> Result<Value> {
+        // The outer draw owns this selection. Its private host recipe
+        // consumes the whole collection on the current panel's rows.
+        if self.constructor.is_some() {
+            return Ok(self.independent("collection"));
+        }
+        let columns = &axis.columns;
+        let upstream = axis.path.as_ref();
         let snapshots = columns
             .iter()
             .map(|v| Snapshot::whole(SnapshotValues::Numeric(v.clone())))

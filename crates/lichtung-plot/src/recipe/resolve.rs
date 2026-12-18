@@ -589,6 +589,12 @@ impl<'a> Resolver<'a> {
             }
             let rectangle = requirement.value_type == BindingValueType::NumericVariables
                 || matches!(reference.scope, Some(ValueScope::Cells | ValueScope::Wide));
+            if let Some(columns) = self.inputs.regional_columns(requirement) {
+                for column in columns.columns.iter() {
+                    self.projection.reserve(column.name());
+                }
+                continue;
+            }
             let (selection, _) = self
                 .selected(reference, rectangle)
                 .map_err(|error| requirement.context(error))?;
@@ -726,6 +732,12 @@ impl<'a> Resolver<'a> {
         Ok((width, height, pixels.to_vec(), info))
     }
 
+    fn panel_columns(&self) -> &[NumericValues] {
+        self.inputs
+            .panel_data
+            .map_or(&[], crate::data::PanelData::collection)
+    }
+
     pub(crate) fn primary_rectangle(
         &mut self,
         reference: &DataReference,
@@ -737,7 +749,8 @@ impl<'a> Resolver<'a> {
         if let Some(policy) = generated {
             rectangle = rectangle.with_generated_columns(policy, &mut self.projection)?;
         }
-        if let Some(column) = self.inputs.panel_collection.first() {
+        let columns = self.panel_columns();
+        if let Some(column) = columns.first() {
             if let Some(rows) = column.vector_source().panel() {
                 rectangle.cells = Some(if wide {
                     rows.cells(rectangle.shape().1)?
@@ -755,8 +768,8 @@ impl<'a> Resolver<'a> {
         )?;
         // Independent rectangles also have a column directory. Retain
         // per-field validity even for anonymous array columns.
-        if !self.inputs.panel_collection.is_empty() {
-            values.retain_column_validity(self.inputs.panel_collection)?;
+        if !columns.is_empty() {
+            values.retain_column_validity(columns)?;
         }
         self.rectangle = Some(rectangle);
         Ok(values)
@@ -802,7 +815,7 @@ impl<'a> Resolver<'a> {
         self.rectangle
             .as_ref()
             .ok_or_else(|| invalid("row positions require a primary collection"))?
-            .row_positions()
+            .row_positions(self.panel_columns())
     }
 
     pub(crate) fn generated_categories(&mut self) -> Result<CategoryValues> {
@@ -1112,7 +1125,7 @@ impl<'a> Resolver<'a> {
 
     // Inventory includes all defaults. Only keep the path actually adopted
     // by this build: an explicit replacement cuts off earlier references.
-    pub(super) fn collection_path(&self, role: &mut super::BindingRequirement) -> Result<()> {
+    fn collection_path(&self, role: &mut super::BindingRequirement) -> Result<()> {
         let mut name = role.reference.binding.as_str();
         while self.inputs.get(&RawKey::from(name)).is_none() {
             crate::operation::check()?;
@@ -1159,6 +1172,23 @@ impl<'a> Resolver<'a> {
         selection.adopt(true)?;
         let info = selection.info(&source, root, last)?;
         Ok((selection, info))
+    }
+
+    pub(super) fn draw_collection(
+        &mut self,
+        mut role: super::BindingRequirement,
+    ) -> Result<crate::data::PanelCollection> {
+        // A nested draw already has the host's projected columns. Its
+        // regional mount gathers the actual members a second time.
+        if let Some(axis) = self.inputs.regional_columns(&role) {
+            return Ok(axis.clone());
+        }
+        self.collection_path(&mut role)?;
+        let columns = self.variables(&role, None)?.1;
+        Ok(crate::data::PanelCollection::with_collection_path(
+            columns,
+            Some(&role),
+        ))
     }
 
     pub(super) fn variables(

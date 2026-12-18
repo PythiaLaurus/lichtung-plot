@@ -15404,6 +15404,20 @@
               ],
               "type": "object"
             },
+            "region_collections": {
+              "additionalProperties": {
+                "$ref": "#/$defs/CollectionReference"
+              },
+              "allOf": [
+                {
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^(joint|top|right|diagonal|off_diagonal|lower|upper|pairs\\[[0-9]+\\])$"
+                  }
+                }
+              ],
+              "type": "object"
+            },
             "region_plots": {
               "additionalProperties": false,
               "allOf": [
