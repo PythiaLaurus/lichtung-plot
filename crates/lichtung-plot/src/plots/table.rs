@@ -10,16 +10,17 @@ use crate::{
 };
 
 mod column;
+mod edit;
 mod value;
 pub use column::{TableColumn, TableField};
+pub use edit::CellEdit;
+pub use value::{CellValue, TimeOfDay};
 
 #[derive(Debug, Clone)]
 enum CellSource {
     Scalar(DataSourceInfo),
     Column(Arc<TableField>, usize),
 }
-
-pub use value::{CellValue, TimeOfDay};
 
 /// An independent snapshot of a table cell. The scalar's source travels
 /// with it; a change to its presentation does not create a new observation.
@@ -28,6 +29,7 @@ pub struct Cell {
     value: CellValue,
     source: CellSource,
     row_slot: Option<usize>,
+    edit: Option<Arc<CellEdit>>,
     display: Option<Text>,
     pub(crate) span: [usize; 2],
     padding: Option<Insets>,
@@ -53,6 +55,7 @@ impl Cell {
             value,
             source,
             row_slot: None,
+            edit: None,
             display: None,
             span: [1, 1],
             padding: None,
@@ -61,7 +64,13 @@ impl Cell {
 
     pub(crate) fn placed(mut self, row: Option<usize>) -> Self {
         self.row_slot = row;
+        self.edit = None;
         self
+    }
+
+    /// Explicit edit on this anchor, absent for an unedited declaration.
+    pub fn edit(&self) -> Option<&CellEdit> {
+        self.edit.as_deref()
     }
 
     /// A real missing observation, blank unless given display text.
@@ -125,6 +134,7 @@ impl Cell {
         Self {
             value: value.into(),
             source: CellSource::Scalar(DataSourceInfo::direct(vec![])),
+            edit: None,
             ..self
         }
     }
@@ -344,7 +354,7 @@ impl TableData {
         Ok(())
     }
 
-    pub(crate) fn set_cell(&mut self, at: Position, mut cell: Cell) -> Result<()> {
+    fn set_cell(&mut self, at: Position, mut cell: Cell) -> Result<()> {
         self.check_position(at)?;
         cell.row_slot = Some(at.0);
         match &mut self.body {

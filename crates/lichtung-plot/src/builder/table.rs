@@ -150,8 +150,9 @@ impl Plot<Table> {
 
     /// Insert or replace one body anchor, without overwriting any other cell.
     pub fn set_cell(mut self, row: usize, column: usize, cell: impl Into<Cell>) -> Result<Self> {
-        self.get_source_rows()?;
-        self.table_mut().set_cell((row, column), cell.into())?;
+        let row_id = self.get_source_rows()?.and_then(|rows| rows.get(row));
+        self.table_mut()
+            .edit_cell((row, column), row_id, cell.into())?;
         Ok(self)
     }
 
@@ -164,6 +165,17 @@ impl Plot<Table> {
     ) -> Result<Self> {
         let cell = self.cell(row, column)?.with_value(value);
         self.set_cell(row, column, cell)
+    }
+
+    /// Apply explicit body edits to this new table by their captured keys
+    /// or slots. A presentation-only edit retains the receiving observation.
+    /// Missing IDs, keys, and anchors fail the whole operation.
+    pub fn apply_cell_edits(mut self, previous: &Self) -> Result<Self> {
+        previous.get_source_rows()?;
+        let rows = self.get_source_rows()?.cloned();
+        self.table_mut()
+            .apply_edits(previous.table_data(), rows.as_ref())?;
+        Ok(self)
     }
 
     /// Set all column headers, one per body column.
@@ -295,6 +307,48 @@ fn headers(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebound_columns_move_value_edits_but_keep_fresh_observations_under_labels() -> Result<()> {
+        use crate::data::MemberAddress;
+        let first = Plot::table_columns([
+            TableColumn::new("A", [1, 2])?,
+            TableColumn::new("B", [3, 4])?,
+        ])?
+        .source_rows(SourceRows::new([10, 20])?)
+        .column_headers(["B", "A"])?;
+        let label = first.cell(1, 0)?.display("pending");
+        let old = first.cell_by_key(10, "B")?;
+        let edited = first
+            .clone()
+            .set_cell(1, 0, label)?
+            .set_cell_value(0, 1, 3)?;
+        let changed = edited.cell(0, 1)?;
+        let edit = changed.edit().unwrap();
+        assert_eq!(edit.row(), &MemberAddress::RowId(10));
+        assert_eq!(edit.column(), &MemberAddress::Key("B".into()));
+        assert_ne!(changed.source(), old.source());
+        assert_eq!(first.cell(0, 1)?.source(), old.source());
+        let next = Plot::table_columns([
+            TableColumn::new("B", [40, 30])?,
+            TableColumn::new("A", [20, 10])?,
+        ])?
+        .source_rows(SourceRows::new([20, 10])?);
+        let applied = next.clone().apply_cell_edits(&edited)?;
+        let moved = applied.cell(1, 0)?;
+        assert_eq!(moved.value(), &3.into());
+        assert_eq!(moved.source(), changed.source());
+        assert_eq!(moved.row_slot(), Some(1));
+        let labelled = applied.cell_by_key(20, "A")?;
+        assert_eq!(labelled.value(), &20.into());
+        assert_eq!(labelled.source(), next.cell(0, 1)?.source());
+        assert_eq!(labelled.display_text().as_str(), "pending");
+        assert!(next
+            .source_rows(SourceRows::new([20, 11])?)
+            .apply_cell_edits(&edited)
+            .is_err());
+        Ok(())
+    }
 
     #[test]
     fn edits_preserve_anchor_and_presentation_but_replace_scalar_source() -> Result<()> {

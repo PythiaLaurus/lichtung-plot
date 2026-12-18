@@ -139,6 +139,17 @@ display text, padding and span. Value replacement captures a new source.
 Holes and covered positions cannot be edited as existing cells; inserting a
 span cannot displace another anchor, including a missing or empty-string cell.
 
+Column input keeps ordered, independently shared columns and their original
+field captures (see `09_DATA_ADAPTERS.md`). Each explicit body edit stores
+its destination selectors on the edited cell itself. At edit time, prefer
+an actual `SourceRows` ID and the original bound column key independently;
+otherwise keep the slot on that axis. A header is never a key. Read these
+selectors via `Cell::edit()`. `apply_cell_edits` resolves the selectors on a
+new table, requiring distinct, existing anchors. It retains the new table's
+observation under a presentation-only edit. An explicit replacement, even
+one equal in value to the previous observation, brings its own captured
+source. A failed reattachment publishes no partially edited table.
+
 A Matrix with regional rules has marker `kind::MappedMatrix` and keeps
 `PlotKind::Matrix`. Its fallible member-edit contract also covers `corner`:
 restoring occupied cells may generate children. Only the native `kind::Matrix`
