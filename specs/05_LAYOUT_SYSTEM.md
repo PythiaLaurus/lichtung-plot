@@ -3477,6 +3477,20 @@ coordinates. Checked exclusive ends must remain within the declared Grid.
 Validate the whole footprint before insertion, rejecting overlap with any
 other owner in either insertion order, including covered nonanchors.
 
+`Canvas::mosaic(rows)` (Python `Canvas.mosaic(rows, *, empty=".")`; Rust
+custom marker `Canvas::mosaic_with_empty(rows, key)`) accepts a non-empty
+rectangular two-dimensional grid of opaque whole-cell strings. Every distinct
+name other than the explicit empty marker must occupy one completely filled
+rectangle: its top-left cell is the slot anchor and that rectangle is its span.
+L-shaped, disconnected or ragged grids report the original name and the actual
+conflicting cell. Empty-marker cells declare no slot and remain ordinary empty
+cells. Multi-character and non-ASCII names are compared whole, never split into
+characters or parsed as operators or column expressions. Each named rectangle
+is one ordinary named vacant slot with its declared span; mosaic introduces no
+second recipe grammar, and `slots()`, `panel_named` / Python
+`panel(name, item)`, adapters and Full/Layout recipes all use that same grid
+declaration.
+
 `reserve` declares an empty owner with finite, nonnegative minimum width and
 height in CSS pixels. Its complete footprint participates in hard and preferred
 track requirements, with internal gaps included once. It has no scientific

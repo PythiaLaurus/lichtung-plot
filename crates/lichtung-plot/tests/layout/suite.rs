@@ -3,6 +3,7 @@ mod formula_box;
 mod inset;
 mod legend_edits;
 mod legend_refs;
+mod mosaic;
 mod rich_guides;
 mod rich_numbers;
 mod rich_ticks;

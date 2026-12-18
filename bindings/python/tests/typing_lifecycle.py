@@ -689,6 +689,10 @@ def owner_contract(destination: str) -> None:
         y_cuts=(PositionComponent(0.25, 8.0),),
     )
     assert_type(split, Canvas)
+    mosaic = Canvas.mosaic([["overview", "overview"], ["left", "right"]])
+    assert_type(mosaic, Canvas)
+    assert_type(mosaic.panel("overview", plot), Canvas)
+    assert_type(Canvas.mosaic([["A"]], empty="-"), Canvas)
     assert_type(split.get_x_cuts(), tuple[PositionComponent, ...])
     assert_type(split.get_y_cuts(), tuple[PositionComponent, ...])
     assert_type(PositionComponent.fraction(0.5).get_fraction(), float)

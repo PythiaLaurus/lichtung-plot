@@ -432,6 +432,59 @@ impl TryInto<PositionComponent> for SplitCut {
     }
 }
 
+fn parse_mosaic_rows(rows: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<String>>> {
+    if rows.is_instance_of::<PyString>()
+        || rows.is_instance_of::<PyBytes>()
+        || rows.is_instance_of::<PyByteArray>()
+    {
+        return Err(PyTypeError::new_err(
+            "mosaic rows must be a sequence of rows, not a string or bytes",
+        ));
+    }
+    let mut parsed: Vec<Vec<String>> = Vec::new();
+    if rows.is_exact_instance_of::<PyList>() || rows.is_exact_instance_of::<PyTuple>() {
+        let length = rows.len()?;
+        parsed
+            .try_reserve(length)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    }
+    for (row_index, row) in rows.try_iter()?.enumerate() {
+        let row = row?;
+        if row.is_instance_of::<PyString>()
+            || row.is_instance_of::<PyBytes>()
+            || row.is_instance_of::<PyByteArray>()
+        {
+            return Err(PyTypeError::new_err(format!(
+                "mosaic row {row_index} must be a sequence of names, not a string or bytes"
+            )));
+        }
+        let mut names: Vec<String> = Vec::new();
+        if row.is_exact_instance_of::<PyList>() || row.is_exact_instance_of::<PyTuple>() {
+            let length = row.len()?;
+            names
+                .try_reserve(length)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        }
+        for (column_index, cell) in row.try_iter()?.enumerate() {
+            let cell = cell?;
+            let Ok(name) = cell.cast::<PyString>() else {
+                return Err(PyTypeError::new_err(format!(
+                    "mosaic row {row_index} cell {column_index} must be a string name"
+                )));
+            };
+            names
+                .try_reserve(1)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            names.push(name.to_str()?.to_owned());
+        }
+        parsed
+            .try_reserve(1)
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        parsed.push(names);
+    }
+    Ok(parsed)
+}
+
 fn parse_cuts(cuts: &Bound<'_, PyAny>) -> PyResult<Vec<SplitCut>> {
     let cuts = values::ordered_sequence(cuts)?;
     let length = cuts.len()?;
@@ -1096,6 +1149,21 @@ impl PyCanvasOwner {
             .default_theme(default_theme);
         Ok(Self {
             native: Some(Arc::new(canvas)),
+            roots: PanelStore::default(),
+            slot_roots: Vec::new(),
+            recipe_projection_roots: Vec::new(),
+            legend_content_roots: values::LegendContentRoots::default(),
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (rows, *, empty = "."))]
+    fn mosaic(py: Python<'_>, rows: &Bound<'_, PyAny>, empty: &str) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
+        let rows = parse_mosaic_rows(rows)?;
+        let canvas = Canvas::mosaic_with_empty(rows, empty).map_err(crate::native_error)?;
+        Ok(Self {
+            native: Some(Arc::new(canvas.default_theme(default_theme))),
             roots: PanelStore::default(),
             slot_roots: Vec::new(),
             recipe_projection_roots: Vec::new(),

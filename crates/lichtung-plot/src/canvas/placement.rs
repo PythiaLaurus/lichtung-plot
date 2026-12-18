@@ -2164,11 +2164,37 @@ impl Placements {
         self.place(footprint, payload, Overlap::Replace)
     }
 
+    pub(super) fn insert_named_vacant(
+        &mut self,
+        footprint: Footprint,
+        name: Arc<str>,
+    ) -> crate::Result<()> {
+        self.place_named(footprint, Payload::Vacant, Overlap::Reject, Some(name))
+    }
+
+    pub(super) fn ensure_name_index(&mut self) -> crate::Result<()> {
+        if self.name_index.is_none() {
+            let index = self.build_owned_name_index(0)?;
+            self.name_index = Some(index);
+        }
+        Ok(())
+    }
+
     fn place(
+        &mut self,
+        footprint: Footprint,
+        payload: Payload,
+        overlap: Overlap,
+    ) -> Result<(), Error> {
+        self.place_named(footprint, payload, overlap, None)
+    }
+
+    fn place_named(
         &mut self,
         mut footprint: Footprint,
         payload: Payload,
         overlap: Overlap,
+        incoming_name: Option<Arc<str>>,
     ) -> Result<(), Error> {
         if !self.is_grid() {
             return Err(Error::Data(
@@ -2230,10 +2256,12 @@ impl Placements {
             }
         }
         let anchor = footprint.row * self.columns + footprint.column;
-        let name = self.owners[anchor]
-            .as_ref()
-            .filter(|owner| owner.footprint == footprint)
-            .and_then(|owner| owner.name.clone());
+        let name = incoming_name.or_else(|| {
+            self.owners[anchor]
+                .as_ref()
+                .filter(|owner| owner.footprint == footprint)
+                .and_then(|owner| owner.name.clone())
+        });
         let owner = self.new_owner(anchor, footprint, payload, name)?;
         if owner.name.is_some() {
             self.reserve_name_index(1)?;

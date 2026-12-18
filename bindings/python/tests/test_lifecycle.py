@@ -128,6 +128,39 @@ def test_theme_context_is_captured_before_foreign_input_conversion():
             assert page.get_default_theme() == paper
 
 
+def test_canvas_mosaic_named_slots_fill_and_capture_theme_before_rows():
+    paper, detail = Theme.nature(), Theme.science()
+
+    class Rows:
+        def __iter__(self):
+            with Theme.context(detail):
+                yield ["总览", "总览"]
+                yield ["left", "."]
+
+    with Theme.context(paper):
+        page = Canvas.mosaic(Rows())
+    assert page.get_default_theme() == paper
+    assert [
+        (slot.name, slot.row, slot.column, slot.row_span, slot.column_span, slot.is_filled)
+        for slot in page.slots()
+    ] == [
+        ("总览", 0, 0, 1, 2, False),
+        ("left", 1, 0, 1, 1, False),
+    ]
+    plot = scatter(x=[0., 1.], y=[1., 2.])
+    assert page.panel("总览", plot) is page
+    filled = page.slots()
+    assert filled[0].is_filled and filled[0].column_span == 2
+    assert not filled[1].is_filled
+    custom = Canvas.mosaic([["A", "."], ["A", "-"]], empty="-")
+    assert [slot.name for slot in custom.slots()] == ["A", "."]
+
+    with pytest.raises(DataError, match=r'name "A".*cell \(1, 1\).*"B"'):
+        Canvas.mosaic([["A", "A"], ["A", "B"]])
+    with pytest.raises(TypeError):
+        Canvas.mosaic(["总览"])
+
+
 def test_canvas_split_accepts_mixed_cuts_and_rejects_non_sequences() -> None:
     from collections.abc import Sequence
 

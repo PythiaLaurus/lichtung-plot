@@ -47,6 +47,7 @@ pub(crate) mod element_panel;
 pub(crate) mod faceted;
 pub use faceted::{FacetLayout, FacetMapMode, FacetPlotSource, Faceted};
 pub(crate) mod guide_panel;
+mod mosaic;
 mod placement;
 pub(crate) mod plot_rail;
 pub(crate) mod standalone_axis;

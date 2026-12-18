@@ -4082,6 +4082,11 @@ class Canvas(_Elements):
         return Canvas._from_owner(_native._CanvasOwner.grid(rows, columns))
 
     @staticmethod
+    def mosaic(rows: Sequence[Sequence[str]], *, empty: str = ".") -> Canvas:
+        """Create a grid of named fillable vacant slots from rectangular name cells."""
+        return Canvas._from_owner(_native._CanvasOwner.mosaic(rows, empty=empty))
+
+    @staticmethod
     def free() -> Canvas:
         """Create a gridless canvas that places panels by explicit LayoutRect."""
         return Canvas._from_owner(_native._CanvasOwner.free())
