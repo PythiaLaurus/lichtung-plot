@@ -6,6 +6,7 @@ from typing import Literal as _Literal, TypeAlias as _TypeAlias
 from ._native import (
     PlotTextAnnotation,
     PointLabels,
+    ConnectorSpec,
     CurveShape,
     CustomElementContext,
     DrawnElement,
@@ -211,6 +212,7 @@ __all__ = [
     "PlotTextAnnotation",
     "PointLabels",
     "AngleUnitValue",
+    "ConnectorSpec",
     "CurveShape",
     "CustomElementContext",
     "CustomScopeValue",

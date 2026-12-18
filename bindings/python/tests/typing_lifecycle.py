@@ -15,7 +15,8 @@ from lichtung_plot.coordinates import (
 )
 from lichtung_plot.data import BooleanValues, CategoryValues, DataRole, DataRoleInfo, DataValue, Duration, EstimateStatusBinding, IntegerValues, LocalTimestamp, NativeDataValue, NumericValues, PanelData, RawKey, RawKeyValues, TextValues, TimeValues, Timestamp
 from lichtung_plot.errors import Diagnostic, DiagnosticKind, Parse, TextSpan
-from lichtung_plot.elements import DrawnElement, ElementInfo, ElementProperties, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon, SignificanceLayout
+from lichtung_plot.elements import ConnectorSpec, CurveShape, DrawnElement, ElementInfo, ElementProperties, ElementRef, Geometry2D, Hit, MultiPolygon, Path2D, PathText, PickFrame, PickedElement, PlotTextAnnotation, Polygon, SignificanceLayout
+from lichtung_plot.style import ArrowStyle, Stroke
 from lichtung_plot.formatting import NumericExplanation, NumericOperand
 from lichtung_plot.guides import (
     GuideHit, Legend, LegendAnchor, LegendContent, LegendEdit, LegendEntry, LegendGroup,
@@ -896,6 +897,23 @@ def owner_contract(destination: str) -> None:
     PlacePoint.project((("A", "S"), 1.))  # type: ignore[arg-type]
     PlacePoint.project((LocalTimestamp(date(2024, 1, 1), 0, 0, 0), 1.))  # type: ignore[arg-type]
     PlacePoint.project(TextCoordinate.figure_fraction(0.5))  # type: ignore[arg-type]
+    connector_start = PlacePoint.xy(0.0, 0.0)
+    connector_end = PlacePoint.xy(10.0, 5.0)
+    connector = Element.connector(
+        connector_start, connector_end, shrink_start_px=1.0, shrink_end_px=2.0,
+        curve=CurveShape(), arrow=ArrowStyle.filled(), stroke=Stroke(Color(200, 0, 0), 1.5),
+        name="link",
+    )
+    assert_type(connector, Element)
+    assert_type(connector.get_connector(), ConnectorSpec | None)
+    assert_type(connector.with_endpoints(connector_end, connector_start), Element)
+    assert_type(connector.with_curve(CurveShape()), Element)
+    assert_type(connector.shrink_px(1.0, 2.0), Element)
+    assert_type(canvas.add_connector(connector, name="link"), Canvas)
+    assert_type(plot.add_connector(connector), Scatter)
+    connector_placement = Placement.connector(connector)
+    assert_type(connector_placement, Placement)
+    assert_type(connector_placement.get_connector(), Element | None)
     assert_type(Placement(asset, at=axis_point), Placement)
     external_projection = (output, PanelPath.root())
     assert_type(Placement(asset, at=axis_point, projection_from=external_projection), Placement)

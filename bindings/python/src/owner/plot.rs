@@ -4216,6 +4216,40 @@ owner_api! {
         ))
     }
 
+    #[pyo3(signature = (link, *, name=None))]
+    fn add_connector(
+        slf: &Bound<'_, Self>,
+        link: &Bound<'_, PyAny>,
+        name: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        // Snapshot the receiver before element/name conversion can run Python.
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let name = name.map(PyAnyMethods::extract::<String>).transpose()?;
+        let element = link
+            .extract::<PyRef<'_, PyElement>>()
+            .map_err(|_| PyTypeError::new_err("add_connector() expects an Element"))?;
+        let (mut native, roots) = element.snapshot(py)?;
+        drop(element);
+        if let Some(name) = name {
+            native = native.name(name).map_err(crate::native_error)?;
+        }
+        let incoming: PyResult<NativePlot> = all_families!(
+            try_map_all,
+            expected.as_ref().clone(),
+            plot => plot.add_connector(native)
+        );
+        Self::commit_component(
+            slf,
+            &expected,
+            Arc::new(incoming?),
+            ComponentRoots::Placement(PlacementRoots::new(roots, Vec::new(), Vec::new())),
+        )
+    }
+
     #[pyo3(signature = (item, *, side=None, gap=None, facet=None, target=None))]
     fn component(
         slf: &Bound<'_, Self>,

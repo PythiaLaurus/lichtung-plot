@@ -123,7 +123,7 @@ fn capture_projected_coordinate(value: &Bound<'_, PyAny>) -> PyResult<DataCoordi
 )]
 #[derive(Clone, PartialEq)]
 pub(crate) struct PyPlacePoint {
-    native: PlacePoint,
+    pub(crate) native: PlacePoint,
 }
 
 #[pymethods]

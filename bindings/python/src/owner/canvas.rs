@@ -1334,6 +1334,42 @@ impl PyCanvasOwner {
         Self::place_content(slf, expected, target, content, roots, overwrite)
     }
 
+    #[pyo3(signature = (link, *, name=None))]
+    fn add_connector(
+        slf: &Bound<'_, Self>,
+        link: &Bound<'_, PyAny>,
+        name: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let expected = Self::current_native(slf)?;
+        let name = match name {
+            None => None,
+            Some(value) if value.is_none() => None,
+            Some(value) => {
+                let Some(text) = value.cast::<PyString>().ok() else {
+                    return Err(PyTypeError::new_err(
+                        "connector name must be a string or None",
+                    ));
+                };
+                Some(text.to_str()?.to_owned())
+            }
+        };
+        let element = link
+            .extract::<PyRef<'_, values::elements::PyElement>>()
+            .map_err(|_| PyTypeError::new_err("add_connector() expects an Element"))?;
+        let (mut native, _roots) = element.snapshot(py)?;
+        drop(element);
+        if let Some(name) = name {
+            native = native.name(name).map_err(crate::native_error)?;
+        }
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .add_connector(native)
+            .map_err(crate::native_error)?;
+        Self::commit_declarations(slf, &expected, candidate, Changes::default())
+    }
+
     #[pyo3(signature = (target, canvas, *, row_span, column_span, overwrite=false))]
     fn panel_canvas(
         slf: &Bound<'_, Self>,

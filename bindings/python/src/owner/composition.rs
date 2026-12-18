@@ -565,6 +565,46 @@ impl PyPlacement {
         })
     }
 
+    #[staticmethod]
+    #[pyo3(signature=(link, *, boundary=None))]
+    fn connector(
+        py: Python<'_>,
+        link: &Bound<'_, PyAny>,
+        boundary: Option<PyRef<'_, PyBoundaryRef>>,
+    ) -> PyResult<Self> {
+        let element = link
+            .extract::<PyRef<'_, crate::values::elements::PyElement>>()
+            .map_err(|_| PyTypeError::new_err("Placement.connector() expects an Element"))?;
+        let (native, roots) = element.snapshot(py)?;
+        drop(element);
+        let mut native = Placement::connector(native).map_err(crate::native_error)?;
+        if let Some(boundary) = boundary {
+            native = native.at_boundary(boundary.native.clone());
+        }
+        native.validate().map_err(crate::native_error)?;
+        Ok(Self {
+            native: Some(native),
+            roots,
+            projection_roots: Vec::new(),
+            supplier_projection_roots: Vec::new(),
+        })
+    }
+
+    fn get_connector(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<Option<crate::values::elements::PyElement>> {
+        let native = self.native.as_ref().ok_or_else(cleared_owner)?;
+        let Some(link) = native.get_connector() else {
+            return Ok(None);
+        };
+        let roots = clone_roots(py, &self.roots)?;
+        Ok(Some(crate::values::elements::PyElement::from_parts(
+            link.clone(),
+            roots,
+        )))
+    }
+
     #[pyo3(signature=(*,cancel=None))]
     fn get_recipe(
         slf: &Bound<'_, Self>,

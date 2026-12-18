@@ -1067,6 +1067,11 @@ class Plot(_Handle):
         )
         return self
 
+    def add_connector(self: _P, link: Element, *, name: str | None = None) -> _P:
+        """Attach a dual-target connector to this Plot's declaring layout."""
+        self._owner.add_connector(link, name=name)
+        return self
+
     def get_components(self) -> tuple[PlotComponent, ...]:
         """Read attached Plot components in declaration order."""
         return self._owner.get_components()
@@ -4562,6 +4567,11 @@ class Canvas(_Elements):
     def name_panel(self, row: int, column: int, name: str) -> Canvas:
         """Name an existing grid anchor without changing its content."""
         self._owner.name_panel(row, column, name)
+        return self
+
+    def add_connector(self, link: Element, *, name: str | None = None) -> Canvas:
+        """Attach a dual-target connector to this Canvas's declaring layout."""
+        self._owner.add_connector(link, name=name)
         return self
 
     def slots(self) -> tuple[PanelSlot, ...]:

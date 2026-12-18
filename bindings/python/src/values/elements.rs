@@ -7,9 +7,9 @@ use lichtung_plot::{
     coordinates::{Affine2D, DataClip, Transform2D},
     data::{AxisValues, SourceRows},
     elements::{
-        AngleUnit, ArcEnd, CurveShape, CustomElementContext, CustomElementScope, Element,
-        Geometry2D, GuideRangeEffect, ImageOrigin, ImageSampling, InterpolationStage, LineSpace,
-        MultiPolygon, Path2D, PixelData, Polygon,
+        AngleUnit, ArcEnd, ConnectorSpec, CurveShape, CustomElementContext, CustomElementScope,
+        Element, Geometry2D, GuideRangeEffect, ImageOrigin, ImageSampling, InterpolationStage,
+        LineSpace, MultiPolygon, Path2D, PixelData, Polygon,
     },
     layout::Rect,
     style::{
@@ -33,7 +33,7 @@ use super::data::{
 };
 use super::layout_report::{PyInkExtent, PyRect};
 use super::numeric::coords::extract_axis_ref;
-use super::placement::parse_anchor;
+use super::placement::{parse_anchor, PyPlacePoint};
 use super::policy::PyContinuousColorScale;
 use super::theme::{PyColor, PyOpaqueColor};
 use super::{PyText, PyTextPosition};
@@ -2000,6 +2000,66 @@ impl PyArrowStyle {
 // PixelData & CustomElementContext & Element
 // ============================================================================
 
+#[pyclass(
+    name = "ConnectorSpec",
+    module = "lichtung_plot.elements",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyConnectorSpec {
+    pub(crate) native: ConnectorSpec,
+    arrow: Option<ArrowStyle>,
+}
+
+impl PyConnectorSpec {
+    fn from_element(element: &Element) -> Option<Self> {
+        let spec = element.get_connector()?;
+        Some(Self {
+            native: spec.clone(),
+            arrow: element.get_arrow(),
+        })
+    }
+}
+
+#[pymethods]
+impl PyConnectorSpec {
+    #[getter]
+    fn start(&self) -> PyPlacePoint {
+        PyPlacePoint {
+            native: self.native.start.clone(),
+        }
+    }
+
+    #[getter]
+    fn end(&self) -> PyPlacePoint {
+        PyPlacePoint {
+            native: self.native.end.clone(),
+        }
+    }
+
+    #[getter]
+    fn shrink_start_px(&self) -> f64 {
+        self.native.shrink_start_px
+    }
+
+    #[getter]
+    fn shrink_end_px(&self) -> f64 {
+        self.native.shrink_end_px
+    }
+
+    #[getter]
+    fn curve(&self) -> Option<PyCurveShape> {
+        self.native.curve.map(|native| PyCurveShape { native })
+    }
+
+    #[getter]
+    fn arrow(&self) -> Option<PyArrowStyle> {
+        self.arrow.map(|native| PyArrowStyle { native })
+    }
+}
+
 #[pyclass(name = "PixelData", module = "lichtung_plot.elements", weakref)]
 pub(crate) struct PyPixelData {
     pub(crate) native: PixelData,
@@ -2719,6 +2779,40 @@ impl PyElement {
     }
 
     #[staticmethod]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "complete connector endpoints, curvature, arrow, stroke and authored name"
+    )]
+    #[pyo3(signature = (start, end, *, shrink_start_px=0.0, shrink_end_px=0.0, curve=None, arrow=None, stroke=None, name=None))]
+    fn connector(
+        start: &PyPlacePoint,
+        end: &PyPlacePoint,
+        #[pyo3(from_py_with = numeric_argument)] shrink_start_px: f64,
+        #[pyo3(from_py_with = numeric_argument)] shrink_end_px: f64,
+        curve: Option<&PyCurveShape>,
+        arrow: Option<&PyArrowStyle>,
+        stroke: Option<&Bound<'_, PyAny>>,
+        name: Option<String>,
+    ) -> PyResult<Self> {
+        let mut link = Element::connector(start.native.clone(), end.native.clone())
+            .and_then(|link| link.shrink_px(shrink_start_px, shrink_end_px))
+            .map_err(native_error)?;
+        if let Some(curve) = curve {
+            link = link.with_curve(curve.native).map_err(native_error)?;
+        }
+        if let Some(arrow) = arrow {
+            link = link.arrow(arrow.native);
+        }
+        if let Some(stroke) = stroke {
+            link = link.stroke(extract_stroke_override(stroke)?);
+        }
+        if let Some(name) = name {
+            link = link.name(name).map_err(native_error)?;
+        }
+        Ok(Self::plain(link))
+    }
+
+    #[staticmethod]
     fn rect(
         #[pyo3(from_py_with = numeric_argument)] x: f64,
         #[pyo3(from_py_with = numeric_argument)] y: f64,
@@ -3247,11 +3341,47 @@ impl PyElement {
         Ok(native.get_path().cloned().map(|native| PyPath2D { native }))
     }
 
+    fn get_connector(&self, py: Python<'_>) -> PyResult<Option<PyConnectorSpec>> {
+        let native = self.ensure_live_native(py)?;
+        Ok(PyConnectorSpec::from_element(native))
+    }
+
     fn with_path(&self, py: Python<'_>, path: &PyPath2D) -> PyResult<Self> {
         let (native, roots, layout_root) = self.snapshot_owned(py)?;
         let updated = native
             .with_path(path.native.clone())
             .map_err(native_error)?;
+        Ok(Self::from_parts_with_layout(updated, roots, layout_root))
+    }
+
+    #[pyo3(signature = (start, end))]
+    fn with_endpoints(
+        &self,
+        py: Python<'_>,
+        start: &PyPlacePoint,
+        end: &PyPlacePoint,
+    ) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let updated = native
+            .with_endpoints(start.native.clone(), end.native.clone())
+            .map_err(native_error)?;
+        Ok(Self::from_parts_with_layout(updated, roots, layout_root))
+    }
+
+    fn with_curve(&self, py: Python<'_>, curve: &PyCurveShape) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let updated = native.with_curve(curve.native).map_err(native_error)?;
+        Ok(Self::from_parts_with_layout(updated, roots, layout_root))
+    }
+
+    fn shrink_px(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = numeric_argument)] start: f64,
+        #[pyo3(from_py_with = numeric_argument)] end: f64,
+    ) -> PyResult<Self> {
+        let (native, roots, layout_root) = self.snapshot_owned(py)?;
+        let updated = native.shrink_px(start, end).map_err(native_error)?;
         Ok(Self::from_parts_with_layout(updated, roots, layout_root))
     }
 
@@ -3380,6 +3510,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyStroke>()?;
     module.add_class::<PyPathEffect>()?;
     module.add_class::<PyArrowStyle>()?;
+    module.add_class::<PyConnectorSpec>()?;
     module.add_class::<PyPixelData>()?;
     module.add_class::<PyCustomElementContext>()?;
     module.add_class::<PyPointLabels>()?;
