@@ -3,7 +3,7 @@ use super::{context, Context, PlotAdapter};
 use crate::capture::Capture;
 use crate::error::{binding, BindingResult};
 use crate::{
-    binding::{ArraySource, ColumnsInput},
+    binding::{ArrayElement, ArraySource, ColumnsInput},
     coordinates::{AxisRef, AxisValue},
     data::{DataSourceInfo, RawKey, SourceRows},
     kind,
@@ -11,6 +11,39 @@ use crate::{
     plots::{Cell, CellValue, TableColumn, TableField},
     AdapterError, NumericFormat, Plot,
 };
+use ndarray::ArrayView1;
+
+fn column_with_dtype(
+    index: usize,
+    key: Option<RawKey>,
+    values: Vec<CellValue>,
+    dtype: &str,
+) -> BindingResult<TableColumn> {
+    let column = match key {
+        Some(key) => TableColumn::new(key, values)?,
+        None => TableColumn::unnamed(index, values)?,
+    };
+    Ok(column.with_dtype(dtype))
+}
+
+pub(crate) fn column_from_source(
+    source: &dyn ArraySource,
+    index: usize,
+    key: Option<RawKey>,
+    role: &'static str,
+) -> BindingResult<TableColumn> {
+    let values = source.table_column(index, role)?;
+    let dtype = source.table_dtype(index, role)?;
+    column_with_dtype(index, key, values, dtype)
+}
+
+pub(crate) fn column_from_view<T: ArrayElement>(
+    view: ArrayView1<'_, T>,
+    validity: Option<ArrayView1<'_, bool>>,
+) -> BindingResult<TableColumn> {
+    let values = crate::snapshot::table_values(view, validity, "table values")?;
+    column_with_dtype(0, None, values, T::table_dtype())
+}
 
 impl<'source> PlotAdapter<'source, kind::Table> {
     /// Bind every logical column of a direct matrix, validity pair or projection.
@@ -44,15 +77,13 @@ impl<'source> PlotAdapter<'source, kind::Table> {
         let origin = DataSourceInfo::direct_fields(vec![shape.0, indices.len()], keys.clone());
         let mut columns = crate::snapshot::allocate(indices.len(), "table columns")?;
         for (ordinal, &index) in indices.iter().enumerate() {
-            let values = source.table_column(index, "table source")?;
-            let dtype = source.table_dtype(index, "table source")?;
-            let mut column = match keys.as_ref().and_then(|keys| keys.get(ordinal)) {
-                Some(key) => TableColumn::new(key.clone(), values)?,
-                None => TableColumn::unnamed(index, values)?,
-            };
-            column = column
-                .with_dtype(dtype)
-                .with_source_field(origin.clone(), ordinal)?;
+            let column = column_from_source(
+                &source,
+                index,
+                keys.as_ref().and_then(|keys| keys.get(ordinal)).cloned(),
+                "table source",
+            )?
+            .with_source_field(origin.clone(), ordinal)?;
             columns.push(column);
         }
         let plot = Plot::table_columns(columns)?;
@@ -81,15 +112,13 @@ impl<'source> PlotAdapter<'source, kind::Table> {
         let keys = origin.selected_keys().map(<[RawKey]>::to_vec);
         let mut table_columns = crate::snapshot::allocate(indices.len(), "table columns")?;
         for (ordinal, &index) in indices.iter().enumerate() {
-            let values = array_source.table_column(index, "table source")?;
-            let dtype = array_source.table_dtype(index, "table source")?;
-            let mut column = match keys.as_ref().and_then(|keys| keys.get(ordinal)) {
-                Some(key) => TableColumn::new(key.clone(), values)?,
-                None => TableColumn::unnamed(index, values)?,
-            };
-            column = column
-                .with_dtype(dtype)
-                .with_source_field(origin.clone(), ordinal)?;
+            let column = column_from_source(
+                array_source,
+                index,
+                keys.as_ref().and_then(|keys| keys.get(ordinal)).cloned(),
+                "table source",
+            )?
+            .with_source_field(origin.clone(), ordinal)?;
             table_columns.push(column);
         }
         let plot = Plot::table_columns(table_columns)?;

@@ -179,3 +179,49 @@ fn independent_columns_and_failures_keep_names_dtypes_and_no_coercion() -> Resul
     assert!(unknown.to_string().contains("absent"));
     Ok(())
 }
+
+#[test]
+fn table_recipe_bridge_keeps_polars_column_dtype_and_categories() -> Result<(), AdapterError> {
+    use lichtung_plot_polars::recipe::RecipeFigure;
+
+    let categorical = |values: [Option<&str>; 2]| -> Column {
+        Series::new("cat".into(), values)
+            .strict_cast(&DataType::from_categories(Categories::new(
+                "cat".into(),
+                "test".into(),
+                CategoricalPhysical::U8,
+            )))
+            .unwrap()
+            .into_column()
+    };
+    let source = DataFrame::new_infer_height(vec![
+        Series::new("n".into(), [Some(9_007_199_254_740_993_u64), None]).into_column(),
+        categorical([Some("A"), None]),
+    ])
+    .unwrap();
+    let recipe = Table::from_data(&source, ["n", "cat"])?.get_recipe()?;
+    let next = DataFrame::new_infer_height(vec![
+        Series::new("n".into(), [Some(9_007_199_254_740_992_u64), Some(1)]).into_column(),
+        categorical([Some("C"), Some("A")]),
+    ])
+    .unwrap();
+    let RecipeFigure::Table(table) = recipe.build_with([("data", &next)])? else {
+        panic!("table")
+    };
+    assert_eq!(table.table_field(0)?.unwrap().dtype(), Some("UInt64"));
+    assert!(table
+        .table_field(1)?
+        .unwrap()
+        .dtype()
+        .unwrap()
+        .starts_with("Categorical"));
+    assert_eq!(
+        table.cell(0, 0)?.value(),
+        &CellValue::Integer(9_007_199_254_740_992_u64.into())
+    );
+    assert_eq!(
+        table.cell(0, 1)?.value(),
+        &CellValue::Category(RawKey::from("C"))
+    );
+    Ok(())
+}

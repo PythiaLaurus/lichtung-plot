@@ -121,3 +121,47 @@ fn invalid_validity_shape_duplicate_and_missing_columns_fail_at_binding() {
         }
     ));
 }
+
+#[test]
+fn table_recipe_bridge_keeps_direct_vector_dtype_and_masks() -> Result<(), AdapterError> {
+    use lichtung_plot_ndarray::recipe::RecipeFigure;
+    use lichtung_plot_ndarray::{plots::TableColumn, Plot};
+
+    let recipe = Plot::table_columns([TableColumn::new("rate", [1_u64])?])?.get_recipe()?;
+    let binding = recipe.bindings()[0].name().to_owned();
+    let values = array![9_007_199_254_740_993_u64, 7, 9_007_199_254_740_992];
+    let present = array![true, false, true];
+    let RecipeFigure::Table(table) = recipe.build_with([(
+        binding.as_str(),
+        (values.slice(s![..;-1]), present.slice(s![..;-1])),
+    )])?
+    else {
+        panic!("table")
+    };
+    assert_eq!(
+        table.cell(0, 0)?.value(),
+        &CellValue::Integer(9_007_199_254_740_992_u64.into())
+    );
+    assert!(matches!(table.cell(1, 0)?.value(), CellValue::Missing));
+    assert_eq!(
+        table.cell(2, 0)?.value(),
+        &CellValue::Integer(9_007_199_254_740_993_u64.into())
+    );
+    assert_eq!(table.table_field(0)?.unwrap().dtype(), Some("u64"));
+    assert_eq!(table.column_key(0)?, RawKey::from("rate"));
+    let short = array![true, false];
+    assert!(recipe
+        .build_with([(binding.as_str(), (values.view(), short.view()))])
+        .is_err());
+
+    let raw = array![[10_i64, 20], [11, 21]];
+    let recipe = Table::from_data(raw.slice(s![..;-1, ..]), [1usize])?.get_recipe()?;
+    let next = array![[1_i64, 2], [3, 4]];
+    let RecipeFigure::Table(table) = recipe.build_with([("data", next.slice(s![..;-1, ..;-1]))])?
+    else {
+        panic!("table")
+    };
+    assert_eq!(table.cell(0, 0)?.value(), &CellValue::Integer(3_i64.into()));
+    assert_eq!(table.table_field(0)?.unwrap().dtype(), Some("i64"));
+    Ok(())
+}

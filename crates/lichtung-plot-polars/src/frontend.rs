@@ -23,6 +23,7 @@ mod grid;
 mod panel;
 mod status;
 mod table;
+pub(crate) use self::table::table_column;
 #[cfg(test)]
 mod tests;
 mod wide;

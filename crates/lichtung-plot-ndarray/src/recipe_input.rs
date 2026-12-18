@@ -48,6 +48,22 @@ fn vector<'a, T: ArrayElement>(
     ))
 }
 
+fn view_provider<'a, T: ArrayElement>(
+    view: ArrayView1<'a, T>,
+    validity: Option<ArrayView1<'a, bool>>,
+    name: impl Into<String>,
+) -> BindingObject<'a> {
+    let name = name.into();
+    let len = view.len();
+    let vector = BindingObject::deferred({
+        let name = name.clone();
+        move || vector(view, validity, &name)
+    });
+    vector.with_table_column(len, move || {
+        crate::frontend::column_from_view(view, validity).map_err(native_error)
+    })
+}
+
 fn table<'a, T: ArrayElement>(
     view: ArrayView2<'a, T>,
     validity: Option<ArrayView2<'a, bool>>,
@@ -66,16 +82,7 @@ fn table<'a, T: ArrayElement>(
         let name = crate::source::name(index);
         let column = view.index_axis_move(Axis(1), index);
         let present = validity.map(|present| present.index_axis_move(Axis(1), index));
-        let value = BindingObject::deferred({
-            let name = name.clone();
-            move || {
-                vector(
-                    column.view(),
-                    present.as_ref().map(|mask| mask.view()),
-                    &name,
-                )
-            }
-        });
+        let value = view_provider(column, present, name.clone());
         fields.push(BindingField::new(None, name, T::NUMERIC, value));
     }
     Ok(BindingObject::table(rows, fields))
@@ -83,12 +90,12 @@ fn table<'a, T: ArrayElement>(
 
 impl<T: ArrayElement> BindingInput<NdarrayBinding> for ArrayView1<'_, T> {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        vector(self.view(), None, "value")
+        Ok(view_provider(self.view(), None, "value"))
     }
 }
 impl<T: ArrayElement> BindingInput<NdarrayBinding> for (ArrayView1<'_, T>, ArrayView1<'_, bool>) {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        vector(self.0.view(), Some(self.1.view()), "value")
+        Ok(view_provider(self.0.view(), Some(self.1.view()), "value"))
     }
 }
 impl<T: ArrayElement> BindingInput<NdarrayBinding> for ArrayView2<'_, T> {

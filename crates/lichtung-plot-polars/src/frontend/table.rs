@@ -251,7 +251,7 @@ fn metadata(column: &Column) -> (String, Option<String>) {
     (format!("{:?}", column.dtype()), unit)
 }
 
-fn table_column(
+pub(crate) fn table_column(
     column: &Column,
     origin: Option<(&crate::data::DataSourceInfo, usize)>,
 ) -> BindingResult<TableColumn> {

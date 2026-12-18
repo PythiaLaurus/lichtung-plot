@@ -20,6 +20,34 @@ fn native_error(error: crate::AdapterError) -> Error {
     }
 }
 
+fn native_table_column(column: &Column) -> Result<crate::plots::TableColumn> {
+    crate::frontend::table_column(column, None).map_err(native_error)
+}
+
+fn table_provider_lazy<'a>(
+    len: usize,
+    vector: impl Fn() -> Result<BindingObject<'a>> + 'a,
+    table: impl Fn() -> Result<crate::plots::TableColumn> + 'a,
+) -> BindingObject<'a> {
+    BindingObject::with_table_column(BindingObject::deferred(vector), len, table)
+}
+
+fn table_provider(column: &Column) -> BindingObject<'_> {
+    table_provider_lazy(
+        column.len(),
+        move || recipe_column(column),
+        move || native_table_column(column),
+    )
+}
+
+fn series_provider(series: &Series) -> BindingObject<'_> {
+    table_provider_lazy(
+        series.len(),
+        move || recipe_column(&Column::from(series.clone())),
+        move || native_table_column(&Column::from(series.clone())),
+    )
+}
+
 /// Snapshot one actual Polars column through the same recipe bridge.
 #[doc(hidden)]
 pub fn recipe_column<'a>(column: &Column) -> Result<BindingObject<'a>> {
@@ -130,7 +158,7 @@ impl BindingInput<PolarsBinding> for &DataFrame {
                     Some(RawKey::from(value.name().as_str())),
                     value.name().as_str(),
                     value.dtype().is_primitive_numeric(),
-                    BindingObject::deferred(move || recipe_column(value)),
+                    table_provider(value),
                 )
             })
             .collect();
@@ -140,17 +168,17 @@ impl BindingInput<PolarsBinding> for &DataFrame {
 
 impl BindingInput<PolarsBinding> for &Column {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        recipe_column(self)
+        Ok(table_provider(self))
     }
 }
 impl BindingInput<PolarsBinding> for &Series {
     fn binding_object(&self) -> Result<BindingObject<'_>> {
-        recipe_column(&Column::from((*self).clone()))
+        Ok(series_provider(self))
     }
 }
 
 macro_rules! ordered_columns {
-    ($type:ty,$function:ident,$convert:expr) => {
+    ($type:ty,$function:ident,$provider:expr) => {
         fn $function<'a>(columns: &[&'a $type]) -> Result<BindingObject<'a>> {
             let rows = columns
                 .first()
@@ -169,7 +197,7 @@ macro_rules! ordered_columns {
                         Some(RawKey::from(column.name().as_str())),
                         column.name().as_str(),
                         column.dtype().is_primitive_numeric(),
-                        BindingObject::deferred(move || $convert(column)),
+                        ($provider)(column),
                     ))
                 })
                 .collect::<Result<_>>()?;
@@ -193,10 +221,8 @@ macro_rules! ordered_columns {
         }
     };
 }
-ordered_columns!(Column, ordered_native_columns, recipe_column);
-ordered_columns!(Series, ordered_native_series, |series: &Series| {
-    recipe_column(&Column::from(series.clone()))
-});
+ordered_columns!(Column, ordered_native_columns, table_provider);
+ordered_columns!(Series, ordered_native_series, series_provider);
 
 impl<K: crate::kind::Marker> BindingInput<PolarsBinding> for &crate::frontend::PlotAdapter<'_, K> {
     fn binding_object(&self) -> Result<BindingObject<'_>> {

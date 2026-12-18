@@ -25,6 +25,7 @@ mod panel;
 mod projection_tests;
 mod status;
 mod table;
+pub(crate) use self::table::column_from_view;
 mod wide;
 
 #[doc(hidden)]
