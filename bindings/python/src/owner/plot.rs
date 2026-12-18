@@ -973,47 +973,6 @@ impl PyPlotOwner {
 
     fn update_callback(
         slf: &Bound<'_, Self>,
-        slot: CallbackSlot,
-        roots: CallbackRoots,
-        edit: impl FnOnce(NativePlot) -> PyResult<NativePlot>,
-    ) -> PyResult<()> {
-        let expected = {
-            let owner = slf.try_borrow()?;
-            native_snapshot(owner.native.as_ref())?
-        };
-        let incoming = Arc::new(edit(expected.as_ref().clone())?);
-        let mut incoming_roots = Some(roots);
-        let mut retired = None;
-        let result = (|| {
-            let mut owner = slf.try_borrow_mut()?;
-            let current = native_snapshot(owner.native.as_ref())?;
-            if !Arc::ptr_eq(&current, &expected) {
-                return Err(PyRuntimeError::new_err(
-                    "plot changed during configuration preparation; the stale edit was not committed",
-                ));
-            }
-            owner.roots.prepare_slot(
-                &slot,
-                incoming_roots.as_ref().expect("prepared callback roots"),
-            )?;
-            let native = owner.native.replace(incoming);
-            let roots = owner.roots.replace(
-                slot,
-                incoming_roots
-                    .take()
-                    .expect("prepared callback roots are committed once"),
-            );
-            retired = Some((native, roots));
-            Ok(())
-        })();
-        // A released callable may run a finalizer which reenters this owner.
-        drop(retired);
-        drop(incoming_roots);
-        result
-    }
-
-    fn update_callback_prepared(
-        slf: &Bound<'_, Self>,
         prepare: impl FnOnce(&NativePlot) -> PyResult<(CallbackSlot, CallbackRoots, NativePlot)>,
     ) -> PyResult<()> {
         let expected = {
@@ -1046,6 +1005,7 @@ impl PyPlotOwner {
             retired = Some((native, roots));
             Ok(())
         })();
+        // A released callable may run a finalizer which reenters this owner.
         drop(retired);
         drop(incoming_roots);
         result
@@ -2745,7 +2705,7 @@ owner_api! {
         variable: Option<&Bound<'_, PyAny>>,
         owner: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        Self::update_callback_prepared(slf, move |native| {
+        Self::update_callback(slf, move |native| {
             let (target, slot) = numeric_target(target, variable, owner)?;
             let (format, roots) = match format {
                 Some(format) => {
@@ -2772,17 +2732,19 @@ owner_api! {
         variable: Option<&Bound<'_, PyAny>>,
         owner: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Option<PyNumericFormat>> {
-        let native = {
+        let (native, roots) = {
             let owner = slf.try_borrow()?;
-            native_snapshot(owner.native.as_ref())?
+            let native = native_snapshot(owner.native.as_ref())?;
+            let mut roots = PlotRoots::default();
+            owner.roots.clone_into(py, &mut roots)?;
+            (native, roots)
         };
         let (target, slot) = numeric_target(target, variable, owner)?;
         let format = native.numeric_format(&target).map_err(crate::native_error)?;
         format.map(|format| {
-            let owner = slf.try_borrow()?;
             Ok(PyNumericFormat::from_parts(
                 format.clone(),
-                callbacks::clone_roots(py, owner.roots.for_slot(&slot))?,
+                callbacks::clone_roots(py, roots.for_slot(&slot))?,
             ))
         }).transpose()
     }
@@ -3981,8 +3943,10 @@ owner_api! {
     ) -> PyResult<()> {
         let (scale_native, scale_roots) = scale.snapshot(slf.py())?;
         drop(scale);
-        Self::update_callback(slf, CallbackSlot::ColorScale, scale_roots, |native| {
-            map_capability!(ContinuousColor, native, plot => plot.continuous_color_scale(scale_native))
+        Self::update_callback(slf, move |native| {
+            let edited = map_capability!(ContinuousColor, native.clone(),
+                plot => plot.continuous_color_scale(scale_native))?;
+            Ok((CallbackSlot::ColorScale, scale_roots, edited))
         })
     }
 
@@ -4102,15 +4066,17 @@ owner_api! {
 
     fn x_scale(slf: &Bound<'_, Self>, scale: &Bound<'_, PyAny>) -> PyResult<()> {
         let (scale, roots) = extract_axis_scale(slf.py(), scale)?;
-        Self::update_callback(slf, CallbackSlot::XScale, roots, |native| {
-            map_capability!(NumericX, native, plot => plot.x_scale(scale))
+        Self::update_callback(slf, move |native| {
+            let edited = map_capability!(NumericX, native.clone(), plot => plot.x_scale(scale))?;
+            Ok((CallbackSlot::XScale, roots, edited))
         })
     }
 
     fn y_scale(slf: &Bound<'_, Self>, scale: &Bound<'_, PyAny>) -> PyResult<()> {
         let (scale, roots) = extract_axis_scale(slf.py(), scale)?;
-        Self::update_callback(slf, CallbackSlot::YScale, roots, |native| {
-            map_capability!(NumericY, native, plot => plot.y_scale(scale))
+        Self::update_callback(slf, move |native| {
+            let edited = map_capability!(NumericY, native.clone(), plot => plot.y_scale(scale))?;
+            Ok((CallbackSlot::YScale, roots, edited))
         })
     }
 
@@ -4141,8 +4107,10 @@ owner_api! {
     fn x_minor_ticks(slf: &Bound<'_, Self>, minor: &PyMinorTicks) -> PyResult<()> {
         let (minor_native, roots) = minor.snapshot(slf.py())?;
         if minor_native.get_format().is_some() {
-            Self::update_callback(slf, CallbackSlot::XMinorFormat, roots, |native| {
-                map_capability!(NumericX, native, plot => plot.x_minor_ticks(minor_native))
+            Self::update_callback(slf, move |native| {
+                let edited = map_capability!(NumericX, native.clone(),
+                    plot => plot.x_minor_ticks(minor_native))?;
+                Ok((CallbackSlot::XMinorFormat, roots, edited))
             })
         } else {
             Self::update(slf, |native| {
@@ -4154,8 +4122,10 @@ owner_api! {
     fn y_minor_ticks(slf: &Bound<'_, Self>, minor: &PyMinorTicks) -> PyResult<()> {
         let (minor_native, roots) = minor.snapshot(slf.py())?;
         if minor_native.get_format().is_some() {
-            Self::update_callback(slf, CallbackSlot::YMinorFormat, roots, |native| {
-                map_capability!(NumericY, native, plot => plot.y_minor_ticks(minor_native))
+            Self::update_callback(slf, move |native| {
+                let edited = map_capability!(NumericY, native.clone(),
+                    plot => plot.y_minor_ticks(minor_native))?;
+                Ok((CallbackSlot::YMinorFormat, roots, edited))
             })
         } else {
             Self::update(slf, |native| {
@@ -4176,12 +4146,13 @@ owner_api! {
         axis: &crate::values::numeric::coords::PySecondaryAxis,
     ) -> PyResult<()> {
         let (sec, roots) = axis.snapshot(slf.py())?;
-        Self::update_callback(slf, CallbackSlot::AppendProjection, roots, |native| {
-            Ok(all_families!(map_configs, native, config => {
+        Self::update_callback(slf, move |native| {
+            let edited = all_families!(map_configs, native.clone(), config => {
                 let mut config = config;
                 config.native = config.native.secondary_axis(sec).map_err(crate::native_error)?;
                 config
-            }))
+            });
+            Ok((CallbackSlot::AppendProjection, roots, edited))
         })
     }
 
@@ -4225,8 +4196,10 @@ owner_api! {
         coords: &crate::values::numeric::coords::PyCoordinates,
     ) -> PyResult<()> {
         let (native_coords, roots) = coords.snapshot(slf.py())?;
-        Self::update_callback(slf, CallbackSlot::Coordinates, roots, |native| {
-            map_capability!(All, native, plot => plot.coordinates(native_coords))
+        Self::update_callback(slf, move |native| {
+            let result: PyResult<NativePlot> = map_capability!(All, native.clone(),
+                plot => plot.coordinates(native_coords));
+            Ok((CallbackSlot::Coordinates, roots, result?))
         })
     }
 
@@ -4603,37 +4576,31 @@ owner_api! {
         if let Some(c) = fixed {
             let channel = core::scales::ColorChannel::fixed(c.native);
             drop(c);
-            return Self::update_callback(
-                slf,
-                CallbackSlot::PointColor,
-                Vec::new(),
-                |native| match native {
-                    NativePlot::Scatter(config) => {
-                        Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_color(channel))))
-                    }
-                    _ => Err(PyTypeError::new_err(
-                        "point_color is only supported on Scatter",
-                    )),
-                },
-            );
+            return Self::update_callback(slf, move |native| match native {
+                NativePlot::Scatter(config) => Ok((
+                    CallbackSlot::PointColor,
+                    Vec::new(),
+                    NativePlot::Scatter(config.clone().map_native(|plot| plot.point_color(channel))),
+                )),
+                _ => Err(PyTypeError::new_err(
+                    "point_color is only supported on Scatter",
+                )),
+            });
         }
         if let Some(cols) = colors {
             let channel =
                 core::scales::ColorChannel::literal(cols.iter().map(|c| c.native).collect());
             drop(cols);
-            return Self::update_callback(
-                slf,
-                CallbackSlot::PointColor,
-                Vec::new(),
-                |native| match native {
-                    NativePlot::Scatter(config) => {
-                        Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_color(channel))))
-                    }
-                    _ => Err(PyTypeError::new_err(
-                        "point_color is only supported on Scatter",
-                    )),
-                },
-            );
+            return Self::update_callback(slf, move |native| match native {
+                NativePlot::Scatter(config) => Ok((
+                    CallbackSlot::PointColor,
+                    Vec::new(),
+                    NativePlot::Scatter(config.clone().map_native(|plot| plot.point_color(channel))),
+                )),
+                _ => Err(PyTypeError::new_err(
+                    "point_color is only supported on Scatter",
+                )),
+            });
         }
         Self::prepare_input_with_callback(slf, CallbackSlot::PointColor, |native, roots| {
             let NativePlot::Scatter(config) = native else {

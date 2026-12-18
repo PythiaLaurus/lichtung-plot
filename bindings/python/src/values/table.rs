@@ -58,14 +58,8 @@ pub(crate) fn cells_from_python(value: &Bound<'_, PyAny>, role: &str) -> PyResul
         .collect()
 }
 
-fn span_argument(value: &Bound<'_, PyAny>, name: &str) -> PyResult<usize> {
-    crate::input::numeric_argument::<usize>(value).map_err(|error| {
-        if error.is_instance_of::<PyTypeError>(value.py()) {
-            PyTypeError::new_err(format!("{name} must be a positive integer span"))
-        } else {
-            error
-        }
-    })
+fn span_argument(value: &Bound<'_, PyAny>) -> PyResult<usize> {
+    crate::input::numeric_argument::<usize>(value)
 }
 
 #[pyclass(
@@ -104,11 +98,11 @@ impl PyCell {
             native = native.display(super::text_value(display)?);
         }
         let rows = match row_span.filter(|value| !value.is_none()) {
-            Some(value) => span_argument(value, "row_span")?,
+            Some(value) => span_argument(value)?,
             None => 1,
         };
         let columns = match column_span.filter(|value| !value.is_none()) {
-            Some(value) => span_argument(value, "column_span")?,
+            Some(value) => span_argument(value)?,
             None => 1,
         };
         native = native.span(rows, columns).map_err(crate::native_error)?;
@@ -185,8 +179,8 @@ impl PyCell {
     }
 
     fn span(&self, row_span: &Bound<'_, PyAny>, column_span: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let rows = span_argument(row_span, "row_span")?;
-        let columns = span_argument(column_span, "column_span")?;
+        let rows = span_argument(row_span)?;
+        let columns = span_argument(column_span)?;
         Ok(Self {
             native: self
                 .native

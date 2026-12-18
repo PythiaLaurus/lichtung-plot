@@ -81,8 +81,10 @@ macro_rules! plot_api {
                         }
                         None => (None, Vec::new()),
                     };
-                    Self::update_callback(slf, CallbackSlot::$slot, roots, |native| {
-                        map_capability!($format_cap, native, plot => plot.$format(native_format))
+                    Self::update_callback(slf, move |native| {
+                        let edited = map_capability!($format_cap, native.clone(),
+                            plot => plot.$format(native_format))?;
+                        Ok((CallbackSlot::$slot, roots, edited))
                     })
                 }
             )*
@@ -112,9 +114,10 @@ macro_rules! plot_api {
                                 "tick generation policy must be TickGeneration or TimeTicks",
                             ));
                         };
-                    Self::update_callback(slf, CallbackSlot::$tick_slot, roots, |native| {
-                        map_capability!($generation_cap, native, plot =>
-                            plot.$generation(native_generation))
+                    Self::update_callback(slf, move |native| {
+                        let edited = map_capability!($generation_cap, native.clone(), plot =>
+                            plot.$generation(native_generation))?;
+                        Ok((CallbackSlot::$tick_slot, roots, edited))
                     })
                 }
             )*
