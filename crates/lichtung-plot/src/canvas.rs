@@ -1656,6 +1656,8 @@ pub struct Canvas {
     pub(crate) panel_title_alignment: Option<crate::text::TextAlignment>,
     pub(crate) panel_subtitle_alignment: Option<crate::text::TextAlignment>,
     caption: crate::Text,
+    x_label: crate::Text,
+    y_label: crate::Text,
     labels: Option<Labels>,
     category_labels: CanvasCategoryLabels,
     column_headers: Vec<CanvasHeader>,
@@ -2705,6 +2707,8 @@ impl Canvas {
             panel_title_alignment: None,
             panel_subtitle_alignment: None,
             caption: crate::Text::UNSET,
+            x_label: crate::Text::UNSET,
+            y_label: crate::Text::UNSET,
             labels: None,
             category_labels: CanvasCategoryLabels::EveryPlot,
             column_headers: Vec::new(),
@@ -4764,6 +4768,38 @@ impl Canvas {
         self
     }
 
+    /// Set the Canvas-wide x title. This does not configure the child axes.
+    /// Content and instruction replacement follow [`Self::title`].
+    #[must_use]
+    pub fn x_label(mut self, text: impl Into<crate::Text>) -> Self {
+        self.x_label
+            .replace_from(text.into())
+            .expect("public Text always has a source");
+        self
+    }
+
+    /// Borrow the explicit Canvas-wide x title.
+    #[must_use]
+    pub fn get_x_label(&self) -> Option<&crate::Text> {
+        self.x_label.provided()
+    }
+
+    /// Set the Canvas-wide y title. This does not configure the child axes.
+    /// Content and instruction replacement follow [`Self::title`].
+    #[must_use]
+    pub fn y_label(mut self, text: impl Into<crate::Text>) -> Self {
+        self.y_label
+            .replace_from(text.into())
+            .expect("public Text always has a source");
+        self
+    }
+
+    /// Borrow the explicit Canvas-wide y title.
+    #[must_use]
+    pub fn get_y_label(&self) -> Option<&crate::Text> {
+        self.y_label.provided()
+    }
+
     fn prose(&self) -> [Option<&crate::Text>; 3] {
         [&self.title, &self.subtitle, &self.caption].map(crate::Text::provided)
     }
@@ -5007,11 +5043,13 @@ impl Canvas {
     }
 
     fn validate_canvas_text(&self, recipe: bool) -> Result<(), Error> {
-        for (text, role) in self.prose().into_iter().zip([
-            "canvas prose: canvas title",
-            "canvas prose: canvas subtitle",
-            "canvas prose: canvas caption",
-        ]) {
+        for (text, role) in [
+            (self.get_title(), "canvas prose: canvas title"),
+            (self.get_subtitle(), "canvas prose: canvas subtitle"),
+            (self.get_caption(), "canvas prose: canvas caption"),
+            (self.get_x_label(), "canvas x title"),
+            (self.get_y_label(), "canvas y title"),
+        ] {
             if let Some(text) = text {
                 if recipe {
                     text.validate_recipe_text(role)?;
@@ -7149,6 +7187,18 @@ impl Canvas {
                 crate::layout::PreparedTextRole::Caption,
                 crate::layout::AddressRole::RootCaption,
                 &request.typography.root.caption,
+            ),
+            (
+                self.get_x_label(),
+                crate::layout::PreparedTextRole::AxisTitle,
+                crate::layout::AddressRole::AxisBottom,
+                &request.typography.axes.axis_title,
+            ),
+            (
+                self.get_y_label(),
+                crate::layout::PreparedTextRole::AxisTitle,
+                crate::layout::AddressRole::AxisLeft,
+                &request.typography.axes.axis_title,
             ),
         ] {
             if let Some(source) = source {
@@ -9780,20 +9830,20 @@ impl Canvas {
                     draw_canvas_headers(name, &content.grid.row_titles, backend)
                 })?;
             }
-            if !content.grid.headers.is_empty() {
-                let mut layer = String::new();
-                let name = if scope.is_root_level() {
-                    "canvas-shared-headers"
-                } else {
-                    crate::data::source::reserve_source_string(&mut layer, 48)?;
-                    write!(layer, "canvas-{}-shared-headers", scope.level_id())
-                        .expect("admitted nested Canvas headers layer");
-                    layer.as_str()
-                };
-                with_paint(backend, &root, PaintRole::Headers, None, |backend| {
-                    draw_canvas_headers(name, &content.grid.headers, backend)
-                })?;
-            }
+        }
+        if !content.grid.headers.is_empty() {
+            let mut layer = String::new();
+            let name = if scope.is_root_level() {
+                "canvas-shared-headers"
+            } else {
+                crate::data::source::reserve_source_string(&mut layer, 48)?;
+                write!(layer, "canvas-{}-shared-headers", scope.level_id())
+                    .expect("admitted nested Canvas headers layer");
+                layer.as_str()
+            };
+            with_paint(backend, &root, PaintRole::Headers, None, |backend| {
+                draw_canvas_headers(name, &content.grid.headers, backend)
+            })?;
         }
         if self.placements.has_free_items() {
             let mut free_plots = content
@@ -10214,7 +10264,15 @@ fn draw_canvas_headers(
     with_layer(backend, layer, |backend| {
         for header in headers {
             backend.draw_layout_text(
-                LayoutTextSlot::Decoration(header.role, header.start),
+                match header.role {
+                    crate::layout::LayoutRole::XLabel => {
+                        LayoutTextSlot::Axis(AxisRef::X, crate::text::target::AxisText::Title)
+                    }
+                    crate::layout::LayoutRole::YLabel => {
+                        LayoutTextSlot::Axis(AxisRef::Y, crate::text::target::AxisText::Title)
+                    }
+                    _ => LayoutTextSlot::Decoration(header.role, header.start),
+                },
                 header.text.placement,
                 &header.text.plan,
             )?;

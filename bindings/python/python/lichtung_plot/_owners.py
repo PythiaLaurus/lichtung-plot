@@ -4585,6 +4585,32 @@ class Canvas(_Elements):
         self._owner.caption(text, style, layout, _UNSET)
         return self
 
+    def get_x_label(self) -> Text | None:
+        return self._owner.get_x_label()
+
+    def x_label(
+        self,
+        text: TextInput,
+        *,
+        style: TextTheme | None = cast(TextTheme | None, _UNSET),
+        layout: TextLayout | None = cast(TextLayout | None, _UNSET),
+    ) -> Canvas:
+        self._owner.x_label(text, style, layout, _UNSET)
+        return self
+
+    def get_y_label(self) -> Text | None:
+        return self._owner.get_y_label()
+
+    def y_label(
+        self,
+        text: TextInput,
+        *,
+        style: TextTheme | None = cast(TextTheme | None, _UNSET),
+        layout: TextLayout | None = cast(TextLayout | None, _UNSET),
+    ) -> Canvas:
+        self._owner.y_label(text, style, layout, _UNSET)
+        return self
+
     def get_column_header(self, start_column: int) -> Text | None:
         return self._owner.get_column_header(start_column)
 
@@ -4862,6 +4888,22 @@ class Canvas(_Elements):
 
     def clear_caption_layout(self) -> Canvas:
         self._owner.clear_caption_layout()
+        return self
+
+    def clear_x_label_style(self) -> Canvas:
+        self._owner.clear_x_label_style()
+        return self
+
+    def clear_x_label_layout(self) -> Canvas:
+        self._owner.clear_x_label_layout()
+        return self
+
+    def clear_y_label_style(self) -> Canvas:
+        self._owner.clear_y_label_style()
+        return self
+
+    def clear_y_label_layout(self) -> Canvas:
+        self._owner.clear_y_label_layout()
         return self
 
     def preflight(self, *, cancel: CancelToken | None = None) -> None:

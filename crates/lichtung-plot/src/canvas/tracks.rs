@@ -22,6 +22,7 @@ use crate::Error;
 
 mod facets;
 mod joint;
+mod titles;
 pub(super) use facets::request_bands;
 use facets::FacetAxis;
 pub(crate) use facets::FacetTrackCache;
@@ -1662,6 +1663,18 @@ pub(super) fn minimum(
     scope: &FitScope,
     parity: &mut OriginParity,
 ) -> Result<FitOutcome<(f64, f64)>, Error> {
+    let canvas = root.canvas();
+    let (width, bottom) = titles::minimum(
+        request,
+        canvas.get_x_label(),
+        crate::layout::AxisSide::Bottom,
+    )?;
+    let (height, left) =
+        titles::minimum(request, canvas.get_y_label(), crate::layout::AxisSide::Left)?;
+    let origin = (
+        checked(i128::from(origin.0) + i128::from(required(left)?))?,
+        origin.1,
+    );
     let mut result = [0.0; 2];
     let height_at_width = |index: usize, height: f64| -> Result<f64, Error> {
         if let Some(&(left, right)) = assigned.get(index) {
@@ -1985,7 +1998,10 @@ pub(super) fn minimum(
             }
         }
     }
-    Ok(FitOutcome::Measured((result[0], result[1])))
+    Ok(FitOutcome::Measured((
+        result[0].max(width) + left,
+        result[1].max(height) + bottom,
+    )))
 }
 
 pub(super) struct FreeAssignment {
@@ -2579,46 +2595,72 @@ fn measure(
             "Canvas layout has mismatched declared slots".into(),
         ));
     }
-    if !placements.is_grid() {
-        if !placements.has_layout_free_panels() {
-            return Ok(FitOutcome::Measured(match phase {
-                Phase::Columns => Measurement::Columns(outer.width(), None),
-                Phase::AssignedColumns => Measurement::AssignedColumns(Vec::new()),
-                Phase::Complete => Measurement::Complete(CanvasGridAssignment {
-                    owners: Vec::new(),
-                    owner_minima: Vec::new(),
-                    free: None,
-                    tracks: None,
-                    headers: Vec::new(),
-                    row_titles: Vec::new(),
-                    size: (outer.width(), outer.height()),
-                    content_insets: Vec::new(),
-                    y_upper_clamped: false,
-                    y_upper_max: None,
-                }),
-            }));
+    let canvas = root.canvas();
+    let natural_height = content.is_some_and(|c| c.natural_height);
+    let bands = if canvas.get_x_label().is_some() || canvas.get_y_label().is_some() {
+        match fit::outcome(titles::Bands::measure(
+            root,
+            outer,
+            phase,
+            natural_height,
+            request,
+            scope,
+        ))? {
+            FitOutcome::Measured(bands) => Some(bands),
+            FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         }
-        return measure_free_only(
+    } else {
+        None
+    };
+    let outer = bands.as_ref().map_or(outer, |b| b.interior(outer));
+    let mut result = if placements.is_grid() {
+        measure_grid(
+            outer,
+            top_origin,
+            cuts,
+            placements,
+            root,
+            round,
+            column_headers,
+            row_headers,
+            row_titles,
+            gutters,
+            request,
+            scope,
+            content,
+            phase,
+            parity,
+        )?
+    } else if placements.has_layout_free_panels() {
+        measure_free_only(
             outer, top_origin, placements, root, round, request, scope, content, phase, parity,
-        );
+        )?
+    } else {
+        FitOutcome::Measured(match phase {
+            Phase::Columns => Measurement::Columns(outer.width(), None),
+            Phase::AssignedColumns => Measurement::AssignedColumns(Vec::new()),
+            Phase::Complete => Measurement::Complete(CanvasGridAssignment {
+                owners: Vec::new(),
+                owner_minima: Vec::new(),
+                free: None,
+                tracks: None,
+                headers: Vec::new(),
+                row_titles: Vec::new(),
+                size: (outer.width(), outer.height()),
+                content_insets: Vec::new(),
+                y_upper_clamped: false,
+                y_upper_max: None,
+            }),
+        })
+    };
+    if let (Some(bands), FitOutcome::Measured(selected)) = (bands, &mut result) {
+        if let FitOutcome::Miss(reason) =
+            fit::outcome(bands.finish(selected, outer, natural_height, scope))?
+        {
+            return Ok(FitOutcome::Miss(reason));
+        }
     }
-    measure_grid(
-        outer,
-        top_origin,
-        cuts,
-        placements,
-        root,
-        round,
-        column_headers,
-        row_headers,
-        row_titles,
-        gutters,
-        request,
-        scope,
-        content,
-        phase,
-        parity,
-    )
+    Ok(result)
 }
 
 #[expect(

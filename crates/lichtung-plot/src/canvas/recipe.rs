@@ -172,6 +172,8 @@ const FIELDS: &[grammar::Field] = &[
     grammar::optional::<crate::Text>("title"),
     grammar::optional::<crate::Text>("subtitle"),
     grammar::optional::<crate::Text>("caption"),
+    grammar::optional::<crate::Text>("x_label"),
+    grammar::optional::<crate::Text>("y_label"),
     grammar::optional::<CanvasLegendPolicy>("legend_policy"),
     grammar::optional::<LegendComposition>("legend_composition"),
     grammar::custom(
@@ -234,6 +236,8 @@ const LAYOUT_REMOVED: &[&str] = &[
     "title",
     "subtitle",
     "caption",
+    "x_label",
+    "y_label",
     "labels",
     "row_headers",
     "column_headers",
@@ -501,6 +505,8 @@ fn read_configuration(
     canvas.title = field(fields, "title", Some(crate::Text::UNSET))?;
     canvas.subtitle = field(fields, "subtitle", Some(crate::Text::UNSET))?;
     canvas.caption = field(fields, "caption", Some(crate::Text::UNSET))?;
+    canvas.x_label = field(fields, "x_label", Some(crate::Text::UNSET))?;
+    canvas.y_label = field(fields, "y_label", Some(crate::Text::UNSET))?;
     canvas.panel_title_alignment = field(fields, "panel_title_alignment", Some(None))?;
     canvas.panel_subtitle_alignment = field(fields, "panel_subtitle_alignment", Some(None))?;
     if let Some(labels) = fields.get("labels") {
@@ -963,6 +969,8 @@ impl Canvas {
                 ("title", &self.title),
                 ("subtitle", &self.subtitle),
                 ("caption", &self.caption),
+                ("x_label", &self.x_label),
+                ("y_label", &self.y_label),
             ] {
                 if value != &crate::Text::UNSET {
                     fields.insert(key, value.encode());

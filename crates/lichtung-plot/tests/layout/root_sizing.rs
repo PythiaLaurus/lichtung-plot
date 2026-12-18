@@ -377,3 +377,48 @@ fn minmax_bound_reports_offending_child() {
         AddressRole::CanvasCell
     );
 }
+
+#[test]
+fn canvas_axis_titles_reserve_outer_bands_without_replacing_child_titles(
+) -> lichtung_plot::Result<()> {
+    use lichtung_plot::{
+        layout::PanelPath,
+        text::{TextFrame, TextLayout},
+        TextTarget,
+    };
+
+    // The nested unwrapped preference exceeds the outer page width.
+    let inner_title =
+        "Hourly temperature measurements collected by the independent coastal stations";
+    let child = scatter().x_label("Local dose").y_label("Local response");
+    let inner = Canvas::grid(1, 1)?.panel(0, 0, child)?.x_label(inner_title);
+    let x = Text::new("Elapsed time across every station")
+        .layout(TextLayout::default().frame(TextFrame::pill()));
+    let page = Canvas::grid(1, 1)?
+        .panel(0, 0, inner)?
+        .x_label(x)
+        .y_label("Root response")
+        .size(520, 500);
+    let out = page.render()?;
+    let axis = TextTarget::axis_title;
+    let root_x = out.text_metrics(axis(AxisRef::X))?;
+    let root_y = out.text_metrics(axis(AxisRef::Y))?;
+    let panel = PanelPath::from((0, 0));
+    let bounds = out.layout_report()?.rect(&RectRef::panel(panel.clone()))?;
+    let bottom = root_x.page_ink_bounds().unwrap();
+    let left = root_y.page_ink_bounds().unwrap();
+    assert!(bottom.top() >= bounds.top() + bounds.height());
+    assert!(left.left() + left.width() <= bounds.left());
+    assert!(root_x.frame_bounds().is_some());
+    assert!(left.height() > left.width());
+    let inner_x = out.text_metrics_in(&panel, axis(AxisRef::X))?;
+    assert!(inner_x.line_count() > 1);
+    let nested = inner_x.page_ink_bounds().unwrap();
+    assert!(nested.top() + nested.height() <= bottom.top());
+    let raw = selectable(&out);
+    let doc = roxmltree::Document::parse(&raw).unwrap();
+    for label in ["Local dose", "Local response", inner_title, "Root response"] {
+        assert_complete_source(&doc, label);
+    }
+    Ok(())
+}

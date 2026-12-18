@@ -236,6 +236,8 @@ def text_owner_contract(sc: Scatter, line: Line, rain: Raincloud, heat: Heatmap,
     assert_type(canvas.panel(0, 1, text, row_span=2), Canvas)
     assert_type(canvas.name_panel(0, 1, "note").panel("note", text, overwrite=True), Canvas)
     canvas.panel(0, 1, text, fit="cover")  # type: ignore[call-overload]
+    assert_type(canvas.x_label("Time").get_x_label(), Text | None)
+    assert_type(canvas.y_label(Text("Response")).clear_y_label_layout(), Canvas)
     assert_type(canvas.get_column_header(0), Text | None)
     note = PlotTextAnnotation(TextPosition.corner("top_left"), text, facet="B")
     assert_type(note.get_target(), FacetCell | Literal["all"] | tuple[PanelPath, ...] | PanelSelection | None)

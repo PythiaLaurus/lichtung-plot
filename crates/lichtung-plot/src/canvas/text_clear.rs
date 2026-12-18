@@ -24,3 +24,5 @@ macro_rules! clear_slot {
 clear_slot!(clear_title_style, clear_title_layout, title);
 clear_slot!(clear_subtitle_style, clear_subtitle_layout, subtitle);
 clear_slot!(clear_caption_style, clear_caption_layout, caption);
+clear_slot!(clear_x_label_style, clear_x_label_layout, x_label);
+clear_slot!(clear_y_label_style, clear_y_label_layout, y_label);

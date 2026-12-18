@@ -3029,6 +3029,12 @@
             },
             "title": {
               "$ref": "#/$defs/Text"
+            },
+            "x_label": {
+              "$ref": "#/$defs/Text"
+            },
+            "y_label": {
+              "$ref": "#/$defs/Text"
             }
           },
           "required": [
@@ -3555,6 +3561,12 @@
         },
         "title": {
           "$ref": "#/$defs/ProseStyle"
+        },
+        "x_label": {
+          "$ref": "#/$defs/ProseStyle"
+        },
+        "y_label": {
+          "$ref": "#/$defs/ProseStyle"
         }
       },
       "required": [
@@ -3892,6 +3904,12 @@
           "$ref": "#/$defs/Theme"
         },
         "title": {
+          "$ref": "#/$defs/ProseStyle"
+        },
+        "x_label": {
+          "$ref": "#/$defs/ProseStyle"
+        },
+        "y_label": {
           "$ref": "#/$defs/ProseStyle"
         }
       },
@@ -11898,6 +11916,8 @@
         "row_header",
         "row_title",
         "facet_strip",
+        "x_label",
+        "y_label",
         "component_rail"
       ]
     },

@@ -272,6 +272,8 @@ fn read_config(fields: &dyn TableLike) -> Result<CanvasStyleEdit> {
     let title = ProseStyle::read(fields, "title")?;
     let subtitle = ProseStyle::read(fields, "subtitle")?;
     let caption = ProseStyle::read(fields, "caption")?;
+    let x_label = ProseStyle::read(fields, "x_label")?;
+    let y_label = ProseStyle::read(fields, "y_label")?;
     let legend = field(fields, "legend_policy", Some(CanvasLegendPolicy::PerPlot))?;
     let composition = field(
         fields,
@@ -293,6 +295,8 @@ fn read_config(fields: &dyn TableLike) -> Result<CanvasStyleEdit> {
         title.apply(&mut canvas.title, "title")?;
         subtitle.apply(&mut canvas.subtitle, "subtitle")?;
         caption.apply(&mut canvas.caption, "caption")?;
+        x_label.apply(&mut canvas.x_label, "x_label")?;
+        y_label.apply(&mut canvas.y_label, "y_label")?;
         canvas.legend_policy = legend;
         canvas.legend_composition = composition;
         canvas.panel_title_alignment = panel_title;
@@ -338,6 +342,8 @@ const FIELDS: &[grammar::Field] = &[
     grammar::optional::<ProseStyle>("title"),
     grammar::optional::<ProseStyle>("subtitle"),
     grammar::optional::<ProseStyle>("caption"),
+    grammar::optional::<ProseStyle>("x_label"),
+    grammar::optional::<ProseStyle>("y_label"),
     grammar::optional::<CanvasLegendPolicy>("legend_policy"),
     grammar::optional::<LegendComposition>("legend_composition"),
     grammar::optional::<Option<TextAlignment>>("panel_title_alignment"),
@@ -678,6 +684,8 @@ impl Canvas {
             ("title", &self.title),
             ("subtitle", &self.subtitle),
             ("caption", &self.caption),
+            ("x_label", &self.x_label),
+            ("y_label", &self.y_label),
         ] {
             ProseStyle::insert(fields, name, text)?;
         }
@@ -744,7 +752,11 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
     } else if let Some(theme) = field::<Option<Theme>>(source, "theme", Some(None))? {
         style.insert("theme", theme.encode());
     }
-    project_text(source, &mut style, &["title", "subtitle", "caption"])?;
+    project_text(
+        source,
+        &mut style,
+        &["title", "subtitle", "caption", "x_label", "y_label"],
+    )?;
     copy_fields(
         source,
         &mut style,

@@ -800,6 +800,17 @@ take the maximum of each owner's measured text plus selected-size padding; row
 titles use their own horizontal capacity and vertical reserve. Physical line
 alignment precedes centered block placement and does not change the declared span.
 
+Canvas `x_label` and `y_label` belong to that Canvas, independently of
+the titles, units and scientific ranges of its children. They use the
+axis-title typography and spacing of its effective theme. The grid or
+free layout receives the space remaining after the left and bottom bands;
+both consume the actual wrapped, transformed text and frame. The horizontal
+title follows the width of the child region, the vertical title its height.
+The default y orientation is the same as a left axis. Each Canvas has its
+own `TextTarget::axis_title` slots and `XLabel`/`YLabel` report decorations,
+even when the page has no scientific axes. Full recipes include the authored
+labels, Style only their appearance, and Layout drops these content slots.
+
 Unicode tables/algorithms must have reproducible version/hash/provenance and
 compatible shaping classification; a dependency version alone is insufficient.
 Focused independent defaults/runtime tables remain local. Full conformance is

@@ -111,6 +111,7 @@ choice!(LayoutRole {
     ImagePanel=>"image_panel",FrozenPanel=>"frozen_panel",ObjectFrame=>"object_frame",ReservedSlot=>"reserved_slot",VacantSlot=>"vacant_slot",
     Title=>"title",Subtitle=>"subtitle",Caption=>"caption",Legend=>"legend",SharedLegend=>"shared_legend",
     ColumnHeader=>"column_header",RowHeader=>"row_header",RowTitle=>"row_title",FacetStrip=>"facet_strip",
+    XLabel=>"x_label",YLabel=>"y_label",
     ComponentRail=>"component_rail"
 });
 choice!(PaintRole {

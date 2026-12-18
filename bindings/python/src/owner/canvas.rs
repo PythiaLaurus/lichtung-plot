@@ -507,6 +507,8 @@ enum TextSlot {
     Title,
     Subtitle,
     Caption,
+    XLabel,
+    YLabel,
 }
 
 fn fresh_text(intent: TextIntent) -> Text {
@@ -847,37 +849,43 @@ impl PyCanvasOwner {
     ) -> PyResult<()> {
         let intent = values::text_intent(text, style, layout, unset)?;
         Self::update(slf, |canvas| {
+            let apply = |mut canvas: Canvas,
+                         clear_style: fn(Canvas) -> Canvas,
+                         clear_layout: fn(Canvas) -> Canvas| {
+                if intent.clear_style {
+                    canvas = clear_style(canvas);
+                }
+                if intent.clear_layout {
+                    canvas = clear_layout(canvas);
+                }
+                canvas
+            };
             Ok(match slot {
-                TextSlot::Title => {
-                    let mut canvas = canvas.title(intent.native);
-                    if intent.clear_style {
-                        canvas = canvas.clear_title_style();
-                    }
-                    if intent.clear_layout {
-                        canvas = canvas.clear_title_layout();
-                    }
-                    canvas
-                }
-                TextSlot::Subtitle => {
-                    let mut canvas = canvas.subtitle(intent.native);
-                    if intent.clear_style {
-                        canvas = canvas.clear_subtitle_style();
-                    }
-                    if intent.clear_layout {
-                        canvas = canvas.clear_subtitle_layout();
-                    }
-                    canvas
-                }
-                TextSlot::Caption => {
-                    let mut canvas = canvas.caption(intent.native);
-                    if intent.clear_style {
-                        canvas = canvas.clear_caption_style();
-                    }
-                    if intent.clear_layout {
-                        canvas = canvas.clear_caption_layout();
-                    }
-                    canvas
-                }
+                TextSlot::Title => apply(
+                    canvas.title(intent.native),
+                    Canvas::clear_title_style,
+                    Canvas::clear_title_layout,
+                ),
+                TextSlot::Subtitle => apply(
+                    canvas.subtitle(intent.native),
+                    Canvas::clear_subtitle_style,
+                    Canvas::clear_subtitle_layout,
+                ),
+                TextSlot::Caption => apply(
+                    canvas.caption(intent.native),
+                    Canvas::clear_caption_style,
+                    Canvas::clear_caption_layout,
+                ),
+                TextSlot::XLabel => apply(
+                    canvas.x_label(intent.native),
+                    Canvas::clear_x_label_style,
+                    Canvas::clear_x_label_layout,
+                ),
+                TextSlot::YLabel => apply(
+                    canvas.y_label(intent.native),
+                    Canvas::clear_y_label_style,
+                    Canvas::clear_y_label_layout,
+                ),
             })
         })
     }
@@ -1990,6 +1998,18 @@ impl PyCanvasOwner {
             .map(Into::into))
     }
 
+    fn get_x_label(&self) -> PyResult<Option<values::PyText>> {
+        Ok(native_snapshot(self.native.as_ref())?
+            .get_x_label()
+            .map(Into::into))
+    }
+
+    fn get_y_label(&self) -> PyResult<Option<values::PyText>> {
+        Ok(native_snapshot(self.native.as_ref())?
+            .get_y_label()
+            .map(Into::into))
+    }
+
     fn get_column_header(
         &self,
         #[pyo3(from_py_with = crate::input::numeric_argument)] start_column: usize,
@@ -2045,6 +2065,26 @@ impl PyCanvasOwner {
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         Self::edit_text(slf, TextSlot::Caption, text, style, layout, unset)
+    }
+
+    fn x_label(
+        slf: &Bound<'_, Self>,
+        text: &Bound<'_, PyAny>,
+        style: &Bound<'_, PyAny>,
+        layout: &Bound<'_, PyAny>,
+        unset: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        Self::edit_text(slf, TextSlot::XLabel, text, style, layout, unset)
+    }
+
+    fn y_label(
+        slf: &Bound<'_, Self>,
+        text: &Bound<'_, PyAny>,
+        style: &Bound<'_, PyAny>,
+        layout: &Bound<'_, PyAny>,
+        unset: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        Self::edit_text(slf, TextSlot::YLabel, text, style, layout, unset)
     }
 
     fn column_header(
@@ -2679,6 +2719,20 @@ impl PyCanvasOwner {
 
     fn clear_caption_layout(slf: &Bound<'_, Self>) -> PyResult<()> {
         Self::update(slf, |canvas| Ok(canvas.clear_caption_layout()))
+    }
+    fn clear_x_label_style(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.clear_x_label_style()))
+    }
+
+    fn clear_x_label_layout(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.clear_x_label_layout()))
+    }
+    fn clear_y_label_style(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.clear_y_label_style()))
+    }
+
+    fn clear_y_label_layout(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::update(slf, |canvas| Ok(canvas.clear_y_label_layout()))
     }
 
     #[pyo3(signature = (*, cancel = None))]

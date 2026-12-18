@@ -54,8 +54,17 @@ impl Axis {
         appearance: TextAppearance<'_>,
         vertical: bool,
     ) -> Result<f64, Error> {
+        Ok(Self::title_intrinsics(theme, source, appearance, vertical)?.0)
+    }
+
+    pub(crate) fn title_intrinsics(
+        theme: &TextRequestContext<'_, '_>,
+        source: &Text,
+        appearance: TextAppearance<'_>,
+        vertical: bool,
+    ) -> Result<(f64, f64, f64), Error> {
         if appearance.hidden() {
-            return Ok(0.);
+            return Ok((0., 0., 0.));
         }
         let local;
         let appearance = if let Some((_, angle)) = parallel_rotation(theme, appearance, vertical)? {
@@ -68,7 +77,7 @@ impl Axis {
         } else {
             appearance
         };
-        Ok(fit::authored_widths(theme, source, appearance, "axis title intrinsic")?.0)
+        fit::authored_intrinsics(theme, source, appearance, "axis title intrinsic")
     }
 
     pub(crate) fn measure_title(

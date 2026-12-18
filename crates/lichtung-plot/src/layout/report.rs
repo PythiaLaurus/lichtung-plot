@@ -326,6 +326,10 @@ pub enum LayoutRole {
     Subtitle,
     /// Measured plot or root caption.
     Caption,
+    /// A Canvas-wide horizontal axis title.
+    XLabel,
+    /// A Canvas-wide vertical axis title.
+    YLabel,
     /// Actual local guide allocation.
     Legend,
     /// Actual shared guide allocation.
@@ -468,6 +472,8 @@ impl LayoutNode {
                 | LayoutRole::Caption
                 | LayoutRole::ColumnHeader
                 | LayoutRole::RowHeader
+                | LayoutRole::XLabel
+                | LayoutRole::YLabel
                 | LayoutRole::RowTitle
                 | LayoutRole::FacetStrip
         ) {
@@ -582,6 +588,8 @@ impl LayoutNode {
             | LayoutRole::Caption
             | LayoutRole::ColumnHeader
             | LayoutRole::RowHeader
+            | LayoutRole::XLabel
+            | LayoutRole::YLabel
             | LayoutRole::RowTitle
             | LayoutRole::FacetStrip => false,
         }
