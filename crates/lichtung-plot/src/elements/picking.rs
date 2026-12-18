@@ -1,6 +1,8 @@
 //! Real per-frame semantic picking, exact binary64 visible hit-testing, and coordinate unprojection (`02`).
 
+mod cell;
 mod composition;
+pub use cell::{CellHit, CellRole};
 pub(crate) use composition::CompositionPicks;
 
 use std::collections::HashMap;
@@ -191,10 +193,16 @@ impl PickedElement {
 }
 
 #[derive(Debug, Clone)]
-struct PickedGuide {
+enum LayoutHit {
+    Guide(GuideHit),
+    Cell(Arc<CellHit>),
+}
+
+#[derive(Debug, Clone)]
+struct PickedLayout {
     placement_index: Option<usize>,
     panel: PanelPath,
-    hit: GuideHit,
+    hit: LayoutHit,
 }
 
 // One owner namespace for painted ink. Only elements enter the frame's
@@ -202,7 +210,7 @@ struct PickedGuide {
 #[derive(Debug, Clone)]
 enum PickOwner<E> {
     Element(E),
-    Guide(Box<PickedGuide>),
+    Layout(Box<PickedLayout>),
 }
 
 /// One front-to-back hit returned by [`PickFrame::hit_test`].
@@ -213,12 +221,12 @@ pub struct Hit {
 }
 
 impl Hit {
-    /// Placement of the hit element or guide, as in [`PickedElement::placement_index`].
+    /// Placement of this hit, as in [`PickedElement::placement_index`].
     #[must_use]
     pub const fn placement_index(&self) -> Option<usize> {
         match &self.owner {
             PickOwner::Element(element) => element.placement_index(),
-            PickOwner::Guide(guide) => guide.placement_index,
+            PickOwner::Layout(layout) => layout.placement_index,
         }
     }
 
@@ -227,15 +235,31 @@ impl Hit {
     pub const fn element(&self) -> Option<&PickedElement> {
         match &self.owner {
             PickOwner::Element(element) => Some(element),
-            PickOwner::Guide(_) => None,
+            PickOwner::Layout(_) => None,
         }
     }
 
     /// Explanatory guide ink, without an element reference or observation.
     #[must_use]
     pub const fn guide(&self) -> Option<&GuideHit> {
+        match self.layout_hit() {
+            Some(LayoutHit::Guide(guide)) => Some(guide),
+            _ => None,
+        }
+    }
+
+    /// Painted cell at its actual anchor, independent of its display text.
+    #[must_use]
+    pub fn cell(&self) -> Option<&CellHit> {
+        match self.layout_hit() {
+            Some(LayoutHit::Cell(cell)) => Some(cell),
+            _ => None,
+        }
+    }
+
+    const fn layout_hit(&self) -> Option<&LayoutHit> {
         match &self.owner {
-            PickOwner::Guide(guide) => Some(&guide.hit),
+            PickOwner::Layout(layout) => Some(&layout.hit),
             PickOwner::Element(_) => None,
         }
     }
@@ -245,7 +269,7 @@ impl Hit {
     pub const fn panel(&self) -> &PanelPath {
         match &self.owner {
             PickOwner::Element(element) => element.panel(),
-            PickOwner::Guide(guide) => &guide.panel,
+            PickOwner::Layout(layout) => &layout.panel,
         }
     }
 
@@ -505,9 +529,18 @@ impl PickCollector {
     }
 
     pub(crate) fn register_guide_owner(&mut self, panel: &PanelPath, hit: GuideHit) -> Result<u32> {
+        self.register_layout_owner(panel, LayoutHit::Guide(hit))
+    }
+
+    pub(crate) fn register_cell_owner(&mut self, panel: &PanelPath, hit: CellHit) -> Result<u32> {
+        self.register_layout_owner(panel, LayoutHit::Cell(Arc::new(hit)))
+    }
+
+    fn register_layout_owner(&mut self, panel: &PanelPath, hit: LayoutHit) -> Result<u32> {
         let id = u32::try_from(self.owners.len())
-            .map_err(|_| Error::Render("guide pick owner overflow".into()))?;
-        self.owners.push(PickOwner::Guide(Box::new(PickedGuide {
+            .map_err(|_| Error::Render("layout pick owner overflow".into()))?;
+        crate::layout::fit::reserve_growth(&mut self.owners, 1, "layout pick owners")?;
+        self.owners.push(PickOwner::Layout(Box::new(PickedLayout {
             placement_index: None,
             panel: panel.clone(),
             hit,
@@ -662,8 +695,8 @@ impl PickCollector {
             crate::operation::check()?;
             let mut el = match captured.get_mut(id as usize).and_then(Option::take) {
                 Some(PickOwner::Element(el)) => el,
-                Some(PickOwner::Guide(guide)) => {
-                    owners.insert(id, PickOwner::Guide(guide));
+                Some(PickOwner::Layout(layout)) => {
+                    owners.insert(id, PickOwner::Layout(layout));
                     continue;
                 }
                 None => continue,
@@ -735,7 +768,7 @@ impl PickFrame {
     /// Exact visible hit test at top-down CSS pixel `point` with non-negative CSS pixel `radius`.
     ///
     /// Hits are returned front-to-back (topmost visible paint pass first) and include only
-    /// elements and guide members whose actual frozen painted ink contributes visibly at `point`
+    /// elements, guides and cells whose actual frozen painted ink contributes visibly at `point`
     /// (or within `radius`), respecting exact stroke dashes and `gap_paint`, caps/joins/miter,
     /// fill rules and holes, clipping, glyph outlines, pixel alpha, spatial paint alpha,
     /// opaque occlusion (including non-pickable chrome), and W3C group compositing.
@@ -757,7 +790,7 @@ impl PickFrame {
         for owner_id in owner_ids {
             let owner = match self.owners.get(&owner_id) {
                 Some(PickOwner::Element(idx)) => PickOwner::Element(self.elements[*idx].clone()),
-                Some(PickOwner::Guide(guide)) => PickOwner::Guide(guide.clone()),
+                Some(PickOwner::Layout(layout)) => PickOwner::Layout(layout.clone()),
                 None => continue,
             };
             hits.push(Hit {

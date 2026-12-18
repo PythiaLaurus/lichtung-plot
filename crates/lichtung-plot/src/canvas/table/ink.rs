@@ -1,6 +1,6 @@
 //! Project table grid coordinates once. All backends replay these same
 //! cell-local vector operands and clip regions, in root CSS coordinates.
-use super::{borders::Segment, CellAt, Entry, TableSource};
+use super::{borders::Segment, CellOwner, Entry, TableSource};
 use crate::{
     coordinates::{space::FrameContext, Affine2D, Transform2D},
     layout::{kernel::FeedbackRound, PixelRect},
@@ -69,7 +69,7 @@ impl Grid<'_> {
             self.height - rect.y0,
         );
         Ok(Some(Ink {
-            at: cell.at,
+            owner: cell.owner,
             clip: rect,
             path: CanonicalVectorPath {
                 svg_d: format!("M {x0} {top} H {x1} V {bottom} H {x0} Z"),
@@ -135,7 +135,7 @@ impl Grid<'_> {
             gap.anchor(object)?;
         }
         Ok(Some(Ink {
-            at: cell.at,
+            owner: cell.owner,
             clip,
             path: CanonicalVectorPath {
                 svg_d,
@@ -148,14 +148,14 @@ impl Grid<'_> {
 }
 
 pub(super) struct Ink {
-    at: CellAt,
+    owner: CellOwner,
     clip: PixelRect,
     path: CanonicalVectorPath,
 }
 
 impl Ink {
     pub(super) fn observe(&self, round: &mut FeedbackRound) -> Result<()> {
-        self.at.observe(round)?;
+        self.owner.at.observe(round)?;
         round.observe_box(self.clip)?;
         if let Some(stroke) = &self.path.stroke {
             round.observe_number(stroke.width)?;
@@ -165,7 +165,8 @@ impl Ink {
 
     pub(super) fn paint(&self, backend: &mut dyn Backend) -> Result<()> {
         with_clip(backend, self.clip, |backend| {
-            backend.draw_vector_path(&self.path)
+            self.owner
+                .paint(backend, |backend| backend.draw_vector_path(&self.path))
         })
     }
 

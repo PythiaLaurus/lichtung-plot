@@ -63,7 +63,7 @@ impl CompositionPicks {
             crate::operation::check()?;
             match &mut owner {
                 PickOwner::Element(element) => element.placement_index = Some(index),
-                PickOwner::Guide(guide) => guide.placement_index = Some(index),
+                PickOwner::Layout(layout) => layout.placement_index = Some(index),
             }
             self.base.owners.push(owner);
         }

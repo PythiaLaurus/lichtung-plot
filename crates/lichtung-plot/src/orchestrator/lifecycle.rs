@@ -1195,7 +1195,7 @@ fn render_plot_scene(
         layout.root_paint,
     )?;
     match &layout.content {
-        MeasuredRootContent::Table(table) => table.paint(backend, &PanelPath::root()),
+        MeasuredRootContent::Table(table) => table.paint(backend),
         MeasuredRootContent::Single { plot, legend } => {
             render_single_plot_owned(
                 source,

@@ -19,4 +19,5 @@ mod guides;
 mod matrix_regions;
 mod row_facets;
 mod scientific_components;
+mod tables;
 mod text;

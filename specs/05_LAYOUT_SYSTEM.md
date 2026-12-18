@@ -5786,6 +5786,26 @@ owns its body paint and prose; the report includes no synthetic plot area
 or per-cell data dump. Canvas supplies the outer allocation and inherited
 theme; an explicit table theme still owns its text.
 
+Rust `render_for_picking()` registers one layout owner per actual anchor.
+`Hit::cell()` returns an `elements::CellHit`. `Hit::panel()` and
+`Hit::placement_index()` identify the mounted table, including nested and
+repeated placements. `CellHit::role()` distinguishes `CellRole::Body`,
+`RowHeader` and `ColumnHeader`. `row_slot()` and `column_slot()` are zero-based
+body slots of the anchor. `row_id()` is present only for a bound row and
+`column_key()` uses the original key (the positional key for hand-authored
+rows). Headers report only their own dimension. `cell()` retains the actual
+`plots::Cell` snapshot, including span, exact value and value source, which
+can differ from the destination after an edit. Cells supply no element or
+guide, layer slot, scientific source rows, data position or projection.
+
+Only the winning plan's visible fill, surviving edge intervals and glyphs
+participate. They share the anchor's owner, including across a span and on
+both halves of a shared stroke. Use the same clips, alpha, paint order and
+composition transforms as publication. Holes and unpainted regions leave
+lower ink reachable. Numeric explanations and panel prose have no cell.
+Ordinary `render()` builds no pick index. Reusing a sealed `Output` paints
+its frozen content without restoring cell owners.
+
 ### Fixed grid content
 
 `ImageAsset` owns one local PNG or SVG and its sealed drawing resources.

@@ -44,7 +44,9 @@ pub use path::{
     AngleUnit, ArcEnd, ArcSegment, CurveShape, Geometry2D, MultiPolygon, Path2D, PathCommand,
     Polygon,
 };
-pub use picking::{FrameId, Hit, PickAxisKind, PickFrame, PickedElement, PickedPart};
+pub use picking::{
+    CellHit, CellRole, FrameId, Hit, PickAxisKind, PickFrame, PickedElement, PickedPart,
+};
 pub(crate) use reference::{
     AncestorChain, ElementMount, ElementScope, LayerDeclaration, OccurrenceIdentity, PanelRoot,
 };

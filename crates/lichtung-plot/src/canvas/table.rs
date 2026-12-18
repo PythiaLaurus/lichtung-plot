@@ -11,6 +11,7 @@ use crate::builder::PlotDescription;
 use crate::decorations::title_block::plan::{
     RootAlignments, RootTitleBlockIntrinsics, RootTitleBlockPlan,
 };
+use crate::elements::{CellHit, CellRole};
 use crate::input::PlotInput;
 use crate::layout::fit::{self, FitScope, PlanError};
 use crate::layout::kernel::{
@@ -22,7 +23,10 @@ use crate::layout::{
     AddressRole, ComponentAddress, PaintRole, PanelPath, PixelRect, PreparedTextRequirement,
     PreparedTextRole, ResolvedInsets, ResolvedTextPlan, RootFramePlan,
 };
-use crate::plots::{table::Styles, Cell, CellStyle, CellValue};
+use crate::plots::{
+    table::{Styles, TableData},
+    Cell, CellStyle, CellValue,
+};
 use crate::render::backend::{with_paint, Backend, PlacedText};
 use crate::text::{TextAlignment, TextRequestContext, TextService};
 use crate::theme::{LocalMetric, ResolvedTheme, TextTheme};
@@ -68,12 +72,69 @@ impl CellAt {
     }
 }
 
+// All passes for the same anchor share one semantic owner. Numeric
+// explanations participate in layout but have no underlying Cell.
+#[derive(Clone, Copy)]
+struct CellOwner {
+    at: CellAt,
+    pick: Option<u32>,
+}
+
+impl CellOwner {
+    fn capture(
+        at: CellAt,
+        cell: Option<&Cell>,
+        panel: &PanelPath,
+        data: &TableData,
+        rows: Option<&crate::data::SourceRows>,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Self> {
+        let (Some(collector), Some(cell)) = (&operation.pick_collector, cell) else {
+            return Ok(Self { at, pick: None });
+        };
+        let role = match at {
+            CellAt::Body(..) => CellRole::Body,
+            CellAt::RowHeader(_) => CellRole::RowHeader,
+            CellAt::ColumnHeader(_) => CellRole::ColumnHeader,
+            CellAt::Explanation(_) => unreachable!("numeric explanation has no cell"),
+        };
+        let (row_slot, column_slot) = at.axes();
+        let hit = CellHit {
+            role,
+            row_slot,
+            column_slot,
+            row_id: row_slot.and_then(|r| rows?.get(r)),
+            column_key: column_slot.map(|c| data.column_key(c)),
+            cell: cell.clone(),
+        };
+        let id = collector
+            .lock()
+            .map_err(|_| Error::Render("pick collector lock poisoned".into()))?
+            .register_cell_owner(panel, hit)?;
+        Ok(Self { at, pick: Some(id) })
+    }
+
+    fn paint(
+        self,
+        backend: &mut dyn Backend,
+        draw: impl FnOnce(&mut dyn Backend) -> Result<()>,
+    ) -> Result<()> {
+        let Some(id) = self.pick else {
+            return draw(backend);
+        };
+        backend.begin_pick_owner(id);
+        let result = draw(backend);
+        backend.end_pick_owner();
+        result
+    }
+}
+
 struct Entry {
     fill: Option<Arc<crate::style::Paint>>,
     claims: borders::Claims,
     styled: bool,
     text: Option<Text>,
-    at: CellAt,
+    owner: CellOwner,
     alignment: TextAlignment,
     padding: ResolvedInsets,
     row: usize,
@@ -84,7 +145,7 @@ struct Entry {
 
 impl Entry {
     fn capture(
-        at: CellAt,
+        owner: CellOwner,
         cell: Option<&Cell>,
         mut text: Text,
         (row, column): (usize, usize),
@@ -92,6 +153,7 @@ impl Entry {
         theme: &ResolvedTheme,
         scope: &FitScope,
     ) -> Result<Self> {
+        let at = owner.at;
         let (r, c) = at.axes();
         let layers = styles.cascade(cell, r, c);
         let fill = layers
@@ -155,7 +217,7 @@ impl Entry {
             claims,
             styled: layers.iter().any(Option::is_some),
             text,
-            at,
+            owner,
             alignment,
             padding,
             row,
@@ -167,7 +229,7 @@ impl Entry {
 
     fn style<'a>(&self, theme: &'a ResolvedTheme) -> &'a TextTheme {
         let roles = theme.typography.get_composition();
-        if self.at.header() {
+        if self.owner.at.header() {
             roles.get_composition_header()
         } else {
             roles.get_body()
@@ -200,6 +262,7 @@ impl Entry {
 /// Materialize display strings once, before font discovery. Keep the
 /// presentation separate from the author's immutable typed inputs.
 pub(crate) struct TableSource {
+    panel: PanelPath,
     pub(crate) theme: ResolvedTheme,
     scope: FitScope,
     entries: Vec<Entry>,
@@ -216,6 +279,7 @@ impl TableSource {
         plot: &PlotDescription,
         mut theme: ResolvedTheme,
         owner: &ComponentAddress,
+        panel: PanelPath,
         parent: Option<[Option<TextAlignment>; 2]>,
         operation: &crate::font::canonical::OperationContext,
         canvas: Option<(crate::numeric::context::CanvasPanelOrigin, usize)>,
@@ -253,8 +317,10 @@ impl TableSource {
         let scope = FitScope::new(owner, 0);
         let dc = usize::from(left);
         fit::reserve(&mut entries, data.anchor_count()?, "table anchors")?;
+        let ids = plot.source_row_map();
         let capture = |at, cell, text, position| {
-            Entry::capture(at, cell, text, position, &data.styles, &theme, &scope)
+            let owner = CellOwner::capture(at, cell, &panel, data, ids, operation)?;
+            Entry::capture(owner, cell, text, position, &data.styles, &theme, &scope)
         };
         for (&(_, c), cell) in &data.column_headers.anchors {
             crate::operation::check()?;
@@ -307,6 +373,7 @@ impl TableSource {
         let alignments =
             RootAlignments::resolve(&theme, plot.prose_alignments(), parent.unwrap_or_default());
         Ok(Arc::new(Self {
+            panel,
             theme,
             scope,
             entries,
@@ -353,7 +420,7 @@ impl TableSource {
             )?;
         }
         for cell in &self.entries {
-            let role = if cell.at.header() {
+            let role = if cell.owner.at.header() {
                 PreparedTextRole::Header
             } else {
                 PreparedTextRole::Body
@@ -593,7 +660,7 @@ impl TableLayout {
             let plan = placement::contain(plan, placement, region, &cell.scope)?;
             round.observe_box(region)?;
             labels.push(CellLabel {
-                at: cell.at,
+                owner: cell.owner,
                 clip: cell.styled.then_some(region),
                 text: PlacedText { plan, placement },
             });
@@ -609,11 +676,16 @@ impl TableLayout {
             part.observe(round)?;
         }
         for label in &labels {
-            label.at.observe(round)?;
+            label.owner.at.observe(round)?;
             round.observe_placement(label.text.placement)?;
             round.observe_text(&label.text.plan)?;
         }
-        Ok(TablePlan { frame, labels, ink })
+        Ok(TablePlan {
+            panel: source.panel.clone(),
+            frame,
+            labels,
+            ink,
+        })
     }
 }
 
@@ -641,29 +713,35 @@ impl Wrapped {
 }
 
 struct CellLabel {
-    at: CellAt,
+    owner: CellOwner,
     clip: Option<PixelRect>,
     text: PlacedText,
 }
 
 pub(crate) struct TablePlan {
+    panel: PanelPath,
     pub(crate) frame: Arc<RootFramePlan>,
     labels: Vec<CellLabel>,
     ink: Vec<ink::Ink>,
 }
 
 impl TablePlan {
-    pub(crate) fn paint(&self, backend: &mut dyn Backend, owner: &PanelPath) -> Result<()> {
+    pub(crate) fn paint(&self, backend: &mut dyn Backend) -> Result<()> {
+        let owner = &self.panel;
         with_paint(backend, owner, PaintRole::Body, None, |backend| {
             for part in &self.ink {
                 part.paint(backend)?;
             }
             for CellLabel {
-                clip, text: label, ..
+                owner,
+                clip,
+                text: label,
             } in &self.labels
             {
                 let draw = |backend: &mut dyn Backend| {
-                    backend.draw_planned_text(label.placement, &label.plan)
+                    owner.paint(backend, |backend| {
+                        backend.draw_planned_text(label.placement, &label.plan)
+                    })
                 };
                 if let Some(rect) = clip {
                     crate::render::backend::with_clip(backend, *rect, draw)?;

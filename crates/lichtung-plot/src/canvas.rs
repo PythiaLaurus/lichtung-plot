@@ -5883,6 +5883,7 @@ impl Canvas {
                             &self
                                 .placements
                                 .owner_container_address_prefixed(prefix_address, index)?,
+                            self.placements.owner_path_prefixed(prefix_path, index),
                             Some([self.panel_title_alignment, self.panel_subtitle_alignment]),
                             &resources,
                             Some((self.placements.owner_origin(index), level)),
@@ -9738,12 +9739,12 @@ impl Canvas {
                     })?;
                 }
             }
-            for (index, table) in content
+            for (_, table) in content
                 .tables
                 .iter()
                 .take_while(|(index, _)| *index < grid_len)
             {
-                table.paint(backend, &scope.owner_path(*index))?;
+                table.paint(backend)?;
             }
             for panel in content
                 .text_panels
@@ -9971,7 +9972,7 @@ impl Canvas {
                     }
                 } else if let Some((_, panel)) = free_tables.next_if(|(anchor, _)| *anchor == index)
                 {
-                    panel.paint(&mut clipped, &owner)?;
+                    panel.paint(&mut clipped)?;
                 } else if let Some(panel) = free_texts.next_if(|panel| panel.anchor == index) {
                     with_paint(
                         &mut clipped,
