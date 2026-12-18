@@ -1864,6 +1864,11 @@ only after the new rules have selected actual mounts, including blanks.
 Reject duplicate addresses within either list and edits without a live
 mount. Never substitute a captured cell for its producer.
 
+For live remounts compare the effective draw before and after rule
+selection at the original pair, including whether it receives a value or
+a pair. Sharing a cell address or plot kind does not establish declaration
+identity. The [remount rules below](#regional-remounts) apply to both hosts.
+
 ### Marginal Full Recipes
 
 A Full `kind="marginal"` Plot keeps the paired `input.xy` measurements.
@@ -1916,6 +1921,35 @@ and `element_overrides` address the live child after mounting. Structural
 replacements, moving or removing nested elements, mapped or cleared
 occurrence properties, and deleted overlays still owning secondary axes
 fail Full capture.
+
+#### Regional Remounts
+
+When parent IDs, Hue or Group change, an unchanged independent `draw.plot`
+keeps its edited child and occurrence. A regenerated child has a fresh
+occurrence: query new references; earlier frames still describe their own
+data. Only the same projected `draw.recipe` can reapply draw-local portable
+edits to matching layer declarations, roles, sides and authored paths.
+A different draw or a fresh function result supplies its own content.
+
+Resolve member edits on the actual receiving layer, including its own ID
+field when supplied. Keep `row_id` if the original source and ID field still
+identify the key and it is present. Equal integers from a different field
+do not match. Keep `row_slot` only for the same ordered observation
+projection and unchanged ID capture. Keep `group` only for the same grouping fields
+in the same roles and a surviving original key. Typed members must still
+resolve in unchanged observation and grouping domains. Changing an
+unrelated column does not retire these edits. Drop invalid member edits
+individually on live remount; they must not reappear on a later remount.
+Full rebuild resolves recorded selectors against the supplied bindings:
+an ID can follow a row across a reorder, but a missing member is an error.
+
+Across draw changes, independent host overlays keep their edited content
+and relative order by attachment and contribution ordinal, including
+partial deletions. Reassign local slots around the new draw's own layers;
+never revive a removed contribution or transfer its edits to the new
+occupant of its old slot. Recapture the live addresses and edits under
+the same Full portability limits. A failed remount leaves the prior
+mounts and edits intact.
 
 ### Faceted Full Recipes
 

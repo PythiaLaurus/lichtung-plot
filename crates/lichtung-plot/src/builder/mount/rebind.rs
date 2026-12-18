@@ -23,8 +23,7 @@ impl<D> MountedPanel<D> {
             edits.removed.clone_from(&self.edits.removed);
         }
         for (key, (slot, record)) in &self.edits.properties {
-            if key.selection.is_some()
-                || key.occurrence.is_some()
+            if key.occurrence.is_some()
                 || record.is_empty()
                 || self.edits.unsupported.iter().any(|(s, reason)| {
                     *s == Some(*slot) && matches!(reason, CaptureFailure::Structure(_))
@@ -34,13 +33,16 @@ impl<D> MountedPanel<D> {
                 continue;
             }
             crate::operation::check()?;
-            let (target, actions) = crate::builder::recipe::overrides::rebind_declaration(
+            let Some((target, actions)) = crate::builder::recipe::overrides::rebind_declaration(
                 &self.child,
-                &key.instance,
+                key,
                 &plot,
                 *slot,
                 record,
-            )?;
+            )?
+            else {
+                continue;
+            };
             let mut rebound = key.clone();
             rebound.instance = target.instance().clone();
             for edit in actions {

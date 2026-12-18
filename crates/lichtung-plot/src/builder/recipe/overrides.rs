@@ -6209,22 +6209,43 @@ fn restoration_order(field: ElementEditField) -> u8 {
 /// Use the same role/side or authored path and typed fields as Full binding.
 pub(crate) fn rebind_declaration(
     previous: &PlotDescription,
-    instance: &InstanceId,
+    key: &OverrideKey,
     plot: &crate::Plot,
     slot: LayerSlot,
     record: &LocalEditRecord,
-) -> Result<(ElementRef, Vec<ElementEdit>)> {
-    let (_, role, side, path) = instance_to_portable_target(previous, instance, false)
+) -> Result<Option<(ElementRef, Vec<ElementEdit>)>> {
+    let selector = PortableSelector::from_key(previous, key, false)
         .ok_or_else(|| invalid("missing original mounted declaration"))?;
-    let target = mounted_descendant(plot.element_ref(slot)?, role, side, &path, |q| {
-        plot.elements(q)
-    })?;
+    let target = mounted_descendant(plot.element_ref(slot)?, &selector, |q| plot.elements(q))?;
+    if let Some(selection) = &key.selection {
+        if !ops::membership::retained(
+            previous,
+            plot.description(),
+            slot,
+            &selector.element_path,
+            selection,
+        ) {
+            return Ok(None);
+        }
+        // Validate on the fresh declaration (including its current revision,
+        // filters and active keys). A retired member is not a failed edit.
+        match plot.element_info(&target) {
+            Err(Error::Data(d))
+                if matches!(d.kind(), crate::errors::DiagnosticKind::UnknownKey { .. }) =>
+            {
+                return Ok(None)
+            }
+            result => {
+                result?;
+            }
+        }
+    }
     let mut edits: Vec<_> = ElementEditField::ALL
         .into_iter()
         .filter_map(|field| record_field_to_edit(record, field))
         .collect();
     edits.sort_by_key(|edit| restoration_order(edit.field));
-    Ok((target, edits))
+    Ok(Some((target, edits)))
 }
 
 /// Both extraction routes serialize the same sparse records. In particular, a
@@ -6302,9 +6323,7 @@ fn capture_records<'a>(
         if style_only && (key.selection.is_some() || key.occurrence.is_some()) {
             continue;
         }
-        let Some((layer, role, side, element_path)) =
-            instance_to_portable_target(desc, &key.instance, style_only)
-        else {
+        let Some(selector) = PortableSelector::from_key(desc, key, style_only) else {
             if mounted {
                 return Err(invalid(
                     "element_overrides: no portable layer or role for mounted edit",
@@ -6312,18 +6331,7 @@ fn capture_records<'a>(
             }
             continue;
         };
-        rows.push(
-            &PortableSelector {
-                layer,
-                role,
-                side,
-                element_path,
-                panel: key.occurrence.clone(),
-                selection: key.selection.clone(),
-            },
-            rec,
-            style_only,
-        )?;
+        rows.push(&selector, rec, style_only)?;
     }
     Ok(rows.finish())
 }
@@ -8783,29 +8791,42 @@ pub(super) fn resolve_mount_edits(
     Ok(())
 }
 
+impl PortableSelector {
+    fn from_key(desc: &PlotDescription, key: &OverrideKey, style_only: bool) -> Option<Self> {
+        let (layer, role, side, element_path) =
+            instance_to_portable_target(desc, &key.instance, style_only)?;
+        Some(Self {
+            layer,
+            role,
+            side,
+            element_path,
+            panel: key.occurrence.clone(),
+            selection: key.selection.clone(),
+        })
+    }
+}
+
 fn mounted_descendant(
     mut target: ElementRef,
-    role: Option<ElementRole>,
-    side: Option<ElementSide>,
-    path: &[usize],
+    selector: &PortableSelector,
     elements: impl Fn(ElementQuery) -> Result<Vec<ElementRef>>,
 ) -> Result<ElementRef> {
-    if let Some(role) = role {
+    if let Some(role) = selector.role {
         let mut query = ElementQuery::children(&target).role(role);
-        if let Some(side) = side {
+        if let Some(side) = selector.side {
             query = query.side(side);
         }
         target = crate::builder::data_access::unique_element(elements(query)?)?;
-    } else if side.is_some() {
+    } else if selector.side.is_some() {
         return Err(invalid("mounted edit side requires a role"));
     }
-    for &index in path {
+    for &index in &selector.element_path {
         target = elements(ElementQuery::children(&target))?
             .into_iter()
             .nth(index)
             .ok_or_else(|| invalid("unknown mounted element path"))?;
     }
-    Ok(target)
+    Ok(selector.select_member(target))
 }
 
 pub(crate) fn apply_mount_edits<T>(
@@ -8834,10 +8855,7 @@ pub(crate) fn apply_mount_edits<T>(
                 LayerAddress::AddedName(name) => query.name(name),
             },
         )?)?;
-        let target = mounted_descendant(root, sel.role, sel.side, &sel.element_path, |q| {
-            elements(&plot, q)
-        })?;
-        let target = sel.select_member(target);
+        let target = mounted_descendant(root, sel, |q| elements(&plot, q))?;
         for field in entry.set_fields {
             let edit = record_field_to_edit(&entry.record, field)
                 .ok_or_else(|| invalid(format!("missing mounted property {}", field.as_str())))?;

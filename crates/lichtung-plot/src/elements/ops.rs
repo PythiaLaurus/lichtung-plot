@@ -11,6 +11,7 @@
 //! `remove_elements`) (`02`).
 
 pub(crate) mod local;
+pub(crate) mod membership;
 pub(crate) mod path_text;
 pub(crate) mod polyline;
 pub(crate) mod record;
@@ -898,10 +899,14 @@ fn primary_group_columns(
 pub(crate) fn primary_group_keys(
     desc: &PlotDescription,
 ) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+    let [hue, group, series] = group_key_columns(desc);
+    collect_group_keys(hue, group, series)
+}
+
+fn group_key_columns(desc: &PlotDescription) -> [Option<&CategoryValues>; 3] {
     let (hue, group, series) = primary_group_columns(desc);
-    let (dims, keys) = collect_group_keys(hue, group, series);
-    if !dims.is_empty() {
-        return (dims, keys);
+    if hue.is_some() || group.is_some() || series.is_some() {
+        return [hue, group, series];
     }
     let category = match desc.payload.input.as_ref() {
         PlotInput::Boxplot { category, .. }
@@ -914,11 +919,7 @@ pub(crate) fn primary_group_keys(
             .or_else(|| input.geometry_input().map(|g| &g.data.category)),
         _ => None,
     };
-    if let Some(cat) = category {
-        collect_group_keys(None, Some(cat), None)
-    } else {
-        (Vec::new(), Vec::new())
-    }
+    [None, category, None]
 }
 
 pub(crate) fn validate_primary_member_key(

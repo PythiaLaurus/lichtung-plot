@@ -11,16 +11,29 @@ from lichtung_plot.elements import LayerSlot
 from lichtung_plot.layout import MarginalRegion, PanelPath
 
 
-def test_joint_reprojects_its_recipe_but_keeps_the_overlay_row():
-    joint = PanelPath.root().marginal(MarginalRegion.JOINT)
-    chart = lp.marginal(x=[1., 2.], y=[3., 4.], joint=lp.scatter)
-    chart.overlay(lp.scatter(x=[1.5], y=[3.5]).source_rows([80]), target=joint)
-    chart.edit_elements(chart.element_ref(LayerSlot.PRIMARY, panel=joint), point_size=7.)
-    chart.edit_elements(chart.element_ref(0, panel=joint).row_id(80), visible=False)
-    child = chart.source_rows([10, 11]).get_panel(joint)
-    assert child.data(DataRole.X).source_rows == (10, 11)
-    assert child.element_properties(child.element_ref(LayerSlot.PRIMARY)).point_size == 7.
-    assert child.element_properties(child.element_ref(0).row_id(80)).visible is False
+@pytest.mark.parametrize("matrix", [False, True])
+def test_regional_recipe_keeps_edits_only_in_their_original_domain(matrix):
+    frame = pytest.importorskip("pandas").DataFrame(
+        dict(x=[1., 2.], y=[3., 4.], id=[10, 11], other=[10, 11], h=["a", "b"]))
+    if matrix:
+        path = PanelPath.root().matrix("x", "y")
+        chart = lp.matrix(frame, variables=lp.cols["x", "y"], off_diagonal=lp.scatter)
+    else:
+        path = PanelPath.root().marginal(MarginalRegion.JOINT)
+        chart = lp.marginal(frame, x="x", y="y", joint=lp.scatter)
+    chart.source_rows("id").overlay(lp.scatter(x=[1.5], y=[3.5]).source_rows([80]), target=path)
+    primary = chart.element_ref(LayerSlot.PRIMARY, panel=path)
+    chart.edit_elements(primary, point_size=7.)
+    chart.edit_elements([primary.row_id(11), primary.row_slot(0)], visible=False)
+    chart.edit_elements(chart.element_ref(0, panel=path).row_id(80), visible=False)
+    for change, field, expected in [(chart.hue, "h", False), (chart.source_rows, "other", None)]:
+        child = change(field).get_panel(path)
+        assert child.data(DataRole.X).source_rows == (10, 11)
+        root = child.element_ref(LayerSlot.PRIMARY)
+        assert child.element_properties(root).point_size == 7.
+        assert child.element_properties(root.row_id(11)).visible is expected
+        assert child.element_properties(root.row_slot(0)).visible is expected
+        assert child.element_properties(child.element_ref(0).row_id(80)).visible is False
 
 
 def test_pair_change_moves_only_the_surviving_overlay_contribution():
