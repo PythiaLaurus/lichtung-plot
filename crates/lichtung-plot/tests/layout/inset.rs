@@ -145,6 +145,58 @@ fn nested_insets_use_the_selected_producers_final_area() -> lichtung_plot::Resul
 }
 
 #[test]
+fn regional_inset_batch_uses_occupied_keys_and_one_original_slot() -> lichtung_plot::Result<()> {
+    use lichtung_plot::elements::ViewTarget;
+    let a = NumericValues::new("a", [0., 1., 2.]);
+    let b = NumericValues::new("b", [3., 5., 4.]);
+    let grid = Plot::matrix(vec![a, b]).corner(true).size(1500, 1300);
+    let native = PanelPath::root().matrix("a", "b");
+    let masked = PanelPath::root().matrix("b", "a");
+    let child = Plot::histogram(HistogramInput::samples(NumericValues::new("v", [1., 2.])));
+    let rect = LayoutRect::fraction(0., 0., 1., 1.)?;
+    let attach = |paths| {
+        grid.clone()
+            .inset_with(&child, rect, InsetOptions::default().target(paths))
+    };
+    assert!(attach(ViewTarget::members([native.clone(), masked])?).is_err());
+    let plot = attach(ViewTarget::members([native.clone(), native.clone()])?)?;
+    let run = plot.render_with_results()?;
+    let path = native.clone().inset(0);
+    assert_eq!(
+        run.results().iter().filter(|r| r.panel() == &path).count(),
+        1
+    );
+    let report = run.output().layout_report()?;
+    assert!(same_rect(
+        report.rect(&RectRef::plot_area(native))?,
+        report.rect(&RectRef::panel(path))?
+    ));
+    Ok(())
+}
+
+#[test]
+fn regional_inset_follows_the_drawing_but_retires_its_old_reference() -> lichtung_plot::Result<()> {
+    use lichtung_plot::{data::PanelData, elements::ViewTarget, layout::MarginalRegion::Joint};
+    let x = NumericValues::new("x", [0., 1., 2.]);
+    let y = NumericValues::new("y", [2., 3., 1.]);
+    let child = Plot::scatter(x.clone(), y.clone());
+    let parent = Plot::marginal(x, y);
+    let rect = LayoutRect::fraction(0.1, 0.1, 0.8, 0.8)?;
+    assert!(parent.clone().inset(&child, rect).is_err());
+    let joint = PanelPath::root().marginal(Joint);
+    let options = InsetOptions::default().target(ViewTarget::panel(joint.clone()));
+    let plot = parent
+        .inset_with(child, rect, options)?
+        .joint(|s: &PanelData| Ok(Plot::scatter(s.x()?, s.y()?)))?;
+    let query = ElementQuery::root().panel(joint.inset(0));
+    let old = plot.element_ref(query.clone())?;
+    let rebound = plot.source_rows(SourceRows::new([6, 4, 8])?)?;
+    assert!(rebound.element_info(&old).is_err());
+    rebound.element_ref(query)?;
+    Ok(())
+}
+
+#[test]
 fn nested_composite_insets_keep_the_actual_mounted_owner() -> lichtung_plot::Result<()> {
     use lichtung_plot::layout::MarginalRegion::Joint;
     let x = NumericValues::new("x", [1., 2., 3.]);

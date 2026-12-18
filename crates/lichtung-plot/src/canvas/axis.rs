@@ -1213,7 +1213,16 @@ fn resolve_borrowed_path<'src, 'path>(
             })?;
             return borrowed_inset(plots, insets, id, tail);
         }
-        if matches!(next, PanelStep::Inset(_)) {
+        if matches!(next, PanelStep::Inset(_))
+            || matches!(
+                suffix,
+                [
+                    PanelStep::Matrix(..) | PanelStep::Marginal(_),
+                    PanelStep::Inset(_),
+                    ..
+                ]
+            )
+        {
             let Some(CanvasAnchor::Plot(id)) = &topologies[current].slots[index] else {
                 return Err(Error::Data("inset path requires a placed Plot".into()));
             };
@@ -1261,11 +1270,24 @@ fn borrowed_inset<'a>(
     use crate::layout::PanelStep;
     let mut current = parent_id.clone();
     let mut root_level = None;
-    while let Some((PanelStep::Inset(slot), tail)) = inset_steps.split_first() {
+    loop {
         crate::operation::check()?;
-        let level = insets.root_level(&current, *slot).ok_or_else(|| {
-            Error::Data(format!("path has no actual inset panel at declaration slot {slot}").into())
-        })?;
+        let (level, tail) = match inset_steps {
+            [region @ (PanelStep::Matrix(..) | PanelStep::Marginal(_)), PanelStep::Inset(slot), rest @ ..] =>
+            {
+                let (level, native) = insets.region_level(&current, plots, region, *slot)?;
+                (level, if native { rest } else { &inset_steps[1..] })
+            }
+            [PanelStep::Inset(slot), rest @ ..] => {
+                let level = insets.root_level(&current, *slot).ok_or_else(|| {
+                    Error::Data(
+                        format!("path has no actual inset panel at declaration slot {slot}").into(),
+                    )
+                })?;
+                (level, rest)
+            }
+            _ => break,
+        };
         root_level.get_or_insert(level);
         let child = &insets.levels[level];
         if let Some(grid) = child.facets() {

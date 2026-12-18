@@ -117,7 +117,7 @@ impl OccurrenceIdentity {
         )
     }
 
-    fn child(&self, declaring_panel: PanelPath, mount: &InstanceId) -> Result<Self> {
+    pub(crate) fn child(&self, declaring_panel: PanelPath, mount: &InstanceId) -> Result<Self> {
         let ancestors = if self.declaring_panel.is_root() {
             self.ancestors.clone()
         } else {

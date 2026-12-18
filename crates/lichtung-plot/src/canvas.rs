@@ -3684,13 +3684,15 @@ impl Canvas {
                                 ));
                             }
                         }
-                        let children = host.insets_spec();
-                        crate::layout::fit::reserve_growth(
-                            &mut stack,
-                            children.len(),
-                            "inset rail references",
-                        )?;
-                        stack.extend(children.iter().map(|child| &child.child));
+                        host.visit_children_rev(|_, child| {
+                            crate::layout::fit::reserve_growth(
+                                &mut stack,
+                                1,
+                                "inset rail references",
+                            )?;
+                            stack.push(child);
+                            Ok(())
+                        })?;
                         current = stack.pop();
                     }
                     // Implicit projections and root paths bind to the Plot

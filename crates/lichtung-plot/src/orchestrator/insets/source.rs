@@ -303,9 +303,10 @@ fn split_segments(
     clippy::too_many_lines,
     reason = "one inset source mark freezes parent/child validation, projection, clipping and break splitting together"
 )]
-pub(crate) fn measure_source_mark(
+pub(super) fn measure_source_mark(
     root: &Root<'_>,
     parent_plot: &MeasuredPlotPlan,
+    region: Option<super::NativeRegion>,
     source_window: Option<&AxisWindow2D>,
     connectors: bool,
     child_plot: Option<&MeasuredPlotPlan>,
@@ -316,9 +317,15 @@ pub(crate) fn measure_source_mark(
     }
     crate::operation::check()?;
     let parent = root.plot(&parent_plot.plot_id)?;
-    let parent_projection = &parent_plot.result.layout.projection;
-    let parent_domains = [parent_plot.result.x_domain, parent_plot.result.y_domain];
-    if parent.axes.coordinate().is_none() {
+    let (parent_projection, parent_domains) = if let Some(region) = region {
+        (region.projection(parent_plot)?, [AxisDomain::Continuous; 2])
+    } else {
+        (
+            &parent_plot.result.layout.projection,
+            [parent_plot.result.x_domain, parent_plot.result.y_domain],
+        )
+    };
+    if region.is_none() && parent.axes.coordinate().is_none() {
         return Err(Error::Data(
             "inset source_window requires a projected parent scientific coordinate axis".into(),
         ));

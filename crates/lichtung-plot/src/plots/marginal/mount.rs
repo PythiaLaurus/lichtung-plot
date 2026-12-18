@@ -122,7 +122,7 @@ impl StripPanel {
             && child
                 .transpose_primary_axes()
                 .map_err(|e| e.with_prefix(strip.name()))?;
-        Self::acquire(
+        let mut panel = Self::acquire(
             child,
             StripBinding {
                 strip,
@@ -131,8 +131,12 @@ impl StripPanel {
             },
             chart.payload.strips[strip.slot()].as_deref(),
         )
-        .map(Box::new)
-        .map_err(|e| e.with_prefix(strip.name()))
+        .map_err(|e| e.with_prefix(strip.name()))?;
+        chart.install_region_insets(
+            &PanelPath::root().marginal(strip.region()),
+            &mut panel.child,
+        )?;
+        Ok(Box::new(panel))
     }
 
     fn project(

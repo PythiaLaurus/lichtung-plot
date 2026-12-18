@@ -73,6 +73,7 @@ impl<K: MarginalFamily> Plot<K> {
             self.description.validate_value_alignment()?;
             let panel = StripPanel::bind(&self.description, strip, draw)?;
             self.description.payload_mut().strips[strip.slot()] = Some(panel);
+            self.description.retire_native_insets()?;
         }
         Ok(Plot {
             description: self.description,

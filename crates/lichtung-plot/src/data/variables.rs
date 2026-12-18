@@ -179,6 +179,16 @@ impl VariableValues {
         }
     }
 
+    /// Number of occupied cells before this position, excluding the masked corner.
+    pub(crate) fn cell_ordinal(&self, row: usize, column: usize) -> Result<usize> {
+        let width = self.catalog.x_len;
+        let ramp = if self.corner { row.min(width) } else { 0 };
+        let index = (row - ramp) as u128 * width as u128
+            + ramp as u128 * (ramp as u128 + 1) / 2
+            + column as u128;
+        usize::try_from(index).map_err(|_| Error::Render("Matrix cell index overflow".into()))
+    }
+
     pub(crate) fn width(&self) -> usize {
         self.rows()
             .len()

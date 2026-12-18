@@ -29,8 +29,10 @@ impl<K: MatrixFamily> Plot<K> {
             &mut rules,
             self.description.matrix_variables().expect("Matrix"),
         )?;
+        self.description.validate_region_insets()?;
         let regions = Regions::bind(&self.description, rules, members_changed, "matrix", &[])?;
         self.description.payload_mut().matrix_regions = Some(Box::new(regions));
+        self.description.retire_native_insets()?;
         Ok(Plot {
             description: self.description,
             marker: PhantomData,

@@ -1611,9 +1611,13 @@ pub(crate) struct PlotDescription {
 /// One snapshotted child plot placed inside its parent's scientific plot area.
 #[derive(Clone)]
 pub(crate) struct PlotInset {
+    // Slots are sparse on drawings which inherit regional declarations.
+    pub(crate) slot: usize,
+    pub(crate) regions:
+        std::collections::BTreeMap<[usize; 2], (crate::layout::PanelPath, crate::data::InstanceId)>,
     pub(crate) target: Option<PanelTarget>,
     // Only edited occurrences own a different child declaration.
-    pub(crate) edits: std::collections::HashMap<crate::layout::FacetCell, PlotDescription>,
+    pub(crate) edits: std::collections::HashMap<crate::layout::PanelStep, PlotDescription>,
     pub(crate) rect: crate::layout::LayoutRect,
     pub(crate) child: PlotDescription,
     pub(crate) identity: crate::data::InstanceId,
@@ -1626,16 +1630,23 @@ impl PlotInset {
         &self,
         cell: Option<&crate::layout::FacetCell>,
     ) -> Option<&PlotDescription> {
-        if !self
-            .target
-            .as_ref()
-            .map_or_else(|| cell.is_none(), |target| target.matches_plot_panel(cell))
+        if !self.regions.is_empty()
+            || !self
+                .target
+                .as_ref()
+                .map_or_else(|| cell.is_none(), |target| target.matches_plot_panel(cell))
         {
             return None;
         }
+        if self.edits.is_empty() {
+            return Some(&self.child);
+        }
         Some(
-            cell.and_then(|key| self.edits.get(key))
-                .unwrap_or(&self.child),
+            cell.and_then(|key| {
+                self.edits
+                    .get(&crate::layout::PanelStep::Facet(key.clone()))
+            })
+            .unwrap_or(&self.child),
         )
     }
 }
@@ -2137,45 +2148,6 @@ impl PlotDescription {
 
     pub(crate) fn insets_spec(&self) -> &[PlotInset] {
         &self.payload.insets
-    }
-
-    pub(crate) fn push_inset(
-        &mut self,
-        mut child: PlotDescription,
-        rect: crate::layout::LayoutRect,
-        options: crate::InsetOptions,
-    ) -> Result<(), crate::Error> {
-        let target = if let Some(target) = options.target {
-            Some(PanelTarget::new(self, target, "inset")?)
-        } else {
-            self.validate_destination(None, "inset")?;
-            None
-        };
-        self.validate_inset_window_options(options.source_window.as_ref())?;
-        let identity = crate::data::InstanceId::new();
-        let root = child.identity.clone();
-        let declaring = crate::layout::PanelPath::root();
-        crate::elements::ops::path_text::install(
-            &mut child,
-            crate::elements::ops::path_text::Scope {
-                root: &root,
-                ancestors: &crate::elements::AncestorChain::EMPTY,
-                placement: &identity,
-                declaring_panel: &declaring,
-            },
-        )?;
-        let payload = self.payload_mut();
-        crate::layout::fit::reserve_growth(&mut payload.insets, 1, "inset declarations")?;
-        payload.insets.push(PlotInset {
-            target,
-            edits: std::collections::HashMap::new(),
-            rect,
-            child,
-            identity,
-            source_window: options.source_window,
-            connectors: options.connectors,
-        });
-        Ok(())
     }
 
     pub(crate) fn added_layers_spec(&self) -> &[AddedLayerEntry] {

@@ -178,6 +178,7 @@ families!(
     Waterfall
 );
 impl AdapterExactFamily for kind::Drawing {}
+impl AdapterExactFamily for kind::MappedMatrix {}
 
 impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
     fn bound(

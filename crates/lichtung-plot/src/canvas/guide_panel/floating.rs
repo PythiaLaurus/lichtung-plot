@@ -230,7 +230,7 @@ impl Claims {
         nodes: &[CanvasNodeMeta<'src>],
         names: &mut super::SourceIndex<'src>,
     ) -> Result<()> {
-        if plot.insets_spec().is_empty() && plot.floating_components_spec().is_empty() {
+        if !plot.has_scientific_children() && plot.floating_components_spec().is_empty() {
             return Ok(());
         }
         let root = mount.map_or_else(PanelPath::root, |(level, index)| {
@@ -303,13 +303,9 @@ impl Claims {
                     pin(origin.base.clone())?;
                 }
             }
-            current.visit_insets_rev(|cell, slot, _, child| {
+            current.visit_children_rev(|local, child| {
                 crate::layout::fit::reserve_growth(&mut stack, 1, "inset guide claims")?;
-                let mut path = origin.base.clone();
-                if let Some(key) = cell {
-                    path = path.facet(key.clone());
-                }
-                stack.push((child, path.inset(slot), Some(current)));
+                stack.push((child, origin.base.prefixed(&local), Some(current)));
                 Ok(())
             })?;
         }

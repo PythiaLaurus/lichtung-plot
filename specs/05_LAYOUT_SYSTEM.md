@@ -4306,6 +4306,30 @@ inherits from that actual parent and uses that parent's projection for source
 marks. Edits are isolated by mount and original key; replacing the split retires
 the derived occurrences and their local edits, while display reordering keeps them.
 
+A Matrix or Marginal parent requires `InsetOptions::target` with
+`ViewTarget::panel` or a nonempty `ViewTarget::members` batch. Each path must
+be one local `.matrix(x_key, y_key)` or `.marginal(Joint | Top | Right)` step.
+Validate the whole batch, reject masked cells and wrong kinds, and attach
+once per distinct occupied region. A root path, facet selector or `Each` does
+not select a region; Joint is never implicit.
+
+Both native marks and mounted drawings can host insets. Use the final
+`RectRef::plot_area` of the selected region for placement and clipping, and
+its actual physical projection for source marks. In particular, Right uses
+statistic x and measurement y. A native Matrix diagonal retains its full cell
+plot area and projects the density through its own statistical window.
+Native regions acquire no separate scientific producer. A mounted drawing's
+own frame, axes, theme and identity remain authoritative. All ancestor clips
+apply even where a strip lies outside Joint.
+
+Append the original declaration slot to the region path. One batch uses one
+slot, after earlier host declarations and any insets already on the selected
+drawings. Unselected regions can have gaps. Rebinding a drawing reinstalls
+parent declarations at those slots; a conflicting draw-local slot is an
+error. The snapshot returned by `get_panel` includes the installed insets.
+A retained mount keeps its edits; replacing a drawing retires local edits
+and references below it, without affecting siblings or frozen outputs.
+
 A row-partitioned inset owns a single assigned frame, with its native facet
 tracks, strips, shared titles and guide. Only occupied cells register producers.
 Each consumes its selected original rows and IDs; the partition coordinates
@@ -4324,8 +4348,8 @@ or `.marginal(Joint | Top | Right)` to the inset path to address its actual
 regions. Matrix keeps its variable tracks; Marginal keeps its Joint measurement
 axes linked to the corresponding strips, including retained native densities.
 A mounted drawing retains its own occurrence, theme, axes, results and original
-row identities. It can itself host further insets. Native marks are terminal
-selectors, not mounts. Masked cells, missing slots and wrong region kinds fail.
+row identities. It can itself host further insets. A native region remains a selector on the composite
+and can prefix an explicit inset slot. Masked cells, missing slots and wrong region kinds fail.
 A linked drawing clips to its own frame and all enclosing inset clips, not to
 the central plot area of the composite. A partially visible pixel inset still
 measures the full assigned frame.
@@ -4400,7 +4424,7 @@ identity and declaring panel across Plot and multi-level Canvas mounts; repeated
 child snapshot and native authored path-text declarations remain isolated, while stale,
 replaced-ancestor and foreign-root references reject explicitly. Inset structure editing and portable recipe options remain future work.
 
-Python and the ndarray and Polars adapters expose the inset declaration and the same source-window/connector options. `Plot.inset(child, *, rect, facet=None, target=None, connectors=False, source_window=None)` snapshots a child Plot into the parent and returns the same parent object; a bare four-tuple `(left, top, width, height)` is a fraction of the parent's final plotting area while `LayoutRect.pixels(...)` is explicit CSS pixels. `source_window` is a read-only `coordinates.AxisWindow2D(x=(lo, hi), y=(lo, hi))` value reusing the native typed numeric/date/instant/duration axis-value parsing and preserving nanoseconds, timezone metadata and fold without changing the child window; `connectors` requests connectors (and native automatic parent-frame inference when no explicit window is supplied). Python `facet` and `target` bind the real core `InsetOptions` selection and reuse the shared `ViewTarget` conversion for one raw/crossed original facet key, a `PanelPath`, a `PanelPath` sequence, `"all"` broadcast or a `PanelSelection`; `facet="all"` is the literal original key `"all"`, never broadcast, `facet` and `target` are mutually exclusive, and a faceted parent requires an explicit selection. Explicit selections validate occupied panels (empty intersections are excluded from `"all"` and rejected as explicit targets), while Matrix and Marginal parents and recipe export reject insets as in the native foundation. Both Rust adapters export core `InsetOptions` and forward `.inset_with(child, rect, options)` to the same native snapshot while retaining their exact family, lookup and binding metadata. `PanelPath.inset(index)` accepts `SupportsIndex` under the existing nonnegative logical-index protocol. Selected children live at `PanelPath.root().facet(key).inset(index)` (or `PanelPath.root().inset(index)` on a single-panel parent) with further nested `.inset(...)` steps; broadcasting mounts independent occurrences at each occupied panel path. The actual prefixed `PanelPath` threads child text metrics/outlines, element discovery/readback/edits/replacement/removal, projection (`PickFrame` and frozen `Output` retention), picking, nested insets and repeated Canvas mounts. Attachment snapshots the receiver before arbitrary rect/target conversions and `PanelSelection` resolution, which may re-enter and edit it without retaining native borrows; stale commits fail atomically while preserving re-entrant edits and original Python exceptions. Child configuration and callback/projection roots are isolated by actual selected panel path and snapshot across copies, GC, and mutable child edits: per-panel broadcast edits retire only that occurrence's callback slot, fresh split replacement retires edited occurrences and recreates roots from the retained base child roots while display reordering keeps them, and nested Canvas mounts and repeated mounts prefix and clone independent roots. The child Plot object is not retained, and GC releases each retired occurrence root without losing sibling or base callbacks.
+Python and the ndarray and Polars adapters expose the inset declaration and the same source-window/connector options. `Plot.inset(child, *, rect, facet=None, target=None, connectors=False, source_window=None)` snapshots a child Plot into the parent and returns the same parent object; a bare four-tuple `(left, top, width, height)` is a fraction of the parent's final plotting area while `LayoutRect.pixels(...)` is explicit CSS pixels. `source_window` is a read-only `coordinates.AxisWindow2D(x=(lo, hi), y=(lo, hi))` value reusing the native typed numeric/date/instant/duration axis-value parsing and preserving nanoseconds, timezone metadata and fold without changing the child window; `connectors` requests connectors (and native automatic parent-frame inference when no explicit window is supplied). Python `facet` and `target` bind the real core `InsetOptions` selection and reuse the shared `ViewTarget` conversion for one raw/crossed original facet key, a `PanelPath`, a `PanelPath` sequence, `"all"` broadcast or a `PanelSelection`; `facet="all"` is the literal original key `"all"`, never broadcast, `facet` and `target` are mutually exclusive, and a faceted parent requires an explicit selection. Explicit selections validate occupied panels (empty intersections are excluded from `"all"` and rejected as explicit targets), while recipe export rejects insets. Regional parent selection above is a Rust contract; Python bindings must retain occurrence roots by original region and declaration slot to expose it. Both Rust adapters export core `InsetOptions` and forward `.inset_with(child, rect, options)` to the same native snapshot while retaining their exact family, lookup and binding metadata. `PanelPath.inset(index)` accepts `SupportsIndex` under the existing nonnegative logical-index protocol. Selected children live at `PanelPath.root().facet(key).inset(index)` (or `PanelPath.root().inset(index)` on a single-panel parent) with further nested `.inset(...)` steps; broadcasting mounts independent occurrences at each occupied panel path. The actual prefixed `PanelPath` threads child text metrics/outlines, element discovery/readback/edits/replacement/removal, projection (`PickFrame` and frozen `Output` retention), picking, nested insets and repeated Canvas mounts. Attachment snapshots the receiver before arbitrary rect/target conversions and `PanelSelection` resolution, which may re-enter and edit it without retaining native borrows; stale commits fail atomically while preserving re-entrant edits and original Python exceptions. Child configuration and callback/projection roots are isolated by actual selected panel path and snapshot across copies, GC, and mutable child edits: per-panel broadcast edits retire only that occurrence's callback slot, fresh split replacement retires edited occurrences and recreates roots from the retained base child roots while display reordering keeps them, and nested Canvas mounts and repeated mounts prefix and clone independent roots. The child Plot object is not retained, and GC releases each retired occurrence root without losing sibling or base callbacks.
 
 #### Independent numeric, temporal and categorical axes (Canvas)
 
@@ -4537,20 +4561,19 @@ panel replacement without affecting previously frozen `Output`s. After a
 placed Plot, the path may continue through one or more
 `PanelStep::Inset(slot)` steps, resolving each actual prepared inset level by
 its original declaration slot through arbitrary inset chains on root or nested
-Canvas mounts (for an inset child itself or any descendant inset). Resolution
-rejects root, unsupported subpaths (including matrix cells or marginal
-regions), dangling anchors, covered cells of spanning panels at any level,
-inset steps without a preceding placed Plot, missing inset declaration
-slots, non-Plot inset parents, subpaths after an
-inset step, non-Plot targets, and unsupported sources with explicit prefixed
-errors rather than silent degradation or placeholders.
+Canvas mounts (for an inset child itself or any descendant inset). At a
+composite, name the actual region before its inset slot, for example
+`PanelPath::from("study").marginal(Right).inset(2)`. At a partition,
+name the occupied facet before continuing to its inset. Reject root, bare
+regional selectors, missing slots, dangling anchors, covered cells, non-Plot
+parents, invalid suffixes and unsupported sources with prefixed errors.
 
-A placed row-faceted Plot requires one terminal original `FacetCell`, e.g.
+A row-faceted supplier requires one original `FacetCell`, e.g.
 `PanelPath::from((0, 0)).facet("B")` or
 `PanelPath::from("study").panel_named("results").facet(("S", 2))`.
 Resolve the anchor in the declaring Canvas and match the typed key among
 that mount's occupied producers. A bare partition, a display label in place
-of a different raw key, an unobserved cross or a further step is an error.
+of a different raw key, an unobserved cross or a second facet step is an error.
 A shared domain does not make the partition itself an axis supplier.
 
 Canvas rulers, tick bands, ordinary Plot grids and borrowed rails consume
@@ -4769,10 +4792,12 @@ same-level shorthand within nested Canvases (never falling back to an outer
 level), downward multi-step drill-down into nested Canvases, terminal
 original keys on mounted row partitions, and inset path chains after
 a placed Plot (resolving original inset declaration slots on root
-or nested Canvas mounts), consuming the supplier Plot's already-measured domain,
+or nested Canvas mounts). A Matrix cell or Marginal region can precede an
+inset slot, including through a nested composite inset. Resolve the actual child
+supplier and consume its already-measured domain,
 scale evaluations, direction, breaks, and major/minor, temporal or categorical
 ticks from the same layout round (including the shared inset supplier cache)
-and re-projecting onto the target `plot_area`'s physical span (coinciding with
+and re-project them onto the target `plot_area`'s physical span (coinciding with
 source tick marks under matching span, direction, and transform, and
 re-projecting proportionally under different spans rather than copying pixels).
 Nested and free-panel targets and sources retain full canonical prefixed owners
@@ -4792,7 +4817,7 @@ ticks or nonlinear numeric scales on temporal secondary axes, floating axes,
 non-Cartesian target Plots, unsupported specialized grid families
 (`Matrix`, `Marginal`), Canvas-only paths on a standalone `Plot`, unsupported
 subpaths (including unoccupied facet
-keys, matrix cells or marginal regions), inset steps without a
+keys and bare Matrix cells or Marginal regions), inset steps without a
 preceding placed Plot, missing inset declaration slots, non-Plot inset parents,
 missing occupied keys on row-partitioned insets, covered cells at any level, dangling anchors, and
 non-Plot targets.

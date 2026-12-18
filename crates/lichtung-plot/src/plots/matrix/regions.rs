@@ -267,7 +267,9 @@ fn mount(
         ));
     }
     child.validate_value_alignment()?;
-    Cell::acquire(child, input, previous)
+    let mut cell = Cell::acquire(child, input, previous)?;
+    chart.install_region_insets(path, &mut cell.child)?;
+    Ok(cell)
 }
 
 impl Regions {

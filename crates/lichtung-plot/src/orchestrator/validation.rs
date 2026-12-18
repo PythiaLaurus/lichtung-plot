@@ -25,16 +25,6 @@ impl PlotDescription {
         !self.has_facets() && !matches!(self.kind(), PlotKind::Matrix | PlotKind::Marginal)
     }
 
-    pub(crate) fn validate_inset_parent(&self) -> Result<(), Error> {
-        if !self.has_facets() && !self.is_single_scientific_area() {
-            return Err(Error::Data(
-                "inset parent must have a scientific plotting area; Matrix and Marginal parents are unsupported"
-                    .into(),
-            ));
-        }
-        Ok(())
-    }
-
     pub(crate) fn validate_inset_window_options(
         &self,
         source_window: Option<&crate::coordinates::AxisWindow2D>,
@@ -164,9 +154,9 @@ impl PlotDescription {
                 visit(&panel.child).map_err(|e| e.with_prefix(panel.binding.strip.name()))?;
             }
             for inset in plot.insets_spec() {
-                plot.validate_inset_parent()?;
-                plot.validate_destination(inset.target.as_ref(), "inset")?;
-                plot.validate_inset_window_options(inset.source_window.as_ref())?;
+                if !plot.validate_inset(inset)? {
+                    continue;
+                }
                 for child in std::iter::once(&inset.child).chain(inset.edits.values()) {
                     visit(child)?;
                 }

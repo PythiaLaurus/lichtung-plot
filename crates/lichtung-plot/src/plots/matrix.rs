@@ -594,6 +594,13 @@ pub(crate) struct MatrixPayload {
 }
 
 impl MatrixPayload {
+    pub(crate) fn native_projection(&self, ordinal: usize) -> Option<&layout::Projection> {
+        self.cells
+            .get(ordinal)
+            .filter(|c| !c.mounted)
+            .map(|c| &c.projection)
+    }
+
     pub(crate) fn child_area(&self, ordinal: usize) -> PixelRect {
         self.cells[ordinal].plot_area
     }

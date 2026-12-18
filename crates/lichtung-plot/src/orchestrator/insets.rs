@@ -2,11 +2,13 @@
 
 mod linked;
 mod matrix;
+mod regional;
 mod source;
 
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use self::regional::NativeRegion;
 use super::facets::{FacetHost, OwnedFacetPlan};
 use super::plan::MeasuredRootContent;
 use super::root::PreparedFacetTopology;
@@ -33,8 +35,15 @@ use crate::Error;
 
 #[derive(Clone, Copy)]
 enum ChildArea {
-    Inset { slot: usize, rect: LayoutRect },
-    Strip { parent: usize, strip: MarginalStrip },
+    Inset {
+        slot: usize,
+        rect: LayoutRect,
+        region: Option<NativeRegion>,
+    },
+    Strip {
+        parent: usize,
+        strip: MarginalStrip,
+    },
     Matrix(matrix::Target),
 }
 
@@ -172,11 +181,51 @@ impl PreparedInsets {
         let roots = self.roots_for(id);
         roots
             .binary_search_by_key(&Some(slot), |index| match self.levels[*index].area {
-                ChildArea::Inset { slot, .. } => Some(slot),
-                ChildArea::Strip { .. } | ChildArea::Matrix(_) => None,
+                ChildArea::Inset {
+                    slot, region: None, ..
+                } => Some(slot),
+                ChildArea::Inset {
+                    region: Some(_), ..
+                }
+                | ChildArea::Strip { .. }
+                | ChildArea::Matrix(_) => None,
             })
             .ok()
             .map(|i| roots[i])
+    }
+
+    // A native region goes directly to a targeted inset. A mounted draw
+    // consumes its own level first (including its original local slots).
+    pub(crate) fn region_level(
+        &self,
+        id: &PlotOccurrenceId,
+        plots: &[PlotRegistration<'_>],
+        region: &crate::layout::PanelStep,
+        slot: usize,
+    ) -> crate::Result<(usize, bool)> {
+        use crate::layout::PanelStep;
+        let suffix = [region.try_clone()?, PanelStep::Inset(slot)];
+        for &index in self.roots_for(id) {
+            crate::operation::check()?;
+            let level = &self.levels[index];
+            let native = matches!(
+                level.area,
+                ChildArea::Inset {
+                    region: Some(_),
+                    ..
+                }
+            );
+            let owner = &plots[level.slots().start].scope.occurrence.declaring_panel;
+            if owner
+                .steps()
+                .ends_with(if native { &suffix } else { &suffix[..1] })
+            {
+                return Ok((index, native));
+            }
+        }
+        Err(Error::Data(
+            format!("no actual inset at {region:?}, slot {slot}").into(),
+        ))
     }
 
     pub(crate) fn require_inset_root(&mut self, root: usize) {
@@ -189,6 +238,7 @@ impl PreparedInsets {
 /// One measured inset child root retained in the frozen root plan arena.
 pub(crate) struct MeasuredInsetPlan {
     linked: bool,
+    pub(crate) native_parent: Option<(crate::layout::PanelPath, PixelRect)>,
     pub(crate) outer: PixelRect,
     pub(crate) content: MeasuredRootContent,
     pub(crate) borrowed_rails: Box<[crate::canvas::plot_rail::PlotRailPlan]>,
@@ -595,7 +645,9 @@ fn pending_children<'src>(
             parent_render_name: parent.scope.render_name.clone(),
         });
     }
-    for (slot, inset) in parent.source.insets_spec().iter().enumerate().rev() {
+    regional::pending(parent_slot, registry, &occurrence, &mut stack)?;
+    for inset in parent.source.insets_spec().iter().rev() {
+        let slot = inset.slot;
         crate::operation::check()?;
         let Some(source) = inset.child_at(cell) else {
             continue;
@@ -605,6 +657,7 @@ fn pending_children<'src>(
             area: ChildArea::Inset {
                 slot,
                 rect: inset.rect,
+                region: None,
             },
             source,
             source_window: inset.source_window.clone(),
@@ -916,11 +969,12 @@ fn paint_source_mark(
     root: &Root<'_>,
     parent_id: &PlotOccurrenceId,
     mark: &source::MeasuredSourceMark,
+    native: Option<&crate::layout::PanelPath>,
     clip: PixelRect,
     backend: &mut dyn crate::render::backend::Backend,
 ) -> Result<(), Error> {
     let parent = root.plot(parent_id)?;
-    let owner = parent.scope.panel_path();
+    let owner = native.cloned().unwrap_or_else(|| parent.scope.panel_path());
     let strokes = parent.appearance.marks().get_strokes();
     let frame_style = strokes
         .get_references()
@@ -1025,6 +1079,10 @@ pub(crate) fn render_parent_insets(
     for &index in roots.iter().rev() {
         crate::operation::check()?;
         let node = plan.inset_plan(index);
+        let parent_plot_area = node
+            .native_parent
+            .as_ref()
+            .map_or(parent_plot_area, |p| p.1);
         let clip = if node.linked {
             node.outer
         } else {
@@ -1044,7 +1102,14 @@ pub(crate) fn render_parent_insets(
         let node = plan.inset_plan(work.index);
         if let Some(mark) = node.source_mark.as_ref() {
             if let Some(source_clip) = work.source_clip {
-                paint_source_mark(root, &work.parent_id, mark, source_clip, backend)?;
+                paint_source_mark(
+                    root,
+                    &work.parent_id,
+                    mark,
+                    node.native_parent.as_ref().map(|p| &p.0),
+                    source_clip,
+                    backend,
+                )?;
             }
         }
         node.render(root, work.clip, placement_context, backend, picking)?;
@@ -1057,10 +1122,13 @@ pub(crate) fn render_parent_insets(
         }
         for &(producer, child) in node.children.iter().rev() {
             let plot = node.plot_at(producer);
-            let child_source_clip =
-                clip_for_inset(plot.result.layout.projection.panel_box(), work.clip);
             crate::operation::check()?;
             let child_node = plan.inset_plan(child);
+            let source_area = child_node
+                .native_parent
+                .as_ref()
+                .map_or_else(|| plot.result.layout.projection.panel_box(), |p| p.1);
+            let child_source_clip = clip_for_inset(source_area, work.clip);
             // Linked tracks can extend outside the central plotting area.
             // Both kinds still inherit the complete ancestor clip.
             let bounds = if child_node.linked {
@@ -1100,8 +1168,8 @@ fn measure_child(
     let source = registered.source;
     let kind = source.kind();
     let outer = match prepared.area {
-        ChildArea::Inset { rect, .. } => {
-            inset_target_outer(parent.result.layout.projection.panel_box(), rect)?
+        ChildArea::Inset { rect, region, .. } => {
+            inset_target_outer(regional::parent_area(parent, region)?, rect)?
         }
         ChildArea::Matrix(target) => target.outer(registered, parent, round)?,
         ChildArea::Strip { strip, .. } => linked::outer(strip, registered, parent, round)?,
@@ -1277,6 +1345,7 @@ fn measure_child(
         },
         borrowed_rails: Box::default(),
         frame: frame.into_shared(),
+        native_parent: None,
         source_mark: None,
         children: Vec::new(),
     })
@@ -1319,6 +1388,7 @@ fn measure_partition(
         content: plan.content,
         borrowed_rails: Box::default(),
         frame: plan.frame,
+        native_parent: None,
         source_mark: None,
         children: Vec::new(),
     })
@@ -1357,18 +1427,31 @@ fn measure_inset_forest(
             None => parent,
         };
         let mut node = if let Some(grid) = prepared.facets() {
-            let ChildArea::Inset { rect, .. } = prepared.area else {
+            let ChildArea::Inset { rect, region, .. } = prepared.area else {
                 unreachable!("partition mount")
             };
-            let outer = inset_target_outer(parent_plot.result.layout.projection.panel_box(), rect)?;
+            let outer = inset_target_outer(regional::parent_area(parent_plot, region)?, rect)?;
             measure_partition(root, grid, outer, full_root_size, round, cache, deferred)?
         } else {
             measure_child(root, prepared, parent_plot, full_root_size, round)?
         };
-        if !node.linked {
+        if let ChildArea::Inset { region, .. } = prepared.area {
+            if region.is_some() {
+                let owner = node
+                    .plots()
+                    .next()
+                    .expect("occupied inset")
+                    .panel_path
+                    .steps();
+                let path = crate::layout::PanelPath::from_steps(
+                    &owner[..=parent_plot.panel_path.steps().len()],
+                );
+                node.native_parent = Some((path, regional::parent_area(parent_plot, region)?));
+            }
             node.source_mark = source::measure_source_mark(
                 root,
                 parent_plot,
+                region,
                 prepared.source_window.as_ref(),
                 prepared.connectors,
                 match &node.content {

@@ -39,15 +39,12 @@ pub(super) fn pending<'src>(
     };
     let grid = parent.source.matrix_variables().expect("Matrix");
     crate::data::source::reserve_source(&mut stack, regions.cells.len())?;
-    let mut start = 0usize;
     for (row, &y) in grid.rows().iter().enumerate() {
         for (&(_, x), cell) in regions.cells.range((y, 0)..=(y, usize::MAX)) {
             stack.push(super::PendingInset {
                 area: super::ChildArea::Matrix(Target {
                     parent: parent_slot,
-                    ordinal: start
-                        .checked_add(x)
-                        .ok_or_else(|| Error::Render("Matrix cell index overflow".into()))?,
+                    ordinal: grid.cell_ordinal(row, x)?,
                     slots: [x, y],
                     single: cell.binding == crate::plots::matrix::regions::Input::Value,
                 }),
@@ -60,9 +57,6 @@ pub(super) fn pending<'src>(
                 parent_render_name: parent.scope.render_name.clone(),
             });
         }
-        start = start
-            .checked_add(grid.row_width(row))
-            .ok_or_else(|| Error::Render("Matrix cell count overflow".into()))?;
     }
     stack.reverse();
 

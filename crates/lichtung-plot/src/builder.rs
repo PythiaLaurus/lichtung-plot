@@ -1051,7 +1051,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// same-operation actual window only when both axes clearly correspond;
     /// otherwise preparation reports the missing explicit parent region.
     /// A row-faceted parent requires [`InsetOptions::facet`] or
-    /// [`InsetOptions::target`]. Address a child by appending its original
+    /// [`InsetOptions::target`]. For Matrix or Marginal, pass explicit local
+    /// region paths with [`InsetOptions::target`] and [`crate::elements::ViewTarget::members`].
+    /// Address a child by appending its original
     /// declaration slot to the occupied parent path. Row-faceted, Matrix and Marginal
     /// children retain their panel paths and require an explicit source window
     /// for connectors.
@@ -1063,7 +1065,6 @@ impl<K: crate::kind::Marker> Plot<K> {
     ) -> crate::Result<Self> {
         let rect = rect.into();
         let child = child.into().into_description();
-        self.description.validate_inset_parent()?;
         self.description.push_inset(child, rect, options)?;
         Ok(self)
     }

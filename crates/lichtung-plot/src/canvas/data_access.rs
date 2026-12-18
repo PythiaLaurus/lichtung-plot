@@ -92,8 +92,8 @@ impl Canvas {
                     insets.len(),
                     "Canvas projection dependency stack",
                 )?;
-                for (slot, inset) in insets.iter().enumerate().rev() {
-                    pending.push((&inset.child, path.clone().inset(slot)));
+                for inset in insets.iter().rev() {
+                    pending.push((&inset.child, path.clone().inset(inset.slot)));
                 }
                 if scientific {
                     unique = Some(path);
@@ -498,31 +498,12 @@ impl Canvas {
                 )?;
                 reserve_growth(&mut out, found.len(), "Canvas element query output")?;
                 out.extend(found);
-                if let Some(regions) = &desc.payload.matrix_regions {
-                    let grid = desc.matrix_variables().expect("Matrix");
-                    reserve_growth(
-                        &mut stack,
-                        regions.cells.len(),
-                        "Matrix child element traversal",
-                    )?;
-                    for (&key, cell) in regions.cells.iter().rev() {
-                        stack.push((
-                            &cell.child,
-                            occurrence.matrix_cell(grid, key, &cell.identity)?,
-                        ));
-                    }
-                }
-                for panel in desc.payload.strips.iter().rev().flatten() {
-                    reserve_growth(&mut stack, 1, "Marginal strip element traversal")?;
-                    stack.push((&panel.child, occurrence.marginal_strip(panel)?));
-                }
-                desc.visit_insets_rev(|cell, slot, identity, source| {
-                    let parent = match cell {
-                        Some(key) => occurrence.facet_parent(key, desc)?,
-                        None => occurrence.clone(),
-                    };
+                desc.visit_children_rev(|local, source| {
+                    let owner = desc
+                        .resolve_inset_path(&occurrence, local.steps())?
+                        .occurrence;
                     reserve_growth(&mut stack, 1, "Canvas inset element traversal stack")?;
-                    stack.push((source, parent.inset_child(slot, identity)?));
+                    stack.push((source, owner));
                     Ok(())
                 })?;
             }

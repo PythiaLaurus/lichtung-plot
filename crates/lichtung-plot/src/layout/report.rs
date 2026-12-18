@@ -752,6 +752,25 @@ impl LayoutNode {
     }
 }
 
+fn append_inset_node(
+    parent: &mut LayoutNode,
+    inset: &crate::orchestrator::insets::MeasuredInsetPlan,
+    node: LayoutNode,
+) -> Result<()> {
+    let target = if let Some((path, _)) = &inset.native_parent {
+        parent
+            .children
+            .iter_mut()
+            .find(|n| &n.owner == path && n.role == LayoutRole::Panel)
+            .ok_or_else(|| Error::Render(format!("missing inset region {path:?}").into()))?
+    } else {
+        parent
+    };
+    crate::layout::fit::reserve_growth(&mut target.children, 1, "inset report children")?;
+    target.children.push(node);
+    Ok(())
+}
+
 pub(crate) fn append_inset_report_children(
     root: &crate::orchestrator::root::Root<'_>,
     plan: &crate::orchestrator::plan::MeasuredOwnedPlan,
@@ -795,9 +814,11 @@ pub(crate) fn append_inset_report_children(
         let mut append = |producer: usize, node: &mut LayoutNode| -> Result<()> {
             while let Some(&(_, child)) = children.next_if(|(owner, _)| *owner == producer) {
                 crate::operation::check()?;
-                crate::layout::fit::reserve_growth(&mut node.children, 1, "inset report children")?;
-                node.children
-                    .push(built.remove(&child).expect("measured inset child"));
+                append_inset_node(
+                    node,
+                    plan.inset_plan(child),
+                    built.remove(&child).expect("measured inset child"),
+                )?;
             }
             Ok(())
         };
@@ -845,17 +866,10 @@ pub(crate) fn append_inset_report_children(
         })?;
         built.insert(index, node);
     }
-    if !roots.is_empty() {
-        crate::layout::fit::reserve_growth(
-            &mut parent_node.children,
-            roots.len(),
-            "inset report roots",
-        )?;
-    }
     for &index in roots {
         crate::operation::check()?;
         if let Some(node) = built.remove(&index) {
-            parent_node.children.push(node);
+            append_inset_node(parent_node, plan.inset_plan(index), node)?;
         }
     }
     Ok(())

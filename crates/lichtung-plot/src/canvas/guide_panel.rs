@@ -178,7 +178,9 @@ fn mounted_source<'src>(
         .plot(index)
         .expect("resolved Plot");
     let mut path = floating::panel_path(nodes, level, index);
-    if parent.has_facets() {
+    if let Some(step @ (PanelStep::Matrix(..) | PanelStep::Marginal(_))) = prefix.last() {
+        path = path.prefixed(&PanelPath::from_steps(std::slice::from_ref(step)));
+    } else if parent.has_facets() {
         let Some(PanelStep::Facet(key)) = prefix.last() else {
             return Err(Error::Data(
                 "inset source requires an occupied parent facet".into(),
@@ -191,39 +193,30 @@ fn mounted_source<'src>(
 }
 
 fn inset_path(
-    mut plot: &crate::builder::PlotDescription,
+    plot: &crate::builder::PlotDescription,
     owner: &PanelPath,
     steps: &[PanelStep],
 ) -> Result<(PanelPath, LegendPolicy)> {
-    let mut tail = steps;
-    let mut cell = match owner.steps().last() {
-        Some(PanelStep::Facet(cell)) if plot.has_facets() => Some(cell),
-        _ => None,
-    };
-    while let Some((step, rest)) = tail.split_first() {
-        crate::operation::check()?;
-        let PanelStep::Inset(index) = step else {
-            return Err(Error::Data(format!("no actual inset at {steps:?}").into()));
-        };
-        plot = plot
-            .insets_spec()
-            .get(*index)
-            .and_then(|inset| inset.child_at(cell.take()))
-            .ok_or_else(|| Error::Data(format!("no actual inset at {steps:?}").into()))?;
-        tail = rest;
-        if plot.has_facets() {
-            if let [PanelStep::Facet(key), more @ ..] = rest {
-                plot.check_panel(&rest[..1])?;
-                cell = Some(key);
-                tail = more;
-            } else if individual_guides(plot) || !rest.is_empty() {
-                return Err(Error::Data(
-                    format!("inset legend requires an occupied facet at {steps:?}").into(),
-                ));
-            }
+    let prefix = match owner.steps().last() {
+        Some(PanelStep::Facet(_)) if plot.has_facets() => &owner.steps()[owner.steps().len() - 1..],
+        Some(PanelStep::Matrix(..) | PanelStep::Marginal(_))
+            if !plot.is_single_scientific_area() =>
+        {
+            &owner.steps()[owner.steps().len() - 1..]
         }
+        _ => &[],
+    };
+    let base = crate::elements::OccurrenceIdentity::root_plot(plot);
+    let local = PanelPath::from_steps(prefix).prefixed(&PanelPath::from_steps(steps));
+    let resolved = plot.resolve_inset_path(&base, local.steps())?;
+    let plot = resolved.plot;
+    let cell = matches!(steps.last(), Some(PanelStep::Facet(_)));
+    if individual_guides(plot) && !cell {
+        return Err(Error::Data(
+            format!("inset legend requires an occupied facet at {steps:?}").into(),
+        ));
     }
-    let length = steps.len() - usize::from(cell.is_some() && !individual_guides(plot));
+    let length = steps.len() - usize::from(cell && !individual_guides(plot));
     Ok((
         owner.prefixed(&PanelPath::from_steps(&steps[..length])),
         plot.legend_policy_spec(),
