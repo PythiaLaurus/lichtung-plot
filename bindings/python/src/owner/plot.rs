@@ -49,6 +49,10 @@ pub(super) use matrix::MatrixRoots;
 mod regions;
 pub(super) use regions::RegionBinding;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive target parser for all numeric format locations"
+)]
 fn numeric_target(
     name: &str,
     variable: Option<&Bound<'_, PyAny>>,
@@ -124,6 +128,16 @@ fn numeric_target(
                 .expect("owner present")
                 .extract::<PyRef<'_, crate::values::numeric::coords::PyScaleRef>>()?;
             let target = Target::color_label_for(sref.native.clone());
+            return Ok((target.clone(), CallbackSlot::DynamicFormat(target)));
+        }
+        "table_value" => {
+            let owner_obj = owner.ok_or_else(|| {
+                PyValueError::new_err(
+                    "target='table_value' requires owner=<original table column key>",
+                )
+            })?;
+            let key = values::data::capture_key(owner_obj)?;
+            let target = Target::table_value(key.clone());
             return Ok((target.clone(), CallbackSlot::DynamicFormat(target)));
         }
         _ => {}
@@ -296,6 +310,7 @@ macro_rules! prepare_all {
             $(NativePlot::$kind($config) =>
                 $body.map(|prepared| PreparedPlot::new(prepared, NativePlot::$kind))),+,
             NativePlot::MappedMarginal(_) | NativePlot::MappedMatrix(_) => Err(PyTypeError::new_err("expected a column collection")),
+            NativePlot::Table(_) => Err(PyTypeError::new_err("table does not accept scientific column input")),
         }
     };
 }
@@ -731,7 +746,7 @@ impl PyPlotOwner {
         // including the fallible editing contract of mounted drawings.
         super::faceted::restore_panel(
             py,
-            all_families!(restored,),
+            ordinary_families!(restored,),
             PlotRoots::default(),
             input::InputRoots::default(),
         )
@@ -992,6 +1007,45 @@ impl PyPlotOwner {
             Ok(())
         })();
         // A released callable may run a finalizer which reenters this owner.
+        drop(retired);
+        drop(incoming_roots);
+        result
+    }
+
+    fn update_callback_prepared(
+        slf: &Bound<'_, Self>,
+        prepare: impl FnOnce(&NativePlot) -> PyResult<(CallbackSlot, CallbackRoots, NativePlot)>,
+    ) -> PyResult<()> {
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let (slot, roots, edited) = prepare(expected.as_ref())?;
+        let incoming = Arc::new(edited);
+        let mut incoming_roots = Some(roots);
+        let mut retired = None;
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "plot changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            owner.roots.prepare_slot(
+                &slot,
+                incoming_roots.as_ref().expect("prepared callback roots"),
+            )?;
+            let native = owner.native.replace(incoming);
+            let roots = owner.roots.replace(
+                slot,
+                incoming_roots
+                    .take()
+                    .expect("prepared callback roots are committed once"),
+            );
+            retired = Some((native, roots));
+            Ok(())
+        })();
         drop(retired);
         drop(incoming_roots);
         result
@@ -2111,8 +2165,8 @@ owner_api! {
         hide_point_outline: PointOutline;
     }
     layout {
-        x_tick_text_layout: All;
-        y_tick_text_layout: All;
+        x_tick_text_layout: XAxisText;
+        y_tick_text_layout: YAxisText;
         facet_row_text_layout: Facet;
         facet_column_text_layout: Facet;
         estimate_detail_text_layout: EstimateDetailText;
@@ -2226,6 +2280,9 @@ owner_api! {
                     )),
                     NativePlot::MappedMarginal(_) => return Err(PyTypeError::new_err(
                         "a Marginal with mounted scientific drawings cannot become a Drawing",
+                    )),
+                    NativePlot::Table(_) => return Err(PyTypeError::new_err(
+                        "Table has no scientific layers and cannot become a Drawing",
                     )),
                 }
             };
@@ -2688,39 +2745,44 @@ owner_api! {
         variable: Option<&Bound<'_, PyAny>>,
         owner: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let (target, slot) = numeric_target(target, variable, owner)?;
-        let (format, roots) = match format {
-            Some(format) => {
-                let (native, roots) = format.snapshot(slf.py())?;
-                (Some(native), roots)
-            }
-            None => (None, Vec::new()),
-        };
-        Self::update_callback(slf, slot, roots, |native| {
-            Ok(all_families!(map_configs, native, config => {
+        Self::update_callback_prepared(slf, move |native| {
+            let (target, slot) = numeric_target(target, variable, owner)?;
+            let (format, roots) = match format {
+                Some(format) => {
+                    let (native, roots) = format.snapshot(slf.py())?;
+                    (Some(native), roots)
+                }
+                None => (None, Vec::new()),
+            };
+            let edited = all_families!(map_configs, native.clone(), config => {
                 let mut config = config;
                 config.native = config.native.numeric_format(format.as_ref(), target)
                     .map_err(crate::native_error)?;
                 config
-            }))
+            });
+            Ok((slot, roots, edited))
         })
     }
 
     #[pyo3(signature = (*, target, variable=None, owner=None))]
     fn get_numeric_format(
-        &self,
+        slf: &Bound<'_, Self>,
         py: Python<'_>,
         target: &str,
         variable: Option<&Bound<'_, PyAny>>,
         owner: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Option<PyNumericFormat>> {
+        let native = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
         let (target, slot) = numeric_target(target, variable, owner)?;
-        let native = native_snapshot(self.native.as_ref())?;
         let format = native.numeric_format(&target).map_err(crate::native_error)?;
         format.map(|format| {
+            let owner = slf.try_borrow()?;
             Ok(PyNumericFormat::from_parts(
                 format.clone(),
-                callbacks::clone_roots(py, self.roots.for_slot(&slot))?,
+                callbacks::clone_roots(py, owner.roots.for_slot(&slot))?,
             ))
         }).transpose()
     }
@@ -3787,7 +3849,7 @@ owner_api! {
         drop(layout);
         let role = policy::guide_role(role)?;
         Self::update(slf, |native| {
-            map_capability!(All, native, plot => plot.guide_text_layout(role, layout_native))
+            map_capability!(Legend, native, plot => plot.guide_text_layout(role, layout_native))
         })
     }
 
@@ -3799,14 +3861,14 @@ owner_api! {
     ) -> PyResult<()> {
         let policy = policy::legend(policy, position, unset)?;
         Self::update(slf, |native| {
-            map_capability!(All, native, plot => plot.legend(policy))
+            map_capability!(Legend, native, plot => plot.legend(policy))
         })
     }
 
     fn legend_composition(slf: &Bound<'_, Self>, composition: &str) -> PyResult<()> {
         let composition = policy::composition(composition)?;
         Self::update(slf, |native| {
-            map_capability!(All, native, plot => plot.legend_composition(composition))
+            map_capability!(Legend, native, plot => plot.legend_composition(composition))
         })
     }
 
@@ -3856,7 +3918,9 @@ owner_api! {
 
     fn get_legend_content(&self, py: Python<'_>) -> PyResult<values::PyLegendContent> {
         let native = native_snapshot(self.native.as_ref())?;
-        let content = native.legend_content().clone();
+        let content = native.legend_content().ok_or_else(|| {
+            PyTypeError::new_err("this exact plot family does not support legend content")
+        })?.clone();
         let roots = self.roots.root.legend_content.clone_roots(py)?;
         Ok(values::PyLegendContent::new(content, roots))
     }
@@ -4891,6 +4955,345 @@ owner_api! {
             try_map_capability!(TextAnnotation, native, plot =>
                 annotation.validate_target(&plot).map(|()| plot.text_annotation(annotation)))
         })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (*, rows))]
+    fn table(py: Python<'_>, rows: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
+        let native = crate::input::table_rows(rows)?.default_theme(default_theme);
+        let config = input::Config {
+            native,
+            origin: input::Origin::Core,
+        };
+        Ok(Self {
+            native: Some(Arc::new(NativePlot::Table(config))),
+            roots: PlotRoots::default(),
+            inputs: input::InputRoots::default(),
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (rows, columns))]
+    fn table_empty(
+        py: Python<'_>,
+        rows: &Bound<'_, PyAny>,
+        columns: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
+        let rows = crate::input::numeric_argument::<usize>(rows)?;
+        let columns = crate::input::numeric_argument::<usize>(columns)?;
+        let native = core::Plot::table_empty(rows, columns)
+            .map_err(crate::native_error)?
+            .default_theme(default_theme);
+        let config = input::Config {
+            native,
+            origin: input::Origin::Core,
+        };
+        Ok(Self {
+            native: Some(Arc::new(NativePlot::Table(config))),
+            roots: PlotRoots::default(),
+            inputs: input::InputRoots::default(),
+        })
+    }
+
+    fn table_shape(&self) -> PyResult<(usize, usize)> {
+        let native = native_snapshot(self.native.as_ref())?;
+        match native.as_ref() {
+            NativePlot::Table(config) => Ok(config.native.table_shape()),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
+    }
+
+    fn cell(
+        slf: &Bound<'_, Self>,
+        row: &Bound<'_, PyAny>,
+        column: &Bound<'_, PyAny>,
+    ) -> PyResult<crate::values::table::PyCell> {
+        let native = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let row = crate::input::numeric_argument::<usize>(row)?;
+        let column = crate::input::numeric_argument::<usize>(column)?;
+        match native.as_ref() {
+            NativePlot::Table(config) => Ok(crate::values::table::PyCell::from_native(
+                config.native.cell(row, column).map_err(crate::native_error)?,
+            )),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
+    }
+
+    #[pyo3(signature = (row, column, cell))]
+    fn set_cell(
+        slf: &Bound<'_, Self>,
+        row: &Bound<'_, PyAny>,
+        column: &Bound<'_, PyAny>,
+        cell: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let row = crate::input::numeric_argument::<usize>(row)?;
+            let column = crate::input::numeric_argument::<usize>(column)?;
+            let cell = crate::values::table::cell_from_python(cell)?;
+            match native {
+                NativePlot::Table(mut config) => {
+                    config.native = config
+                        .native
+                        .set_cell(row, column, cell)
+                        .map_err(crate::native_error)?;
+                    Ok(NativePlot::Table(config))
+                }
+                _ => Err(PyTypeError::new_err(
+                    "this exact plot family does not support table operations",
+                )),
+            }
+        })
+    }
+
+    #[pyo3(signature = (row, column, value))]
+    fn set_cell_value(
+        slf: &Bound<'_, Self>,
+        row: &Bound<'_, PyAny>,
+        column: &Bound<'_, PyAny>,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let row = crate::input::numeric_argument::<usize>(row)?;
+            let column = crate::input::numeric_argument::<usize>(column)?;
+            let value = crate::values::table::cell_value_from_python(value)?;
+            match native {
+                NativePlot::Table(mut config) => {
+                    config.native = config
+                        .native
+                        .set_cell_value(row, column, value)
+                        .map_err(crate::native_error)?;
+                    Ok(NativePlot::Table(config))
+                }
+                _ => Err(PyTypeError::new_err(
+                    "this exact plot family does not support table operations",
+                )),
+            }
+        })
+    }
+
+    fn column_headers(slf: &Bound<'_, Self>, cells: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let cells = crate::values::table::cells_from_python(cells, "column headers")?;
+            match native {
+                NativePlot::Table(mut config) => {
+                    config.native = config
+                        .native
+                        .column_headers(cells)
+                        .map_err(crate::native_error)?;
+                    Ok(NativePlot::Table(config))
+                }
+                _ => Err(PyTypeError::new_err(
+                    "this exact plot family does not support table operations",
+                )),
+            }
+        })
+    }
+
+    fn row_headers(slf: &Bound<'_, Self>, cells: &Bound<'_, PyAny>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let cells = crate::values::table::cells_from_python(cells, "row headers")?;
+            match native {
+                NativePlot::Table(mut config) => {
+                    config.native = config
+                        .native
+                        .row_headers(cells)
+                        .map_err(crate::native_error)?;
+                    Ok(NativePlot::Table(config))
+                }
+                _ => Err(PyTypeError::new_err(
+                    "this exact plot family does not support table operations",
+                )),
+            }
+        })
+    }
+
+    #[pyo3(signature = (column, cell))]
+    fn set_column_header(
+        slf: &Bound<'_, Self>,
+        column: &Bound<'_, PyAny>,
+        cell: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let column = crate::input::numeric_argument::<usize>(column)?;
+            let cell = crate::values::table::cell_from_python(cell)?;
+            match native {
+                NativePlot::Table(mut config) => {
+                    config.native = config
+                        .native
+                        .set_column_header(column, cell)
+                        .map_err(crate::native_error)?;
+                    Ok(NativePlot::Table(config))
+                }
+                _ => Err(PyTypeError::new_err(
+                    "this exact plot family does not support table operations",
+                )),
+            }
+        })
+    }
+
+    #[pyo3(signature = (row, cell))]
+    fn set_row_header(
+        slf: &Bound<'_, Self>,
+        row: &Bound<'_, PyAny>,
+        cell: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        Self::update(slf, |native| {
+            let row = crate::input::numeric_argument::<usize>(row)?;
+            let cell = crate::values::table::cell_from_python(cell)?;
+            match native {
+                NativePlot::Table(mut config) => {
+                    config.native = config
+                        .native
+                        .set_row_header(row, cell)
+                        .map_err(crate::native_error)?;
+                    Ok(NativePlot::Table(config))
+                }
+                _ => Err(PyTypeError::new_err(
+                    "this exact plot family does not support table operations",
+                )),
+            }
+        })
+    }
+
+    fn column_header(
+        slf: &Bound<'_, Self>,
+        column: &Bound<'_, PyAny>,
+    ) -> PyResult<crate::values::table::PyCell> {
+        let native = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let column = crate::input::numeric_argument::<usize>(column)?;
+        match native.as_ref() {
+            NativePlot::Table(config) => Ok(crate::values::table::PyCell::from_native(
+                config
+                    .native
+                    .column_header(column)
+                    .map_err(crate::native_error)?,
+            )),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
+    }
+
+    fn row_header(
+        slf: &Bound<'_, Self>,
+        row: &Bound<'_, PyAny>,
+    ) -> PyResult<crate::values::table::PyCell> {
+        let native = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let row = crate::input::numeric_argument::<usize>(row)?;
+        match native.as_ref() {
+            NativePlot::Table(config) => Ok(crate::values::table::PyCell::from_native(
+                config
+                    .native
+                    .row_header(row)
+                    .map_err(crate::native_error)?,
+            )),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
+    }
+
+    #[pyo3(signature = (column, size))]
+    fn column_track(
+        slf: &Bound<'_, Self>,
+        column: &Bound<'_, PyAny>,
+        size: &values::PyTrackSize,
+    ) -> PyResult<()> {
+        let size = size.native;
+        Self::update(slf, |native| {
+            let column = crate::input::numeric_argument::<usize>(column)?;
+            match native {
+                NativePlot::Table(mut config) => {
+                    config.native = config
+                        .native
+                        .column_track(column, size)
+                        .map_err(crate::native_error)?;
+                    Ok(NativePlot::Table(config))
+                }
+                _ => Err(PyTypeError::new_err(
+                    "this exact plot family does not support table operations",
+                )),
+            }
+        })
+    }
+
+    fn get_column_track(
+        slf: &Bound<'_, Self>,
+        column: &Bound<'_, PyAny>,
+    ) -> PyResult<Option<values::PyTrackSize>> {
+        let native = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let column = crate::input::numeric_argument::<usize>(column)?;
+        match native.as_ref() {
+            NativePlot::Table(config) => Ok(config
+                .native
+                .get_column_track(column)
+                .map(|native| values::PyTrackSize { native })),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
+    }
+
+    #[pyo3(signature = (row, size))]
+    fn row_track(
+        slf: &Bound<'_, Self>,
+        row: &Bound<'_, PyAny>,
+        size: &values::PyTrackSize,
+    ) -> PyResult<()> {
+        let size = size.native;
+        Self::update(slf, |native| {
+            let row = crate::input::numeric_argument::<usize>(row)?;
+            match native {
+                NativePlot::Table(mut config) => {
+                    config.native = config
+                        .native
+                        .row_track(row, size)
+                        .map_err(crate::native_error)?;
+                    Ok(NativePlot::Table(config))
+                }
+                _ => Err(PyTypeError::new_err(
+                    "this exact plot family does not support table operations",
+                )),
+            }
+        })
+    }
+
+    fn get_row_track(
+        slf: &Bound<'_, Self>,
+        row: &Bound<'_, PyAny>,
+    ) -> PyResult<Option<values::PyTrackSize>> {
+        let native = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
+        let row = crate::input::numeric_argument::<usize>(row)?;
+        match native.as_ref() {
+            NativePlot::Table(config) => Ok(config
+                .native
+                .get_row_track(row)
+                .map(|native| values::PyTrackSize { native })),
+            _ => Err(PyTypeError::new_err(
+                "this exact plot family does not support table operations",
+            )),
+        }
     }
 
     #[pyo3(signature=(*,scope="full",cancel=None))]

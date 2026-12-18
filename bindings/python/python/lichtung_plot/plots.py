@@ -3,6 +3,7 @@
 from enum import Enum as _Enum
 
 from ._native import (
+    Cell,
     HeatmapNullRowAnnotation,
     WaterfallLabels,
     RaincloudGeometry,
@@ -41,6 +42,7 @@ from ._owners import (
     Scatter,
     StackedBar,
     StackedHorizontalBar,
+    Table,
     Trajectory,
     Violin,
     Waterfall,
@@ -73,9 +75,11 @@ class PlotKind(_Enum):
     BEESWARM = "beeswarm"
     WATERFALL = "waterfall"
     DRAWING = "drawing"
+    TABLE = "table"
 
 
 __all__ = [
+    "Cell",
     "HeatmapNullRowAnnotation",
     "WaterfallLabels",
     "PlotKind",
@@ -113,6 +117,7 @@ __all__ = [
     "Scatter",
     "StackedBar",
     "StackedHorizontalBar",
+    "Table",
     "Trajectory",
     "Violin",
     "Waterfall",

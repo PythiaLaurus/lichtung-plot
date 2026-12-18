@@ -93,6 +93,9 @@ pub(super) struct OwnedIdentity {
     column: Option<String>,
     category: Option<String>,
     index: Option<usize>,
+    row_slot: Option<usize>,
+    row_id: Option<usize>,
+    column_key: Option<core::data::RawKey>,
 }
 
 pub(super) struct OwnedFactors {
@@ -160,6 +163,7 @@ fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
         core::plots::PlotKind::Beeswarm => "beeswarm",
         core::plots::PlotKind::Waterfall => "waterfall",
         core::plots::PlotKind::Drawing => "drawing",
+        core::plots::PlotKind::Table => "table",
         _ => return Err(unsupported_view("plot kind")),
     })
 }
@@ -232,6 +236,9 @@ fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<Owned
         column: None,
         category: None,
         index: None,
+        row_slot: None,
+        row_id: None,
+        column_key: None,
     };
     match value {
         core::formatting::NumericIdentity::Tick {
@@ -250,6 +257,16 @@ fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<Owned
             owned.kind = "heatmap_cell";
             owned.row = Some((*row).to_owned());
             owned.column = Some((*column).to_owned());
+        }
+        core::formatting::NumericIdentity::TableCell {
+            row_slot,
+            row_id,
+            column_key,
+        } => {
+            owned.kind = "table_cell";
+            owned.row_slot = Some(*row_slot);
+            owned.row_id = *row_id;
+            owned.column_key = Some((*column_key).clone());
         }
         core::formatting::NumericIdentity::EstimateRow { category } => {
             owned.kind = "estimate_row";
@@ -315,6 +332,7 @@ pub(super) fn read_set(
             core::formatting::NumericRole::YAxis => "y_axis",
             core::formatting::NumericRole::ContinuousColor => "continuous_color",
             core::formatting::NumericRole::HeatmapValues => "heatmap_values",
+            core::formatting::NumericRole::TableValues => "table_values",
             core::formatting::NumericRole::CoefficientLabels => "coefficient_labels",
             core::formatting::NumericRole::WaterfallTotals => "waterfall_totals",
             core::formatting::NumericRole::PointAlphaLabels => "point_alpha_labels",
@@ -877,6 +895,25 @@ impl PyNumericIdentity {
     #[getter]
     fn index(&self, py: Python<'_>) -> PyResult<Option<usize>> {
         Ok(self.snapshot(py)?.index)
+    }
+
+    #[getter]
+    fn row_slot(&self, py: Python<'_>) -> PyResult<Option<usize>> {
+        Ok(self.snapshot(py)?.row_slot)
+    }
+
+    #[getter]
+    fn row_id(&self, py: Python<'_>) -> PyResult<Option<usize>> {
+        Ok(self.snapshot(py)?.row_id)
+    }
+
+    #[getter]
+    fn column_key(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.snapshot(py)?
+            .column_key
+            .as_ref()
+            .map(|key| crate::values::data::key_object(py, key))
+            .transpose()
     }
 }
 

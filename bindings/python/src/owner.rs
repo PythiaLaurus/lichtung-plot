@@ -29,9 +29,15 @@ macro_rules! ordinary_families {
     };
 }
 
+macro_rules! non_table_families {
+    ($consumer:ident, $($args:tt)*) => {
+        all_families!(@with [MappedMarginal, MappedMatrix] $consumer, $($args)*)
+    };
+}
+
 macro_rules! all_families {
     ($consumer:ident, $($args:tt)*) => {
-        all_families! { @with [MappedMarginal, MappedMatrix] $consumer, $($args)* }
+        all_families! { @with [MappedMarginal, MappedMatrix, Table] $consumer, $($args)* }
     };
     (@with [$($additional:ident),*] $consumer:ident, $($args:tt)*) => {
         $consumer! {
@@ -86,8 +92,16 @@ impl NativePlot {
         all_families!(call_configs, self, config => config.native.get_numeric_format(target))
     }
 
-    fn legend_content(&self) -> &lichtung_plot::guides::LegendContent {
-        all_families!(call_configs, self, config => config.native.get_legend_content())
+    fn legend_content(&self) -> Option<&lichtung_plot::guides::LegendContent> {
+        macro_rules! content {
+            ([$($kind:ident),+]) => {
+                match self {
+                    $(NativePlot::$kind(config) => Some(config.native.get_legend_content()),)+
+                    NativePlot::Table(_) => None,
+                }
+            };
+        }
+        non_table_families!(content,)
     }
 }
 

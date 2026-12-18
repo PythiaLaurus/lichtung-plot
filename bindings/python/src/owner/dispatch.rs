@@ -124,6 +124,13 @@ macro_rules! read_text {
     };
 }
 
+// Compile-time exact-family routing for capabilities Table does not implement.
+macro_rules! map_non_table {
+    ([$($kind:ident),+] $native:expr, $plot:ident => $body:expr) => {
+        map_kinds!($native, [$($kind),+], $plot => $body)
+    };
+}
+
 // These are the sealed sets in core kind.rs, not inferred visual similarities.
 macro_rules! map_capability {
     (All, $native:expr, $plot:ident => $body:expr) => {
@@ -202,9 +209,13 @@ macro_rules! map_capability {
             Marginal, MappedMarginal, Matrix, MappedMatrix, Waterfall, Drawing], $plot => $body)
     };
     (Legend, $native:expr, $plot:ident => $body:expr) => {
-        // Every exact family currently implements kind::Legend; unlike map_kinds
-        // this full-inventory match has no unreachable fallback arm.
-        Ok::<NativePlot, pyo3::PyErr>(all_families!(map_all, $native, $plot => $body))
+        non_table_families!(map_non_table, $native, $plot => $body)
+    };
+    (XAxisText, $native:expr, $plot:ident => $body:expr) => {
+        non_table_families!(map_non_table, $native, $plot => $body)
+    };
+    (YAxisText, $native:expr, $plot:ident => $body:expr) => {
+        non_table_families!(map_non_table, $native, $plot => $body)
     };
     // Exact-only native methods, not invented capability traits.
     ($kind:ident, $native:expr, $plot:ident => $body:expr) => {

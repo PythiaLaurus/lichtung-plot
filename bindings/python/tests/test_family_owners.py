@@ -30,7 +30,7 @@ def test_public_modules_name_the_actual_registered_types():
         getattr(lp.plots, name) for name in lp.plots.__all__
         if issubclass(getattr(lp.plots, name), lp.Plot)
     ]
-    assert len(owners) == 25
+    assert len(owners) == 26
     for owner in owners:
         assert owner.__module__ == "lichtung_plot.plots"
         assert not hasattr(lp, owner.__name__)

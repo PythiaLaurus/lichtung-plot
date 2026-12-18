@@ -284,6 +284,9 @@ if TYPE_CHECKING:
     _ResultMark: TypeAlias = float | Literal["ns", "*", "**", "***", "****"]
     _M = TypeVar("_M", bound=tuple[str, _ResultMark])
     _ResultMapping: TypeAlias = Mapping[str, _ResultMark] | list[_M] | tuple[_M, ...]
+    _ScalarValue: TypeAlias = bool | int | float | str | None
+    _CellValue: TypeAlias = _ScalarValue | _native.Cell
+    _TableRows: TypeAlias = Sequence[Sequence[_CellValue]]
 
 AxisValueInput: TypeAlias = float | _date | _datetime | _native.Timestamp | _timedelta | _native.Duration
 PathInput: TypeAlias = str | bytes | PathLike[str] | PathLike[bytes]
@@ -732,13 +735,20 @@ class Plot(_Handle):
     @overload
     def numeric_format(
         self: _P, format: NumericFormat | None, *,
+        target: Literal["table_value"],
+        owner: RawKey, variable: None = None,
+    ) -> _P: ...
+
+    @overload
+    def numeric_format(
+        self: _P, format: NumericFormat | None, *,
         target: Literal["color_label"],
         owner: ScaleRef, variable: None = None,
     ) -> _P: ...
 
     def numeric_format(
         self: _P, format: NumericFormat | None, *, target: NumericTarget,
-        variable: RawKey | None = None, owner: AxisRef | ScaleRef | str | None = None,
+        variable: RawKey | None = None, owner: AxisRef | ScaleRef | str | RawKey | None = None,
     ) -> _P:
         """Replace one actual numeric presentation policy; None restores its default."""
         self._owner.numeric_format(format, target=target, variable=variable, owner=owner)
@@ -766,13 +776,19 @@ class Plot(_Handle):
 
     @overload
     def get_numeric_format(
+        self, *, target: Literal["table_value"],
+        owner: RawKey, variable: None = None,
+    ) -> NumericFormat | None: ...
+
+    @overload
+    def get_numeric_format(
         self, *, target: Literal["color_label"],
         owner: ScaleRef, variable: None = None,
     ) -> NumericFormat | None: ...
 
     def get_numeric_format(
         self, *, target: NumericTarget,
-        variable: RawKey | None = None, owner: AxisRef | ScaleRef | str | None = None,
+        variable: RawKey | None = None, owner: AxisRef | ScaleRef | str | RawKey | None = None,
     ) -> NumericFormat | None:
         """Read the actual authored override without preparing the plot."""
         return self._owner.get_numeric_format(target=target, variable=variable, owner=owner)
@@ -3407,6 +3423,80 @@ class Drawing(
         """Return the declared visible axes on this Drawing."""
         return tuple(self._owner.get_drawing_axes())
 
+class Table(Plot):
+    """Axis-free native table of independently editable exact cells."""
+    __module__ = "lichtung_plot.plots"
+    __slots__ = ()
+
+    @staticmethod
+    def empty(rows: SupportsIndex, columns: SupportsIndex) -> Table:
+        """Declare a body topology of the given positive row and column counts."""
+        return Table._from_owner(_native._PlotOwner.table_empty(rows, columns))
+
+    def table_shape(self) -> tuple[int, int]:
+        """Return body rows and columns, including holes and covered positions."""
+        return self._owner.table_shape()
+
+    def cell(self, row: SupportsIndex, column: SupportsIndex) -> _native.Cell:
+        """Read an independent snapshot of a body anchor."""
+        return self._owner.cell(row, column)
+
+    def set_cell(self, row: SupportsIndex, column: SupportsIndex, cell: _CellValue) -> Table:
+        """Insert or replace one body anchor without overwriting any other cell."""
+        self._owner.set_cell(row, column, cell)
+        return self
+
+    def set_cell_value(self, row: SupportsIndex, column: SupportsIndex, value: _ScalarValue) -> Table:
+        """Change only an existing body anchor's original scalar and value source."""
+        self._owner.set_cell_value(row, column, value)
+        return self
+
+    def column_headers(self, values: Sequence[_CellValue]) -> Table:
+        """Set one display cell per body column."""
+        self._owner.column_headers(values)
+        return self
+
+    def row_headers(self, values: Sequence[_CellValue]) -> Table:
+        """Set one display cell per body row."""
+        self._owner.row_headers(values)
+        return self
+
+    def set_column_header(self, column: SupportsIndex, cell: _CellValue) -> Table:
+        """Insert or replace a column header anchor, optionally spanning columns."""
+        self._owner.set_column_header(column, cell)
+        return self
+
+    def set_row_header(self, row: SupportsIndex, cell: _CellValue) -> Table:
+        """Insert or replace a row header anchor, optionally spanning rows."""
+        self._owner.set_row_header(row, cell)
+        return self
+
+    def column_header(self, column: SupportsIndex) -> _native.Cell:
+        return self._owner.column_header(column)
+
+    def row_header(self, row: SupportsIndex) -> _native.Cell:
+        return self._owner.row_header(row)
+
+    def column_track(self, column: SupportsIndex, size: TrackSize) -> Table:
+        """Declare a body column's Grid sizing policy, shared with its header."""
+        self._owner.column_track(column, size)
+        return self
+
+    def get_column_track(self, column: SupportsIndex) -> TrackSize | None:
+        return self._owner.get_column_track(column)
+
+    def row_track(self, row: SupportsIndex, size: TrackSize) -> Table:
+        """Declare a body row's Grid sizing policy, shared with its header."""
+        self._owner.row_track(row, size)
+        return self
+
+    def get_row_track(self, row: SupportsIndex) -> TrackSize | None:
+        return self._owner.get_row_track(row)
+
+    def table_value_format(self, column_key: RawKey, format: NumericFormat | None) -> Table:
+        """Set or clear the numeric presentation policy of one original column."""
+        return self.numeric_format(format, target="table_value", owner=column_key)
+
 
 def _scatter_points(
     points: Sequence[object] | None, unpack: Callable[[Any], tuple[float, float]] | None,
@@ -4077,6 +4167,11 @@ def waterfall(
     return Waterfall._from_owner(_native._PlotOwner.waterfall(
         data, category=category, delta=delta, base=base,
     ))
+
+
+def table(*, rows: _TableRows) -> Table:
+    """Construct a rectangular native table from explicit positional rows."""
+    return Table._from_owner(_native._PlotOwner.table(rows=rows))
 
 
 class Canvas(_Elements):

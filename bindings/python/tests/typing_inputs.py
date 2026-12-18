@@ -15,15 +15,60 @@ import pandas as pd
 import polars as pl
 from typing_extensions import assert_type
 
-from lichtung_plot import Canvas, Color, Element, NumericFormat, Text, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter
+from lichtung_plot import Canvas, Color, Element, NumericFormat, Text, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter, table
 from lichtung_plot.coordinates import CalendarUnit, SecondaryAxis, TickGeneration, TimeTicks, UnitTransform
 from lichtung_plot.elements import DrawnElement, ElementRef, SignificanceLayout
 from lichtung_plot.formatting import TimeFormat, TimeGranularity
-from lichtung_plot.plots import Bar, Beeswarm, Heatmap, LinePath, Matrix
+from lichtung_plot.layout import Insets, Length, TrackSize
+from lichtung_plot.plots import Bar, Beeswarm, Cell, Heatmap, LinePath, Matrix, Table
 from lichtung_plot.data import DateValues, Duration, Timestamp, TimeValues, Wide
 from lichtung_plot.recipe import BindingRequirement
 from lichtung_plot.scales import Alpha, AlphaValues, ColorChannel, ComponentColorScale
 
+
+
+def table_contract() -> None:
+    padding = Insets(left=Length.px(3), right=Length.px(7))
+    cell = Cell("value", display=Text("shown"), column_span=2, padding=padding)
+    assert_type(cell, Cell)
+    assert_type(cell.value, bool | int | float | str | None)
+    assert_type(cell.display, Text | None)
+    assert_type(cell.display_text, Text)
+    assert_type(cell.padding, Insets | None)
+    assert_type(cell.row_span, int)
+    assert_type(cell.column_span, int)
+    assert_type(cell.get_span(), tuple[int, int])
+    assert_type(cell.with_value(2**80), Cell)
+    assert_type(cell.with_display("other"), Cell)
+    assert_type(cell.span(1, 2), Cell)
+    assert_type(Cell.missing(), Cell)
+    t = table(rows=[["A", 3], [cell, None]])
+    assert_type(t, Table)
+    assert_type(Table.empty(2, 2), Table)
+    assert_type(t.table_shape(), tuple[int, int])
+    assert_type(t.cell(0, 0), Cell)
+    assert_type(t.set_cell(0, 0, cell), Table)
+    assert_type(t.set_cell_value(0, 1, 4), Table)
+    assert_type(t.column_headers(["a", "b"]), Table)
+    assert_type(t.row_headers(["a", "b"]), Table)
+    assert_type(t.set_column_header(0, cell), Table)
+    assert_type(t.set_row_header(0, cell), Table)
+    assert_type(t.column_header(0), Cell)
+    assert_type(t.row_header(0), Cell)
+    assert_type(t.column_track(0, TrackSize.fixed(80)), Table)
+    assert_type(t.get_column_track(0), TrackSize | None)
+    assert_type(t.row_track(0, TrackSize.weight(1)), Table)
+    assert_type(t.get_row_track(0), TrackSize | None)
+    fmt = NumericFormat()
+    assert_type(t.table_value_format(1, fmt), Table)
+    assert_type(t.numeric_format(fmt, target="table_value", owner=1), Table)
+    assert_type(t.get_numeric_format(target="table_value", owner=1), NumericFormat | None)
+    t.numeric_format(None, target="table_value", owner=1)
+    t.numeric_format(fmt, target="table_value")  # type: ignore[call-overload]
+    t.numeric_format(fmt, target="table_value", variable=1, owner=1)  # type: ignore[call-overload]
+    t.x_limits(0.0, 1.0)  # type: ignore[attr-defined]
+    t.x_tick_format(None)  # type: ignore[attr-defined]
+    t.facet_row("A")  # type: ignore[attr-defined]
 
 def exact_tick_boundaries(times: TimeValues, t: Timestamp, labels: list[tuple[float, str]]) -> None:
     plot = scatter(x=times, y=[1., 2.])

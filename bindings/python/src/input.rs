@@ -17,6 +17,7 @@ pub(crate) mod polars;
 pub(crate) mod recipe;
 mod selectors;
 mod significance;
+mod table;
 mod wide;
 
 pub(crate) use alpha::{
@@ -60,6 +61,7 @@ pub(crate) use significance::{
     significance_attached, significance_pairwise, AttachedArgs, PairwiseArgs, ResultMarksArgs,
     ResultScopeArgs, ResultSourceArgs, ResultTargetArgs,
 };
+pub(crate) use table::rows as table_rows;
 pub(crate) use wide::{boxplot, heatmap, line, line_band, matrix, violin};
 
 use lichtung_plot::{

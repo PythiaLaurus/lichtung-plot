@@ -19,6 +19,7 @@ mod position;
 pub(crate) mod results;
 mod scientific;
 pub(crate) mod significance;
+pub(crate) mod table;
 mod text;
 pub(crate) mod text_owners;
 mod theme;
@@ -137,5 +138,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     histogram::register(m)?;
     results::register(m)?;
     position::register(m)?;
-    track::register(m)
+    track::register(m)?;
+    table::register(m)
 }
