@@ -357,6 +357,51 @@ const PATH_SEGMENTS: &[grammar::Field] = &[
     grammar::optional::<usize>("inset"),
 ];
 
+impl Encode for super::LayoutRect {
+    fn encode(&self) -> Value {
+        record_value(
+            if self.is_fraction() { "fraction" } else { "px" },
+            array(&[self.left(), self.top(), self.width(), self.height()]),
+        )
+    }
+}
+
+impl Codec for super::LayoutRect {
+    fn schema(_: &mut Schema) -> serde_json::Value {
+        let shape = |unit, fraction| {
+            let mut offset = serde_json::json!({"type":"number","minimum":0});
+            let mut extent = serde_json::json!({"type":"number","exclusiveMinimum":0});
+            if fraction {
+                offset["exclusiveMaximum"] = 1.into();
+                extent["maximum"] = 1.into();
+            }
+            grammar::object(
+                [(
+                    unit,
+                    serde_json::json!({"type":"array","minItems":4,"maxItems":4,
+                    "prefixItems":[offset,offset,extent,extent]}),
+                )],
+                &[unit],
+            )
+        };
+        grammar::one_of([shape("fraction", true), shape("px", false)])
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let fields = table(item, &["fraction", "px"])?;
+        let (unit, build) = match (fields.get("fraction"), fields.get("px")) {
+            (Some(_), None) => ("fraction", Self::fraction as fn(_, _, _, _) -> _),
+            (None, Some(_)) => ("px", Self::pixels as fn(_, _, _, _) -> _),
+            _ => return Err(invalid("rect requires exactly one of fraction or px")),
+        };
+        let values = field::<Vec<f64>>(fields, unit, None)?;
+        let &[left, top, width, height] = values.as_slice() else {
+            return Err(invalid("rect requires [left, top, width, height]"));
+        };
+        build(left, top, width, height)
+    }
+}
+
 impl Encode for PanelPath {
     fn encode(&self) -> Value {
         if let [PanelStep::Named(name)] = self.steps() {

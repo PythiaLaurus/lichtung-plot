@@ -238,11 +238,6 @@ pub(crate) fn check_plot_with_axes(
 ) -> Result<()> {
     crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
     source.validate_configuration(source.kind())?;
-    if !source.insets_spec().is_empty() {
-        return Err(Error::Data(
-            "Plot inset children are unsupported in recipes".into(),
-        ));
-    }
     let appearance = source.resolve_theme()?;
     if source.kind() == PlotKind::Table {
         source.configured_source_rows()?;
@@ -252,14 +247,30 @@ pub(crate) fn check_plot_with_axes(
         return Ok(());
     }
     let operation = crate::font::canonical::OperationContext::new();
-    let (registry, _) = crate::plots::shared_x::prepare_plot(source, &operation, &appearance)?;
+    let (mut registry, _) = crate::plots::shared_x::prepare_plot(source, &operation, &appearance)?;
     crate::layout::interior::guide::validate_categorical_scale(
         source,
         &registry.panels,
         &appearance,
         None,
     )?;
-    if !source.grid_lines_spec().is_empty() || !axes.is_empty() {
+    if source.has_scientific_children() {
+        let mut insets = crate::orchestrator::insets::PreparedInsets::default();
+        for slot in 0..registry.panels.len() {
+            crate::orchestrator::insets::prepare_children(
+                slot,
+                &mut registry,
+                &operation,
+                &mut insets,
+            )?;
+        }
+    }
+    if !axes.is_empty()
+        || registry
+            .panels
+            .iter()
+            .any(|panel| !panel.source.grid_lines_spec().is_empty())
+    {
         let mut plots = registry.finish()?;
         crate::layout::panel::validate_local_grid_lines(&mut plots)?;
         for axis in axes {

@@ -6773,13 +6773,21 @@ pub(crate) fn capture_element_overrides(
         writer,
         style_only,
         &desc.payload.element_overrides,
-        false,
+        None,
     )
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum MountScope {
+    Draw,
+    Inset,
+    InsetStyle,
 }
 
 pub(super) fn capture_mount_edits(
     child: &PlotDescription,
     edits: &crate::builder::mount::MountEdits,
+    scope: MountScope,
 ) -> Result<Option<Value>> {
     if let Some((_, reason)) = edits.unsupported.first() {
         return Err(invalid(format!(
@@ -6790,7 +6798,13 @@ pub(super) fn capture_mount_edits(
         .properties
         .iter()
         .map(|(key, (_, record))| (key, record));
-    capture_records(child, None, false, records, true)
+    capture_records(
+        child,
+        None,
+        matches!(scope, MountScope::InsetStyle),
+        records,
+        Some(scope),
+    )
 }
 
 fn capture_records<'a>(
@@ -6798,15 +6812,18 @@ fn capture_records<'a>(
     mut writer: Writer<'_>,
     style_only: bool,
     records: impl IntoIterator<Item = (&'a OverrideKey, &'a LocalEditRecord)>,
-    mounted: bool,
+    mounted: Option<MountScope>,
 ) -> Result<Option<Value>> {
     let mut rows = OverrideRows::default();
     for (key, rec) in records {
         if style_only && (key.selection.is_some() || key.occurrence.is_some()) {
             continue;
         }
-        let Some(selector) = PortableSelector::from_key(desc, key, style_only) else {
-            if mounted {
+        // Name and guard the actual leaf even in Full: a binding-free Style
+        // projection cannot rediscover which regional producer supplied it.
+        let by_role = style_only || matches!(mounted, Some(MountScope::Inset));
+        let Some(selector) = PortableSelector::from_key(desc, key, by_role) else {
+            if mounted.is_some() {
                 return Err(invalid(
                     "element_overrides: no portable layer or role for mounted edit",
                 ));
@@ -8348,6 +8365,18 @@ fn override_rows_schema(ctx: &mut Schema, style_only: bool) -> serde_json::Value
     grammar::array(row)
 }
 
+/// Inset selectors already carry their child-local names and roles.
+pub(super) fn project_mounted_properties(source: &dyn TableLike) -> Result<Option<Value>> {
+    let Some(item) = source.get("element_overrides") else {
+        return Ok(None);
+    };
+    let mut rows = OverrideRows::default();
+    for entry in decode_element_overrides(item, false)? {
+        rows.push(&entry.selector, &entry.record, true, None)?;
+    }
+    Ok(rows.finish())
+}
+
 /// Project a full-recipe `element_overrides` array into style-only declaration overrides.
 pub(crate) fn project_style_overrides_from_source(source: &dyn TableLike) -> Result<Option<Value>> {
     let Some(item) = source.get("element_overrides") else {
@@ -9333,32 +9362,91 @@ pub(crate) fn apply_mount_edits<T>(
     elements: impl Fn(&T, ElementQuery) -> Result<Vec<ElementRef>>,
     apply: impl Fn(T, ElementRef, ElementEdit) -> Result<T>,
 ) -> Result<T> {
-    use crate::builder::data_access::unique_element;
     resolve_paths(&mut entries, resolver)?;
     for entry in entries {
-        let sel = &entry.selector;
-        if sel.panel.is_some() || (sel.role.is_some() && !sel.element_path.is_empty()) {
-            return Err(invalid(
-                "a mounted edit requires a child-local layer, role or element path",
-            ));
-        }
-        let query = ElementQuery::root().panel(path.clone());
-        let root = unique_element(elements(
-            &plot,
-            match &sel.layer {
-                LayerAddress::Primary => query.slot(LayerSlot::Primary),
-                LayerAddress::AddedSlot(slot) => query.slot(LayerSlot::Added(*slot)),
-                LayerAddress::AddedName(name) => query.name(name),
-            },
-        )?)?;
-        let target = mounted_descendant(root, sel, |q| elements(&plot, q))?;
-        for field in entry.set_fields {
-            let edit = record_field_to_edit(&entry.record, field)
-                .ok_or_else(|| invalid(format!("missing mounted property {}", field.as_str())))?;
-            plot = apply(plot, target.clone(), edit)?;
+        let target = mounted_target(path, &entry.selector, |q| elements(&plot, q))?;
+        for edit in entry.mounted_edits() {
+            plot = apply(plot, target.clone(), edit?)?;
         }
     }
     Ok(plot)
+}
+
+fn mounted_target(
+    path: &PanelPath,
+    sel: &PortableSelector,
+    elements: impl Fn(ElementQuery) -> Result<Vec<ElementRef>>,
+) -> Result<ElementRef> {
+    if sel.panel.is_some() || (sel.role.is_some() && !sel.element_path.is_empty()) {
+        return Err(invalid(
+            "a mounted edit requires a child-local layer, role or element path",
+        ));
+    }
+    let query = ElementQuery::root().panel(path.clone());
+    let root = crate::builder::data_access::unique_element(elements(match &sel.layer {
+        LayerAddress::Primary => query.slot(LayerSlot::Primary),
+        LayerAddress::AddedSlot(slot) => query.slot(LayerSlot::Added(*slot)),
+        LayerAddress::AddedName(name) => query.name(name),
+    })?)?;
+    mounted_descendant(root, sel, elements)
+}
+
+// Preserve the authored role alongside the path. A Full inset edit may be
+// projected without any data, including for a producer selected at bind time.
+pub(super) fn apply_inset_edits(
+    host: &mut PlotDescription,
+    path: &PanelPath,
+    mut entries: Vec<PortableOverrideEntry>,
+    resolver: Option<&mut Resolver<'_>>,
+) -> Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    if let Some(resolver) = resolver {
+        resolve_paths(&mut entries, resolver)?;
+    }
+    let mut plot = crate::Plot::<crate::kind::Any>::from_recipe_description(host.clone());
+    for mut entry in entries {
+        let sel = &mut entry.selector;
+        let guard = if sel.element_path.is_empty() {
+            None
+        } else {
+            sel.role.take()
+        };
+        let target = mounted_target(path, sel, |q| plot.elements(q))?;
+        if guard.is_some_and(|r| r != target.role())
+            || (entry.style_only
+                && !sel.element_path.is_empty()
+                && guarded_style_role(target.role()) != guard)
+        {
+            return Err(invalid("incompatible authored inset element role"));
+        }
+        if let Some(style) = &entry.text_appearance {
+            let properties = plot.element_properties(&target)?;
+            let mut text = properties
+                .text()?
+                .ok_or_else(|| invalid("missing inset text override"))?;
+            style.apply_with_fallback(
+                &mut text,
+                "properties.text",
+                properties.text_layout()?.as_ref(),
+            )?;
+            entry.record.text = Some(text);
+        }
+        let edits = crate::data::source::collect_source(entry.mounted_edits())?;
+        plot = plot.edit_elements([target], edits)?;
+    }
+    *host = plot.into_description();
+    Ok(())
+}
+
+impl PortableOverrideEntry {
+    fn mounted_edits(&self) -> impl Iterator<Item = Result<ElementEdit>> + '_ {
+        self.set_fields.iter().map(|&field| {
+            record_field_to_edit(&self.record, field)
+                .ok_or_else(|| invalid(format!("missing mounted property {}", field.as_str())))
+        })
+    }
 }
 
 fn resolve_paths(entries: &mut [PortableOverrideEntry], resolver: &mut Resolver<'_>) -> Result<()> {

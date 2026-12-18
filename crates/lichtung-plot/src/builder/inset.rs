@@ -116,8 +116,12 @@ impl PlotDescription {
             .ok_or_else(|| Error::Data(format!("no inset slot {slot} at {path:?}").into()))
     }
 
-    fn next_inset_slot(&self) -> usize {
-        self.insets_spec().last().map_or(0, |i| i.slot + 1)
+    fn next_inset_slot(&self) -> Result<usize> {
+        self.insets_spec().last().map_or(Ok(0), |i| {
+            i.slot
+                .checked_add(1)
+                .ok_or_else(|| Error::Data("inset declaration slot overflow".into()))
+        })
     }
 
     pub(crate) fn inset_at(&self, slot: usize) -> Option<&PlotInset> {
@@ -129,9 +133,19 @@ impl PlotDescription {
 
     pub(crate) fn push_inset(
         &mut self,
+        child: Self,
+        rect: crate::layout::LayoutRect,
+        options: InsetOptions,
+    ) -> Result<()> {
+        self.push_inset_at(child, rect, options, None)
+    }
+
+    pub(super) fn push_inset_at(
+        &mut self,
         mut child: Self,
         rect: crate::layout::LayoutRect,
         options: InsetOptions,
+        declared_slot: Option<usize>,
     ) -> Result<()> {
         if self.kind() == crate::spec::PlotKind::Table
             || child.kind() == crate::spec::PlotKind::Table
@@ -140,7 +154,7 @@ impl PlotDescription {
                 "Table requires a layout panel, not a scientific inset".into(),
             ));
         }
-        let mut slot = self.next_inset_slot();
+        let mut slot = self.next_inset_slot()?;
         let mut regions = std::collections::BTreeMap::new();
         let target = if self.matrix_variables().is_some()
             || self.kind() == crate::spec::PlotKind::Marginal
@@ -155,7 +169,7 @@ impl PlotDescription {
                 crate::operation::check()?;
                 let position = self.region_position(&path)?;
                 if let Some(draw) = self.region_drawing(&path)? {
-                    slot = slot.max(draw.next_inset_slot());
+                    slot = slot.max(draw.next_inset_slot()?);
                 }
                 regions
                     .entry(position)
@@ -168,6 +182,12 @@ impl PlotDescription {
                 .map(|t| PanelTarget::new(self, t, "inset"))
                 .transpose()?
         };
+        if let Some(requested) = declared_slot {
+            if requested < slot {
+                return Err(Error::Data(format!("inset slot {requested} conflicts with an earlier declaration or regional drawing; next slot is {slot}").into()));
+            }
+            slot = requested;
+        }
         let identity = InstanceId::new();
         let root = child.identity.clone();
         let declaring = PanelPath::root();
@@ -187,6 +207,7 @@ impl PlotDescription {
             edits: std::collections::HashMap::new(),
             rect,
             child,
+            changes: super::mount::InsetEdits::new(),
             identity,
             source_window: options.source_window,
             connectors: options.connectors,
@@ -269,6 +290,9 @@ impl PlotDescription {
                     inset.edits.remove(&path.steps()[0]);
                 }
             }
+            inset
+                .changes
+                .retain(|panel, _| inset.edits.contains_key(&panel.steps()[0]));
         }
         Ok(())
     }
@@ -289,7 +313,7 @@ impl PlotDescription {
     }
 
     fn install_inset(&mut self, path: &PanelPath, inset: &PlotInset) -> Result<()> {
-        if self.next_inset_slot() > inset.slot {
+        if self.next_inset_slot()? > inset.slot {
             return Err(Error::Data(
                 format!(
                     "inset slot {} at {path:?} already belongs to the replacement drawing",
@@ -307,6 +331,7 @@ impl PlotDescription {
             edits: std::collections::HashMap::new(),
             rect: inset.rect,
             child: inset.child.clone(),
+            changes: super::mount::InsetEdits::new(),
             identity: inset.identity.clone(),
             source_window: inset.source_window.clone(),
             connectors: inset.connectors,

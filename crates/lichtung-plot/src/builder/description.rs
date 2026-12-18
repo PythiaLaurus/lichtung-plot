@@ -1721,6 +1721,7 @@ pub(crate) struct PlotInset {
     pub(crate) target: Option<PanelTarget>,
     // Only edited occurrences own a different child declaration.
     pub(crate) edits: std::collections::HashMap<crate::layout::PanelStep, PlotDescription>,
+    pub(crate) changes: super::mount::InsetEdits,
     pub(crate) rect: crate::layout::LayoutRect,
     pub(crate) child: PlotDescription,
     pub(crate) identity: crate::data::InstanceId,

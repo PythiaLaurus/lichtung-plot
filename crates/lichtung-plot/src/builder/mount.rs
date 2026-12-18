@@ -109,6 +109,7 @@ pub(crate) struct MountedPanel<D> {
     pub(crate) theme_edited: bool,
     pub(crate) overlays: Vec<MountedOverlay>,
     pub(crate) edits: MountEdits,
+    pub(crate) inset_edits: InsetEdits,
 }
 
 #[derive(Clone)]
@@ -118,6 +119,10 @@ pub(crate) struct MountedOverlay {
     pub(crate) slots: Vec<usize>,
     pub(crate) adds_axes: bool,
 }
+
+/// Sparse edits below a keyed mount, indexed by the original path through
+/// that occurrence. A new acquisition starts with no inherited child edits.
+pub(crate) type InsetEdits = std::collections::HashMap<crate::layout::PanelPath, MountEdits>;
 
 /// Parent edits are separate from the producer, even when the property
 /// writes directly to a scientific input rather than a sparse override.
@@ -319,6 +324,7 @@ impl<D> MountedPanel<D> {
             }
         }
         Ok(Self {
+            inset_edits: InsetEdits::default(),
             edits,
             overlays,
             axis_edits,

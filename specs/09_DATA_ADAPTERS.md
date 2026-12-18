@@ -2410,8 +2410,51 @@ original key, independent of its display position. The links are editable
 Component roots, not scientific layers, and do not change the layer slots.
 A missing target fails at its connector and endpoint. Direct Style capture
 and projection from Full omit the connections and preserve the receiver's.
-The usual restrictions on Plot hosts, insets and ordinary floating
-placements still apply.
+The usual restrictions on Plot hosts and ordinary floating placements still apply.
+
+### Scientific Plot insets
+
+Full Plot recipes store ordered `[[plot.insets]]` entries. Each has a
+nested Full `plot` and a `rect` containing exactly one four-number
+`fraction` or `px` array (left, top, width, height). Both use the native
+`LayoutRect` rules relative to the parent's final scientific area.
+`source_window` uses the same typed x/y bound pairs as Canvas zoom;
+`connectors` defaults to false. Omitting the window preserves automatic
+inference when connectors are requested. No inferred coordinates are saved.
+
+```toml
+[[plot.insets]]
+rect = { fraction = [0.5, 0.1, 0.4, 0.4] }
+source_window = { x = [1, 3], y = [2, 4] }
+connectors = true
+[plot.insets.plot]
+kind = "scatter"
+input.xy = { x = {binding="detail_x"}, y = {binding="detail_y"} }
+```
+
+Use the same original-key `facet`, `target="all"` or explicit path
+list `target` as for panel annotations. Regional targets name Matrix
+cells or Marginal strips. Capture writes the actual zero-based `slot`;
+omission on input allocates the next native slot. Rebuild acquires the
+regional drawings first and rejects collisions with their own slots.
+A batch has one child declaration, including both theme slots and an
+independent input domain such as `plot.insets[0].plot.rows`. The copies
+installed on selected drawings do not add bindings or declarations.
+`plot.inset_edits` records only subsequent changes by complete local
+`panel` path beginning with a facet or region and an inset step. The
+mounted drawing rules for `element_overrides`, `removed_layers` and
+`layer_draw_order` apply. Inset selectors retain named layers and the
+role of a guide, bracket, panel tag or path label alongside its element
+path so Style can check the receiving leaf without loading the original
+data. Missing or unoccupied keys fail on rebinding.
+
+Style retains the declaration slots, destinations, nested Plot styles
+and visual occurrence overrides. The receiving rectangles, window and
+connector requests, data, construction defaults and layer order survive.
+Apply the shared child style first. Keep more specific edits on the
+receiver, then apply incoming overrides to their matching keys and roles.
+A child without an explicit theme inherits from its actual parent at
+each use, including a mounted drawing or a themed facet.
 
 ### Canvas Recipes
 

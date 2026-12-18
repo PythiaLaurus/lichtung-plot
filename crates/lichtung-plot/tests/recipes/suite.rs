@@ -8,6 +8,7 @@ mod definitions;
 mod faceted;
 mod formulas;
 mod independent_axes;
+mod insets;
 mod labels;
 mod marginal;
 mod matrix;

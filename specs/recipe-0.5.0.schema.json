@@ -13893,6 +13893,78 @@
         }
       ]
     },
+    "LayoutRect": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fraction": {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "exclusiveMaximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "exclusiveMaximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1,
+                  "type": "number"
+                },
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            }
+          },
+          "required": [
+            "fraction"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "px": {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            }
+          },
+          "required": [
+            "px"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "LayoutRole": {
       "enum": [
         "axis_panel",
@@ -39538,6 +39610,8 @@
                       "enum": [
                         "connectors",
                         "components",
+                        "insets",
+                        "inset_edits",
                         "axis_order",
                         "row_slots",
                         "marginal",
@@ -42902,6 +42976,165 @@
         },
         "input": {
           "type": "object"
+        },
+        "inset_edits": {
+          "items": {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "minProperties": 2
+              }
+            ],
+            "properties": {
+              "element_overrides": {
+                "$ref": "#/$defs/MountedElementOverrides"
+              },
+              "layer_draw_order": {
+                "$ref": "#/$defs/Vec_LayerSlot"
+              },
+              "panel": {
+                "$ref": "#/$defs/PanelPath",
+                "allOf": [
+                  {
+                    "minItems": 2,
+                    "prefixItems": [
+                      {
+                        "oneOf": [
+                          {
+                            "required": [
+                              "facet"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "marginal"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "required": [
+                          "inset"
+                        ]
+                      }
+                    ],
+                    "type": "array"
+                  }
+                ]
+              },
+              "removed_layers": {
+                "$ref": "#/$defs/Vec_LayerSlot"
+              }
+            },
+            "required": [
+              "panel"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "insets": {
+          "items": {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "facet"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "target"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "facet"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "target"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "properties": {
+              "connectors": {
+                "$ref": "#/$defs/bool"
+              },
+              "facet": {
+                "$ref": "#/$defs/FacetCell"
+              },
+              "plot": {
+                "$ref": "#/$defs/Plot",
+                "allOf": [
+                  {
+                    "properties": {
+                      "kind": {
+                        "not": {
+                          "const": "table"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "rect": {
+                "$ref": "#/$defs/LayoutRect"
+              },
+              "slot": {
+                "$ref": "#/$defs/usize"
+              },
+              "source_window": {
+                "$ref": "#/$defs/AxisWindow2D"
+              },
+              "target": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "all"
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "minItems": 1
+                      }
+                    ],
+                    "items": {
+                      "$ref": "#/$defs/PanelPath"
+                    },
+                    "type": "array"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "rect",
+              "plot"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "interaction_connectors": {
           "$ref": "#/$defs/bool"
@@ -48330,6 +48563,8 @@
                       "enum": [
                         "components",
                         "panel_themes",
+                        "insets",
+                        "inset_edits",
                         "x_label",
                         "y_label",
                         "color_label",
@@ -48820,6 +49055,145 @@
         },
         "heatmap_null_row_annotations": {
           "$ref": "#/$defs/NullRowStyles"
+        },
+        "inset_edits": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "element_overrides": {
+                "$ref": "#/$defs/ElementOverrideStyles"
+              },
+              "panel": {
+                "$ref": "#/$defs/PanelPath",
+                "allOf": [
+                  {
+                    "minItems": 2,
+                    "prefixItems": [
+                      {
+                        "oneOf": [
+                          {
+                            "required": [
+                              "facet"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "marginal"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "required": [
+                          "inset"
+                        ]
+                      }
+                    ],
+                    "type": "array"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "panel",
+              "element_overrides"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "insets": {
+          "items": {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "facet"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "target"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "facet"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "target"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "properties": {
+              "facet": {
+                "$ref": "#/$defs/FacetCell"
+              },
+              "plot": {
+                "$ref": "#/$defs/PlotStyleChild",
+                "allOf": [
+                  {
+                    "properties": {
+                      "kind": {
+                        "not": {
+                          "const": "table"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "slot": {
+                "$ref": "#/$defs/usize"
+              },
+              "target": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "all"
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "minItems": 1
+                      }
+                    ],
+                    "items": {
+                      "$ref": "#/$defs/PanelPath"
+                    },
+                    "type": "array"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "plot"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "interaction_connectors": {
           "$ref": "#/$defs/bool"
@@ -52490,6 +52864,8 @@
                       "enum": [
                         "components",
                         "panel_themes",
+                        "insets",
+                        "inset_edits",
                         "x_label",
                         "y_label",
                         "color_label",
@@ -52980,6 +53356,145 @@
         },
         "heatmap_null_row_annotations": {
           "$ref": "#/$defs/NullRowStyles"
+        },
+        "inset_edits": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "element_overrides": {
+                "$ref": "#/$defs/ElementOverrideStyles"
+              },
+              "panel": {
+                "$ref": "#/$defs/PanelPath",
+                "allOf": [
+                  {
+                    "minItems": 2,
+                    "prefixItems": [
+                      {
+                        "oneOf": [
+                          {
+                            "required": [
+                              "facet"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "marginal"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "required": [
+                          "inset"
+                        ]
+                      }
+                    ],
+                    "type": "array"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "panel",
+              "element_overrides"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "insets": {
+          "items": {
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "facet"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "target"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "facet"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "target"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "properties": {
+              "facet": {
+                "$ref": "#/$defs/FacetCell"
+              },
+              "plot": {
+                "$ref": "#/$defs/PlotStyleChild",
+                "allOf": [
+                  {
+                    "properties": {
+                      "kind": {
+                        "not": {
+                          "const": "table"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "slot": {
+                "$ref": "#/$defs/usize"
+              },
+              "target": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "all"
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "minItems": 1
+                      }
+                    ],
+                    "items": {
+                      "$ref": "#/$defs/PanelPath"
+                    },
+                    "type": "array"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "plot"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "interaction_connectors": {
           "$ref": "#/$defs/bool"

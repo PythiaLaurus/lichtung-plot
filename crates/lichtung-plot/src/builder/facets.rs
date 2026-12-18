@@ -50,6 +50,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.prune_facet_occurrence_overrides();
         for inset in &mut self.description.payload_mut().insets {
             inset.edits.clear();
+            inset.changes.clear();
         }
         for role in [
             crate::data::DataRole::FacetRow,

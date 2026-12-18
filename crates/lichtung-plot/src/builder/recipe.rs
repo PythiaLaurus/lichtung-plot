@@ -32,6 +32,7 @@ mod admission;
 mod components;
 mod extras;
 pub(crate) use extras::{capture_status, read_panel_status, status_schema, StatusSupply};
+mod insets;
 mod marginal;
 mod matrix;
 mod matrix_numbers;
@@ -325,6 +326,8 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     crate::recipe::table::TABLE,
     connector::LIST,
     grammar::custom("components", false, |ctx| components::schema(ctx, false)),
+    insets::LIST,
+    insets::EDITS,
     grammar::optional::<AxisOrder>("axis_order"),
     grammar::custom("row_slots", false, |_| {
         serde_json::json!({
@@ -466,6 +469,7 @@ pub(crate) struct Blueprint {
     connectors: Vec<connector::Connector>,
     components: Vec<components::Rail>,
     strips: Vec<marginal::Strip>,
+    insets: insets::Plan,
     matrix: Option<Box<matrix::Plan>>,
 }
 
@@ -718,6 +722,7 @@ impl Blueprint {
         let strips = marginal::read(fields.get("marginal"), path, &domain, fallback, inputs)?;
         let matrix =
             matrix::read(fields.get("matrix"), path, &domain, fallback, inputs)?.map(Box::new);
+        let insets = insets::Plan::read(fields, path, fallback, inputs)?;
         let connectors = connector::read_list(fields.get("connectors"), path, inputs)?;
         let components = components::read(
             fields.get("components"),
@@ -857,6 +862,7 @@ impl Blueprint {
             connectors,
             components,
             strips,
+            insets,
             matrix,
         })
     }
@@ -909,6 +915,7 @@ impl Blueprint {
         if let Some(matrix) = self.matrix {
             matrix.install(&mut description, resolver)?;
         }
+        self.insets.install(&mut description, resolver)?;
         // Both kinds need the rebound facets. Install in public declaration
         // order while retaining each list's own indices for diagnostics.
         let mut rails = self.components.into_iter().peekable();
@@ -1615,12 +1622,6 @@ impl PlotDescription {
             self.validate_transposition()
                 .map_err(|e| e.with_prefix(&format!("{path}.axis_order")))?;
         }
-        if !self.insets_spec().is_empty() {
-            return Err(crate::Error::Data(
-                format!("{path}: Plot inset children cannot be exported in a portable recipe")
-                    .into(),
-            ));
-        }
         crate::recipe::boxes::capture(context, |context, writer| {
             let result = self.capture_fields(writer, context, path, key_from_overlay);
             context.finish_gather();
@@ -1977,6 +1978,7 @@ impl PlotDescription {
         marginal::capture(self, context, path, &mut fields)?;
         matrix::capture(self, context, path, &mut fields)?;
         components::capture(self, &mut fields, path, Some(context))?;
+        insets::capture(self, &mut fields, Some(context), path)?;
         let axes = encode_axes(&payload.axes, writer)?;
         if axes
             .as_inline_table()

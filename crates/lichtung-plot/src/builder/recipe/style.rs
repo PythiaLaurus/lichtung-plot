@@ -45,6 +45,8 @@ const FIELDS: &[&str] = &[
     "table",
     "theme",
     "panel_themes",
+    "insets",
+    "inset_edits",
     "title",
     "subtitle",
     "caption",
@@ -112,6 +114,7 @@ pub(crate) struct PlotStyle {
     kind: PlotKind,
     theme: Option<Arc<Theme>>,
     panel_themes: super::panel_themes::Entries,
+    insets: StyleEdit,
     basic: StyleEdit,
     components: StyleEdit,
     numbers: StyleEdit,
@@ -605,6 +608,8 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                 let shape = match field {
                     "scope" => grammar::literal("style"),
                     "components" => components::schema(ctx, true),
+                    "insets" => super::insets::style_schema(ctx),
+                    "inset_edits" => super::insets::style_edits_schema(ctx),
                     "cells"=>crate::recipe::table::style_cells_schema(ctx),
                     "table"=>crate::recipe::table::table_schema(ctx,true),
                     "point_shape_override" => ctx.reference::<crate::style::PointShape>(),
@@ -719,6 +724,7 @@ impl PlotStyle {
             kind,
             theme,
             panel_themes: super::panel_themes::read(fields, path)?,
+            insets: super::insets::read_style(fields, path)?,
             basic,
             components: components::read_style(fields.get("components"), path)?,
             numbers,
@@ -753,17 +759,13 @@ impl PlotStyle {
             }
         }
         super::overrides::apply_element_overrides(description, self.overrides)?;
+        (self.insets)(description)?;
         description.validate_configuration(description.kind())
     }
 }
 
 impl PlotDescription {
     pub(crate) fn capture_style(&self, root: bool) -> Result<Value> {
-        if !self.insets_spec().is_empty() {
-            return Err(crate::Error::Data(
-                "Plot inset children cannot be exported in a portable style recipe".into(),
-            ));
-        }
         self.validate_recipe_components("style")?;
         let mut fields = InlineTable::new();
         fields.insert("scope", "style".into());
@@ -797,6 +799,7 @@ impl PlotDescription {
             return Ok(fields.into());
         }
         components::capture(self, &mut fields, "plot", None)?;
+        super::insets::capture(self, &mut fields, None, "plot")?;
         capture_basic(self, &mut fields)?;
         numbers::capture(self, &mut fields)?;
         guide_text::capture(self, &mut fields)?;
@@ -923,6 +926,7 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
         return Ok(style.into());
     }
     components::project(source, &mut style)?;
+    super::insets::project(source, &mut style)?;
     project_fixed_channels(source, kind, &mut style)?;
     if let Some(input) = source.get("input") {
         if let Some(endpoints) = input.get("endpoints").and_then(Item::as_table_like) {

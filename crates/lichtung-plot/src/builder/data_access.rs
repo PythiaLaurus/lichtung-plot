@@ -65,6 +65,23 @@ pub(crate) struct ResolvedInsetPath<'a> {
     pub(crate) inset_slots: PanelPath,
 }
 
+impl<D> super::mount::MountedPanel<D> {
+    fn record_at(
+        &mut self,
+        remaining: &[PanelStep],
+        keyed: Option<&[PanelStep]>,
+        edit: MountEdit<'_>,
+    ) -> Result<()> {
+        if remaining.is_empty() {
+            self.record(edit);
+        } else if let Some(path) = keyed {
+            self.child
+                .record_inset_change(remaining, &mut self.inset_edits, path, edit)?;
+        }
+        Ok(())
+    }
+}
+
 impl PlotDescription {
     pub(crate) fn renew_role(&mut self, role: DataRole) {
         self.payload_mut()
@@ -304,6 +321,29 @@ impl PlotDescription {
         })
     }
 
+    // Record once at the first keyed occurrence. A single-panel inset
+    // already owns its edited child directly; it needs no replay record.
+    fn record_inset_change(
+        &self,
+        remaining: &[PanelStep],
+        changes: &mut super::mount::InsetEdits,
+        path: &[PanelStep],
+        edit: MountEdit<'_>,
+    ) -> Result<()> {
+        if matches!(edit, MountEdit::FacetControl) {
+            return Ok(());
+        }
+        let leaf = self.resolve_inset_path(&OccurrenceIdentity::root_plot(self), remaining)?;
+        changes
+            .try_reserve(1)
+            .map_err(|e| Error::Render(format!("inset edits: {e}").into()))?;
+        changes
+            .entry(PanelPath::from_steps(path))
+            .or_default()
+            .record(leaf.plot, &[], edit);
+        Ok(())
+    }
+
     pub(crate) fn inset_child_mut<'a>(
         &'a mut self,
         inset_slots: &PanelPath,
@@ -311,6 +351,11 @@ impl PlotDescription {
     ) -> Result<&'a mut PlotDescription> {
         let mut current = self;
         let mut parent = None;
+        let mut keyed = inset_slots
+            .steps()
+            .iter()
+            .position(|s| !matches!(s, PanelStep::Inset(_)))
+            .map(|first| &inset_slots.steps()[first..]);
         let mut steps = inset_slots.steps().iter();
         while let Some(step) = steps.next() {
             crate::operation::check()?;
@@ -334,9 +379,7 @@ impl PlotDescription {
                         .as_mut()
                         .and_then(|r| r.cells.get_mut(&(y, x)))
                         .ok_or_else(|| Error::Data("no mounted Matrix child".into()))?;
-                    if steps.len() == 0 {
-                        panel.record(edit);
-                    }
+                    panel.record_at(steps.as_slice(), keyed.take(), edit)?;
                     &mut panel.child
                 }
                 PanelStep::Marginal(region) => {
@@ -344,9 +387,7 @@ impl PlotDescription {
                     let panel = current.payload_mut().strips[strip.slot()]
                         .as_mut()
                         .ok_or_else(|| Error::Data("no mounted Marginal child".into()))?;
-                    if steps.len() == 0 {
-                        panel.record(edit);
-                    }
+                    panel.record_at(steps.as_slice(), keyed.take(), edit)?;
                     &mut panel.child
                 }
                 PanelStep::Facet(_) => {
@@ -364,10 +405,19 @@ impl PlotDescription {
                             .edits
                             .try_reserve(1)
                             .map_err(|e| Error::Render(format!("inset edit: {e}").into()))?;
-                        inset
+                        let child = inset
                             .edits
                             .entry(key.clone())
-                            .or_insert_with(|| inset.child.clone())
+                            .or_insert_with(|| inset.child.clone());
+                        if let Some(path) = keyed.take() {
+                            child.record_inset_change(
+                                steps.as_slice(),
+                                &mut inset.changes,
+                                path,
+                                edit,
+                            )?;
+                        }
+                        child
                     } else {
                         &mut inset.child
                     }

@@ -14,6 +14,17 @@ use toml_edit::{Array, TableLike};
 
 mod overlay;
 
+pub(super) const ELEMENT_OVERRIDES: grammar::Field =
+    grammar::custom("element_overrides", false, |ctx| {
+        ctx.named("MountedElementOverrides", |ctx| {
+            let local = grammar::forbidden(&["panel"]);
+            grammar::with(
+                overrides::element_overrides_schema(ctx, false),
+                serde_json::json!({"items":{"properties":{"selector":local}}}),
+            )
+        })
+    });
+
 pub(crate) const FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<Theme>>("theme"),
     grammar::custom("local_axis_overrides", false, |ctx| {
@@ -29,15 +40,7 @@ pub(crate) const FIELDS: &[grammar::Field] = &[
         ctx.named("MountedOverlays", overlay::schema)
     }),
     grammar::optional::<Vec<LayerSlot>>("layer_draw_order"),
-    grammar::custom("element_overrides", false, |ctx| {
-        ctx.named("MountedElementOverrides", |ctx| {
-            let local = grammar::forbidden(&["panel"]);
-            grammar::with(
-                overrides::element_overrides_schema(ctx, false),
-                serde_json::json!({"items":{"properties":{"selector":local}}}),
-            )
-        })
-    }),
+    ELEMENT_OVERRIDES,
 ];
 
 #[derive(Default)]
@@ -204,6 +207,21 @@ pub(crate) fn capture_elements(
     path: &str,
     fields: &mut InlineTable,
 ) -> Result<()> {
+    capture_structure(child, edits, fields);
+    if let Some(value) = overrides::capture_mount_edits(child, edits, overrides::MountScope::Draw)
+        .map_err(|e| e.with_prefix(path))?
+    {
+        fields.insert("element_overrides", value);
+    }
+
+    Ok(())
+}
+
+pub(super) fn capture_structure(
+    child: &crate::builder::PlotDescription,
+    edits: &crate::builder::mount::MountEdits,
+    fields: &mut InlineTable,
+) {
     if !edits.removed.is_empty() {
         fields.insert("removed_layers", edits.removed.encode());
     }
@@ -213,11 +231,4 @@ pub(crate) fn capture_elements(
             crate::recipe::codec::array(child.layer_draw_order_spec()),
         );
     }
-    if let Some(value) =
-        overrides::capture_mount_edits(child, edits).map_err(|e| e.with_prefix(path))?
-    {
-        fields.insert("element_overrides", value);
-    }
-
-    Ok(())
 }
