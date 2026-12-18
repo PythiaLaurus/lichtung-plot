@@ -161,10 +161,25 @@ impl Panels {
                     panels = &child.panels;
                     steps = rest;
                 }
-                Some(source)
-                    if source.permits_plot() && matches!(rest, [] | [PanelStep::Facet(_)]) =>
-                {
+                Some(SupplyContent::Plot(_)) if matches!(rest, [] | [PanelStep::Facet(_)]) => {
                     return Ok(())
+                }
+                Some(source @ SupplyContent::Bound(_)) if source.permits_plot() => {
+                    // A native binding can supply the whole child grid. Only
+                    // its path grammar is known before that source arrives.
+                    let mounts = match rest {
+                        [mounts @ .., PanelStep::Facet(_)] => mounts,
+                        _ => rest,
+                    };
+                    for step in mounts {
+                        crate::operation::check()?;
+                        if !matches!(step, PanelStep::Cell(..) | PanelStep::Named(_)) {
+                            return Err(invalid(format!(
+                                "canvas.range_groups: expected a grid path at {path:?}"
+                            )));
+                        }
+                    }
+                    return Ok(());
                 }
                 None if canvas.placements.vacant(index) && rest.is_empty() => return Ok(()),
                 _ => break,

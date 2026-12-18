@@ -2236,7 +2236,8 @@ owning panel or placement. A grid panel's `canvas` is another native Canvas
 declaration. Keep its local `theme` and `default_theme` (including absence)
 and resolve inheritance through the actual mount. The shared input registry
 covers the whole tree; a nested owner contributes its own path to an
-independent binding name.
+independent binding name. For `native` supplying a whole grid, keep the
+original binding and resolve descendant range paths on its rebound grid.
 
 Full `canvas.connectors` is an ordered array of the dual-target declarations
 in `05` (Placement and final composition). These are editable components of

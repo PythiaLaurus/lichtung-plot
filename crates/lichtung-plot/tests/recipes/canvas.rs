@@ -103,6 +103,22 @@ panels=[{row=0,column=0,native={binding="model"}}]
     let recipe = Recipe::read(&path).unwrap();
     let plot = line();
     recipe.build_with([("model", &plot)]).unwrap();
+    let child = Canvas::mosaic([["site"]])
+        .unwrap()
+        .panel_named("site", &plot)
+        .unwrap();
+    let RecipeFigure::Canvas(parent) = recipe.build_with([("model", &child)]).unwrap() else {
+        panic!("Canvas")
+    };
+    let site = lichtung_plot::layout::PanelPath::from((0, 0)).panel_named("site");
+    let captured = parent
+        .range_group(AxisRef::X, [site])
+        .unwrap()
+        .get_recipe()
+        .unwrap();
+    captured.check_with([("model", &child)]).unwrap();
+    // The rebound object, not a copied subtree, must still supply the site.
+    assert!(captured.build_with([("model", &plot)]).is_err());
     let bad = plot.x_tick_format(
         lichtung_plot::NumericFormat::default().value_function(|_| Ok("custom".into())),
     );
