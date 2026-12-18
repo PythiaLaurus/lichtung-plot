@@ -7,6 +7,7 @@ mod configuration;
 mod definitions;
 mod faceted;
 mod formulas;
+mod guides;
 mod independent_axes;
 mod insets;
 mod labels;

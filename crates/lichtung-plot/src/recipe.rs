@@ -14,6 +14,7 @@ mod document;
 pub(crate) mod figure;
 mod frame;
 mod graph;
+pub(crate) mod guide;
 pub(crate) mod keys;
 pub(crate) mod panel;
 pub(crate) mod panel_codec;

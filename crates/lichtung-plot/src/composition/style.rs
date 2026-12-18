@@ -7,6 +7,7 @@ use crate::{
     canvas::style::{CanvasStyle, TextPanelStyle},
     coordinates::axis_recipe,
     recipe::codec::{field, invalid, table, Codec, Encode},
+    recipe::guide::{Guide, GuideStyle},
     Result,
 };
 
@@ -35,6 +36,7 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
             let shape=match name{
                 "plot"=>crate::builder::recipe::style::schema(ctx,false),
                 "canvas"=>crate::canvas::style::schema(ctx,false),
+                "guide"=>ctx.reference::<GuideStyle>(),
                 "text"=>crate::canvas::style::text_panel_schema(ctx),
                 "axis"=>axis_recipe::axis_style_schema(ctx),
                 "ticks"=>axis_recipe::ticks_style_schema(ctx),
@@ -54,7 +56,7 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
 }
 
 pub(crate) const CONTENT: &[&str] = &[
-    "plot", "canvas", "text", "asset", "frozen", "native", "axis", "ticks",
+    "plot", "canvas", "text", "asset", "frozen", "native", "axis", "ticks", "guide",
 ];
 
 pub(crate) struct FixedAppearance {
@@ -98,6 +100,7 @@ enum SourceAppearance {
     Plot(PlotStyle),
     Canvas(Box<CanvasStyle>),
     Text(TextPanelStyle),
+    Guide(GuideStyle),
     Fixed { frozen: bool },
     Native,
 }
@@ -119,6 +122,9 @@ impl SourceAppearance {
             "canvas" => CanvasStyle::read(item, &format!("{path}.canvas"), false)
                 .map(Box::new)
                 .map(Self::Canvas),
+            "guide" => GuideStyle::decode(item, None)
+                .map(Self::Guide)
+                .map_err(|e| e.with_prefix(&format!("{path}.guide"))),
             "text" => TextPanelStyle::read(item).map(Self::Text),
             "axis" | "ticks" => Ok(Self::Axis(Box::new(axis_recipe::Style::read(kind, item)?))),
             "asset" | "frozen" => {
@@ -137,11 +143,12 @@ impl SourceAppearance {
 
     fn capture(source: &Source, fields: &mut InlineTable) -> Result<()> {
         let (name, value) = match source {
-            Source::Guide(_) => {
-                return Err(crate::recipe::codec::invalid(
-                    "Legend/LegendGroup/LegendEntry/LegendSymbol placement styles are unsupported",
-                ))
-            }
+            Source::Guide(guide) => (
+                "guide",
+                Guide::source(guide)?
+                    .style()
+                    .map_err(|e| e.with_prefix("guide"))?,
+            ),
             Source::Plot(plot) => ("plot", plot.capture_style(false)?),
             Source::Canvas(canvas) => ("canvas", canvas.capture_style(false)?),
             Source::Faceted(_) => return Err(invalid("Faceted placement styles are unsupported")),
@@ -169,6 +176,16 @@ impl SourceAppearance {
             (Self::Plot(style), Source::Plot(plot)) => style.apply(plot)?,
             (Self::Canvas(style), Source::Canvas(canvas)) => style.apply(canvas)?,
             (Self::Axis(style), Source::Axis(axis)) => style.apply(axis)?,
+            (Self::Guide(style), Source::Guide(super::GuideSource::Legend(legend))) => {
+                style
+                    .apply_legend(legend)
+                    .map_err(|e| e.with_prefix("guide"))?;
+            }
+            (Self::Guide(style), Source::Guide(super::GuideSource::Symbol(symbol))) => {
+                style
+                    .apply_symbol(symbol)
+                    .map_err(|e| e.with_prefix("guide"))?;
+            }
             (Self::Text(style), Source::Text(text)) => style.apply(text)?,
             (Self::Fixed { frozen }, Source::Fixed(target)) if frozen == target.is_frozen() => {
                 return Ok(())
@@ -259,6 +276,11 @@ pub(crate) fn project_placement(item: &Item) -> Result<Value> {
         );
     } else if let Some((kind, appearance)) = axis_recipe::Style::project(source)? {
         style.insert(kind, appearance);
+    } else if let Some(guide) = source.get("guide") {
+        style.insert(
+            "guide",
+            GuideStyle::project(guide).map_err(|e| e.with_prefix("guide"))?,
+        );
     } else if let Some(kind) = ["asset", "frozen", "drawn"]
         .into_iter()
         .find(|name| source.contains_key(name))

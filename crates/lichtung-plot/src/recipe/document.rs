@@ -685,12 +685,40 @@ fn rebase_plot_assets(item: &mut Item, base: &Path) -> Result<()> {
     Ok(())
 }
 
+fn rebase_guide_assets(item: &mut Item, base: &Path) -> Result<()> {
+    for name in ["groups", "entries", "symbol"] {
+        if let Some(items) = item
+            .as_table_like_mut()
+            .and_then(|fields| fields.get_mut(name))
+        {
+            for index in 0..array_count(items)? {
+                crate::operation::check()?;
+                let entry = &mut items[index];
+                if name == "symbol" {
+                    if let Some(asset) = entry
+                        .as_table_like_mut()
+                        .and_then(|fields| fields.get_mut("asset"))
+                    {
+                        rebase_asset_string(asset, base)?;
+                    }
+                } else {
+                    rebase_guide_assets(entry, base)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn rebase_content_assets(item: &mut Item, base: &Path) -> Result<()> {
     let fields = item
         .as_table_like_mut()
         .ok_or_else(|| invalid("expected a content declaration"))?;
     if let Some(asset) = fields.get_mut("asset") {
         rebase_asset_string(asset, base)?;
+    }
+    if let Some(guide) = fields.get_mut("guide") {
+        rebase_guide_assets(guide, base)?;
     }
     if let Some(plot) = fields.get_mut("plot") {
         rebase_plot_assets(plot, base)?;

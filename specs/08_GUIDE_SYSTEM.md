@@ -348,8 +348,9 @@ transparent structural occupancy rather than flattening to a pre-rasterized
 bitmap. Visible image ink returns `GuideHit::Image { section, index, part }`
 without fabricating RGBA. An image part cannot be the coefficient target of
 `LegendGroup::alpha` or `.component`, which return an explicit error without
-changing other parts of a combined key. Image symbols remain unavailable in
-Canvas recipes like the other `LegendSymbol` declarations.
+changing other parts of a combined key. Full recipes preserve the image's
+local path or typed asset binding together with its fit, position and key size.
+Style applies those box settings to the receiver's image.
 
 `LegendSymbol::build(callback)` accepts `Fn() -> Result<Element> + Send + Sync + 'static`
 and adds one callback-built local key without executing the callback at declaration,
@@ -403,8 +404,8 @@ vector publication remain exact. Visible callback-built ink returns
 ordinal and no fabricated RGBA; transparent regions pass through to underlying
 keys. Callback parts are invalid alpha coefficient targets (explicit error),
 while selecting another component of a combined key preserves the callback part.
-Callback keys are unavailable in Canvas recipes like other LegendSymbol
-declarations; callback declarations are never serialized into TOML.
+Full and Style capture reject callback keys at their symbol part without
+executing them. Canvas Layout omits panel content.
 
 In a Rust `PickFrame`, a point, line, outlined fill or part of an overlay
 returns `GuideHit::Symbol { section, index, part, color, outline }` with the
@@ -498,8 +499,8 @@ measures the theme key box unioned with every part's full structural extent
 (including strokes, widths, overhangs and transparent parts), aligns from the
 upper left of the cell, and retains the exact `GuideHit::Symbol` / lone
 outline-free `GuideHit::Swatch` picking contract (`section: 0`, `index: 0`).
-Both remain independent of `Shared`, `PerPlot` and `Hidden`, and are rejected
-by `Full`, `Style` and `Layout` Canvas recipes.
+Both remain independent of `Shared`, `PerPlot` and `Hidden`. Their recipe
+declarations follow the same group and symbol rules as multi-group panels.
 
 Rust `CompositionSource`, `Placement::at/boxed/in_slot` and `compose` also
 accept owned or borrowed `Legend::groups`, `LegendGroup` (including colorbars),
@@ -524,7 +525,8 @@ instead of copying it, including Python `at`, `box` and reserved `slot`
 targets; PerPlot grid-provider replacement rebinds to the still-resolving
 provider, while dependent Free-provider replacement/removal rejects atomically,
 and Shared routes belong to the Canvas-level Shared legend rather than one
-provider. Recipes reject authored and routed guide placements. Python final
+provider. Composition recipes retain authored guides and routing requests;
+automatic routes resolve against the actual base at composition. Python final
 composition mirrors this copy through `Placement`, `compose`,
 `Output.compose` and `Composite.compose`, including chained effective copies
 without callback reruns; flat image bases still reject automatic routes.
@@ -712,8 +714,26 @@ or panels. `TextTarget::guide_*(s, ...)`, `GuideHit::Symbol` and
 `GuideHit::Swatch` report each section's real zero-based ordinal; colorbars
 still emit no swatch or observation hit. Authored legends remain independent of
 `Shared`, `PerPlot` and `Hidden`, neither contributing to nor splitting
-scientific guides, and are explicitly rejected by `Full`, `Style` and `Layout`
-Canvas recipes until a restorable recipe representation is defined.
+scientific guides.
+
+### Guide declarations in recipes
+
+Grid panels and ordinary composition sources use one `guide` field. A guide
+declares exactly one of `shared = true`, `from_panel = <PanelPath>`, ordered
+`groups`, or a bare `symbol`. Single groups and entries use their native
+one-group and one-entry forms. Each independent group declares `entries`,
+`swatches`, `colorbar` or `alpha`. References to automatic members require
+an automatic baseline and are invalid in independent groups. Full capture
+preserves original text trees, scale declarations, formats, examples and
+the ordered point, line, fill and image parts of each symbol. Omitted
+overrides remain inherited; `outline = false` disables an outline explicitly.
+
+Canvas Style matches routes by kind and authored content by group, entry
+and part role in order. It transfers local appearance, explicit visual
+scales and compatible formats while retaining receiver routing paths,
+labels, units, examples and image inputs. Incompatible roles fail the
+application. Layout retains the fillable grid footprint without guide
+content or its bindings.
 
 ### Native legend content
 

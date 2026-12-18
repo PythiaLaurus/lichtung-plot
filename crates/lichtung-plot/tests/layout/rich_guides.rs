@@ -425,17 +425,17 @@ fn authored_keys_keep_ordinal_paint_and_text_at_their_own_anchor() -> Result<()>
     assert_eq!(display.matches(">same</text>").count(), 3);
     assert!(display.contains("aria-label=\"ratio\""));
 
-    for scope in [
-        CanvasRecipeScope::Full,
-        CanvasRecipeScope::Style,
-        CanvasRecipeScope::Layout,
-    ] {
-        assert!(page
-            .get_recipe_with_scope(scope)
-            .unwrap_err()
-            .to_string()
-            .contains("LegendGroup"));
-    }
+    let rebuilt = page.get_recipe()?.build()?.render()?;
+    assert_eq!(svg(&rebuilt)?, display);
+    let style = page.get_recipe_with_scope(CanvasRecipeScope::Style)?;
+    assert_eq!(svg(&page.clone().apply_style(&style)?.render()?)?, display);
+    let lichtung_plot::recipe::RecipeFigure::Canvas(layout) = page
+        .get_recipe_with_scope(CanvasRecipeScope::Layout)?
+        .build()?
+    else {
+        panic!("expected grid")
+    };
+    assert!(layout.slots().iter().all(|slot| !slot.is_filled()));
     page.place_panel_named("key", keys.title(Text::math("x_1")), true)?;
     let titled = page.render()?;
     let title = titled.text_metrics_in(&owner, TextTarget::guide_title(0))?;

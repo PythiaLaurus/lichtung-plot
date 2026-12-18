@@ -32,6 +32,7 @@ use projection::Projection;
 
 pub(crate) const CONTENT_FIELDS: &[&str] = &[
     "plot", "text", "asset", "frozen", "native", "canvas", "faceted", "drawn", "axis", "ticks",
+    "guide",
 ];
 pub(crate) const FIXED_FIELDS: &[&str] = &["width", "height", "fit", "position", "image_rendering"];
 
@@ -107,6 +108,7 @@ pub(crate) fn content_properties(ctx: &mut Schema) -> Vec<(&'static str, serde_j
                 "plot" => crate::builder::recipe::schema(ctx),
                 "canvas" => crate::canvas::recipe::schema(ctx),
                 "faceted" => crate::canvas::faceted::recipe::schema(ctx),
+                "guide" => ctx.named("GuideSource", super::GuideSource::schema),
                 "text" => ctx.named("TextPanel", crate::canvas::PanelProse::schema),
                 "asset" => grammar::any_of([
                     ctx.reference::<String>(),
@@ -331,6 +333,7 @@ pub(crate) enum SupplyContent {
     Faceted(Box<crate::canvas::faceted::recipe::Blueprint>),
     Text(crate::canvas::PanelProse, crate::recipe::boxes::Formulas),
     Asset(PathBuf),
+    Guide(super::GuideSource, crate::recipe::boxes::Formulas),
     Bound(BindingRequirement),
     Drawn(DrawnSourceBlueprint),
 }
@@ -343,7 +346,11 @@ impl SupplyContent {
 
     pub(crate) fn permits_native_layout(&self) -> bool {
         match self {
-            Self::Plot(_) | Self::Canvas(_) | Self::Faceted(_) | Self::Text(..) => true,
+            Self::Plot(_)
+            | Self::Canvas(_)
+            | Self::Faceted(_)
+            | Self::Text(..)
+            | Self::Guide(..) => true,
             Self::Bound(binding) => binding.value_type() == BindingValueType::Native,
             Self::Asset(_) | Self::Drawn(_) | Self::Axis(_) => false,
         }
@@ -364,6 +371,10 @@ impl SupplyContent {
             Self::Text(text, formulas) => {
                 formulas.resolve(resolver)?;
                 Ok(CompositionSource(Source::Text(text), None))
+            }
+            Self::Guide(guide, graphics) => {
+                graphics.resolve(resolver)?;
+                Ok(CompositionSource(Source::Guide(guide), None))
             }
             Self::Asset(path) => Ok(resolver.asset_path(&path)?.into()),
             Self::Bound(binding) => binding.content(resolver),
@@ -521,6 +532,15 @@ pub(crate) fn read_content(
             .map(Box::new)
             .map(SupplyContent::Axis)
             .map_err(|error| error.with_prefix(&field)),
+        "guide" => {
+            let graphics = crate::recipe::boxes::ReadScope::begin();
+            let guide =
+                super::GuideSource::decode(item, None).map_err(|e| e.with_prefix(&field))?;
+            Ok(SupplyContent::Guide(
+                guide,
+                graphics.finish(item, &field, &mut requirements.bindings)?,
+            ))
+        }
         "asset" if item.is_str() => {
             let path = PathBuf::from(item.as_str().expect("local path"));
             Ok(SupplyContent::Asset(path))
@@ -595,10 +615,11 @@ pub(crate) fn capture_content(
                 crate::recipe::boxes::capture(context, |_, writer| text.try_encode(writer))?,
             );
         }
-        Source::Guide(_) => {
-            return Err(invalid(format!(
-                "{path}: Legend/LegendGroup/LegendEntry/LegendSymbol recipes are unsupported"
-            )))
+        Source::Guide(guide) => {
+            fields.insert(
+                "guide",
+                crate::recipe::guide::Guide::source(guide)?.capture(context, path)?,
+            );
         }
         Source::Fixed(source) => capture_fixed(source, fields, context)?,
         Source::Drawn(_) => {
@@ -672,10 +693,9 @@ impl CompositionSource {
                 validate_element_snapshot_portability(snapshot, "native")?;
                 return Ok(());
             }
-            Source::Guide(_) => {
-                return Err(invalid(
-                    "Legend/LegendGroup/LegendEntry/LegendSymbol recipes are unsupported",
-                ))
+            Source::Guide(guide) => {
+                crate::recipe::guide::Guide::source(guide)?.capture(&mut context, "native")?;
+                return Ok(());
             }
             Source::Axis(axis) => {
                 let mut fields = InlineTable::new();

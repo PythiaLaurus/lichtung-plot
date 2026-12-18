@@ -7,7 +7,7 @@ mod formula;
 mod guide;
 pub use formula::FormulaBox;
 pub(crate) use formula::{FormulaSizing, PreparedImage};
-pub(crate) use guide::LiveGuide;
+pub(crate) use guide::{LiveGuide, Source as GuideSource};
 mod ink;
 mod placement;
 mod plan;

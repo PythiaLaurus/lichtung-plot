@@ -11,6 +11,7 @@ use crate::{
     operation::{self, OperationOptions},
     recipe::{
         codec::{array_items, field, invalid, table, Codec, Encode, TryEncode},
+        guide::{Guide, GuideStyle},
         style::{is_style, prose, style_theme, ProseStyle},
         StyleSource,
     },
@@ -30,7 +31,9 @@ const TEXT_PANEL_STYLE: &[grammar::Field] = &[
     grammar::optional::<ProseStyle>("body"),
 ];
 
-const PANEL_ROLES: &[&str] = &["plot", "canvas", "text", "asset", "frozen", "axis", "ticks"];
+const PANEL_ROLES: &[&str] = &[
+    "plot", "canvas", "text", "asset", "frozen", "axis", "ticks", "guide",
+];
 
 const PANEL_STYLE_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Option<String>>("name"),
@@ -43,6 +46,7 @@ const PANEL_STYLE_FIELDS: &[grammar::Field] = &[
     grammar::custom("text", false, text_panel_schema),
     grammar::custom("axis", false, axis_recipe::axis_style_schema),
     grammar::custom("ticks", false, axis_recipe::ticks_style_schema),
+    grammar::optional::<GuideStyle>("guide"),
     grammar::custom("asset", false, crate::composition::style::fixed_schema),
     grammar::custom("frozen", false, crate::composition::style::fixed_schema),
 ];
@@ -138,6 +142,7 @@ enum PanelAppearance {
     Plot(Box<PlotStyle>),
     Canvas(Box<CanvasStyle>),
     Text(TextPanelStyle),
+    Guide(GuideStyle),
     Fixed(FixedAppearance),
 }
 
@@ -194,6 +199,10 @@ impl PanelStyle {
             "axis" | "ticks" => {
                 PanelAppearance::Axis(Box::new(axis_recipe::Style::read(kind, item)?))
             }
+            "guide" => PanelAppearance::Guide(
+                GuideStyle::decode(item, None)
+                    .map_err(|e| e.with_prefix(&format!("{path}.guide")))?,
+            ),
             "asset" | "frozen" => {
                 PanelAppearance::Fixed(FixedAppearance::read(item, kind == "frozen")?)
             }
@@ -227,6 +236,12 @@ impl PanelStyle {
                     .map_err(|e| e.with_prefix(&format!("{:?}.text", self.address)))?;
             }
             (PanelAppearance::Axis(style), Payload::Axis(axis)) => style.apply(axis)?,
+            (PanelAppearance::Guide(style), Payload::Legend(legend)) => style
+                .apply_legend(legend)
+                .map_err(|e| e.with_prefix(&format!("{:?}.guide", self.address)))?,
+            (PanelAppearance::Guide(style), Payload::Symbol(symbol)) => style
+                .apply_symbol(Arc::make_mut(symbol))
+                .map_err(|e| e.with_prefix(&format!("{:?}.guide", self.address)))?,
             (PanelAppearance::Fixed(style), Payload::Fixed(fixed)) => return style.apply(fixed),
             _ => {
                 return Err(invalid(format!(
@@ -617,17 +632,18 @@ impl Canvas {
                     TextPanelStyle::capture(text)
                         .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].text")))?,
                 ),
-                Payload::Legend(legend) => {
-                    return Err(super::recipe::unsupported_legend(
-                        &format!("panels[{ordinal}]"),
-                        legend,
-                    ))
-                }
-                Payload::Symbol(_) => {
-                    return Err(super::recipe::unsupported_symbol(&format!(
-                        "panels[{ordinal}]"
-                    )))
-                }
+                Payload::Legend(legend) => (
+                    "guide",
+                    Guide::Legend(legend)
+                        .style()
+                        .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].guide")))?,
+                ),
+                Payload::Symbol(symbol) => (
+                    "guide",
+                    Guide::Symbol(symbol)
+                        .style()
+                        .map_err(|e| e.with_prefix(&format!("panels[{ordinal}].guide")))?,
+                ),
                 Payload::Element(_) => {
                     return Err(super::recipe::unsupported_element(&format!(
                         "panels[{ordinal}]"
@@ -815,6 +831,12 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
                 );
             } else if let Some((kind, appearance)) = axis_recipe::Style::project(source)? {
                 style.insert(kind, appearance);
+            } else if let Some(guide) = source.get("guide") {
+                style.insert(
+                    "guide",
+                    GuideStyle::project(guide)
+                        .map_err(|e| e.with_prefix(&format!("panels[{index}].guide")))?,
+                );
             } else if let Some(kind) = ["asset", "frozen", "drawn"]
                 .into_iter()
                 .find(|name| source.contains_key(name))

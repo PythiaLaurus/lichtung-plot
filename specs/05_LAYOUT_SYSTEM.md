@@ -3188,9 +3188,9 @@ Multi-group panels sum per-section vertical minima and inter-section gaps.
 Measure the preferred height at assigned width. Flow the guide from the upper
 left of the finite allocation, retaining exterior insets (zero for a bare
 `LegendSymbol`) and no gap to a scientific body.
-A fit miss cannot discard entries or sections. Full, Style and Layout recipe
-capture reject a grid containing a `LegendGroup`, `Legend::groups`,
-`LegendEntry` or `LegendSymbol` until its declaration can be represented.
+A fit miss cannot discard entries or sections. See
+[Guide declarations in recipes](08_GUIDE_SYSTEM.md#guide-declarations-in-recipes)
+for grid and composition capture, role matching and fillable layouts.
 
 Python `canvas.panel` accepts `guides.Legend.shared()`,
 `guides.Legend.from_panel(path)` and `guides.Legend.groups(groups)` as
@@ -3217,8 +3217,8 @@ allocation by the same grid rules. The destination `Panel` owns the
 anchor, with no PlotArea. Select the footprint with `RectRef::panel` or
 the measured frame with the child's `rect_ref()` for export. There is no
 second frame at the root. An inactive route keeps the declared footprint
-and name, with no guide child or batch. Full, Style and Layout recipe
-capture reject this declaration even when inactive.
+and name, with no guide child or batch. Full recipes retain the route even
+when inactive. Style retains its role and Layout keeps the slot.
 
 An owned or borrowed Rust
 [`guides::Legend::from_panel(path)`](08_GUIDE_SYSTEM.md#placing-a-perplot-legend)
@@ -6239,7 +6239,8 @@ frozen drawing without changing the base output. Editable Rust `Canvas::panel_at
 [move the live guide](08_GUIDE_SYSTEM.md#placing-a-perplot-legend). Python
 `Canvas.panel(Placement(...))` (`at`, `box`, reserved `slot`) and `at=`/`box=`
 on `Canvas.panel` and `Plot.component` follow the same rule.
-Portable recipes explicitly reject authored and routed guide placements. Python final
+Portable recipes retain authored guides and the original route request for
+routed guide placements. Python final
 composition mirrors this frozen-Output copy through `Placement`, `compose`,
 `Output.compose` and `Composite.compose`, including chained copies that
 accumulate effective occurrences without rerunning callbacks; flat image bases

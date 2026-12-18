@@ -1,6 +1,6 @@
-//! Inline graphics are typed leaves, not formula source strings. Text is
-//! decoded during inventory, before a Resolver exists. Each native blueprint
-//! adopts its own leaf inputs only when it is actually built.
+//! Text and guide declarations are decoded during inventory, before a
+//! Resolver exists. Each native blueprint adopts its formula boxes and
+//! image keys only when it is built.
 use std::{cell::RefCell, collections::HashMap, path::PathBuf};
 
 use serde_json::json;
@@ -8,6 +8,7 @@ use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
     composition::{FormulaSizing, ImageAsset},
+    guides::symbol::{ImageInput, ImagePart, KeySpec},
     layout::Rect,
     FormulaBox, Result, TextRun,
 };
@@ -176,9 +177,18 @@ impl Input {
     }
 }
 
+enum Graphic {
+    Formula(TextRun, Input),
+    Image(ImagePart, ImageSource),
+}
+
+enum ImageSource {
+    Path(PathBuf),
+    Bound(BindingRequirement),
+}
+
 struct Leaf {
-    run: TextRun,
-    input: Input,
+    graphic: Graphic,
     path: String,
 }
 
@@ -189,16 +199,45 @@ impl Formulas {
     pub(crate) fn resolve(self, resolver: &mut Resolver<'_>) -> Result<()> {
         for leaf in self.0 {
             crate::operation::check()?;
-            let value = match leaf.input {
-                Input::File(path, geometry) => resolver
-                    .asset_path(&path)
-                    .and_then(|asset| geometry.build(asset))
-                    .map_err(|e| e.with_prefix(&leaf.path))?,
-                Input::Bound(req) => resolver
-                    .formula_box(&req.reference)
-                    .map_err(|e| req.context(e))?,
-            };
-            leaf.run.supply_formula(value)?;
+            match leaf.graphic {
+                Graphic::Formula(run, input) => {
+                    let value = match input {
+                        Input::File(path, geometry) => resolver
+                            .asset_path(&path)
+                            .and_then(|asset| geometry.build(asset))
+                            .map_err(|e| e.with_prefix(&leaf.path))?,
+                        Input::Bound(req) => resolver
+                            .formula_box(&req.reference)
+                            .map_err(|e| req.context(e))?,
+                    };
+                    run.supply_formula(value)?;
+                }
+                Graphic::Image(part, source) => {
+                    let input = match source {
+                        ImageSource::Path(path) => ImageInput {
+                            asset: resolver
+                                .asset_path(&path)
+                                .map_err(|e| e.with_prefix(&leaf.path))?,
+                            origin: None,
+                        },
+                        ImageSource::Bound(req) => {
+                            let value = req.content(resolver)?;
+                            let crate::composition::DeclaredContent::Fixed(
+                                crate::composition::FixedSource::Image(asset),
+                            ) = value.0
+                            else {
+                                return Err(invalid("expected a legend image asset")
+                                    .with_prefix(&leaf.path));
+                            };
+                            ImageInput {
+                                asset,
+                                origin: value.1,
+                            }
+                        }
+                    };
+                    part.supply(input).map_err(|e| e.with_prefix(&leaf.path))?;
+                }
+            }
         }
         Ok(())
     }
@@ -250,7 +289,7 @@ impl ReadScope {
         formulas.collect(item, path, requirements, &mut pending)?;
         if !pending.is_empty() {
             return Err(invalid(format!(
-                "{path}: formula outside its declaration owner"
+                "{path}: graphic outside its declaration owner"
             )));
         }
         Ok(formulas)
@@ -271,7 +310,9 @@ impl Formulas {
         crate::operation::check()?;
         if let Some(mut leaf) = pending.remove(&std::ptr::from_ref(item)) {
             path.clone_into(&mut leaf.path);
-            if let Input::Bound(req) = &mut leaf.input {
+            if let Graphic::Formula(_, Input::Bound(req))
+            | Graphic::Image(_, ImageSource::Bound(req)) = &mut leaf.graphic
+            {
                 path.clone_into(&mut req.role);
                 requirements.push(req.clone());
             }
@@ -303,15 +344,52 @@ pub(super) fn decode(item: &Item) -> Result<TextRun> {
         let Reading::Full(pending) = reader else {
             return Ok(TextRun::pending_formula());
         };
-        Ok(pending
+        let leaf = pending
             .entry(std::ptr::from_ref(item))
             .or_insert_with(|| Leaf {
-                run: TextRun::pending_formula(),
-                input,
+                graphic: Graphic::Formula(TextRun::pending_formula(), input),
                 path: String::new(),
-            })
-            .run
-            .clone())
+            });
+        let Graphic::Formula(run, _) = &leaf.graphic else {
+            return Err(invalid("conflicting graphic roles"));
+        };
+        Ok(run.clone())
+    })
+}
+
+pub(super) fn image(item: &Item, key: KeySpec) -> Result<ImagePart> {
+    let source = if let Some(path) = item.as_str() {
+        if path.is_empty() {
+            return Err(invalid("legend image requires a local path"));
+        }
+        ImageSource::Path(path.into())
+    } else {
+        super::codec::table(item, &["binding", "key", "index"])?;
+        ImageSource::Bound(BindingRequirement::content_role(
+            item,
+            "asset".into(),
+            BindingValueType::Asset,
+            None,
+        )?)
+    };
+    READING.with_borrow_mut(|scope| {
+        let Some(reader) = scope else {
+            return Err(invalid("image requires a guide owner"));
+        };
+        let part = ImagePart::pending(key);
+        let Reading::Full(pending) = reader else {
+            return Ok(part);
+        };
+        let leaf = pending
+            .entry(std::ptr::from_ref(item))
+            .or_insert_with(|| Leaf {
+                graphic: Graphic::Image(part, source),
+                path: String::new(),
+            });
+        let Graphic::Image(part, _) = &leaf.graphic else {
+            return Err(invalid("conflicting graphic roles"));
+        };
+        Ok(part.clone())
     })
 }
 

@@ -680,16 +680,16 @@ impl BindingObject<'_> {
     }
 }
 
-macro_rules! content_inputs{
-    ($($ty:ty),+)=>{$(
-        impl BindingInput for &$ty{
-            fn binding_object(&self)->Result<BindingObject<'_>>{
-                Ok(BindingObject::content((*self).into()))
+macro_rules! content_inputs {
+    ($($ty:ty),+) => {$(
+        impl BindingInput for &$ty {
+            fn binding_object(&self) -> Result<BindingObject<'_>> {
+                Ok(BindingObject::content((*self).try_into()?))
             }
         }
-        impl BindingInput for $ty{
-            fn binding_object(&self)->Result<BindingObject<'_>>{
-                Ok(BindingObject::content(self.into()))
+        impl BindingInput for $ty {
+            fn binding_object(&self) -> Result<BindingObject<'_>> {
+                Ok(BindingObject::content(self.try_into()?))
             }
         }
     )+};
@@ -703,22 +703,13 @@ content_inputs!(
     crate::elements::DrawnElement,
     crate::Element,
     crate::Layer,
-    crate::elements::ElementSnapshot
+    crate::elements::ElementSnapshot,
+    crate::Text,
+    crate::guides::Legend,
+    crate::guides::LegendGroup,
+    crate::guides::LegendEntry,
+    crate::guides::LegendSymbol
 );
-impl BindingInput for &crate::Text {
-    fn binding_object(&self) -> Result<BindingObject<'_>> {
-        Ok(BindingObject::content(
-            crate::composition::CompositionSource::try_from(*self)?,
-        ))
-    }
-}
-impl BindingInput for crate::Text {
-    fn binding_object(&self) -> Result<BindingObject<'_>> {
-        Ok(BindingObject::content(
-            crate::composition::CompositionSource::try_from(self)?,
-        ))
-    }
-}
 
 impl<K: crate::kind::Marker> BindingInput for &crate::Plot<K> {
     fn binding_object(&self) -> Result<BindingObject<'_>> {

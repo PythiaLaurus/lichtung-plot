@@ -103,7 +103,8 @@ impl KeySpec {
 
 impl ImagePart {
     fn content(&self, metrics: &LegendMetrics, center: Point2D) -> Result<PlacedContent> {
-        let natural = self.asset.complete_intrinsic_size();
+        let asset = &self.input()?.asset;
+        let natural = asset.complete_intrinsic_size();
         let (width, height) = self.key.frame_size(
             metrics,
             natural,
@@ -118,7 +119,7 @@ impl ImagePart {
             height,
         )?;
         PlacedContent::boxed(
-            FixedSource::Image(self.asset.clone()),
+            FixedSource::Image(asset.clone()),
             frame,
             self.key.fit,
             self.key.position,

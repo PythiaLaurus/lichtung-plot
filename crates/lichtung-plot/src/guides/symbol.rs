@@ -83,13 +83,62 @@ impl KeySpec {
 /// One image symbol part; shared by declaration and resolution.
 #[derive(Debug, Clone)]
 pub(crate) struct ImagePart {
-    pub(crate) asset: ImageAsset,
+    // Decoded before binding inventory is complete. Clones in the native
+    // declaration share exactly one adoption of the selected image.
+    input: Arc<std::sync::OnceLock<ImageInput>>,
     pub(crate) key: KeySpec,
+}
+
+#[derive(Debug)]
+pub(crate) struct ImageInput {
+    pub(crate) asset: ImageAsset,
+    pub(crate) origin: Option<crate::data::DataSourceInfo>,
+}
+
+impl ImagePart {
+    pub(crate) fn pending(key: KeySpec) -> Self {
+        Self {
+            input: Arc::default(),
+            key,
+        }
+    }
+
+    pub(crate) fn supply(&self, input: ImageInput) -> Result<()> {
+        Self::validate_size(self.key.key_size, &input.asset)?;
+        self.input
+            .set(input)
+            .map_err(|_| Error::Data("legend image already supplied".into()))
+    }
+
+    pub(crate) fn input(&self) -> Result<&ImageInput> {
+        self.input
+            .get()
+            .ok_or_else(|| Error::Data("unresolved legend image".into()))
+    }
+
+    fn validate_size(size: KeySize, asset: &ImageAsset) -> Result<()> {
+        if matches!(size, KeySize::Intrinsic) && asset.complete_intrinsic_size().is_none() {
+            return Err(Error::Data("intrinsic legend image key_size requires an image with intrinsic CSS width and height".into()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_key(&mut self, key: KeySpec) -> Result<()> {
+        Self::validate_size(key.key_size, &self.input()?.asset)?;
+        self.key = key;
+        Ok(())
+    }
 }
 
 impl PartialEq for ImagePart {
     fn eq(&self, other: &Self) -> bool {
-        self.asset.same_asset(&other.asset) && self.key == other.key
+        self.key == other.key
+            && (Arc::ptr_eq(&self.input, &other.input)
+                || self
+                    .input
+                    .get()
+                    .zip(other.input.get())
+                    .is_some_and(|(a, b)| a.asset.same_asset(&b.asset)))
     }
 }
 
@@ -221,7 +270,10 @@ impl LegendSymbol {
     #[must_use]
     pub fn image(asset: impl Into<ImageAsset>) -> Self {
         Self(vec![SymbolPart::Image(ImagePart {
-            asset: asset.into(),
+            input: Arc::new(std::sync::OnceLock::from(ImageInput {
+                asset: asset.into(),
+                origin: None,
+            })),
             key: KeySpec::new(),
         })])
     }
@@ -281,13 +333,7 @@ impl LegendSymbol {
         };
         let key = match part {
             SymbolPart::Image(image) => {
-                if matches!(size, KeySize::Intrinsic)
-                    && image.asset.complete_intrinsic_size().is_none()
-                {
-                    return Err(Error::Data(
-                        "intrinsic legend image key_size requires an image with intrinsic CSS width and height".into(),
-                    ));
-                }
+                ImagePart::validate_size(size, &image.input()?.asset)?;
                 &mut image.key
             }
             SymbolPart::Build(build) => &mut build.key,

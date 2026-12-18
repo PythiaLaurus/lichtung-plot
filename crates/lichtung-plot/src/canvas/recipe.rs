@@ -884,12 +884,20 @@ impl Blueprint {
                 }
                 DeclaredContent::Canvas(child) => placement::Payload::Canvas(Arc::from(child)),
                 DeclaredContent::Faceted(root) => placement::PanelContent::try_from(*root)?.0,
-                DeclaredContent::Guide(_) => {
-                    return Err(invalid(format!(
-                        "{}: Legend/LegendGroup/LegendEntry/LegendSymbol recipes are unsupported",
-                        panel.path
-                    )))
-                }
+                DeclaredContent::Guide(guide) => match guide {
+                    crate::composition::GuideSource::Legend(legend) => {
+                        placement::PanelContent::from(legend).0
+                    }
+                    crate::composition::GuideSource::Symbol(symbol) => {
+                        placement::PanelContent::try_from(symbol)?.0
+                    }
+                    crate::composition::GuideSource::Frozen(_) => {
+                        return Err(invalid(format!(
+                            "{}: expected a native guide declaration",
+                            panel.path
+                        )))
+                    }
+                },
                 DeclaredContent::Axis(axis) => {
                     axis.category_ticks(canvas.labels.as_ref())?;
                     placement::Payload::Axis(axis)
@@ -1105,19 +1113,6 @@ fn capture_slot(slot: &super::PanelSlot) -> InlineTable {
     panel
 }
 
-pub(super) fn unsupported_legend(path: &str, legend: &crate::guides::Legend) -> crate::Error {
-    let description = match legend.source() {
-        crate::guides::LegendSource::Shared => "Legend::shared()",
-        crate::guides::LegendSource::Panel(_) => "Legend::from_panel()",
-        crate::guides::LegendSource::Groups(_) => "Legend::groups() / LegendGroup",
-    };
-    invalid(format!("{path}: {description} recipes are unsupported"))
-}
-
-pub(super) fn unsupported_symbol(path: &str) -> crate::Error {
-    invalid(format!("{path}: LegendSymbol recipes are unsupported"))
-}
-
 pub(super) fn unsupported_element(path: &str) -> crate::Error {
     invalid(format!(
         "{path}: standalone local Element recipes are unsupported"
@@ -1140,6 +1135,8 @@ fn capture_panel_payload(
         placement::Payload::Plot(_)
         | placement::Payload::Table(_)
         | placement::Payload::Text(_)
+        | placement::Payload::Legend(_)
+        | placement::Payload::Symbol(_)
         | placement::Payload::Element(_)
         | placement::Payload::Axis(_)
         | placement::Payload::Canvas(_)
@@ -1169,8 +1166,18 @@ fn capture_panel_payload(
                 crate::recipe::boxes::capture(context, |_, writer| text.try_encode(writer))?,
             );
         }
-        placement::Payload::Legend(legend) => return Err(unsupported_legend(panel_path, legend)),
-        placement::Payload::Symbol(_) => return Err(unsupported_symbol(panel_path)),
+        placement::Payload::Legend(legend) => {
+            panel.insert(
+                "guide",
+                crate::recipe::guide::Guide::Legend(legend).capture(context, panel_path)?,
+            );
+        }
+        placement::Payload::Symbol(symbol) => {
+            panel.insert(
+                "guide",
+                crate::recipe::guide::Guide::Symbol(symbol).capture(context, panel_path)?,
+            );
+        }
         placement::Payload::Element(_) => return Err(unsupported_element(panel_path)),
         placement::Payload::Fixed(fixed) => {
             capture_fixed_panel(fixed, panel, context, origin, panel_path)?;
@@ -1310,10 +1317,7 @@ impl Canvas {
             } else if !layout
                 || matches!(
                     payload,
-                    placement::Payload::Canvas(_)
-                        | placement::Payload::Legend(_)
-                        | placement::Payload::Symbol(_)
-                        | placement::Payload::Element(_)
+                    placement::Payload::Canvas(_) | placement::Payload::Element(_)
                 )
             {
                 context.owner(&prefix, |context| {

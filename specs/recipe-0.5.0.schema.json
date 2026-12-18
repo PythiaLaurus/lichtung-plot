@@ -1712,6 +1712,198 @@
       },
       "type": "array"
     },
+    "AuthoredLegendGroup": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "properties": {
+                "orientation": {
+                  "const": "vertical"
+                }
+              }
+            }
+          ],
+          "properties": {
+            "entries": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "label": {
+                    "$ref": "#/$defs/TextContent"
+                  },
+                  "symbol": {
+                    "$ref": "#/$defs/LegendSymbol"
+                  }
+                },
+                "required": [
+                  "label",
+                  "symbol"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "orientation": {
+              "$ref": "#/$defs/Orientation"
+            },
+            "title": {
+              "$ref": "#/$defs/TextContent"
+            }
+          },
+          "required": [
+            "entries"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cell_size": {
+              "$ref": "#/$defs/f64"
+            },
+            "labels": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/TextContent"
+              },
+              "type": "array"
+            },
+            "orientation": {
+              "$ref": "#/$defs/Orientation"
+            },
+            "swatches": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/Color"
+              },
+              "type": "array"
+            },
+            "title": {
+              "$ref": "#/$defs/TextContent"
+            }
+          },
+          "required": [
+            "swatches"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "colorbar": {
+              "$ref": "#/$defs/ContinuousColorScale",
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "sequential",
+                          "diverging"
+                        ]
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "domain": {
+                        "not": {
+                          "const": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "domain"
+                    ]
+                  }
+                }
+              ]
+            },
+            "format": {
+              "$ref": "#/$defs/NumericFormat"
+            },
+            "orientation": {
+              "$ref": "#/$defs/Orientation"
+            },
+            "title": {
+              "$ref": "#/$defs/TextContent"
+            }
+          },
+          "required": [
+            "colorbar"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "properties": {
+                "orientation": {
+                  "const": "vertical"
+                }
+              }
+            }
+          ],
+          "properties": {
+            "alpha": {
+              "$ref": "#/$defs/AlphaMapping",
+              "allOf": [
+                {
+                  "type": "object"
+                }
+              ]
+            },
+            "component": {
+              "$ref": "#/$defs/usize"
+            },
+            "examples": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "type": "array"
+            },
+            "format": {
+              "$ref": "#/$defs/NumericFormat"
+            },
+            "orientation": {
+              "$ref": "#/$defs/Orientation"
+            },
+            "symbol": {
+              "$ref": "#/$defs/LegendSymbol"
+            },
+            "title": {
+              "$ref": "#/$defs/TextContent"
+            }
+          },
+          "required": [
+            "alpha",
+            "symbol"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "AxisOrder": {
       "enum": [
         "direct",
@@ -3048,6 +3240,11 @@
                                   },
                                   {
                                     "required": [
+                                      "guide"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
                                       "use"
                                     ]
                                   }
@@ -3183,6 +3380,11 @@
                                     },
                                     {
                                       "required": [
+                                        "guide"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
                                         "use"
                                       ]
                                     },
@@ -3288,6 +3490,11 @@
                                     },
                                     {
                                       "required": [
+                                        "guide"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
                                         "use"
                                       ]
                                     },
@@ -3384,6 +3591,9 @@
                       },
                       "frozen": {
                         "$ref": "#/$defs/ContentReference"
+                      },
+                      "guide": {
+                        "$ref": "#/$defs/GuideSource"
                       },
                       "height": {
                         "$ref": "#/$defs/Option_f64"
@@ -3995,6 +4205,11 @@
             },
             {
               "required": [
+                "guide"
+              ]
+            },
+            {
+              "required": [
                 "use"
               ]
             }
@@ -4206,6 +4421,9 @@
         "frozen": {
           "$ref": "#/$defs/ContentReference"
         },
+        "guide": {
+          "$ref": "#/$defs/GuideSource"
+        },
         "height": {
           "$ref": "#/$defs/Option_f64"
         },
@@ -4404,6 +4622,11 @@
                     "required": [
                       "ticks"
                     ]
+                  },
+                  {
+                    "required": [
+                      "guide"
+                    ]
                   }
                 ]
               },
@@ -4579,6 +4802,9 @@
                 },
                 "required": [],
                 "type": "object"
+              },
+              "guide": {
+                "$ref": "#/$defs/GuideStyle"
               },
               "name": {
                 "$ref": "#/$defs/Option_String"
@@ -4772,6 +4998,11 @@
                     "required": [
                       "ticks"
                     ]
+                  },
+                  {
+                    "required": [
+                      "guide"
+                    ]
                   }
                 ]
               },
@@ -4947,6 +5178,9 @@
                 },
                 "required": [],
                 "type": "object"
+              },
+              "guide": {
+                "$ref": "#/$defs/GuideStyle"
               },
               "name": {
                 "$ref": "#/$defs/Option_String"
@@ -5606,6 +5840,11 @@
             },
             {
               "required": [
+                "guide"
+              ]
+            },
+            {
+              "required": [
                 "use"
               ]
             }
@@ -5656,6 +5895,9 @@
         },
         "frozen": {
           "$ref": "#/$defs/ContentReference"
+        },
+        "guide": {
+          "$ref": "#/$defs/GuideSource"
         },
         "native": {
           "anyOf": [
@@ -6345,6 +6587,11 @@
             },
             {
               "required": [
+                "guide"
+              ]
+            },
+            {
+              "required": [
                 "use"
               ]
             }
@@ -6395,6 +6642,9 @@
         },
         "frozen": {
           "$ref": "#/$defs/ContentReference"
+        },
+        "guide": {
+          "$ref": "#/$defs/GuideSource"
         },
         "native": {
           "$ref": "#/$defs/ContentReference"
@@ -9047,6 +9297,22 @@
         "png"
       ]
     },
+    "EntryStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/ProseStyle"
+        },
+        "symbol": {
+          "$ref": "#/$defs/SymbolStyle"
+        }
+      },
+      "required": [
+        "label",
+        "symbol"
+      ],
+      "type": "object"
+    },
     "ErrorBar": {
       "oneOf": [
         {
@@ -11466,6 +11732,185 @@
         }
       ]
     },
+    "GroupStyle": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "properties": {
+                "orientation": {
+                  "const": "vertical"
+                }
+              }
+            }
+          ],
+          "properties": {
+            "entries": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/EntryStyle"
+              },
+              "type": "array"
+            },
+            "orientation": {
+              "$ref": "#/$defs/Orientation"
+            },
+            "title": {
+              "$ref": "#/$defs/ProseStyle"
+            }
+          },
+          "required": [
+            "entries"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cell_size": {
+              "$ref": "#/$defs/f64"
+            },
+            "labels": {
+              "$ref": "#/$defs/Vec_ProseStyle"
+            },
+            "orientation": {
+              "$ref": "#/$defs/Orientation"
+            },
+            "swatches": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/Color"
+              },
+              "type": "array"
+            },
+            "title": {
+              "$ref": "#/$defs/ProseStyle"
+            }
+          },
+          "required": [
+            "swatches"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "colorbar": {
+              "$ref": "#/$defs/ContinuousColorScale",
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "sequential",
+                          "diverging"
+                        ]
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "domain": {
+                        "not": {
+                          "const": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "domain"
+                    ]
+                  }
+                }
+              ]
+            },
+            "format": {
+              "$ref": "#/$defs/NumericFormatStyle"
+            },
+            "orientation": {
+              "$ref": "#/$defs/Orientation"
+            },
+            "title": {
+              "$ref": "#/$defs/ProseStyle"
+            }
+          },
+          "required": [
+            "colorbar"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "properties": {
+                "orientation": {
+                  "const": "vertical"
+                }
+              }
+            }
+          ],
+          "properties": {
+            "alpha": {
+              "$ref": "#/$defs/AlphaMapping",
+              "allOf": [
+                {
+                  "type": "object"
+                }
+              ]
+            },
+            "component": {
+              "$ref": "#/$defs/usize"
+            },
+            "format": {
+              "$ref": "#/$defs/NumericFormatStyle"
+            },
+            "orientation": {
+              "$ref": "#/$defs/Orientation"
+            },
+            "symbol": {
+              "$ref": "#/$defs/SymbolStyle"
+            },
+            "title": {
+              "$ref": "#/$defs/ProseStyle"
+            }
+          },
+          "required": [
+            "alpha",
+            "symbol"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GuideSource": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Legend"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "symbol": {
+              "$ref": "#/$defs/LegendSymbol"
+            }
+          },
+          "required": [
+            "symbol"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "GuideSpec": {
       "additionalProperties": false,
       "allOf": [
@@ -11699,6 +12144,66 @@
       },
       "required": [],
       "type": "object"
+    },
+    "GuideStyle": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "shared": {
+              "const": true
+            }
+          },
+          "required": [
+            "shared"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "from_panel": {
+              "const": true
+            }
+          },
+          "required": [
+            "from_panel"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "groups": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/GroupStyle"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "groups"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "symbol": {
+              "$ref": "#/$defs/SymbolStyle"
+            }
+          },
+          "required": [
+            "symbol"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "GuideTextLayouts": {
       "additionalProperties": false,
@@ -13911,6 +14416,29 @@
         "neither"
       ]
     },
+    "KeySize": {
+      "oneOf": [
+        {
+          "enum": [
+            "native",
+            "intrinsic"
+          ]
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/f64",
+            "allOf": [
+              {
+                "exclusiveMinimum": 0
+              }
+            ]
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      ]
+    },
     "LabelEndpoints": {
       "enum": [
         "none",
@@ -14428,6 +14956,54 @@
         "component_rail"
       ]
     },
+    "Legend": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "shared": {
+              "const": true
+            }
+          },
+          "required": [
+            "shared"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "from_panel": {
+              "$ref": "#/$defs/PanelPath"
+            }
+          },
+          "required": [
+            "from_panel"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "groups": {
+              "allOf": [
+                {
+                  "minItems": 1
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/AuthoredLegendGroup"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "groups"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "LegendComposition": {
       "enum": [
         "combined",
@@ -14475,6 +15051,17 @@
         "outside_left",
         "outside_left_bottom"
       ]
+    },
+    "LegendSymbol": {
+      "allOf": [
+        {
+          "minItems": 1
+        }
+      ],
+      "items": {
+        "$ref": "#/$defs/SymbolPart"
+      },
+      "type": "array"
     },
     "Length": {
       "additionalProperties": false,
@@ -16871,6 +17458,16 @@
         }
       ]
     },
+    "Option_OutlineTheme": {
+      "anyOf": [
+        {
+          "const": false
+        },
+        {
+          "$ref": "#/$defs/OutlineTheme"
+        }
+      ]
+    },
     "Option_Paint": {
       "anyOf": [
         {
@@ -16908,6 +17505,16 @@
         },
         {
           "$ref": "#/$defs/PngSizing"
+        }
+      ]
+    },
+    "Option_PointOutlineTheme": {
+      "anyOf": [
+        {
+          "const": false
+        },
+        {
+          "$ref": "#/$defs/PointOutlineTheme"
         }
       ]
     },
@@ -17111,11 +17718,33 @@
         }
       ]
     },
+    "Orientation": {
+      "enum": [
+        "horizontal",
+        "vertical"
+      ]
+    },
     "OutlineSpace": {
       "enum": [
         "page",
         "local"
       ]
+    },
+    "OutlineTheme": {
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "width": {
+          "$ref": "#/$defs/f32"
+        }
+      },
+      "required": [
+        "color",
+        "width"
+      ],
+      "type": "object"
     },
     "Padding": {
       "anyOf": [
@@ -19835,6 +20464,11 @@
                 },
                 {
                   "required": [
+                    "guide"
+                  ]
+                },
+                {
+                  "required": [
                     "use"
                   ]
                 }
@@ -20036,6 +20670,9 @@
             "frozen": {
               "$ref": "#/$defs/ContentReference"
             },
+            "guide": {
+              "$ref": "#/$defs/GuideSource"
+            },
             "height": {
               "$ref": "#/$defs/Option_f64"
             },
@@ -20210,6 +20847,11 @@
               "required": [
                 "ticks"
               ]
+            },
+            {
+              "required": [
+                "guide"
+              ]
             }
           ]
         },
@@ -20254,6 +20896,9 @@
           "properties": {},
           "required": [],
           "type": "object"
+        },
+        "guide": {
+          "$ref": "#/$defs/GuideStyle"
         },
         "image_rendering": {
           "$ref": "#/$defs/Option_ImageRendering"
@@ -55041,6 +55686,22 @@
       },
       "type": "array"
     },
+    "PointOutlineTheme": {
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "width_ratio": {
+          "$ref": "#/$defs/RelativeSpacing"
+        }
+      },
+      "required": [
+        "color",
+        "width_ratio"
+      ],
+      "type": "object"
+    },
     "PointShape": {
       "anyOf": [
         {
@@ -56886,6 +57547,11 @@
                 },
                 {
                   "required": [
+                    "guide"
+                  ]
+                },
+                {
+                  "required": [
                     "use"
                   ]
                 }
@@ -56936,6 +57602,9 @@
             },
             "frozen": {
               "$ref": "#/$defs/ContentReference"
+            },
+            "guide": {
+              "$ref": "#/$defs/GuideSource"
             },
             "native": {
               "$ref": "#/$defs/ContentReference"
@@ -57025,6 +57694,253 @@
         "width"
       ],
       "type": "object"
+    },
+    "SymbolPart": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "point"
+            },
+            "outline": {
+              "$ref": "#/$defs/Option_PointOutlineTheme"
+            },
+            "radius": {
+              "$ref": "#/$defs/u32"
+            },
+            "shape": {
+              "$ref": "#/$defs/PointShape"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "line"
+            },
+            "pattern": {
+              "$ref": "#/$defs/LinePattern"
+            },
+            "width": {
+              "$ref": "#/$defs/f32"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "fill"
+            },
+            "outline": {
+              "$ref": "#/$defs/Option_OutlineTheme"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "asset": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "allOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "required": [
+                                "key"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "index"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "not": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "key"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "index"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "properties": {
+                    "binding": {
+                      "$ref": "#/$defs/String"
+                    },
+                    "index": {
+                      "$ref": "#/$defs/isize"
+                    },
+                    "key": {
+                      "$ref": "#/$defs/RawKey"
+                    }
+                  },
+                  "required": [
+                    "binding"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "fit": {
+              "$ref": "#/$defs/ObjectFit"
+            },
+            "key_size": {
+              "$ref": "#/$defs/KeySize"
+            },
+            "kind": {
+              "const": "image"
+            },
+            "position": {
+              "$ref": "#/$defs/ObjectPosition"
+            }
+          },
+          "required": [
+            "kind",
+            "asset"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SymbolStyle": {
+      "allOf": [
+        {
+          "minItems": 1
+        }
+      ],
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/$defs/Color"
+              },
+              "kind": {
+                "const": "point"
+              },
+              "outline": {
+                "$ref": "#/$defs/Option_PointOutlineTheme"
+              },
+              "radius": {
+                "$ref": "#/$defs/u32"
+              },
+              "shape": {
+                "$ref": "#/$defs/PointShape"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/$defs/Color"
+              },
+              "kind": {
+                "const": "line"
+              },
+              "pattern": {
+                "$ref": "#/$defs/LinePattern"
+              },
+              "width": {
+                "$ref": "#/$defs/f32"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/$defs/Color"
+              },
+              "kind": {
+                "const": "fill"
+              },
+              "outline": {
+                "$ref": "#/$defs/Option_OutlineTheme"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "fit": {
+                "$ref": "#/$defs/ObjectFit"
+              },
+              "key_size": {
+                "$ref": "#/$defs/KeySize"
+              },
+              "kind": {
+                "const": "image"
+              },
+              "position": {
+                "$ref": "#/$defs/ObjectPosition"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "type": "array"
     },
     "TableHeaderValue": {
       "anyOf": [
@@ -59219,6 +60135,12 @@
     "Vec_PositionComponent": {
       "items": {
         "$ref": "#/$defs/PositionComponent"
+      },
+      "type": "array"
+    },
+    "Vec_ProseStyle": {
+      "items": {
+        "$ref": "#/$defs/ProseStyle"
       },
       "type": "array"
     },
